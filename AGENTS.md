@@ -3,6 +3,8 @@
 ဒီ file က agent (Claude Code စသည်) တွေအတွက် အမိန့်စာအုပ် ဖြစ်ပါတယ်။ Project တစ်ခုလုံးရဲ့ စည်းကမ်း၊ data contract၊ အခန်းတစ်ခုချင်းစီရဲ့ spec ကို ဒီမှာ သတ်မှတ်ထားတယ်။ ဒီ file နဲ့ တခြား instruction ကွဲလွဲရင် ဒီ file ကို လိုက်နာပါ။
 
 - **Reference book:** *How Linux Works*, 3rd Edition — Brian Ward (No Starch Press, 2021)။ အခန်း ၁၇ ခန်း၊ Preface ပါ။
+- **Content source of truth (local):** `dokumen 1.pdf` (*How Linux Works*, 3rd Edition) — repo ထဲမှာ local reference အဖြစ် ရှိနိုင်ပေမဲ့ **gitignored, never commit** (R2). TOC/section depth/concept/warning/figure-intent/author nuance မသေချာတိုင်း `dokumen 1.pdf` ကို စစ်ပြီးမှ ရေး။ checklist ကို ထုတ်ရာ/ညှိရာမှာလည်း ဒီ PDF ကို အခြေခံမည်။
+- **UI/UX source of truth:** `preview.html` — Systems Monograph light/dark palette (`#faf8f4` / `#111214`), flat collapsible left chapter sidebar (zero box-shadow), full-width reading mode when sidebar is hidden, unboxed reading prose, and Designed-to-Scale style split visual stages (`https://designed-to-scale.vercel.app/#/latency-throughput/1`) with minimal controls (`Play/Pause`, `Replay`, `Back/Next`, horizontal step rail). React UI/layout/interaction/component styling ကို `preview.html` နဲ့ ကိုက်ညီအောင် တည်ဆောက်မည်။
 - **Owner:** Kio (ကိုယ်ပိုင် သင်ယူရန်၊ user တစ်ယောက်တည်း)
 - **Host:** GitHub Pages (static site သာ၊ backend မရှိ)
 - **Lab ကို run မယ့်နေရာ:** Owner ရဲ့ ကိုယ်ပိုင် Linux VM (website ထဲမှာ Linux မ run ပါ)
@@ -25,7 +27,7 @@
 1. **`checklist.json` (Owner ရဲ့ စာအုပ် TOC ကနေ ထုတ်) သာ authoritative** ဖြစ်တယ်။ ဒီ file ထဲက section range၊ figure number တစ်ခုနဲ့ checklist ကွဲရင် checklist ကို လိုက်နာ။
 2. Agent က အခန်းစတိုင်း `TODO(owner): reconcile source map with TOC` ကို ဖြေရှင်းပြီးမှ content စရေး။
 3. Page number တွေကို site UI ထဲ မပြရ (Owner က `sectionRef` နဲ့ စာအုပ်ထဲ ရှာနိုင်လို့ လုံလောက်)။
-4. မသေချာတဲ့ စာအုပ်အချက်ကို ခန့်မှန်းမရေးရ — `TODO(owner): confirm with book §x.y` မှတ်ထား။
+4. မသေချာတဲ့ စာအုပ်အချက်ကို ခန့်မှန်းမရေးရ — `dokumen 1.pdf` ကို စစ်ပြီးမှ ရေး၊ မရသေးရင် `TODO(owner): confirm with book §x.y` မှတ်ထား။
 
 ---
 
@@ -48,13 +50,16 @@
 
 | # | စည်းကမ်း | အဓိပ္ပာယ် |
 |---|---|---|
-| R1 | **Book fidelity** | အခန်းတိုင်းရဲ့ `checklist.json` ထဲက section/concept တိုင်းကို ဖုံးလွှမ်းရမယ်။ ကျန်တာ တစ်ခုမှ မရှိစေရ။ Build က coverage မပြည့်ရင် fail ဖြစ်ရမယ် (§5, §11) |
-| R2 | **Copyright** | စာအုပ်ရဲ့ ဝါကျ/စာပိုဒ်ကို မကူးရ။ ကိုယ်စကား (Burmese) နဲ့ ပြန်ရေး။ ပုံ (Figure) ကို မကူးရသလို **ခြေရာခံ/ပြန်ဆွဲလည်း မလုပ်ရ** — concept ကို ကိုယ်ပိုင် ဒီဇိုင်းနဲ့ အသစ်ဆွဲ။ Command တိုတိုက ကူးလို့ရ (လုပ်ဆောင်ချက်ဖြစ်လို့)။ Sample output တွေကို စာအုပ်ထဲက မကူးဘဲ Owner ရဲ့ VM မှာ run ပြီး ရလာတာကိုသာ သုံး။ Repo public ဖြစ်လို့ စာအုပ် PDF/text ကို `source/` ထဲထည့်ပြီး `.gitignore` လုပ်ထားရမယ်၊ commit မလုပ်ရ |
+| R1 | **Book fidelity** | အခန်းတိုင်းရဲ့ `checklist.json` ထဲက section/concept တိုင်းကို ဖုံးလွှမ်းရမယ်။ ကျန်တာ တစ်ခုမှ မရှိစေရ။ Build က coverage မပြည့်ရင် fail ဖြစ်ရမယ် (§5, §11)။ Checklist/section depth/warning/figure intent မသေချာရင် `dokumen 1.pdf` ကို စစ်ပြီးမှ ရေး (local source of truth, commit မလုပ်ရ) |
+| R2 | **Copyright** | စာအုပ်ရဲ့ ဝါကျ/စာပိုဒ်ကို မကူးရ။ ကိုယ်စကား (Burmese) နဲ့ ပြန်ရေး။ ပုံ (Figure) ကို မကူးရသလို **ခြေရာခံ/ပြန်ဆွဲလည်း မလုပ်ရ** — concept ကို ကိုယ်ပိုင် ဒီဇိုင်းနဲ့ အသစ်ဆွဲ။ Command တိုတိုက ကူးလို့ရ (လုပ်ဆောင်ချက်ဖြစ်လို့)။ Sample output တွေကို စာအုပ်ထဲက မကူးဘဲ Owner ရဲ့ VM မှာ run ပြီး ရလာတာကိုသာ သုံး။ Repo public ဖြစ်လို့ စာအုပ် PDF/text (`dokumen 1.pdf`, `source/`) ကို `.gitignore` လုပ်ထားရမယ်၊ commit မလုပ်ရ |
 | R3 | **[Beyond book] tag** | စာအုပ်မှာ မပါဘဲ ကိုယ်ထပ်ထည့်တဲ့ အချက်တိုင်းကို UI မှာ **Beyond book** badge နဲ့ ခွဲပြရမယ်။ စာအုပ်ပါ အချက်နဲ့ မရောရ။ Data field: `beyondBook: true` |
 | R4 | **Language** | ရှင်းလင်းချက်က Burmese။ Technical Term (kernel, process, inode, mount, syscall, daemon, UUID ...) ကို English အတိုင်း ထား၊ ဘာသာမပြန်ရ။ Font က Noto Sans Myanmar (Unicode)၊ Zawgyi မသုံးရ |
 | R5 | **Safety** | Command တိုင်းမှာ risk label ပါရမယ်။ Disk/partition/LVM ကို ထိတဲ့ lab တွေက **loop device (file-backed)** ပေါ်မှာသာ။ အစစ်အမှန် disk ကို မထိစေရ။ System file (`/etc/fstab` စသည်) ကို ပြင်တဲ့ lab တိုင်းမှာ backup + restore ပါရမယ်။ စာအုပ်ရဲ့ WARNING တွေ (ဥပမာ `rm -r`, `ln -s` argument order, fsck ကို mounted fs မှာ မသုံးရ, lvremove syntax) ကို `<Warning>` component အဖြစ် မဖြုတ်ဘဲ ထား |
 | R6 | **Static only** | Backend၊ database၊ server code မရှိ။ Progress က localStorage + JSON export/import |
-| R7 | **Quality over quantity** | အခန်းတစ်ခုကို Definition of Done (§11) မပြည့်မချင်း "ပြီး" လို့ မမှတ်ရ။ Stub/placeholder နဲ့ merge မလုပ်ရ |
+| R7 | **Quality over quantity** | အခန်းတစ်ခုကို Definition of Done (§11) မပြည့်မချင်း "ပြီး" လို့ မမှတ်ရ။ Stub/placeholder နဲ့ merge မလုပ်ရ။ Explanation က စာအုပ် section flow/author mental model/warning/why ကို မပျောက်အောင် ဖုံးရမယ် (Burmese ကို မလိုအပ်ဘဲ over-compact မလုပ်ရ)၊ section အဓိက concept တွေကို 2D/3D graphic/diagram/animation နဲ့လည်း နားလည်အောင် ပံ့ပိုးရမယ် |
+| R11 | **Inline visuals in explanation** | Explanation ထဲတွင် scene-anchor/link သာ မလုံလောက်။ အခန်းတစ်ခုချင်းစီ၏ explanation (`content.mdx`) ထဲမှာ key section/concept တိုင်းအတွက် inline picture/diagram (SVG figure) သို့မဟုတ် inline 2D/3D step-animation component ကို ထည့်ရမည်။ Diagram/animation သည် static decoration မဟုတ်ဘဲ mechanism/state change ကို ရှင်းပြရမည် |
+| R12 | **Narrative learning flow** | Visuals များကို သီးခြား Visuals tab အဖြစ် ခွဲမထားရ။ သက်ဆိုင်ရာ explanation section အောက်တွင် တိုက်ရိုက် embed လုပ်ပြီး စာဖတ်ရင်း step-by-step နားလည်နိုင်သော narrative flow (reference: Designed-to-Scale style storytelling) ဖြစ်ရမည်။ Labs/Quiz ကို သီးခြား tab/section အဖြစ် ထားနိုင်သည် |
+| R13 | **Chapter-by-chapter order** | Roadmap/task order အတိုင်း တစ်ခန်းချင်းလုပ်မည်။ အခန်းမကျော်ရ။ တစ်ခန်းပြီးလျှင် validation pass စစ်ပြီး Owner review အတွက် ရပ်မည် (Owner က ဆက်လုပ်ခိုင်းမှ နောက်အခန်းသို့ ဆက်မည်) |
 | R8 | **No fabricated output** | Expected output တွေကို တကယ့် VM run ကနေ ရယူ။ Distro နဲ့ kernel version ကို data ထဲမှာ မှတ် (`capturedOn`)။ VM မှာ ထုတ်မရတဲ့ output က "simulated" လို့ ထင်ရှားစွာ မှတ် |
 | R9 | **Accessibility** | `prefers-reduced-motion` ကို လေးစား။ 3D scene တိုင်းမှာ 2D fallback နဲ့ text description ပါ။ Keyboard နဲ့ ထိန်းချုပ်လို့ရ |
 | R10 | **Performance** | 3D ကို chapter အလိုက် `React.lazy` နဲ့ လိုမှ load။ Mobile မှာ 3D ကို auto-downgrade (2D fallback) |
@@ -70,7 +75,6 @@
 | 2D | SVG + Framer Motion | step animation |
 | 3D | react-three-fiber + drei | React နဲ့ ပေါင်းလွယ် |
 | State | Zustand | player/progress |
-| Terminal UI | xterm.js | command ပြသဖို့ |
 | Validation | Zod | content မှားရင် build ကျ |
 | Router | HashRouter | Pages မှာ refresh 404 မဖြစ်စေ |
 | Test | Vitest (content/schema) + Playwright (smoke) | |
@@ -328,7 +332,7 @@ export const SceneMeta = z.object({
 
 | Component | လုပ်ဆောင်ချက် |
 |---|---|
-| **StepPlayer** | ▶ Play / ⏸ Pause / ⏭ Next / ⏮ Prev / 🔁 Reset / speed slider၊ keyboard shortcut၊ scene တိုင်းက အသုံးပြု |
+| **StepPlayer** | Minimal controls: `Play/Pause`, `Replay`, `Back`/`Next`, clickable horizontal step rail + keyboard (`← → / Space / R`) — no speed slider or cluttered toolbar |
 | **KernelStackScene (3D)** | Hardware → Kernel → User space အထပ်ထပ် (အခန်း အများစုက config ပြောင်းသုံး) |
 | **LayerHighlight** | `TraceStep.layer` နဲ့ ကိုက်တဲ့ layer ကို အလင်းပေး၊ packet (data အလုံးလေး) ကို layer ကြား ရွေ့ |
 | **TermTooltip** | English term ပေါ် hover/tap → Burmese အဓိပ္ပာယ် + section ref |
@@ -340,6 +344,24 @@ export const SceneMeta = z.object({
 | **ProgressStore** | localStorage + export/import JSON |
 
 ---
+
+## 6.5 Designed-to-Scale Visualization & Minimal UI Rules (Project-wide)
+
+Applies to every chapter/topic and lab visualization. Reference: `https://designed-to-scale.vercel.app/#/latency-throughput/1`.
+
+1. **Unboxed Reading Prose:** Do not wrap explanation paragraphs in heavy bordered boxes. Keep reading prose directly on the clean page canvas with hairline `1px solid var(--line)` section dividers.
+2. **Split Visual Stage + Narrative Pane:** Embed key interactive diagrams directly in the chapter narrative flow (R11/R12) using a clean 2-column stage:
+   - **Visual Stage (left/center ~60%):** Crisp SVG/2D state-transition diagram on a subtle grid, showing real Linux objects and state changes (e.g., VFS mount table, directory tree, device, packet, page table), with optional pinned KPI/state chips.
+   - **Step Narrative (right ~40%):** Current step badge (`STEP 2 / 4`), concise Burmese explanation, a compact **`WHAT CHANGED`** diff list (`+`, `~`, `-`), and a single semantic callout (`Good to Know` or `Watch Out`).
+3. **Minimal Controls (No Button Clutter):**
+   - Canvas top-right: **only 2 buttons** — `Play/Pause` and `Replay`.
+   - Below diagram: **1 single-row horizontal step rail** (clickable step pills).
+   - Narrative bottom: `Back` and `Next: <Step Title>` + quiet keyboard hint (`← → step · R replay · Space pause`).
+   - Do **not** add speed dropdowns, Slow-mo buttons, or dense pill/button toolbars inside cards.
+4. **Technical Accuracy & Accessibility:**
+   - Never misrepresent mechanisms (e.g., `mount` is VFS mapping, not copying files). Clearly label simplified or simulated views (R3, R8).
+   - Respect `prefers-reduced-motion`, keyboard navigation, and mobile stacking; 3D scenes remain lazy-loaded with mandatory 2D fallback (R9/R10).
+   - Keep Burmese explanations rich and faithful to Brian Ward's core values (R4, R7).
 
 ## 7. Lab System & Lab Animation (အဓိကအပိုင်း)
 
@@ -368,7 +390,7 @@ TraceReplay က `animation.phases` အတိုင်း အောက်ပါ p
 
 စည်းမျဉ်း:
 - Animation မကြည့်ခင် Predict ကို မဖြေရင် "skip" ခွင့်ပေးသော်လည်း progress မှာ `predicted: false` မှတ်။
-- Phase တိုင်းမှာ **Slow-mo** (step တစ်ခုချင်း) mode ပါ။
+- Step တစ်ခုချင်း `Back`/`Next` (`←`/`→`) ဖြင့် အေးဆေးစွာ ကြည့်ရှုနိုင်ပြီး `Space` (Play/Pause) နှင့် `R` (Replay) ပါ။
 - Animation ထဲက တစ်ခုချင်းစီကို `TraceStep.whyMy` နဲ့ ချိတ်၊ စာအုပ်မှာ မပါတာက **Beyond book** badge ပါ။
 - Animation က "ရိုးရိုးပုံပြင်" မဟုတ်ဘဲ `verifyWith` command နဲ့ ကိုယ်တိုင်စစ်လို့ရရမယ်။
 
@@ -1073,6 +1095,9 @@ Owner က အခန်းတိုင်းမှာ 3D လိုချင်တ
 - [ ] `chapter.meta.json` ပါ၊ `threeD.tier`/`rationale` ရေးပြီး §9 table နဲ့ ကိုက်
 - [ ] 3D scene (Hero သို့ Reuse) + 2D fallback + text description (Chapter 0 က ကင်းလွတ်)
 - [ ] 2D animation ≥ ၃ scene (အခန်းရဲ့ အဓိက လုပ်ငန်းစဉ်တိုင်း) (Chapter 0 က ကင်းလွတ်)
+- [ ] `content.mdx` က စာအုပ် section flow အတိုင်း ရေးထားပြီး author ရဲ့ core value/mental model/why/warning/nuance မပျောက် (မလိုအပ်ဘဲ over-compact မလုပ်)၊ section အဓိက concept တွေကို 2D/3D graphic/diagram/animation နဲ့ ချိတ်ရှင်းထား
+- [ ] Explanation ထဲတွင် key section/concept တိုင်းအတွက် inline picture/diagram (SVG/figure) သို့မဟုတ် inline 2D/3D step-animation ပါပြီး စာသားနဲ့ state change ကို တိုက်ရိုက်ချိတ်ရှင်းထား (scene-anchor/link သာ မလုံလောက်) (R11)
+- [ ] Visuals များကို သီးခြား tab မခွဲဘဲ သက်ဆိုင်ရာ explanation section အောက်တွင် embed လုပ်ထား (narrative flow) (R12)
 - [ ] Scene တိုင်းက registry ထဲ register ပြီး `supportsPhases` ကို lab `animation.phases` နဲ့ cross-check ✓ (`validate-content`)
 - [ ] Lab တိုင်းမှာ: tier, requires, risk, predictPromptMy, expect, traceId, animation.phases
 - [ ] Lab step တိုင်းက command run ပြီးနောက် animation ပါ၊ `verifyWith` ရှိ
