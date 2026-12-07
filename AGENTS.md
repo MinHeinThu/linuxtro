@@ -71,9 +71,12 @@ Chapter 0 (Preface) မှ Chapter 17 (Virtualization) အထိ မကျန်
      - **Do not** add speed dropdowns, Slow-mo buttons, or multi-row button toolbars to visual stages.
 3. **3D Scene Camera Standard (Front-Facing Default):**
    - Every 3D `<Canvas>` (`react-three-fiber`) must default to a **straight, eye-level front-facing camera** (`position: [0, 0.1, 6.6..7.2]`, `fov: 42`, `<OrbitControls target={[0, 0, 0]} />`) so whenever a chapter loads or reloads, the 3D stack faces the learner straight-on from the front (while still allowing free 3D orbit rotation).
-4. **Global Typography Scale (Ch 00–17 Consistency):**
+4. **Global Typography Scale, Inline Code & Heading Rules (Ch 00–17 Consistency):**
    - Never repeat `# Chapter N — ...` (`<h1>`) inside `content.mdx` (`ChapterPage.tsx` already renders the page `<h1>`). Start every chapter's `content.mdx` directly with `## N.1 ...`.
-   - Use one consistent scale across all chapters (`src/styles/global.css`): `h1` (`clamp(1.8rem, 3.4vw, 2.35rem)`), `h2` (`clamp(1.35rem, 2.2vw, 1.6rem)`), `h3` (`1.125rem`), `h4` (`1rem`), prose `p/li` (`1rem`), callouts/blockquotes (`0.94rem`), tables (`0.92rem` / `th` `0.84rem`), fenced `pre` (`0.85rem`, with `pre code { font-size: inherit }`).
+   - Always place `<SectionRef section="N.x" />` directly on the section heading (`## N.x Title <SectionRef section="N.x" />`) — never floating at the end of list items or paragraphs.
+   - `<TermTooltip>` (`.term-trigger`) must inherit surrounding `font-family`, `font-size`, `font-weight`, and `line-height` so highlighted terms match sibling text in bold lists/headings; never wrap `<TermTooltip>` in backticks.
+   - Inline `code` (commands, paths, flags) must stand out clearly from normal prose (`border: 1px solid var(--line)`, `background: var(--bg-2)`, `var(--mono)`, `0.87em`, `font-weight: 500`, `padding: 1px 6px`).
+   - Use one consistent scale across all chapters (`src/styles/global.css`): `h1` (`clamp(1.8rem, 3.4vw, 2.35rem)`), `h2` (`clamp(1.35rem, 2.2vw, 1.6rem)`), `h3` (`1.125rem`), `h4` (`1rem`), prose `p/li` (`1rem`), callouts/blockquotes (`0.94rem`), tables (`0.92rem` / `th` `0.84rem`), fenced `pre` (`0.86rem`, with `pre code { font-size: inherit; border: none; background: transparent; padding: 0; }`).
 
 ---
 
