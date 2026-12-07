@@ -92,7 +92,7 @@
   `feat(ch02): add commands, fhs directory tree 3d, labs, and quizzes`
 - [x] **T5.3** — Full React UI Design Sync with `preview.html` (strip remaining heavy `.card` wrappers, speed/Slow-mo clutter in `StepPlayer`, pill rows in `ChapterPage`, and upgrade remaining Ch 01/02/03/04 2D scenes to flat `DiagramStage` architectural blocks)  
   `refactor(ui): sync react chapter pages and scenes 1-to-1 with preview.html`
-- [ ] **T6.5** — Chapter 5: How the Linux Kernel Boots (`ch05-boot`)  
+- [x] **T6.5** — Chapter 5: How the Linux Kernel Boots (`ch05-boot`)  
   `feat(ch05): add kernel boot content, grub simulator, labs, and quizzes`
 - [ ] **T6.6** — Chapter 6: How User Space Starts (`ch06-user-space-starts`)  
   `feat(ch06): add systemd unit graph 3d, socket activation, labs, and quizzes`

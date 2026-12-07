@@ -33,6 +33,12 @@ const LazyChapter4View = lazy(() =>
   }))
 );
 
+const LazyChapter5View = lazy(() =>
+  import("../chapters/ch05-boot/Chapter5View").then((m) => ({
+    default: m.Chapter5View,
+  }))
+);
+
 export function ChapterPage() {
   const { slug } = useParams<{ slug: string }>();
   const navigate = useNavigate();
@@ -110,6 +116,12 @@ export function ChapterPage() {
           fallback={<div className="scene-loading">Loading Chapter 4...</div>}
         >
           <LazyChapter4View />
+        </Suspense>
+      ) : chapter.slug === "ch05-boot" ? (
+        <Suspense
+          fallback={<div className="scene-loading">Loading Chapter 5...</div>}
+        >
+          <LazyChapter5View />
         </Suspense>
       ) : (
         <article className="chapter-prose">
