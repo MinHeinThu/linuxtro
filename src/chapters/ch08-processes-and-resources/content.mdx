@@ -1,0 +1,213 @@
+import { BeyondBook, SectionRef, TermTooltip, Warning } from "../../components";
+import { Chapter8HeroScenes } from "./scenes";
+import {
+  CgroupV1VsV2,
+  LoadAverageRunQueue,
+  PageFaultDecision,
+  StraceLineAnatomy,
+} from "./scenes2d";
+
+## 8.1 Tracking Processes (`top`, `htop`, `atop`) <SectionRef section="8.1" />
+
+Chapter 2 တွင် `ps` ဖြင့် processes စာရင်းကြည့်ပုံကို လေ့လာခဲ့ပြီးဖြစ်သော်လည်း `ps` သည် တစ်ခဏတာ snapshot သာဖြစ်၍ အချိန်နှင့်အမျှ CPU/RAM မည်သို့ပြောင်းလဲနေသလဲ မပြနိုင်ပါ။ ထို့ကြောင့် interactive process monitor ဖြစ်သော **`top`** ကို သုံးရသည် (၁ စက္ကန့်တစ်ခါ auto-refresh ဖြစ်ပြီး CPU အများဆုံးသုံးနေသော processes များကို အပေါ်ဆုံးတွင် ပြသည်)။
+
+**`top` ၏ case-sensitive keystrokes များ (Zero Name-Only List):**
+
+- **`Spacebar`** — Display ကို ချက်ချင်း refresh လုပ်သည်။
+- **`M`** — လက်ရှိ resident memory (`RES`) အများဆုံးသုံးနေသော process အလိုက် စီသည်။
+- **`T`** — စုစုပေါင်း cumulative CPU time (`TIME+`) အများဆုံးအလိုက် စီသည်။
+- **`P`** — လက်ရှိ CPU usage (`%CPU`) အများဆုံးအလိုက် စီသည် (default)။
+- **`u`** — သတ်မှတ်ထားသော user တစ်ဦးတည်း၏ processes များကိုသာ စစ်ထုတ်ပြသည်။
+- **`f`** — ပြသမည့် statistics columns များကို ရွေးချယ်ထည့်/ဖြုတ်နိုင်သည် (ဥပမာ major page faults `nMaj`)။
+- **`?`** — `top` keystroke commands အားလုံး၏ အကျဉ်းချုပ် help ကို ပြသည်။
+
+*(Enhanced alternatives: **`htop`** သည် mouse/color UI နှင့် `lsof`-style open file inspection ပါဝင်ပြီး၊ **`atop`** သည် disk/network history ကိုပါ အသေးစိတ် မှတ်တမ်းတင်နိုင်သည်။)*
+
+---
+
+## 8.2 Finding Open Files with `lsof` <SectionRef section="8.2" />
+
+<TermTooltip term="lsof" meaningMy="List Open Files: process များ ဖွင့်ထားသော regular files, directories, shared libraries, pipes, နှင့် network sockets အားလုံးကို ဖော်ပြပေးသော diagnostic tool။" sectionRef="8.2" /> သည် Unix ၏ "everything is a file" သဘောတရားကြောင့် ပြဿနာရှာရာတွင် အလွန်အသုံးဝင်သည်။ Regular files သာမက shared libraries, pipes, နှင့် network sockets များကိုပါ ပြပေးနိုင်သည် (`root` အနေဖြင့် run လျှင် ပိုမိုပြည့်စုံသော output ရသည်)။
+
+### 8.2.1 Reading the `lsof` Output <SectionRef section="8.2.1" />
+
+```text
+COMMAND  PID   USER   FD    TYPE    DEVICE  SIZE/OFF    NODE NAME
+systemd    1   root  cwd     DIR    8,1      4096          2 /
+systemd    1   root  txt     REG    8,1   1595792    9961784 /lib/systemd/systemd
+systemd    1   root  mem     REG    8,1   1700792    9961570 /lib/.../libm.so
+vi      1994   juser   3u    REG    8,1     12288     786440 /tmp/.ff.swp
+```
+
+- **`COMMAND` / `PID` / `USER`:** ဖိုင်ကို ဖွင့်ထားသော process အမည်၊ PID နှင့် owner user။
+- **`FD`:** ဖိုင်၏ ရည်ရွယ်ချက် (`cwd` = current working dir, `rtd` = root dir, `txt` = program executable, `mem` = memory-mapped shared library) သို့မဟုတ် numeric file descriptor (ဥပမာ `3u` = FD 3, read/write mode)။
+- **`TYPE`:** ဖိုင်အမျိုးအစား (`REG` regular file, `DIR` directory, `CHR`, `FIFO`, `IPv4` socket)။
+- **`DEVICE` / `SIZE/OFF` / `NODE` / `NAME`:** Device major,minor numbers, ဖိုင်အရွယ်အစား, inode number (`NODE`), နှင့် ဖိုင်လမ်းကြောင်း (`NAME`)။
+
+### 8.2.2 Using `lsof` <SectionRef section="8.2.2" />
+
+- `lsof +D /usr` — `/usr` နှင့် ၎င်းအောက် subdirectories အားလုံးထဲတွင် ဖွင့်ထားသော ဖိုင်များကို စစ်ထုတ်ရှာဖွေခြင်း (unmount မရဘဲ `target is busy` ဖြစ်ချိန် အလွန်အသုံးဝင်)။
+- `lsof -p <pid>` — သတ်မှတ်ထားသော PID တစ်ခုတည်း ဖွင့်ထားသမျှ ဖိုင်များကို ကြည့်ခြင်း။
+- *(Kernel dependency note: Kernel နှင့် `lsof` နှစ်ခုလုံးကို update လုပ်ပြီး kernel အသစ်ဖြင့် reboot မလုပ်သေးပါက `lsof` အလုပ်မလုပ်နိုင်ပါ။)*
+
+---
+
+## 8.3 Tracing Program Execution and System Calls <SectionRef section="8.3" />
+
+Program တစ်ခုသည် စတင်လိုက်သည်နှင့် ချက်ချင်း crash/exit ဖြစ်သွားပါက `lsof` ဖြင့် ဖမ်းမမီနိုင်ပါ။ ထိုအခါ **`strace`** နှင့် **`ltrace`** ကို သုံးရသည်။
+
+### 8.3.1 `strace` <SectionRef section="8.3.1" />
+
+<TermTooltip term="strace" meaningMy="System Call Trace: user-space process တစ်ခုက kernel ထံ ခေါ်ဆိုသော system calls (execve, openat, read, mmap, exit_group) အားလုံးကို ဖမ်းယူပြသပေးသော tool။" sectionRef="8.3.1" /> သည် process တစ်ခု `fork()` ပြီးစမှစ၍ kernel ထံ ခေါ်ဆိုသမျှ system calls များကို **`stderr`** သို့ ထုတ်ပြသည် (`-o save_file` ဖြင့် ဖိုင်သီးသန့်သိမ်းခြင်းသည် `2>` redirect ထက် command ၏ ကိုယ်ပိုင် stderr နှင့် မရောစေ၍ ပိုကောင်းသည်)။
+
+- `strace cat /dev/null` — `execve()` → `brk()` → shared library loading (`ld.so.cache`, `libc.so.6`) → `openat(AT_FDCWD, "/dev/null", O_RDONLY) = 3` → `read(3, "", 131072) = 0` → `close(3)` → `exit_group(0)`။
+- `strace cat not_a_file` — `openat(AT_FDCWD, "not_a_file", O_RDONLY) = -1 ENOENT (No such file or directory)` ဟု missing file error ကို အတိအကျ ပြပေးသည်။
+- **Forked Daemons Tracing:** `strace -o crummyd_strace -ff crummyd` — `-ff` သည် child process တစ်ခုစီ၏ syscalls များကို `crummyd_strace.<pid>` ဟု ဖိုင်ခွဲ၍ သိမ်းပေးသည်။
+
+<StraceLineAnatomy />
+
+### 8.3.2 `ltrace` <SectionRef section="8.3.2" />
+
+`ltrace` သည် kernel system calls မဟုတ်ဘဲ **user-space shared library calls** (`libc` functions စသည်) ကို ခြေရာခံပေးသည်။ Output အလွန်များတတ်ပြီး **statically linked binaries များတွင် အလုပ်မလုပ်ပါ**။
+
+<BeyondBook title="Rocky Linux Minimal VM တွင် Diagnostic Tools များ တပ်ဆင်ခြင်း">
+Rocky Linux minimal installation တွင် `strace`, `lsof`, `iostat`/`pidstat` (`sysstat`), နှင့် `iotop` တို့သည် default မပါလာတတ်ပါ။ လိုအပ်ပါက `sudo dnf install -y strace lsof sysstat iotop` ဖြင့် တစ်ကြိမ်တည်း တပ်ဆင်နိုင်သည်။
+</BeyondBook>
+
+---
+
+## 8.4 Threads <SectionRef section="8.4" />
+
+Linux တွင် process တစ်ခုကို **<TermTooltip term="thread" meaningMy="Process တစ်ခုအတွင်း kernel က သီးခြား schedule လုပ်နိုင်သော execution unit (TID) ဖြစ်ပြီး process တစ်ခုတည်းအတွင်းရှိ threads များသည် memory နှင့် I/O resources များကို မျှဝေသုံးစွဲကြသည်။" sectionRef="8.4" /> (Thread ID — `TID`)** များစွာအဖြစ် ခွဲ၍ run နိုင်သည်။ သီးခြား processes များသည် memory နှင့် open files ကို မမျှဝေကြသော်လည်း process တစ်ခုတည်းအတွင်းရှိ threads များသည် memory နှင့် I/O resources များကို မျှဝေသုံးစွဲကြသည်။
+
+### 8.4.1 Single-Threaded and Multithreaded Processes <SectionRef section="8.4.1" />
+
+Process တိုင်းသည် **main thread** တစ်ခုတည်း (single-threaded) ဖြင့် စတင်ပြီး လိုအပ်ပါက threads အသစ်များ ထပ်ဖွင့်၍ multithreaded ဖြစ်လာသည်။ `fork()` ဖြင့် subprocess အသစ်ဖွင့်ခြင်းထက် threads များသည် စတင်ရန် ပိုမြန်ပြီး multi-core CPUs ပေါ်တွင် parallel run နိုင်ကာ shared memory မှတစ်ဆင့် တိုက်ရိုက် ဆက်သွယ်နိုင်သည်။
+
+### 8.4.2 Viewing Threads (`ps m` & `top H`) <SectionRef section="8.4.2" />
+
+ပုံမှန် `ps` နှင့် `top` သည် processes များကိုသာ ပြပြီး threads များကို ဖျောက်ထားသည်-
+
+- `ps m` နှင့် `ps m -o pid,tid,command` — PID column တွင် ဂဏန်းပါသောလိုင်းသည် process ဖြစ်ပြီး `-` ပါသောလိုင်းများသည် ၎င်း၏ threads များဖြစ်သည် (**main thread ၏ `TID` သည် `PID` နှင့် တူသည်**)။
+- `top` ထဲတွင် **`H`** နှိပ်ခြင်းဖြင့် threads view ကို ဖွင့်/ပိတ်နိုင်သည်။
+
+---
+
+## 8.5 Introduction to Resource Monitoring <SectionRef section="8.5" />
+
+Hardware resources အခြေခံ ၃ မျိုးမှာ **CPU, Memory, နှင့် I/O** ဖြစ်သည်။ Brian Ward ၏ အဓိကသတိပေးချက်မှာ **ပုံမှန်အလုပ်လုပ်နေသော Linux စနစ်ကို မလိုအပ်ဘဲ premature performance tuning မလုပ်ရန်** ဖြစ်သည် — distro defaults များသည် ကောင်းမွန်ပြီးသားဖြစ်၍ monitoring tools များက kernel ၏ resource ခွဲဝေမှုကို မည်သို့တိုင်းတာနေသလဲ နားလည်ရန်က အဓိကဖြစ်သည်။
+
+### 8.5.1 Measuring CPU Time (`top -p` & `time`) <SectionRef section="8.5.1" />
+
+Specific PIDs များကို `top -p pid1 -p pid2` ဖြင့် စောင့်ကြည့်နိုင်ပြီး command တစ်ခု၏ CPU time ကို `time` (shell built-in သို့ ပိုအသေးစိတ်သော `/usr/bin/time`) ဖြင့် တိုင်းနိုင်သည်-
+
+- **`user` time:** Program ၏ user-space code ကို CPU run ပေးခဲ့သော စက္ကန့်။
+- **`sys` time:** ထို process အတွက် kernel code (file read/write, syscalls) run ပေးခဲ့သော စက္ကန့်။
+- **`real` (elapsed) time:** စတင်ချိန်မှ ပြီးဆုံးချိန်အထိ စုစုပေါင်း နာရီအချိန်။ `real - (user + sys)` သည် I/O သို့မဟုတ် network response ကို စောင့်ခဲ့ရသော အချိန်ကို ခန့်မှန်းပေးသည်။
+
+### 8.5.2 Adjusting Process Priorities (`PR`, `NI`, `renice`) <SectionRef section="8.5.2" />
+
+`top` တွင် **`PR`** သည် kernel ၏ လက်ရှိ dynamic scheduling priority ဖြစ်ပြီး **`NI` (<TermTooltip term="nice value" meaningMy="Kernel scheduler ထံ priority အကြံပြုပေးသော ဂဏန်း (-20 မှ +20, default 0) — ဂဏန်းမြင့်လေ အခြား processes များကို ပိုဦးစားပေး (nicer) သည်။" sectionRef="8.5.2" />)** သည် `-20` (အမြင့်ဆုံး priority) မှ `+20` (အနိမ့်ဆုံး priority, default `0`) ဖြစ်သည်။ Background တွင် လေးလံသော အလုပ် run နေလျှင် အခြား interactive tasks များ မနှေးစေရန် `renice 20 <pid>` ဖြင့် priority လျှော့ချနိုင်သည်။
+
+<Warning title="Negative Nice Value (-20) ကို Root အနေဖြင့် မသုံးသင့်ပါ" sectionRef="8.5.2">
+Superuser (`root`) သည် negative nice value (ဥပမာ `-20`) ပေးနိုင်သော်လည်း အရေးကြီး system processes များ CPU အချိန်မရဘဲ starve ဖြစ်သွားနိုင်သောကြောင့် အထူးလိုအပ်ချက်မရှိဘဲ လုံးဝမပြောင်းသင့်ပါ။
+</Warning>
+
+### 8.5.3 Measuring CPU Performance with Load Averages (`uptime`) <SectionRef section="8.5.3" />
+
+`uptime` တွင် ပြသော **`load average: 0.08, 0.03, 0.01`** သည် လွန်ခဲ့သော **1 minute, 5 minutes, 15 minutes** အတွင်း **ready-to-run** (CPU run နေသူ + CPU ရရန် တန်းစီနေသူ) processes ပျမ်းမျှအရေအတွက်ဖြစ်သည်။ Keyboard/network စောင့်နေသော sleeping processes များ မပါဝင်ပါ။ CPU core ၂ ခုရှိလျှင် load `2.0` သည် core ၂ ခုလုံး အပြည့်အဝ အလုပ်လုပ်နေခြင်းဖြစ်သည်။
+
+<Warning title="High Load Average != Trouble, သို့သော် Slow Response တွဲနေလျှင် Thrashing ကို စစ်ပါ" sectionRef="8.5.3">
+Load average မြင့်သော်လည်း စက်တုံ့ပြန်မှု ကောင်းနေလျှင် CPU-bound work များနေရုံသာဖြစ်၍ မထိတ်လန့်ပါနှင့်။ သို့သော် load average အလွန်မြင့်ပြီး စနစ်နှေးကွေးနေပါက RAM မလောက်၍ disk swap အဆက်မပြတ် လုပ်နေသော **thrashing** ဖြစ်နေနိုင်သဖြင့် `free` နှင့် `vmstat` ကို ချက်ချင်းစစ်ပါ။
+</Warning>
+
+<LoadAverageRunQueue />
+
+### 8.5.4 Monitoring Memory Status & Page Faults <SectionRef section="8.5.4" />
+
+`free` နှင့် `/proc/meminfo` ဖြင့် RAM နှင့် page cache/buffers ကို ကြည့်နိုင်သည်။ Kernel သည် MMU နှင့် page table ကို သုံး၍ memory ကို **`4096` bytes (4 KiB)** pages (`getconf PAGE_SIZE`) များအဖြစ် ခွဲပြီး **demand paging** (လိုအပ်မှ RAM ထဲ load ခြင်း) ဖြင့် စီမံသည်။
+
+<Chapter8HeroScenes />
+
+Process က မပြင်ဆင်ရသေးသော page ကို ဖတ်သည့်အခါ **<TermTooltip term="page fault" meaningMy="Process လိုအပ်သော virtual memory page သည် MMU mapping ထဲ မရှိသေး၍ kernel က ဝင်ရောက်ဖြေရှင်းပေးရသော CPU trap (Minor = RAM ထဲရှိပြီး, Major = disk မှ ဖတ်ရ)။" sectionRef="8.5.4" />** ဖြစ်ပွားသည်-
+
+- **Minor Page Fault:** လိုချင်သော page သည် RAM ထဲတွင် ရှိပြီးသားဖြစ်၍ kernel က MMU table ကို update လုပ်ပေးရုံသာ — မြန်ဆန်ပြီး စိတ်ပူစရာမရှိပါ။
+- **Major Page Fault:** Page သည် RAM ထဲမရှိဘဲ slow disk/swap မှ ဖတ်ရသည်။ ပထမဆုံး run ချိန်တွင် အနည်းငယ်ဖြစ်တတ်သော်လည်း အဆက်မပြတ် များနေလျှင် RAM မလောက်၍ **thrashing** ဖြစ်နေပြီဖြစ်သည်။ (`/usr/bin/time cal > /dev/null`, `ps -o pid,min_flt,maj_flt <pid>`, သို့မဟုတ် `top` → `f` → `nMaj`/`vMj` ဖြင့် စစ်နိုင်။)
+
+<PageFaultDecision />
+
+### 8.5.5 Monitoring CPU and Memory Performance with `vmstat` <SectionRef section="8.5.5" />
+
+`vmstat 2` (၂ စက္ကန့်တစ်ခါ report) သည် overhead အနည်းဆုံး system monitor ဖြစ်သည်။ **ပထမဆုံးလိုင်းသည် boot တက်ချိန်မှစသော average ဖြစ်၍ ဒုတိယလိုင်းမှစဖတ်ရသည်-**
+
+- **`procs` (`r`, `b`):** `r` = runnable processes, `b` = I/O သို့မဟုတ် memory page စောင့်၍ blocked ဖြစ်နေသော processes။
+- **`memory` (`swpd`, `free`, `buff`, `cache`):** Swap သုံးထားသောပမာဏ၊ လွတ်နေသော RAM၊ disk buffers နှင့် page cache။
+- **`swap` (`si`, `so`):** `si` (swap-in from disk) နှင့် `so` (swap-out to disk) — `swpd` > 0 ဖြစ်နေသော်လည်း `si = 0, so = 0` ဆိုလျှင် ယခု swap မလုပ်နေပါ; `so` ဆက်တိုက်တက်နေမှ RAM ကုန်၍ thrashing ဖြစ်နေခြင်းဖြစ်သည်။
+- **`io` (`bi`, `bo`) & `system` (`in`, `cs`):** Disk blocks in/out, interrupts, context switches။
+- **`cpu` (`us`, `sy`, `id`, `wa`):** User %, System (kernel) %, Idle %, I/O Wait %။
+
+### 8.5.6 I/O Monitoring (`iostat`, `iotop`, `ionice`) <SectionRef section="8.5.6" />
+
+- **`iostat` (`sysstat` package):** `iostat -d 2` (၂ စက္ကန့်တစ်ခါ disk stats), `iostat -p ALL` (partitions အားလုံးပါပြ) — `tps` (transfers/sec), `kB_read/s`, `kB_wrtn/s`, `kB_read`, `kB_wrtn` ကို ဖော်ပြသည်။
+- **`iotop`:** Thread (`TID`) တစ်ခုချင်းစီ၏ real-time disk read/write နှင့် I/O priority (`PRIO`, ဥပမာ `be/4`) ကို ပြသည်။ I/O scheduling classes ၃ မျိုးမှာ-
+  1. **`be` (Best Effort):** ပုံမှန် processes အများစု၏ default fair scheduling class (ဂဏန်းငယ် `be/3` က `be/4` ထက် ပိုဦးစားပေး)။
+  2. **`rt` (Real Time):** အခြား class အားလုံးထက် အရင်ဆုံး disk I/O ဦးစားပေးသည်။
+  3. **`idle`:** အခြား I/O အလုပ် လုံးဝမရှိတော့မှသာ disk I/O လုပ်ပေးသည် (`ionice` ဖြင့် ပြောင်းနိုင်)။
+
+### 8.5.7 Per-Process Monitoring with `pidstat` <SectionRef section="8.5.7" />
+
+`top`/`iotop` ကဲ့သို့ screen ကို ဖျက်မပစ်ဘဲ process တစ်ခု၏ history ကို `vmstat` ပုံစံ လိုင်းဆက်တိုက် မှတ်တမ်းတင်ကြည့်ရန် **`pidstat -p <pid> 1`** (CPU), `-r` (memory), `-d` (disk I/O) ကို သုံးနိုင်သည်။
+
+---
+
+## 8.6 Control Groups (`cgroups`) <SectionRef section="8.6" />
+
+Processes အုပ်စုလိုက် CPU, memory, နှင့် PID အရေအတွက်ကို ကန့်သတ်ထိန်းချုပ်ရန် Linux kernel ၏ **<TermTooltip term="cgroups" meaningMy="Control Groups: kernel-space feature ဖြစ်ပြီး processes များကို အုပ်စုဖွဲ့၍ cpu, memory, pids controllers များဖြင့် resource limits နှင့် accounting လုပ်ပေးသည်။" sectionRef="8.6" />** ကို သုံးသည် (`systemd` က အကျယ်တဝင့် သုံးသော်လည်း `cgroups` သည် kernel-space feature ဖြစ်ပြီး `systemd` အပေါ် မမှီခိုပါ)။
+
+### 8.6.1 Differentiating Between `cgroup` Versions (`v1` vs `v2`) <SectionRef section="8.6.1" />
+
+- **`cgroups v1` (Legacy):** Controller တစ်ခုစီ (`cpu`, `memory`, `blkio`) တွင် သီးခြား tree တစ်ခုစီ ရှိသဖြင့် process တစ်ခုသည် cgroups များစွာထဲ ပါဝင်နေနိုင်သည်။ `/proc/self/cgroup` တွင် လိုင်း ၁ မှ ၁၂ အထိ တွေ့ရသည်။
+- **`cgroups v2` (Modern Unified — Rocky Linux 9/10 Default):** Process တစ်ခုသည် unified cgroup တစ်ခုတည်းတွင်သာ ရှိပြီး ထို cgroup ပေါ်တွင် controllers များစွာ တွဲဖွင့်နိုင်သည်။ `/proc/self/cgroup` တွင် **`0::/user.slice/...`** ဟု တစ်ကြောင်းတည်းသာ တွေ့ရသည်။ *(Controller တစ်ခုကို v1 တွင် သုံးနေပါက v2 တွင် တစ်ပြိုင်နက် မသုံးနိုင်ပါ။)*
+
+### 8.6.2 Viewing `cgroups` (`/sys/fs/cgroup`) <SectionRef section="8.6.2" />
+
+`cgroups v2` ကို syscall အသစ်ဖြင့်မဟုတ်ဘဲ **`/sys/fs/cgroup`** virtual filesystem မှတစ်ဆင့် တိုက်ရိုက် ဖတ်/ထိန်းချုပ်သည်-
+
+- `cgroup.procs` / `cgroup.threads` — ဤ cgroup ထဲရှိ PIDs / TIDs စာရင်း။
+- `cgroup.controllers` — လက်ရှိ ဖွင့်ထားသော controllers (ဥပမာ `memory pids`)။
+- `pids.current` / `memory.max` — လက်ရှိ process/thread အရေအတွက်နှင့် memory limit (`max` = ကန့်သတ်ချက်မရှိသော်လည်း parent cgroup တွင် limit ရှိနေနိုင်သည်)။
+
+### 8.6.3 Manipulating and Creating `cgroups` <SectionRef section="8.6.3" />
+
+- Process ထည့်ခြင်း: `echo <pid> > cgroup.procs` | Limit သတ်မှတ်ခြင်း: `echo 3000 > pids.max`
+- cgroup အသစ်ဖန်တီး/ဖျက်ခြင်း: `mkdir` (kernel က interface ဖိုင်များ အလိုအလျောက် ဖန်တီးပေး) နှင့် process မရှိတော့လျှင် `rmdir`။
+- Child cgroups များအတွက် controllers ဖွင့်ခြင်း: parent ၏ **`cgroup.subtree_control`** ထဲသို့ `+cpu +pids` ရေးထည့်ရသည် (parent တွင် မရှိသော controller ကို child တွင် မဖွင့်နိုင်ပါ)။
+
+<Warning title="cgroups v2 Leaf-Only Rule" sectionRef="8.6.3">
+`cgroups v2` တွင် controller ဖွင့်ထားသော parent cgroup (`/my-cgroup`) ထဲ၌ process တိုက်ရိုက်မထည့်နိုင်ဘဲ အပြင်ဆုံး **leaf cgroup** (`/my-cgroup/my-subgroup`) ထဲတွင်သာ ထည့်နိုင်သည် (hierarchy အောက်ခြေဆုံး root cgroup တစ်ခုတည်းသာ ခြွင်းချက်ဖြစ်သည်)။
+</Warning>
+
+<CgroupV1VsV2 />
+
+### 8.6.4 Viewing Resource Utilization (`cpu.stat`, `memory.current`) <SectionRef section="8.6.4" />
+
+Controller မဖွင့်ထားလျှင်ပင် cgroup တိုင်း၏ **`cpu.stat`** (`usage_usec`, `user_usec`, `system_usec`) တွင် terminated subprocesses များအပါအဝင် cgroup တစ်ခုလုံး၏ lifespan စုစုပေါင်း CPU time ကို ကြည့်နိုင်သည်။ Memory controller ဖွင့်ထားပါက **`memory.current`** နှင့် **`memory.stat`** ကိုပါ ကြည့်နိုင်သည် (root cgroup တွင်မူ မရပါ)။
+
+---
+
+## 8.7 Further Topics (`sar`, `acct`, Quotas) <SectionRef section="8.7" />
+
+- **`sar` (System Activity Reporter):** `vmstat` ကဲ့သို့ resource metrics များကို အချိန်နှင့်အမျှ မှတ်တမ်းတင်ထားပေးသဖြင့် ယခင်ဖြစ်ပွားခဲ့သော incident အချိန်ကို ပြန်လှန်စစ်ဆေးနိုင်သည်။
+- **`acct` (Process Accounting):** Run ခဲ့သော processes များနှင့် ၎င်းတို့၏ resource သုံးစွဲမှုကို မှတ်တမ်းတင်သည်။
+- **Disk Quotas:** User တစ်ဦးချင်းစီ သုံးခွင့်ရှိသော disk space ပမာဏကို ကန့်သတ်ပေးသည်။
+
+*(Network monitoring tools များကို နားလည်ရန်အတွက် **Chapter 9: Understanding Your Network** တွင် Linux networking အခြေခံကို ဆက်လက်လေ့လာကြမည်။)*
+
+---
+
+## Chapter 8 Summary (What to keep)
+
+1. **Process & File Inspection:** `top` (case-sensitive `M`/`P`/`T`/`u`/`f`/`H`), `lsof` (`+D /dir`, `-p pid`, `FD`/`NODE`), နှင့် crash/missing-file debug အတွက် `strace` (`-o`, `-ff`, `-1 ENOENT`) / `ltrace` (shared libraries only) ကို ခွဲခြားသုံးပါ။
+2. **Threads & CPU Metrics:** Process တစ်ခုတည်းအတွင်းရှိ threads (`TID`, `ps m`, `top H`) သည် memory/I/O မျှဝေသည်။ `time` (`real - (user + sys)` = wait), `renice` (`-20` မှ `+20`, negative nice ရှောင်ပါ), နှင့် `uptime` load averages (high load ≠ trouble, သို့သော် slow response တွဲလျှင် thrashing စစ်ပါ) ကို နားလည်ပါ။
+3. **Virtual Memory & I/O:** 4 KiB demand paging တွင် Minor Page Fault (RAM) သည် ပုံမှန်ဖြစ်ပြီး Major Page Fault (disk/swap) များလွန်းလျှင် thrashing ဖြစ်သည်။ `vmstat 2` (2nd line မှစဖတ်, `si`/`so`, `us`/`sy`/`id`/`wa`), `iostat -d 2`, `iotop` (`be`/`rt`/`idle`), နှင့် `pidstat` ဖြင့် စစ်ဆေးပါ။
+4. **`cgroups v2`:** Unified single hierarchy (`/sys/fs/cgroup`, `/proc/self/cgroup` တွင် `0::...`) ဖြစ်ပြီး leaf-only rule, `cgroup.subtree_control`, နှင့် `cpu.stat`/`memory.current` ဖြင့် processes အုပ်စုလိုက် ထိန်းချုပ်/တိုင်းတာနိုင်သည်။

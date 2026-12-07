@@ -1,0 +1,243 @@
+[
+  {
+    "id": "L8.1",
+    "titleMy": "ps m ဖြင့် Threads (PID vs TID) နှင့် time (real/user/sys) တိုင်းတာခြင်း",
+    "sectionRefs": ["8.4.2", "8.5.1"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L8.1.1",
+        "titleMy": "Threads စာရင်းနှင့် command CPU time စစ်ဆေးခြင်း",
+        "command": "ps m -o pid,tid,comm | head -n 15 && bash -c 'time ls /etc > /dev/null'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`ps m -o pid,tid,comm` တွင် main thread ၏ `TID` သည် `PID` နှင့် တူနေမည်လား; `time` output တွင် `real`, `user`, `sys` ၃ ခု ဘယ်လိုပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "TID",
+            "hintMy": "ps output တွင် PID နှင့် TID columns ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "real",
+            "hintMy": "time output တွင် real, user, sys lines ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch08.threads-time",
+        "animation": {
+          "scene": "LoadAverageRunQueue",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`top -b -n 1 -H | head -n 15` ဖြင့် batch mode တွင် threads view ကို ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L8.2",
+    "titleMy": "strace ဖြင့် System Calls (openat = 3 vs -1 ENOENT) ဖမ်းယူခြင်း",
+    "sectionRefs": ["8.3.1"],
+    "tier": "A",
+    "requires": ["strace"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L8.2.1",
+        "titleMy": "cat /dev/null နှင့် မရှိသောဖိုင်ကို strace ဖြင့် ယှဉ်စစ်ခြင်း",
+        "command": "strace -e trace=openat,read,close cat /dev/null 2>&1; strace -e trace=openat cat /tmp/no_such_linuxtro_file 2>&1 | tail -n 5",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux minimal VM တွင် strace မပါသေးလျှင် `sudo dnf install -y strace` ဖြင့် အရင် install လုပ်ပါ။",
+        "predictPromptMy": "`/dev/null` ကို ဖွင့်ချိန် `openat` သည် ဘယ် return value (`3`) ပြန်ပြီး မရှိသောဖိုင်တွင် ဘယ် error code (`-1 ENOENT`) ပြန်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "/dev/null",
+            "hintMy": "strace output တွင် /dev/null openat() line ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ENOENT",
+            "hintMy": "မရှိသောဖိုင်အတွက် -1 ENOENT error ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch08.strace",
+        "animation": {
+          "scene": "StraceLineAnatomy",
+          "phases": ["shell-parse", "syscalls", "evidence"]
+        },
+        "breakItMy": "`strace -o /tmp/cat.trace cat /dev/null && tail -n 10 /tmp/cat.trace` ဖြင့် `-o` option ကို စမ်းကြည့်ပါ။",
+        "cleanup": ["rm -f /tmp/cat.trace"],
+        "capturedOn": "Rocky Linux 9/10 VM (with strace)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L8.3",
+    "titleMy": "Page Size, Minor/Major Page Faults နှင့် Load Average စစ်ဆေးခြင်း",
+    "sectionRefs": ["8.5.3", "8.5.4"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L8.3.1",
+        "titleMy": "PAGE_SIZE, uptime load average နှင့် PID 1 page faults စစ်ဆေးခြင်း",
+        "command": "getconf PAGE_SIZE && uptime && ps -o pid,min_flt,maj_flt,comm 1",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`getconf PAGE_SIZE` သည် `4096` (သို့ aarch64 64k) ထွက်မည်ဖြစ်ပြီး `ps -o pid,min_flt,maj_flt` တွင် minor နှင့် major page faults ဘယ်အရာက ပိုများမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "load average:",
+            "hintMy": "uptime output တွင် load average: 1, 5, 15 min ဂဏန်း ၃ ခု ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "MAJFL",
+            "hintMy": "ps output တွင် MINFL နှင့် MAJFL columns ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch08.vmstat-memory",
+        "animation": {
+          "scene": "PageFaultDecision",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`free -h` ဖြင့် total, used, free, buff/cache, available memory ကို ယှဉ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L8.4",
+    "titleMy": "vmstat ဖြင့် Swap Activity (si/so) နှင့် CPU (us/sy/id/wa) စစ်ဆေးခြင်း",
+    "sectionRefs": ["8.5.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L8.4.1",
+        "titleMy": "vmstat 1 3 run ၍ 2nd/3rd interval lines ဖတ်ရှုခြင်း",
+        "command": "vmstat 1 3",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`vmstat 1 3` ၏ ပထမလိုင်းသည် boot-time average ဖြစ်ပြီး ဒုတိယ/တတိယလိုင်းများတွင် idle VM အတွက် `si`, `so` နှင့် `id` တန်ဖိုး ဘယ်လောက်ဝန်းကျင် ဖြစ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "swpd",
+            "hintMy": "vmstat header တွင် swpd, free, buff, cache columns ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "wa",
+            "hintMy": "vmstat CPU header တွင် us, sy, id, wa columns ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch08.vmstat-memory",
+        "animation": {
+          "scene": "VirtualMemory3D",
+          "phases": ["shell-parse", "kernel-path", "state-diff", "evidence"]
+        },
+        "breakItMy": "`vmstat -d | head -n 10` ဖြင့် per-disk I/O counters ကို ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L8.5",
+    "titleMy": "cgroups v2 Unified Hierarchy နှင့် /sys/fs/cgroup Interface စစ်ဆေးခြင်း",
+    "sectionRefs": ["8.6.1", "8.6.2", "8.6.4"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L8.5.1",
+        "titleMy": "လက်ရှိ shell ၏ cgroup v2 path နှင့် cpu.stat / cgroup.controllers ဖတ်ခြင်း",
+        "command": "CG=$(awk -F: '$1==0{print $3}' /proc/self/cgroup) && echo \"0::$CG\" && cat \"/sys/fs/cgroup${CG}/cgroup.controllers\" && cat \"/sys/fs/cgroup${CG}/cpu.stat\"",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Rocky Linux 9/10 တွင် `/proc/self/cgroup` သည် `0::/user.slice/...` ဖြစ်ပြီး `cpu.stat` ထဲတွင် ဘယ် microsecond fields ၃ ခု (`usage_usec`, `user_usec`, `system_usec`) ပါမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "0::/",
+            "hintMy": "cgroups v2 path သည် 0::/ ဖြင့် စတင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "usage_usec",
+            "hintMy": "cpu.stat ထဲတွင် usage_usec, user_usec, system_usec ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch08.cgroups",
+        "animation": {
+          "scene": "CgroupV1VsV2",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`cat \"/sys/fs/cgroup${CG}/pids.current\"` နှင့် `cat \"/sys/fs/cgroup${CG}/memory.max\"` ကို ဆက်စစ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L8.6",
+    "titleMy": "Process Nice Value (PR / NI) နှင့် Open Files (lsof / /proc/$$/fd) စစ်ဆေးခြင်း",
+    "sectionRefs": ["8.2.1", "8.5.2"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L8.6.1",
+        "titleMy": "လက်ရှိ shell ၏ PRI/NI နှင့် open file descriptors စစ်ဆေးခြင်း",
+        "command": "ps -o pid,pri,ni,comm -p $$ && ls -l /proc/$$/fd",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Default shell ၏ `NI` (nice value) သည် `0` ဖြစ်ပြီး `/proc/$$/fd` ထဲတွင် ဘယ် file descriptors (`0`, `1`, `2`) ကို တွေ့ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NI",
+            "hintMy": "ps output တွင် PRI နှင့် NI columns ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "\\b(0|1|2)\\s+->",
+            "hintMy": "/proc/$$/fd တွင် stdin/stdout/stderr symlinks ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch08.threads-time",
+        "animation": {
+          "scene": "LoadAverageRunQueue",
+          "phases": ["shell-parse", "evidence"]
+        },
+        "breakItMy": "`lsof` တပ်ဆင်ထားပါက `lsof -p $$` ဖြင့် `cwd`, `rtd`, `txt`, `mem` နှင့် numeric FDs များကို ယှဉ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": true
+      }
+    ]
+  }
+]
