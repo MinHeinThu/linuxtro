@@ -30,7 +30,7 @@
 
 ## Phase 1 — Contracts, Validation & Shared Engine
 
-- [ ] **T1.1** — Implement Zod schemas (`concept.ts`, `trace.ts`, `lab.ts`, `quiz.ts`, `chapter.ts`, `scene.ts`) per `AGENTS.md` §5  
+- [x] **T1.1** — Implement Zod schemas (`concept.ts`, `trace.ts`, `lab.ts`, `quiz.ts`, `chapter.ts`, `scene.ts`) per `AGENTS.md` §5  
   `feat(schema): add zod schemas for concepts, traces, labs, quizzes, and scenes`
 
 - [ ] **T1.2** — Implement `scripts/check-coverage.ts`, `scripts/validate-content.ts` (including `/dev/loop*` safety rule R5 & warning checks), `npm run test:content`, and enable it in `.github/workflows/deploy.yml`  
