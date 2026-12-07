@@ -75,7 +75,7 @@
 
 ## Phase 3 — Level 2 Real Trace Import
 
-- [ ] **T3.1** — Build `StraceImporter` (`strace -f -tt` parser + syscall-to-layer mapping + unrecognized line preservation) and verify with Rocky Linux `mount` trace  
+- [x] **T3.1** — Build `StraceImporter` (`strace -f -tt` parser + syscall-to-layer mapping + unrecognized line preservation) and verify with Rocky Linux `mount` trace  
   `feat(lab): add strace importer for real vm trace replay`
 
 ---
