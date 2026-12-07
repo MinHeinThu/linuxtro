@@ -1,0 +1,190 @@
+[
+  {
+    "id": "ch01-lab-a",
+    "titleMy": "Process, user, fork/exec ကို Rocky Linux VM တွင် စမ်းသပ်ခြင်း",
+    "sectionRefs": [
+      "1.3.1",
+      "1.3.4",
+      "1.4",
+      "1.5",
+      "1.6"
+    ],
+    "tier": "A",
+    "requires": [
+      "strace"
+    ],
+    "steps": [
+      {
+        "id": "L1.1",
+        "titleMy": "Running processes ကို ကြည့်ခြင်း",
+        "command": "ps -eo pid,ppid,user,comm | head -20",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux တွင် `ps` မရှိလျှင် `sudo dnf install -y procps-ng` ဖြင့် install လုပ်နိုင်သည်။",
+        "predictPromptMy": "PID/PPID/USER/COMMAND column များ မြင်ရမည်လား၊ process တစ်ခုချင်းစီမှာ owner user ရှိမည်လား ခန့်မှန်းပါ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PID",
+            "hintMy": "Header တွင် PID column ပါရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PPID",
+            "hintMy": "Parent process ID ကို PPID column ဖြင့် မြင်ရမည်။"
+          }
+        ],
+        "traceId": "ch01-syscall-read",
+        "animation": {
+          "scene": "ContextSwitchTimeline",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`ps -eo pid,ppid,user,comm | head -5` လို့ ပြောင်းကြည့်ပြီး output line အရေအတွက် ဘာကြောင့် လျော့သွားလဲ စဉ်းစားပါ။",
+        "cleanup": [],
+        "capturedOn": "Simulated only (Rocky Linux VM output not yet captured); run on Rocky Linux VM to verify (R8).",
+        "verifyWith": "ps -eo pid,ppid,user,comm | head -5"
+      },
+      {
+        "id": "L1.2",
+        "titleMy": "fork/exec ကို strace ဖြင့် ခြေရာခံခြင်း",
+        "command": "strace -f -e trace=clone,clone3,execve sh -c ls",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux: `sudo dnf install -y strace`",
+        "predictPromptMy": "`ls` မ run ခင် shell က process အသစ်ဖန်တီးမှု (clone/fork) နှင့် execve ကို တွေ့ရမလား ခန့်မှန်းပါ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "execve",
+            "hintMy": "execve syscall ကို တွေ့ရမည် (program အသစ် load လုပ်ခြင်း)။"
+          }
+        ],
+        "traceId": "ch01-fork-exec-ls",
+        "animation": {
+          "scene": "ForkExecFlow",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`strace -e trace=execve ls` လို့ run ကြည့်ပြီး `-f` မပါလျှင် child process trace ဘာကြောင့် လျော့နိုင်လဲ စဉ်းစားပါ။",
+        "cleanup": [],
+        "capturedOn": "Simulated only (Rocky Linux VM output not yet captured); run on Rocky Linux VM to verify (R8).",
+        "verifyWith": "strace -f -e trace=execve sh -c ls 2>&1 | tail -n 20"
+      },
+      {
+        "id": "L1.3",
+        "titleMy": "Kernel threads ကို စစ်ဆေးခြင်း",
+        "command": "ps -ef | grep '\\[k' | head",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux: `sudo dnf install -y procps-ng`",
+        "predictPromptMy": "Square brackets `[ ... ]` နဲ့ ပေါ်တဲ့ process နာမည်များကို တွေ့ရမလား။ ၎င်းတို့ကို user space program လို့ ယူဆသင့်လား?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "[",
+            "hintMy": "Kernel thread အများစုကို `[k...]` ပုံစံနဲ့ မြင်ရတတ်သည်။"
+          }
+        ],
+        "traceId": "ch01-context-switch",
+        "animation": {
+          "scene": "KernelStackScene",
+          "phases": [
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`ps -ef | head` ကို run ကြည့်ပြီး kernel thread တွေနဲ့ normal process တွေ နာမည်ပုံစံ ဘာကွာလဲ ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Simulated only (Rocky Linux VM output not yet captured); run on Rocky Linux VM to verify (R8).",
+        "verifyWith": "ps -ef | grep \"[kthreadd]\" | head -n 1"
+      },
+      {
+        "id": "L1.4",
+        "titleMy": "UID နှင့် process ownership ကို ကြည့်ခြင်း",
+        "command": "id; echo '---'; ps -o pid,uid,user,comm -p $$",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "Coreutils/procps-ng ပုံမှန်ပါရှိသည်။",
+        "predictPromptMy": "`id` က numeric UID ကို ပြမလား။ `ps` output ထဲက UID နဲ့ username က တူညီသော user ကို ညွှန်မလား ခန့်မှန်းပါ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "uid=",
+            "hintMy": "`id` output တွင် uid=... ကို တွေ့ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "UID",
+            "hintMy": "`ps` header တွင် UID column ပါရမည်။"
+          }
+        ],
+        "traceId": "ch01-syscall-read",
+        "animation": {
+          "scene": "UserSpaceLayers",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`id root` ကို run ကြည့်ပြီး root ၏ UID ဘာဖြစ်လဲ စစ်ပါ (အများအားဖြင့် 0)။",
+        "cleanup": [],
+        "capturedOn": "Simulated only (Rocky Linux VM output not yet captured); run on Rocky Linux VM to verify (R8).",
+        "verifyWith": "id -u; echo \"---\"; ps -o uid= -p $$"
+      },
+      {
+        "id": "L1.5",
+        "titleMy": "PID 1 (init/systemd) ကို အတည်ပြုခြင်း",
+        "command": "cat /proc/1/comm",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux default install တွင် systemd ပါသည်။",
+        "predictPromptMy": "Rocky Linux VM တွင် PID 1 က `systemd` ဖြစ်မလား၊ အခြား init ဖြစ်မလား ခန့်မှန်းပါ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "systemd",
+            "hintMy": "Rocky Linux (systemd based) တွင် PID 1 သည် များသောအားဖြင့် systemd ဖြစ်သည်။"
+          }
+        ],
+        "traceId": "ch01-syscall-read",
+        "animation": {
+          "scene": "UserSpaceLayers",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`ps -p 1 -o pid,comm,args` ကို run ကြည့်ပြီး PID 1 ၏ command line ကို ပိုကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Simulated only (Rocky Linux VM output not yet captured); run on Rocky Linux VM to verify (R8).",
+        "verifyWith": "ps -p 1 -o comm="
+      }
+    ],
+    "simulatedFallback": false
+  }
+]
