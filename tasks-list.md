@@ -34,7 +34,7 @@
 - [x] **T1.1** — Implement Zod schemas (`concept.ts`, `trace.ts`, `lab.ts`, `quiz.ts`, `chapter.ts`, `scene.ts`) per `AGENTS.md` §5  
   `feat(schema): add zod schemas for concepts, traces, labs, quizzes, and scenes`
 
-- [ ] **T1.2** — Implement `scripts/check-coverage.ts`, `scripts/validate-content.ts` (including `/dev/loop*` safety rule R5 & warning checks), `npm run test:content`, and enable it in `.github/workflows/deploy.yml`  
+- [x] **T1.2** — Implement `scripts/check-coverage.ts`, `scripts/validate-content.ts` (including `/dev/loop*` safety rule R5 & warning checks), `npm run test:content`, and enable it in `.github/workflows/deploy.yml`  
   `feat(validation): add checklist coverage and content cross-reference scripts`
 
 - [ ] **T1.3** — Build shared study UI components (`Warning`, `BeyondBook`, `SectionRef`, `TermTooltip`, `ThemeToggle`, `ChapterSidebar` matching `preview.html` design SoT) and `ProgressStore` (Zustand + `localStorage` + JSON export/import)  
