@@ -20,10 +20,12 @@ Chapter 0 (Preface) မှ Chapter 17 (Virtualization) အထိ မကျန်
 5. **Lab Animation (`TraceReplay` + `StraceImporter`)** — Command နောက်ကွယ်မှ shell/syscall/VFS/kernel လုပ်ဆောင်ပုံ။
 6. **Diagnostic Quiz** — အဖြေမှားလျှင် `distractorWhyMy` ဖြင့် အကြောင်းရင်းရှင်းပြ + Spaced Repetition (`1 → 3 → 7` ရက်)။
 
-### 1.1 Explanation Content Standard (Deep, Accurate, Fast Learning)
+### 1.1 Explanation Content Standard & Golden Rule (Deep, Accurate, Zero Omissions)
 
-ဤ site သည် commercial/resale အတွက်မဟုတ်ဘဲ Owner ကိုယ်တိုင် စာအုပ်ကို **မှန်ကန်စွာ၊ နက်နဲစွာ၊ မြန်ဆန်စွာ** နားလည်သင်ယူရန် ဖြစ်သည်။ ထို့ကြောင့် section တစ်ခုချင်းစီ (`content.mdx`) ကို ရေးသားရာတွင်-
-- **Read the actual section in `dokumen 1.pdf` first** — ခန့်မှန်းမရေးဘဲ Brian Ward ၏ true meaning, reasoning ("why"), edge cases, နှင့် warnings အားလုံးကို မပျောက်စေဘဲ မြန်မာဘာသာဖြင့် ရှင်းလင်းပြည့်စုံစွာ ပြန်လည်ရှင်းပြပါ (do not over-compact or water down concepts)။
+ဤ site သည် commercial/resale အတွက်မဟုတ်ဘဲ Owner ကိုယ်တိုင် စာအုပ်ကို **မှန်ကန်စွာ၊ နက်နဲစွာ၊ မြန်ဆန်စွာ** နားလည်သင်ယူရန် ဖြစ်သည်။ ထို့ကြောင့် chapter တိုင်း (Ch 01–17) တွင် အောက်ပါ **Golden Rule** ကို မဖြစ်မနေ လိုက်နာရမည်-
+- **Zero Omissions (`dokumen 1.pdf` First):** စာအုပ်ထဲမှ section တစ်ခုချင်းစီကို တိုက်ရိုက်ဖတ်ပြီး Brian Ward ဖော်ပြထားသမျှ အမျိုးအစားများ (ဥပမာ device 4 မျိုး `b`/`c`/`p`/`s`), options, edge cases, notes, နှင့် warnings အားလုံးကို **တစ်ခုမှ ချန်မထားဘဲ** မြန်မာဘာသာဖြင့် ပြည့်စုံစွာ ရှင်းပြပါ (do not over-compact or drop items)။
+- **Full Quiz & Lab Coverage:** Chapter တစ်ခုချင်းစီ၏ `quiz.json` သည် `checklist.json` ထဲရှိ **section တိုင်း** ကို 100% လွှမ်းခြုံရမည် (`acceptableAnswers` + မြန်မာဂဏန်းဖြင့် English/Burmese နှစ်မျိုးလုံး ဖြေနိုင်ရမည်)။ `labs.json` သည်လည်း chapter ထဲရှိ လက်တွေ့စမ်းသပ်နိုင်သော concepts အားလုံးကို Rocky Linux commands များဖြင့် လွှမ်းခြုံရမည်။
+- **Zero SVG Text Overlap:** Inline SVG နှင့် `DiagramStage` diagram တိုင်းတွင် connector arrows, labels, နှင့် node borders ကြား padding အလုံအလောက် ထားရမည် — စာသားနှင့် မျဉ်း/ဘောင် လုံးဝမထပ်စေရ။
 - **Structure per major section:** (1) Core concept & "Why" Linux designs it this way → (2) Under-the-hood mechanism (user space ↔ kernel/hardware) → (3) Inline `DiagramStage` / architectural SVG visual → (4) Practical Rocky Linux command example → (5) `<Warning>` (book traps) & `<BeyondBook>` (Rocky/modern notes)။
 - **Ethical & Clean Repo:** `dokumen 1.pdf` ကို local reference အဖြစ်သာ သုံးပြီး commit မလုပ်ရ; ကိုယ်ပိုင်မြန်မာရှင်းလင်းချက်နှင့် ကိုယ်ပိုင် SVG diagrams များဖြင့် တည်ဆောက်မည်။
 
