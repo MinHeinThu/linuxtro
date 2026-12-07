@@ -5,22 +5,12 @@ import type { CommandTrace, Lab, Question } from "../../schema";
 import Ch04Content from "./content.mdx";
 import labsRaw from "./labs.json";
 import quizRaw from "./quiz.json";
-import { Chapter4HeroScenes } from "./scenes";
-import {
-  FsckPasses,
-  FstabAnatomy,
-  InodeWalk,
-  LinkCount,
-  MountTheater,
-  PartitionTableEdit,
-  WriteBuffer,
-} from "./scenes2d";
 import tracesRaw from "./traces.json";
 
-type SectionTab = "explain" | "visuals" | "labs" | "quiz";
+type SectionTab = "read" | "labs" | "quiz";
 
 export function Chapter4View() {
-  const [tab, setTab] = useState<SectionTab>("explain");
+  const [tab, setTab] = useState<SectionTab>("read");
 
   const tracesById = useMemo(() => {
     const map = new Map<string, CommandTrace>();
@@ -35,19 +25,20 @@ export function Chapter4View() {
 
   return (
     <div>
-      <div className="pill-row" style={{ marginBottom: 18 }}>
+      <div className="chapter-tabs" role="tablist" aria-label="Chapter 4 sections">
         {(
           [
-            ["explain", "1. Explanation"],
-            ["visuals", "2. 3D & 2D Scenes"],
-            ["labs", `3. Rocky Labs (${labs.length})`],
-            ["quiz", `4. Quiz (${questions.length})`],
+            ["read", "Read & Visuals"],
+            ["labs", `Rocky Labs (${labs.length})`],
+            ["quiz", `Quiz (${questions.length})`],
           ] as const
         ).map(([id, label]) => (
           <button
             key={id}
             type="button"
-            className={`btn btn-ghost${tab === id ? " active-toggle" : ""}`}
+            role="tab"
+            aria-selected={tab === id}
+            className={`chapter-tab${tab === id ? " active" : ""}`}
             onClick={() => setTab(id)}
           >
             {label}
@@ -55,23 +46,10 @@ export function Chapter4View() {
         ))}
       </div>
 
-      {tab === "explain" ? (
-        <article className="card">
+      {tab === "read" ? (
+        <article className="chapter-prose">
           <Ch04Content />
         </article>
-      ) : null}
-
-      {tab === "visuals" ? (
-        <div style={{ display: "grid", gap: 18 }}>
-          <Chapter4HeroScenes />
-          <MountTheater />
-          <InodeWalk />
-          <LinkCount />
-          <FsckPasses />
-          <FstabAnatomy />
-          <WriteBuffer />
-          <PartitionTableEdit />
-        </div>
       ) : null}
 
       {tab === "labs" ? (

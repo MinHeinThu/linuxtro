@@ -1,59 +1,323 @@
+import { Chapter4HeroScenes } from "./scenes";
+import {
+  FsckPasses,
+  FstabAnatomy,
+  InodeWalk,
+  LinkCount,
+  MountTheater,
+  PartitionTableEdit,
+  WriteBuffer,
+} from "./scenes2d";
+
 # Chapter 4 — Disks and Filesystems
 
-Linux တွင် Storage ကို နားလည်ရန် **အထပ် ၃ ထပ် (Three Layers)** ကို အစဉ်အတိုင်း မြင်တတ်ရန် လိုအပ်ပါသည်-
-1. **Block Device / Partition Table** (`fdisk`, `parted`, MBR vs GPT)
-2. **Filesystem & VFS** (`mkfs`, `mount`, `UUID`, `/etc/fstab`, `fsck`, Special Filesystems)
-3. **Volume Abstraction & Internals** (`Swap`, `LVM / device-mapper`, `Inodes & Block Allocation`)
+Linux စနစ်တစ်ခုတွင် storage ကို နားလည်ရန် disk ကို “နေရာတစ်ခုတည်း” အဖြစ် မမြင်ဘဲ **အလွှာ (layers)** အများကြီးအဖြစ် မြင်ရပါမည်။ အပေါ်ဆုံးတွင် user က file/path နဲ့ အလုပ်လုပ်သော်လည်း အောက်ဘက်တွင် partition table, block device, filesystem metadata, kernel cache, mount mapping, volume manager စသည်တို့က တစ်ဆင့်ချင်း တာဝန်ယူနေကြသည်။ Brian Ward ရဲ့ အဓိက point ကလည်း ဒီ layer ခွဲခြားမှုကို မှန်မှန်ကန်ကန် နားလည်ထားရင် disk ပြဿနာ၊ boot/mount ပြဿနာ၊ storage ချဲ့ခြင်းပြဿနာတွေကို စနစ်တကျ ဖြေရှင်းနိုင်သွားမည် ဆိုတာဖြစ်သည်။
+
+ဤအခန်းကို လေ့လာတဲ့အခါ အောက်ပါ မေးခွန်း ၃ ခုကို အမြဲကိုင်ထားပါ။
+- **Data ဘယ်မှာ ရှိလဲ?** (partition / filesystem / LV / file blocks)
+- **Kernel က ဘယ်လို မြင်လဲ?** (block device, VFS mount mapping, device-mapper)
+- **User က ဘယ် path နဲ့ သုံးလဲ?** (`/mnt`, `/etc/fstab`, UUID, mount options)
 
 ---
 
 ## 4.1 Partitioning Disk Devices
 
-Physical disk တစ်လုံးကို တိုက်ရိုက်မသုံးဘဲ **partition table** ဖြင့် အပိုင်းများ ခွဲခြားထားလေ့ရှိပါသည်။ <SectionRef section="4.1.1" />
+Disk တစ်လုံးကို မသုံးခင် အများအားဖြင့် **partition table** နဲ့ အပိုင်းများ ခွဲသတ်မှတ်ကြသည်။ Partition table ဆိုတာ disk ပေါ်က blocks တွေကို ဘယ် range က ဘယ် partition ဖြစ်တယ်ဆိုတာ ရေးထားတဲ့ data structure သာဖြစ်ပြီး filesystem ကိုယ်တိုင် မဟုတ်ပါ။ ဒီကွာခြားချက်က အရေးကြီးသည် — partitioning က နယ်နိမိတ် သတ်မှတ်ခြင်း၊ filesystem creation က အဲဒီနယ်နိမိတ်အတွင်း data structure တည်ဆောက်ခြင်း ဖြစ်သည်။ <SectionRef section="4.1.1" />
 
-- **MBR (Master Boot Record):** ရှေးကျသော စံနှုန်းဖြစ်ပြီး disk အရွယ်အစား 2TB အထိသာ နိုင်နင်းကာ primary partition 4 ခုသာ ခွဲနိုင်ပါသည်။ ၄ ခုထက် ပိုလိုအပ်ပါက တစ်ခုကို **extended partition** အဖြစ် ထားပြီး ၎င်းအထဲတွင် **logical partitions** များ ထပ်ခွဲရပါသည်။
-- **GPT (GUID Partition Table):** ခေတ်သစ် UEFI စနစ်များ၏ စံနှုန်းဖြစ်ပြီး disk ၏ အစနှင့် အဆုံးတွင် backup table ထားရှိကာ partition အရေအတွက် များစွာ ခွဲနိုင်ပါသည်။
+### 4.1.1 Viewing a Partition Table
 
-<Warning title="fdisk vs parted Partition Editing" sectionRef="4.1.2">
-  `fdisk` သည် command များကို memory ထဲတွင်သာ ယာယီပြင်ဆင်ထားပြီး `w` (write) ကို နှိပ်မှ disk ပေါ် တကယ်ရေးသားပါသည်။ သို့သော် `parted` သည် command ရိုက်လိုက်သည်နှင့် disk ပေါ်သို့ **ချက်ချင်း** ရေးသားပြောင်းလဲပစ်သဖြင့် အထူးသတိထားရပါမည်။
+Partition table ကို ကြည့်ရန် `parted -l` (သို့မဟုတ် `fdisk -l`) ကို သုံးနိုင်သည်။ Output ထဲတွင် disk model/size, sector size, partition table type (MBR/msdos သို့မဟုတ် GPT), partition number/start/end/size/type/flags စသည်တို့ကို တွေ့ရမည်။ ဒီနေရာမှာ အရေးကြီးတာက tool output ကို “စာသား” အဖြစ်မကြည့်ဘဲ **disk တစ်ခုချင်းစီမှာ ဘယ် table ရှိလဲ၊ partition ဘယ်နှခုရှိလဲ၊ ဘယ် range ကို ယူထားလဲ** ဆိုတာ ဖတ်တတ်ရန် ဖြစ်သည်။ <SectionRef section="4.1.1" />
+
+```bash
+# partition table များကို ကြည့်ခြင်း (read-only)
+sudo parted -l
+lsblk
+```
+
+### 4.1.2 Modifying Partition Tables (Risk)
+
+Partition table ပြင်ခြင်းသည် command ကိုယ်တိုင်က ရိုးရှင်းနိုင်ပေမဲ့ အမှားလုပ်လျှင် data recovery ခက်ခဲနိုင်သည်။ Partition boundary မှားသွားခြင်း၊ partition ဖျက်မိခြင်း၊ မှား disk ကို ပြင်မိခြင်းတို့ကြောင့် filesystem/location ကို ဆုံးရှုံးနိုင်သည်။ ထို့ကြောင့် ပြင်ခင်မှာ backup၊ target disk မှန်ကန်မှု၊ partition မ mount လုပ်ထားမှုကို စစ်ရမည်။
+
+<Warning title="Partition table ပြင်ခြင်းအန္တရာယ်" sectionRef="4.1.2">
+Partition table ပြောင်းလိုက်လျှင် ရှိပြီးသား filesystem/data ကို access မရအောင် ဖြစ်နိုင်သည်။ မှား disk/မှား partition မပြင်မိအောင် `lsblk`, `blkid`, `findmnt` ဖြင့် target ကို အရင်စစ်ပါ။ အရေးကြီး data ရှိလျှင် backup မရှိဘဲ မလုပ်ပါနှင့်။
 </Warning>
+
+Tool behavior ကလည်း ကွာသည်။ `fdisk` က interactive ဖြစ်ပြီး changes ကို memory ထဲ ယာယီထားကာ `w` နှိပ်မှသာ write လုပ်လေ့ရှိသည်။ `parted` က command အများစုကို ချက်ချင်း write လုပ်နိုင်သည်။ ဒီကွာခြားချက်ကြောင့် production/real disk တွင် ပိုသတိထားရမည်။ <SectionRef section="4.1.2" />
+
+<PartitionTableEdit />
+
+### 4.1.3 Creating a Partition Table
+
+Disk အသစ်/empty disk တစ်ခုတွင် partition table type (ဥပမာ MBR/msdos သို့မဟုတ် GPT) ရွေးပြီး partitions ဖန်တီးနိုင်သည်။ ဥပမာ flow မှာ device ကို ရွေး (`fdisk /dev/sdX`), partition table/partition အသစ် ဖန်တီး, size သတ်မှတ်, type သတ်မှတ်, ပြီးမှ write လုပ်သည်။ အရေးကြီးဆုံးအချက်မှာ **device name မှန်ကန်မှု** နှင့် **write မလုပ်ခင် review** ဖြစ်သည်။ <SectionRef section="4.1.3" />
+
+```bash
+# interactive partition editor (example device only)
+sudo fdisk /dev/loop0
+# parted ကို သုံးလျှင် command တိုင်း၏ effect ကို ပိုသတိထားပါ
+```
+
+### 4.1.4 Disk and Partition Geometry
+
+Traditional spinning disk (HDD) တွင် platter, head, track/sector စသော physical geometry ကြောင့် data ကို ဘယ်လိုနေရာချထားလဲက performance ကို ထိခိုက်နိုင်ခဲ့သည်။ Cylinder/CHS အတွေးအခေါ်က HDD ခေတ်က အရေးပါခဲ့ပေမဲ့ ခေတ်သစ် Linux tooling တွင် sector/LBA အခြေခံ addressing ကို ပိုသုံးသည်။ သို့သော် “disk သည် random-access block device လိုပဲ ဖြစ်တယ်” ဟုသာ မယူဆသင့် — physical layout/seek cost က performance ကို သက်ရောက်နိုင်ကြောင်း Ward က သတိပေးသည်။ <SectionRef section="4.1.4" />
+
+### 4.1.5 Solid-State Disks (SSDs)
+
+SSD တွင် moving head မရှိသဖြင့် random seek ပြဿနာ ပုံစံက HDD နဲ့ မတူပါ။ ဒါပေမဲ့ SSD ကို page/chunk အလိုက် ဖတ်/ရေးလုပ်တတ်ပြီး partition/data alignment မကောင်းလျှင် အပို read/write (read-modify-write) ဖြစ်နိုင်သည်။ ထို့ကြောင့် SSD တွင် partition alignment သည် အရေးကြီးနိုင်သည် (ဥပမာ partition start ကို MiB boundary သို့ 2048 sectors စသည်ဖြင့် ချိန်ညှိခြင်း)။ စွမ်းဆောင်ရည်ကောင်းဖို့ disk type ကိုလိုက်၍ partitioning ကို ဂရုစိုက်ရမည်။ <SectionRef section="4.1.5" />
+
+
 
 ---
 
-## 4.2 Filesystems & Mounting (`Mount Theater`)
+## 4.2 Filesystems
 
-Partition တစ်ခုပေါ်တွင် <TermTooltip term="mkfs" meaningMy="Filesystem structure (superblock, inode table, data blocks) ကို တည်ဆောက်ပေးသော utility" sectionRef="4.2.2" /> ဖြင့် filesystem တည်ဆောက်ပြီးသော်လည်း directory tree ထဲတွင် တိုက်ရိုက် မမြင်ရသေးပါ။ <SectionRef section="4.2.3" />
+Partition တစ်ခုသည် နယ်နိမိတ်သာဖြစ်ပြီး ထိုနယ်နိမိတ်အတွင်း files/directories ကို သိမ်းရန် **filesystem** လိုအပ်သည်။ Filesystem က filename, directory hierarchy, metadata, permissions, timestamps, block mapping စသည်တို့ကို စနစ်တကျ ထိန်းသိမ်းပေးသော data structure + rules ဖြစ်သည်။ Linux kernel က VFS (Virtual File System) layer မှတစ်ဆင့် filesystem အမျိုးမျိုးကို တစ်ပြေးညီအသုံးပြုနိုင်အောင် abstraction ပေးထားသည်။ <SectionRef section="4.2.1" />
 
-<Warning title="mkfs Data Destruction" sectionRef="4.2.2">
-  Partition တစ်ခုပေါ်တွင် `mkfs` ကို တစ်ကြိမ်သာ run ရပါမည်။ Data ရှိပြီးသား partition ပေါ်တွင် `mkfs` ထပ် run ပါက မူလ filesystem နှင့် file များအားလုံး ပျက်စီးသွားပါမည်။
+### 4.2.1 Filesystem Types
+
+Linux တွင် ext4, xfs, btrfs, vfat, iso9660 စသည့် filesystem အမျိုးမျိုး ရှိနိုင်သည်။ ext4 သည် Linux native filesystem မျိုးဆက် (ext2/ext3 ဆက်ခံ) အဖြစ် တွင်ကျယ်သည်။ တချို့ filesystem များသည် compatibility (FAT/ISO9660) အတွက်၊ တချို့သည် performance/feature (XFS, Btrfs) အတွက် အသုံးပြုကြသည်။ Filesystem type က data ကို disk ပေါ် ဘယ်ပုံစံသိမ်းမလဲ၊ recovery/feature/support ဘယ်လိုရှိမလဲကို ဆုံးဖြတ်သည်။ <SectionRef section="4.2.1" />
+
+### 4.2.2 Creating a Filesystem
+
+Partition ပြီးပါက `mkfs` (ဥပမာ `mkfs.ext4`, `mkfs -t ext4`) ဖြင့် filesystem တည်ဆောက်နိုင်သည်။ mkfs သည် superblock, inode table, block groups/bitmaps စသည့် filesystem metadata structures ကို device ပေါ် ရေးဆွဲတည်ဆောက်သည်။ ဒါကြောင့် mkfs သည် “format” လုပ်ခြင်းသာမက **filesystem structure အသစ် ဖန်တီးခြင်း** ဖြစ်ပြီး ရှိပြီးသား data structure ကို ဖျက်နိုင်သည်။ <SectionRef section="4.2.2" />
+
+<Warning title="mkfs သည် data structure ကို ပြန်ဖန်တီးသည်" sectionRef="4.2.2">
+`mkfs` ကို မလိုအပ်ဘဲ run ခြင်း၊ မှား partition ပေါ် run ခြင်းသည် filesystem metadata ကို အသစ်ရေးသွားနိုင်ပြီး data access ဆုံးရှုံးစေနိုင်သည်။ run ခင် device ကို `lsblk -f`/`blkid` နဲ့ ထပ်စစ်ပါ။
 </Warning>
 
-Linux သည် Windows ကဲ့သို့ `C:`, `D:` drive letter များ ခွဲမထားဘဲ `/` မှ စတင်သော **directory tree တစ်ခုတည်း** အောက်တွင် ပေါင်းစည်းထားပါသည်။ ထို့ကြောင့် <TermTooltip term="mount point" meaningMy="Filesystem အသစ်ကို တွဲချိတ်ရန် ရွေးချယ်ထားသော directory (ဥပမာ /mnt)" sectionRef="4.2.3" /> တစ်ခုပေါ်သို့ `mount` လုပ်သည့်အခါ **ဖိုင်များကို copy ကူးခြင်း မဟုတ်ဘဲ** kernel ၏ **VFS (Virtual File System)** က mapping တစ်ခု ဖန်တီးပေးလိုက်ခြင်းသာ ဖြစ်ပါသည်။
+```bash
+# example only (lab တွင် loop device ကိုသာ သုံးပါ)
+sudo mkfs -t ext4 /dev/loop0p1
+```
 
-- **UUID & `blkid` (<SectionRef section="4.2.4" />):** Disk port ပြောင်းပါက `/dev/sda` ↔ `/dev/sdb` နာမည်များ ပြောင်းနိုင်သော်လည်း superblock ထဲရှိ **UUID** သည် အမြဲတည်ရှိသဖြင့် `/etc/fstab` တွင် UUID ကို သုံးသင့်ပါသည်။
-- **Buffering & `sync` (<SectionRef section="4.2.5" />):** Kernel သည် write များကို RAM page cache ထဲတွင် စုထားပြီး `umount` သို့မဟုတ် `sync` ခေါ်မှ disk ပေါ်သို့ အပြည့်အဝ ချရေးပါသည်။
+### 4.2.3 Mounting a Filesystem
 
-<Warning title="Never Run fsck on a Mounted Filesystem" sectionRef="4.2.11">
-  Mounted ဖြစ်နေဆဲ filesystem ပေါ်တွင် `fsck` ကို **လုံးဝ** မ run ပါနှင့်။ Kernel နှင့် `fsck` နှစ်ခုလုံးက disk metadata ကို တစ်ပြိုင်နက် ပြင်ဆင်မိပါက filesystem ပျက်စီးနိုင်ပါသည်။ Read-only စစ်ဆေးလိုလျှင် `umount` လုပ်ပြီးမှ `fsck -n` ကို သုံးပါ။
+Filesystem တည်ဆောက်ပြီးတိုင်း ချက်ချင်း သုံးလို့မရသေးပါ။ Linux တွင် filesystem ကို directory tree ထဲသို့ **mount** လုပ်မှ file များကို path ဖြင့် ဝင်ရောက်အသုံးပြုနိုင်သည်။ Mount လုပ်ရာတွင် အနည်းဆုံး သိရမည့်အချက်များက source device/filesystem, filesystem type (တချို့အခြေအနေတွင် auto), mount point directory တို့ဖြစ်သည်။ 
+
+အဓိက mental model က — mount သည် file တွေကို copy မကူးပါ။ Kernel ၏ VFS က mount point directory (`/mnt` စသည်) ကို target filesystem ၏ root နဲ့ mapping ချိတ်ပေးခြင်းသာ ဖြစ်သည်။ ထို့ကြောင့် mounted ဖြစ်ပြီးနောက် `/mnt/readme.txt` ကို ဖွင့်ခြင်းဟု ဆိုပေမဲ့ အမှန်တွင် VFS က path resolution လုပ်ပြီး device filesystem ပေါ်က inode/data ကို ရောက်သွားခြင်းဖြစ်သည်။ <SectionRef section="4.2.3" />
+
+<MountTheater />
+
+```bash
+sudo mkdir -p /mnt
+sudo mount /dev/loop0p1 /mnt
+findmnt /mnt
+```
+
+### 4.2.4 Filesystem UUID
+
+Device name (`/dev/sda1`, `/dev/sdb1`) သည် boot/order/hardware change ကြောင့် ပြောင်းနိုင်သည်။ ထို့ကြောင့် filesystem ကို နာမည်နဲ့သာ မှီခိုခြင်းသည် အန္တရာယ်ရှိနိုင်သည်။ Filesystem ကို ဖန်တီးချိန်တွင် UUID ကဲ့သို့ unique identifier ကို ပေးထားတတ်ပြီး `blkid` ဖြင့် ကြည့်နိုင်သည်။ fstab သို့မဟုတ် mount command တွင် UUID သုံးခြင်းက ပိုတည်ငြိမ်စေသည်။ <SectionRef section="4.2.4" />
+
+```bash
+sudo blkid
+sudo mount UUID="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" /mnt
+```
+
+### 4.2.5 Disk Buffering, Caching, and Filesystems
+
+Linux kernel သည် disk I/O performance ကို မြှင့်ရန် page cache/buffer cache ကို သုံးသည်။ Application က `write()` လုပ်လိုက်တိုင်း disk ပေါ် ချက်ချင်း ရေးတတ်သည် မဟုတ်ဘဲ RAM ထဲတွင် dirty pages အဖြစ် ယာယီထားတတ်သည်။ နောက်မှ kernel က flush လုပ်ချိန် (sync, umount, memory pressure, periodic writeback) တွင် disk သို့ ရေးသည်။
+
+ဒီအချက်က အသုံးပြုသူအတွက် အကျိုးရှိသလို သတိလည်းထားရမည်။ အကြောင်းမဲ့ power loss ဖြစ်လျှင် မ flush ရသေးသော data ပျက်နိုင်သည်။ `sync` သည် dirty data များကို disk သို့ push လုပ်ရန် တောင်းဆိုသည်။ `umount` လုပ်ချိန်တွင်လည်း filesystem ကို clean state ဖြစ်အောင် flush/sync လုပ်မှု ပါဝင်သည်။ <SectionRef section="4.2.5" />
+
+<WriteBuffer />
+
+### 4.2.6 Filesystem Mount Options
+
+`mount` ၏ behavior ကို options ဖြင့် ပြောင်းနိုင်သည်။ Options များကို short form (`-r`, `-n`, `-t`) သို့မဟုတ် `-o` option list ဖြင့် ပေးနိုင်ပြီး၊ general options နှင့် filesystem-specific options ဟူ၍ ခွဲမြင်ရမည်။ ဥပမာ `ro/rw`, `exec/noexec`, `suid/nosuid`, `defaults` စသည်တို့သည် အသုံးများသည်။ 
+
+Option တစ်ခုချင်းစီသည် security/behavior/performance ကို သက်ရောက်နိုင်သည်။ ဥပမာ `ro` သည် read-only ဖြစ်စေပြီး မတော်တဆ write မဖြစ်အောင် ကာကွယ်ရာတွင် အသုံးဝင်နိုင်သည်။ `exec/noexec` သည် mount ထဲက binary execution ကို ထိန်းနိုင်သည်။ Option များကို မှန်ကန်စွာ မသုံးလျှင် mount fail ဖြစ်နိုင်သလို အန္တရာယ်လည်း တိုးနိုင်သည်။ <SectionRef section="4.2.6" />
+
+### 4.2.7 Remounting a Filesystem
+
+Mounted filesystem ၏ options ကို ပြောင်းလိုပါက unmount/mount အသစ်လုပ်မလဲ၊ အခြေအနေတချို့တွင် `remount` သုံးနိုင်သည်။ အထူးသဖြင့် read-only အခြေအနေမှ read-write ပြန်ပြောင်းရန် (ဥပမာ recovery/maintenance context) တွင် အသုံးဝင်နိုင်သည်။ 
+
+ဥပမာ root filesystem ကို read-write ပြန် mount လိုလျှင် `mount -n -o remount /` ပုံစံကို သုံးနိုင်သည် (`-n` သည် `/etc/mtab`/mount state write-back ကိစ္စကြောင့် root read-only အခြေအနေတွင် အရေးပါနိုင်သည်)။ မည်သို့ပင်ဆိုစေ remount သည် underlying data ကို မပြောင်းဘဲ mount options/mode ကို ပြောင်းခြင်းဖြစ်ကြောင်း နားလည်ထားရမည်။ <SectionRef section="4.2.7" />
+
+```bash
+# example
+sudo mount -o remount,ro /mnt
+sudo mount -o remount,rw /mnt
+```
+
+
+### 4.2.8 The /etc/fstab Filesystem Table
+
+System boot တစ်ခုစီမှာ mount command ကို လက်နဲ့ ထပ်ခါထပ်ခါ ရိုက်မနေစေရန် Linux သည် `/etc/fstab` (filesystem table) ထဲတွင် filesystem entries များကို သိမ်းထားသည်။ fstab သည် ရိုးရှင်းသော text file ဖြစ်ပြီး တစ်ကြောင်းစီက filesystem/mount mapping တစ်ခုကို ဖော်ပြသည်။ Field 6 ခုမှာ (1) device/UUID, (2) mount point, (3) filesystem type, (4) options, (5) dump, (6) fsck/pass order ဖြစ်သည်။ <SectionRef section="4.2.8" />
+
+`mount -a` က fstab ထဲရှိ (noauto မဟုတ်သော/သင့်လျော်သော) entries များကို mount လုပ်ရန် အသုံးဝင်သည်။ fstab ကို ပြင်တဲ့အခါ syntax error သို့မဟုတ် မှား option ကြောင့် boot/mount ပြဿနာ ဖြစ်နိုင်သဖြင့် သတိထားရမည်။ `/` root entry မှားလျှင် system boot ပြဿနာတက်နိုင်သည်။ <SectionRef section="4.2.8" />
+
+<FstabAnatomy />
+
+```bash
+# fstab entry များကို စမ်းသပ် mount (boot မလုပ်ခင် စစ်ရန် အသုံးဝင်)
+sudo mount -a
+findmnt --verify
+```
+
+### 4.2.9 Alternatives to /etc/fstab
+
+`/etc/fstab` သည် ရိုးရာနည်းလမ်းဖြစ်သော်လည်း တစ်ခုတည်းမဟုတ်ပါ။ အချို့စနစ်များတွင် `/etc/fstab.d/` directory ထဲ၌ filesystem တစ်ခုချင်းစီအတွက် config file ခွဲထားနိုင်သည် (configuration directory pattern)။ နောက်ထပ်နည်းလမ်းမှာ systemd mount units (`.mount`/`.automount`) ကို အသုံးပြုခြင်း ဖြစ်သည်။ သို့သော် systemd mount unit အများစုသည် fstab entry မှ generate/derive လုပ်ထားတတ်သဖြင့် fstab နှင့် systemd နှစ်ခုသည် လုံးဝကွဲပြားနေသည်ဟု မယူဆသင့်ပါ။ <SectionRef section="4.2.9" />
+
+### 4.2.10 Filesystem Capacity
+
+Mounted filesystem များ၏ size/usage ကို `df` ဖြင့် ကြည့်နိုင်သည်။ `df` output တွင် filesystem device, total blocks, used, available, use%, mount point စသည်တို့ ပါတတ်သည်။ လူဖတ်လွယ်အောင် `df -h` ကို မကြာခဏ သုံးကြသည်။ အရေးကြီးသော အချက်တစ်ခုမှာ available space သည် total-used နဲ့ တိုက်ရိုက်တူနေမည်မဟုတ်တတ်ခြင်း ဖြစ်သည် — အကြောင်းမှာ filesystem က reserved blocks (superuser အတွက်) ကို ထားတတ်သောကြောင့် ဖြစ်သည်။ ဒီ reserved space က system disk ပြည့်လုနီးချိန်တွင် root process များ အလုပ်လုပ်နိုင်ရန် buffer အဖြစ် အကူအညီပေးနိုင်သည်။ <SectionRef section="4.2.10" />
+
+Filesystem တစ်ခုလုံး ဘယ်လောက်ပြည့်နေသလဲကို `df` က ပြပြီး၊ directory/file များက ဘယ်လောက်နေရာယူနေသလဲကို `du` က ပြသည်။ Disk ပြည့်သွားတဲ့အခါ `du -sh *` သို့မဟုတ် `du` + sort ပုံစံများနဲ့ space hogs ကို ရှာနိုင်သည်။ `df` သည် filesystem-level view၊ `du` သည် directory content view ဟု ခွဲမှတ်ပါ။ <SectionRef section="4.2.10" />
+
+```bash
+df -h
+df -h /mnt
+du -sh /var/* 2>/dev/null | sort -h | tail
+```
+
+### 4.2.11 Checking and Repairing Filesystems
+
+Filesystem သည် disk ပေါ်ရှိ metadata database (superblock, inode table, bitmaps, directory structures) အပေါ် မူတည်၍ အလုပ်လုပ်သည်။ ပုံမှန်အားဖြင့် kernel သည် mounted filesystem ကို ယုံကြည်ပြီး အသုံးပြုသည်။ ဒါပေမဲ့ power loss, crash, bad hardware, unsafe shutdown စသည့်အခြေအနေများကြောင့် metadata inconsistency ဖြစ်နိုင်သည်။ ထို့ကြောင့် `fsck` (filesystem check) ကို လိုအပ်သလို အသုံးပြုရသည်။ <SectionRef section="4.2.11" />
+
+`fsck` သည် filesystem type အလိုက် implementation (ဥပမာ ext4 အတွက် `e2fsck`) ကို ခေါ်သုံးတတ်သည်။ manual mode တွင် pass အဆင့်များဖြင့် inode/block/directory/link count/summary များကို စစ်ဆေးသည်။ သို့သော် အလွန်အရေးကြီးသော စည်းကမ်းမှာ — **mounted filesystem ပေါ်တွင် fsck မ chạy/run ရ**။ မဟုတ်လျှင် kernel နှင့် fsck တို့ disk metadata ကို အပြိုင်ပြင်နိုင်ပြီး ပိုပျက်စီးနိုင်သည်။ <SectionRef section="4.2.11" />
+
+<Warning title="Mounted filesystem ပေါ်တွင် fsck မလုပ်ပါ" sectionRef="4.2.11">
+`fsck` ကို run မီ target filesystem ကို unmount လုပ်ပါ (`umount /dev/...` သို့မဟုတ် mountpoint)။ Read-only check လိုလျှင် `fsck -n` ကို သုံးနိုင်သည်။ Busy/mounted state တွင် repair run ခြင်းသည် filesystem corruption ကို ဆိုးစေနိုင်သည်။
 </Warning>
+
+Pass အမြင်အရ fsck သည် inodes/blocks/sizes, directory structure, directory connectivity, reference counts, summary information/cyl groups စသည်တို့ကို အဆင့်ဆင့် စစ်သည်။ directory entry ဆုံးရှုံးနေသော inode များကို `lost+found` ထဲ reconnect လုပ်နိုင်သည်။ ext3/ext4 က journaling ကြောင့် corruption အန္တရာယ် လျော့နိုင်ပေမဲ့ စစ်ဆေးမှု လုံးဝမလိုဟု မဆိုနိုင်ပါ။ <SectionRef section="4.2.11" />
+
+<FsckPasses />
+
+```bash
+# read-only check (example)
+sudo umount /dev/loop0p1
+sudo fsck -n /dev/loop0p1
+```
+
+### 4.2.12 Special-Purpose Filesystems
+
+Filesystem အားလုံးက disk storage ကို ကိုယ်စားမပြုပါ။ Linux/Unix တွင် special-purpose virtual filesystems များက system state/interface ကို file tree ပုံစံဖြင့် ဖော်ပြပေးသည်။ ဥပမာ `proc` (`/proc`) သည် process/kernel info အချို့ကို ဖိုင်ပုံစံနဲ့ expose လုပ်သည်၊ `sysfs` (`/sys`) သည် device/kernel objects ကို ဖော်ပြသည်၊ `tmpfs` သည် RAM/swap-backed temporary filesystem ဖြစ်ပြီး `/run` စသည်တို့တွင် အသုံးများသည်။ ထို့အပြင် `devtmpfs`/device nodes, `squashfs`, `overlay` ကဲ့သို့ runtime/container/read-only use cases များလည်း ရှိသည်။ <SectionRef section="4.2.12" />
+
+ဒီအချက်က Linux ၏ အရေးကြီးသော အယူအဆတစ်ခုကို ပြသည် — “everything is a file” ဆိုတာ file တိုင်း disk ပေါ်ရှိ regular file ဖြစ်သည် မဟုတ်ဘဲ၊ kernel/system interface များကိုလည်း filesystem namespace မှတစ်ဆင့် ကိုင်တွယ်နိုင်အောင် ပြုလုပ်ထားခြင်း ဖြစ်သည်။ <SectionRef section="4.2.12" />
 
 ---
 
-## 4.3 Swap Space & 4.4 LVM
+## 4.3 Swap Space
 
-- **Swap (<SectionRef section="4.3.1" />–<SectionRef section="4.3.3" />):** RAM ပြည့်ချိန်တွင် memory page များကို ယာယီရွှေ့ထားရန် swap partition သို့မဟုတ် swap file (`chmod 600` + `mkswap` + `swapon`) ကို သုံးပါသည်။
-- **LVM (<SectionRef section="4.4" />–<SectionRef section="4.4.3" />):** Physical Volume (`PV`) များကို Volume Group (`VG`) pool အဖြစ် ပေါင်းပြီး Logical Volume (`LV`) များ ခွဲထုတ်ကာ `lvresize -r` ဖြင့် flexible ဖြစ်စွာ ချဲ့ထွင်နိုင်ပါသည်။ Kernel ထဲတွင် **device-mapper** (`dmsetup table`) က PE mapping ကို ကိုင်တွယ်ပေးပါသည်။
+RAM မလုံလောက်သောအခါ Linux kernel သည် memory pages အချို့ကို disk-backed swap space သို့ ရွှေ့နိုင်သည်။ Swap က RAM ကို အစားထိုးအမှန် မဟုတ်ပေမဲ့ memory pressure ကို လျှော့ချပေးနိုင်ပြီး system အချို့ကို OOM (out-of-memory) အခြေအနေမှ ရှောင်ကွင်းရာတွင် အကူအညီပေးနိုင်သည်။ Swap ကို dedicated partition သို့မဟုတ် regular file အဖြစ် တည်ဆောက်နိုင်သည်။ <SectionRef section="4.3.1" />
 
-<Warning title="Swap OOM & LVM lvremove / Shrink" sectionRef="4.4.2">
-  General-purpose machine တွင် swap လုံးဝမရှိပါက memory ပြည့်ချိန်တွင် **OOM killer** က process များကို kill လုပ်နိုင်ပါသည်။ ထို့အပြင် `lvremove` တွင် `vg/lv` slash syntax ကို သတိထားရန်နှင့် mounted ext4 ကို shrink မလုပ်ရန် (Rocky Linux ၏ default XFS သည် shrink လုံးဝမရပါ) အထူးသတိပြုပါ။
+### 4.3.1 Using a Disk Partition as Swap Space
+
+Partition တစ်ခုကို swap အဖြစ်သုံးရန် အရင် partition ကို သေချာစွာ ရွေးပြီး empty/အသုံးမပြုနေကြောင်း စစ်ရမည်။ ပြီးနောက် `mkswap` ဖြင့် swap signature/header ရေးပြီး `swapon` ဖြင့် kernel ထံ register လုပ်သည်။ fstab ထဲတွင် entry ထည့်ထားလျှင် boot အချိန်တွင် အလိုအလျောက် တက်နိုင်သည်။ <SectionRef section="4.3.1" />
+
+```bash
+sudo mkswap /dev/loop0p2
+sudo swapon /dev/loop0p2
+swapon --show
+```
+
+### 4.3.2 Using a File as Swap Space
+
+Disk repartition မလုပ်ချင်သောအခါ swap file ကိုလည်း သုံးနိုင်သည်။ file တစ်ခုကို သတ်မှတ် size ဖြင့် ဖန်တီး (`fallocate` သို့မဟုတ် `dd`)၊ permission ကန့်သတ် (`chmod 600`), `mkswap` ပြီး `swapon` လုပ်နိုင်သည်။ ဤနည်းသည် လွယ်ကူပေမဲ့ filesystem ပေါ်အခြေခံသဖြင့် performance/fragmentation စဉ်းစားစရာ ရှိနိုင်သည်။ <SectionRef section="4.3.2" />
+
+```bash
+sudo fallocate -l 512M /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+```
+
+### 4.3.3 How Much Swap Do You Need?
+
+Swap size ကို အတိအကျ rule တစ်ခုတည်းနဲ့ မဆုံးဖြတ်နိုင်ပါ။ ယခင်က RAM ၏ 2x ဟု ပြောလေ့ရှိသော်လည်း RAM size ကြီးလာမှု၊ workload ပုံစံ၊ hibernation လိုအပ်မှု၊ performance tolerance တို့အပေါ် မူတည်သည်။ RAM များပြီး workload နည်းလျှင် swap နည်းနိုင်သည်။ RAM နည်းပြီး memory spikes ရှိလျှင် swap သည် အသက်ကယ်နိုင်သည်။ သို့သော် swap များလွန်းလို့ disk thrash ဖြစ်နေသည်ဆိုရင် performance ဆိုးဝါးနိုင်ပြီး RAM တိုးခြင်း သို့မဟုတ် workload လျှော့ခြင်းက ပိုမှန်နိုင်သည်။ <SectionRef section="4.3.3" />
+
+<Warning title="Swap မရှိခြင်းနှင့် memory pressure" sectionRef="4.3.3">
+RAM ပြည့်ပြီး reclaim/swap လုပ်စရာ မရှိသောအခါ Linux kernel သည် OOM killer ဖြင့် process များကို terminate လုပ်နိုင်သည်။ Swap size ကို workload အလိုက် သတ်မှတ်ပါ (အနည်းဆုံး safety margin ရှိအောင် စဉ်းစားပါ)။
 </Warning>
+
 
 ---
 
-## 4.6 Inside a Traditional Filesystem (Inodes)
+## 4.4 Logical Volume Manager (LVM)
 
-Directory တစ်ခုဆိုသည်မှာ filename နှင့် **inode number** ကို တွဲပေးထားသော lookup table တစ်ခုသာ ဖြစ်ပါသည်။ Root directory `/` ၏ inode သည် `2` ဖြစ်ပြီး `rm` သည် directory entry ကို **unlink** လုပ်၍ **link count** ကို လျှော့ချခြင်းသာ ဖြစ်ပါသည်။ <SectionRef section="4.6.1" /> <SectionRef section="4.6.3" />
+Traditional partitioning သည် ရိုးရှင်းပေမဲ့ ပြောင်းလွယ်ပြင်လွယ်မှု ကန့်သတ်နိုင်သည်။ Disk တစ်လုံးထဲက partition များကို နောက်ပိုင်း ပြန်ချဲ့/ပြန်ရွှေ့/ပေါင်းစည်းရန် ခက်ခဲတတ်သည်။ LVM (Logical Volume Manager) က ဒီပြဿနာကို physical storage များအပေါ်တွင် abstraction layer တစ်ခု ထပ်ပေးသည်။
 
-<BeyondBook title="Rocky Linux Lab Environment Safety">
-  ဤအခန်း၏ လက်တွေ့ Lab များ (L4.1–L4.12) ကို Rocky Linux VM ၏ အဓိက disk (`/dev/sda`, `/dev/nvme*`) ပေါ်တွင် မစမ်းသပ်ဘဲ file-backed **`/dev/loop*`** device များပေါ်တွင်သာ စမ်းသပ်ပါမည်။ `/etc/fstab` ပြင်ဆင်သည့် lab တွင်လည်း backup + restore မဖြစ်မနေ ပါဝင်ပါသည်။
-</BeyondBook>
+အခြေခံ idea က — Physical Volumes (PVs) များကို Volume Group (VG) တစ်ခုအဖြစ် ပေါင်းပြီး၊ VG ထဲမှ Logical Volumes (LVs) များကို လိုသလောက် ခွဲယူအသုံးပြုခြင်း ဖြစ်သည်။ LV ကို filesystem တစ်ခု mount လုပ်သလို mount လုပ်နိုင်သည်။ ဆိုလိုသည်မှာ application/filesystem ဘက်က LV ကို block device တစ်ခုလိုမြင်ပြီး၊ အောက်ဘက်တွင် LVM က PV များပေါ် mapping ကို စီမံပေးသည်။ <SectionRef section="4.4" />
+
+### 4.4.2 Working with LVM
+
+LVM workflow ကို အဆင့်ဆင့်မြင်ရင် ပိုရှင်းသည်။ (1) disk/partition များကို PV အဖြစ် initialize လုပ် (`pvcreate`) (2) PV များကို VG အဖြစ် စု (`vgcreate`/`vgextend`) (3) VG ထဲမှ LV ဖန်တီး (`lvcreate`) (4) LV ပေါ်တွင် filesystem တည်ဆောက်ပြီး mount လုပ်။ နောက်ပိုင်း size ပြောင်းလိုလျှင် `lvextend/lvreduce/lvresize` နှင့် filesystem resize tools (`resize2fs`, `xfs_growfs` စသည်) ကို တွဲသုံးရတတ်သည်။ <SectionRef section="4.4.2" />
+
+LVM ၏ အားသာချက်က flexibility ဖြစ်သည်။ ဥပမာ VG ထဲ space ရှိသေးလျှင် LV ကို ချဲ့နိုင်သည်၊ disk အသစ်ထပ်ထည့်ပြီး VG ကို ချဲ့ကာ LV များကို ပိုနေရာပေးနိုင်သည်။ သို့သော် abstraction များတက်လာသည့်အတွက် `lsblk`, `pvs/vgs/lvs`, `blkid`, `mount`/`findmnt` တို့ကို သုံးပြီး “ဘယ် layer မှာ ဘာဖြစ်နေတယ်” ကို ခြေရာခံတတ်ဖို့ လိုသည်။ <SectionRef section="4.4.2" />
+
+<Chapter4HeroScenes />
+
+```bash
+# LVM inspection commands (example)
+sudo pvs
+sudo vgs
+sudo lvs
+lsblk
+```
+
+<Warning title="LVM အမည်/ဖျက်ခြင်း/resize ကို သတိထားပါ" sectionRef="4.4.2">
+`lvremove`/`vgremove`/`pvremove` သည် data access path ကို ဖျက်နိုင်သည်။ LV ကို shrink လုပ်ရာတွင် filesystem type နှင့် mount state ကို သေချာစစ်ရမည် (ဥပမာ XFS ကို shrink မလုပ်နိုင်)။ မှား target ကို မရွေးမိအောင် အမည်များကို `lvs/vgs/pvs` နဲ့ အရင်အတည်ပြုပါ။
+</Warning>
+
+### 4.4.3 LVM Implementation (device-mapper)
+
+LVM ကို နားလည်ရန် user-space tools နှင့် kernel mapping layer ကို ခွဲမြင်ရမည်။ `pvcreate/lvcreate/vgchange` စသည့် LVM tools များသည် metadata ကို စီမံပြီး kernel ထံ “ဒီ logical device ကို ဘယ် physical extents တွေနဲ့ map လုပ်ရမလဲ” ဆိုတာ ပြောပေးသည်။ Linux kernel ဘက်တွင် အဓိကအားဖြင့် **device-mapper** (`dm-*`) က mapping ကို လက်ခံအသုံးချပြီး logical block device တစ်ခုကို ဖန်တီးပေးသည်။ <SectionRef section="4.4.3" />
+
+ဒီကြောင့် `/dev/mapper/...` သို့မဟုတ် `/dev/<vg>/<lv>` ကို မြင်ရသော်လည်း အောက်ဘက်မှာ physical disk/partition (PV) များပေါ် extent mapping ရှိနေတတ်သည်။ `dmsetup` က mapping table ကို ကြည့်ရာတွင် အသုံးဝင်သည်။ LVM သည် “magic storage” မဟုတ်ဘဲ metadata + mapping rules + kernel device-mapper ၏ ပေါင်းစပ်မှုဖြစ်ကြောင်း နားလည်ထားရမည်။ <SectionRef section="4.4.3" />
+
+```bash
+# device-mapper mapping ကို ကြည့်ခြင်း (example)
+sudo dmsetup ls
+sudo dmsetup table
+```
+
+## 4.5 Looking Forward: Disks and User Space
+
+ဤအခန်းတွင် disk/partition/filesystem/LVM/swap/inode အခြေခံများကို Linux system administrator/user တစ်ဦးအတွက် လိုအပ်သည့် အမြင်နဲ့ ဖော်ပြခဲ့သည်။ နောက်အခန်းများ/နောက်ပိုင်း topics များတွင် boot process, user-space service startup, device discovery (udev), mounting automation, container/overlay storage စသည်တို့က ဒီ storage အခြေခံပေါ်တွင် ထပ်တက်လာမည်။ Disk/filesystem ကို layer များဖြင့် တွေးတတ်လာလျှင် နောက် system topics များလည်း ပိုနားလည်လွယ်လာမည်။ <SectionRef section="4.5" />
+
+---
+
+## 4.6 Inside a Traditional Filesystem
+
+Filesystem ကို “files and folders” အဖြစ်သာ မမြင်ဘဲ အတွင်းပိုင်း structure အဖြစ်ပါ မြင်နိုင်ရင် `rm`, hard link, space usage, corruption, recovery စသည့် အပြုအမူများ ပိုရှင်းလာမည်။ Traditional Unix-style filesystem တစ်ခုတွင် အဓိကအားဖြင့် **superblock**, **inode table**, **data blocks** (and bitmaps/metadata) ပါဝင်တတ်သည်။ 
+
+Superblock က filesystem အကြောင်း overall metadata (size, type, layout info စသည်) ကို ထိန်းသိမ်းသည်။ inode table က file/directory objects တစ်ခုချင်း၏ metadata ကို ထိန်းသိမ်းသည်။ directory entries က filename ကို inode number နှင့် ချိတ်ပေးသည်။ Data blocks က အမှန်တကယ် file content သို့မဟုတ် directory entry data ကို ထားသည်။ <SectionRef section="4.6.1" />
+
+
+
+### 4.6.1 Viewing Inode Details
+
+`ls -i` ဖြင့် filename နှင့် inode number ကို မြင်နိုင်သည်။ `stat` ဖြင့် inode metadata (mode, links, uid/gid, size, timestamps, blocks) ကို ပိုအသေးစိတ်မြင်နိုင်သည်။ filename သည် inode ကိုယ်တိုင် မဟုတ်ဘဲ directory entry တစ်ခုသာ ဖြစ်သောကြောင့် filename မတူသော်လည်း inode တူနိုင်သည် (hard link)။ <SectionRef section="4.6.1" />
+
+Hard link ဆိုတာ file content ကို copy မလုပ်ဘဲ inode တူတူကို directory entry အသစ်တစ်ခု ထပ်ချိတ်ခြင်း ဖြစ်သည်။ ထို့ကြောင့် hard link များသည် content တူညီရုံသာမက data object တစ်ခုတည်းကိုပင် မျှသုံးနေကြသည်။ `rm` သည် “file ဖျက်ခြင်း” ထက် “directory entry (link) ဖြုတ်ခြင်း” ဟု ပိုတိကျသည်။ link count သုည ရောက်ပြီး အခြား reference မရှိမှသာ filesystem က inode/data blocks ကို free လုပ်နိုင်သည်။ <SectionRef section="4.6.1" />
+
+<InodeWalk />
+
+<LinkCount />
+
+```bash
+ls -li
+stat somefile
+ln fileA fileB
+rm fileA
+```
+
+### 4.6.2 Working with Filesystems in User Space
+
+User-space programs များသည် filesystem ကို တိုက်ရိုက် raw disk blocks နဲ့ အများအားဖြင့် မလုပ်ဘဲ kernel ၏ VFS/syscalls (`open`, `read`, `write`, `stat`, `link`, `unlink`) မှတစ်ဆင့် အသုံးပြုကြသည်။ သို့သော် `stat` ကပြသော inode number/link count ကဲ့သို့သော metadata များကြောင့် user space က filesystem implementation အချို့ကို “မြင်နိုင်” သေးသည်။ 
+
+ဒီအချက်ကြောင့် administrator/developer သည် filesystem behavior ကို debug လုပ်ရာတွင် user-space tools (`ls`, `stat`, `df`, `du`, `findmnt`, `fsck`, `mount`) နှင့် kernel-provided information (`/proc/mounts`, sysfs) ကို ပေါင်းသုံးတတ်ရမည်။ ဥပမာ disk ပြည့်နေသည်ဆိုတာ `df` နဲ့မြင်နိုင်ပြီး၊ ဘယ် directory က နေရာယူသလဲကို `du` နဲ့ ရှာနိုင်သည်။ filename ဖျက်သော်လည်း data မဖျက်သေးတာကို inode/link count နားလည်မှုက ရှင်းပြပေးနိုင်သည်။ <SectionRef section="4.6.2" />
+
+### 4.6.3 The Evolution of Filesystems
+
+Filesystem များသည် ရိုးရှင်းသော directory+inode design ထက် ပိုရှုပ်ထွေးသော feature များဆီ တိုးတက်လာခဲ့သည်။ ext2/ext3/ext4 မျိုးဆက်တွင် journaling, larger filesystem support, extents, performance improvements စသည့် ပြောင်းလဲမှုများ ပါလာခဲ့သည်။ အခြား filesystem များ (XFS, Btrfs, etc.) သည်လည်း scalability, snapshots, checksums, allocation strategies စသည့် မတူညီသော ရည်ရွယ်ချက်များဖြင့် တီထွင်ထားကြသည်။ 
+
+သို့ဖြစ်လျှင် “filesystem တစ်ခုတည်းသာ အမြဲမှန်” မဟုတ်ဘဲ workload, reliability, tooling, recovery, OS support ပေါ်မူတည်၍ ရွေးချယ်ရသည်။ သို့သော် အခြေခံ mental model (namespace/path, metadata, blocks, mount mapping, consistency) ကို နားလည်ထားလျှင် filesystem အသစ်များကိုလည်း လျင်မြန်စွာ သင်ယူနိုင်မည်။ <SectionRef section="4.6.3" />
+
+---
+
+## Chapter 4 Summary (What to keep)
+
+- Partition table သည် disk boundary များကို သတ်မှတ်ပြီး filesystem က အဲဒီ boundary အတွင်း data structure တည်ဆောက်သည်။
+- `mount` သည် copy မဟုတ်၊ VFS mapping ဖြစ်သည်။ UUID/fstab/options/buffering/sync/fsck စည်းကမ်းများက reliability အတွက် အရေးကြီးသည်။
+- `df`/`du`, inode/link count, swap, LVM, device-mapper စသည်တို့ကို layer ခွဲပြီး တွေးနိုင်လျှင် Linux storage ပြဿနာများကို စနစ်တကျ နားလည်ဖြေရှင်းနိုင်သည်။
