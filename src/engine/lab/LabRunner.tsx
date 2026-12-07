@@ -119,9 +119,14 @@ function LabStepCard({
         <input
           type="text"
           className="lab-input"
-          placeholder="သင်ထင်မြင်ချက်ကို ရေးပါ..."
+          placeholder="မြန်မာ သို့မဟုတ် English ဖြင့် သင်ထင်မြင်ချက် ရေးပြီး Enter နှိပ်ပါ..."
           value={prediction}
           onChange={(e) => setPrediction(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && prediction.trim()) {
+              handleConfirmPredict();
+            }
+          }}
         />
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
           <button
@@ -169,7 +174,11 @@ function LabStepCard({
           disabled={!unlocked}
           value={pastedOutput}
           onChange={(e) => setPastedOutput(e.target.value)}
-          placeholder="Rocky Linux VM မှ output ကို ဤနေရာတွင် paste လုပ်ပါ..."
+          placeholder={
+            unlocked
+              ? "Rocky Linux VM မှ output ကို ဤနေရာတွင် paste လုပ်ပါ..."
+              : "အပေါ်မှ Predict ဖြေ (သို့) Skip Predict နှိပ်ပြီးမှ Output ထည့်နိုင်ပါမည်..."
+          }
         />
 
         <div className="card-footer">

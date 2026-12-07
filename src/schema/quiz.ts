@@ -18,6 +18,7 @@ export const Question = z.object({
   promptMy: z.string().min(1),
   options: z.array(z.string()).optional(),
   answer: z.union([z.string(), z.array(z.string())]),
+  acceptableAnswers: z.array(z.string()).optional(),
   explainMy: z.string().min(1),
   // Two-argument z.record ensures compatibility across Zod 3 and Zod 4.
   distractorWhyMy: z.record(z.string(), z.string()).optional(),

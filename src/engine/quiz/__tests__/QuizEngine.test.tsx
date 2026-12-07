@@ -46,4 +46,63 @@ describe("QuizEngine", () => {
     expect(screen.getByRole("status")).toHaveTextContent("မှန်ပါသည်");
     expect(useProgressStore.getState().getWeakConceptIds()).toEqual([]);
   });
+
+  it("supports click-to-order array answers for ordering questions", () => {
+    const orderQ: Question[] = [
+      {
+        id: "q.order.1",
+        type: "ordering",
+        conceptIds: ["ch03.udev"],
+        sectionRef: "3.5",
+        promptMy: "အစဉ်လိုက် စီပါ",
+        options: ["Second", "First"],
+        answer: ["First", "Second"],
+        explainMy: "First -> Second ဖြစ်ရမည်။",
+        difficulty: "core",
+      },
+    ];
+    render(<QuizEngine questions={orderQ} />);
+    fireEvent.click(screen.getByRole("button", { name: /First/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Second/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Check Order/ }));
+    expect(screen.getByRole("status")).toHaveTextContent("မှန်ပါသည်");
+  });
+
+  it("accepts both English, Burmese acceptableAnswers, and Myanmar digits for text-fill", () => {
+    const fillQ: Question[] = [
+      {
+        id: "q.fill.1",
+        type: "command-fill",
+        conceptIds: ["ch04.uuid"],
+        sectionRef: "4.2.4",
+        promptMy: "UUID ကြည့်ရန် command ရေးပါ",
+        answer: "blkid",
+        acceptableAnswers: ["sudo blkid", "ဘီအယ်ကေအိုင်ဒီ"],
+        explainMy: "blkid ဖြင့် UUID ကြည့်နိုင်သည်။",
+        difficulty: "core",
+      },
+      {
+        id: "q.fill.2",
+        type: "command-fill",
+        conceptIds: ["ch04.ssd"],
+        sectionRef: "4.1.5",
+        promptMy: "4KiB = 512B x ?",
+        answer: "8",
+        explainMy: "8 sectors ဖြစ်သည်။",
+        difficulty: "core",
+      },
+    ];
+    render(<QuizEngine questions={fillQ} />);
+    const input1 = screen.getByLabelText("Answer for q.fill.1");
+    fireEvent.change(input1, { target: { value: "sudo blkid" } });
+    fireEvent.keyDown(input1, { key: "Enter" });
+
+    const input2 = screen.getByLabelText("Answer for q.fill.2");
+    fireEvent.change(input2, { target: { value: "၈" } });
+    fireEvent.keyDown(input2, { key: "Enter" });
+
+    const statuses = screen.getAllByRole("status");
+    expect(statuses[0]).toHaveTextContent("မှန်ပါသည်");
+    expect(statuses[1]).toHaveTextContent("မှန်ပါသည်");
+  });
 });

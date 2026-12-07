@@ -8,20 +8,58 @@ export interface QuizEngineProps {
   title?: string;
 }
 
+const MYANMAR_DIGITS: Record<string, string> = {
+  "၀": "0",
+  "၁": "1",
+  "၂": "2",
+  "၃": "3",
+  "၄": "4",
+  "၅": "5",
+  "၆": "6",
+  "၇": "7",
+  "၈": "8",
+  "၉": "9",
+};
+
+function normalizeText(raw: string): string {
+  return raw
+    .replace(/[၀-၉]/g, (d) => MYANMAR_DIGITS[d] ?? d)
+    .replace(/^\s*[\$#]\s*/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
 function normalizeAnswer(answer: string | string[]): string {
   if (Array.isArray(answer)) {
-    return answer.join(" -> ").trim().toLowerCase();
+    return answer.map(normalizeText).join(" -> ");
   }
-  return answer.trim().toLowerCase();
+  return normalizeText(answer);
+}
+
+function isTextAnswerCorrect(q: Question, rawInput: string): boolean {
+  const userNorm = normalizeText(rawInput);
+  if (!userNorm) return false;
+  const userNoSudo = userNorm.replace(/^sudo\s+/, "");
+
+  const candidates = [
+    normalizeAnswer(q.answer),
+    ...(q.acceptableAnswers ?? []).map(normalizeText),
+  ];
+
+  return candidates.some(
+    (expected) => expected === userNorm || expected === userNoSudo
+  );
 }
 
 /**
- * Interactive QuizEngine with distractorWhyMy feedback, core/deep filter,
- * and Spaced Repetition tracking via ProgressStore (§8).
+ * Interactive QuizEngine with MCQ, click-to-order sequences, bilingual EN/MY text-fill,
+ * distractorWhyMy feedback, core/deep filter, and Spaced Repetition tracking.
  */
 export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProps) {
   const [difficultyFilter, setDifficultyFilter] = useState<"all" | "core" | "deep">("all");
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
+  const [orderedAnswers, setOrderedAnswers] = useState<Record<string, string[]>>({});
   const [submitted, setSubmitted] = useState<Record<string, boolean>>({});
   const recordQuizResult = useProgressStore((s) => s.recordQuizResult);
   const quizHistory = useProgressStore((s) => s.quizHistory);
@@ -50,9 +88,32 @@ export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProp
     recordQuizResult(q.id, isCorrect, q.conceptIds);
   };
 
+  const handleToggleOrderItem = (q: Question, option: string) => {
+    setOrderedAnswers((prev) => {
+      const current = prev[q.id] ?? [];
+      if (current.includes(option)) {
+        return { ...prev, [q.id]: current.filter((item) => item !== option) };
+      }
+      return { ...prev, [q.id]: [...current, option] };
+    });
+    setSubmitted((prev) => ({ ...prev, [q.id]: false }));
+  };
+
+  const handleResetOrder = (qId: string) => {
+    setOrderedAnswers((prev) => ({ ...prev, [qId]: [] }));
+    setSubmitted((prev) => ({ ...prev, [qId]: false }));
+  };
+
+  const handleOrderSubmit = (q: Question) => {
+    const seq = orderedAnswers[q.id] ?? [];
+    const isCorrect = normalizeAnswer(seq) === normalizeAnswer(q.answer);
+    setSubmitted((prev) => ({ ...prev, [q.id]: true }));
+    recordQuizResult(q.id, isCorrect, q.conceptIds);
+  };
+
   const handleTextSubmit = (q: Question) => {
     const val = selectedAnswers[q.id] ?? "";
-    const isCorrect = normalizeAnswer(val) === normalizeAnswer(q.answer);
+    const isCorrect = isTextAnswerCorrect(q, val);
     setSubmitted((prev) => ({ ...prev, [q.id]: true }));
     recordQuizResult(q.id, isCorrect, q.conceptIds);
   };
@@ -86,12 +147,22 @@ export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProp
 
       <div style={{ display: "grid", gap: 16, marginTop: 14 }}>
         {visibleQuestions.map((q, idx) => {
+          const isSequenceOrder =
+            q.type === "ordering" && Array.isArray(q.answer) && Boolean(q.options?.length);
           const picked = selectedAnswers[q.id] ?? "";
+          const orderSeq = orderedAnswers[q.id] ?? [];
           const isDone = Boolean(submitted[q.id]);
-          const isCorrect =
-            isDone && normalizeAnswer(picked) === normalizeAnswer(q.answer);
+          const isCorrect = isDone
+            ? isSequenceOrder
+              ? normalizeAnswer(orderSeq) === normalizeAnswer(q.answer)
+              : q.options && q.options.length > 0
+                ? normalizeAnswer(picked) === normalizeAnswer(q.answer)
+                : isTextAnswerCorrect(q, picked)
+            : false;
           const distractorReason =
-            isDone && !isCorrect ? q.distractorWhyMy?.[picked] : undefined;
+            isDone && !isCorrect && !isSequenceOrder
+              ? q.distractorWhyMy?.[picked]
+              : undefined;
 
           return (
             <article key={q.id} className="card">
@@ -103,15 +174,65 @@ export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProp
 
               <p style={{ marginTop: 0, fontWeight: 500 }}>{q.promptMy}</p>
 
-              {q.options && q.options.length > 0 ? (
+              {isSequenceOrder && q.options ? (
+                <div>
+                  <p className="scene-desc" style={{ marginBottom: 8 }}>
+                    အစဉ်လိုက် 1 → {q.options.length} အတိုင်း တစ်ခုချင်း နှိပ်၍ စီပါ (ပြန်ဖြုတ်လိုလျှင် ထပ်နှိပ်ပါ)။
+                  </p>
+                  <div className="quiz-options">
+                    {q.options.map((opt) => {
+                      const pos = orderSeq.indexOf(opt);
+                      const isPicked = pos !== -1;
+                      const cls =
+                        isDone && isPicked
+                          ? isCorrect
+                            ? "quiz-option selected-ok"
+                            : "quiz-option selected-bad"
+                          : isPicked
+                            ? "quiz-option active-toggle"
+                            : "quiz-option";
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          className={cls}
+                          onClick={() => handleToggleOrderItem(q, opt)}
+                        >
+                          <strong>{isPicked ? `${pos + 1}. ` : "○ "}</strong>
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={orderSeq.length !== q.options.length}
+                      onClick={() => handleOrderSubmit(q)}
+                    >
+                      Check Order ({orderSeq.length}/{q.options.length})
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      disabled={orderSeq.length === 0}
+                      onClick={() => handleResetOrder(q.id)}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+              ) : q.options && q.options.length > 0 ? (
                 <div className="quiz-options">
                   {q.options.map((opt) => {
                     const isThisPicked = picked === opt;
-                    const cls = isDone && isThisPicked
-                      ? isCorrect
-                        ? "quiz-option selected-ok"
-                        : "quiz-option selected-bad"
-                      : "quiz-option";
+                    const cls =
+                      isDone && isThisPicked
+                        ? isCorrect
+                          ? "quiz-option selected-ok"
+                          : "quiz-option selected-bad"
+                        : "quiz-option";
                     return (
                       <button
                         key={opt}
@@ -131,17 +252,26 @@ export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProp
                     className="lab-input"
                     aria-label={`Answer for ${q.id}`}
                     value={picked}
-                    onChange={(e) =>
+                    onChange={(e) => {
                       setSelectedAnswers((prev) => ({
                         ...prev,
                         [q.id]: e.target.value,
-                      }))
-                    }
-                    placeholder="အဖြေရိုက်ထည့်ပါ..."
+                      }));
+                      if (submitted[q.id]) {
+                        setSubmitted((prev) => ({ ...prev, [q.id]: false }));
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && picked.trim()) {
+                        handleTextSubmit(q);
+                      }
+                    }}
+                    placeholder="မြန်မာ သို့မဟုတ် English ဖြင့် အဖြေရိုက်ပြီး Enter နှိပ်ပါ..."
                   />
                   <button
                     type="button"
                     className="btn"
+                    disabled={!picked.trim()}
                     onClick={() => handleTextSubmit(q)}
                   >
                     Check
@@ -164,7 +294,13 @@ export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProp
                       ✗ မှားပါသည်
                       {distractorReason ? ` — ${distractorReason}` : ""}
                       <div style={{ color: "var(--fg-2)", marginTop: 4 }}>
-                        အဖြေမှန်: {q.explainMy}
+                        အဖြေမှန်:{" "}
+                        <code>
+                          {Array.isArray(q.answer)
+                            ? q.answer.join(" → ")
+                            : q.answer}
+                        </code>{" "}
+                        — {q.explainMy}
                       </div>
                     </div>
                   )}
