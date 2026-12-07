@@ -1,0 +1,421 @@
+[
+  {
+    "id": "L4.1",
+    "titleMy": "Loop Device ဖန်တီးခြင်း (File-backed Disk Image)",
+    "sectionRefs": ["4.1.1"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.1.1",
+        "titleMy": "1G disk.img ဖန်တီးပြီး losetup ချိတ်ဆက်ခြင်း",
+        "command": "truncate -s 1G disk.img && sudo losetup -fP --show disk.img",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux တွင် util-linux ပါဝင်ပြီးဖြစ်သည် (losetup -V ဖြင့်စစ်)",
+        "predictPromptMy": "losetup -fP --show disk.img run ပြီးနောက် မည်သည့် device path ထွက်လာမည်နည်း?",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "/dev/loop\\d+",
+            "hintMy": "Output ထဲတွင် /dev/loop0 ကဲ့သို့ loop device path ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.losetup",
+        "animation": {
+          "scene": "DiskAnatomy3D",
+          "phases": ["kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": ["sudo losetup -d /dev/loop0 && rm -f disk.img"],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L4.2",
+    "titleMy": "Loop Device ပေါ် Partition Table ခွဲခြင်း (fdisk)",
+    "sectionRefs": ["4.1.2", "4.1.3"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.2.1",
+        "titleMy": "fdisk ဖြင့် partition ခွဲပြီး /proc/partitions စစ်ခြင်း",
+        "command": "printf 'n\\np\\n1\\n\\n\\nw\\n' | sudo fdisk /dev/loop0 && lsblk /dev/loop0 && grep loop /proc/partitions",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "predictPromptMy": "w (write) ရိုက်ပြီးနောက် /proc/partitions ထဲတွင် မည်သည့် partition အသစ် ပေါ်လာမည်နည်း?",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "loop\\d+p1",
+            "hintMy": "lsblk သို့မဟုတ် /proc/partitions ထဲတွင် loop0p1 ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.fdisk",
+        "animation": {
+          "scene": "PartitionTableEdit",
+          "phases": ["syscalls", "kernel-path", "state-diff", "evidence"]
+        },
+        "breakItMy": "fdisk ထဲတွင် n နှိပ်ပြီးနောက် w မနှိပ်ဘဲ q ဖြင့် ထွက်ကြည့်ပါ — disk ပေါ် မည်သည့် partition မျှ မပြောင်းလဲကြောင်း စစ်ဆေးပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L4.3",
+    "titleMy": "mkfs ဖြင့် ext4 Filesystem တည်ဆောက်ခြင်း",
+    "sectionRefs": ["4.2.2"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.3.1",
+        "titleMy": "/dev/loop0p1 ပေါ်တွင် ext4 format ချခြင်း",
+        "command": "sudo mkfs -t ext4 /dev/loop0p1",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "predictPromptMy": "mkfs -t ext4 output ထဲတွင် Superblock backups များကို မည်သို့ ဖော်ပြမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "Superblock backups",
+            "hintMy": "ext4 format output ထဲတွင် Superblock backups stored on blocks ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.mkfs",
+        "animation": {
+          "scene": "DiskAnatomy3D",
+          "phases": ["kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L4.4",
+    "titleMy": "Mount Theater — /dev/loop0p1 ကို /mnt သို့ Mount လုပ်ခြင်း",
+    "sectionRefs": ["4.2.3"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.4.1",
+        "titleMy": "sudo mount /dev/loop0p1 /mnt နှင့် findmnt စစ်ခြင်း",
+        "command": "sudo mount /dev/loop0p1 /mnt && findmnt /mnt",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "predictPromptMy": "mount လုပ်ပြီးနောက် findmnt /mnt တွင် TARGET နှင့် SOURCE မည်သို့ ပြသမည်နည်း?",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "/mnt\\s+/dev/loop\\d+p1\\s+ext4",
+            "hintMy": "findmnt output တွင် /mnt, /dev/loop0p1, ext4 ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.mount",
+        "animation": {
+          "scene": "MountTheater",
+          "phases": ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": ["sudo umount /mnt"],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L4.5",
+    "titleMy": "blkid နှင့် UUID ဖြင့် Mount လုပ်ခြင်း",
+    "sectionRefs": ["4.2.4"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.5.1",
+        "titleMy": "UUID ထုတ်ယူ၍ UUID= ဖြင့် mount လုပ်ခြင်း",
+        "command": "sudo blkid /dev/loop0p1 && sudo mount UUID=$(sudo blkid -s UUID -o value /dev/loop0p1) /mnt && findmnt /mnt",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "predictPromptMy": "Device name အစား UUID ဖြင့် mount လုပ်ရခြင်း၏ အဓိကအားသာချက်မှာ အဘယ်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "UUID=",
+            "hintMy": "blkid output တွင် UUID= ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.uuid",
+        "animation": {
+          "scene": "MountTheater",
+          "phases": ["kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": ["sudo umount /mnt"],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L4.6",
+    "titleMy": "Remount Read-Only နှင့် Break-it Error စစ်ခြင်း",
+    "sectionRefs": ["4.2.7"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.6.1",
+        "titleMy": "remount,ro ပြောင်းပြီး file ရေးကြည့်ခြင်း",
+        "command": "sudo mount -o remount,ro /mnt && sudo touch /mnt/ro_test 2>&1 || true",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "predictPromptMy": "ro သို့ remount ပြောင်းပြီး touch run လျှင် မည်သည့် error message ထွက်လာမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "Read-only file system",
+            "hintMy": "Output တွင် Read-only file system error ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.remount_ro",
+        "animation": {
+          "scene": "WriteBuffer",
+          "phases": ["syscalls", "kernel-path", "state-diff"]
+        },
+        "breakItMy": "Read-only filesystem ပေါ်တွင် write လုပ်သည့်အခါ kernel VFS က EROFS error ပြန်ပေးပုံကို တွေ့မြင်ရမည်။",
+        "cleanup": ["sudo umount /mnt"],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L4.7",
+    "titleMy": "Inode, Hard Link နှင့် Link Count စမ်းသပ်ခြင်း",
+    "sectionRefs": ["4.6.1", "4.6.3"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.7.1",
+        "titleMy": "ln ဖြင့် hard link ဖန်တီးပြီး stat စစ်ခြင်း",
+        "command": "mkdir -p /tmp/inode_lab && cd /tmp/inode_lab && echo hi > a && ln a b && ls -li a b && rm a && stat b",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "rm a run ပြီးနောက် b ဖိုင်၏ Links count နှင့် data များ မည်သို့ ဖြစ်မည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "Links: 1",
+            "hintMy": "stat b output တွင် Links: 1 (သို့ st_nlink=1) ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.inode_links",
+        "animation": {
+          "scene": "LinkCount",
+          "phases": ["syscalls", "kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": ["rm -rf /tmp/inode_lab"],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L4.8",
+    "titleMy": "Unmount လုပ်ပြီး fsck -n (Read-Only) စစ်ဆေးခြင်း",
+    "sectionRefs": ["4.2.11"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.8.1",
+        "titleMy": "umount ပြီးနောက် fsck -n run ခြင်း",
+        "command": "sudo umount /mnt 2>/dev/null || true; sudo fsck -n /dev/loop0p1",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "predictPromptMy": "Mounted ဖြစ်နေစဉ် fsck မသုံးဘဲ ဘာကြောင့် umount အရင်လုပ်ရသနည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "clean",
+            "hintMy": "fsck -n output တွင် clean status ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.fsck",
+        "animation": {
+          "scene": "FsckPasses",
+          "phases": ["kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L4.9",
+    "titleMy": "Swap File ဖန်တီးခြင်းနှင့် swapon စမ်းသပ်ခြင်း",
+    "sectionRefs": ["4.3.2"],
+    "tier": "B",
+    "requires": ["root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.9.1",
+        "titleMy": "256M swap file ဖန်တီး၍ swapon ဖွင့်ခြင်း",
+        "command": "fallocate -l 256M /tmp/swapf && chmod 600 /tmp/swapf && sudo mkswap /tmp/swapf && sudo swapon /tmp/swapf && swapon --show",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "swap file ကို chmod 600 မထားဘဲ swapon run လျှင် kernel/swapon က မည်သို့ သတိပေးမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "/tmp/swapf",
+            "hintMy": "swapon --show တွင် /tmp/swapf ပေါ်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.swap",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": ["kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": ["sudo swapoff /tmp/swapf && rm -f /tmp/swapf"],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L4.10",
+    "titleMy": "/etc/fstab Backup/Restore နှင့် noauto စမ်းသပ်ခြင်း",
+    "sectionRefs": ["4.2.8"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.10.1",
+        "titleMy": "/etc/fstab backup ယူပြီး noauto entry စစ်ဆေး၍ ပြန် restore လုပ်ခြင်း",
+        "command": "sudo cp /etc/fstab /etc/fstab.bak && sudo mkdir -p /mnt/test && echo '/dev/loop0p1 /mnt/test ext4 defaults,noauto 0 0' | sudo tee -a /etc/fstab && sudo findmnt --verify && sudo mount /mnt/test && sudo mv /etc/fstab.bak /etc/fstab",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "predictPromptMy": "noauto option ပါသည့်အခါ mount -a run လျှင် /mnt/test mount ဖြစ်မည်လား?",
+        "expect": [
+          {
+            "kind": "exitCode",
+            "value": "0",
+            "hintMy": "findmnt --verify နှင့် mount /mnt/test အောင်မြင်ရမည် (cleanup တွင် backup ပြန် restore ပါပြီး)"
+          }
+        ],
+        "traceId": "trace.ch04.fstab",
+        "animation": {
+          "scene": "FstabAnatomy",
+          "phases": ["kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "sudo umount /mnt/test 2>/dev/null || true",
+          "[ -f /etc/fstab.bak ] && sudo mv /etc/fstab.bak /etc/fstab || true"
+        ],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L4.11",
+    "titleMy": "Loop Devices ၂ ခုပေါ်တွင် LVM (PV/VG/LV & dmsetup) တည်ဆောက်ခြင်း",
+    "sectionRefs": ["4.4.2", "4.4.3"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.11.1",
+        "titleMy": "vgcreate, lvcreate, lvresize -r နှင့် dmsetup table စစ်ခြင်း",
+        "command": "truncate -s 500M lvm1.img lvm2.img && L1=$(sudo losetup -f --show lvm1.img) && L2=$(sudo losetup -f --show lvm2.img) && sudo pvcreate $L1 $L2 && sudo vgcreate myvg $L1 $L2 && sudo lvcreate -L 200M -n mylv myvg && sudo mkfs.ext4 /dev/mapper/myvg-mylv && sudo lvresize -r -L +100M /dev/mapper/myvg-mylv && sudo dmsetup table myvg-mylv",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux တွင် lvm2 မရှိပါက: sudo dnf install lvm2",
+        "predictPromptMy": "dmsetup table myvg-mylv output တွင် မည်သည့် device mapping line များ ထွက်လာမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "linear",
+            "hintMy": "dmsetup table တွင် linear target mapping ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.lvm",
+        "animation": {
+          "scene": "LvmPool3D",
+          "phases": ["kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "sudo lvremove -y myvg/mylv && sudo vgremove -y myvg",
+          "sudo losetup -D && rm -f lvm1.img lvm2.img"
+        ],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L4.12",
+    "titleMy": "Break It: Busy Mount Point ကို umount လုပ်ကြည့်ခြင်း",
+    "sectionRefs": ["4.2.3"],
+    "tier": "B",
+    "requires": ["loop", "root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L4.12.1",
+        "titleMy": "cd /mnt ဝင်ထားပြီး umount /mnt စမ်းသပ်ခြင်း",
+        "command": "sudo mount /dev/loop0p1 /mnt && (cd /mnt && sudo umount /mnt 2>&1 || true)",
+        "runAs": "root",
+        "risk": "loop-device-only",
+        "needsNetwork": false,
+        "predictPromptMy": "Shell ၏ current directory က /mnt ထဲ ရှိနေစဉ် umount /mnt run လျှင် ဘာဖြစ်မည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "target is busy",
+            "hintMy": "Output တွင် target is busy error ပါဝင်ရမည်"
+          }
+        ],
+        "traceId": "trace.ch04.umount_busy",
+        "animation": {
+          "scene": "MountTheater",
+          "phases": ["syscalls", "kernel-path", "state-diff", "evidence"]
+        },
+        "breakItMy": "cd /mnt ကြောင့် shell process က /mnt inode ကို hold လုပ်ထားသဖြင့် EBUSY ဖြစ်ပုံကို ကိုယ်တိုင်မြင်တွေ့ရမည်။",
+        "cleanup": ["sudo umount /mnt"],
+        "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
+        "beyondBook": true
+      }
+    ]
+  }
+]
