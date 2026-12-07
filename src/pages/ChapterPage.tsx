@@ -1,6 +1,13 @@
+import { lazy, Suspense } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { CHAPTERS_INDEX } from "../data/chaptersIndex";
 import SkeletonNote from "../chapters/ch00-preface/skeleton-note.mdx";
+
+const LazyChapter4View = lazy(() =>
+  import("../chapters/ch04-disks-and-filesystems/Chapter4View").then((m) => ({
+    default: m.Chapter4View,
+  }))
+);
 
 export function ChapterPage() {
   const { slug } = useParams<{ slug: string }>();
@@ -70,9 +77,17 @@ export function ChapterPage() {
         </Link>
       </div>
 
-      <div className="card">
-        <SkeletonNote />
-      </div>
+      {chapter.slug === "ch04-disks-and-filesystems" ? (
+        <Suspense
+          fallback={<div className="scene-loading">Loading Chapter 4...</div>}
+        >
+          <LazyChapter4View />
+        </Suspense>
+      ) : (
+        <div className="card">
+          <SkeletonNote />
+        </div>
+      )}
     </section>
   );
 }

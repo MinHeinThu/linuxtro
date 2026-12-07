@@ -68,7 +68,7 @@
 - [x] **T2.5** — Author Rocky Linux loop-device `labs.json` (L4.1–L4.12 with `/etc/fstab` backup/restore) and capture real `capturedOn` outputs from Rocky Linux VM  
   `feat(ch04): add rocky linux loop-device labs with verified vm outputs`
 
-- [ ] **T2.6** — Author 40 Chapter 4 quiz questions (`core`/`deep`, `output-interpret` ≥ 2, `distractorWhyMy`) and pass all Chapter 4 DoD checks  
+- [x] **T2.6** — Author 40 Chapter 4 quiz questions (`core`/`deep`, `output-interpret` ≥ 2, `distractorWhyMy`) and pass all Chapter 4 DoD checks  
   `feat(ch04): add 40 diagnostic quizzes and verify chapter 4 dod`
 
 ---
