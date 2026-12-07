@@ -78,6 +78,40 @@ export const SCENE_REGISTRY: SceneMeta[] = [
     supportsPhases: ["syscalls", "kernel-path", "state-diff", "evidence"],
     descriptionMy: "fdisk နှင့် parted partition table ရေးသားပုံ ကွာခြားချက်",
   },
+  {
+    id: "DiskAnatomy2D",
+    kind: "2d",
+    chapter: 4,
+    layers: ["kernel", "driver", "hardware"],
+    supportsPhases: ["kernel-path", "state-diff", "evidence"],
+    descriptionMy: "Disk partition နှင့် filesystem အလွှာများ 2D fallback",
+  },
+  {
+    id: "DiskAnatomy3D",
+    kind: "3d",
+    chapter: 4,
+    layers: ["kernel", "driver", "hardware"],
+    supportsPhases: ["kernel-path", "state-diff", "evidence"],
+    descriptionMy: "Disk partition နှင့် filesystem အလွှာများ 3D Hero scene",
+    fallbackSceneId: "DiskAnatomy2D",
+  },
+  {
+    id: "LvmPool2D",
+    kind: "2d",
+    chapter: 4,
+    layers: ["user", "kernel", "driver"],
+    supportsPhases: ["kernel-path", "state-diff", "evidence"],
+    descriptionMy: "LVM PV/VG/LV နှင့် dmsetup table 2D fallback",
+  },
+  {
+    id: "LvmPool3D",
+    kind: "3d",
+    chapter: 4,
+    layers: ["user", "kernel", "driver"],
+    supportsPhases: ["kernel-path", "state-diff", "evidence"],
+    descriptionMy: "LVM PV/VG/LV extent pooling 3D Hero scene",
+    fallbackSceneId: "LvmPool2D",
+  },
 ];
 
 export function validateSceneRegistry(

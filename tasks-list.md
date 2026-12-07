@@ -62,7 +62,7 @@
 - [x] **T2.3** — Implement Chapter 4 `traces.json` and 2D scenes (`MountTheater`, `InodeWalk`, `LinkCount`, `FsckPasses`, `FstabAnatomy`, `WriteBuffer`, `PartitionTableEdit`)  
   `feat(ch04): add mount theater and chapter 4 2d animated scenes`
 
-- [ ] **T2.4** — Implement Chapter 4 Hero 3D scenes (`DiskAnatomy3D`, `LvmPool3D`) and 2D fallbacks  
+- [x] **T2.4** — Implement Chapter 4 Hero 3D scenes (`DiskAnatomy3D`, `LvmPool3D`) and 2D fallbacks  
   `feat(ch04): add disk anatomy and lvm pool 3d visualizations`
 
 - [ ] **T2.5** — Author Rocky Linux loop-device `labs.json` (L4.1–L4.12 with `/etc/fstab` backup/restore) and capture real `capturedOn` outputs from Rocky Linux VM  
