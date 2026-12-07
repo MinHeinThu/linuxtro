@@ -38,12 +38,11 @@
 
 ## Tech Stack & Design System
 
-- **Frontend:** Vite + React + TypeScript + MDX (`HashRouter` for GitHub Pages)
-- **2D / 3D:** SVG + Framer Motion, `react-three-fiber` + `@react-three/drei` (lazy-loaded per chapter)
-- **State & Validation:** Zustand (`localStorage` + JSON export/import), Zod schemas
-- **Terminal Display:** `xterm.js`
-- **Tests & CI:** Vitest + Playwright + GitHub Actions → GitHub Pages
-- **UI/UX Source of Truth (`preview.html`):** All React layout, styling, and interactive patterns must match `preview.html` (Systems Monograph light/dark palette, flat collapsible left chapter sidebar with zero box-shadow, full-width reading mode when sidebar is hidden, and clean Prev/Next chapter navigation).
+- **Frontend:** Vite + React 19 + TypeScript (strict) + MDX (`HashRouter` for GitHub Pages)
+- **2D / 3D:** Designed-to-Scale `DiagramStage` (architectural block SVGs), `three` + `@react-three/fiber` + `@react-three/drei` (lazy-loaded + 2D fallback + mobile auto-downgrade)
+- **State & Validation:** Zustand (`localStorage` + Zod-validated JSON export/import), Zod schemas, `tsx`
+- **Tests & CI:** Vitest + `@testing-library/react` + GitHub Actions → GitHub Pages
+- **UI/UX Source of Truth ([preview.html](./preview.html)):** Flat Systems Monograph light/dark palette (`#faf8f4` / `#111214`), zero box-shadow on page UI, zero thick left border on callouts, collapsible left chapter sidebar with full-width mode when hidden, unboxed reading prose, and minimal visual controls (`Replay`, `Play/Pause`, `Back`/`Next`, horizontal step rail).
 
 ---
 

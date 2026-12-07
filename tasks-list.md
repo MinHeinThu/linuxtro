@@ -3,7 +3,7 @@
 > **Execution Rules:**
 > - **Task by task:** Do not implement everything at once. Complete and verify one task before starting the next.
 > - **Content Source of Truth:** Check `dokumen 1.pdf` (*How Linux Works*, 3rd Edition) whenever anything about chapter TOC, concepts, warnings, or depth is uncertain. Never commit `dokumen 1.pdf` or `source/`.
-> - **UI/UX Source of Truth:** Match `preview.html` for all design, layout, and interaction decisions (Systems Monograph Light/Dark tokens, flat collapsible left chapter sidebar with zero box-shadow, full-width mode when hidden, Prev/Next chapter switching).
+> - **UI/UX Source of Truth:** Match `preview.html` and `AGENTS.md` §3 for all design, layout, and interaction decisions (Systems Monograph Light/Dark tokens, flat UI with zero box-shadow and zero thick left border on callouts, collapsible left chapter sidebar with full-width mode when hidden, unboxed reading prose, Designed-to-Scale `DiagramStage` with architectural block-like SVG nodes and minimal controls: `Replay`, `Play/Pause`, `Back`/`Next`, horizontal step rail).
 > - **Burmese Depth Rule:** Keep technical terms in English, write explanations in Burmese (Noto Sans Myanmar), and **do not over-compact** explanations—preserve Brian Ward's core values, mental models, nuances, and warnings faithfully.
 > - **Lab Target Distro:** **Rocky Linux** (RHEL family — `dnf`, `systemd`, loop devices, SELinux/firewalld awareness). Expected outputs must come from real Rocky Linux VM runs (`capturedOn`), or be clearly marked `simulated-only` where Tier B/C is unavailable.
 > - **Conventional Commits:** Every task includes its target Conventional Commit message.
@@ -40,7 +40,7 @@
 - [x] **T1.3** — Build shared study UI components (`Warning`, `BeyondBook`, `SectionRef`, `TermTooltip`, `ThemeToggle`, `ChapterSidebar` matching `preview.html` design SoT) and `ProgressStore` (Zustand + `localStorage` + JSON export/import)  
   `feat(ui): add core study components and persistent progress store`
 
-- [x] **T1.4** — Build `SceneMeta` registry and `StepPlayer` engine (Play/Pause/Next/Prev/Reset, speed control, Slow-mo, keyboard shortcuts, `prefers-reduced-motion`)  
+- [x] **T1.4** — Build `SceneMeta` registry, `StepPlayer` hook, and Designed-to-Scale `DiagramStage` (minimal `Replay`, `Play/Pause`, `Back`/`Next`, horizontal step rail, keyboard shortcuts, `prefers-reduced-motion`)  
   `feat(engine): add scene registry and accessible step player`
 
 - [x] **T1.5** — Build shared 3D base (`KernelStackScene`, `LayerHighlight`) with mobile auto-downgrade and mandatory 2D fallback wrapper  
@@ -53,7 +53,7 @@
 
 ## Phase 2 — Chapter 4 Gold Standard (`ch04-disks-and-filesystems`)
 
-- [x] **T2.1** — Extract Chapter 4 TOC from `dokumen 1.pdf` into `checklist.json` and reconcile `AGENTS.md` §0 source map  
+- [x] **T2.1** — Extract Chapter 4 TOC from `dokumen 1.pdf` into `checklist.json` (`reconciledWithBook: true`)  
   `feat(ch04): extract authoritative toc checklist from source book`
 
 - [x] **T2.2** — Write `chapter.meta.json`, `concepts.json`, and rich non-compacted Burmese `content.mdx` preserving Brian Ward's core values and `<Warning>` blocks  
@@ -90,6 +90,8 @@
   `feat(ch03): add devices content, driver stack 3d, udev labs, and quizzes`
 - [x] **T5.2** — Chapter 2: Basic Commands and Directory Hierarchy (`ch02-commands-and-fhs`)  
   `feat(ch02): add commands, fhs directory tree 3d, labs, and quizzes`
+- [ ] **T5.3** — Full React UI Design Sync with `preview.html` (strip remaining heavy `.card` wrappers, speed/Slow-mo clutter in `StepPlayer`, pill rows in `ChapterPage`, and upgrade remaining Ch 01/02/03/04 2D scenes to flat `DiagramStage` architectural blocks)  
+  `refactor(ui): sync react chapter pages and scenes 1-to-1 with preview.html`
 - [ ] **T6.5** — Chapter 5: How the Linux Kernel Boots (`ch05-boot`)  
   `feat(ch05): add kernel boot content, grub simulator, labs, and quizzes`
 - [ ] **T6.6** — Chapter 6: How User Space Starts (`ch06-user-space-starts`)  
