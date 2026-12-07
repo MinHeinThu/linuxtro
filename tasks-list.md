@@ -1,0 +1,124 @@
+# Tasks List — Linuxtro (*How Linux Works* Interactive Study Site)
+
+> **Execution Rules:**
+> - **Task by task:** Do not implement everything at once. Complete and verify one task before starting the next.
+> - **Source of Truth:** Check `dokumen 1.pdf` (*How Linux Works*, 3rd Edition) whenever anything about chapter TOC, concepts, warnings, or depth is uncertain. Never commit `dokumen 1.pdf` or `source/`.
+> - **Burmese Depth Rule:** Keep technical terms in English, write explanations in Burmese (Noto Sans Myanmar), and **do not over-compact** explanations—preserve Brian Ward's core values, mental models, nuances, and warnings faithfully.
+> - **Lab Target Distro:** **Rocky Linux** (RHEL family — `dnf`, `systemd`, loop devices, SELinux/firewalld awareness). Expected outputs must come from real Rocky Linux VM runs (`capturedOn`), or be clearly marked `simulated-only` where Tier B/C is unavailable.
+> - **Conventional Commits:** Every task includes its target Conventional Commit message.
+
+---
+
+## Phase 0 — Foundation, Design Preview & Repo Setup
+
+- [x] **T0.1** — Add `.gitignore` to exclude `dokumen 1.pdf`, `source/`, `*.pdf`, `node_modules/`, and build artifacts  
+  `chore(repo): add gitignore excluding source book pdf and build outputs`
+
+- [x] **T0.2** — Create clean project directory structure, `README.md`, `src/styles/tokens.css`, and `tasks-list.md` with Rocky Linux & author-fidelity conventions  
+  `docs(project): define project structure, readme, design tokens, and task roadmap`
+
+- [x] **T0.3** — Build standalone `preview.html` UI/UX design preview (Light + Dark mode, minimal "Systems Monograph" aesthetic inspired by `portfolio-min`, Noto Sans Myanmar + Newsreader + Geist Mono)  
+  `feat(ui): add standalone dark/light minimal ui/ux preview`
+
+- [ ] **T0.4** — Initialize Vite + React + TypeScript + MDX project skeleton (`package.json`, `tsconfig.json`, `vite.config.ts` with `base: "/linuxtro/"`, `HashRouter`, theme switcher, Noto Sans Myanmar font)  
+  `chore(setup): initialize vite react typescript mdx skeleton`
+
+- [ ] **T0.5** — Add GitHub Actions deployment workflow (`.github/workflows/deploy.yml`) and verify initial `npm run build`  
+  `ci(pages): add github actions workflow for pages deployment`
+
+---
+
+## Phase 1 — Contracts, Validation & Shared Engine
+
+- [ ] **T1.1** — Implement Zod schemas (`concept.ts`, `trace.ts`, `lab.ts`, `quiz.ts`, `chapter.ts`, `scene.ts`) per `AGENTS.md` §5  
+  `feat(schema): add zod schemas for concepts, traces, labs, quizzes, and scenes`
+
+- [ ] **T1.2** — Implement `scripts/check-coverage.ts`, `scripts/validate-content.ts` (including `/dev/loop*` safety rule R5 & warning checks), and `npm run test:content`  
+  `feat(validation): add checklist coverage and content cross-reference scripts`
+
+- [ ] **T1.3** — Build shared UI components (`Warning`, `BeyondBook`, `SectionRef`, `TermTooltip`, `ThemeToggle`, layout shell) and `ProgressStore` (Zustand + `localStorage` + JSON export/import)  
+  `feat(ui): add core study components and persistent progress store`
+
+- [ ] **T1.4** — Build `SceneMeta` registry and `StepPlayer` engine (Play/Pause/Next/Prev/Reset, speed control, Slow-mo, keyboard shortcuts, `prefers-reduced-motion`)  
+  `feat(engine): add scene registry and accessible step player`
+
+- [ ] **T1.5** — Build shared 3D base (`KernelStackScene`, `LayerHighlight`) with mobile auto-downgrade and mandatory 2D fallback wrapper  
+  `feat(3d): add reusable kernel stack 3d scene with 2d fallback`
+
+- [ ] **T1.6** — Build `LabRunner` (8-step flow), `TraceReplay`, `QuizEngine` (`distractorWhyMy` + Spaced Repetition), and Rocky Linux `scripts/lab-preflight/check.sh`  
+  `feat(engine): add lab runner, trace replay, quiz engine, and rocky preflight`
+
+---
+
+## Phase 2 — Chapter 4 Gold Standard (`ch04-disks-and-filesystems`)
+
+- [ ] **T2.1** — Extract Chapter 4 TOC from `dokumen 1.pdf` into `checklist.json` and reconcile `AGENTS.md` §0 source map  
+  `feat(ch04): extract authoritative toc checklist from source book`
+
+- [ ] **T2.2** — Write `chapter.meta.json`, `concepts.json`, and rich non-compacted Burmese `content.mdx` preserving Brian Ward's core values and `<Warning>` blocks  
+  `feat(ch04): author concepts and full burmese chapter explanation`
+
+- [ ] **T2.3** — Implement Chapter 4 `traces.json` and 2D scenes (`MountTheater`, `InodeWalk`, `LinkCount`, `FsckPasses`, `FstabAnatomy`, `WriteBuffer`, `PartitionTableEdit`)  
+  `feat(ch04): add mount theater and chapter 4 2d animated scenes`
+
+- [ ] **T2.4** — Implement Chapter 4 Hero 3D scenes (`DiskAnatomy3D`, `LvmPool3D`) and 2D fallbacks  
+  `feat(ch04): add disk anatomy and lvm pool 3d visualizations`
+
+- [ ] **T2.5** — Author Rocky Linux loop-device `labs.json` (L4.1–L4.12 with `/etc/fstab` backup/restore) and capture real `capturedOn` outputs from Rocky Linux VM  
+  `feat(ch04): add rocky linux loop-device labs with verified vm outputs`
+
+- [ ] **T2.6** — Author 40 Chapter 4 quiz questions (`core`/`deep`, `output-interpret` ≥ 2, `distractorWhyMy`) and pass all Chapter 4 DoD checks  
+  `feat(ch04): add 40 diagnostic quizzes and verify chapter 4 dod`
+
+---
+
+## Phase 3 — Level 2 Real Trace Import
+
+- [ ] **T3.1** — Build `StraceImporter` (`strace -f -tt` parser + syscall-to-layer mapping + unrecognized line preservation) and verify with Rocky Linux `mount` trace  
+  `feat(lab): add strace importer for real vm trace replay`
+
+---
+
+## Phase 4–9 — Remaining Chapters (One Chapter per Milestone, Full DoD)
+
+- [ ] **T4.0** — Chapter 0: Preface (`ch00-preface`)  
+  `feat(ch00): add preface guide, rocky preflight intro, and safety quiz`
+- [ ] **T4.1** — Chapter 1: The Big Picture (`ch01-big-picture`)  
+  `feat(ch01): add big picture content, kernel stack hero 3d, labs, and quizzes`
+- [ ] **T4.3** — Chapter 3: Devices (`ch03-devices`)  
+  `feat(ch03): add devices content, driver stack 3d, udev labs, and quizzes`
+- [ ] **T5.2** — Chapter 2: Basic Commands and Directory Hierarchy (`ch02-commands-and-fhs`)  
+  `feat(ch02): add commands, fhs directory tree 3d, labs, and quizzes`
+- [ ] **T6.5** — Chapter 5: How the Linux Kernel Boots (`ch05-boot`)  
+  `feat(ch05): add kernel boot content, grub simulator, labs, and quizzes`
+- [ ] **T6.6** — Chapter 6: How User Space Starts (`ch06-user-space-starts`)  
+  `feat(ch06): add systemd unit graph 3d, socket activation, labs, and quizzes`
+- [ ] **T6.7** — Chapter 7: System Configuration (`ch07-system-config`)  
+  `feat(ch07): add logging, time, cron/timers, pam gates 3d, labs, and quizzes`
+- [ ] **T6.8** — Chapter 8: Processes & Resource Utilization (`ch08-processes-and-resources`)  
+  `feat(ch08): add virtual memory 3d, strace, cgroups v2, labs, and quizzes`
+- [ ] **T7.9** — Chapter 9: Understanding Your Network (`ch09-networking`)  
+  `feat(ch09): add networking stack 3d, netns labs, and quizzes`
+- [ ] **T7.10** — Chapter 10: Network Applications and Services (`ch10-network-apps`)  
+  `feat(ch10): add socket gateway 3d, http/ssh/tcpdump labs, and quizzes`
+- [ ] **T8.11** — Chapter 11: Introduction to Shell Scripts (`ch11-shell-scripts`)  
+  `feat(ch11): add expansion machine 3d, script stepper, labs, and quizzes`
+- [ ] **T8.12** — Chapter 12: Network File Transfer and Sharing (`ch12-file-transfer`)  
+  `feat(ch12): add rsync/fuse scenes, rocky labs, and quizzes`
+- [ ] **T8.13** — Chapter 13: User Environments (`ch13-user-environments`)  
+  `feat(ch13): add startup maze 3d, ps1/umask labs, and quizzes`
+- [ ] **T9.14** — Chapter 14: Linux Desktop and Printing (`ch14-desktop-printing`)  
+  `feat(ch14): add compositor layers 3d, xvfb/cups labs, and quizzes`
+- [ ] **T9.15** — Chapter 15: Development Tools (`ch15-dev-tools`)  
+  `feat(ch15): add build factory 3d, make/ldd labs, and quizzes`
+- [ ] **T9.16** — Chapter 16: Compiling Software from C Source (`ch16-compiling-c`)  
+  `feat(ch16): add configure/patch scenes, build labs, and quizzes`
+- [ ] **T9.17** — Chapter 17: Virtualization (`ch17-virtualization`)  
+  `feat(ch17): add vm vs container 3d, overlay layers 3d, labs, and quizzes`
+
+---
+
+## Phase 10 — Final Polish, Accessibility & E2E Smoke
+
+- [ ] **T10.1** — Add dedicated Spaced-Repetition Review page, progress JSON export/import UI, Playwright smoke tests, and WCAG/keyboard/reduced-motion audit  
+  `test(e2e): add spaced repetition review, playwright smoke suite, and a11y audit`
