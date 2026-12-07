@@ -1,5 +1,185 @@
 import { DiagramStage, type DiagramStageStep } from "../../engine/scenes2d/DiagramStage";
-import { StepPlayer } from "../../engine/StepPlayer";
+
+const KERNEL_STACK_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 User Req",
+    tag: "USER MODE",
+    tagTone: "ok",
+    heading: "1. User Process Makes a Request",
+    bodyMy:
+      "User-space process (shell / app) သည် hardware ကို တိုက်ရိုက်မထိနိုင်ပါ။ ဖိုင်ဖတ်ခြင်း၊ network ပို့ခြင်း၊ process အသစ်ဖန်တီးခြင်းတို့အတွက် system call (syscall) ဖြင့် kernel ထံ တောင်းဆိုရသည်။",
+    kpis: [
+      { label: "Active Layer", value: "User Space", tone: "ok" },
+      { label: "CPU Mode", value: "User Mode", tone: "ok" },
+    ],
+    diffs: [
+      { kind: "add", symbol: "+", text: "App invokes syscall (e.g., read / open / fork)" },
+      { kind: "mod", symbol: "~", text: "Request crosses User -> Kernel boundary" },
+    ],
+  },
+  {
+    shortLabel: "2 Kernel",
+    tag: "KERNEL MODE",
+    tagTone: "accent",
+    heading: "2. Kernel Mediates & Checks Policy",
+    bodyMy:
+      "CPU သည် kernel mode သို့ ပြောင်းပြီး kernel က UID/permission နှင့် memory bounds ကို စစ်ဆေးသည်။ ထို့နောက် သက်ဆိုင်ရာ subsystem (process / memory / device driver) ကို ခေါ်ဆောင်သည်။",
+    kpis: [
+      { label: "Active Layer", value: "Linux Kernel", tone: "accent" },
+      { label: "CPU Mode", value: "Kernel Mode", tone: "accent" },
+    ],
+    diffs: [
+      { kind: "mod", symbol: "~", text: "Kernel validates UID & permissions" },
+      { kind: "add", symbol: "+", text: "Dispatches to subsystem / device driver" },
+    ],
+  },
+  {
+    shortLabel: "3 Hardware",
+    tag: "PHYSICAL I/O",
+    tagTone: "accent",
+    heading: "3. Hardware Executes Physical Work",
+    bodyMy:
+      "Kernel driver က hardware device (CPU, RAM, disk, NIC) အတွက် ဘေးကင်းသော hardware commands များ ပို့ပေးသည်။ Hardware မှ data များသည် main memory (RAM) မှတစ်ဆင့် ဖြတ်သန်းသည်။",
+    kpis: [
+      { label: "Active Layer", value: "Hardware", tone: "accent" },
+      { label: "Data Path", value: "Via RAM", tone: "accent" },
+    ],
+    diffs: [
+      { kind: "add", symbol: "+", text: "Driver issues safe hardware command" },
+      { kind: "mod", symbol: "~", text: "Bits flow between peripheral & RAM" },
+    ],
+  },
+  {
+    shortLabel: "4 Return",
+    tag: "USER MODE",
+    tagTone: "ok",
+    heading: "4. Result Returns to User Space",
+    bodyMy:
+      "Kernel သည် ရလဒ် data ကို user process ၏ memory space သို့ ကူးပေးပြီး CPU ကို user mode ပြန်ပြောင်းကာ process ကို ဆက်လက် run စေသည်။",
+    kpis: [
+      { label: "Active Layer", value: "User Space", tone: "ok" },
+      { label: "CPU Mode", value: "User Mode", tone: "ok" },
+    ],
+    diffs: [
+      { kind: "add", symbol: "+", text: "Syscall returns result to user process" },
+      { kind: "mod", symbol: "~", text: "Process resumes in restricted user mode" },
+    ],
+    callout: {
+      tone: "good-to-know",
+      label: "Why This Boundary Matters",
+      textMy:
+        "User process တစ်ခု bug ကြောင့် crash ဖြစ်လျှင်လည်း kernel က ထို process ကိုသာ ရှင်းထုတ်နိုင်ပြီး ကျန် system တစ်ခုလုံး ဆက်လက်အလုပ်လုပ်နိုင်သည်။",
+    },
+  },
+];
+
+export function KernelStackBlocks() {
+  return (
+    <div data-testid="scene-kernel-stack-blocks">
+      <DiagramStage
+        title="Linux Three-Layer Request Flow"
+        sectionRef="1.1"
+        steps={KERNEL_STACK_STEPS}
+        legend={[
+          "● Green: user space (restricted)",
+          "● Blue: kernel mode / hardware active",
+        ]}
+        renderDiagram={(stepIdx) => {
+          const userActive = stepIdx === 0 || stepIdx === 3;
+          const kernelActive = stepIdx === 1;
+          const hwActive = stepIdx === 2;
+          const down1 = stepIdx === 0;
+          const down2 = stepIdx === 1;
+          const up2 = stepIdx === 2;
+          const up1 = stepIdx === 3;
+
+          return (
+            <svg viewBox="0 0 660 250" role="img" aria-label="Linux three-layer request flow diagram">
+              {/* User Space Block */}
+              <rect x="66" y="18" width="430" height="58" rx="10" fill="var(--bg-3)" />
+              <rect
+                x="60"
+                y="12"
+                width="430"
+                height="58"
+                rx="10"
+                fill={userActive ? "var(--ok-soft)" : "var(--bg)"}
+                stroke={userActive ? "var(--ok)" : "var(--fg)"}
+                strokeWidth={userActive ? 2 : 1.4}
+              />
+              <text x="80" y="36" fill={userActive ? "var(--ok)" : "var(--fg)"} fontFamily="var(--mono)" fontSize="13" fontWeight="600">
+                USER SPACE (User Mode)
+              </text>
+              <text x="80" y="55" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="11">
+                Shell · Web Server · GUI · Applications (restricted memory)
+              </text>
+
+              {/* Kernel Block */}
+              <rect x="66" y="100" width="430" height="58" rx="10" fill="var(--bg-3)" />
+              <rect
+                x="60"
+                y="94"
+                width="430"
+                height="58"
+                rx="10"
+                fill={kernelActive ? "var(--accent-soft)" : "var(--bg)"}
+                stroke={kernelActive ? "var(--accent)" : "var(--fg)"}
+                strokeWidth={kernelActive ? 2 : 1.4}
+              />
+              <text x="80" y="118" fill={kernelActive ? "var(--accent)" : "var(--fg)"} fontFamily="var(--mono)" fontSize="13" fontWeight="600">
+                LINUX KERNEL (Kernel Mode)
+              </text>
+              <text x="80" y="137" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="11">
+                Process Mgmt · Memory Mgmt · Device Drivers · Syscalls
+              </text>
+
+              {/* Hardware Block */}
+              <rect x="66" y="182" width="430" height="54" rx="10" fill="var(--bg-3)" />
+              <rect
+                x="60"
+                y="176"
+                width="430"
+                height="54"
+                rx="10"
+                fill={hwActive ? "var(--accent-soft)" : "var(--bg)"}
+                stroke={hwActive ? "var(--accent)" : "var(--fg)"}
+                strokeWidth={hwActive ? 2 : 1.4}
+              />
+              <text x="80" y="200" fill={hwActive ? "var(--accent)" : "var(--fg)"} fontFamily="var(--mono)" fontSize="13" fontWeight="600">
+                HARDWARE (Physical Resources)
+              </text>
+              <text x="80" y="218" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="11">
+                CPU · Main Memory (RAM) · Disks · Network Interfaces
+              </text>
+
+              {/* Syscall Boundary Callout Box */}
+              <rect x="524" y="64" width="118" height="44" rx="8" fill="var(--bg-2)" stroke="var(--line)" />
+              <text x="583" y="83" textAnchor="middle" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">
+                BOUNDARY
+              </text>
+              <text x="583" y="99" textAnchor="middle" fill="var(--accent)" fontFamily="var(--mono)" fontSize="11" fontWeight="600">
+                syscall()
+              </text>
+              <line x1="490" y1="84" x2="524" y2="84" stroke="var(--line)" strokeDasharray="4 3" />
+
+              {/* Down arrows */}
+              <line x1="220" y1="70" x2="220" y2="94" stroke={down1 ? "var(--accent)" : "var(--line)"} strokeWidth={down1 ? 2.5 : 1.4} />
+              <polygon points="215,87 225,87 220,94" fill={down1 ? "var(--accent)" : "var(--line)"} />
+              <line x1="220" y1="152" x2="220" y2="176" stroke={down2 ? "var(--accent)" : "var(--line)"} strokeWidth={down2 ? 2.5 : 1.4} />
+              <polygon points="215,169 225,169 220,176" fill={down2 ? "var(--accent)" : "var(--line)"} />
+
+              {/* Up arrows */}
+              <line x1="330" y1="176" x2="330" y2="152" stroke={up2 ? "var(--ok)" : "var(--line)"} strokeWidth={up2 ? 2.5 : 1.4} />
+              <polygon points="325,159 335,159 330,152" fill={up2 ? "var(--ok)" : "var(--line)"} />
+              <line x1="330" y1="94" x2="330" y2="70" stroke={up1 ? "var(--ok)" : "var(--line)"} strokeWidth={up1 ? 2.5 : 1.4} />
+              <polygon points="325,77 335,77 330,70" fill={up1 ? "var(--ok)" : "var(--line)"} />
+            </svg>
+          );
+        }}
+      />
+    </div>
+  );
+}
 
 const CONTEXT_SWITCH_STEPS: DiagramStageStep[] = [
   {
@@ -7,72 +187,90 @@ const CONTEXT_SWITCH_STEPS: DiagramStageStep[] = [
     tag: "USER MODE",
     tagTone: "ok",
     heading: "1. Process A Running",
-    bodyMy: "CPU သည် Process A ၏ user-space instruction များကို time slice အတွင်း run နေသည်။",
+    bodyMy:
+      "CPU သည် Process A ၏ user-space instruction များကို ၎င်း၏ time slice အတွင်း run နေသည်။ Single-core CPU တွင် တစ်ချိန်တည်း process တစ်ခုသာ အမှန်တကယ် run နိုင်သည်။",
     kpis: [
       { label: "CPU Mode", value: "User Mode", tone: "ok" },
       { label: "Active", value: "Process A", tone: "ok" },
     ],
-    diffs: [{ kind: "mod", symbol: "~", text: "Process A owns CPU registers & MMU" }],
+    diffs: [{ kind: "mod", symbol: "~", text: "Process A owns CPU registers & MMU map" }],
   },
   {
     shortLabel: "2 Timer IRQ",
     tag: "TRAP",
     tagTone: "accent",
     heading: "2. Hardware Timer Interrupt",
-    bodyMy: "Time slice ကုန်ဆုံးသဖြင့် hardware timer interrupt က CPU ကို kernel mode သို့ ပြောင်းပေးသည်။",
+    bodyMy:
+      "Time slice ကုန်ဆုံးသဖြင့် CPU hardware ၏ internal timer က Process A ကို ကြားဖြတ် (interrupt) ပြီး kernel mode သို့ ပြောင်းကာ control ကို kernel လက်ထဲ ပြန်အပ်သည်။",
     kpis: [
       { label: "CPU Mode", value: "Kernel Mode", tone: "accent" },
-      { label: "Active", value: "Trap Handler", tone: "accent" },
+      { label: "Active", value: "Timer IRQ", tone: "accent" },
     ],
-    diffs: [{ kind: "add", symbol: "+", text: "CPU switches Ring 3 -> Ring 0 (kernel)" }],
+    diffs: [{ kind: "add", symbol: "+", text: "CPU switches User Mode -> Kernel Mode" }],
   },
   {
-    shortLabel: "3 Save A",
+    shortLabel: "3 Save & I/O",
     tag: "KERNEL",
     tagTone: "accent",
-    heading: "3. Save Process A Context",
-    bodyMy: "Kernel သည် Process A ၏ CPU registers နှင့် instruction pointer ကို memory ထဲ သိမ်းဆည်းသည်။",
+    heading: "3. Save Context A & Run Kernel Tasks",
+    bodyMy:
+      "Kernel သည် Process A ကို နောက်တစ်ကြိမ် ပြန်စနိုင်ရန် CPU/memory state ကို သိမ်းဆည်းပြီး ပြီးခဲ့သော time slice အတွင်း တက်လာသည့် pending I/O စသော kernel tasks များကို လုပ်ဆောင်သည်။",
     kpis: [
       { label: "CPU Mode", value: "Kernel Mode", tone: "accent" },
-      { label: "Action", value: "save regs(A)" },
+      { label: "Action", value: "save(A) + I/O" },
     ],
-    diffs: [{ kind: "mod", symbol: "~", text: "Process A state -> saved / paused" }],
+    diffs: [
+      { kind: "mod", symbol: "~", text: "Process A registers & state saved" },
+      { kind: "add", symbol: "+", text: "Pending kernel I/O tasks collected" },
+    ],
   },
   {
     shortLabel: "4 Schedule",
     tag: "KERNEL",
     tagTone: "accent",
     heading: "4. Scheduler Picks Process B",
-    bodyMy: "Kernel scheduler သည် run queue မှ နောက်ထပ် run မည့် Process B ကို ရွေးချယ်သည်။",
+    bodyMy:
+      "Kernel scheduler သည် run ရန် အသင့်ဖြစ်နေသော (ready) process စာရင်းကို စစ်ဆေးပြီး နောက်ထပ် CPU သုံးမည့် Process B ကို ရွေးချယ်သည်။",
     kpis: [
       { label: "CPU Mode", value: "Kernel Mode", tone: "accent" },
       { label: "Next", value: "Process B", tone: "accent" },
     ],
-    diffs: [{ kind: "add", symbol: "+", text: "Scheduler selects Process B" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Scheduler selects Process B from ready list" }],
   },
   {
-    shortLabel: "5 Restore B",
+    shortLabel: "5 Prep B",
     tag: "MMU SWAP",
     tagTone: "accent",
-    heading: "5. Restore Context & Page Table",
-    bodyMy: "Kernel သည် Process B ၏ registers ကို ပြန်ထည့်ပြီး MMU page table ကို B အတွက် ပြောင်းပေးသည်။",
+    heading: "5. Prepare Memory, CPU & Time Slice",
+    bodyMy:
+      "Kernel သည် Process B အတွက် MMU page table (memory map) နှင့် CPU registers ကို ပြင်ဆင်ပြီး CPU ကို Process B ၏ time slice ကြာချိန် သတ်မှတ်ပေးသည်။",
     kpis: [
       { label: "CPU Mode", value: "Kernel Mode", tone: "accent" },
       { label: "MMU", value: "B Page Table", tone: "accent" },
     ],
-    diffs: [{ kind: "mod", symbol: "~", text: "Virtual memory map switched to B" }],
+    diffs: [
+      { kind: "mod", symbol: "~", text: "MMU page table switched A -> B" },
+      { kind: "add", symbol: "+", text: "Timer armed with B's time slice" },
+    ],
   },
   {
     shortLabel: "6 Proc B",
     tag: "USER MODE",
     tagTone: "ok",
     heading: "6. Return to User Mode (Process B)",
-    bodyMy: "Kernel သည် user mode သို့ ပြန်ပြောင်းပြီး Process B ကို ၎င်း၏ time slice အတွင်း run စေသည်။",
+    bodyMy:
+      "Kernel သည် CPU ကို user mode သို့ ပြန်ပြောင်းပြီး Process B ကို control လွှဲပေးသည်။ ဤလုပ်ငန်းစဉ် မြန်ဆန်လွန်း၍ လူမျက်စိတွင် multitasking အဖြစ် တစ်ပြိုင်နက် run နေသလို မြင်ရသည်။",
     kpis: [
       { label: "CPU Mode", value: "User Mode", tone: "ok" },
       { label: "Active", value: "Process B", tone: "ok" },
     ],
     diffs: [{ kind: "add", symbol: "+", text: "Context switch complete — Process B running" }],
+    callout: {
+      tone: "good-to-know",
+      label: "When Does the Kernel Run?",
+      textMy:
+        "Kernel သည် အမြဲတမ်း သီးခြား CPU တစ်လုံးယူထားသည်မဟုတ် — process time slice တစ်ခုနှင့်တစ်ခုကြား context switch အချိန်တွင် run ခြင်းဖြစ်သည်။",
+    },
   },
 ];
 
@@ -98,7 +296,7 @@ export function ContextSwitchTimeline() {
               <rect x="18" y="18" width="210" height="72" rx="10" fill="var(--bg)" stroke={inKernel ? "var(--accent)" : "var(--ok)"} strokeWidth="1.8" />
               <text x="34" y="42" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">CPU CORE</text>
               <text x="34" y="68" fill="var(--fg)" fontFamily="var(--mono)" fontSize="13" fontWeight="600">
-                {aRunning ? "Process A (User)" : bRunning ? "Process B (User)" : "Kernel Mode (Ring 0)"}
+                {aRunning ? "Process A (User)" : bRunning ? "Process B (User)" : "Kernel Mode"}
               </text>
 
               {/* Kernel Scheduler Block */}
@@ -106,7 +304,7 @@ export function ContextSwitchTimeline() {
               <rect x="18" y="116" width="210" height="68" rx="10" fill={inKernel ? "var(--accent-soft)" : "var(--bg)"} stroke={inKernel ? "var(--accent)" : "var(--line)"} strokeWidth="1.6" />
               <text x="34" y="140" fill="var(--accent)" fontFamily="var(--mono)" fontSize="10.5" fontWeight="600">KERNEL SCHEDULER</text>
               <text x="34" y="164" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12">
-                {stepIdx === 0 || stepIdx === 5 ? "idle" : stepIdx === 1 ? "timer interrupt" : stepIdx === 2 ? "save A regs" : stepIdx === 3 ? "pick Process B" : "restore B + MMU"}
+                {stepIdx === 0 || stepIdx === 5 ? "idle" : stepIdx === 1 ? "timer interrupt" : stepIdx === 2 ? "save A + pending I/O" : stepIdx === 3 ? "pick Process B" : "swap MMU + arm timer"}
               </text>
 
               {/* Process A Block */}
@@ -136,210 +334,366 @@ export function ContextSwitchTimeline() {
   );
 }
 
-export function ForkExecFlow() {
-  const steps = [
-    { title: "1. Shell waits for command", shell: "bash (PID 1200)", child: "none", ls: "not started", desc: "User က terminal တွင် `ls` ရိုက်လိုက်သောအခါ shell က command ကို လက်ခံသည်။", result: "Shell is parent process." },
-    { title: "2. fork() syscall", shell: "bash (parent)", child: "bash copy (PID 1201)", ls: "not started", desc: "Shell က fork() ခေါ်၍ မိမိနှင့် ဆင်တူသော child process ကို ဖန်တီးစေသည်။", result: "Two processes exist briefly." },
-    { title: "3. Child calls exec()", shell: "waiting", child: "execve(ls)", ls: "loading", desc: "Child process က execve() ဖြင့် `ls` program ကို load/run လုပ်ရန် kernel ကို တောင်းသည်။", result: "Child image replaced by ls." },
-    { title: "4. ls runs in user space", shell: "waiting", child: "gone (replaced)", ls: "running", desc: "`ls` သည် user-space process အဖြစ် directory ကိုဖတ်ပြီး output ထုတ်သည် (syscalls အသုံးပြု).", result: "Command output produced." },
-    { title: "5. ls exits, shell resumes", shell: "prompt returns", child: "-", ls: "exited", desc: "`ls` ပြီးဆုံးသော် shell က နောက် command ကို စောင့်သည်။", result: "Control returns to shell." },
-  ];
-  return (
-    <div className="card" data-testid="scene-fork-exec">
-      <h3 style={{ marginTop: 0 }}>fork() / exec() Flow (§1.3.4)</h3>
-      <p className="scene-desc">Shell မှ command တစ်ခု run သည့်အခါ process အသစ်ကို မည်သို့ ဖန်တီးပြီး program အသစ်ဖြင့် အစားထိုးသလဲ</p>
-      <StepPlayer totalSteps={steps.length} label="fork exec flow">
-        {({ currentStep }) => {
-          const s = steps[currentStep];
-          return (
-            <div>
-              <div className="inode-walk-grid">
-                <div className="iw-col"><div className="box-title">Shell</div><div className="mt-node active">{s.shell}</div></div>
-                <div className="iw-col"><div className="box-title">Child process</div><div className={`mt-node ${s.child !== "none" && s.child !== "-" ? "active" : ""}`}>{s.child}</div></div>
-                <div className="iw-col"><div className="box-title">Program: ls</div><div className={`mt-node ${s.ls.includes("run") || s.ls.includes("load") ? "active" : ""}`}>{s.ls}</div></div>
-              </div>
-              <div className="trace-panel"><strong>{s.title}</strong><div style={{ color: "var(--fg-2)", marginTop: 4 }}>{s.desc}</div><div style={{ marginTop: 8, fontSize: "0.86rem" }}><span style={{ color: "var(--accent)" }}>What changed: </span>{s.result}</div></div>
-            </div>
-          );
-        }}
-      </StepPlayer>
-    </div>
-  );
-}
-
+const MMU_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 Virtual Addr",
+    tag: "PROCESS",
+    tagTone: "accent",
+    heading: "1. Process Accesses Virtual Address",
+    bodyMy:
+      "User process သည် physical RAM address ကို တိုက်ရိုက်မသိဘဲ ကိုယ်ပိုင်စက်တစ်လုံးလုံး ပိုင်ဆိုင်ထားသလို virtual address (`0x0040A0`) ကိုသာ အသုံးပြုသည်။",
+    kpis: [
+      { label: "Virtual Addr", value: "0x0040A0", tone: "accent" },
+      { label: "Physical Addr", value: "hidden" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "Process reads VA 0x0040A0" }],
+  },
+  {
+    shortLabel: "2 MMU Intercept",
+    tag: "CPU MMU",
+    tagTone: "accent",
+    heading: "2. Hardware MMU Intercepts Access",
+    bodyMy:
+      "CPU အတွင်းရှိ Memory Management Unit (MMU) က memory access ကို ကြားဖြတ်ဖမ်းယူပြီး kernel ပြင်ဆင်ထားသော လက်ရှိ process ၏ page table တွင် ရှာဖွေသည်။",
+    kpis: [
+      { label: "Virtual Addr", value: "0x0040A0", tone: "accent" },
+      { label: "MMU", value: "Lookup", tone: "accent" },
+    ],
+    diffs: [{ kind: "mod", symbol: "~", text: "MMU checks page table permissions (R/W/X)" }],
+  },
+  {
+    shortLabel: "3 Page Table",
+    tag: "TRANSLATE",
+    tagTone: "ok",
+    heading: "3. Page Table Maps Virtual -> Physical",
+    bodyMy:
+      "Page table entry က virtual page ကို physical RAM frame (`0x1F20A0`) သို့ ဘာသာပြန်ပေးသည်။ Read-only page သို့မဟုတ် အခြား process ၏ private memory ကို ကျော်ထိခွင့်မပြုပါ။",
+    kpis: [
+      { label: "Virtual", value: "0x0040A0" },
+      { label: "Physical", value: "0x1F20A0", tone: "ok" },
+    ],
+    diffs: [
+      { kind: "add", symbol: "+", text: "PTE maps 0x0040A0 -> 0x1F20A0" },
+      { kind: "mod", symbol: "~", text: "Isolation & read-only rules enforced" },
+    ],
+  },
+  {
+    shortLabel: "4 RAM Access",
+    tag: "SAFE I/O",
+    tagTone: "ok",
+    heading: "4. Physical RAM Safely Accessed",
+    bodyMy:
+      "MMU သည် ဘာသာပြန်ပြီးသော physical RAM address မှ data ကို ဖတ်/ရေးပေးသည်။ Context switch လုပ်တိုင်း kernel က page table map ကို process အသစ်အတွက် ပြောင်းပေးရသည်။",
+    kpis: [
+      { label: "Physical", value: "0x1F20A0", tone: "ok" },
+      { label: "Isolation", value: "Protected", tone: "ok" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "RAM read/write completes safely" }],
+  },
+];
 
 export function MMUTranslation() {
-  const steps = [
-    { title: "1. Process uses virtual address", desc: "User process က memory ကို virtual address အဖြစ်သာ မြင်သည် (own private space လို ထင်ရ).", va: "0x0040A0", pa: "?", hit: false, result: "No direct physical access." },
-    { title: "2. MMU intercepts access", desc: "CPU/MMU က virtual address access ကို ဖမ်းယူပြီး page table ကို ကြည့်ရန် ပြင်ဆင်သည်။", va: "0x0040A0", pa: "lookup...", hit: false, result: "Address translation required." },
-    { title: "3. Page table maps VA -> PA", desc: "Kernel က ထိန်းထားသော page table entry က virtual page ကို physical frame သို့ mapping ပေးသည်။", va: "0x0040A0 (page)", pa: "0x1F20A0 (frame)", hit: true, result: "Mapping found." },
-    { title: "4. Physical memory accessed", desc: "MMU က translated physical address ကိုသုံးပြီး RAM ကို ဖတ်/ရေးသည်။ Process က isolation ကို မချိုးဖောက်နိုင်။", va: "0x0040A0", pa: "0x1F20A0", hit: true, result: "Safe memory access completed." },
-  ];
   return (
-    <div className="card" data-testid="scene-mmu-translation">
-      <h3 style={{ marginTop: 0 }}>MMU / Virtual Memory Translation (§1.3.2)</h3>
-      <p className="scene-desc">Process ၏ virtual address ကို MMU + page table က physical RAM address သို့ ဘာကြောင့်/ဘယ်လို ပြောင်းပေးသလဲ</p>
-      <StepPlayer totalSteps={steps.length} label="MMU translation">
-        {({ currentStep }) => {
-          const s = steps[currentStep];
+    <div data-testid="scene-mmu-translation">
+      <DiagramStage
+        title="MMU & Virtual Memory Translation"
+        sectionRef="1.3.2"
+        steps={MMU_STEPS}
+        legend={[
+          "● Blue: address lookup in flight",
+          "● Green: verified physical RAM translation",
+        ]}
+        renderDiagram={(stepIdx) => {
+          const hit = stepIdx >= 2;
+          const ramHit = stepIdx === 3;
           return (
-            <div>
-              <svg className="mount-svg" viewBox="0 0 760 170" role="img" aria-label="MMU translation">
-                <rect x="30" y="45" width="170" height="80" rx="10" className="mt-box" style={{ stroke: "var(--accent)" }} />
-                <text x="50" y="75" className="mt-title">Process (virtual)</text>
-                <text x="50" y="102" className="mt-accent" style={{ fontSize: 13, fontFamily: "var(--mono)" }}>{s.va}</text>
-                <line x1="200" y1="85" x2="290" y2="85" stroke="var(--line)" strokeWidth="2" />
-                <rect x="290" y="35" width="180" height="100" rx="10" className="mt-box" style={{ stroke: s.hit ? "var(--ok)" : "var(--warn)" }} />
-                <text x="315" y="65" className="mt-title">MMU + Page Table</text>
-                <text x="315" y="92" className={s.hit ? "mt-ok" : "mt-muted"} style={{ fontSize: 12, fontFamily: "var(--mono)" }}>{s.hit ? "entry found" : "lookup / protect"}</text>
-                <text x="315" y="114" className="mt-muted" style={{ fontSize: 11, fontFamily: "var(--mono)" }}>kernel-managed map</text>
-                <line x1="470" y1="85" x2="560" y2="85" stroke={s.hit ? "var(--ok)" : "var(--line)"} strokeWidth="2" />
-                <rect x="560" y="45" width="160" height="80" rx="10" className="mt-box" style={{ stroke: s.hit ? "var(--ok)" : "var(--line)" }} />
-                <text x="585" y="75" className="mt-title">Physical RAM</text>
-                <text x="585" y="102" className={s.hit ? "mt-ok" : "mt-muted"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>{s.pa}</text>
-              </svg>
-              <div className="trace-panel"><strong>{s.title}</strong><div style={{ color: "var(--fg-2)", marginTop: 4 }}>{s.desc}</div><div style={{ marginTop: 8, fontSize: "0.86rem" }}><span style={{ color: "var(--accent)" }}>What changed: </span>{s.result}</div></div>
-            </div>
+            <svg viewBox="0 0 660 190" role="img" aria-label="MMU virtual to physical translation block diagram">
+              {/* Process Block */}
+              <rect x="24" y="42" width="166" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="18" y="36" width="166" height="106" rx="10" fill="var(--bg)" stroke="var(--accent)" strokeWidth="1.8" />
+              <text x="34" y="62" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">USER PROCESS</text>
+              <text x="34" y="88" fill="var(--accent)" fontFamily="var(--mono)" fontSize="14" fontWeight="600">0x0040A0</text>
+              <text x="34" y="114" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">virtual address</text>
+
+              {/* Arrow 1 */}
+              <line x1="184" y1="89" x2="236" y2="89" stroke="var(--accent)" strokeWidth="2" />
+              <polygon points="229,84 229,94 236,89" fill="var(--accent)" />
+
+              {/* MMU + Page Table Block */}
+              <rect x="242" y="32" width="188" height="126" rx="10" fill="var(--bg-3)" />
+              <rect
+                x="236"
+                y="26"
+                width="188"
+                height="126"
+                rx="10"
+                fill={hit ? "var(--ok-soft)" : stepIdx === 1 ? "var(--accent-soft)" : "var(--bg)"}
+                stroke={hit ? "var(--ok)" : "var(--accent)"}
+                strokeWidth="1.8"
+              />
+              <text x="252" y="52" fill="var(--fg)" fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">MMU + PAGE TABLE</text>
+              <rect x="252" y="66" width="156" height="32" rx="6" fill="var(--bg)" stroke="var(--line)" />
+              <text x="262" y="86" fill={hit ? "var(--ok)" : "var(--accent)"} fontFamily="var(--mono)" fontSize="11">
+                {hit ? "0x0040 -> 0x1F20" : stepIdx === 1 ? "searching PTE..." : "kernel-managed"}
+              </text>
+              <text x="252" y="122" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">private / shared / RO</text>
+
+              {/* Arrow 2 */}
+              <line x1="424" y1="89" x2="476" y2="89" stroke={hit ? "var(--ok)" : "var(--line)"} strokeWidth={hit ? 2.2 : 1.5} />
+              <polygon points="469,84 469,94 476,89" fill={hit ? "var(--ok)" : "var(--line)"} />
+
+              {/* Physical RAM Block */}
+              <rect x="482" y="42" width="160" height="106" rx="10" fill="var(--bg-3)" />
+              <rect
+                x="476"
+                y="36"
+                width="160"
+                height="106"
+                rx="10"
+                fill={ramHit ? "var(--ok-soft)" : "var(--bg)"}
+                stroke={hit ? "var(--ok)" : "var(--fg)"}
+                strokeWidth={hit ? 1.8 : 1.4}
+              />
+              <text x="492" y="62" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">PHYSICAL RAM</text>
+              <text x="492" y="88" fill={hit ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="14" fontWeight="600">
+                {hit ? "0x1F20A0" : "?"}
+              </text>
+              <text x="492" y="114" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">
+                {ramHit ? "bits read / written" : "hardware frame"}
+              </text>
+            </svg>
           );
         }}
-      </StepPlayer>
+      />
     </div>
   );
 }
-export function KernelStackBlocks() {
-  const steps = [
-    {
-      title: "1. User process makes a request",
-      desc: "User-space process (shell/app) က hardware ကို တိုက်ရိုက်မထိနိုင်။ ဖိုင်ဖတ်ခြင်း၊ process ဖန်တီးခြင်းလို လုပ်ဆောင်ချက်အတွက် kernel ကို syscall ဖြင့် တောင်းဆိုသည်။",
-      active: "user",
-      arrow: "down",
-      note: "User mode -> kernel boundary",
-    },
-    {
-      title: "2. Kernel handles the request",
-      desc: "Kernel က request ကို စစ်ဆေးပြီး သက်ဆိုင်ရာ subsystem (process/memory/device driver) ကို သုံးကာ လိုအပ်သော resource ကို စီမံသည်။",
-      active: "kernel",
-      arrow: "down",
-      note: "Kernel controls resources safely",
-    },
-    {
-      title: "3. Hardware does the physical work",
-      desc: "လိုအပ်ပါက kernel/driver က hardware (CPU/RAM/disk/NIC) ကို instruction ပေးသည်။ Hardware က physical operation ကို လုပ်ဆောင်ပေးသည်။",
-      active: "hardware",
-      arrow: "up",
-      note: "Hardware performs real I/O/compute",
-    },
-    {
-      title: "4. Result returns to user space",
-      desc: "Kernel က ရလာဒ်ကို ပြန်စီစစ်ပြီး user process သို့ ပြန်ပို့သည်။ User process က ဆက်လက် run နိုင်သည်။",
-      active: "user",
-      arrow: "up",
-      note: "Result back to user mode",
-    },
-  ];
 
-  const block = (id: string, label: string, sub: string, y: number, active: string, tag: string) => {
-    const isActive = active === id;
-    return (
-      <g>
-        <rect x="120" y={y} width="470" height="82" rx="16" fill={isActive ? "#f2e3c8" : "#fcfaf6"} stroke={isActive ? "#8a5a2b" : "#cfc7ba"} strokeWidth={isActive ? 3 : 1.5} />
-        <rect x="120" y={y} width="10" height="82" rx="6" fill={isActive ? "#8a5a2b" : "#d8d1c7"} />
-        <text x="355" y={y + 34} textAnchor="middle" fontSize="24" fill="#1d1b18" fontFamily="Noto Sans Myanmar, sans-serif" fontWeight={isActive ? 700 : 500}>{label}</text>
-        <text x="355" y={y + 60} textAnchor="middle" fontSize="13" fill="#5f5a53" fontFamily="Noto Sans Myanmar, sans-serif">{sub}</text>
-        <rect x="610" y={y + 24} width="86" height="30" rx="999" fill={isActive ? "#fffaf2" : "#f3efe8"} stroke={isActive ? "#c89a67" : "#ddd5c8"} />
-        <text x="653" y={y + 44} textAnchor="middle" fontSize="11" fill={isActive ? "#8a5a2b" : "#6a665f"} fontFamily="monospace">{tag}</text>
-      </g>
-    );
-  };
+const FORK_EXEC_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 Command",
+    tag: "SHELL",
+    tagTone: "accent",
+    heading: "1. Shell Receives Command (`ls`)",
+    bodyMy:
+      "Terminal ထဲတွင် user က `ls` ဟု ရိုက်ထည့်လိုက်သောအခါ shell (parent process, PID 1200) က command ကို လက်ခံပြီး process အသစ် စတင်ရန် ပြင်ဆင်သည်။",
+    kpis: [
+      { label: "Parent", value: "bash (1200)", tone: "accent" },
+      { label: "Child", value: "none" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "User enters `ls` at shell prompt" }],
+  },
+  {
+    shortLabel: "2 fork()",
+    tag: "SYSCALL",
+    tagTone: "accent",
+    heading: "2. Shell Calls `fork()`",
+    bodyMy:
+      "Shell သည် `fork()` system call ကို ခေါ်သည်။ Kernel က shell နှင့် အတူတူနီးပါး copy ဖြစ်သော child process (PID 1201) ကို ဖန်တီးပေးသည်။ (`init` မှလွဲ၍ user process အားလုံး `fork()` ဖြင့် စတင်သည်။)",
+    kpis: [
+      { label: "Syscall", value: "fork()", tone: "accent" },
+      { label: "Child", value: "bash copy (1201)", tone: "accent" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "Kernel clones shell -> PID 1201" }],
+  },
+  {
+    shortLabel: "3 exec(ls)",
+    tag: "SYSCALL",
+    tagTone: "accent",
+    heading: "3. Child Calls `exec(ls)`",
+    bodyMy:
+      "Child process သည် `exec()` (exec family syscall) ကို ခေါ်၍ မိမိ၏ process image ကို `/usr/bin/ls` program အသစ်ဖြင့် အစားထိုး run စေသည်။ Parent shell က စောင့်နေသည်။",
+    kpis: [
+      { label: "Syscall", value: "exec(ls)", tone: "accent" },
+      { label: "PID 1201", value: "becomes ls", tone: "ok" },
+    ],
+    diffs: [{ kind: "mod", symbol: "~", text: "PID 1201 image replaced with /usr/bin/ls" }],
+  },
+  {
+    shortLabel: "4 ls Runs",
+    tag: "USER MODE",
+    tagTone: "ok",
+    heading: "4. `ls` Executes & Exits",
+    bodyMy:
+      "`ls` process သည် directory ကို ဖတ်ရန် syscalls များသုံးပြီး output ပြသကာ exit ဖြစ်သွားသည်။ ထို့နောက် parent shell က control ပြန်ရပြီး prompt အသစ် ပြန်ပေါ်လာသည်။",
+    kpis: [
+      { label: "PID 1201", value: "exited (0)", tone: "ok" },
+      { label: "Parent", value: "prompt ready", tone: "ok" },
+    ],
+    diffs: [
+      { kind: "add", symbol: "+", text: "ls prints directory listing & exits" },
+      { kind: "mod", symbol: "~", text: "Shell resumes waiting for next command" },
+    ],
+  },
+];
 
+export function ForkExecFlow() {
   return (
-    <div className="card" data-testid="scene-kernel-stack-blocks">
-      <h3 style={{ marginTop: 0 }}>Kernel Stack Blocks (§1.1–1.4)</h3>
-      <p className="scene-desc">Request တစ်ခုသည် User space → Kernel → Hardware သို့ ဘယ်လိုဖြတ်သန်းပြီး result ပြန်လာသလဲ (state change)</p>
-      <StepPlayer totalSteps={steps.length} label="Kernel stack blocks">
-        {({ currentStep }) => {
-          const s = steps[currentStep];
-          const yUser = 40;
-          const yKernel = 145;
-          const yHw = 250;
-          const arrowDown = (x: number, y1: number, y2: number, active: boolean) => (
-            <g opacity={active ? 1 : 0.25}>
-              <line x1={x} y1={y1} x2={x} y2={y2} stroke={active ? "#8a5a2b" : "#9a948a"} strokeWidth={active ? 3 : 2} />
-              <polygon points={`${x-6},${y2-8} ${x+6},${y2-8} ${x},${y2}`} fill={active ? "#8a5a2b" : "#9a948a"} />
-            </g>
-          );
-          const arrowUp = (x: number, y1: number, y2: number, active: boolean) => (
-            <g opacity={active ? 1 : 0.25}>
-              <line x1={x} y1={y1} x2={x} y2={y2} stroke={active ? "#4f7a57" : "#9a948a"} strokeWidth={active ? 3 : 2} />
-              <polygon points={`${x-6},${y2+8} ${x+6},${y2+8} ${x},${y2}`} fill={active ? "#4f7a57" : "#9a948a"} />
-            </g>
-          );
+    <div data-testid="scene-fork-exec">
+      <DiagramStage
+        title="How a New Process Starts: fork() + exec()"
+        sectionRef="1.3.4"
+        steps={FORK_EXEC_STEPS}
+        legend={[
+          "● Blue: syscall transition (fork / exec)",
+          "● Green: running / completed program",
+        ]}
+        renderDiagram={(stepIdx) => {
+          const forked = stepIdx >= 1;
+          const execed = stepIdx >= 2;
+          const done = stepIdx === 3;
           return (
-            <div>
-              <svg className="mount-svg" viewBox="0 0 760 360" role="img" aria-label="Kernel stack block diagram" style={{ background: "#fffaf3" }}>
-                <rect x="20" y="10" width="720" height="340" rx="16" fill="#fbf7f0" stroke="#ddd5c8" />
-                {block("user", "User Space (user mode)", "apps / shell / tools / services", yUser, s.active, "USER")}
-                {block("kernel", "Linux Kernel (kernel mode)", "process + memory + drivers + syscalls", yKernel, s.active, "KERNEL")}
-                {block("hardware", "Hardware", "CPU • RAM • Disk • Network", yHw, s.active, "HW")}
+            <svg viewBox="0 0 660 200" role="img" aria-label="fork and exec process creation block diagram">
+              {/* Parent Shell */}
+              <rect x="24" y="64" width="160" height="82" rx="10" fill="var(--bg-3)" />
+              <rect x="18" y="58" width="160" height="82" rx="10" fill={stepIdx === 0 || done ? "var(--ok-soft)" : "var(--bg)"} stroke={stepIdx === 0 || done ? "var(--ok)" : "var(--fg)"} strokeWidth="1.6" />
+              <text x="34" y="84" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12.5" fontWeight="600">shell (bash)</text>
+              <text x="34" y="106" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="11">PID 1200</text>
+              <text x="34" y="126" fill="var(--accent)" fontFamily="var(--mono)" fontSize="10.5">
+                {stepIdx === 0 ? "reads `ls`" : done ? "prompt returns" : "waiting..."}
+              </text>
 
-                {arrowDown(320, yUser + 82, yKernel, s.active === "user" && s.arrow === "down")}
-                {arrowDown(320, yKernel + 82, yHw, s.active === "kernel" && s.arrow === "down")}
-                {arrowUp(390, yHw, yKernel + 82, s.active === "hardware" && s.arrow === "up")}
-                {arrowUp(390, yKernel, yUser + 82, s.active === "user" && s.arrow === "up")}
+              {/* Fork Arrow */}
+              <line x1="178" y1="86" x2="246" y2="56" stroke={forked ? "var(--accent)" : "var(--line)"} strokeWidth={forked ? 2 : 1.4} />
+              <text x="190" y="58" fill={forked ? "var(--accent)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="10.5">fork()</text>
 
-                <text x="250" y="136" fontSize="12" fill={s.active==='user' && s.arrow==='down' ? '#8a5a2b' : '#8f8a82'} fontFamily="monospace">syscall/request</text>
-                <text x="430" y="136" fontSize="12" fill={s.active==='user' && s.arrow==='up' ? '#4f7a57' : '#8f8a82'} fontFamily="monospace">return/result</text>
+              {/* Child Copy */}
+              <rect x="252" y="24" width="168" height="74" rx="10" fill="var(--bg-3)" />
+              <rect x="246" y="18" width="168" height="74" rx="10" fill={stepIdx === 1 ? "var(--accent-soft)" : "var(--bg)"} stroke={forked ? "var(--accent)" : "var(--line)"} strokeWidth={forked ? 1.8 : 1.2} />
+              <text x="262" y="44" fill={forked ? "var(--fg)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="12" fontWeight="600">copy of shell</text>
+              <text x="262" y="64" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">PID 1201 (child)</text>
+              <text x="262" y="80" fill="var(--accent)" fontFamily="var(--mono)" fontSize="10">
+                {stepIdx === 1 ? "cloned state" : execed ? "replaced" : "—"}
+              </text>
 
-                <g>
-                  <rect x="610" y="150" width="110" height="54" rx="10" fill="#f6efe3" stroke="#d8d1c7" />
-                  <text x="665" y="172" textAnchor="middle" fontSize="11" fill="#6a665f" fontFamily="monospace">boundary</text>
-                  <text x="665" y="190" textAnchor="middle" fontSize="11" fill="#8a5a2b" fontFamily="monospace">syscall</text>
-                  <line x1="610" y1="177" x2="592" y2="177" stroke="#d8d1c7" />
-                </g>
-              </svg>
-              <div className="trace-panel">
-                <strong>{s.title}</strong>
-                <div style={{ color: "var(--fg-2)", marginTop: 4 }}>{s.desc}</div>
-                <div style={{ marginTop: 8, fontSize: "0.86rem" }}><span style={{ color: "var(--accent)" }}>State: </span>{s.note}</div>
-              </div>
-            </div>
+              {/* Exec Arrow */}
+              <line x1="414" y1="55" x2="474" y2="55" stroke={execed ? "var(--accent)" : "var(--line)"} strokeWidth={execed ? 2 : 1.4} />
+              <text x="420" y="44" fill={execed ? "var(--accent)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="10.5">exec(ls)</text>
+
+              {/* ls Process */}
+              <rect x="480" y="24" width="160" height="74" rx="10" fill="var(--bg-3)" />
+              <rect x="474" y="18" width="160" height="74" rx="10" fill={execed ? "var(--ok-soft)" : "var(--bg)"} stroke={execed ? "var(--ok)" : "var(--line)"} strokeWidth={execed ? 1.8 : 1.2} />
+              <text x="490" y="44" fill={execed ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="12.5" fontWeight="600">/usr/bin/ls</text>
+              <text x="490" y="64" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">same PID 1201</text>
+              <text x="490" y="80" fill="var(--ok)" fontFamily="var(--mono)" fontSize="10">
+                {stepIdx === 2 ? "loaded & running" : done ? "exited (0)" : "—"}
+              </text>
+
+              {/* Return arrow */}
+              <path
+                d="M 554 92 L 554 156 L 98 156 L 98 140"
+                fill="none"
+                stroke={done ? "var(--ok)" : "var(--line)"}
+                strokeWidth={done ? 2 : 1.2}
+                strokeDasharray={done ? undefined : "5 5"}
+              />
+              <text x="330" y="172" textAnchor="middle" fill={done ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="10.5">
+                {done ? "exit status returned -> shell prompt ready" : "child exit status -> parent"}
+              </text>
+            </svg>
           );
         }}
-      </StepPlayer>
+      />
     </div>
   );
 }
+
+const USER_SPACE_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 Basic Svcs",
+    tag: "BOTTOM",
+    tagTone: "accent",
+    heading: "1. Basic Low-Level Services",
+    bodyMy:
+      "Kernel နှင့် အနီးဆုံး user-space အလွှာတွင် အလုပ်တစ်ခုတည်းကို တိတိကျကျလုပ်သော သေးငယ်သည့် services များ (ဥပမာ diagnostic logging / syslog, network configuration, communication bus) ရှိသည်။",
+    kpis: [
+      { label: "Tier", value: "Basic Services", tone: "accent" },
+      { label: "Mode", value: "User Mode" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "Logging, D-Bus, Network config closest to kernel" }],
+  },
+  {
+    shortLabel: "2 Utility Svcs",
+    tag: "MIDDLE",
+    tagTone: "accent",
+    heading: "2. Middle-Level Utility & Server Components",
+    bodyMy:
+      "အလယ်အလွှာတွင် mail, print, database, DNS name caching server ကဲ့သို့ ပိုကြီးသော service components များ ရှိသည်။ အပေါ်အလွှာ applications များက ဤ components များကို မှီခိုအသုံးပြုကြသည်။",
+    kpis: [
+      { label: "Tier", value: "Utility / Servers", tone: "accent" },
+      { label: "Examples", value: "DNS / Mail / DB" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "Higher components call same or lower tier" }],
+  },
+  {
+    shortLabel: "3 User Apps",
+    tag: "TOP",
+    tagTone: "ok",
+    heading: "3. Top-Level User Applications",
+    bodyMy:
+      "အပေါ်ဆုံးအလွှာတွင် user ကိုယ်တိုင် တိုက်ရိုက်ထိတွေ့သုံးစွဲသော GUI, Web Browser, Shell, Editor စသည့် complex applications များ ရှိသည်။",
+    kpis: [
+      { label: "Tier", value: "User Applications", tone: "ok" },
+      { label: "Mode", value: "User Mode", tone: "ok" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "Web browser relies on DNS cache & network" }],
+  },
+  {
+    shortLabel: "4 No Strict Rules",
+    tag: "REALITY",
+    tagTone: "accent",
+    heading: "4. No Strict Rules in User Space",
+    bodyMy:
+      "Kernel အမြင်တွင် user processes အားလုံးသည် တန်းတူဖြစ်သည်။ User space တွင် တင်းကျပ်သော hierarchy rule မရှိ — ဥပမာ program အများစုက syslog ကို သုံးသော်လည်း အချို့က ကိုယ်တိုင် logfile ရေးကြသည်။",
+    kpis: [
+      { label: "Kernel View", value: "All Equal", tone: "accent" },
+      { label: "root Mode", value: "Still User Mode", tone: "ok" },
+    ],
+    diffs: [
+      { kind: "mod", symbol: "~", text: "Service tiers are a mental model, not a hard wall" },
+      { kind: "add", symbol: "+", text: "Even root (UID 0) runs in user mode" },
+    ],
+  },
+];
 
 export function UserSpaceLayers() {
-  const steps = [
-    { title: "1. Hardware base", desc: "CPU, RAM, disk, network devices သည် အောက်ခြေ physical resources ဖြစ်သည်။", active: "hardware" },
-    { title: "2. Kernel in kernel mode", desc: "Kernel သည် hardware ကို စီမံပြီး process/memory/device/syscall interface ကို ပေးသည်။", active: "kernel" },
-    { title: "3. Low-level services", desc: "Logging, udev, network config, small daemons စသည့် basic services များ run နိုင်သည်။", active: "services" },
-    { title: "4. User applications", desc: "Shell, GUI, browser, editor စသည့် user-facing processes များသည် user space တွင် run သည်။", active: "apps" },
-    { title: "5. Users and permissions", desc: "Process တိုင်းတွင် owner (UID) ရှိပြီး root က အခွင့်အရေးများသော်လည်း user mode တွင်ပဲ run သည်။", active: "users" },
-  ];
-  const item = (name: string, label: string, active: string) => <div className={`mt-node ${active===name?"active":""}`} style={{ marginTop: 8 }}>{label}</div>;
   return (
-    <div className="card" data-testid="scene-user-space-layers">
-      <h3 style={{ marginTop: 0 }}>Linux Layers & User Space (§1.1, §1.4, §1.5)</h3>
-      <p className="scene-desc">Hardware → Kernel → Services/Applications အလွှာများနှင့် user/root boundary ကို မြင်ရန်</p>
-      <StepPlayer totalSteps={steps.length} label="User space layers">
-        {({ currentStep }) => {
-          const s = steps[currentStep];
+    <div data-testid="scene-user-space-layers">
+      <DiagramStage
+        title="User-Space Service Tiers & Interactions"
+        sectionRef="1.4"
+        steps={USER_SPACE_STEPS}
+        legend={[
+          "● Green: user-facing applications",
+          "● Blue: supporting user-space services",
+        ]}
+        renderDiagram={(stepIdx) => {
+          const topOn = stepIdx === 2 || stepIdx === 3;
+          const midOn = stepIdx === 1 || stepIdx === 3;
+          const botOn = stepIdx === 0 || stepIdx === 3;
           return (
-            <div>
-              <div className="iw-col">
-                {item("apps", "User applications (shell, GUI, browser)", s.active)}
-                {item("services", "Basic services (logging, network, daemons)", s.active)}
-                {item("kernel", "Linux Kernel (kernel mode, kernel space)", s.active)}
-                {item("hardware", "Hardware (CPU, RAM, disk, NIC)", s.active)}
-                {item("users", "Users: normal user / root (both in user mode)", s.active)}
-              </div>
-              <div className="trace-panel"><strong>{s.title}</strong><div style={{ color: "var(--fg-2)", marginTop: 4 }}>{s.desc}</div></div>
-            </div>
+            <svg viewBox="0 0 660 220" role="img" aria-label="User space service tiers diagram">
+              {/* Top Tier */}
+              <rect x="34" y="20" width="596" height="52" rx="10" fill="var(--bg-3)" />
+              <rect x="28" y="14" width="596" height="52" rx="10" fill={topOn ? "var(--ok-soft)" : "var(--bg)"} stroke={topOn ? "var(--ok)" : "var(--fg)"} strokeWidth={topOn ? 1.8 : 1.3} />
+              <text x="46" y="36" fill={topOn ? "var(--ok)" : "var(--fg)"} fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">TOP: USER APPLICATIONS</text>
+              <text x="46" y="54" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="11">User Interface (GUI)  ·  Web Browser  ·  Shell</text>
+
+              {/* Middle Tier */}
+              <rect x="34" y="88" width="596" height="52" rx="10" fill="var(--bg-3)" />
+              <rect x="28" y="82" width="596" height="52" rx="10" fill={midOn ? "var(--accent-soft)" : "var(--bg)"} stroke={midOn ? "var(--accent)" : "var(--fg)"} strokeWidth={midOn ? 1.8 : 1.3} />
+              <text x="46" y="104" fill={midOn ? "var(--accent)" : "var(--fg)"} fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">MIDDLE: UTILITY & SERVER COMPONENTS</text>
+              <text x="46" y="122" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="11">DNS Name Caching  ·  Mail / Print  ·  Web / DB Servers</text>
+
+              {/* Bottom Tier */}
+              <rect x="34" y="156" width="596" height="52" rx="10" fill="var(--bg-3)" />
+              <rect x="28" y="150" width="596" height="52" rx="10" fill={botOn ? "var(--accent-soft)" : "var(--bg)"} stroke={botOn ? "var(--accent)" : "var(--fg)"} strokeWidth={botOn ? 1.8 : 1.3} />
+              <text x="46" y="172" fill={botOn ? "var(--accent)" : "var(--fg)"} fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">BOTTOM: BASIC LOW-LEVEL SERVICES</text>
+              <text x="46" y="190" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="11">Diagnostic Logging (syslog)  ·  Network Config  ·  Communication Bus</text>
+            </svg>
           );
         }}
-      </StepPlayer>
+      />
     </div>
   );
 }
