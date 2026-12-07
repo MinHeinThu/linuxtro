@@ -127,7 +127,8 @@ Authoritative TypeScript/Zod schemas live in `src/schema/` (`concept.ts`, `trace
 
 ## 6. Lab & Quiz Architecture
 
-- **Lab Flow (8 steps):** Brief (`risk` + `tier` + `capturedOn`) → Predict (skip allowed, records `predicted: false`) → Run (copyable Rocky Linux command) → Paste → Validate (`OutputValidator`) → Animate (`TraceReplay`) → Break-it → Cleanup.
+- **Lab Flow (8 steps + Red Hat 3-Phase Standard):** Brief (`risk` + `tier` + `capturedOn`) → Predict (Exam Mode hides commands — no spoilers) → **Setup** (breaks/configures VM state when troubleshooting) → **Solve** (run & verify root cause) → Paste → Validate (`OutputValidator`) → Animate (`TraceReplay`) → Break-it → **Clean** (complete environment reset).
+- **Post-Chapter Certification Mock Exams (Phase 10):** After completing all chapters (Ch 00–17), add ≥ 3 full **English** RHCSA/LFCS-style performance-based lab exams (`Setup` → English ticket prompt with no spoilers → Verification grading → `Clean`).
 - **Lab Tiers:** **A** (any VM) · **B** (root + loop / systemd / netns / podman) · **C** (own boot/hardware → `simulated-only`). Run `bash scripts/lab-preflight/check.sh` on Rocky Linux to detect supported tiers.
 - **Level 2 Trace Import:** `StraceImporter` parses `strace -f -tt` output in-browser, maps syscalls to layers, and preserves unrecognized lines without dropping them.
 - **Quiz Engine:** Supports `mcq`, `command-fill`, `output-interpret` (≥ 2/chapter), `ordering`, `predict-reveal`, `spot-the-bug`, `core`/`deep` filter, `distractorWhyMy` feedback, and `1 → 3 → 7` day spaced repetition.

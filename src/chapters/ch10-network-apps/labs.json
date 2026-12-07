@@ -1,0 +1,163 @@
+[
+  {
+    "id": "L10.1",
+    "titleMy": "Red Hat 3-Phase Lab: HTTP Socket Listener စတင်ခြင်း၊ ss/curl ဖြင့် စစ်ဆေးခြင်းနှင့် Clean Reset",
+    "sectionRefs": ["10.1", "10.2", "10.5.1"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L10.1.1",
+        "titleMy": "[Setup → Solve → Clean] Local HTTP server ဖွင့်ပြီး ss -tulnp နှင့် curl -I ဖြင့် စစ်ဆေးခြင်း",
+        "command": "python3 -m http.server 18080 --bind 127.0.0.1 >/dev/null 2>&1 & PID=$!; sleep 1; ss -tulnp | grep 18080; curl -sI http://127.0.0.1:18080 | head -n 3; kill $PID 2>/dev/null",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "[Problem Prompt] Local loopback `127.0.0.1:18080` တွင် HTTP listener ဖွင့်ပြီး `ss -tulnp` နှင့် `curl -sI` စစ်လျှင် TCP socket state (`LISTEN`) နှင့် HTTP status code (`200 OK`) ဘယ်လိုပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "18080",
+            "hintMy": "ss -tulnp output တွင် port 18080 LISTEN socket ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "200 OK",
+            "hintMy": "curl -sI output တွင် HTTP 200 OK response header ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.http-curl",
+        "animation": {
+          "scene": "HttpBytestream",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "Cleanup ပြီးနောက် `ss -tuln | grep 18080` ပြန်စစ်၍ port 18080 ပိတ်သွားကြောင်း အတည်ပြုပါ။",
+        "cleanup": ["pkill -f 'http.server 18080' 2>/dev/null || true"],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L10.2",
+    "titleMy": "Red Hat 3-Phase Lab: Broken SSH Private Key Permissions (0644) Troubleshooting & sshd Audit",
+    "sectionRefs": ["10.3.1", "10.3.2"],
+    "tier": "A",
+    "requires": ["ssh"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L10.2.1",
+        "titleMy": "[Setup → Solve → Clean] World-readable private key ကို 0600 ပြန်ပြင်ပြီး sshd effective config စစ်ခြင်း",
+        "command": "rm -f /tmp/lt_key /tmp/lt_key.pub && ssh-keygen -t ed25519 -N '' -f /tmp/lt_key -q && chmod 644 /tmp/lt_key && ls -l /tmp/lt_key && chmod 600 /tmp/lt_key && stat -c '%a %n' /tmp/lt_key && rm -f /tmp/lt_key /tmp/lt_key.pub",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "[Problem Prompt] Test SSH private key `/tmp/lt_key` ကို `0644` (world-readable) ဖြစ်အောင် တမင်ဖျက်ထားသည်။ SSH client က ဘာကြောင့် ငြင်းပယ်မလဲ၊ `chmod 600` ပြန်ပြင်ပြီး `stat -c '%a %n'` စစ်လျှင် ဘာထွက်မလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "-rw-r--r--",
+            "hintMy": "Setup phase တွင် broken 0644 (-rw-r--r--) permission ကို အရင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "600 /tmp/lt_key",
+            "hintMy": "Solve phase ပြီးလျှင် 600 /tmp/lt_key ဖြစ်နေရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.ssh-audit",
+        "animation": {
+          "scene": "SshKeyHandshake",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`sudo sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication)'` ဖြင့် သင့် VM ၏ effective sshd policy ကို စစ်ကြည့်ပါ။",
+        "cleanup": ["rm -f /tmp/lt_key /tmp/lt_key.pub"],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L10.3",
+    "titleMy": "Red Hat 3-Phase Lab: Loopback tcpdump BPF Packet Capture (Authorized Local Only)",
+    "sectionRefs": ["10.5.2"],
+    "tier": "B",
+    "requires": ["root", "tcpdump"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L10.3.1",
+        "titleMy": "[Setup → Solve → Clean] lo interface ပေါ်တွင် ping traffic ကို tcpdump BPF filter ဖြင့် ဖမ်းယူခြင်း",
+        "command": "(sleep 1; ping -c 2 127.0.0.1 >/dev/null 2>&1) & sudo tcpdump -i lo -c 4 -nn icmp 2>&1",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux တွင် tcpdump မပါသေးလျှင် `sudo dnf install -y tcpdump` ဖြင့် install လုပ်ပါ။",
+        "predictPromptMy": "[Problem Prompt] `lo` interface ပေါ်တွင် `icmp` BPF filter ဖြင့် 4 packets capture လုပ်နေစဉ် `ping -c 2 127.0.0.1` ပို့ပါက `echo request` နှင့် `echo reply` packets ဘယ်နှစ်ခု ဖမ်းမိမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "127.0.0.1",
+            "hintMy": "tcpdump output တွင် 127.0.0.1 loopback ICMP packets ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "(echo request|ICMP echo|4 packets captured)",
+            "hintMy": "ICMP echo request/reply နှင့် 4 packets captured summary ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.tcpdump-lo",
+        "animation": {
+          "scene": "TcpdumpDecode",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`sudo tcpdump -i lo -c 2 -nn 'tcp and port 22'` ကဲ့သို့ compound BPF filter ကို စမ်းကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM (with tcpdump)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L10.4",
+    "titleMy": "Red Hat 3-Phase Lab: Network Sockets (ss -tulnp) vs Unix Domain Sockets (ss -xln)",
+    "sectionRefs": ["10.9", "10.10"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L10.4.1",
+        "titleMy": "[Setup → Solve → Clean] Network listening sockets နှင့် D-Bus Unix domain socket ယှဉ်စစ်ခြင်း",
+        "command": "ss -tuln | head -n 10 && ls -l /run/dbus/system_bus_socket && ss -xln | grep -E 'dbus|journal' | head -n 6",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "[Problem Prompt] `/run/dbus/system_bus_socket` ၏ `ls -l` ပထမဆုံး file-type character သည် ဘာဖြစ်မလဲ (`s`) နှင့် `ss -xln` တွင် ဘယ် Unix domain sockets များ တွေ့ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "srwx",
+            "hintMy": "Unix domain socket file သည် 's' type character (srwxrwxrwx) ဖြင့် စတင်ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "(dbus|journal)",
+            "hintMy": "ss -xln output တွင် dbus သို့ journal Unix domain socket ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.ss-unix",
+        "animation": {
+          "scene": "SocketGateway3D",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`lsof` တပ်ဆင်ထားပါက `sudo lsof -U | head -n 15` ဖြင့် named နှင့် unnamed Unix sockets များကို ယှဉ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": true
+      }
+    ]
+  }
+]

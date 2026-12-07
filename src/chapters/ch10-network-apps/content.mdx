@@ -1,0 +1,153 @@
+import { BeyondBook, SectionRef, TermTooltip, Warning } from "../../components";
+import { Chapter10HeroScenes } from "./scenes";
+import {
+  AcceptForkFlow,
+  HttpBytestream,
+  KnownHostsMismatch,
+  SshKeyHandshake,
+  TcpdumpDecode,
+} from "./scenes2d";
+
+## 10.1 The Basics of Services <SectionRef section="10.1" />
+
+Chapter 9 တွင် Ethernet, IP routing, နှင့် TCP/UDP transport အလွှာများကို လေ့လာခဲ့ပြီး ယခု Chapter 10 တွင် ၎င်းတို့အပေါ်၌ run နေသော **Application-layer network services** များကို လေ့လာမည်။
+
+HTTP (`80`/`443`), SSH (`22`), SMTP (`25`) ကဲ့သို့ TCP-based services များသည် **bidirectional byte stream** ပေါ်တွင် client နှင့် server ကြား text သို့မဟုတ် binary protocol commands များ ဖလှယ်ကြသည် (ဥပမာ HTTP/1.1 တွင် `GET / HTTP/1.1` + `Host:` header + blank line ပို့လိုက်လျှင် server က `HTTP/1.1 200 OK` + HTML body ပြန်ပို့သည်; ခေတ်မီ web တွင် HTTP/2 နှင့် QUIC-based HTTP/3 ကိုလည်း သုံးကြသည်)။
+
+## 10.2 A Closer Look (`curl` & `telnet`) <SectionRef section="10.2" />
+
+Application protocol တစ်ခု နောက်ကွယ်တွင် တကယ်ဘာတွေပို့နေသလဲ မြင်ရန် **`curl --trace-ascii - https://example.com > /dev/null`** (သို့ headers သီးသန့် `curl -I`) ဖြင့် raw request/response များကို ကြည့်နိုင်သည်။ ရှေးဟောင်း `telnet <host> <port>` သည် remote login အတွက် မလုံခြုံတော့သော်လည်း plaintext TCP port connectivity နှင့် raw protocol debugging အတွက် တစ်ခါတစ်ရံ အသုံးဝင်ဆဲဖြစ်သည်။
+
+<HttpBytestream />
+
+---
+
+## 10.3 Network Servers <SectionRef section="10.3" />
+
+Network server daemon (`sshd`, `nginx`, `httpd`, `postfix`) များသည် သတ်မှတ် port တွင် listen လုပ်နေပြီး client connections များ ဝင်လာသည့်အခါ authentication နှင့် ဝန်ဆောင်မှုပေးသည်။
+
+### 10.3.1 Secure Shell (`SSH`) <SectionRef section="10.3.1" />
+
+**<TermTooltip term="SSH" meaningMy="Secure Shell: public-key cryptography နှင့် encrypted session channel ဖြင့် remote Linux servers များသို့ လုံခြုံစွာ login ဝင်ခြင်း၊ ဖိုင်ပို့ခြင်း (scp/sftp) နှင့် port tunneling လုပ်ပေးသော protocol။" sectionRef="10.3.1" />** သည် cleartext `telnet`/`rlogin` တို့ကို အစားထိုးထားပြီး public/private key cryptography (RSA, ED25519) ဖြင့် host identity စစ်ဆေးခြင်းနှင့် session encryption ပြုလုပ်သည်။
+
+<Warning title="SSH Private Key ကို မည်သူမျှ မမြင်စေရန် အမြဲကာကွယ်ပါ" sectionRef="10.3.1">
+သင့် SSH private key (`~/.ssh/id_ed25519` / `id_rsa`) ကို မိမိစက်ပေါ်တွင်ပင် အခြားသူမဖတ်နိုင်အောင် `chmod 600` ထားရမည်။ Private key ပေါက်ကြားသွားပါက intruder များသည် သင့်အနေဖြင့် servers များထဲ ချက်ချင်း ဝင်ရောက်နိုင်သွားမည်။
+</Warning>
+
+<SshKeyHandshake />
+
+### 10.3.2 The `sshd` Server <SectionRef section="10.3.2" />
+
+`sshd` daemon ၏ config ဖိုင်မှာ **`/etc/ssh/sshd_config`** (နှင့် Rocky Linux တွင် `/etc/ssh/sshd_config.d/*.conf`) ဖြစ်ပြီး server ၏ host keys များကို `/etc/ssh/ssh_host_*_key` တွင် သိမ်းထားသည်။ အရေးကြီး settings များမှာ `Port`, `PermitRootLogin`, နှင့် `PasswordAuthentication` ဖြစ်ပြီး config ပြင်ပြီးတိုင်း `sudo sshd -T` (သို့ `sudo sshd -t`) ဖြင့် syntax စစ်ပြီးမှ `systemctl reload sshd` လုပ်ရသည်။
+
+### 10.3.3 `fail2ban` <SectionRef section="10.3.3" />
+
+Internet နှင့် ချိတ်ထားသော SSH server များသည် brute-force password guessing bots များ၏ တိုက်ခိုက်မှုကို အမြဲကြုံရသည်။ **`fail2ban`** သည် auth logs (`/var/log/secure` / `journald`) ကို စောင့်ကြည့်ပြီး password အကြိမ်ကြိမ် မှားရိုက်သော IP များကို firewall rules ဖြင့် အလိုအလျောက် ယာယီ ban ပေးသည်။
+
+### 10.3.4 The SSH Client (`known_hosts`, Tunneling, `scp`, `sftp`) <SectionRef section="10.3.4" />
+
+- **`~/.ssh/known_hosts`:** Client သည် server တစ်ခုထံ ပထမဆုံးဝင်ချိန် host public key fingerprint ကို သိမ်းထားသည်။ နောက်တစ်ကြိမ်ဝင်ချိန် fingerprint ပြောင်းနေပါက **`REMOTE HOST IDENTIFICATION HAS CHANGED!`** ဟု သတိပေးပြီး connection ရပ်လိုက်သည် (server reinstall လုပ်ထား၍လား MITM attack လား သေချာစစ်ရမည်)။
+- **Tunneling / Port Forwarding:** SSH encrypted channel အတွင်းမှ အခြား TCP ports သို့မဟုတ် X11 display (`ssh -X` / `ssh -L`) ကို လုံခြုံစွာ ဖြတ်သန်းပို့နိုင်သည်။
+- **`scp` & `sftp`:** SSH ပေါ်မှ ဖိုင်ကူးရန် သုံးသည် (ပိုမိုစွမ်းအားမြင့်သော file sync အတွက် Chapter 12 ရှိ `rsync` ကို သုံးသည်)။
+
+<KnownHostsMismatch />
+
+---
+
+## 10.4 Pre-`systemd` Network Connection Servers (`inetd` / `xinetd`) <SectionRef section="10.4" />
+
+`systemd` socket activation မတိုင်မီ ရှေးရိုး Linux စနစ်များတွင် အမြဲမသုံးသော network services များကို RAM ချွေတာရန် **`inetd`** / **`xinetd`** super-server က ports များကို ကြိုနားထောင်ထားပြီး connection ဝင်လာမှ သက်ဆိုင်ရာ server program ကို နှိုးပေးခဲ့သည်။ ယနေ့ခေတ်တွင် `systemd` `.socket` units များက ထိုတာဝန်ကို အစားထိုးလိုက်ပြီဖြစ်သည်။
+
+---
+
+## 10.5 Diagnostic Tools <SectionRef section="10.5" />
+
+### 10.5.1 `lsof` (Network Mode) & Modern `ss` <SectionRef section="10.5.1" />
+
+- `sudo lsof -n -P -i` — Reverse DNS (`-n`) နှင့် port name lookup (`-P`) ပိတ်၍ network sockets အားလုံးကို မြန်မြန်ပြသည်။
+- `sudo lsof -iTCP:443` / `lsof -i4` / `lsof -i6` — Protocol, IP version နှင့် port ဖြင့် စစ်ထုတ်ခြင်း။
+- `sudo lsof -iTCP -sTCP:LISTEN` — Listening TCP servers သီးသန့်ကြည့်ခြင်း (UDP သည် connectionless ဖြစ်၍ `-iUDP` ဖြင့် ကြည့်ရ)။
+
+<BeyondBook title="Rocky Linux တွင် ခေတ်မီ ss -tulnp Command">
+Rocky Linux / RHEL 9–10 တွင် `lsof` နှင့် legacy `netstat` ထက် ပိုမြန်ပြီး default ပါဝင်သော **`ss -tulnp`** (`-t` TCP, `-u` UDP, `-l` listening, `-n` numeric, `-p` process/PID) ကို SRE/Sysadmin troubleshooting တွင် အဓိက သုံးကြသည်။
+</BeyondBook>
+
+### 10.5.2 `tcpdump` <SectionRef section="10.5.2" />
+
+**<TermTooltip term="tcpdump" meaningMy="NIC ကို promiscuous mode ဖွင့်၍ network ပေါ်ဖြတ်သန်းသော packets များကို BPF filter primitives (tcp, udp, port, host) ဖြင့် ဖမ်းယူစစ်ဆေးသော packet sniffer။" sectionRef="10.5.2" />** သည် wire ပေါ်ဖြတ်သန်းနေသော packets များကို တိုက်ရိုက်ဖမ်းပြသည် (`sudo tcpdump -nn 'udp or port 80 or port 443'`)။ အဓိက **BPF Primitives** များမှာ `tcp`, `udp`, `ip`, `ip6`, `port`, `host`, `net` ဖြစ်ပြီး `and`, `or`, `!` operators များဖြင့် ပေါင်းစပ်နိုင်သည် (GUI အတွက် **Wireshark** သုံးနိုင်)။
+
+<Warning title="ခွင့်ပြုချက်မရှိသော Network တွင် Packet Sniffing မလုပ်ပါနှင့်" sectionRef="10.5.2">
+`tcpdump` သည် packet headers သာမက full payload contents ကိုပါ ဖမ်းယူနိုင်သဖြင့် မိမိပိုင်ဆိုင်သော သို့မဟုတ် တရားဝင်ခွင့်ပြုချက်ရှိသော network / VM ပေါ်တွင်သာ အသုံးပြုရမည်။
+</Warning>
+
+<TcpdumpDecode />
+
+### 10.5.3 `netcat` (`nc`) <SectionRef section="10.5.3" />
+
+`nc <host> <port>` (client) နှင့် `nc -l <port>` (temporary listener) ဖြင့် raw TCP/UDP (`-u`) connectivity ကို စမ်းသပ်နိုင်သည် (`-v` verbose, `-4`/`-6` IP version)။ `nc` သည် remote ဘက်က connection ပိတ်မှ exit ဖြစ်တတ်သဖြင့် stdin redirect လုပ်ချိန် `Ctrl+C` ဖြင့် ပိတ်ရတတ်သည်။
+
+### 10.5.4 Port Scanning (`nmap`) <SectionRef section="10.5.4" />
+
+**`nmap <host>`** (`-6` for IPv6) သည် host တစ်ခုတွင် ဘယ် ports များ open ဖြစ်နေသလဲ scan ဖတ်ပြသည်။ မိမိ server ၏ firewall မှန်မမှန် စစ်ရန် local မှတစ်ကြိမ်၊ ပြင်ပ host မှတစ်ကြိမ် နှိုင်းယှဉ် scan ဖတ်ကြည့်နိုင်သည်။
+
+<Warning title="ခွင့်ပြုချက်မရှိဘဲ အခြား Network ကို nmap Scan လုံးဝမလုပ်ပါနှင့်" sectionRef="10.5.4">
+အခြားသူ ထိန်းချုပ်ထားသော server သို့မဟုတ် network ကို ခွင့်ပြုချက်မယူဘဲ `nmap` port scan မလုပ်ပါနှင့် — Network administrators များသည် port scans များကို intrusion attempt အဖြစ် စောင့်ကြည့်ပြီး သင့်စက်၏ access ကို ချက်ချင်း ပိတ်ပစ်လေ့ရှိသည်။
+</Warning>
+
+---
+
+## 10.6 Remote Procedure Calls (`RPC` & `rpcbind`) <SectionRef section="10.6" />
+
+**RPC** (NFS နှင့် NIS တို့သုံး) သည် client က remote server function များကို ခေါ်သုံးနိုင်ရန် program numbers များ သုံးပြီး **`rpcbind` (port `111`)** က ထို program numbers များကို TCP/UDP ports များသို့ map လုပ်ပေးသည် (`rpcinfo -p localhost` ဖြင့် စစ်နိုင်; standalone server တွင် မလိုအပ်လျှင် firewall ပိတ်ထားသင့်)။
+
+---
+
+## 10.7 Network Security <SectionRef section="10.7" />
+
+Brian Ward ၏ အခြေခံ Linux server hardening စည်းမျဉ်း ၆ ချက်မှာ- (1) မသုံးသော services များ ပိတ်ထားပါ၊ (2) Firewall ဖြင့် အများဆုံး ပိတ်ကာကွယ်ပါ (`111` rpcbind ကဲ့သို့ internal ports များကို expose မလုပ်ပါနှင့်)၊ (3) Public services (`sshd`, `postfix`, `nginx`) များကို security updates အမြဲတင်ပါ၊ (4) Stable LTS distribution (ဥပမာ Rocky Linux) သုံးပါ၊ (5) မလိုအပ်သူကို local user account မပေးပါနှင့် (local account မှ root escalation လုပ်ရန် ပိုလွယ်သည်)၊ (6) မယုံကြည်ရသော binary packages မသွင်းပါနှင့်။
+
+Network attacks အဓိက ၃ မျိုးမှာ **Full Compromise** (root ရသွားခြင်း), **Denial-of-Service (DoS)** (flood/crash ဖြင့် service ရပ်စေခြင်း), နှင့် **Malware** ဖြစ်သည်။
+
+### 10.7.1 Typical Vulnerabilities <SectionRef section="10.7.1" />
+
+- **Direct Attacks:** Unauthenticated/unpatched services နှင့် buffer overflow exploits (ခေတ်မီ kernel တွင် **ASLR — Address Space Layout Randomization** ဖြင့် ကာကွယ်ထား)။
+- **Cleartext Password Sniffing:** Encryption မပါဘဲ wire ပေါ် password ပို့ခြင်း — ထို့ကြောင့် **`ftpd`, `telnetd`, `rlogind`, `rexecd`** တို့ကို လုံးဝပိတ်ထားပြီး SSH/SFTP/TLS (သို့ legacy service အတွက် **Stunnel** wrapper) ကိုသာ သုံးရမည်။
+
+### 10.7.2 Security Resources <SectionRef section="10.7.2" />
+
+Security advisories နှင့် tools များအတွက် **SANS Institute**, **CERT (CMU)**, နှင့် **Insecure.org** (Nmap) တို့ကို လေ့လာနိုင်ပြီး၊ ခေတ်မီ encrypted network services အားလုံး၏ အခြေခံဖြစ်သော **TLS (Transport Layer Security / PKI certificates)** ကို နားလည်ထားရမည်။
+
+---
+
+## 10.8 Looking Forward <SectionRef section="10.8" />
+
+Web servers (`nginx`, `httpd`/Apache) နှင့် mail servers (`Postfix`) တို့ကို NAT/firewall နောက်ကွယ်ရှိ lab VM ပေါ်တွင် လက်တွေ့စမ်းသပ်နိုင်ပြီး၊ အောက်ပါ §10.9–§10.10 တွင် user space နှင့် kernel transport layer ကြား ပေါင်းကူးတံတားဖြစ်သော **Sockets** ကို ဆက်လေ့လာမည်။
+
+---
+
+## 10.9 Network Sockets (`SOCK_STREAM`, `SOCK_DGRAM`, `accept()` & `fork()`) <SectionRef section="10.9" />
+
+**<TermTooltip term="socket" meaningMy="User-space process နှင့် kernel networking stack ကြား data ပို့/လက်ခံ (send/recv) ပြုလုပ်ရန် သုံးသော file-descriptor-based interface boundary။" sectionRef="10.9" />** သည် process များက `recv()`/`send()` syscalls ဖြင့် network သုံးရာ interface ဖြစ်ပြီး TCP အတွက် **`SOCK_STREAM`**, UDP အတွက် **`SOCK_DGRAM`** ကို သုံးသည်။
+
+<Chapter10HeroScenes />
+
+Server daemon အများစုသည် **Listener Socket + `accept()` + `fork()`** pattern ဖြင့် အလုပ်လုပ်သည်- Master process သည် listener socket တွင် စောင့်နေပြီး client ဝင်လာလျှင် `accept()` ဖြင့် dedicated read/write socket အသစ်ဖန်တီးကာ `fork()` child process ထံ လွှဲပေးပြီး master က ဆက်လက် listen လုပ်သည်။
+
+<AcceptForkFlow />
+
+---
+
+## 10.10 Unix Domain Sockets (`AF_UNIX` & `lsof -U`) <SectionRef section="10.10" />
+
+စက်တစ်လုံးတည်းအတွင်း local IPC အတွက် `127.0.0.1` loopback အစား **<TermTooltip term="Unix domain socket" meaningMy="Network stack ကို မဖြတ်ဘဲ စက်တစ်လုံးတည်းအတွင်း processes များ မြန်ဆန်စွာ ဆက်သွယ်နိုင်ပြီး filesystem permissions ဖြင့် access ထိန်းချုပ်နိုင်သော local IPC socket။" sectionRef="10.10" />** (ဥပမာ D-Bus `/var/run/dbus/system_bus_socket`, MySQL `/var/run/mysqld/mysqld.sock`) ကို သုံးကြသည်။
+
+- **အားသာချက် ၂ ခု:** (၁) Filesystem permissions (`srwxrwxrwx`) ဖြင့် ဘယ် user/process ချိတ်ခွင့်ရှိမလဲ ထိန်းချုပ်နိုင်ပြီး network attack surface မရှိခြင်း၊ (၂) Kernel TCP/IP networking stack ကို ကျော်သွား၍ performance ပိုမြန်ခြင်း။ (`lsof -U` သို့ `ss -xln` ဖြင့် ကြည့်နိုင်; unnamed sockets များကို `socket` ဟု ပြသည်။)
+
+---
+
+## Chapter 10 Summary (What to keep)
+
+1. **Application Protocols & HTTP:** HTTP/1.1 သည် TCP byte stream ပေါ်တွင် `GET` + `Host:` header ဖြင့် အလုပ်လုပ်ပြီး `curl -I` / `curl --trace-ascii` ဖြင့် inspect လုပ်နိုင်သည်။
+2. **SSH Security:** Private keys (`chmod 600`) ကို လုံးဝမပေါက်ကြားစေရ; `sshd -T` ဖြင့် `/etc/ssh/sshd_config` ကို စစ်ပါ; `known_hosts` mismatch တွေ့လျှင် MITM ဟုတ်မဟုတ် စစ်ပြီးမှ ဖြေရှင်းပါ; `fail2ban` ဖြင့် brute-force ကာကွယ်ပါ။
+3. **Diagnostic Toolkit:** Local ports အတွက် `ss -tulnp` / `lsof -n -P -iTCP -sTCP:LISTEN`, raw port test အတွက် `nc`, wire capture အတွက် `tcpdump` (BPF primitives, authorized network only), နှင့် port scan အတွက် `nmap` (authorized only)။
+4. **Hardening & Sockets:** Cleartext services (`ftpd`/`telnetd`) ကို ပိတ်၍ TLS/SSH သုံးပါ။ Server များသည် listener socket → `accept()` → `fork()` pattern သုံးပြီး local IPC အတွက် network stack မဖြတ်သော **Unix domain sockets** (`ss -xln` / `lsof -U`) ကို သုံးကြသည်။

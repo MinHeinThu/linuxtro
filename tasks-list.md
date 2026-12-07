@@ -102,7 +102,7 @@
   `feat(ch08): add virtual memory 3d, strace, cgroups v2, labs, and quizzes`
 - [x] **T7.9** — Chapter 9: Understanding Your Network (`ch09-networking`)  
   `feat(ch09): add networking stack 3d, netns labs, and quizzes`
-- [ ] **T7.10** — Chapter 10: Network Applications and Services (`ch10-network-apps`)  
+- [x] **T7.10** — Chapter 10: Network Applications and Services (`ch10-network-apps`)  
   `feat(ch10): add socket gateway 3d, http/ssh/tcpdump labs, and quizzes`
 - [ ] **T8.11** — Chapter 11: Introduction to Shell Scripts (`ch11-shell-scripts`)  
   `feat(ch11): add expansion machine 3d, script stepper, labs, and quizzes`
@@ -118,6 +118,16 @@
   `feat(ch16): add configure/patch scenes, build labs, and quizzes`
 - [ ] **T9.17** — Chapter 17: Virtualization (`ch17-virtualization`)  
   `feat(ch17): add vm vs container 3d, overlay layers 3d, labs, and quizzes`
+
+---
+
+## Phase 10 — Certification-Style Performance-Based Exams (English, RHCSA / LFCS Format)
+
+> **Lab Architect Standard (applied from Ch 10 onward & in Exams):** Every troubleshooting lab follows **Setup** (breaks/configures VM state) → **Solve** (problem prompt with no spoilers in Exam Mode + root-cause solution & verification) → **Clean** (complete reset).
+
+- [ ] **T10.1** — **Mock Exam 1 (English — Core Admin, Storage, LVM & Boot Recovery):** Full RHCSA/LFCS-style performance-based lab exam with Setup/Grade/Clean scripts (`feat(exam): add english mock exam 1 storage boot systemd`)
+- [ ] **T10.2** — **Mock Exam 2 (English — Networking, Firewall, SSH, SELinux & Services Troubleshooting):** Real-world incident tickets in English with Setup/Grade/Clean scripts (`feat(exam): add english mock exam 2 networking services`)
+- [ ] **T10.3** — **Mock Exam 3 (English — Comprehensive Full-Stack Linux SRE Final Exam):** Timed end-to-end English certification simulation covering processes, cgroups, scheduling, scripting, and containers (`feat(exam): add english mock exam 3 full-stack sre`)
 
 ---
 
