@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { DiagramStage, type DiagramStageStep } from "../../engine/scenes2d/DiagramStage";
-import { StepPlayer } from "../../engine/StepPlayer";
 
 const MOUNT_THEATER_STEPS: DiagramStageStep[] = [
   {
@@ -114,7 +113,6 @@ const MOUNT_THEATER_STEPS: DiagramStageStep[] = [
 
 /**
  * 1. Flagship 2D Scene: MountTheater (§4.2.3)
- * Designed-to-Scale split stage with architectural block nodes inside the SVG.
  */
 export function MountTheater() {
   return (
@@ -235,138 +233,290 @@ export function MountTheater() {
 }
 
 /* ---------- 2. InodeWalk (§4.6.1) ---------- */
-export function InodeWalk() {
-  const steps = [
-    { title: "1. Start at root inode", desc: "Path resolution ကို `/` (root directory) မှ စတင်သည်။ Root directory ၏ inode number သည် 2 ဖြစ်သည်။", active: "root", result: "Current inode = 2 (directory)." },
-    { title: "2. Read root directory data", desc: "inode 2 ၏ data blocks ကို ဖတ်ပြီး filename → inode mapping ကို ရှာသည်။ `dir_1` entry က inode 104 ကို ညွှန်နေသည်။", active: "dirent", result: "Found: dir_1 -> inode 104." },
-    { title: "3. Load dir_1 inode", desc: "inode table ထဲမှ inode 104 ကို ဖတ်သည်။ ၎င်းက directory ဖြစ်ပြီး permission/size/data pointers ပါသည်။", active: "inode104", result: "Current inode = 104 (directory)." },
-    { title: "4. Read dir_1 entries", desc: "inode 104 ၏ data block ထဲမှ `file_2` entry ကို ရှာသည်။ entry က inode 518 ကို ညွှန်နေသည်။", active: "fileent", result: "Found: file_2 -> inode 518." },
-    { title: "5. Load file_2 inode", desc: "inode 518 ကို ဖတ်၍ regular file metadata (mode, owner, size, timestamps, link count) နှင့် data pointers ကို ရယူသည်။", active: "inode518", result: "Current inode = 518 (regular file)." },
-    { title: "6. Follow data pointers/extents", desc: "inode 518 ထဲက block pointers/extents က file content ရှိသော data blocks များကို ညွှန်ပေးသည်။", active: "blocks", result: "Data block locations identified." },
-    { title: "7. Read file data", desc: "Kernel/VFS က data pool မှ blocks များကို ဖတ်ပြီး application ထံ file content အဖြစ် ပြန်ပေးသည်။", active: "data", result: "Result: dir_1/file_2 content resolved and read." },
-  ] as const;
-  const active = (name: string, cur: string) => cur === name ? "mt-node active" : "mt-node";
+const INODE_WALK_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 Root (2)",
+    tag: "ROOT",
+    heading: "1. Start at Root Inode (2)",
+    bodyMy: "Path resolution (`/dir_1/file_2`) ကို `/` root directory ၏ inode 2 မှ စတင်သည်။",
+    kpis: [
+      { label: "Current", value: "inode 2 (dir)", tone: "accent" },
+      { label: "Target", value: "dir_1/file_2" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "Load inode 2 from Inode Table" }],
+  },
+  {
+    shortLabel: "2 Lookup dir_1",
+    tag: "DIRENT",
+    heading: "2. Read Root Data → `dir_1 -> 104`",
+    bodyMy: "inode 2 ၏ data block ကို ဖတ်ပြီး directory entries ထဲမှ `dir_1` သည် inode 104 ကို ညွှန်နေကြောင်း တွေ့သည်။",
+    kpis: [
+      { label: "Entry", value: "dir_1 → 104", tone: "accent" },
+      { label: "Next", value: "inode 104" },
+    ],
+    diffs: [{ kind: "mod", symbol: "~", text: "Filename maps to inode number, not raw blocks" }],
+  },
+  {
+    shortLabel: "3 Lookup file_2",
+    tag: "DIRENT",
+    heading: "3. Read `dir_1` (104) → `file_2 -> 518`",
+    bodyMy: "inode 104 ၏ directory data block ထဲတွင် `file_2` entry က inode 518 ကို ညွှန်နေသည်။",
+    kpis: [
+      { label: "Entry", value: "file_2 → 518", tone: "accent" },
+      { label: "Type", value: "regular file" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "Load inode 518 metadata (size, nlink, extents)" }],
+  },
+  {
+    shortLabel: "4 Read Data",
+    tag: "DATA",
+    tagTone: "ok",
+    heading: "4. Follow Inode 518 Pointers to Data Pool",
+    bodyMy: "inode 518 ထဲရှိ block pointers / extents မှတစ်ဆင့် Data Pool ထဲက ဖိုင်အကြောင်းအရာ blocks များကို ဖတ်ယူသည်။",
+    kpis: [
+      { label: "Inode", value: "518", tone: "ok" },
+      { label: "Result", value: "file bytes read", tone: "ok" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "Kernel returns file content to user process" }],
+  },
+];
 
+export function InodeWalk() {
   return (
-    <div className="card" data-testid="scene-inode-walk">
-      <h3 style={{ marginTop: 0 }}>Inode Walk — Resolving dir_1/file_2 (§4.6.1)</h3>
-      <p className="scene-desc">Filename က data ကို တိုက်ရိုက်မညွှန်ဘဲ inode number မှတစ်ဆင့် metadata/data blocks ကို ရောက်သွားပုံ</p>
-      <StepPlayer totalSteps={steps.length} label="Inode Walk">
-        {({ currentStep }) => {
-          const s = steps[currentStep];
+    <div data-testid="scene-inode-walk">
+      <DiagramStage
+        title="Inode Walk — Resolving /dir_1/file_2"
+        sectionRef="4.6.1"
+        steps={INODE_WALK_STEPS}
+        legend={["● Blue: active lookup step", "● Green: file data blocks resolved"]}
+        renderDiagram={(stepIdx) => {
+          const dirOn = stepIdx === 1 || stepIdx === 2;
+          const inoOn = stepIdx === 0 || stepIdx === 2;
+          const dataOn = stepIdx === 3;
           return (
-            <div>
-              <div className="inode-walk-grid">
-                <div className="iw-col">
-                  <div className="box-title">Directory entries</div>
-                  <div className={active("root", s.active)}>/ (inode 2)</div>
-                  <div className={active("dirent", s.active)} style={{ marginTop: 10 }}>dir_1  →  inode 104</div>
-                  <div className={active("fileent", s.active)} style={{ marginTop: 10 }}>file_2 →  inode 518</div>
-                </div>
-                <div className="iw-col">
-                  <div className="box-title">Inode table</div>
-                  <div className={active("root", s.active)}>inode 2: dir, ptrs…</div>
-                  <div className={active("inode104", s.active)} style={{ marginTop: 10 }}>inode 104: dir, ptrs…</div>
-                  <div className={active("inode518", s.active)} style={{ marginTop: 10 }}>inode 518: file, size, nlink, ptrs…</div>
-                </div>
-                <div className="iw-col">
-                  <div className="box-title">Data pool</div>
-                  <div className={active("dirent", s.active)}>dir data: [dir_1, ...]</div>
-                  <div className={active("blocks", s.active)} style={{ marginTop: 10 }}>dir_1 data: [file_2, ...]</div>
-                  <div className={active("data", s.active)} style={{ marginTop: 10 }}>file_2 content blocks</div>
-                </div>
-              </div>
-              <div className="trace-panel">
-                <strong>{s.title}</strong>
-                <div style={{ color: "var(--fg-2)", marginTop: 4 }}>{s.desc}</div>
-                <div style={{ marginTop: 8, fontSize: "0.86rem" }}><span style={{ color: "var(--accent)" }}>What changed: </span><span>{s.result}</span></div>
-              </div>
-            </div>
+            <svg viewBox="0 0 660 200" role="img" aria-label="Inode path resolution block diagram">
+              {/* Directory Entries */}
+              <rect x="24" y="28" width="184" height="146" rx="10" fill="var(--bg-3)" />
+              <rect x="18" y="22" width="184" height="146" rx="10" fill={dirOn ? "var(--accent-soft)" : "var(--bg)"} stroke={dirOn ? "var(--accent)" : "var(--fg)"} strokeWidth="1.6" />
+              <text x="32" y="46" fill="var(--fg)" fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">Directory Entries</text>
+              <text x="32" y="76" fill={stepIdx === 0 ? "var(--accent)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11">/ → inode 2</text>
+              <text x="32" y="106" fill={stepIdx === 1 ? "var(--accent)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11">dir_1 → inode 104</text>
+              <text x="32" y="136" fill={stepIdx === 2 ? "var(--accent)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11">file_2 → inode 518</text>
+
+              <line x1="202" y1="95" x2="238" y2="95" stroke="var(--accent)" strokeWidth="2" />
+
+              {/* Inode Table */}
+              <rect x="244" y="28" width="184" height="146" rx="10" fill="var(--bg-3)" />
+              <rect x="238" y="22" width="184" height="146" rx="10" fill={inoOn ? "var(--accent-soft)" : "var(--bg)"} stroke={inoOn ? "var(--accent)" : "var(--fg)"} strokeWidth="1.6" />
+              <text x="252" y="46" fill="var(--fg)" fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">Inode Table</text>
+              <text x="252" y="76" fill={stepIdx === 0 ? "var(--accent)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11">#2: dir · ptrs</text>
+              <text x="252" y="106" fill={stepIdx === 1 ? "var(--accent)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11">#104: dir · ptrs</text>
+              <text x="252" y="136" fill={stepIdx >= 2 ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11">#518: file · extents</text>
+
+              <line x1="422" y1="95" x2="458" y2="95" stroke={dataOn ? "var(--ok)" : "var(--line)"} strokeWidth="2" />
+
+              {/* Data Pool */}
+              <rect x="464" y="28" width="178" height="146" rx="10" fill="var(--bg-3)" />
+              <rect x="458" y="22" width="178" height="146" rx="10" fill={dataOn ? "var(--ok-soft)" : "var(--bg)"} stroke={dataOn ? "var(--ok)" : "var(--fg)"} strokeWidth="1.6" />
+              <text x="472" y="46" fill="var(--fg)" fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">Data Pool</text>
+              <text x="472" y="76" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">root dir blocks</text>
+              <text x="472" y="106" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">dir_1 blocks</text>
+              <text x="472" y="136" fill={dataOn ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11" fontWeight={dataOn ? "600" : "400"}>file_2 content</text>
+            </svg>
           );
         }}
-      </StepPlayer>
+      />
     </div>
   );
 }
 
 /* ---------- 3. LinkCount (§4.6.1) ---------- */
+const LINK_COUNT_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 touch a",
+    tag: "NLINK=1",
+    tagTone: "ok",
+    heading: "1. `touch a` Creates Entry → inode 300",
+    bodyMy: "`a` directory entry အသစ် ဖန်တီးပြီး inode 300 ကို ညွှန်သည်။ inode 300 ၏ link count = 1။",
+    kpis: [
+      { label: "Command", value: "touch a" },
+      { label: "st_nlink", value: "1", tone: "ok" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "a -> inode 300 (data blocks allocated)" }],
+  },
+  {
+    shortLabel: "2 ln a b",
+    tag: "NLINK=2",
+    tagTone: "ok",
+    heading: "2. `ln a b` Adds Second Hard Link",
+    bodyMy: "`ln a b` သည် ဖိုင်ဒေတာကို copy မလုပ်ဘဲ `b` entry ကို တူညီသော inode 300 ဆီသို့ ထပ်ချိတ်သည်။ link count = 2။",
+    kpis: [
+      { label: "Command", value: "ln a b" },
+      { label: "st_nlink", value: "2", tone: "ok" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "b -> same inode 300 (zero extra data copy)" }],
+  },
+  {
+    shortLabel: "3 rm a",
+    tag: "NLINK=1",
+    tagTone: "accent",
+    heading: "3. `rm a` Unlinks `a` — Data Still Alive",
+    bodyMy: "`rm a` သည် `a` entry ကို unlink လုပ်ပြီး link count ကို 1 သို့ လျှော့သည်။ `b` က ဆက်လက် reference လုပ်နေသဖြင့် data ကို မဖျက်သေးပါ။",
+    kpis: [
+      { label: "Command", value: "rm a" },
+      { label: "st_nlink", value: "1", tone: "accent" },
+    ],
+    diffs: [{ kind: "mod", symbol: "~", text: "a removed, b still points to inode 300" }],
+  },
+  {
+    shortLabel: "4 rm b",
+    tag: "FREED",
+    tagTone: "danger",
+    heading: "4. `rm b` Drops nlink to 0 → Blocks Freed",
+    bodyMy: "နောက်ဆုံး link ကို unlink လုပ်သဖြင့် `st_nlink = 0` ဖြစ်ပြီး open fd မရှိတော့မှ kernel က inode 300 နှင့် data blocks များကို free လုပ်သည်။",
+    kpis: [
+      { label: "Command", value: "rm b" },
+      { label: "st_nlink", value: "0 (freed)", tone: "danger" },
+    ],
+    diffs: [{ kind: "err", symbol: "!", text: "inode 300 & data blocks returned to free pool" }],
+  },
+];
+
 export function LinkCount() {
-  const steps = [
-    { cmd: "touch a", nlink: 1, a: true, b: false, alive: true, desc: "`a` directory entry အသစ် ဖန်တီးပြီး inode 300 ကို ညွှန်သည်။ inode 300 ၏ link count = 1။", result: "a -> inode 300 (nlink 1)" },
-    { cmd: "ln a b", nlink: 2, a: true, b: true, alive: true, desc: "`ln a b` က file data ကို copy မလုပ်ဘဲ `b` entry ကို inode 300 ဆီပဲ ထပ်ညွှန်သည်။ link count = 2။", result: "a,b -> same inode 300 (nlink 2)" },
-    { cmd: "rm a", nlink: 1, a: false, b: true, alive: true, desc: "`rm` သည် `a` entry ကို unlink လုပ်ပြီး link count လျှော့သည်။ inode 300 ကို `b` က masih reference လုပ်နေ၍ data မဖျက်သေး။", result: "b -> inode 300 (nlink 1), data still exists" },
-    { cmd: "rm b", nlink: 0, a: false, b: false, alive: false, desc: "နောက်ဆုံး link ကို unlink လုပ်သဖြင့် nlink = 0 ဖြစ်သည်။ reference မကျန်တော့မှ kernel က inode/blocks ကို free လုပ်နိုင်သည်။", result: "nlink 0 -> inode 300 and data blocks freed" },
-  ];
   return (
-    <div className="card" data-testid="scene-link-count">
-      <h3 style={{ marginTop: 0 }}>Link Count &amp; Unlink (§4.6.1)</h3>
-      <p className="scene-desc">Hard link သည် inode တူတူကို နာမည်ထပ်ပေးခြင်းဖြစ်ပြီး `rm` သည် data ကို မဖျက်ဘဲ link ကိုသာ ဖြုတ်သည်</p>
-      <StepPlayer totalSteps={steps.length} label="Link Count">
-        {({ currentStep }) => {
-          const s = steps[currentStep];
+    <div data-testid="scene-link-count">
+      <DiagramStage
+        title="Hard Links, Link Count & unlink()"
+        sectionRef="4.6.1"
+        steps={LINK_COUNT_STEPS}
+        legend={["● Green: active reference", "● Red: nlink=0 (blocks freed)"]}
+        renderDiagram={(stepIdx) => {
+          const hasA = stepIdx === 0 || stepIdx === 1;
+          const hasB = stepIdx === 1 || stepIdx === 2;
+          const alive = stepIdx < 3;
+          const nlink = stepIdx === 0 ? 1 : stepIdx === 1 ? 2 : stepIdx === 2 ? 1 : 0;
           return (
-            <div>
-              <svg className="mount-svg" viewBox="0 0 760 180" role="img" aria-label="Hard link and unlink diagram">
-                <rect x="30" y="25" width="240" height="130" rx="10" className="mt-box" />
-                <text x="50" y="52" className="mt-title">Directory entries</text>
-                <text x="60" y="92" className={s.a ? "mt-ok" : "mt-muted"} style={{ fontSize: 14, fontFamily: "var(--mono)" }}>{s.a ? "a  ─────────▶" : "a  (removed)"}</text>
-                <text x="60" y="126" className={s.b ? "mt-ok" : "mt-muted"} style={{ fontSize: 14, fontFamily: "var(--mono)" }}>{s.b ? "b  ─────────▶" : "b  (removed)"}</text>
+            <svg viewBox="0 0 660 190" role="img" aria-label="Hard link count and unlink diagram">
+              <rect x="24" y="30" width="194" height="130" rx="10" fill="var(--bg-3)" />
+              <rect x="18" y="24" width="194" height="130" rx="10" fill="var(--bg)" stroke="var(--fg)" strokeWidth="1.5" />
+              <text x="34" y="50" fill="var(--fg)" fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">Directory Entries</text>
+              <text x="34" y="88" fill={hasA ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="12">
+                {hasA ? "a ────────▶" : "a (unlinked)"}
+              </text>
+              <text x="34" y="122" fill={hasB ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="12">
+                {hasB ? "b ────────▶" : "b (absent)"}
+              </text>
 
-                <rect x="330" y="45" width="170" height="90" rx="10" className="mt-box" style={{ stroke: s.alive ? "var(--ok)" : "var(--line)" }} />
-                <text x="350" y="72" className="mt-title">inode 300</text>
-                <text x="350" y="96" className={s.alive ? "mt-text" : "mt-muted"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>type: regular file</text>
-                <text x="350" y="118" className={s.alive ? "mt-accent" : "mt-danger"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>link count = {s.nlink}</text>
+              <rect x="260" y="42" width="166" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="254" y="36" width="166" height="106" rx="10" fill={alive ? "var(--ok-soft)" : "var(--danger-soft)"} stroke={alive ? "var(--ok)" : "var(--danger)"} strokeWidth="1.8" />
+              <text x="270" y="64" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">inode 300</text>
+              <text x="270" y="90" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="11">regular file</text>
+              <text x="270" y="118" fill={alive ? "var(--ok)" : "var(--danger)"} fontFamily="var(--mono)" fontSize="12" fontWeight="600">
+                st_nlink = {nlink}
+              </text>
 
-                <rect x="560" y="45" width="170" height="90" rx="10" className="mt-box" style={{ opacity: s.alive ? 1 : 0.35 }} />
-                <text x="580" y="72" className="mt-title">Data blocks</text>
-                <text x="580" y="100" className={s.alive ? "mt-text" : "mt-muted"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>{s.alive ? "file content..." : "(freed)"}</text>
-                <line x1="500" y1="90" x2="560" y2="90" stroke={s.alive ? "var(--ok)" : "var(--line)"} strokeWidth="2" />
-              </svg>
-              <div className="trace-panel">
-                <div className="pill-row"><span className="pill accent">$ {s.cmd}</span><span className="pill">st_nlink = {s.nlink}</span></div>
-                <div style={{ color: "var(--fg-2)", marginTop: 4 }}>{s.desc}</div>
-                <div style={{ marginTop: 8, fontSize: "0.86rem" }}><span style={{ color: "var(--accent)" }}>What changed: </span><span>{s.result}</span></div>
-              </div>
-            </div>
+              <line x1="420" y1="89" x2="472" y2="89" stroke={alive ? "var(--ok)" : "var(--line)"} strokeWidth="2" />
+
+              <rect x="478" y="42" width="164" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="472" y="36" width="164" height="106" rx="10" fill={alive ? "var(--bg)" : "var(--bg-2)"} stroke={alive ? "var(--ok)" : "var(--line)"} strokeWidth="1.5" />
+              <text x="488" y="64" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">Data Blocks</text>
+              <text x="488" y="98" fill={alive ? "var(--ok)" : "var(--danger)"} fontFamily="var(--mono)" fontSize="11.5">
+                {alive ? "file content" : "(freed)"}
+              </text>
+            </svg>
           );
         }}
-      </StepPlayer>
+      />
     </div>
   );
 }
 
 /* ---------- 4. FsckPasses (§4.2.11) ---------- */
+const FSCK_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "Pass 1",
+    tag: "INODES",
+    heading: "Pass 1: Check Inodes, Blocks & Sizes",
+    bodyMy: "inode metadata, block pointers နှင့် sizes များကို စစ်ဆေးပြီး duplicate သို့မဟုတ် invalid block references များကို ရှာဖွေသည်။",
+    kpis: [{ label: "Pass", value: "1 / 5", tone: "accent" }, { label: "Target", value: "Unmounted only" }],
+    diffs: [{ kind: "mod", symbol: "~", text: "Verifies inode table & block ownership" }],
+  },
+  {
+    shortLabel: "Pass 2",
+    tag: "DIRS",
+    heading: "Pass 2: Check Directory Structure",
+    bodyMy: "Directory entries format (`.` နှင့် `..`) နှင့် filename → inode links များ မှန်ကန်မှုကို စစ်ဆေးသည်။",
+    kpis: [{ label: "Pass", value: "2 / 5", tone: "accent" }, { label: "Focus", value: "Dir entries" }],
+    diffs: [{ kind: "mod", symbol: "~", text: "Repairs malformed directory entries" }],
+  },
+  {
+    shortLabel: "Pass 3",
+    tag: "CONNECTIVITY",
+    heading: "Pass 3: Check Directory Connectivity",
+    bodyMy: "Directory အားလုံး `/` root မှ ဆက်သွယ်ရောက်နိုင်မှုရှိ/မရှိ စစ်ပြီး parent ပျောက်နေသော orphan များကို `lost+found` သို့ ချိတ်ပေးသည်။",
+    kpis: [{ label: "Pass", value: "3 / 5", tone: "accent" }, { label: "Orphans", value: "-> lost+found" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Orphaned files reconnected to /lost+found" }],
+  },
+  {
+    shortLabel: "Pass 4",
+    tag: "REFS",
+    heading: "Pass 4: Check Reference Counts",
+    bodyMy: "Inode တစ်ခုချင်းစီ၏ `st_nlink` တန်ဖိုးနှင့် တကယ့် directory references အရေအတွက် ကိုက်ညီမှုကို စစ်ဆေးပြင်ဆင်သည်။",
+    kpis: [{ label: "Pass", value: "4 / 5", tone: "accent" }, { label: "Focus", value: "Link counts" }],
+    diffs: [{ kind: "mod", symbol: "~", text: "Fixes mismatched inode link counts" }],
+  },
+  {
+    shortLabel: "Pass 5",
+    tag: "CLEAN",
+    tagTone: "ok",
+    heading: "Pass 5: Check Group Summary & Bitmaps",
+    bodyMy: "Free block/inode bitmaps နှင့် cylinder/block group summary counts များကို ပြန်လည်ကိုက်ညီစေပြီး filesystem ကို clean state ဖြစ်စေသည်။",
+    kpis: [{ label: "Pass", value: "5 / 5", tone: "ok" }, { label: "State", value: "CLEAN", tone: "ok" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Bitmaps & free-space summaries synced" }],
+    callout: {
+      tone: "watch-out",
+      label: "Never Run on Mounted FS",
+      textMy: "`fsck` ကို mounted filesystem ပေါ် မ run ပါနှင့် — အရင် `umount` လုပ်ပြီးမှ (သို့မဟုတ် read-only `fsck -n`) စစ်ပါ။",
+    },
+  },
+];
+
 export function FsckPasses() {
-  const passes = [
-    { name: "Pass 1: Blocks/inodes", desc: "inode metadata, block pointers, sizes များကို စစ်ဆေးသည်။ duplicate/invalid blocks ကို ရှာဖွေသည်။", changes: "bad block references ကို flag/repair လုပ်နိုင်သည်။" },
-    { name: "Pass 2: Directory structure", desc: "directory inode များ၏ structure (entries format, '.' '..' စသည်) မှန်ကန်မှုကို စစ်ဆေးသည်။", changes: "ပျက်စီးနေသော directory entry များကို ပြင်နိုင်သည်။" },
-    { name: "Pass 3: Directory connectivity", desc: "directory tree အားလုံး root မှ ဆက်နိုင်မှုရှိ/မရှိ စစ်သည်။ parent မရှိသော orphan dir များကို lost+found သို့ ချိတ်နိုင်သည်။", changes: "orphaned directories reconnect (lost+found) ဖြစ်နိုင်သည်။" },
-    { name: "Pass 4: Reference counts", desc: "inode link counts နှင့် directory references အရေအတွက် ကိုက်ညီမှုကို စစ်ဆေးသည်။", changes: "link count mismatch များကို ပြင်နိုင်သည်။" },
-    { name: "Pass 5: Cylinder/group summaries", desc: "block/inode bitmap နှင့် summary counts များကို ကိုက်ညီအောင် စစ်ဆေး/ပြန်တွက်သည်။", changes: "free-space summaries/bitmaps update ဖြစ်နိုင်သည်။" },
-  ];
   return (
-    <div className="card" data-testid="scene-fsck-passes">
-      <h3 style={{ marginTop: 0 }}>fsck 5 Passes (§4.2.11)</h3>
-      <p className="scene-desc">fsck သည် mounted filesystem ပေါ်တွင် မလုပ်ရဘဲ unmounted image/partition ပေါ်တွင် pass အစဉ်လိုက် စစ်ဆေးသည်</p>
-      <StepPlayer totalSteps={passes.length} label="fsck passes">
-        {({ currentStep }) => (
-          <div>
-            <div className="pass-track">
-              {passes.map((p, i) => (
-                <div key={p.name} className={`pass-node ${i === currentStep ? "active" : ""} ${i < currentStep ? "done" : ""}`}>
-                  <span className="pass-num">{i + 1}</span>
-                  <span className="pass-name">{p.name.replace(/^Pass \d+: /, "")}</span>
-                </div>
-              ))}
-            </div>
-            <div className="trace-panel">
-              <strong>{passes[currentStep].name}</strong>
-              <div style={{ color: "var(--fg-2)", marginTop: 4 }}>{passes[currentStep].desc}</div>
-              <div style={{ marginTop: 8, fontSize: "0.86rem" }}><span style={{ color: "var(--accent)" }}>What changed: </span><span>{passes[currentStep].changes}</span></div>
-            </div>
-          </div>
-        )}
-      </StepPlayer>
+    <div data-testid="scene-fsck-passes">
+      <DiagramStage
+        title="fsck 5-Pass Repair Pipeline (e2fsck)"
+        sectionRef="4.2.11"
+        steps={FSCK_STEPS}
+        legend={["● Blue: active pass", "● Green: completed pass"]}
+        renderDiagram={(stepIdx) => {
+          const labels = ["1 Inodes", "2 Dir Struct", "3 Connect", "4 Ref Count", "5 Summary"];
+          return (
+            <svg viewBox="0 0 660 170" role="img" aria-label="fsck five pass pipeline diagram">
+              {labels.map((lbl, i) => {
+                const x = 18 + i * 126;
+                const active = i === stepIdx;
+                const done = i < stepIdx;
+                const stroke = active ? "var(--accent)" : done ? "var(--ok)" : "var(--line)";
+                const fill = active ? "var(--accent-soft)" : done ? "var(--ok-soft)" : "var(--bg)";
+                return (
+                  <g key={lbl}>
+                    <rect x={x + 5} y="46" width="112" height="82" rx="10" fill="var(--bg-3)" />
+                    <rect x={x} y="40" width="112" height="82" rx="10" fill={fill} stroke={stroke} strokeWidth={active ? 2 : 1.4} />
+                    <text x={x + 56} y="74" textAnchor="middle" fill={active ? "var(--accent)" : done ? "var(--ok)" : "var(--fg)"} fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">
+                      {lbl}
+                    </text>
+                    <text x={x + 56} y="102" textAnchor="middle" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">
+                      {done ? "✓ done" : active ? "checking" : "queued"}
+                    </text>
+                    {i < 4 ? <line x1={x + 112} y1="81" x2={x + 126} y2="81" stroke={done ? "var(--ok)" : "var(--line)"} strokeWidth="2" /> : null}
+                  </g>
+                );
+              })}
+            </svg>
+          );
+        }}
+      />
     </div>
   );
 }
@@ -384,9 +534,9 @@ export function FstabAnatomy() {
   const [selected, setSelected] = useState(0);
   const s = fields[selected];
   return (
-    <div className="card" data-testid="scene-fstab-anatomy">
+    <div className="card" data-testid="scene-fstab-anatomy" style={{ margin: "1.4rem 0" }}>
       <h3 style={{ marginTop: 0 }}>/etc/fstab 6-Field Anatomy (§4.2.8)</h3>
-      <p className="scene-desc">fstab line တစ်ကြောင်းသည် "ဘာကို / ဘယ်မှာ / ဘယ်လို" mount လုပ်မလဲဆိုသော declarative mapping ဖြစ်သည်</p>
+      <p className="scene-desc">fstab line တစ်ကြောင်းသည် &quot;ဘာကို / ဘယ်မှာ / ဘယ်လို&quot; mount လုပ်မလဲဆိုသော declarative mapping ဖြစ်သည် — field တစ်ခုချင်းကို နှိပ်ကြည့်ပါ</p>
       <div className="fstab-line" aria-label="fstab fields">
         {fields.map((f, i) => (
           <button key={f.name} type="button" className={`fstab-field ${selected === i ? "active" : ""}`} onClick={() => setSelected(i)}>
@@ -405,87 +555,173 @@ export function FstabAnatomy() {
 }
 
 /* ---------- 6. WriteBuffer (§4.2.5) ---------- */
+const WRITE_BUFFER_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 write(2)",
+    tag: "SYSCALL",
+    heading: "1. Application Calls `write(2)`",
+    bodyMy: "Application သည် `write(2)` syscall ဖြင့် ဖိုင်ဒေတာကို kernel ထံ ပေးပို့သည်။",
+    kpis: [{ label: "Data In", value: "App -> Kernel", tone: "accent" }, { label: "On Disk?", value: "No" }],
+    diffs: [{ kind: "add", symbol: "+", text: "write(fd, buf, len) enters kernel" }],
+  },
+  {
+    shortLabel: "2 Dirty Cache",
+    tag: "RAM CACHE",
+    heading: "2. Lands in RAM Page Cache (Dirty)",
+    bodyMy: "Kernel သည် performance မြန်စေရန် data ကို RAM page cache ထဲတွင် dirty page အဖြစ် သိမ်းပြီး `write()` ကို ချက်ချင်း return ပြန်ပေးသည်။",
+    kpis: [{ label: "RAM Cache", value: "DIRTY", tone: "danger" }, { label: "On Disk?", value: "Not yet", tone: "danger" }],
+    diffs: [{ kind: "mod", symbol: "~", text: "Sudden power loss now would lose dirty pages" }],
+  },
+  {
+    shortLabel: "3 sync / flush",
+    tag: "FLUSH",
+    heading: "3. `sync` / `umount` Flushes Dirty Pages",
+    bodyMy: "`sync`, `umount`, သို့မဟုတ် kernel periodic writeback က RAM ထဲရှိ dirty pages များကို block device သို့ ရေးချပေးသည်။",
+    kpis: [{ label: "Action", value: "Flushing", tone: "accent" }, { label: "Target", value: "Block Device" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Dirty RAM buffers streaming to disk blocks" }],
+  },
+  {
+    shortLabel: "4 Persisted",
+    tag: "DURABLE",
+    tagTone: "ok",
+    heading: "4. Durable on Disk",
+    bodyMy: "Disk ပေါ် ရေးပြီးသည့်နောက် page cache သည် clean ဖြစ်သွားပြီး ပါဝါပြတ်လည်း data မပျောက်တော့ပါ။",
+    kpis: [{ label: "RAM Cache", value: "Clean", tone: "ok" }, { label: "On Disk?", value: "Persisted", tone: "ok" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Safe to unmount or power off" }],
+  },
+];
+
 export function WriteBuffer() {
-  const steps = [
-    { title: "1. App calls write()", desc: "Application က write(2) syscall ဖြင့် data ကို kernel ထံ ပို့သည်။", app: true, cache: false, disk: false, state: "Data is in app -> kernel syscall path." },
-    { title: "2. Data lands in page cache (dirty)", desc: "Kernel က data ကို RAM page cache (buffer cache) ထဲတွင် dirty page အဖြစ် သိမ်းထားပြီး write call ကို ချက်ချင်း ပြန်နိုင်သည်။", app: false, cache: true, disk: false, state: "Dirty data in RAM; disk not updated yet." },
-    { title: "3. sync / umount / flush", desc: "sync, umount, memory pressure, သို့မဟုတ် kernel flush policy ကြောင့် dirty pages များကို disk သို့ ရေးချသည်။", app: false, cache: true, disk: true, state: "Flush in progress: RAM dirty pages -> disk blocks." },
-    { title: "4. Durable on disk", desc: "Data ကို disk ပေါ် ရေးပြီးသည့်နောက် dirty flag ပြေလည်သွားပြီး power loss ဖြစ်လည်း data ပိုတည်တံ့သည်။", app: false, cache: false, disk: true, state: "Result: data persisted on disk." },
-  ];
   return (
-    <div className="card" data-testid="scene-write-buffer">
-      <h3 style={{ marginTop: 0 }}>Write Buffering &amp; sync (§4.2.5)</h3>
-      <p className="scene-desc">write() ပြီးတာနဲ့ disk ပေါ်ချက်ချင်း ရောက်သည်ဟု မယူဆသင့် — kernel page cache က buffering လုပ်သည်</p>
-      <StepPlayer totalSteps={steps.length} label="Write buffer">
-        {({ currentStep }) => {
-          const s = steps[currentStep];
+    <div data-testid="scene-write-buffer">
+      <DiagramStage
+        title="Kernel Write Buffering & sync"
+        sectionRef="4.2.5"
+        steps={WRITE_BUFFER_STEPS}
+        legend={["● Red: dirty in RAM (not durable)", "● Green: flushed & persisted on disk"]}
+        renderDiagram={(stepIdx) => {
+          const dirty = stepIdx === 1 || stepIdx === 2;
+          const persisted = stepIdx === 3;
           return (
-            <div>
-              <svg className="mount-svg" viewBox="0 0 760 170" role="img" aria-label="Write buffering flow">
-                <rect x="40" y="45" width="160" height="80" rx="10" className="mt-box" style={{ stroke: s.app ? "var(--accent)" : "var(--line)" }} />
-                <text x="72" y="78" className="mt-title">Application</text>
-                <text x="72" y="102" className={s.app ? "mt-accent" : "mt-muted"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>write(2)</text>
-                <line x1="200" y1="85" x2="300" y2="85" stroke={s.app || s.cache ? "var(--accent)" : "var(--line)"} strokeWidth="2" />
-                <rect x="300" y="45" width="170" height="80" rx="10" className="mt-box" style={{ stroke: s.cache ? "var(--warn)" : "var(--line)" }} />
-                <text x="330" y="78" className="mt-title">RAM page cache</text>
-                <text x="330" y="102" className={s.cache ? "mt-accent" : "mt-muted"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>{s.cache ? "dirty buffer" : "clean/empty"}</text>
-                <line x1="470" y1="85" x2="560" y2="85" stroke={s.disk && (currentStep >= 2) ? "var(--ok)" : "var(--line)"} strokeWidth="2" strokeDasharray={currentStep === 2 ? "6 4" : "none"} />
-                <rect x="560" y="45" width="160" height="80" rx="10" className="mt-box" style={{ stroke: s.disk && currentStep === 3 ? "var(--ok)" : "var(--line)" }} />
-                <text x="605" y="78" className="mt-title">Disk</text>
-                <text x="590" y="102" className={currentStep === 3 ? "mt-ok" : "mt-muted"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>{currentStep === 3 ? "persisted" : "old/stale"}</text>
-              </svg>
-              <div className="trace-panel">
-                <strong>{s.title}</strong>
-                <div style={{ color: "var(--fg-2)", marginTop: 4 }}>{s.desc}</div>
-                <div style={{ marginTop: 8, fontSize: "0.86rem" }}><span style={{ color: "var(--accent)" }}>What changed: </span><span>{s.state}</span></div>
-              </div>
-            </div>
+            <svg viewBox="0 0 660 190" role="img" aria-label="Kernel page cache write buffering diagram">
+              <rect x="24" y="42" width="166" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="18" y="36" width="166" height="106" rx="10" fill={stepIdx === 0 ? "var(--accent-soft)" : "var(--bg)"} stroke={stepIdx === 0 ? "var(--accent)" : "var(--fg)"} strokeWidth="1.6" />
+              <text x="34" y="66" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">Application</text>
+              <text x="34" y="96" fill="var(--accent)" fontFamily="var(--mono)" fontSize="11.5">write(2)</text>
+              <text x="34" y="120" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">returns fast</text>
+
+              <line x1="184" y1="89" x2="240" y2="89" stroke="var(--accent)" strokeWidth="2" />
+
+              <rect x="246" y="42" width="178" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="240" y="36" width="178" height="106" rx="10" fill={dirty ? "var(--danger-soft)" : persisted ? "var(--ok-soft)" : "var(--bg)"} stroke={dirty ? "var(--danger)" : persisted ? "var(--ok)" : "var(--fg)"} strokeWidth="1.8" />
+              <text x="256" y="66" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">RAM Page Cache</text>
+              <text x="256" y="96" fill={dirty ? "var(--danger)" : persisted ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">
+                {dirty ? "DIRTY PAGES" : persisted ? "CLEAN" : "idle"}
+              </text>
+              <text x="256" y="120" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">volatile memory</text>
+
+              <line x1="418" y1="89" x2="474" y2="89" stroke={stepIdx >= 2 ? "var(--ok)" : "var(--line)"} strokeWidth="2.2" strokeDasharray={stepIdx === 2 ? "6 4" : undefined} />
+
+              <rect x="480" y="42" width="162" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="474" y="36" width="162" height="106" rx="10" fill={persisted ? "var(--ok-soft)" : "var(--bg)"} stroke={persisted ? "var(--ok)" : "var(--fg)"} strokeWidth="1.6" />
+              <text x="490" y="66" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">Disk Storage</text>
+              <text x="490" y="96" fill={persisted ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">
+                {persisted ? "PERSISTED" : stepIdx === 2 ? "writing..." : "stale"}
+              </text>
+              <text x="490" y="120" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">non-volatile</text>
+            </svg>
           );
         }}
-      </StepPlayer>
+      />
     </div>
   );
 }
 
 /* ---------- 7. PartitionTableEdit (§4.1.2) ---------- */
+const PART_EDIT_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 fdisk RAM",
+    tag: "BUFFERED",
+    heading: "1. `fdisk` Stages Edits in Memory First",
+    bodyMy: "`fdisk` သည် interactive ဖြစ်ပြီး partition ပြောင်းလဲမှုများကို memory ထဲတွင်သာ ယာယီထားသည်။ Disk ကို မထိသေးပါ။",
+    kpis: [{ label: "Tool", value: "fdisk" }, { label: "Disk", value: "Unchanged", tone: "ok" }],
+    diffs: [{ kind: "mod", symbol: "~", text: "Safe preview before committing" }],
+  },
+  {
+    shortLabel: "2 fdisk 'w'",
+    tag: "COMMIT",
+    heading: "2. `fdisk` Writes Only on `'w'`",
+    bodyMy: "User က `w` နှိပ်၍ အတည်ပြုမှသာ partition table ကို disk ပေါ်သို့ ရေးချသည်။ (`q` နှိပ်လျှင် မပြင်ဘဲ ပြန်ထွက်နိုင်သည်။)",
+    kpis: [{ label: "Tool", value: "fdisk (w)", tone: "accent" }, { label: "Disk", value: "Written", tone: "accent" }],
+    diffs: [{ kind: "add", symbol: "+", text: "MBR/GPT sectors updated on disk" }],
+  },
+  {
+    shortLabel: "3 parted",
+    tag: "IMMEDIATE",
+    tagTone: "danger",
+    heading: "3. `parted` Writes Immediately",
+    bodyMy: "`parted` သည် `mkpart` / `rm` ကဲ့သို့ command တိုင်းကို confirmation မစောင့်ဘဲ disk ပေါ် ချက်ချင်း ရေးချတတ်၍ ပိုသတိထားရမည်။",
+    kpis: [{ label: "Tool", value: "parted", tone: "danger" }, { label: "Behavior", value: "Direct write", tone: "danger" }],
+    diffs: [{ kind: "err", symbol: "!", text: "No undo buffer — double-check target device" }],
+  },
+  {
+    shortLabel: "4 Kernel Sync",
+    tag: "RE-READ",
+    tagTone: "ok",
+    heading: "4. Kernel Re-reads Partition Table",
+    bodyMy: "Partition table ပြင်ပြီးနောက် kernel က `partprobe` / `ioctl` ဖြင့် ပြန်ဖတ်မှ `/proc/partitions` နှင့် `/dev/loop0p1` nodes များ update ဖြစ်သည်။",
+    kpis: [{ label: "Kernel", value: "Synced", tone: "ok" }, { label: "/dev", value: "p1, p2 ready", tone: "ok" }],
+    diffs: [{ kind: "add", symbol: "+", text: "verifyWith: lsblk /dev/loop0" }],
+  },
+];
+
 export function PartitionTableEdit() {
-  const steps = [
-    { title: "1. fdisk edits in memory first", tool: "fdisk", desc: "fdisk သည် interactive ဖြစ်ပြီး partition changes များကို in-memory table ထဲတွင်သာ ယာယီထားသည်။ disk မပြောင်းသေးပါ။", mem: true, disk: false, kernel: false, note: "Safe staging: review before write." },
-    { title: "2. fdisk writes on 'w'", tool: "fdisk", desc: "သုံးစွဲသူက `w` ကို အတည်ပြုမှသာ partition table ကို disk ပေါ်ရေးသည်။ မရေးခင် ပြန်စဉ်းစားနိုင်သည်။", mem: true, disk: true, kernel: false, note: "Disk updated only after explicit write." },
-    { title: "3. parted writes immediately", tool: "parted", desc: "parted သည် command တစ်ခုချင်းစီ (mkpart/rm စသည်) ကို disk ပေါ်သို့ ချက်ချင်း apply လုပ်တတ်သည်။", mem: false, disk: true, kernel: false, note: "Immediate write: extra caution required." },
-    { title: "4. Kernel rereads partition table", tool: "kernel", desc: "table ပြောင်းပြီးနောက် kernel က partition mappings ကို reread လုပ်ရသည် (reboot, partprobe, သို့မဟုတ် block ioctl path).", mem: false, disk: true, kernel: true, note: "Result: /proc/partitions and /dev nodes reflect new layout." },
-  ];
   return (
-    <div className="card" data-testid="scene-partition-edit">
-      <h3 style={{ marginTop: 0 }}>fdisk vs parted (§4.1.2)</h3>
-      <p className="scene-desc">Partition table edit သည် data-loss risk ရှိနိုင်သဖြင့် tool behavior (buffered vs immediate) ကို နားလည်ရမည်</p>
-      <StepPlayer totalSteps={steps.length} label="Partition table edit">
-        {({ currentStep }) => {
-          const s = steps[currentStep];
+    <div data-testid="scene-partition-edit">
+      <DiagramStage
+        title="Partition Editing: fdisk (Buffered) vs parted (Immediate)"
+        sectionRef="4.1.2"
+        steps={PART_EDIT_STEPS}
+        legend={["● Blue: staged/written", "● Red: immediate direct write", "● Green: kernel synced"]}
+        renderDiagram={(stepIdx) => {
+          const diskWritten = stepIdx >= 1;
+          const isParted = stepIdx === 2;
+          const kSynced = stepIdx === 3;
           return (
-            <div>
-              <svg className="mount-svg" viewBox="0 0 760 170" role="img" aria-label="Partition table edit flow">
-                <rect x="40" y="45" width="180" height="80" rx="10" className="mt-box" style={{ stroke: s.mem ? "var(--accent)" : "var(--line)" }} />
-                <text x="68" y="76" className="mt-title">Tool session</text>
-                <text x="68" y="102" className={s.mem ? "mt-accent" : "mt-muted"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>{s.tool === "fdisk" ? "fdisk (buffered)" : s.tool === "parted" ? "parted (direct)" : "done"}</text>
-                <line x1="220" y1="85" x2="320" y2="85" stroke={s.disk ? "var(--warn)" : "var(--line)"} strokeWidth="2" />
-                <rect x="320" y="45" width="160" height="80" rx="10" className="mt-box" style={{ stroke: s.disk ? "var(--warn)" : "var(--line)" }} />
-                <text x="350" y="76" className="mt-title">Disk table</text>
-                <text x="350" y="102" className={s.disk ? "mt-accent" : "mt-muted"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>{s.disk ? "written" : "unchanged"}</text>
-                <line x1="480" y1="85" x2="560" y2="85" stroke={s.kernel ? "var(--ok)" : "var(--line)"} strokeWidth="2" />
-                <rect x="560" y="45" width="160" height="80" rx="10" className="mt-box" style={{ stroke: s.kernel ? "var(--ok)" : "var(--line)" }} />
-                <text x="592" y="76" className="mt-title">Kernel view</text>
-                <text x="588" y="102" className={s.kernel ? "mt-ok" : "mt-muted"} style={{ fontSize: 13, fontFamily: "var(--mono)" }}>{s.kernel ? "re-read" : "old/new?"}</text>
-              </svg>
-              <div className="trace-panel">
-                <strong>{s.title}</strong>
-                <div style={{ color: "var(--fg-2)", marginTop: 4 }}>{s.desc}</div>
-                <div style={{ marginTop: 8, fontSize: "0.86rem" }}><span style={{ color: "var(--accent)" }}>What changed: </span><span>{s.note}</span></div>
-              </div>
-            </div>
+            <svg viewBox="0 0 660 190" role="img" aria-label="fdisk vs parted partition table editing diagram">
+              <rect x="24" y="42" width="176" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="18" y="36" width="176" height="106" rx="10" fill={isParted ? "var(--danger-soft)" : stepIdx <= 1 ? "var(--accent-soft)" : "var(--bg)"} stroke={isParted ? "var(--danger)" : "var(--accent)"} strokeWidth="1.6" />
+              <text x="34" y="66" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">Tool Session</text>
+              <text x="34" y="96" fill={isParted ? "var(--danger)" : "var(--accent)"} fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">
+                {stepIdx <= 1 ? "fdisk (buffered)" : isParted ? "parted (direct!)" : "partprobe"}
+              </text>
+              <text x="34" y="120" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">
+                {stepIdx === 0 ? "in-RAM draft" : stepIdx === 1 ? "user pressed 'w'" : isParted ? "writes at once" : "notify kernel"}
+              </text>
+
+              <line x1="194" y1="89" x2="244" y2="89" stroke={diskWritten ? (isParted ? "var(--danger)" : "var(--accent)") : "var(--line)"} strokeWidth="2.2" />
+
+              <rect x="250" y="42" width="172" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="244" y="36" width="172" height="106" rx="10" fill={diskWritten ? "var(--accent-soft)" : "var(--bg)"} stroke={diskWritten ? "var(--accent)" : "var(--fg)"} strokeWidth="1.6" />
+              <text x="260" y="66" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">Disk Table</text>
+              <text x="260" y="96" fill={diskWritten ? "var(--accent)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11.5">
+                {diskWritten ? "WRITTEN" : "unchanged"}
+              </text>
+              <text x="260" y="120" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">GPT / MBR sectors</text>
+
+              <line x1="416" y1="89" x2="466" y2="89" stroke={kSynced ? "var(--ok)" : "var(--line)"} strokeWidth="2.2" />
+
+              <rect x="472" y="42" width="170" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="466" y="36" width="170" height="106" rx="10" fill={kSynced ? "var(--ok-soft)" : "var(--bg)"} stroke={kSynced ? "var(--ok)" : "var(--fg)"} strokeWidth="1.6" />
+              <text x="482" y="66" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">Kernel View</text>
+              <text x="482" y="96" fill={kSynced ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11.5" fontWeight="600">
+                {kSynced ? "SYNCED" : "stale"}
+              </text>
+              <text x="482" y="120" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">/proc/partitions</text>
+            </svg>
           );
         }}
-      </StepPlayer>
+      />
     </div>
   );
 }
