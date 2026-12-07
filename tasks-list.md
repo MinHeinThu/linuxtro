@@ -53,7 +53,7 @@
 
 ## Phase 2 — Chapter 4 Gold Standard (`ch04-disks-and-filesystems`)
 
-- [ ] **T2.1** — Extract Chapter 4 TOC from `dokumen 1.pdf` into `checklist.json` and reconcile `AGENTS.md` §0 source map  
+- [x] **T2.1** — Extract Chapter 4 TOC from `dokumen 1.pdf` into `checklist.json` and reconcile `AGENTS.md` §0 source map  
   `feat(ch04): extract authoritative toc checklist from source book`
 
 - [ ] **T2.2** — Write `chapter.meta.json`, `concepts.json`, and rich non-compacted Burmese `content.mdx` preserving Brian Ward's core values and `<Warning>` blocks  
