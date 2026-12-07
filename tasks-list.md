@@ -59,7 +59,7 @@
 - [x] **T2.2** — Write `chapter.meta.json`, `concepts.json`, and rich non-compacted Burmese `content.mdx` preserving Brian Ward's core values and `<Warning>` blocks  
   `feat(ch04): author concepts and full burmese chapter explanation`
 
-- [ ] **T2.3** — Implement Chapter 4 `traces.json` and 2D scenes (`MountTheater`, `InodeWalk`, `LinkCount`, `FsckPasses`, `FstabAnatomy`, `WriteBuffer`, `PartitionTableEdit`)  
+- [x] **T2.3** — Implement Chapter 4 `traces.json` and 2D scenes (`MountTheater`, `InodeWalk`, `LinkCount`, `FsckPasses`, `FstabAnatomy`, `WriteBuffer`, `PartitionTableEdit`)  
   `feat(ch04): add mount theater and chapter 4 2d animated scenes`
 
 - [ ] **T2.4** — Implement Chapter 4 Hero 3D scenes (`DiskAnatomy3D`, `LvmPool3D`) and 2D fallbacks  

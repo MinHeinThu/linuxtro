@@ -1,0 +1,251 @@
+[
+  {
+    "id": "trace.ch04.losetup",
+    "command": "truncate -s 1G disk.img && sudo losetup -fP --show disk.img",
+    "sectionRef": "4.1.1",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "truncate သည် sparse 1GiB disk.img ဖိုင်ကို ဖန်တီးသည်",
+        "whyMy": "တကယ့် physical disk မထိဘဲ lab စမ်းရန် disk image ဖန်တီးခြင်းဖြစ်သည်",
+        "verifyWith": "ls -lh disk.img",
+        "beyondBook": true
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "losetup သည် LOOP_SET_FD ioctl ဖြင့် ဖိုင်ကို kernel loop driver ထံ ချိတ်သည်",
+        "whyMy": "Regular file တစ်ခုကို block device (/dev/loopN) အဖြစ် အသုံးပြုနိုင်ရန်ဖြစ်သည်",
+        "evidence": "ioctl(LOOP_SET_FD)",
+        "verifyWith": "losetup -a",
+        "beyondBook": true
+      },
+      {
+        "layer": "driver",
+        "whatMy": "Loop block driver သည် /dev/loopN နှင့် partition scan (-P) ကို ဖန်တီးသည်",
+        "whyMy": "Partition table များ ရှိပါက /dev/loopNp1 စသည်ဖြင့် kernel က မြင်နိုင်စေရန်ဖြစ်သည်",
+        "verifyWith": "lsblk /dev/loop0",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.fdisk",
+    "command": "sudo fdisk /dev/loop0",
+    "sectionRef": "4.1.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "fdisk သည် partition changes များကို memory buffer ထဲတွင်သာ မှတ်ထားသည်",
+        "whyMy": "w (write) မနှိပ်မချင်း disk ပေါ် မရေးသဖြင့် မှားလျှင် q ဖြင့် cancel လုပ်နိုင်သည်",
+        "verifyWith": "cat /proc/partitions"
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "w နှိပ်သည့်အခါ disk ပေါ် partition table ရေးပြီး BLKRRPART ioctl ခေါ်သည်",
+        "whyMy": "Kernel ကို partition table အသစ် ပြန်ဖတ်ခိုင်းရန် လိုအပ်သည်",
+        "evidence": "ioctl(BLKRRPART)",
+        "verifyWith": "lsblk"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel သည် /proc/partitions နှင့် /dev/loop0p1 device node ကို udev မှတစ်ဆင့် ဖန်တီးသည်",
+        "whyMy": "User space မှ partition device ကို တိုက်ရိုက် mount/mkfs လုပ်နိုင်ရန်ဖြစ်သည်",
+        "verifyWith": "cat /proc/partitions | grep loop"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.mkfs",
+    "command": "sudo mkfs -t ext4 /dev/loop0p1",
+    "sectionRef": "4.2.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "mkfs wrapper သည် mkfs.ext4 (mke2fs) ကို ခေါ်ဆိုသည်",
+        "whyMy": "Filesystem အမျိုးအစားအလိုက် သီးသန့် formatter ကို run ရန်ဖြစ်သည်",
+        "verifyWith": "which mkfs.ext4"
+      },
+      {
+        "layer": "driver",
+        "whatMy": "mke2fs သည် primary superblock, backup superblocks, inode table နှင့် block bitmaps များကို ရေးသည်",
+        "whyMy": "Primary superblock ပျက်စီးပါက backup superblock နံပါတ်ဖြင့် fsck ပြန်ပြင်နိုင်ရန်ဖြစ်သည်",
+        "evidence": "Superblock backups stored on blocks",
+        "verifyWith": "sudo dumpe2fs -h /dev/loop0p1 | head -20"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.mount",
+    "command": "sudo mount /dev/loop0p1 /mnt",
+    "sectionRef": "4.2.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် /dev/loop0p1 နှင့် /mnt argument များကို parse လုပ်သည်",
+        "whyMy": "Device path နှင့် target mount point ကို mount command ထံ ပေးပို့ရန်ဖြစ်သည်",
+        "verifyWith": "echo /dev/loop0p1 /mnt"
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "mount command သည် kernel ထံ mount(2) system call ပေးပို့သည်",
+        "whyMy": "Filesystem table ကို ပြင်ဆင်ရန် kernel privilege (CAP_SYS_ADMIN) လိုအပ်သည်",
+        "evidence": "mount(\"/dev/loop0p1\", \"/mnt\", \"ext4\", ...)",
+        "verifyWith": "strace -e trace=mount sudo mount /dev/loop0p1 /mnt"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Kernel VFS သည် copy မကူးဘဲ /mnt ကို loop0p1 ၏ root inode (2) သို့ ချိတ်ဆက်သည်",
+        "whyMy": "Directory tree တစ်ခုတည်းအောက်တွင် filesystem အားလုံးကို ပေါင်းစည်းပြသရန်ဖြစ်သည်",
+        "evidence": "/proc/self/mountinfo",
+        "verifyWith": "findmnt /mnt"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.uuid",
+    "command": "blkid /dev/loop0p1 && sudo mount UUID=... /mnt",
+    "sectionRef": "4.2.4",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "blkid သည် superblock ထဲမှ UUID နှင့် filesystem TYPE ကို ဖတ်ပြသည်",
+        "whyMy": "Device name များ ပြောင်းလဲနိုင်သော်လည်း UUID သည် မပြောင်းလဲသောကြောင့်ဖြစ်သည်",
+        "verifyWith": "blkid"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "mount သည် UUID ကို matching device node သို့ resolve လုပ်ပြီး VFS တွင် ချိတ်သည်",
+        "whyMy": "Port/controller ပြောင်းလဲသော်လည်း မှန်ကန်သော partition ကို mount လုပ်နိုင်ရန်ဖြစ်သည်",
+        "verifyWith": "findmnt /mnt"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.remount_ro",
+    "command": "sudo mount -o remount,ro /mnt",
+    "sectionRef": "4.2.7",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "mount -o remount,ro သည် MS_REMOUNT | MS_RDONLY flag ဖြင့် mount(2) ခေါ်သည်",
+        "whyMy": "Unmount မလုပ်ဘဲ read-only mode သို့ ချက်ချင်းပြောင်းလဲရန်ဖြစ်သည်",
+        "evidence": "MS_REMOUNT | MS_RDONLY",
+        "verifyWith": "findmnt -no OPTIONS /mnt"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Read-only ဖြစ်သွားသဖြင့် write syscall (touch) သည် EROFS error ပြန်ပေးသည်",
+        "whyMy": "Kernel VFS က write operation များကို driver ဆီ မရောက်ခင် တားဆီးပေးသည်",
+        "verifyWith": "touch /mnt/test_ro"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.inode_links",
+    "command": "ln a b && rm a && stat b",
+    "sectionRef": "4.6.1",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "ln a b သည် link(2) syscall ဖြင့် တူညီသော inode သို့ directory entry အသစ်တစ်ခု ထပ်ထည့်သည်",
+        "whyMy": "Hard link သည် file data ကို copy မကူးဘဲ inode link count ကို 2 သို့ တိုးပေးခြင်းဖြစ်သည်",
+        "evidence": "link(\"a\", \"b\") -> st_nlink=2",
+        "verifyWith": "ls -li a b"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "rm a သည် unlink(2) ကို ခေါ်ပြီး link count ကို 1 သို့ လျှော့ချသည်",
+        "whyMy": "Link count > 0 ရှိနေသေးသဖြင့် inode နှင့် data blocks များကို မဖျက်သေးပါ",
+        "evidence": "unlink(\"a\") -> st_nlink=1",
+        "verifyWith": "stat b"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.fsck",
+    "command": "sudo umount /mnt && sudo fsck -n /dev/loop0p1",
+    "sectionRef": "4.2.11",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "umount သည် dirty page cache buffer များကို flush လုပ်ပြီး VFS mount ကို ဖြုတ်သည်",
+        "whyMy": "Mounted filesystem ပေါ်တွင် fsck run ပါက data ပျက်စီးနိုင်သောကြောင့် အရင် unmount လုပ်ရသည်",
+        "verifyWith": "findmnt /mnt"
+      },
+      {
+        "layer": "user",
+        "whatMy": "fsck -n သည် Pass 1–5 ဖြင့် inodes, blocks, directory connectivity ကို read-only စစ်သည်",
+        "whyMy": "-n flag ကြောင့် disk ပေါ် မည်သည့်အရာကိုမျှ မပြင်ဘဲ error ရှိ/မရှိ စစ်နိုင်သည်",
+        "verifyWith": "sudo e2fsck -n /dev/loop0p1"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.swap",
+    "command": "chmod 600 swapf && sudo mkswap swapf && sudo swapon swapf",
+    "sectionRef": "4.3.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "mkswap သည် file အတွင်း swap header နှင့် UUID ရေးသားသည်",
+        "whyMy": "Kernel memory subsystem က swap area အဖြစ် အသိအမှတ်ပြုနိုင်ရန်ဖြစ်သည်",
+        "verifyWith": "swapon --show"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "swapon(2) သည် swap file ကို kernel virtual memory swap pool ထဲ ပေါင်းထည့်သည်",
+        "whyMy": "RAM ဖိအားများချိန်တွင် inactive pages များကို swap out လုပ်နိုင်ရန်ဖြစ်သည်",
+        "evidence": "swapon(2)",
+        "verifyWith": "free -h"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.fstab",
+    "command": "sudo mount -a",
+    "sectionRef": "4.2.8",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "mount -a သည် /etc/fstab ကို ဖတ်ပြီး noauto မပါသော entry များကို mount လုပ်သည်",
+        "whyMy": "noauto ပါသော entry များကို boot နှင့် mount -a တွင် အလိုအလျောက် ကျော်သွားစေရန်ဖြစ်သည်",
+        "verifyWith": "findmnt --verify"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.lvm",
+    "command": "sudo vgcreate myvg /dev/loop0 /dev/loop1 && sudo lvcreate -L 200M -n mylv myvg",
+    "sectionRef": "4.4.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "LVM tools များက PV/VG/LV metadata နှင့် Physical Extent (PE) mapping ကို တည်ဆောက်သည်",
+        "whyMy": "Physical disk များကို logical pool အဖြစ် ပေါင်းစည်းစီမံရန်ဖြစ်သည်",
+        "verifyWith": "sudo vgs && sudo lvs"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel device-mapper သည် /dev/mapper/myvg-mylv နှင့် dmsetup table mapping ကို ဖန်တီးသည်",
+        "whyMy": "Logical sector များကို သက်ဆိုင်ရာ PV sector offset များသို့ ဘာသာပြန်ပေးရန်ဖြစ်သည်",
+        "evidence": "/dev/mapper/myvg-mylv",
+        "verifyWith": "sudo dmsetup table"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch04.umount_busy",
+    "command": "cd /mnt && sudo umount /mnt",
+    "sectionRef": "4.2.3",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "umount2(\"/mnt\") သည် -EBUSY (target is busy) error ပြန်ပေးသည်",
+        "whyMy": "Shell process ၏ current working directory (cwd) က /mnt ကို ကိုင်ထားဆဲ ဖြစ်နေသောကြောင့်ဖြစ်သည်",
+        "evidence": "EBUSY",
+        "verifyWith": "lsof +D /mnt",
+        "beyondBook": true
+      }
+    ]
+  }
+]
