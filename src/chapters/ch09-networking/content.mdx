@@ -1,0 +1,320 @@
+import { BeyondBook, SectionRef, TermTooltip, Warning } from "../../components";
+import { Chapter9HeroScenes } from "./scenes";
+import {
+  ArpDiscovery,
+  DnsResolution,
+  NetnsTopology,
+  PacketEncapsulation,
+  RoutingTableLookup,
+} from "./scenes2d";
+
+## 9.1 Network Basics <SectionRef section="9.1" />
+
+Network တစ်ခုတွင် ချိတ်ဆက်ထားသော စက်တစ်လုံးချင်းစီကို **host** ဟုခေါ်ပြီး၊ ရုံး/အိမ်တွင်းကဲ့သို့ တူညီသော local network တစ်ခုကို **LAN (Local Area Network)** ဟုခေါ်သည်။ မတူညီသော networks ၂ ခု သို့မဟုတ် ထို့ထက်ပို၍ ချိတ်ဆက်ပေးပြီး data များကို တစ်ဖက်မှတစ်ဖက်သို့ လမ်းညွှန်ပို့ပေးသော စက်ကို **router** (သို့ gateway) ဟုခေါ်သည်။
+
+## 9.2 Packets <SectionRef section="9.2" />
+
+Network ပေါ်တွင် data များကို တစ်ဆက်တည်း stream ကြီးအဖြစ် မပို့ဘဲ **<TermTooltip term="packet" meaningMy="Network ပေါ်တွင် ပေးပို့သော data အပိုင်းလေးတစ်ခုဖြစ်ပြီး source/destination metadata ပါသော header နှင့် တကယ့် data ဖြစ်သော payload ပါဝင်သည်။" sectionRef="9.2" />** ဟုခေါ်သော အပိုင်းငယ်များအဖြစ် ခွဲ၍ ပို့သည် — packet တိုင်းတွင် **header** (source/destination လိပ်စာနှင့် control info) နှင့် **payload** (တကယ့် data) ပါဝင်သည်။
+
+## 9.3 Network Layers (TCP/IP 4-Layer Model) <SectionRef section="9.3" />
+
+Brian Ward သည် စာသင်ခန်းသုံး 7-layer OSI model အစား လက်တွေ့ Linux networking တွင် အမှန်တကယ် အလုပ်လုပ်သော **TCP/IP 4-layer model** ကို အဓိကထား ရှင်းပြထားသည်-
+
+1. **Application Layer:** User-space programs (`HTTP`, `SSH`, `DNS`, `DHCP`)။
+2. **Transport Layer:** Process-to-process port numbers နှင့် data delivery (`TCP`, `UDP`)။
+3. **Internet Layer:** Logical IP addressing နှင့် router-to-router packet routing (`IPv4`, `IPv6`, `ICMP`)။
+4. **Physical / Link Layer:** Hardware NIC ပေါ်မှ frames နှင့် 48-bit MAC addresses (`Ethernet`, `Wi-Fi / 802.11`)။
+
+<Chapter9HeroScenes />
+
+<PacketEncapsulation />
+
+---
+
+## 9.4 The Internet Layer (IPv4) <SectionRef section="9.4" />
+
+Internet layer သည် **<TermTooltip term="IPv4" meaningMy="32-bit (4 bytes) dotted-decimal format (ဥပမာ 192.168.1.10) ဖြင့် host များကို သတ်မှတ်ပေးသော Internet Protocol version 4။" sectionRef="9.4" />** 32-bit (4 bytes, `a.b.c.d`) addresses များဖြင့် networks များစွာကို ဖြတ်သန်း၍ packets များကို end-to-end ပို့ဆောင်ပေးသည်။
+
+### 9.4.1 Viewing IP Addresses (`ip addr`) <SectionRef section="9.4.1" />
+
+ခေတ်မီ Linux တွင် legacy `ifconfig` အစား **`ip addr`** (အတိုကောက် `ip a` သို့မဟုတ် `ip -br addr`) ကို စံအဖြစ် သုံးရသည်-
+
+```bash
+ip addr show
+ip -br addr
+```
+
+### 9.4.2 Subnets <SectionRef section="9.4.2" />
+
+**Subnet** ဆိုသည်မှာ router မလိုဘဲ အချင်းချင်း တိုက်ရိုက်ဆက်သွယ်နိုင်သော local IP hosts အုပ်စုဖြစ်သည်။ IP address တစ်ခုကို **Network Prefix (subnet part)** နှင့် **Host Part** ဟူ၍ **subnet mask** ဖြင့် ခွဲခြားသည်။
+
+### 9.4.3 Common Subnet Masks and CIDR Notation <SectionRef section="9.4.3" />
+
+**<TermTooltip term="CIDR" meaningMy="Classless Inter-Domain Routing: IP address နောက်တွင် /24 ကဲ့သို့ network prefix bits အရေအတွက်ကို တိုက်ရိုက်ရေးသားသော notation။" sectionRef="9.4.3" />** သည် network bits အရေအတွက်ကို `/prefix` ဖြင့် အတိုကောက် ဖော်ပြသည်-
+
+| CIDR | Subnet Mask | Network Bits | Usable Hosts (Approx.) | အသုံးများသော နေရာ |
+|---|---|---|---|---|
+| `/8` | `255.0.0.0` | 8 bits | ~16.7 million | Large enterprise (`10.0.0.0/8`) |
+| `/16` | `255.255.0.0` | 16 bits | 65,534 | Campus / medium org (`192.168.0.0/16`) |
+| `/24` | `255.255.255.0` | 24 bits | 254 | Standard LAN / office subnet (`192.168.1.0/24`) |
+
+---
+
+## 9.5 Routes and the Kernel Routing Table <SectionRef section="9.5" />
+
+Kernel သည် packet တစ်ခု ပို့တိုင်း **routing table** (`ip route` သို့ legacy `route -n` — `-n` သည် DNS lookup မလုပ်ဘဲ IP ဂဏန်းသီးသန့် မြန်မြန်ပြရန် အရေးကြီး!) ကို ကြည့်၍ **longest-prefix match** ဖြင့် outgoing interface နှင့် next-hop gateway ကို ရွေးချယ်သည်။
+
+## 9.6 The Default Gateway <SectionRef section="9.6" />
+
+Routing table ထဲတွင် specific subnet route မတွေ့သော (Internet ပြင်ပသို့ သွားမည့်) packets အားလုံးကို **`default via <router-ip>` (`0.0.0.0/0`)** ဟူသော **default gateway** ထံ ပို့ပေးသည်။
+
+<RoutingTableLookup />
+
+---
+
+## 9.7 IPv6 Addresses and Networks <SectionRef section="9.7" />
+
+IPv4 ၏ 32-bit address space ကုန်ခမ်းလာမှုကို ဖြေရှင်းရန် **128-bit (16-byte) IPv6** ကို hexadecimal groups ၈ ခုဖြင့် ရေးသည် (leading zeros ဖြုတ်နိုင်ပြီး ဆက်တိုက် zero groups များကို `::` တစ်ကြိမ်သာ ချုံ့နိုင်)-
+
+- **Global Unicast (`2000::/3`):** Public Internet ပေါ်တွင် route လုပ်နိုင်သော IPv6 addresses များ (`2` သို့ `3` ဖြင့် စသည်)။
+- **Link-Local (`fe80::/10`):** Local LAN link တစ်ခုတည်းပေါ်တွင်သာ အလုပ်လုပ်ပြီး interface တိုင်းတွင် အလိုအလျောက် ရှိနေသည် (router ကို မဖြတ်ပါ)။
+
+### 9.7.1 Viewing IPv6 Configuration <SectionRef section="9.7.1" />
+
+`ip -6 addr` ဖြင့် `scope global` နှင့် `scope link` (`fe80::...`) addresses များကို ကြည့်နိုင်ပြီး `ip -6 route` ဖြင့် IPv6 routing table ကို စစ်နိုင်သည်။
+
+### 9.7.2 Configuring Dual-Stack Networks <SectionRef section="9.7.2" />
+
+**Dual-stack** host သည် IPv4 နှင့် IPv6 နှစ်မျိုးလုံးကို တစ်ပြိုင်နက် run ထားပြီး DNS က ပြန်ပေးသော `A` (IPv4) သို့ `AAAA` (IPv6) record အလိုက် ဆက်သွယ်သည်။
+
+---
+
+## 9.8 Basic ICMP and DNS Tools <SectionRef section="9.8" />
+
+### 9.8.1 `ping` <SectionRef section="9.8.1" />
+
+`ping -c 4 <host>` သည် **ICMP Echo Request/Reply** packets များဖြင့် network reachability နှင့် round-trip latency (ms) ကို စစ်သည် (`ping -4` ဖြင့် IPv4, `ping -6` ဖြင့် IPv6 force လုပ်နိုင်)။ *(သတိ- လုံခြုံရေးအတွက် အချို့ servers များသည် ICMP ping ကို ပိတ်ထားတတ်သဖြင့် ping မပြန်တိုင်း website/server down နေသည်ဟု မဆိုနိုင်ပါ။)*
+
+### 9.8.2 DNS and `host` <SectionRef section="9.8.2" />
+
+`host example.com` သည် DNS server ထံ မေးမြန်း၍ `A` (IPv4), `AAAA` (IPv6), နှင့် `MX` (mail) records များကို ပြပေးသည်။
+
+---
+
+## 9.9 The Physical Layer and Ethernet <SectionRef section="9.9" />
+
+Local LAN (Ethernet/Wi-Fi) ပေါ်တွင် hardware interface တစ်ခုစီ၌ ထူးခြားသော **48-bit (6-byte) MAC address** (ဥပမာ `52:54:00:12:34:56`) ရှိပြီး IP packets များကို Ethernet frames ထဲ ထည့်ပို့သည်။
+
+## 9.10 Understanding Kernel Network Interfaces <SectionRef section="9.10" />
+
+Storage disks များကဲ့သို့ `/dev` ထဲတွင် device file မရှိဘဲ **network interfaces** (`lo`, `eth0`, `enp0s3`, `ens192`, `wlp1s0`) များသည် kernel networking stack ထဲရှိ logical objects များဖြစ်ပြီး `ip link` ဖြင့် စီမံရသည်။
+
+---
+
+## 9.11 Introduction to Network Interface Configuration <SectionRef section="9.11" />
+
+### 9.11.1 Manually Configuring Interfaces <SectionRef section="9.11.1" />
+
+```bash
+sudo ip addr add 10.23.2.4/24 dev eth0
+sudo ip link set eth0 up
+```
+
+### 9.11.2 Manually Adding and Deleting Routes <SectionRef section="9.11.2" />
+
+```bash
+sudo ip route add default via 10.23.2.1 dev eth0
+sudo ip route del default
+```
+
+*(ဤ manual `ip` commands များသည် runtime RAM ထဲတွင်သာ ရှိပြီး reboot လုပ်လျှင် ပျောက်သွားသည်။)*
+
+## 9.12 Boot-Activated Network Configuration <SectionRef section="9.12" />
+
+Reboot ပြီးနောက် ဆက်ကျန်နေစေရန် distribution-specific boot-time config files (`/etc/NetworkManager/system-connections/`, Ubuntu `/etc/netplan/`, Debian `/etc/network/interfaces`) တွင် သိမ်းထားရသည်။
+
+## 9.13 Problems with Manual and Boot-Activated Configuration <SectionRef section="9.13" />
+
+Static boot-time scripts များသည် laptop Wi-Fi networks ပြောင်းခြင်း၊ USB NIC ထိုး/ဖြုတ်ခြင်း၊ VPN ချိတ်ဆက်ခြင်းကဲ့သို့ runtime dynamic network changes များကို ချောမွေ့စွာ မကိုင်တွယ်နိုင်ပါ။
+
+---
+
+## 9.14 Network Configuration Managers (`NetworkManager`) <SectionRef section="9.14" />
+
+### 9.14.1 `NetworkManager` Operation <SectionRef section="9.14.1" />
+
+**<TermTooltip term="NetworkManager" meaningMy="Rocky Linux / RHEL ၏ default event-driven network daemon ဖြစ်ပြီး udev/kernel link events, DHCP, DNS, Wi-Fi နှင့် VPN များကို D-Bus မှတစ်ဆင့် စီမံပေးသည်။" sectionRef="9.14.1" />** သည် kernel/udev link events များကို အချိန်နှင့်တစ်ပြေးညီ နားထောင်ပြီး DHCP, routing, DNS နှင့် Wi-Fi ကို အလိုအလျောက် စီမံပေးသည် (server/minimal အချို့တွင် `systemd-networkd` ကိုလည်း သုံးကြသည်)။
+
+### 9.14.2 `NetworkManager` Interaction (`nmcli` / `nmtui`) <SectionRef section="9.14.2" />
+
+- `nmcli device status` — Network interfaces များ၏ အခြေအနေ စစ်ခြင်း။
+- `nmcli connection show` — သိမ်းထားသော connection profiles စာရင်းကြည့်ခြင်း။
+- `sudo nmcli con up <name>` / `nmtui` — Profile activate လုပ်ခြင်းနှင့် interactive TUI ဖြင့် ပြင်ဆင်ခြင်း။
+
+### 9.14.3 `NetworkManager` Configuration <SectionRef section="9.14.3" />
+
+Rocky Linux 9/10 တွင် connection profiles များကို `/etc/NetworkManager/system-connections/*.nmconnection` keyfiles အဖြစ် သိမ်းသည်။ NetworkManager manage လုပ်ထားသော interface ကို manual `ip` command ဖြင့် သွားပြင်ပါက NetworkManager က conflict ဖြစ်ပြီး ပြန် overwrite လုပ်နိုင်သည်။
+
+---
+
+## 9.15 Resolving Hostnames <SectionRef section="9.15" />
+
+### 9.15.1 `/etc/hosts` <SectionRef section="9.15.1" />
+
+DNS server မမေးမီ local static IP-to-hostname mapping (`127.0.0.1 localhost`) ပေးသော plaintext ဖိုင်ဖြစ်သည် (ARPANET ခေတ်က ဗဟို `hosts` ဖိုင်တစ်ခုတည်းကို ကူးသုံးခဲ့ရာမှ DNS ပေါ်ပေါက်လာခဲ့သည်)။
+
+### 9.15.2 `/etc/resolv.conf` <SectionRef section="9.15.2" />
+
+DNS queries ပို့မည့် `nameserver <IP>` နှင့် short hostnames အတွက် `search <domain>` ကို သတ်မှတ်ပေးသည် (များသောအားဖြင့် NetworkManager သို့ `systemd-resolved` က အလိုအလျောက် ရေးပေးသည်)။
+
+### 9.15.3 Caching DNS (`systemd-resolved`) & Zero-Config (`mDNS`) <SectionRef section="9.15.3" />
+
+- **Local Caching DNS (`systemd-resolved` stub `127.0.0.53` / `dnsmasq`):** မကြာခဏ မေးသော DNS answers များကို local RAM cache ထဲ သိမ်းထား၍ lookup မြန်စေသည်။
+- **Zero-Configuration DNS (`mDNS` / Avahi):** DNS server မရှိသော local LAN တွင် `.local` hostnames များကို multicast ဖြင့် အလိုအလျောက် ရှာတွေ့နိုင်သည်။
+
+### 9.15.4 `/etc/nsswitch.conf` <SectionRef section="9.15.4" />
+
+`/etc/nsswitch.conf` ထဲရှိ **`hosts: files dns`** လိုင်းက `/etc/hosts` (`files`) ကို အရင်စစ်ပြီး မတွေ့မှ `dns` ကို မေးရမည့် အစီအစဉ်ကို ဆုံးဖြတ်ပေးသည်။
+
+<DnsResolution />
+
+---
+
+## 9.16 Localhost (`127.0.0.1` / `::1`) <SectionRef section="9.16" />
+
+Loopback virtual interface **`lo`** (`127.0.0.1` IPv4, `::1` IPv6) သည် physical network card မလိုဘဲ စက်တစ်လုံးတည်းအတွင်း local services များ အချင်းချင်း network protocol ဖြင့် ဆက်သွယ်ရန် အမြဲ active ဖြစ်နေသည်။
+
+---
+
+## 9.17 The Transport Layer: TCP, UDP, and Services <SectionRef section="9.17" />
+
+### 9.17.1 TCP Ports and Connections <SectionRef section="9.17.1" />
+
+**<TermTooltip term="TCP" meaningMy="Transmission Control Protocol: connection-oriented, reliable byte stream protocol ဖြစ်ပြီး 16-bit port numbers ဖြင့် applications များကို ခွဲခြားပေးသည်။" sectionRef="9.17.1" />** သည် reliable stream ဖြစ်ပြီး `(src IP, src port, dst IP, dst port)` 4-tuple ဖြင့် connection တစ်ခုချင်းစီကို ခွဲခြားသည်-
+
+- **Privileged / Well-Known Ports (`1–1023`):** Linux တွင် `root` (သို့ `CAP_NET_BIND_SERVICE`) process တစ်ခုတည်းသာ bind လုပ်ခွင့်ရှိသည် (`/etc/services` တွင် `22=ssh`, `80=http`, `443=https` စသည် ဖော်ပြထား)။
+- **Ephemeral Ports:** Client program က remote server သို့ ချိတ်ဆက်ချိန်တွင် kernel က ယာယီချပေးသော high port numbers များ။
+
+### 9.17.2 UDP <SectionRef section="9.17.2" />
+
+**UDP** သည် connectionless datagram protocol ဖြစ်ပြီး handshake နှင့် retransmission overhead မပါသဖြင့် **DNS (`53`), DHCP (`67/68`), NTP (`123`), နှင့် real-time audio/video** တို့တွင် သုံးသည်။
+
+---
+
+## 9.18 Revisiting a Simple Local Network <SectionRef section="9.18" />
+
+Browser တွင် `https://example.com` ဖွင့်လိုက်သည်နှင့် DNS lookup (UDP 53) → TCP 3-way handshake (ephemeral port → 443) → IP routing (`default via` gateway) → ARP (router MAC) → Ethernet frame ဟူ၍ အလွှာ ၄ ထပ်လုံး အတူတကွ အလုပ်လုပ်သွားသည်။
+
+---
+
+## 9.19 Understanding DHCP <SectionRef section="9.19" />
+
+**DHCP** သည် LAN ထဲသို့ အသစ်ဝင်လာသော host က broadcast request ပို့လိုက်သည်နှင့် IP address, subnet mask, default gateway, နှင့် DNS servers များကို အလိုအလျောက် lease ချပေးသော protocol ဖြစ်သည်။
+
+### 9.19.1 Linux DHCP Clients <SectionRef section="9.19.1" />
+
+`NetworkManager` built-in DHCP client, `dhclient`, နှင့် `dhcpcd` တို့က DHCP lease ရယူပြီး သက်တမ်းမကုန်မီ အလိုအလျောက် renew လုပ်ပေးသည်။
+
+### 9.19.2 Linux DHCP Servers <SectionRef section="9.19.2" />
+
+LAN တွင် IP pool ခွဲဝေပေးရန် ISC `dhcpd`, `Kea`, သို့မဟုတ် lightweight `dnsmasq` ကို သုံးနိုင်သည် (LAN တစ်ခုတွင် rogue DHCP server နှစ်ခု မဖြစ်စေရန် ဂရုစိုက်ရမည်)။
+
+## 9.20 Automatic IPv6 Network Configuration (SLAAC) <SectionRef section="9.20" />
+
+IPv6 တွင် DHCP server မလိုဘဲ router များက ပို့ပေးသော **ICMPv6 Router Advertisements (RA)** ကို နားထောင်၍ host ကိုယ်တိုင် global IPv6 address တည်ဆောက်ယူသော **SLAAC (Stateless Address Autoconfiguration)** ကို သုံးနိုင်သည် (သို့မဟုတ် stateful DHCPv6 တွဲသုံးနိုင်)။
+
+---
+
+## 9.21 Configuring Linux as a Router (`ip_forward`) <SectionRef section="9.21" />
+
+NIC ၂ ခု (သို့မဟုတ် ထို့ထက်ပို) ရှိသော Linux စက်ကို router အဖြစ် အခြား interfaces များကြား packet forward လုပ်စေရန် kernel parameter **`net.ipv4.ip_forward = 1`** ကို ဖွင့်ပေးရသည် (`sysctl net.ipv4.ip_forward` ဖြင့် စစ်ပြီး `/etc/sysctl.d/99-router.conf` တွင် အမြဲတမ်း သိမ်းနိုင်)။
+
+## 9.22 Private Networks (IPv4 — RFC 1918) <SectionRef section="9.22" />
+
+Public Internet ပေါ်တွင် route မလုပ်ဘဲ LAN အတွင်းသာ သီးသန့်သုံးရန် သတ်မှတ်ထားသော **Private IPv4 ranges ၃ ခု** မှာ-
+
+1. **`10.0.0.0/8`** (`10.0.0.0` – `10.255.255.255`)
+2. **`172.16.0.0/12`** (`172.16.0.0` – `172.31.255.255`)
+3. **`192.168.0.0/16`** (`192.168.0.0` – `192.168.255.255`)
+
+## 9.23 Network Address Translation (NAT / IP Masquerading) <SectionRef section="9.23" />
+
+**<TermTooltip term="NAT" meaningMy="Network Address Translation (IP Masquerading): Private LAN hosts များစွာက router ၏ public WAN IP တစ်ခုတည်းကို port-mapping state table ဖြင့် မျှဝေသုံးစွဲနိုင်စေသော နည်းပညာ။" sectionRef="9.23" />** သည် private LAN host (`192.168.1.10`) မှ ထွက်လာသော packet ၏ source IP/port ကို router ၏ public IP သို့ ပြောင်းလဲပေးပြီး state table တွင် မှတ်ထားကာ ပြန်ဝင်လာသော reply ကို မူလ LAN host ထံ ပြန်ပို့ပေးသည်။
+
+## 9.24 Routers and Linux <SectionRef section="9.24" />
+
+အိမ်သုံး Wi-Fi routers အများစု (နှင့် OpenWrt firmware) သည် embedded Linux kernel ၏ routing, NAT masquerading, DHCP, နှင့် netfilter firewall stack ပေါ်တွင် တည်ဆောက်ထားခြင်းဖြစ်သည်။
+
+---
+
+## 9.25 Firewalls <SectionRef section="9.25" />
+
+### 9.25.1 Linux Firewall Basics (`INPUT`, `FORWARD`, `OUTPUT` & `nftables`) <SectionRef section="9.25.1" />
+
+Linux kernel ၏ **netfilter** firewall တွင် packet လမ်းကြောင်းအလိုက် **Chains ၃ ခု** ရှိသည်-
+
+1. **`INPUT`:** ဤ Linux စက်ကိုယ်တိုင်ထံ ဦးတည်ဝင်လာသော packets များ။
+2. **`FORWARD`:** Router အဖြစ် ဤစက်ကို ဖြတ်သန်း၍ အခြား network သို့ သွားမည့် packets များ။
+3. **`OUTPUT`:** ဤ Linux စက်ကိုယ်တိုင်မှ ပြင်ပသို့ ထွက်သွားသော packets များ။
+
+*(ခေတ်မီ Linux တွင် ရှေးဟောင်း `iptables` နေရာ၌ **`nftables`** (`nft`) ဖြင့် အစားထိုးထားပြီး Rocky Linux တွင် `firewalld` (`firewall-cmd`) က `nftables` backend ကို အလွယ်တကူ စီမံပေးသည်။)*
+
+### 9.25.2 Setting Firewall Rules <SectionRef section="9.25.2" />
+
+Firewall rules များကို အပေါ်မှအောက်သို့ အစဉ်လိုက် စစ်ဆေးပြီး ပထမဆုံး match ဖြစ်သော rule (`ACCEPT`, `DROP`, `REJECT`) က ဆုံးဖြတ်သည် (`iptables -L`, `-A INPUT` append, `-I INPUT` insert at top)။
+
+<Warning title="Firewall Default Policy ကို မစဉ်းစားဘဲ မပြောင်းပါနှင့်" sectionRef="9.25.2">
+Rule စာရင်းနှင့် policy order ကို အပြည့်အစုံ နားမလည်မီ default policy ကို `DROP` ပြောင်းခြင်း သို့မဟုတ် broad block rules ထည့်ခြင်းသည် သင့်စက်၏ network ချိတ်ဆက်မှုကို ချက်ချင်းဖြတ်တောက်ပစ်နိုင်သည်။
+</Warning>
+
+### 9.25.3 Firewall Strategies (Default-Deny & Remote Lockout Prevention) <SectionRef section="9.25.3" />
+
+လုံခြုံသော firewall strategy မှာ **Default-Deny** (မလိုအပ်သမျှ အကုန်ပိတ်ပြီး လိုအပ်သော ports သာ ဖွင့်ခြင်း) နှင့် stateful **`ESTABLISHED,RELATED`** (မိမိစတင်ချိတ်ထားသော outgoing connections များ၏ replies ကို ပြန်ဝင်ခွင့်ပေးခြင်း) ဖြစ်သည်။
+
+<Warning title="Remote SSH Server တွင် DROP Rules များကို တစ်ကြောင်းချင်း မ run ပါနှင့်!" sectionRef="9.25.3">
+SSH ဖြင့် remote ဝင်ထားသော server တွင် `iptables -P INPUT DROP` ကဲ့သို့ command များကို တစ်ကြောင်းချင်း မ run ပါနှင့် — ပထမဆုံး `DROP` command ကြောင့် သင့် SSH session ချက်ချင်းပြတ်တောက်ပြီး server ထဲ ပြန်ဝင်မရဘဲ lockout ဖြစ်သွားမည်။ SSH (port 22) နှင့် `ESTABLISHED,RELATED` ကို အရင် allow လုပ်ပြီးမှ (သို့မဟုတ် script/atomic `nft`/`firewall-cmd` ဖြင့်) ပြောင်းပါ။
+</Warning>
+
+<BeyondBook title="Rocky Linux တွင် firewalld & ip netns Isolation">
+Rocky Linux တွင် `sudo firewall-cmd --list-all` ဖြင့် လက်ရှိ zone ၏ allowed services/ports များကို ဘေးကင်းစွာ စစ်နိုင်ပြီး၊ firewall/routing lab များကို host network မထိခိုက်စေရန် **`ip netns`** (Linux Network Namespaces) ဖြင့် သီးခြား isolated network environment ထဲတွင် စမ်းသပ်နိုင်သည်။
+</BeyondBook>
+
+<NetnsTopology />
+
+---
+
+## 9.26 Ethernet, IP, ARP, and NDP <SectionRef section="9.26" />
+
+IP address သိသော်လည်း local Ethernet ပေါ် ပို့ရန် 48-bit MAC address လိုအပ်သည့်အခါ IPv4 တွင် **<TermTooltip term="ARP" meaningMy="Address Resolution Protocol: Local subnet အတွင်း IPv4 address မှ 48-bit Ethernet MAC address ကို broadcast မေးမြန်း၍ ip neigh cache ထဲ သိမ်းပေးသော protocol။" sectionRef="9.26" />** (IPv6 တွင် **NDP — Neighbor Discovery Protocol**) ကို သုံးသည် (`ip neigh show` သို့ legacy `arp -n` ဖြင့် ကြည့်နိုင်)။ Remote subnet သို့ ပို့လျှင်လည်း local default gateway router ၏ MAC ကိုသာ ARP ရှာသည်။ *(RARP သည် ရှေးဟောင်း MAC→IP protocol ဖြစ်ပြီး ယခု DHCP ဖြင့် အစားထိုးပြီးဖြစ်သည်။)*
+
+<ArpDiscovery />
+
+---
+
+## 9.27 Wireless Ethernet (Wi-Fi / 802.11) <SectionRef section="9.27" />
+
+Wireless Ethernet (Wi-Fi) သည် physical layer တွင် radio frequencies နှင့် Access Point (`SSID`) ကို သုံးသော်လည်း အပေါ်လွှာ IP/TCP/UDP တွင် ကြိုး Ethernet နှင့် အတူတူပင် ဖြစ်သည်။
+
+### 9.27.1 `iw` <SectionRef section="9.27.1" />
+
+`iw` သည် physical wireless hardware device (`phy0`) နှင့် network interface (`wlp1s0`) ကို ခွဲခြားစီမံသည် (`iw dev`, `sudo iw dev wlp1s0 scan` — scan လုပ်ရန် interface link UP ဖြစ်ရန်လိုသော်လည်း IP address မလိုအပ်ပါ)။
+
+### 9.27.2 Wireless Security (`WPA2` / `WPA3` & `wpa_supplicant`) <SectionRef section="9.27.2" />
+
+အားနည်းသော WEP ကို မသုံးတော့ဘဲ **WPA2 / WPA3** encryption ကို သုံးကြပြီး Linux user space တွင် **`wpa_supplicant`** daemon (NetworkManager နောက်ကွယ်) က Wi-Fi authentication ကို ဆောင်ရွက်ပေးသည်။
+
+---
+
+## 9.28 Summary & Looking Forward <SectionRef section="9.28" />
+
+Chapter 9 တွင် Linux networking ၏ အောက်ခြေအလွှာများ (Ethernet/MAC/ARP → IPv4/IPv6/CIDR/Routing/NAT/Firewall → TCP/UDP → DNS/DHCP) အားလုံးကို နားလည်ပြီးပြီဖြစ်၍ **Chapter 10 (Network Applications and Services)** တွင် HTTP, SSH, `tcpdump`, `nmap`, နှင့် server sockets များကို ဆက်လက်လေ့လာကြမည်။
+
+---
+
+## Chapter 9 Summary (What to keep)
+
+1. **TCP/IP 4 Layers & Encapsulation:** Application → Transport (`TCP`/`UDP` ports) → Internet (`IPv4`/`IPv6`, CIDR `/24`, `ip route`, default gateway) → Physical (`Ethernet`/`Wi-Fi` 48-bit MAC, `ARP`/`NDP`)။
+2. **Modern Linux Tools:** `ip -br addr`, `ip route`, `ip neigh`, `ss -tuln`, `nmcli`/`nmtui` (Rocky Linux `NetworkManager`), နှင့် `firewall-cmd` (`nftables`) ကို စံအဖြစ် သုံးပါ။
+3. **Name Resolution Order:** `/etc/nsswitch.conf` (`hosts: files dns`) → `/etc/hosts` → `/etc/resolv.conf` (`nameserver`, `systemd-resolved` `127.0.0.53`, `mDNS`)။
+4. **Routing, Private IPs & NAT:** RFC 1918 private ranges ၃ ခု (`10/8`, `172.16/12`, `192.168/16`), Linux router (`net.ipv4.ip_forward=1`), နှင့် NAT IP masquerading ဖြင့် LAN hosts များ public IP မျှဝေသုံးပုံ။
+5. **Firewall Safety:** `INPUT`, `FORWARD`, `OUTPUT` chains ၃ ခုနှင့် remote server တွင် SSH + `ESTABLISHED,RELATED` ကို အရင် allow လုပ်ပြီးမှ default-deny ချရန် အမြဲသတိပြုပါ။

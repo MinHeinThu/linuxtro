@@ -1,0 +1,237 @@
+[
+  {
+    "id": "L9.1",
+    "titleMy": "ip -br addr, ip -6 addr နှင့် Kernel Routing Table (ip route) စစ်ဆေးခြင်း",
+    "sectionRefs": ["9.4.1", "9.5", "9.6", "9.7.1"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.1.1",
+        "titleMy": "IPv4/IPv6 interfaces နှင့် default gateway route စစ်ဆေးခြင်း",
+        "command": "ip -br addr && ip route",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`ip -br addr` တွင် loopback (`lo`, `127.0.0.1/8`, `::1/128`) နှင့် primary NIC ၏ CIDR address (`/24` စသည်)၊ `ip route` တွင် `default via` gateway ဘယ်လိုပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "127.0.0.1",
+            "hintMy": "Loopback interface lo (127.0.0.1) ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "(default via|dev\\s+)",
+            "hintMy": "ip route output တွင် routing entries (dev / default via) ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.ip-addr-route",
+        "animation": {
+          "scene": "RoutingTableLookup",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`ip -6 addr` ဖြင့် `fe80::` link-local IPv6 address ကို စစ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L9.2",
+    "titleMy": "Hostname Resolution Pipeline (/etc/nsswitch.conf, /etc/hosts, /etc/resolv.conf)",
+    "sectionRefs": ["9.15.1", "9.15.2", "9.15.4", "9.16"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.2.1",
+        "titleMy": "NSS hosts order, local hosts နှင့် DNS nameserver ဖိုင်များ စစ်ဆေးခြင်း",
+        "command": "grep '^hosts:' /etc/nsswitch.conf && cat /etc/hosts && cat /etc/resolv.conf",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`/etc/nsswitch.conf` တွင် `files` က `dns` ထက် အရင်လာပြီး `/etc/hosts` တွင် `127.0.0.1 localhost`, `/etc/resolv.conf` တွင် `nameserver` ပါမည်ဟု ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "hosts:",
+            "hintMy": "/etc/nsswitch.conf မှ hosts: လိုင်း ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "localhost",
+            "hintMy": "/etc/hosts ထဲတွင် localhost entry ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.dns-hosts",
+        "animation": {
+          "scene": "DnsResolution",
+          "phases": ["shell-parse", "evidence"]
+        },
+        "breakItMy": "`ping -c 2 127.0.0.1` ဖြင့် loopback interface ကို စမ်းကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L9.3",
+    "titleMy": "Listening TCP/UDP Ports (ss -tuln) နှင့် /etc/services စစ်ဆေးခြင်း",
+    "sectionRefs": ["9.17.1", "9.17.2"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.3.1",
+        "titleMy": "Listening sockets နှင့် well-known ports mapping ကြည့်ရှုခြင်း",
+        "command": "ss -tuln && grep -E '^(ssh|http|https|domain)\\s' /etc/services | head -n 8",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`ss -tuln` တွင် SSH (port `22`) ကဲ့သို့ listening ports များနှင့် `/etc/services` တွင် `ssh 22/tcp`, `domain 53/udp` တို့ကို တွေ့ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "Netid",
+            "hintMy": "ss -tuln header တွင် Netid, State, Local Address:Port ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "22/tcp",
+            "hintMy": "/etc/services ထဲတွင် ssh 22/tcp ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.ss-ports",
+        "animation": {
+          "scene": "PacketEncapsulation",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`ss -tn` ဖြင့် လက်ရှိ established SSH/client ephemeral ports များကို ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L9.4",
+    "titleMy": "ARP / NDP Neighbor Cache (ip neigh) စစ်ဆေးခြင်း",
+    "sectionRefs": ["9.9", "9.26"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.4.1",
+        "titleMy": "Kernel ARP/NDP neighbor table (IP -> 48-bit MAC) ကြည့်ရှုခြင်း",
+        "command": "ip neigh show",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`ip neigh show` တွင် သင့် default gateway router ၏ IP နှင့် 48-bit `lladdr` (MAC address) ကို `REACHABLE` သို့ `STALE` အဖြစ် တွေ့ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "(lladdr|REACHABLE|STALE|DELAY|dev\\s+)",
+            "hintMy": "ip neigh show output တွင် dev နှင့် lladdr/state ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.arp-neigh",
+        "animation": {
+          "scene": "ArpDiscovery",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "Default gateway IP ကို `ping -c 1 <gw>` ပို့ပြီး `ip neigh show` ပြန်စစ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L9.5",
+    "titleMy": "NetworkManager (nmcli), IP Forwarding နှင့် Rocky firewalld စစ်ဆေးခြင်း",
+    "sectionRefs": ["9.14.2", "9.21", "9.25.1"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.5.1",
+        "titleMy": "nmcli device status နှင့် sysctl net.ipv4.ip_forward စစ်ဆေးခြင်း",
+        "command": "nmcli device status && sysctl net.ipv4.ip_forward",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "ပုံမှန် Rocky Linux host တွင် `nmcli device status` က managed NIC ကို `connected` ပြပြီး `net.ipv4.ip_forward` သည် `0` (router မဟုတ်) ဖြစ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DEVICE",
+            "hintMy": "nmcli device status header တွင် DEVICE, TYPE, STATE ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "net.ipv4.ip_forward",
+            "hintMy": "sysctl output တွင် net.ipv4.ip_forward = 0 (သို့ 1) ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.firewall-forward",
+        "animation": {
+          "scene": "NetnsTopology",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`sudo firewall-cmd --list-all` ဖြင့် Rocky Linux firewalld rules များကို read-only စစ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 VM",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L9.6",
+    "titleMy": "Isolated Network Namespace (ip netns) ဖြင့် Manual IP & Ping စမ်းသပ်ခြင်း",
+    "sectionRefs": ["9.10", "9.11.1", "9.25.3"],
+    "tier": "B",
+    "requires": ["root", "netns"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.6.1",
+        "titleMy": "Host network မထိခိုက်ဘဲ isolated netns ထဲတွင် IP သတ်မှတ်၍ ping စမ်းခြင်း",
+        "command": "sudo ip netns add linuxtro-lab && sudo ip netns exec linuxtro-lab ip link set lo up && sudo ip netns exec linuxtro-lab ip addr add 10.99.0.1/24 dev lo && sudo ip netns exec linuxtro-lab ping -c 2 10.99.0.1 && sudo ip netns del linuxtro-lab",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "သီးခြား `linuxtro-lab` network namespace ထဲတွင် `10.99.0.1/24` ထည့်ပြီး `ping -c 2` စမ်းပါက host SSH ကို မထိခိုက်ဘဲ `0% packet loss` ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "10.99.0.1",
+            "hintMy": "Isolated namespace ထဲမှ 10.99.0.1 ping reply ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "0% packet loss",
+            "hintMy": "Ping 2 packets လုံး 0% packet loss ဖြင့် အောင်မြင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.ip-addr-route",
+        "animation": {
+          "scene": "NetnsTopology",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`ip netns list` ဖြင့် cleanup ပြီးနောက် `linuxtro-lab` ပျောက်သွားကြောင်း အတည်ပြုပါ။",
+        "cleanup": ["sudo ip netns del linuxtro-lab 2>/dev/null || true"],
+        "capturedOn": "Rocky Linux 9/10 VM (ip netns)",
+        "beyondBook": true
+      }
+    ]
+  }
+]

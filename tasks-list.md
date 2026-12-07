@@ -100,7 +100,7 @@
   `feat(ch07): add logging, time, cron/timers, pam gates 3d, labs, and quizzes`
 - [x] **T6.8** — Chapter 8: Processes & Resource Utilization (`ch08-processes-and-resources`)  
   `feat(ch08): add virtual memory 3d, strace, cgroups v2, labs, and quizzes`
-- [ ] **T7.9** — Chapter 9: Understanding Your Network (`ch09-networking`)  
+- [x] **T7.9** — Chapter 9: Understanding Your Network (`ch09-networking`)  
   `feat(ch09): add networking stack 3d, netns labs, and quizzes`
 - [ ] **T7.10** — Chapter 10: Network Applications and Services (`ch10-network-apps`)  
   `feat(ch10): add socket gateway 3d, http/ssh/tcpdump labs, and quizzes`
