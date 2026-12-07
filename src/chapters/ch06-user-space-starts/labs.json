@@ -1,0 +1,227 @@
+[
+  {
+    "id": "L6.1",
+    "titleMy": "PID 1 init စစ်ဆေးခြင်းနှင့် UnitPath Precedence ကြည့်ခြင်း",
+    "sectionRefs": ["6.1", "6.2", "6.3.3"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L6.1.1",
+        "titleMy": "PID 1 process နှင့် systemd UnitPath စစ်ဆေးခြင်း",
+        "command": "ps -p 1 -o pid,comm= && systemctl -p UnitPath show",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`ps -p 1 -o pid,comm=` နှင့် `systemctl -p UnitPath show` run လျှင် PID 1 သည် ဘာ process ဖြစ်ပြီး ဘယ် directory က UnitPath ဦးစားပေးအမြင့်ဆုံး ဖြစ်မည်ဟု ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "systemd",
+            "hintMy": "PID 1 သည် systemd ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "/etc/systemd/system",
+            "hintMy": "UnitPath အစတွင် /etc/systemd/system ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch06.unit-deps",
+        "animation": {
+          "scene": "UnitGraph3D",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`ls -l /sbin/init` ဖြင့် `/sbin/init` သည် `systemd` သို့ symlink ချိတ်ထားပုံကို စစ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L6.2",
+    "titleMy": "default.target နှင့် Unit Dependency Graph စစ်ဆေးခြင်း",
+    "sectionRefs": ["6.3.1", "6.3.2"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L6.2.1",
+        "titleMy": "default.target နှင့် dependency tree ကြည့်ရှုခြင်း",
+        "command": "systemctl get-default && systemctl list-dependencies default.target --no-pager | head -n 15",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`systemctl get-default` နှင့် `systemctl list-dependencies default.target --no-pager | head -n 15` run လျှင် ဘယ် target အမည်နှင့် ၎င်းအောက်က dependency tree ပေါ်လာမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "(multi-user|graphical)\\.target",
+            "hintMy": "Rocky Linux server တွင် multi-user.target (သို့ GUI တွင် graphical.target) ဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch06.unit-deps",
+        "animation": {
+          "scene": "UnitGraph3D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`systemctl list-dependencies --reverse sshd.service` ဖြင့် `sshd.service` ကို ဘယ် target က ဆွဲတင်ပေးသလဲ စစ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L6.3",
+    "titleMy": "systemctl status ဖြင့် Service State, PID နှင့် CGroup ဖတ်ရှုခြင်း",
+    "sectionRefs": ["6.3.4"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L6.3.1",
+        "titleMy": "sshd.service ၏ status နှင့် cgroup စစ်ဆေးခြင်း",
+        "command": "systemctl status sshd --no-pager",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`systemctl status sshd --no-pager` တွင် Active state, Main PID, နှင့် CGroup slice အမည် ဘယ်လိုပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "sshd.service",
+            "hintMy": "Output တွင် sshd.service unit header ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "Active:\\s+(active|inactive)",
+            "hintMy": "Active: active (running) သို့မဟုတ် inactive line ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch06.systemctl-status",
+        "animation": {
+          "scene": "ServiceTypeCompare",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`systemctl is-enabled sshd` နှင့် `systemctl is-active sshd` နှစ်ခုကွာခြားချက်ကို ယှဉ်စမ်းကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L6.4",
+    "titleMy": "systemd-cgls ဖြင့် cgroups Process Hierarchy ကြည့်ရှုခြင်း",
+    "sectionRefs": ["6.3.5"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L6.4.1",
+        "titleMy": "systemd-cgls ဖြင့် service slices များ ကြည့်ခြင်း",
+        "command": "systemd-cgls --no-pager | head -n 20",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`systemd-cgls --no-pager | head -n 20` run လျှင် PID 1 (`init.scope`) နှင့် `system.slice` အောက်က services များကို ဘယ်လို tree ဖြင့် တွေ့ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "(init\\.scope|system\\.slice|user\\.slice)",
+            "hintMy": "Output တွင် init.scope သို့မဟုတ် system.slice cgroup tree ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch06.cgls",
+        "animation": {
+          "scene": "ServiceTypeCompare",
+          "phases": ["shell-parse", "kernel-path", "state-diff", "evidence"]
+        },
+        "breakItMy": "`systemctl cat sshd.service | grep -E '^(Type|ExecStart)='` ဖြင့် sshd ၏ Service Type ကို စစ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L6.5",
+    "titleMy": "Active Socket Units နှင့် Boot initramfs Image စစ်ဆေးခြင်း",
+    "sectionRefs": ["6.3.7", "6.7"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L6.5.1",
+        "titleMy": "Socket activation units နှင့် /boot/initramfs-*.img စစ်ဆေးခြင်း",
+        "command": "systemctl list-units --type=socket --no-pager | head -n 12 && ls -lh /boot/initramfs-*.img",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`systemctl list-units --type=socket --no-pager | head -n 12` နှင့် `ls -lh /boot/initramfs-*.img` run လျှင် ဘယ် socket units (ဥပမာ journald/dbus) နှင့် initramfs image များ တွေ့ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": ".socket",
+            "hintMy": "systemd-journald.socket သို့ dbus.socket ကဲ့သို့ .socket units များ ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "initramfs-",
+            "hintMy": "/boot အောက်တွင် dracut ဖန်တီးထားသော initramfs-*.img ဖိုင်များ ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch06.initramfs",
+        "animation": {
+          "scene": "SocketActivationTimeline",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`sudo lsinitrd /boot/initramfs-$(uname -r).img | head -n 25` ဖြင့် dracut initramfs အတွင်းက modules များကို စစ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L6.6",
+    "titleMy": "Shutdown Dry-Run & Emergency Target Simulation (Simulated-Only)",
+    "sectionRefs": ["6.6", "6.8"],
+    "tier": "C",
+    "requires": ["systemd"],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L6.6.1",
+        "titleMy": "rescue.target dependencies ကို read-only စစ်ဆေးခြင်း",
+        "command": "systemctl list-dependencies rescue.target --no-pager | head -n 12",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "တကယ် reboot မချဘဲ `systemctl list-dependencies rescue.target --no-pager | head -n 12` ဖြင့် rescue mode ၏ dependencies ကို ကြည့်လျှင် multi-user services များ ပါဝင်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "rescue.target",
+            "hintMy": "Output တွင် rescue.target နှင့် sysinit.target / rescue.service ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch06.unit-deps",
+        "animation": {
+          "scene": "ShutdownEightSteps",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`systemctl list-dependencies emergency.target --no-pager` နှင့် `rescue.target` ၏ ကွာခြားချက်ကို ယှဉ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "simulated-only (Rocky Linux 9.4 read-only inspection)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

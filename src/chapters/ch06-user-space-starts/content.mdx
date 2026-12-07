@@ -1,0 +1,306 @@
+import { BeyondBook, SectionRef, TermTooltip, Warning } from "../../components";
+import { Chapter6HeroScenes } from "./scenes";
+import {
+  InitramfsPivot,
+  ServiceTypeCompare,
+  ShutdownEightSteps,
+  SocketActivationTimeline,
+} from "./scenes2d";
+
+## 6.1 Introduction to `init` <SectionRef id="6.1" />
+
+Chapter 5 တွင် BIOS/UEFI → GRUB → Linux Kernel အထိ တက်လာပြီး နောက်ဆုံးတွင် kernel သည် user space ၏ ပထမဆုံး process ဖြစ်သော **PID 1** (<TermTooltip term="init" meaningMy="Linux kernel စတင်ပြီးနောက် user space တွင် ပထမဆုံး run သော PID 1 process ဖြစ်ပြီး စနစ်တစ်ခုလုံး၏ services များကို စတင်/ရပ်တန့်/စောင့်ကြည့်ပေးသည်။" sectionRef="6.1" />, ပုံမှန်အားဖြင့် `/sbin/init` သို့မဟုတ် `/usr/lib/systemd/systemd`) ကို စတင်ပေးခဲ့သည်။
+
+User space စတင်ချိန်တွင် essential services များကို စနစ်တကျ အစီအစဉ်အတိုင်း စတင်ပေးရန်မှာ `init` ၏ အဓိကတာဝန်ဖြစ်သည်။ Brian Ward ၏ မူရင်းအစီအစဉ်အတိုင်း User-space startup ကို အကြမ်းဖျင်း **အဆင့် ၅ ဆင့်** ဖြင့် မြင်နိုင်သည်-
+
+1. **`init` (PID 1) စတင်ခြင်း:** Kernel က ပထမဆုံး user-space program ကို launch လုပ်သည်။
+2. **Low-level essential services:** `udevd` (hardware/device nodes ဖန်တီးခြင်း), `journald`/`syslogd` (logging), နှင့် root filesystem ကို read-write ပြန် mount ခြင်း။
+3. **Network configuration:** Network interfaces (`eth0`/`ens192`), IP addresses, DNS resolver, firewall rules တို့ကို ပြင်ဆင်ခြင်း။
+4. **Mid-level & high-level services:** `cron` (scheduled jobs), printing (`cups`), database/storage daemons စသည်တို့ကို စတင်ခြင်း။
+5. **Login prompts, GUI & User-facing servers:** Console login (`getty`), display manager (GNOME/GDM), SSH server (`sshd`), Web server (`nginx`/`httpd`) စသည်တို့ အသင့်ဖြစ်သွားခြင်း။
+
+### Linux တွင် တွေ့ရသော `init` အမျိုးအစားများ (Zero Name-Only List)
+
+- **`systemd`:** ယနေ့ခေတ် Linux distributions အများစု (Rocky Linux, RHEL 7+, Fedora, Ubuntu 15.04+, Debian 8+, Arch, SUSE) ၏ standard `init` ဖြစ်သည်။ Event-driven ဖြစ်ပြီး dependencies အသင့်ဖြစ်သည်နှင့် services များကို parallel တစ်ပြိုင်နက် စတင်နိုင်သည်။
+- **System V `init` (SysVinit):** အစဉ်အလာ အဟောင်းဆုံး `init` ဖြစ်ပြီး RHEL < 7, Debian < 8, နှင့် embedded Linux အချို့တွင် တွေ့ရသည်။ Runlevels (0–6) နှင့် numbered shell scripts (`/etc/rcN.d/Sxx...`) ကို တစ်ခုပြီးတစ်ခု အစဉ်လိုက် (sequential) run သည်။
+- **Upstart:** Ubuntu (< 15.04) နှင့် RHEL 6 တို့တွင် ခဏတာ သုံးခဲ့သော event-based `init` ဖြစ်ပြီး ယခုအခါ `systemd` ဖြင့် အစားထိုးခံရပြီးဖြစ်သည်။
+- **Android `init`:** Android OS အတွက် သီးသန့်ရေးထားသော ပေါ့ပါးသည့် `init` (`/init.rc` ဖိုင်များသုံး)။
+- **`runit` / OpenRC:** Void Linux, Alpine Linux, Gentoo စသော lightweight/minimal distributions များတွင် သုံးသည့် `systemd`-free init systems များ။
+- **BSD `init`:** FreeBSD/OpenBSD စသော BSD systems များတွင် `/etc/rc` scripts များဖြင့် စတင်ပုံ။
+
+<BeyondBook title="Rocky Linux တွင် /sbin/init သည် Symlink တစ်ခုသာဖြစ်သည်">
+Rocky Linux တွင် `ls -l /sbin/init` ဟု စစ်ကြည့်ပါက `/sbin/init -> ../lib/systemd/systemd` ဟု symlink ချိတ်ထားသည်ကို တွေ့ရမည်။ Kernel သည် မူရင်းအတိုင်း `/sbin/init` ကို ရှာဖွေ run သော်လည်း တကယ်တမ်း PID 1 အဖြစ် run သွားသည်မှာ `systemd` binary ဖြစ်သည်။
+</BeyondBook>
+
+---
+
+## 6.2 Identifying Your `init` <SectionRef id="6.2" />
+
+Linux server တစ်လုံးထဲ ဝင်လိုက်ချိန် ဘယ် `init` စနစ်ကို သုံးနေသလဲ သိချင်လျှင် အောက်ပါ directory/file များကို ကြည့်ခြင်းဖြင့် ချက်ချင်း ခွဲခြားနိုင်သည်-
+
+- **`systemd`:** `/usr/lib/systemd` (သို့မဟုတ် `/lib/systemd`) နှင့် `/etc/systemd` directories များ ရှိနေလျှင် `systemd` သုံးနေသည်။ (`ps -p 1 -o comm=` ဟု run လျှင် `systemd` ဟု ထွက်မည်။)
+- **Upstart:** `/etc/init` directory ထဲတွင် `*.conf` jobs များ ရှိနေလျှင် Upstart ဖြစ်သည်။
+- **System V `init`:** `/etc/inittab` ဖိုင်ရှိနေပြီး `/etc/systemd` မရှိလျှင် System V `init` ဖြစ်သည်။
+
+```bash
+# Rocky Linux တွင် PID 1 နှင့် init directory များ စစ်ဆေးခြင်း
+ps -p 1 -o pid,comm,args
+ls -ld /usr/lib/systemd /etc/systemd /sbin/init
+```
+
+---
+
+## 6.3 `systemd` <SectionRef id="6.3" />
+
+<TermTooltip term="systemd" meaningMy="ခေတ်မီ Linux ၏ PID 1 system နှင့် service manager ဖြစ်ပြီး dependency graph, cgroups, နှင့် socket activation ဖြင့် services များကို parallel စတင်/ထိန်းချုပ်ပေးသည်။" sectionRef="6.3" /> သည် ရှေးရိုး System V init ကဲ့သို့ rigid sequence (A ပြီးမှ B, B ပြီးမှ C) အတိုင်း တစ်ခုချင်းစောင့် run ခြင်းမဟုတ်ဘဲ **dependency-driven & event-driven** ဖြစ်သည်။ Unit တစ်ခု၏ လိုအပ်ချက် (dependencies) များ အသင့်ဖြစ်သည်နှင့် တစ်ပြိုင်နက် parallel စတင်ပေးပြီး boot ပြီးနောက်ပိုင်း USB ထိုးခြင်း၊ network ချိတ်ခြင်းကဲ့သို့ kernel `uevents` များကိုလည်း အချိန်နှင့်တစ်ပြေးညီ တုံ့ပြန်နိုင်သည်။
+
+### 6.3.1 Units and Unit Types <SectionRef id="6.3.1" />
+
+`systemd` တွင် စီမံခန့်ခွဲနိုင်သော အရာတိုင်းကို **<TermTooltip term="unit" meaningMy="systemd က စီမံခန့်ခွဲသော resource တစ်ခုချင်းစီ (.service, .target, .socket, .mount စသည်) ကို ကိုယ်စားပြုသည့် configuration object ဖြစ်သည်။" sectionRef="6.3.1" />** ဟုခေါ်ပြီး unit တစ်ခုကို စတင်လုပ်ဆောင်ခြင်းကို **activation** ဟုခေါ်သည်။ Boot-time တွင် အဓိကအကျဆုံး **Unit Types ၄ မျိုး** မှာ-
+
+1. **Service units (`.service`):** Background daemons နှင့် system programs များ (ဥပမာ `sshd.service`, `crond.service`, `httpd.service`) ကို မည်သို့ start/stop/reload လုပ်ရမည်ကို သတ်မှတ်သည်။
+2. **Target units (`.target`):** အခြား units များကို အုပ်စုဖွဲ့ စုစည်းပေးသော logical synchronization milestones များဖြစ်သည် (ဥပမာ `multi-user.target`, `graphical.target`, `basic.target`)။ ကိုယ်တိုင် program မ run ဘဲ dependency graph ၏ စုရပ်အဖြစ် အလုပ်လုပ်သည်။
+3. **Socket units (`.socket`):** Network socket (TCP/UDP port) သို့မဟုတ် Unix domain socket (`/run/...`) ကို `systemd` က ကြိုတင်ဖွင့်ထားပေးပြီး connection ဝင်လာမှ သက်ဆိုင်ရာ `.service` ကို နှိုးပေးသည် (Socket activation)။
+4. **Mount units (`.mount`):** Filesystem mount points များကို စီမံသည် (ဥပမာ `home.mount`, `var-log.mount`)။ `/etc/fstab` ထဲမှ entries များကို boot ချိန်တွင် `systemd-fstab-generator` က `.mount` units များအဖြစ် အလိုအလျောက် ပြောင်းလဲပေးသည်။
+
+<BeyondBook title="အခြား systemd Unit Types များ (Beginner Reference)">
+အထက်ပါ အဓိက ၄ မျိုးအပြင် `systemd` တွင် `.timer` (cron အစားထိုး အချိန်ဇယား units), `.device` (udev မှ expose လုပ်သော kernel devices), `.path` (ဖိုင်/directory ပြောင်းလဲမှုကို စောင့်ကြည့်၍ service နှိုးပေးခြင်း), `.swap` (swap space စီမံခြင်း), နှင့် `.slice` (cgroups resource အုပ်စုဖွဲ့ခြင်း) တို့လည်း ရှိသေးသည်။ `systemctl list-units --all` ဖြင့် စနစ်ထဲရှိ units အားလုံးကို ကြည့်နိုင်သည်။
+</BeyondBook>
+
+---
+
+### 6.3.2 Booting and Unit Dependency Graphs <SectionRef id="6.3.2" />
+
+`systemd` စတင်သည်နှင့် **`default.target`** ဟူသော goal unit တစ်ခုတည်းကိုသာ activate လုပ်သည်။ `default.target` သည် server များတွင် `multi-user.target` (သို့မဟုတ် desktop တွင် `graphical.target`) သို့ symlink ချိတ်ထားသည်။
+
+`default.target` ကို activate လုပ်လိုက်သည်နှင့် ၎င်းမှီခိုနေသော dependency tree တစ်ခုလုံး (`sysinit.target` → `basic.target` → `network.target` / `multi-user.target` → `graphical.target`) ကို အောက်ခြေမှ အပေါ်သို့ parallel activate လုပ်သွားသည်။ အောက်ပါ 3D/2D Unit Dependency Graph တွင် boot စီးဆင်းပုံကို ကြည့်ပါ-
+
+<Chapter6HeroScenes />
+
+---
+
+### 6.3.3 `systemd` Configuration (`UnitPath` & Unit File Structure) <SectionRef id="6.3.3" />
+
+`systemd` သည် unit files များကို အောက်ပါ **ဦးစားပေးအစီအစဉ် (Precedence / `UnitPath`)** အတိုင်း ရှာဖွေဖတ်ရှုသည် (`systemctl -p UnitPath show` ဖြင့် စစ်နိုင်)-
+
+1. **`/etc/systemd/system` (အမြင့်ဆုံး ဦးစားပေး):** System administrator ၏ local customizations, overrides, နှင့် `systemctl enable` symlinks များ ထားရာနေရာ။
+2. **`/run/systemd/system` (ဒုတိယ ဦးစားပေး):** Runtime တွင် ယာယီဖန်တီးသော generated units (ဥပမာ `/etc/fstab` မှ generator ထုတ်ပေးသော `.mount` units) — reboot လုပ်လျှင် ပျောက်သည်။
+3. **`/usr/lib/systemd/system` (အနိမ့်ဆုံး ဦးစားပေး — Vendor Defaults):** RPM/DEB package များ install လုပ်ချိန်တွင် distro maintainer က ထည့်ပေးသော မူရင်း unit files များ။
+
+<Warning title="Package Unit ဖိုင်များကို /usr/lib/systemd/system တွင် တိုက်ရိုက်မပြင်ပါနှင့်">
+`/usr/lib/systemd/system` (သို့မဟုတ် `/lib/systemd/system`) ထဲရှိ unit ဖိုင်များကို တိုက်ရိုက်ပြင်ဆင်ပါက `dnf update` ဖြင့် package upgrade လုပ်သည့်အခါ သင့်ပြင်ဆင်ချက်များ အကုန် overwrite ဖြစ်ပြီး ပျောက်သွားမည်။ Local ပြင်ဆင်မှုများကို `/etc/systemd/system/` ထဲတွင် override/drop-in အဖြစ်သာ ထားရမည်။
+</Warning>
+
+Unit ဖိုင်တစ်ခုသည် INI-style ဖြစ်ပြီး အဓိက section ၃ ခု ပါဝင်သည်-
+
+```ini
+[Unit]
+Description=OpenSSH server daemon
+After=network.target sshd-keygen.target
+Wants=sshd-keygen.target
+
+[Service]
+Type=notify
+ExecStart=/usr/sbin/sshd -D $OPTIONS
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- **`[Unit]`:** ဖော်ပြချက် (`Description`), မှီခိုမှု (`Wants`, `Requires`), နှင့် အစီအစဉ် (`After`, `Before`) များ။
+- **`[Service]`** (သို့မဟုတ် `.socket`/`.mount` စသည့် unit-type section): `Type`, `ExecStart`, `ExecReload`, `Restart` စသော လုပ်ဆောင်ချက်အသေးစိတ်။
+- **`[Install]`:** `systemctl enable` ခေါ်သည့်အခါ ဘယ် target ၏ `.wants/` directory ထဲ symlink ဖန်တီးရမလဲ (`WantedBy=multi-user.target`) သတ်မှတ်သည်။
+
+<BeyondBook title="Rocky Linux တွင် Unit Override လုပ်ရန် အကောင်းဆုံးနည်း (systemctl edit)">
+`/usr/lib/systemd/system/sshd.service` ကို ကူးပြင်မည့်အစား `sudo systemctl edit sshd.service` ဟု run ပါက `/etc/systemd/system/sshd.service.d/override.conf` ဟူသော drop-in ဖိုင်ကို အလိုအလျောက် ဖန်တီးပေးပြီး သိမ်းပြီးသည်နှင့် `daemon-reload` ကိုပါ တစ်ခါတည်း လုပ်ပေးသည်။
+</BeyondBook>
+
+---
+
+### 6.3.4 `systemd` Operation (`systemctl`, Jobs, `enable` vs `start`) <SectionRef id="6.3.4" />
+
+`systemd` ကို နေ့စဉ် ထိန်းချုပ်ရန် အဓိက command မှာ `systemctl` ဖြစ်သည်-
+
+- `systemctl status <unit>` — Unit ၏ လက်ရှိ active state, Main PID, memory/cgroup tree, နှင့် နောက်ဆုံး journal logs များကို ကြည့်ခြင်း။
+- `systemctl start <unit>` / `stop <unit>` / `restart <unit>` — Unit ကို ချက်ချင်း စတင်/ရပ်တန့်/ပြန်စခြင်း။
+- `systemctl reload <unit>` — Service ကို မရပ်ဘဲ config ဖိုင်ကိုသာ ပြန်ဖတ်ခိုင်းခြင်း (`ExecReload` ရှိမှသာ ရ)။
+- `systemctl enable <unit>` / `disable <unit>` — `[Install]` section အတိုင်း `/etc/systemd/system/<target>.wants/` ထဲတွင် boot-time symlink ဖန်တီးခြင်း/ဖျက်ခြင်း။
+- `systemctl daemon-reload` — Unit ဖိုင်များကို ပြင်ဆင်ပြီးနောက် `systemd` ၏ in-memory config ကို ပြန်ဖတ်ခိုင်းခြင်း။
+- `systemctl list-units` / `systemctl list-jobs` — လက်ရှိ loaded/active units များနှင့် တန်းစီစောင့်ဆိုင်းနေသော startup/shutdown jobs များကို စစ်ဆေးခြင်း။
+
+<Warning title="systemctl enable သည် Service ကို ချက်ချင်းမ Start ပါ & daemon-reload မမေ့ပါနှင့်">
+`systemctl enable sshd` သည် နောက်တစ်ကြိမ် boot တက်ချိန်တွင် အလိုအလျောက် တက်လာစေရန် symlink ဖန်တီးရုံသာဖြစ်ပြီး **လက်ရှိအချိန်တွင် service ကို ချက်ချင်း start မလုပ်ပါ**။ ချက်ချင်းပါ start ချင်လျှင် `systemctl start sshd` ထပ်ခေါ်ရမည် (သို့မဟုတ် `systemctl enable --now sshd` သုံးနိုင်သည်)။ ထို့အပြင် unit ဖိုင်တစ်ခုကို ပြင်ပြီးတိုင်း `systemctl daemon-reload` မခေါ်လျှင် `systemd` သည် အဟောင်းအတိုင်းသာ ဆက် run နေမည်။
+</Warning>
+
+---
+
+### 6.3.5 Tracking Processes (`cgroups`) and Service Types ၆ မျိုး <SectionRef id="6.3.5" />
+
+System V init ခေတ်တွင် daemon တစ်ခု `fork()` လုပ်ပြီး background ထဲ ဝင်သွားပါက ၎င်း၏ child processes များကို ခြေရာခံရန် PID file (`/var/run/foo.pid`) များကိုသာ မှီခိုခဲ့ရပြီး child processes များ လွတ်ထွက်ကျန်ခဲ့တတ်သည်။
+
+`systemd` သည် Linux kernel ၏ **<TermTooltip term="cgroups" meaningMy="Control Groups: kernel က processes များကို အုပ်စုဖွဲ့၍ CPU/RAM ကန့်သတ်ရန်နှင့် child processes အားလုံးကို မလွတ်တမ်း ခြေရာခံရန် သုံးသော mechanism ဖြစ်သည်။" sectionRef="6.3.5" /> (Control Groups)** ကို အသုံးပြု၍ service တစ်ခုစီကို ကိုယ်ပိုင် cgroup တစ်ခုထဲ ထည့်ထားသည်။ ထို့ကြောင့် daemon က ဘယ်နှစ်ခါပဲ `fork()` လုပ်လုပ် child process အားလုံးသည် မူရင်း service cgroup ထဲတွင်ပဲ ဆက်ရှိနေပြီး `systemctl stop` ခေါ်သည့်အခါ အားလုံးကို သန့်ရှင်းစွာ ရပ်တန့်နိုင်သည် (`systemd-cgls` ဖြင့် cgroup tree ကို ကြည့်နိုင်)။
+
+Service တစ်ခု ဘယ်အချိန်မှာ "အသင့်ဖြစ်ပြီ (ready/active)" ဟု `systemd` ဆုံးဖြတ်ရမလဲကို `[Service]` အောက်ရှိ `Type=` ၆ မျိုးဖြင့် သတ်မှတ်သည်-
+
+1. **`Type=simple` (Default):** `ExecStart` program သည် foreground တွင် တိုက်ရိုက် run နေမည် (fork မလုပ်ပါ)။ `systemd` က process စလိုက်သည်နှင့် ချက်ချင်း active ဟု သတ်မှတ်သည်။
+2. **`Type=forking`:** ရှေးရိုး Unix daemons များကဲ့သို့ `fork()` လုပ်ပြီး child ကို background ချန်ကာ parent process ထွက်သွားသည်။ Parent exit ဖြစ်မှ `systemd` က service ready ဖြစ်ပြီဟု သတ်မှတ်သည် (`PIDFile=` တွဲပေးလေ့ရှိ)။
+3. **`Type=oneshot`:** တစ်ကြိမ် run ပြီး အလုပ်ပြီးလျှင် exit ဖြစ်သွားသော setup scripts များအတွက် သုံးသည်။ `RemainAfterExit=yes` တွဲထည့်ထားပါက program exit ဖြစ်သွားသော်လည်း unit ကို `active (exited)` အဖြစ် ဆက်မှတ်ထားပေးသည်။
+4. **`Type=notify`:** Service ကိုယ်တိုင်က စတင်ပြင်ဆင်မှု အားလုံးပြီးစီးချိန်တွင် `sd_notify()` function ဖြင့် `systemd` ထံ "READY=1" ဟု တိတိကျကျ အကြောင်းကြားသည်။ အတိကျဆုံး synchronization ပုံစံဖြစ်သည်။
+5. **`Type=dbus`:** Service သည် D-Bus ပေါ်တွင် သတ်မှတ်ထားသော `BusName=` ကို မှတ်ပုံတင်ပြီးသည်နှင့် ready ဖြစ်ပြီဟု `systemd` က သတ်မှတ်သည်။
+6. **`Type=idle`:** `simple` နှင့်တူသော်လည်း အခြား active boot jobs များအားလုံး ပြီးစီးချိန်အထိ စောင့်ပြီးမှ run သည် (console login prompt output များ boot log များနှင့် မရောစေရန် အသုံးများသည်)။
+
+<ServiceTypeCompare />
+
+---
+
+### 6.3.6 Dependencies (`Wants`, `Requires`, `Requisite`, `Conflicts`) vs Ordering (`Before`, `After`) <SectionRef id="6.3.6" />
+
+`systemd` တွင် beginners အမှားအများဆုံး အချက်မှာ **Dependency (မှီခိုမှု)** နှင့် **Ordering (အစီအစဉ်)** ကို ရောထွေးခြင်းဖြစ်သည်။ ဤနှစ်ခုသည် **လုံးဝ သီးခြားစီ** ဖြစ်သည်-
+
+#### ၁။ Dependency Directives (ဘယ် unit ကို တွဲခေါ်မလဲ)
+
+- **`Wants=` (အကြံပြုထားသော ပျော့ပျောင်းသည့် မှီခိုမှု):** A က `Wants=B` ဆိုလျှင် A ကို activate လုပ်ချိန် B ကိုပါ အတူ activate လုပ်မည်။ သို့သော် **B fail ဖြစ်သွားလျှင် A ကို မထိခိုက်ဘဲ ဆက် run မည်**။ `systemd` တွင် failure မကူးစက်စေရန် `Wants=` ကို အများဆုံး အကြံပြုသည်။
+- **`Requires=` (တင်းကျပ်သော မှီခိုမှု):** A က `Requires=B` ဆိုလျှင် B ကိုပါ activate လုပ်မည်ဖြစ်ပြီး **B fail ဖြစ်လျှင် (သို့) stop လုပ်ခံရလျှင် A ပါ အတူ fail/stop ဖြစ်သွားမည်**။
+- **`Requisite=` (ကြိုတင်ရှိနေရမည့် မှီခိုမှု):** `Requires=` ထက် ပိုတင်းကျပ်သည် — B သည် ကြိုတင် active ဖြစ်မနေပါက B ကို စတင်မပေးဘဲ A ကို ချက်ချင်း fail ဖြစ်စေသည်။
+- **`Conflicts=` (ဆန့်ကျင်ဘက် မှီခိုမှု):** A နှင့် B သည် တစ်ပြိုင်နက် မ run နိုင်ပါ။ A ကို start လုပ်လိုက်လျှင် B ကို အလိုအလျောက် stop လုပ်ပေးမည် (ဥပမာ `shutdown.target` နှင့် ပုံမှန် services များ)။
+
+#### ၂။ Ordering Directives (ဘယ်သူ အရင် / နောက် စမလဲ)
+
+- **`Before=` နှင့် `After=`:** Unit နှစ်ခုလုံး activate လုပ်ရန် တန်းစီနေချိန်တွင် ဘယ်သူအရင်စမလဲ အစီအစဉ်ကိုသာ သတ်မှတ်သည်။ **`After=B` တစ်ခုတည်းရေးထားရုံဖြင့် B ကို အလိုအလျောက် start မလုပ်ပေးပါ!** B ကိုပါ start ဖြစ်စေချင်လျှင် `Wants=B` (သို့) `Requires=B` နှင့် `After=B` ကို **တွဲရေး** ရသည်။
+
+---
+
+### 6.3.7 On-Demand and Resource-Parallelized Startup (Socket Activation) <SectionRef id="6.3.7" />
+
+<TermTooltip term="socket activation" meaningMy="systemd က network သို့မဟုတ် Unix socket ကို ကြိုတင်ဖွင့်ထားပြီး client connection ဝင်လာမှ သက်ဆိုင်ရာ service daemon ကို နှိုး၍ socket ကို လွှဲပြောင်းပေးသော နည်းပညာ။" sectionRef="6.3.7" /> သည် `systemd` ၏ boot မြန်ဆန်စေသော လျှို့ဝှက်ချက်ဖြစ်သည်။
+
+1. **On-Demand Startup (ဥပမာ `echo.socket` + `echo@.service`):** `systemd` သည် TCP port (သို့) Unix socket ကို ကိုယ်တိုင် ကြိုတင်ဖွင့်၍ နားထောင်ထားသည်။ Client connection ဝင်မလာမချင်း daemon process ကို လုံးဝမ run ထားသဖြင့် RAM ချွေတာသည်။ `Accept=true` ဖြစ်ပါက connection တစ်ခုချင်းစီအတွက် template service (`echo@.service`) instance တစ်ခုစီ ဖွင့်ပေးပြီး၊ `Accept=false` (default) ဖြစ်ပါက daemon တစ်ခုတည်းကို နှိုး၍ listening socket file descriptor ကို တိုက်ရိုက် handoff လုပ်ပေးသည်။
+2. **Resource-Parallelized Boot (ဥပမာ `journald`, `D-Bus`):** ရှေးရိုးစနစ်တွင် `syslogd` အပြည့်အဝ မတက်မချင်း log ရေးမည့် အခြား services အားလုံး စောင့်နေရသည်။ `systemd` တွင် `/run/systemd/journal/socket` ကို boot အစကတည်းက ကြိုဖွင့်ထားသဖြင့် dependent services များအားလုံး တစ်ပြိုင်နက် parallel တက်ပြီး kernel socket buffer ထဲ log ရေးထားနိုင်သည် — `systemd-journald` အသင့်ဖြစ်သည်နှင့် buffer ထဲက messages များကို မပျောက်မရှ ဖတ်ယူသွားသည်။
+
+<SocketActivationTimeline />
+
+---
+
+### 6.3.8 `systemd` Auxiliary Components <SectionRef id="6.3.8" />
+
+`systemd` သည် PID 1 daemon တစ်ခုတည်းမဟုတ်ဘဲ `/usr/lib/systemd/` အောက်တွင် စနစ်တစ်ခုလုံးအတွက် တွဲဖက် auxiliary components များစွာ ပါဝင်သည်-
+
+- **`systemd-udevd`:** Kernel `uevents` များကို နားထောင်ပြီး `/dev` device nodes နှင့် symlinks များကို စီမံပေးသည် (Chapter 3 တွင် လေ့လာခဲ့ပြီး)။
+- **`systemd-journald`:** Kernel logs, early boot logs, နှင့် service stdout/stderr အားလုံးကို structured binary journal အဖြစ် စုဆောင်းသိမ်းဆည်းသည် (`journalctl` ဖြင့် ဖတ်သည်)။
+- **`systemd-resolved`:** Local DNS caching နှင့် name resolution ဝန်ဆောင်မှုပေးသည်။
+- **`systemd-logind` / `systemd-networkd`:** User login sessions, seats, power buttons နှင့် network interface configuration များကို စီမံသည်။
+
+---
+
+## 6.4 System V Runlevels <SectionRef id="6.4" />
+
+`systemd` မတိုင်မီ System V init ခေတ်တွင် စနစ်၏ လည်ပတ်မှုအခြေအနေကို **<TermTooltip term="runlevel" meaningMy="System V init တွင် စနစ်၏ လည်ပတ်မှုအဆင့် (0=halt, 1=single-user, 3=multi-user text, 5=GUI, 6=reboot) ကို ဂဏန်းဖြင့် သတ်မှတ်ထားသော mode ဖြစ်သည်။" sectionRef="6.4" /> (0 မှ 6)** ဖြင့် ခွဲခြားခဲ့သည်-
+
+| Runlevel | System V အဓိပ္ပာယ် | `systemd` Target အစားထိုး |
+|---|---|---|
+| **0** | Halt / Poweroff (စနစ်ပိတ်ခြင်း) | `poweroff.target` (`runlevel0.target`) |
+| **1** (သို့ `S`) | Single-user mode (ပြုပြင်ရေး maintenance mode) | `rescue.target` (`runlevel1.target`) |
+| **2, 3, 4** | Multi-user text mode (RHEL တွင် 3 = full network text mode) | `multi-user.target` (`runlevel3.target`) |
+| **5** | Multi-user Graphical (GUI desktop mode) | `graphical.target` (`runlevel5.target`) |
+| **6** | Reboot (စနစ်ပြန်စခြင်း) | `reboot.target` (`runlevel6.target`) |
+
+---
+
+## 6.5 System V `init` (Legacy & Embedded Knowledge) <SectionRef id="6.5" />
+
+Legacy RHEL 6 servers များနှင့် embedded Linux devices များကို ကိုင်တွယ်ရသည့်အခါ System V `init` ၏ အလုပ်လုပ်ပုံကို သိထားရန် အရေးကြီးသည်။ ၎င်း၏ အဓိက config ဖိုင်မှာ `/etc/inittab` ဖြစ်ပြီး `id:runlevels:action:process` ပုံစံဖြင့် ရေးသည်-
+
+- **`initdefault`:** Boot တက်ချိန် ပုံမှန်ဝင်မည့် runlevel (ဥပမာ `id:5:initdefault:`)။
+- **`sysinit`:** Runlevel မဝင်မီ စနစ်အခြေခံ ပြင်ဆင်မှု (`/etc/rc.d/rc.sysinit`) ကို တစ်ကြိမ် run သည်။
+- **`wait`:** သတ်မှတ်ထားသော process ကို run ပြီး ၎င်းပြီးဆုံးသည်အထိ စောင့်သည် (ဥပမာ `l5:5:wait:/etc/rc.d/rc 5`)။
+- **`respawn`:** Process ထွက်သွားတိုင်း (exit ဖြစ်တိုင်း) အလိုအလျောက် ပြန်စပေးသည် — console login prompt (`mingetty` on `tty1`–`tty6`) များတွင် သုံးသဖြင့် user logout လုပ်သည်နှင့် login prompt အသစ် ပြန်ပေါ်လာခြင်းဖြစ်သည်။
+- **`ctrlaltdel`:** Console တွင် `Ctrl+Alt+Del` နှိပ်လျှင် run မည့် shutdown/reboot command ကို သတ်မှတ်သည်။
+
+### 6.5.1 System V `init` Startup Command Sequence <SectionRef id="6.5.1" />
+
+`/etc/inittab` မှ `l5:5:wait:/etc/rc.d/rc 5` ကို ခေါ်လိုက်သည့်အခါ `/etc/rc.d/rc` shell script သည် `/etc/rc5.d/` directory ထဲရှိ numbered scripts များကို ဂဏန်းငယ်မှ ဂဏန်းကြီးသို့ အစဉ်လိုက် run ပေးသည်။
+
+### 6.5.2 The System V `init` Link Farm <SectionRef id="6.5.2" />
+
+တကယ့် service scripts များအားလုံးကို `/etc/init.d/` (သို့မဟုတ် `/etc/rc.d/init.d/`) တွင် တစ်နေရာတည်း ထားပြီး၊ runlevel directory တစ်ခုစီ (`/etc/rc0.d/` မှ `/etc/rc6.d/`) ထဲတွင် **Symlinks (Link Farm)** များဖြင့်သာ ချိတ်ထားသည်-
+
+- **`Sxx<name>` (Start symlinks):** ဥပမာ `S10network -> ../init.d/network`, `S55sshd -> ../init.d/sshd`။ ဂဏန်းငယ် (`10`) က ဂဏန်းကြီး (`55`) ထက် အရင် `start` argument ဖြင့် run သည်။
+- **`Kxx<name>` (Kill symlinks):** ဥပမာ `K25sshd -> ../init.d/sshd`။ ထို runlevel သို့ ဝင်ချိန်တွင် `stop` argument ဖြင့် service ကို ရပ်တန့်ပေးသည်။
+
+### 6.5.3 `run-parts` <SectionRef id="6.5.3" />
+
+`run-parts` သည် directory တစ်ခုအတွင်းရှိ executable scripts များအားလုံးကို အက္ခရာ/ဂဏန်းစဉ်အတိုင်း အစဉ်လိုက် run ပေးသော utility ဖြစ်သည် (`/etc/cron.daily` စသည်တို့တွင်လည်း တွေ့ရ)။
+
+### 6.5.4 Controlling System V `init` <SectionRef id="6.5.4" />
+
+System V init တွင် လက်ရှိ runlevel ကို ပြောင်းလဲရန် `telinit <runlevel>` (ဥပမာ `telinit 3` သို့မဟုတ် `telinit 1`) ကို သုံးပြီး၊ service တစ်ခုချင်းစီကို `/etc/init.d/sshd restart` (သို့) `service sshd restart` ဖြင့် ထိန်းချုပ်သည်။
+
+### 6.5.5 `systemd` Compatibility with System V `init` <SectionRef id="6.5.5" />
+
+Old third-party software များက `/etc/init.d/` script များသာ ထည့်သွင်းပေးခဲ့လျှင်လည်း `systemd` သည် **`systemd-sysv-generator`** ဖြင့် boot ချိန်တွင် ၎င်း scripts များကို runtime `.service` units များအဖြစ် အလိုအလျောက် ပြောင်းလဲကာ `systemctl` ဖြင့် ဆက်လက် စီမံနိုင်အောင် compatibility ပေးထားသည်။
+
+---
+
+## 6.6 Shutting Down Your System <SectionRef id="6.6" />
+
+Linux စနစ်ကို ပါဝါခလုတ် တိုက်ရိုက်ဖြုတ်ပိတ်ခြင်းသည် RAM write buffer ထဲရှိ dirty data များ မရေးရသေးဘဲ filesystem ပျက်စီးစေနိုင်သည်။ ထို့ကြောင့် `shutdown` (သို့မဟုတ် `systemctl poweroff` / `systemctl reboot`) ကိုသာ အမြဲသုံးရမည်-
+
+- `sudo shutdown -h now` — ချက်ချင်း halt / poweroff လုပ်ခြင်း။
+- `sudo shutdown -r +10 "Kernel upgrade reboot"` — ၁၀ မိနစ်အကြာတွင် reboot လုပ်မည်ဖြစ်ကြောင်း logged-in users အားလုံးထံ wall message ပို့ခြင်း။
+- **5-minute `/etc/nologin` guard:** Shutdown မတိုင်မီ ၅ မိနစ်အလိုတွင် `/etc/nologin` ဖိုင်ကို ဖန်တီး၍ `root` မှလွဲပြီး အခြား user အသစ်များ login ဝင်ခွင့်ကို ပိတ်ထားသည်။
+- **`reboot -f` / `halt -f`:** `init` ၏ ဘေးကင်းသော shutdown steps များကို ကျော်၍ kernel `reboot(2)` syscall ကို တိုက်ရိုက်ခေါ်ခြင်းဖြစ်သဖြင့် filesystem ပျက်စီးနိုင်သောကြောင့် အရေးပေါ်အခြေအနေမှလွဲ၍ မသုံးရပါ။
+
+`shutdown` ခေါ်လိုက်ချိန် နောက်ကွယ်မှ **Shutdown 8 Steps** ကို အောက်ပါ diagram တွင် အဆင့်လိုက် ကြည့်ပါ-
+
+<ShutdownEightSteps />
+
+---
+
+## 6.7 The Initial RAM Filesystem (`initramfs`) <SectionRef id="6.7" />
+
+Kernel boot တက်ချိန်တွင် ကြုံရသော "ကြက်ဥနှင့် ကြက်မ" ပြဿနာတစ်ခုရှိသည်- တကယ့် root filesystem (`/`) သည် LVM, software RAID, encrypted LUKS disk, သို့မဟုတ် အထူး SCSI/NVMe controller ပေါ်တွင် ရှိနေနိုင်သည်။ ထို disk ကို mount လုပ်ရန် storage kernel modules (`.ko`) များ လိုအပ်သော်လည်း ထို modules များက တကယ့် `/` ထဲတွင် ရှိနေသည်!
+
+ဤပြဿနာကို ဖြေရှင်းရန် **<TermTooltip term="initramfs" meaningMy="Initial RAM Filesystem: kernel boot အစတွင် GRUB က RAM ထဲ ကြိုတင် load ပေးသော compressed cpio archive ဖြစ်ပြီး LVM/RAID/storage drivers load ပြီး တကယ့် root / ကို mount ပေးသည်။" sectionRef="6.7" />** ကို သုံးသည်-
+
+- **`initramfs` (Modern) vs `initrd` (Legacy):** ရှေးဟောင်း `initrd` သည် block-device RAM disk image (filesystem driver လိုအပ်) ဖြစ်သော်လည်း ခေတ်မီ `initramfs` သည် **compressed `cpio` archive** တစ်ခုသာဖြစ်ပြီး kernel က RAM-based `tmpfs`/`rootfs` ထဲသို့ တိုက်ရိုက် ဖြည်ထည့်နိုင်သည်။
+- **အလုပ်လုပ်ပုံ:** Boot loader (GRUB) က kernel (`vmlinuz`) နှင့် `initramfs` ကို RAM ထဲ အတူတင်ပေးသည် → kernel က `initramfs` ကို ယာယီ root အဖြစ် ဖြည်ပြီး ၎င်းထဲရှိ mini `/init` + `udev` + `lvm`/`dm-crypt` modules များဖြင့် တကယ့် root filesystem (`/dev/mapper/...` သို့ `UUID=...`) ကို ရှာဖွေ mount သည် → နောက်ဆုံးတွင် **<TermTooltip term="pivot_root" meaningMy="ယာယီ initramfs root နေရာတွင် တကယ့် disk root filesystem / ကို အစားထိုးပြောင်းလဲပြီး initramfs သုံးခဲ့သော RAM ကို ပြန်လွှတ်ပေးသော kernel operation (switch_root)။" sectionRef="6.7" /> / `switch_root`** ဖြင့် တကယ့် `/` သို့ ပြောင်းကာ `initramfs` ကို RAM မှ ဖယ်ရှားပြီး တကယ့် `/sbin/init` (`systemd`) ကို စတင်ပေးသည်။
+
+<BeyondBook title="Rocky Linux တွင် dracut နှင့် lsinitrd (Debian တွင် mkinitramfs)">
+Debian/Ubuntu တွင် `mkinitramfs` / `unmkinitramfs` ကို သုံးသော်လည်း Rocky Linux / RHEL မိသားစုတွင် **`dracut`** ဖြင့် `/boot/initramfs-<kernel-version>.img` ဖိုင်များကို တည်ဆောက်သည်။ `sudo lsinitrd /boot/initramfs-$(uname -r).img | head` ဖြင့် `initramfs` အထဲမှ drivers နှင့် modules များကို ဘေးကင်းစွာ စစ်ကြည့်နိုင်သည်။
+</BeyondBook>
+
+<InitramfsPivot />
+
+---
+
+## 6.8 Emergency Booting and Single-User Mode <SectionRef id="6.8" />
+
+`/etc/fstab` အမှားရေးမိခြင်း၊ root password မေ့ခြင်း၊ သို့မဟုတ် unit ဖိုင်မှား၍ boot မတက်တော့သည့်အခါ GRUB menu တွင် `e` နှိပ်၍ `linux` command line အဆုံး၌ အောက်ပါ kernel parameters များ ထည့်ပြီး **<TermTooltip term="single-user mode" meaningMy="Network, GUI, နှင့် ပုံမှန် services များ မစတင်ဘဲ root recovery shell တစ်ခုတည်းဖြင့် စနစ်ကို ပြုပြင်နိုင်သော emergency boot mode။" sectionRef="6.8" />** သို့ ဝင်နိုင်သည်-
+
+- **`systemd.unit=rescue.target`** (သို့ `1` / `single`): Local filesystems များကို mount လုပ်ပြီး basic initialization ပြီးနောက် root recovery shell ပေးသည် (network/multi-user services မပါ)။
+- **`systemd.unit=emergency.target`:** `rescue.target` ထက်ပင် အနည်းဆုံးဖြစ်ပြီး `/` ကို read-only ဖြင့်သာ mount ထား၍ shell တန်းပေးသည် (`/etc/fstab` ပျက်နေချိန် အသုံးဝင်)။
+- **`init=/bin/sh` (Last Resort):** `systemd` ကိုယ်တိုင် ပျက်နေပါက PID 1 အဖြစ် `/bin/sh` ကို တိုက်ရိုက် run ခိုင်းခြင်း။ Root `/` သည် read-only ဖြစ်နေမည်ဖြစ်၍ ဖိုင်ပြင်လိုလျှင် `mount -o remount,rw /` အရင် run ရမည်။
+
+> **Brian Ward ၏ လက်တွေ့အကြံပြုချက်:** Single-user mode တွင် network, GUI, နှင့် familiar recovery tools အများစု မပါဝင်တတ်သဖြင့် ခေတ်မီ Linux ပြင်ဆင်မှုများတွင် **Live USB / Rescue ISO image** ဖြင့် boot တက်ပြီး ပျက်နေသော disk partition ကို `/mnt` တွင် mount ၍ ပြင်ဆင်ခြင်းက ပိုမိုမြန်ဆန် ဘေးကင်းလေ့ရှိသည်။
+
+---
+
+## 6.9 Looking Forward <SectionRef id="6.9" />
+
+ယခုအခါ Firmware → GRUB → Kernel (Chapter 5) မှစ၍ `initramfs` → PID 1 `systemd` → Unit Dependency Graph → Login/Services အဆင့်အထိ User Space တစ်ခုလုံး မည်သို့ စတင်လည်ပတ်ပုံကို အပြည့်အစုံ နားလည်သွားပြီဖြစ်သည်။
+
+**Chapter 7 (System Configuration)** တွင် စနစ်တက်လာပြီးနောက် မဖြစ်မနေ သိထားရမည့် core configuration files (`/etc/passwd`, `/etc/shadow`, `/etc/group`), PAM authentication, `systemd-journald` / `rsyslog` logging, log rotation, time synchronization, နှင့် `cron` / `systemd.timer` job scheduling များကို ဆက်လက်လေ့လာကြမည်။
+
+---
+
+## Chapter 6 Summary (What to keep)
+
+1. **`init` (PID 1) ၏ အခန်းကဏ္ဍ:** Kernel boot ပြီးသည်နှင့် user space ၏ ပထမဆုံး process ဖြစ်သော `init` (`/sbin/init` → `/usr/lib/systemd/systemd`) က essential services များကို စတင်/စောင့်ကြည့်/ရပ်တန့်ပေးသည်။
+2. **4 Core Units & `default.target`:** `.service`, `.target`, `.socket`, `.mount` တို့သည် boot-time အဓိက unit types ၄ မျိုးဖြစ်ပြီး `default.target` ကို activate လုပ်လိုက်သည်နှင့် dependency graph တစ်ခုလုံး parallel တက်လာသည်။
+3. **`UnitPath` Precedence & `systemctl` Rules:** Local overrides များကို `/etc/systemd/system` တွင်သာ ပြင်ရမည် (`/usr/lib/systemd/system` ကို မပြင်ရ)။ `systemctl enable` သည် boot-time symlink ဖန်တီးရုံသာဖြစ်ပြီး ချက်ချင်းမ start ပါ (`enable --now` သုံးပါ); unit ပြင်ပြီးတိုင်း `systemctl daemon-reload` ခေါ်ပါ။
+4. **`cgroups` & 6 Service Types:** `systemd` သည် kernel `cgroups` (`systemd-cgls`) ဖြင့် forked child processes အားလုံးကို မလွတ်တမ်း ခြေရာခံနိုင်ပြီး `simple`, `forking`, `oneshot`, `notify`, `dbus`, `idle` ၆ မျိုးဖြင့် readiness ကို သတ်မှတ်သည်။
+5. **Dependencies ≠ Ordering & Socket Activation:** `Wants=` (recommended) / `Requires=` / `Requisite=` / `Conflicts=` သည် မှီခိုမှုဖြစ်ပြီး `Before=` / `After=` သည် အစီအစဉ်သာဖြစ်သည်။ Socket activation ကြောင့် on-demand startup နှင့် parallelized boot ရရှိသည်။
+6. **System V Legacy & Safe Shutdown:** Runlevels 0–6 ကို targets ဖြင့် အစားထိုးထားပြီး `/etc/inittab` (`respawn`) နှင့် `/etc/rcN.d/` (`Sxx`/`Kxx`) ကို `systemd-sysv-generator` က compatibility ပေးသည်။ စနစ်ပိတ်ချိန်တွင် `SIGTERM` → `SIGKILL` → `sync` → unmount → `reboot(2)` အစဉ်အတိုင်း `shutdown` ဖြင့်သာ ပိတ်ရမည်။
+7. **`initramfs` & Recovery:** `initramfs` (Rocky Linux တွင် `dracut` ဖြင့် တည်ဆောက်သော compressed cpio archive) က storage/LVM drivers load ပြီး တကယ့် `/` သို့ `pivot_root` ပြောင်းပေးသည်။ အရေးပေါ်ပြင်ဆင်မှုအတွက် `rescue.target`, `emergency.target`, `init=/bin/sh`, သို့မဟုတ် Live USB ကို အသုံးပြုနိုင်သည်။

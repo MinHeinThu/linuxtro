@@ -94,7 +94,7 @@
   `refactor(ui): sync react chapter pages and scenes 1-to-1 with preview.html`
 - [x] **T6.5** — Chapter 5: How the Linux Kernel Boots (`ch05-boot`)  
   `feat(ch05): add kernel boot content, grub simulator, labs, and quizzes`
-- [ ] **T6.6** — Chapter 6: How User Space Starts (`ch06-user-space-starts`)  
+- [x] **T6.6** — Chapter 6: How User Space Starts (`ch06-user-space-starts`)  
   `feat(ch06): add systemd unit graph 3d, socket activation, labs, and quizzes`
 - [ ] **T6.7** — Chapter 7: System Configuration (`ch07-system-config`)  
   `feat(ch07): add logging, time, cron/timers, pam gates 3d, labs, and quizzes`
