@@ -56,7 +56,7 @@
 - [x] **T2.1** — Extract Chapter 4 TOC from `dokumen 1.pdf` into `checklist.json` and reconcile `AGENTS.md` §0 source map  
   `feat(ch04): extract authoritative toc checklist from source book`
 
-- [ ] **T2.2** — Write `chapter.meta.json`, `concepts.json`, and rich non-compacted Burmese `content.mdx` preserving Brian Ward's core values and `<Warning>` blocks  
+- [x] **T2.2** — Write `chapter.meta.json`, `concepts.json`, and rich non-compacted Burmese `content.mdx` preserving Brian Ward's core values and `<Warning>` blocks  
   `feat(ch04): author concepts and full burmese chapter explanation`
 
 - [ ] **T2.3** — Implement Chapter 4 `traces.json` and 2D scenes (`MountTheater`, `InodeWalk`, `LinkCount`, `FsckPasses`, `FstabAnatomy`, `WriteBuffer`, `PartitionTableEdit`)  

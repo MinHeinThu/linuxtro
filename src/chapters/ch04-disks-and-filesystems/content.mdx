@@ -1,0 +1,59 @@
+# Chapter 4 — Disks and Filesystems
+
+Linux တွင် Storage ကို နားလည်ရန် **အထပ် ၃ ထပ် (Three Layers)** ကို အစဉ်အတိုင်း မြင်တတ်ရန် လိုအပ်ပါသည်-
+1. **Block Device / Partition Table** (`fdisk`, `parted`, MBR vs GPT)
+2. **Filesystem & VFS** (`mkfs`, `mount`, `UUID`, `/etc/fstab`, `fsck`, Special Filesystems)
+3. **Volume Abstraction & Internals** (`Swap`, `LVM / device-mapper`, `Inodes & Block Allocation`)
+
+---
+
+## 4.1 Partitioning Disk Devices
+
+Physical disk တစ်လုံးကို တိုက်ရိုက်မသုံးဘဲ **partition table** ဖြင့် အပိုင်းများ ခွဲခြားထားလေ့ရှိပါသည်။ <SectionRef section="4.1.1" />
+
+- **MBR (Master Boot Record):** ရှေးကျသော စံနှုန်းဖြစ်ပြီး disk အရွယ်အစား 2TB အထိသာ နိုင်နင်းကာ primary partition 4 ခုသာ ခွဲနိုင်ပါသည်။ ၄ ခုထက် ပိုလိုအပ်ပါက တစ်ခုကို **extended partition** အဖြစ် ထားပြီး ၎င်းအထဲတွင် **logical partitions** များ ထပ်ခွဲရပါသည်။
+- **GPT (GUID Partition Table):** ခေတ်သစ် UEFI စနစ်များ၏ စံနှုန်းဖြစ်ပြီး disk ၏ အစနှင့် အဆုံးတွင် backup table ထားရှိကာ partition အရေအတွက် များစွာ ခွဲနိုင်ပါသည်။
+
+<Warning title="fdisk vs parted Partition Editing" sectionRef="4.1.2">
+  `fdisk` သည် command များကို memory ထဲတွင်သာ ယာယီပြင်ဆင်ထားပြီး `w` (write) ကို နှိပ်မှ disk ပေါ် တကယ်ရေးသားပါသည်။ သို့သော် `parted` သည် command ရိုက်လိုက်သည်နှင့် disk ပေါ်သို့ **ချက်ချင်း** ရေးသားပြောင်းလဲပစ်သဖြင့် အထူးသတိထားရပါမည်။
+</Warning>
+
+---
+
+## 4.2 Filesystems & Mounting (`Mount Theater`)
+
+Partition တစ်ခုပေါ်တွင် <TermTooltip term="mkfs" meaningMy="Filesystem structure (superblock, inode table, data blocks) ကို တည်ဆောက်ပေးသော utility" sectionRef="4.2.2" /> ဖြင့် filesystem တည်ဆောက်ပြီးသော်လည်း directory tree ထဲတွင် တိုက်ရိုက် မမြင်ရသေးပါ။ <SectionRef section="4.2.3" />
+
+<Warning title="mkfs Data Destruction" sectionRef="4.2.2">
+  Partition တစ်ခုပေါ်တွင် `mkfs` ကို တစ်ကြိမ်သာ run ရပါမည်။ Data ရှိပြီးသား partition ပေါ်တွင် `mkfs` ထပ် run ပါက မူလ filesystem နှင့် file များအားလုံး ပျက်စီးသွားပါမည်။
+</Warning>
+
+Linux သည် Windows ကဲ့သို့ `C:`, `D:` drive letter များ ခွဲမထားဘဲ `/` မှ စတင်သော **directory tree တစ်ခုတည်း** အောက်တွင် ပေါင်းစည်းထားပါသည်။ ထို့ကြောင့် <TermTooltip term="mount point" meaningMy="Filesystem အသစ်ကို တွဲချိတ်ရန် ရွေးချယ်ထားသော directory (ဥပမာ /mnt)" sectionRef="4.2.3" /> တစ်ခုပေါ်သို့ `mount` လုပ်သည့်အခါ **ဖိုင်များကို copy ကူးခြင်း မဟုတ်ဘဲ** kernel ၏ **VFS (Virtual File System)** က mapping တစ်ခု ဖန်တီးပေးလိုက်ခြင်းသာ ဖြစ်ပါသည်။
+
+- **UUID & `blkid` (<SectionRef section="4.2.4" />):** Disk port ပြောင်းပါက `/dev/sda` ↔ `/dev/sdb` နာမည်များ ပြောင်းနိုင်သော်လည်း superblock ထဲရှိ **UUID** သည် အမြဲတည်ရှိသဖြင့် `/etc/fstab` တွင် UUID ကို သုံးသင့်ပါသည်။
+- **Buffering & `sync` (<SectionRef section="4.2.5" />):** Kernel သည် write များကို RAM page cache ထဲတွင် စုထားပြီး `umount` သို့မဟုတ် `sync` ခေါ်မှ disk ပေါ်သို့ အပြည့်အဝ ချရေးပါသည်။
+
+<Warning title="Never Run fsck on a Mounted Filesystem" sectionRef="4.2.11">
+  Mounted ဖြစ်နေဆဲ filesystem ပေါ်တွင် `fsck` ကို **လုံးဝ** မ run ပါနှင့်။ Kernel နှင့် `fsck` နှစ်ခုလုံးက disk metadata ကို တစ်ပြိုင်နက် ပြင်ဆင်မိပါက filesystem ပျက်စီးနိုင်ပါသည်။ Read-only စစ်ဆေးလိုလျှင် `umount` လုပ်ပြီးမှ `fsck -n` ကို သုံးပါ။
+</Warning>
+
+---
+
+## 4.3 Swap Space & 4.4 LVM
+
+- **Swap (<SectionRef section="4.3.1" />–<SectionRef section="4.3.3" />):** RAM ပြည့်ချိန်တွင် memory page များကို ယာယီရွှေ့ထားရန် swap partition သို့မဟုတ် swap file (`chmod 600` + `mkswap` + `swapon`) ကို သုံးပါသည်။
+- **LVM (<SectionRef section="4.4" />–<SectionRef section="4.4.3" />):** Physical Volume (`PV`) များကို Volume Group (`VG`) pool အဖြစ် ပေါင်းပြီး Logical Volume (`LV`) များ ခွဲထုတ်ကာ `lvresize -r` ဖြင့် flexible ဖြစ်စွာ ချဲ့ထွင်နိုင်ပါသည်။ Kernel ထဲတွင် **device-mapper** (`dmsetup table`) က PE mapping ကို ကိုင်တွယ်ပေးပါသည်။
+
+<Warning title="Swap OOM & LVM lvremove / Shrink" sectionRef="4.4.2">
+  General-purpose machine တွင် swap လုံးဝမရှိပါက memory ပြည့်ချိန်တွင် **OOM killer** က process များကို kill လုပ်နိုင်ပါသည်။ ထို့အပြင် `lvremove` တွင် `vg/lv` slash syntax ကို သတိထားရန်နှင့် mounted ext4 ကို shrink မလုပ်ရန် (Rocky Linux ၏ default XFS သည် shrink လုံးဝမရပါ) အထူးသတိပြုပါ။
+</Warning>
+
+---
+
+## 4.6 Inside a Traditional Filesystem (Inodes)
+
+Directory တစ်ခုဆိုသည်မှာ filename နှင့် **inode number** ကို တွဲပေးထားသော lookup table တစ်ခုသာ ဖြစ်ပါသည်။ Root directory `/` ၏ inode သည် `2` ဖြစ်ပြီး `rm` သည် directory entry ကို **unlink** လုပ်၍ **link count** ကို လျှော့ချခြင်းသာ ဖြစ်ပါသည်။ <SectionRef section="4.6.1" /> <SectionRef section="4.6.3" />
+
+<BeyondBook title="Rocky Linux Lab Environment Safety">
+  ဤအခန်း၏ လက်တွေ့ Lab များ (L4.1–L4.12) ကို Rocky Linux VM ၏ အဓိက disk (`/dev/sda`, `/dev/nvme*`) ပေါ်တွင် မစမ်းသပ်ဘဲ file-backed **`/dev/loop*`** device များပေါ်တွင်သာ စမ်းသပ်ပါမည်။ `/etc/fstab` ပြင်ဆင်သည့် lab တွင်လည်း backup + restore မဖြစ်မနေ ပါဝင်ပါသည်။
+</BeyondBook>
