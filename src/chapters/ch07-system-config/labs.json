@@ -1,0 +1,237 @@
+[
+  {
+    "id": "L7.1",
+    "titleMy": "journalctl ဖြင့် Boot, Severity နှင့် Trusted Fields စစ်ထုတ်ခြင်း",
+    "sectionRefs": ["7.1.1", "7.1.2"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L7.1.1",
+        "titleMy": "လက်ရှိ boot ၏ warning/error logs (0..4) ကို စစ်ဆေးခြင်း",
+        "command": "journalctl -b -p 0..4 -n 15 --no-pager",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`journalctl -b -p 0..4 -n 15 --no-pager` run လျှင် ဘယ် severity levels များသာ ပါဝင်ပြီး output တွင် timestamp နှင့် unit/process name ဘယ်လိုပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "([A-Z][a-z]{2}\\s+\\d+|No entries|-- Boot)",
+            "hintMy": "Output တွင် journal timestamp lines သို့မဟုတ် No entries header ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch07.journalctl",
+        "animation": {
+          "scene": "JournalFilterPipeline",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`journalctl -N | head -n 15` ဖြင့် underscore `_` ပါသော trusted fields များကို စစ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L7.2",
+    "titleMy": "/etc/passwd, /etc/group နှင့် getpwuid() (getent / id) စစ်ဆေးခြင်း",
+    "sectionRefs": ["7.3.1", "7.3.2", "7.3.5", "7.9.4"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L7.2.1",
+        "titleMy": "root entry ၏ field ၇ ခုနှင့် လက်ရှိ user UID/GID စစ်ဆေးခြင်း",
+        "command": "getent passwd root && id",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`getent passwd root` ၏ field 2, 3, 4 တွင် ဘာတန်ဖိုးများ (`x`, `0`, `0`) တွေ့ရပြီး `id` တွင် ဘယ် UID/groups ပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "root:x:0:0:",
+            "hintMy": "root entry တွင် password placeholder x နှင့် UID/GID 0:0 ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "uid=",
+            "hintMy": "id output တွင် uid= နှင့် gid= ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch07.passwd-group",
+        "animation": {
+          "scene": "UidSwitching",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`ls -l /etc/passwd /etc/shadow` ဖြင့် permissions ကွာခြားချက်ကို ယှဉ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L7.3",
+    "titleMy": "Kernel Epoch Time, TZ Variable နှင့် Rocky Linux NTP (chronyd) စစ်ဆေးခြင်း",
+    "sectionRefs": ["7.5", "7.5.1", "7.5.2"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L7.3.1",
+        "titleMy": "Unix epoch seconds, TZ override နှင့် timedatectl စစ်ဆေးခြင်း",
+        "command": "date +%s && TZ=UTC date && timedatectl status",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`date +%s` သည် 1970-01-01 မှ စက္ကန့်ဂဏန်းထွက်မည်ဖြစ်ပြီး `timedatectl status` တွင် Time zone နှင့် NTP service status ဘယ်လိုပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "\\b1[6-9]\\d{8}\\b",
+            "hintMy": "Unix epoch timestamp (10-digit seconds) ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "Time zone:",
+            "hintMy": "timedatectl status output တွင် Time zone: line ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch07.time-tz",
+        "animation": {
+          "scene": "CronFieldMatcher",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`TZ=Asia/Yangon date` နှင့် `TZ=US/Central date` ကို ယှဉ် run ကြည့်ပြီး `/etc/localtime` ကို မပြောင်းဘဲ timezone ပြောင်းပုံကို စစ်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L7.4",
+    "titleMy": "systemd Timer Units နှင့် /etc/crontab ဖွဲ့စည်းပုံ စစ်ဆေးခြင်း",
+    "sectionRefs": ["7.6.2", "7.6.3", "7.6.4"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L7.4.1",
+        "titleMy": "Active timers စာရင်းနှင့် /etc/crontab format စစ်ဆေးခြင်း",
+        "command": "systemctl list-timers --all --no-pager | head -n 12 && cat /etc/crontab",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`systemctl list-timers` တွင် `logrotate.timer` ကဲ့သို့ timers များနှင့် `/etc/crontab` တွင် extra `user-name` column ကို တွေ့ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": ".timer",
+            "hintMy": "list-timers output တွင် .timer units များ ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "(user-name|SHELL=|PATH=)",
+            "hintMy": "/etc/crontab header တွင် user-name format သို့ SHELL=/PATH= ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch07.timers",
+        "animation": {
+          "scene": "CronFieldMatcher",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`systemctl cat logrotate.timer` ဖြင့် `OnCalendar=` syntax ကို ဖတ်ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L7.5",
+    "titleMy": "Effective UID / Real UID နှင့် /etc/pam.d Stack စစ်ဆေးခြင်း",
+    "sectionRefs": ["7.9.2", "7.10.1", "7.10.3"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L7.5.1",
+        "titleMy": "ps euser/ruser နှင့် /etc/pam.d password hash config စစ်ဆေးခြင်း",
+        "command": "ps -eo pid,euser,ruser,comm | head -n 12 && grep -E 'password.*pam_unix' /etc/pam.d/system-auth /etc/pam.d/passwd 2>/dev/null | head -n 6",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`ps -eo pid,euser,ruser,comm` တွင် `euser` နှင့် `ruser` တူနေမည်ဖြစ်ပြီး `/etc/pam.d/system-auth` ထဲတွင် `pam_unix.so` နှင့် hash algorithm (ဥပမာ `sha512`/`yescrypt`) တွေ့ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "EUSER",
+            "hintMy": "ps header တွင် EUSER နှင့် RUSER columns ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "pam_unix.so",
+            "hintMy": "PAM password line တွင် pam_unix.so ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch07.uid-pam",
+        "animation": {
+          "scene": "PamGates3D",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`cat /etc/pam.d/other` ဖြင့် default-deny PAM fallback ကို ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L7.6",
+    "titleMy": "logrotate Configuration နှင့် /var/log/journal Disk Usage စစ်ဆေးခြင်း",
+    "sectionRefs": ["7.1.3", "7.1.4"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L7.6.1",
+        "titleMy": "journalctl --disk-usage နှင့် /etc/logrotate.conf စစ်ဆေးခြင်း",
+        "command": "journalctl --disk-usage && head -n 20 /etc/logrotate.conf",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`journalctl --disk-usage` သည် binary journal သုံးထားသော disk size ကို ပြပြီး `/etc/logrotate.conf` တွင် `weekly`/`rotate 4` ကဲ့သို့ rules များ တွေ့ရမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "(Archived and active journals|take up)",
+            "hintMy": "journalctl --disk-usage သည် journal disk size summary ကို ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "rotate",
+            "hintMy": "/etc/logrotate.conf တွင် rotate directive ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch07.journalctl",
+        "animation": {
+          "scene": "LogRotationRename",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`ls /etc/logrotate.d/` ဖြင့် service တစ်ခုချင်းစီ၏ drop-in logrotate rules များကို ကြည့်ပါ။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9.4 (minimal VM)",
+        "beyondBook": true
+      }
+    ]
+  }
+]

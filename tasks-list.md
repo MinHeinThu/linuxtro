@@ -96,7 +96,7 @@
   `feat(ch05): add kernel boot content, grub simulator, labs, and quizzes`
 - [x] **T6.6** — Chapter 6: How User Space Starts (`ch06-user-space-starts`)  
   `feat(ch06): add systemd unit graph 3d, socket activation, labs, and quizzes`
-- [ ] **T6.7** — Chapter 7: System Configuration (`ch07-system-config`)  
+- [x] **T6.7** — Chapter 7: System Configuration (`ch07-system-config`)  
   `feat(ch07): add logging, time, cron/timers, pam gates 3d, labs, and quizzes`
 - [ ] **T6.8** — Chapter 8: Processes & Resource Utilization (`ch08-processes-and-resources`)  
   `feat(ch08): add virtual memory 3d, strace, cgroups v2, labs, and quizzes`

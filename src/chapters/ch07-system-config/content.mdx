@@ -1,0 +1,336 @@
+import { BeyondBook, SectionRef, TermTooltip, Warning } from "../../components";
+import { Chapter7HeroScenes } from "./scenes";
+import {
+  CronFieldMatcher,
+  JournalFilterPipeline,
+  LogRotationRename,
+  UidSwitching,
+} from "./scenes2d";
+
+## 7.1 System Logging <SectionRef section="7.1" />
+
+Linux စနစ်တွင် ပြဿနာတစ်ခုဖြစ်လာပြီး ဘယ်ကစရှာရမှန်းမသိသည့်အခါ **အရင်ဆုံး စစ်ဆေးသင့်သည်မှာ System Logs ဖြစ်သည်**။ System programs အများစုသည် ၎င်းတို့၏ diagnostic messages များကို traditional `syslogd` (ဥပမာ `rsyslogd`) သို့မဟုတ် `systemd` နှင့်တွဲပါလာသော <TermTooltip term="journald" meaningMy="systemd ၏ structured binary system logging daemon ဖြစ်ပြီး kernel, systemd units, နှင့် syslog messages များကို စုဆောင်းသိမ်းဆည်းပေးသည်။" sectionRef="7.1" /> ထံ ပို့၍ မှတ်တမ်းတင်ကြသည်။
+
+ပုံမှန် log message တစ်ကြောင်းတွင် Timestamp, Hostname, Process name, PID, နှင့် Message ပါဝင်သည်-
+
+```text
+Aug 19 17:59:48 duplex sshd[484]: Server listening on 0.0.0.0 port 22.
+```
+
+### 7.1.1 Checking Your Log Setup <SectionRef section="7.1.1" />
+
+သင့် Linux စနစ်တွင် ဘယ် logging စနစ်များ run နေသလဲ သိရန် အဆင့် ၃ ဆင့်ဖြင့် စစ်ဆေးနိုင်သည်-
+
+1. **`journald` စစ်ခြင်း:** `journalctl` ကို run ကြည့်ပါ — log list ထွက်လာပါက `systemd-journald` active ဖြစ်နေပြီး binary logs များကို `/var/log/journal` (persistent) သို့မဟုတ် `/run/log/journal` (volatile) တွင် သိမ်းသည်။
+2. **`rsyslogd` စစ်ခြင်း:** Process list (`ps`) တွင် `rsyslogd` နှင့် config ဖိုင် `/etc/rsyslog.conf` ရှိမရှိ စစ်ပါ။
+3. **`syslog-ng` စစ်ခြင်း:** `rsyslogd` မရှိပါက `/etc/syslog-ng` directory ရှိမရှိ စစ်ပါ။
+4. **`/var/log` စစ်ခြင်း:** `syslog` ဖိုင်များအပြင် အခြား utilities များက သီးသန့်ထိန်းသိမ်းထားသော `wtmp` (`last` command ဖတ်) နှင့် `lastlog` (`lastlog` command ဖတ်) စသည့် login record ဖိုင်များကိုလည်း တွေ့ရမည်။
+
+<BeyondBook title="Rocky Linux ၏ Default Logging Setup">
+Rocky Linux တွင် `systemd-journald` နှင့် `rsyslogd` နှစ်ခုလုံးကို ပုံမှန်အတိုင်း တွဲဖက် run ထားသည်။ ထို့ကြောင့် `journalctl` ဖြင့် structured logs များကို စစ်နိုင်သကဲ့သို့ `/var/log/messages` (general system logs) နှင့် `/var/log/secure` (authentication / SSH / sudo logs) တို့တွင်လည်း plaintext အဖြစ် ဖတ်ရှုနိုင်သည်။
+</BeyondBook>
+
+---
+
+### 7.1.2 Searching and Monitoring Logs (`journalctl`) <SectionRef section="7.1.2" />
+
+<TermTooltip term="journalctl" meaningMy="systemd-journald ၏ binary logs များကို time, unit, boot, severity, regex စသည်တို့ဖြင့် စစ်ထုတ်ရှာဖွေကြည့်ရှုသော command။" sectionRef="7.1.2" /> ကို argument မပါဘဲ run လျှင် အဟောင်းဆုံး log မှစ၍ fire hose လို အကုန်ထွက်လာမည် (`less` pager ဖြင့် ပြသည်; `-r` ဖြင့် အသစ်ဆုံးမှ ပြောင်းပြန်ကြည့်နိုင်)။ Full logs ဖတ်နိုင်ရန် `root` သို့မဟုတ် `adm` / `systemd-journal` group ထဲ ပါဝင်ရမည်။
+
+- **Filtering by Time (`-S` since / `-U` until):** `journalctl -S -4h` (လွန်ခဲ့သော ၄ နာရီမှစ၍), `journalctl -S '2025-01-14 14:30:00'`။
+- **Filtering by Unit (`-u`):** `journalctl -u sshd` (`.service` ချန်ထားနိုင်)။ Journal ထဲရှိ units အားလုံးကြည့်ရန် `journalctl -F _SYSTEMD_UNIT`။
+- **Trusted Fields (`-N`):** `journalctl -N` ဖြင့် ရှာနိုင်သော field names အားလုံးကို ကြည့်နိုင်သည် (`_PID`, `_SYSTEMD_UNIT` ကဲ့သို့ underscore `_` ဖြင့်စသော fields များသည် client program က အတုမလုပ်နိုင်သော **trusted fields** ဖြစ်သည်)။
+- **Filtering by Text (`-g` regex):** `journalctl -g 'kernel.*memory'` (matching line ၏ timestamp ကို မှတ်ပြီး `-S` ဖြင့် အနီးအနား logs များ ပြန်ကြည့်နိုင်)။
+- **Filtering by Boot (`-b`):** `journalctl -b` (လက်ရှိ boot), `journalctl -b -1` (ယခင် boot), `journalctl -r -b -1` (ယခင် boot သန့်ရှင်းစွာ ပိတ်မပိတ် စစ်ရန်), `journalctl --list-boots` (boot IDs စာရင်း), နှင့် `journalctl -k` (kernel messages သီးသန့်)။
+- **Filtering by Severity (`-p`):** `journalctl -p 3` (level 0 မှ 3 အထိ), `journalctl -p 2..3` (range syntax)။
+- **Live Monitoring (`-f`):** Plaintext ဖိုင်များတွင် `tail -f` (သို့ `less +F`) သုံးသော်လည်း binary journal အတွက် `journalctl -f` ကို သုံးရသည်။
+
+<JournalFilterPipeline />
+
+---
+
+### 7.1.3 Logfile Rotation (`logrotate`) <SectionRef section="7.1.3" />
+
+Plaintext syslog ဖိုင်များသည် အသစ်များကို အောက်ဆုံးမှ အဆက်မပြတ် ထပ်ရေးသွားသဖြင့် disk မပြည့်စေရန် **<TermTooltip term="logrotate" meaningMy="Plaintext logfiles များ disk မပြည့်စေရန် အဟောင်းဆုံးဖိုင်ကို ဖျက်၍ ကျန်ဖိုင်များကို အစဉ်လိုက် rename/compress လုပ်ပေးသော utility။" sectionRef="7.1.3" />** ဖြင့် အပိုင်းလိုက် ခွဲ၍ လှည့်ပတ်ဖျက်သိမ်းသည် (`auth.log`, `auth.log.1`, `auth.log.2`, `auth.log.3` — အချို့ distro တွင် `.gz` ချုံ့ခြင်း သို့ `-YYYYMMDD` date suffix ထည့်ခြင်း လုပ်သည်)-
+
+1. အဟောင်းဆုံး `auth.log.3` ကို ဖျက်သည်။
+2. `auth.log.2` → `auth.log.3` rename လုပ်သည်။
+3. `auth.log.1` → `auth.log.2` rename လုပ်သည်။
+4. `auth.log` → `auth.log.1` rename လုပ်သည်။
+
+**Open File Descriptor အပြုအမူ:** `rsyslogd` က `auth.log` ကို ဖွင့်ထားဆဲ (မပိတ်သေးခင်) `logrotate` က rename လုပ်လိုက်ပါက Linux I/O သည် filename ကိုမကြည့်ဘဲ inode ကိုသာ ကြည့်သဖြင့် ဖွင့်ထားဆဲ fd သည် renamed ဖိုင် (`auth.log.1`) ထဲသို့ပင် ဆက်ရေးသွားမည်။ Rename ပြီးမှ `open()` အသစ်ခေါ်လိုက်သည့်အခါမှသာ `auth.log` ဖိုင်အသစ်ကို ဖန်တီးသည်။
+
+<LogRotationRename />
+
+---
+
+### 7.1.4 Journal Maintenance <SectionRef section="7.1.4" />
+
+`/var/log/journal` ထဲရှိ binary journals များသည် `logrotate` မလိုအပ်ပါ — `systemd-journald` ကိုယ်တိုင်က filesystem free space, max disk percentage, max size, နှင့် max age (`/etc/systemd/journald.conf`) အလိုက် အဟောင်းများကို အလိုအလျောက် ရှင်းလင်းပေးသည်။
+
+---
+
+### 7.1.5 A Closer Look at System Logging (RFC 5424, Facility & Severity) <SectionRef section="7.1.5" />
+
+1980s `sendmail` မှ စတင်ခဲ့သော `syslog` (RFC 3164 / RFC 5424) သည် local Unix domain socket **`/dev/log`** တွင်သာမက network socket ပေါ်တွင်ပါ နားထောင်နိုင်သဖြင့် routers နှင့် servers များစွာ၏ logs များကို centralized log server တစ်လုံးတည်းသို့ စုစည်းနိုင်သည်။
+
+Syslog message တိုင်းကို **Facility** (ဘယ် subsystem — `kernel`, `mail`, `auth`, `local0`–`local7`) နှင့် **Severity** (အရေးကြီးမှုအဆင့် **0 မှ 7**) ဖြင့် ခွဲခြားသည် (Syslog တွင် Facility + Severity ကို Priority ဟုခေါ်ပြီး `journald` တွင် Severity ကို `PRIORITY` ဟု ခေါ်သည်)-
+
+| Level | Name | အဓိပ္ပာယ် (Zero Name-Only List) |
+|---|---|---|
+| **0** | `emerg` | စနစ်တစ်ခုလုံး သုံးမရတော့သည့် အရေးပေါ်အခြေအနေ (System unusable) |
+| **1** | `alert` | ချက်ချင်း အရေးယူဖြေရှင်းရမည့် ပြဿနာ (Action must be taken immediately) |
+| **2** | `crit` | အရေးကြီး subsystem ချို့ယွင်းမှု (Critical conditions) |
+| **3** | `err` | ပုံမှန် runtime အမှားအယွင်းများ (Error conditions) |
+| **4** | `warning` | အမှားမဟုတ်သေးသော်လည်း သတိထားရမည့် အခြေအနေ (Warning conditions) |
+| **5** | `notice` | ပုံမှန်ဖြစ်သော်လည်း မှတ်သားထိုက်သော အရေးကြီးဖြစ်ရပ် (Normal but significant) |
+| **6** | `info` | သာမန် သတင်းအချက်အလက် messages (Informational) |
+| **7** | `debug` | Developer / troubleshooting အတွက် အသေးစိတ် debug logs |
+
+**`journald` ရှိနေသော်လည်း `rsyslogd` ကို ဆက်သုံးရသည့် အကြောင်းရင်း ၂ ချက်:** (၁) စက်များစွာမှ logs များကို network ဖြတ်၍ centralized server သို့ aggregate လုပ်နိုင်ခြင်း၊ (၂) modular output plugins များဖြင့် databases နှင့် external monitoring tools များသို့ ပို့နိုင်ခြင်း (`journald` သည် စက်တစ်လုံးတည်း၏ logs များကို စုစည်းခြင်းအပေါ် အဓိကထားသည်)။
+
+---
+
+## 7.2 The Structure of `/etc` <SectionRef section="7.2" />
+
+`/etc` directory သည် စက်တစ်လုံးချင်းစီအတွက် customizable system configuration ဖိုင်များ (ဥပမာ `/etc/passwd`, network configs) ထားရာနေရာဖြစ်သည်။ ဖိုင်အားလုံးကို `/etc` အောက် တန်းစီထည့်ထားပါက ရှာရခက်ပြီး OS upgrade တွင် `/etc/sudoers` ကဲ့သို့ ဖိုင်များ overwrite ဖြစ်နိုင်သဖြင့် ခေတ်မီ Linux တွင် **`/etc/*.d` subdirectories** (ဥပမာ `/etc/systemd/`, `/etc/grub.d/`, `/etc/sudoers.d/`) ထဲတွင် drop-in ဖိုင်သီးခြားထားသော ပုံစံကို သုံးကြသည်။ Vendor default ဖိုင်များကိုမူ `/usr/lib/...` တွင်သာ ထားသည်။
+
+---
+
+## 7.3 User Management Files <SectionRef section="7.3" />
+
+Linux kernel သည် numeric **UID** များကိုသာ သိရှိပြီး usernames များသည် user-space convention သာဖြစ်သည်။
+
+### 7.3.1 The `/etc/passwd` File <SectionRef section="7.3.1" />
+
+<TermTooltip term="/etc/passwd" meaningMy="Usernames များကို numeric UID/GID, home directory, နှင့် login shell တို့နှင့် colon ခြား field ၇ ခုဖြင့် ချိတ်ဆက်ပေးသော plaintext ဖိုင်။" sectionRef="7.3.1" /> သည် comment နှင့် blank line လက်မခံသော strict plaintext ဖိုင်ဖြစ်ပြီး တစ်ကြောင်းလျှင် colon (`:`) ခြား **Field ၇ ခု** ပါဝင်သည်-
+
+```text
+juser:x:3119:1000:J. Random User:/home/juser:/bin/bash
+```
+
+1. **Username (Login name):** `juser` — user space တွင် မြင်ရသော အမည်။
+2. **Password placeholder:** `x` ဆိုလျှင် encrypted hash ကို `/etc/shadow` တွင် သိမ်းထားသည်; `*` ဆိုလျှင် login ဝင်ခွင့်ပိတ်ထားသည်။
+3. **UID (User ID):** `3119` — kernel အတွင်း user ကို ကိုယ်စားပြုသော ဂဏန်း (unique ဖြစ်သင့်သည်)။
+4. **GID (Primary Group ID):** `1000` — `/etc/group` ထဲရှိ user ၏ primary group ID။
+5. **Real Name (GECOS):** `J. Random User` — လူအမည် (တစ်ခါတစ်ရံ comma ခြား၍ အခန်း/ဖုန်းနံပါတ် ပါတတ်)။
+6. **Home Directory:** `/home/juser` — login ဝင်ချိန် ရောက်မည့် directory။
+7. **Login Shell:** `/bin/bash` — terminal session စတင်ချိန် run ပေးမည့် shell program (login ပိတ်ထားလိုလျှင် `/sbin/nologin` သို့ `/bin/false`)။
+
+<Warning title="Blank Password Field (::) လုံးဝမထားပါနှင့်" sectionRef="7.3.1">
+`/etc/passwd` (သို့မဟုတ် `/etc/shadow`) ထဲတွင် password field ဗလာ (`::`) ဖြစ်နေပါက ထို user သည် password လုံးဝမလိုဘဲ login ဝင်နိုင်သွားမည်ဖြစ်သည်။ မည်သည့် account ကိုမျှ blank password မထားပါနှင့်။
+</Warning>
+
+### 7.3.2 Special Users <SectionRef section="7.3.2" />
+
+- **`root` (UID 0, GID 0):** Kernel အတွက် အထူးအဓိပ္ပာယ်ရှိသော **တစ်ခုတည်းသော UID** မှာ `0` ဖြစ်သည်။
+- **Pseudo-users (`daemon`, `bin`, `nobody` UID 65534):** Login ဝင်ခွင့်မရှိဘဲ background services များကို အနိမ့်ဆုံး privilege ဖြင့် run ရန် လုံခြုံရေးအတွက် ဖန်တီးထားသော user-space conventions များဖြစ်သည်။
+
+### 7.3.3 The `/etc/shadow` File <SectionRef section="7.3.3" />
+
+`/etc/passwd` ကို user အားလုံး ဖတ်ခွင့်ရှိရန် လိုအပ်သဖြင့် encrypted password hashes နှင့် password expiration metadata များကို ပုံမှန် users မဖတ်နိုင်သော **`/etc/shadow`** (`root` နှင့် shadow group သာ ဖတ်နိုင်) ထဲသို့ ခွဲထုတ်သိမ်းဆည်းထားသည်။
+
+### 7.3.4 Manipulating Users and Passwords <SectionRef section="7.3.4" />
+
+- ပုံမှန် users များသည် `passwd` (password ပြောင်း), `chfn` (real name ပြောင်း), နှင့် `chsh` (`/etc/shells` ထဲပါသော shell ပြောင်း) တို့ကို သုံးနိုင်သည် — ယင်းတို့အားလုံးသည် `/etc/passwd`/`/etc/shadow` ကို ပြင်နိုင်ရန် `setuid-root` binaries များဖြစ်သည်။
+- Admin အနေဖြင့် user ထည့်/ဖျက်ရန် `useradd` (`adduser`), `userdel`, နှင့် `passwd <user>` ကို သုံးရမည်။
+
+<Warning title="/etc/passwd နှင့် /etc/shadow ကို တိုက်ရိုက်မပြင်ဘဲ vipw ကိုသာ သုံးပါ" sectionRef="7.3.4">
+`/etc/passwd` ကို ရိုးရိုး text editor (`vi`/`nano`) ဖြင့် တိုက်ရိုက်ပြင်ပါက syntax အမှားဖြစ်နိုင်ပြီး အခြား process က တစ်ပြိုင်နက် ပြင်နေလျှင် concurrency corruption ဖြစ်နိုင်သည်။ မဖြစ်မနေ တိုက်ရိုက်ပြင်ရန် လိုအပ်ပါက file lock နှင့် backup ပေးသော `vipw` (`/etc/shadow` အတွက် `vipw -s`) ကိုသာ သုံးပါ။
+</Warning>
+
+### 7.3.5 Working with Groups (`/etc/group`) <SectionRef section="7.3.5" />
+
+`/etc/group` တွင် colon ခြား **Field ၄ ခု** ပါဝင်သည် (`disk:*:6:juser,beazley`)-
+
+1. **Group Name:** `disk` (`ls -l` တွင် မြင်ရသော အမည်)။
+2. **Group Password:** `*` သို့ `x` (`/etc/gshadow` — group passwords ကို ယနေ့ခေတ် မသုံးတော့ဘဲ `sudo` ကိုသာ သုံးသင့်သည်)။
+3. **GID:** `6` (unique group ID)။
+4. **Additional Members:** `juser,beazley` (supplementary members စာရင်း; `/etc/passwd` တွင် primary GID 6 ရှိသူများက အလိုအလျောက် ပါဝင်ပြီးဖြစ်သည်)။ `groups` သို့ `id` ဖြင့် မိမိပါဝင်သော groups များကို ကြည့်နိုင်သည်။
+
+---
+
+## 7.4 `getty` and `login` <SectionRef section="7.4" />
+
+Virtual console (`Ctrl+Alt+F1`–`F6`, `/dev/tty1`) တွင် login ဝင်သည့်အခါ **3-step `exec()` chain** ဖြစ်ပွားသည်-
+
+1. **`agetty` (`getty`):** Terminal ကို ချိတ်ဆက်၍ `login:` prompt ပြသည်။ (Serial line ခေတ်မှ ကျန်ခဲ့သော baud rate `38400` သည် virtual terminals တွင် အလုပ်မလုပ်တော့ပါ။)
+2. **`login`:** Username ရိုက်လိုက်သည်နှင့် `getty` က မိမိကိုယ်ကို `login` ဖြင့် `exec()` အစားထိုးပြီး password တောင်းကာ PAM ဖြင့် စစ်ဆေးသည်။
+3. **User Shell:** Password မှန်လျှင် `login` က မိမိကိုယ်ကို user ၏ shell (`/bin/bash`) ဖြင့် `exec()` အစားထိုးပေးသည်။ (GUI `gdm` နှင့် SSH `sshd` တို့သည် `getty`/`login` ကို မသုံးဘဲ ကိုယ်တိုင် PAM ကို ခေါ်သည်။)
+
+---
+
+## 7.5 Setting the Time <SectionRef section="7.5" />
+
+Linux kernel သည် software **system clock** ကို ထိန်းသိမ်းထားပြီး boot တက်ချိန်တွင် PC motherboard ပေါ်ရှိ battery-backed **Hardware Real-Time Clock (<TermTooltip term="RTC" meaningMy="Motherboard ပေါ်တွင် battery ဖြင့် စက်ပိတ်ထားချိန်မှာပါ အချိန်မှတ်ထားပေးသော Hardware Real-Time Clock။" sectionRef="7.5" />)** မှ အချိန်ကို ဖတ်ယူသည်။ Hardware RTC ကို timezone/DST ပြဿနာမဖြစ်စေရန် **UTC** ဖြင့်သာ ထားသင့်သည် (`sudo hwclock --systohc --utc`)။
+
+စက်များ လပေါင်းများစွာ ဆက်တိုက် run နေသည့်အခါ **time drift** (အချိန်ကွာဟမှု) ဖြစ်တတ်ပြီး `date` သို့ `hwclock` ဖြင့် ရုတ်တရက် ခုန်ပြင်လျှင် scheduled tasks/logs များ ရှုပ်ထွေးနိုင်သဖြင့် Network Time daemon ဖြင့် ချောမွေ့စွာ ညှိယူရသည်။
+
+### 7.5.1 Kernel Time Representation and Time Zones <SectionRef section="7.5.1" />
+
+- **Unix Epoch:** Kernel သည် အချိန်ကို timezone မပါဘဲ **1970-01-01 00:00:00 UTC မှစသော စက္ကန့်အရေအတွက်** အဖြစ်သာ သိမ်းသည် (`date +%s` ဖြင့် ကြည့်နိုင်)။
+- **Time Zones:** User-space programs များက `/etc/localtime` (binary symlink → `/usr/share/zoneinfo/...`) ကို ဖတ်၍ လူဖတ်နိုင်သော local time သို့ ပြောင်းပြသည်။ Command တစ်ခုတည်းအတွက် timezone ယာယီပြောင်းကြည့်လိုလျှင် `TZ=Asia/Yangon date` သို့ `TZ=US/Central date` ဟု သုံးနိုင်သည်။
+
+### 7.5.2 Network Time (NTP, `timesyncd` & `chronyd`) <SectionRef section="7.5.2" />
+
+- **`systemd-timesyncd`:** အမြဲအင်တာနက်ချိတ်ထားသော Linux စနစ်အများစုတွင် default ပါသော lightweight SNTP client။
+- **`ntpd`:** ရှေးရိုး full NTP server/client daemon (`ntppool.org`)။
+- **`chronyd`:** အင်တာနက် ပြတ်တောက်တတ်သော laptop/VM များတွင်ပင် time drift ကို အလွန်တိကျမြန်ဆန်စွာ ညှိပေးနိုင်သော ခေတ်မီ NTP daemon။
+
+<BeyondBook title="Rocky Linux တွင် chronyd နှင့် timedatectl">
+Rocky Linux / RHEL 9 တွင် default NTP daemon မှာ **`chronyd`** ဖြစ်သည် (`systemd-timesyncd` မပါပါ)။ `timedatectl status` ဖြင့် timezone နှင့် NTP sync status ကို စစ်နိုင်ပြီး `chronyc sources` ဖြင့် ချိတ်ဆက်ထားသော NTP servers များကို ကြည့်နိုင်သည်။
+</BeyondBook>
+
+---
+
+## 7.6 Scheduling Recurring Tasks with `cron` and Timer Units <SectionRef section="7.6" />
+
+ပုံမှန်အချိန်ဇယားဖြင့် အလိုအလျောက် run မည့် tasks များ (ဥပမာ backups, `logrotate`) အတွက် <TermTooltip term="cron" meaningMy="Minute, Hour, Day-of-Month, Month, Day-of-Week ဟူသော field ၅ ခုဖြင့် recurring jobs များကို အချိန်ဇယားချ run ပေးသော traditional Unix daemon။" sectionRef="7.6" /> သို့မဟုတ် `systemd` timer units ကို သုံးသည်။
+
+User crontab တစ်ကြောင်းတွင် whitespace ခြား **Time Fields ၅ ခု + Command** ပါဝင်သည် (`15 09 5,14 * * /home/juser/bin/spmake` = လစဉ် ၅ ရက်နှင့် ၁၄ ရက် မနက် ၉:၁၅)-
+
+1. **Minute:** `0`–`59`
+2. **Hour:** `0`–`23`
+3. **Day of Month:** `1`–`31`
+4. **Month:** `1`–`12`
+5. **Day of Week:** `0`–`7` (`0` နှင့် `7` နှစ်ခုလုံး **Sunday**)
+
+*(Cron job မှ stdout/stderr ထွက်လျှင် owner ထံ email ပို့လေ့ရှိသဖြင့် မလိုချင်လျှင် `> /dev/null 2>&1` redirect လုပ်ထားနိုင်သည်။)*
+
+### 7.6.1 Installing Crontab Files <SectionRef section="7.6.1" />
+
+User တစ်ဦးချင်းစီ၏ crontabs များကို `/var/spool/cron/` အောက်တွင် သိမ်းပြီး `crontab` command ဖြင့်သာ ကိုင်တွယ်ရသည်- `crontab -l` (စာရင်းကြည့်), `crontab -e` (edit + syntax auto-check), `crontab -r` (ဖျက်)။
+
+### 7.6.2 System Crontab Files <SectionRef section="7.6.2" />
+
+System-wide tasks များအတွက် **`/etc/crontab`** နှင့် **`/etc/cron.d/*`** ကို သုံးသည်။ User crontab နှင့် အဓိကကွာခြားချက်မှာ time fields ၅ ခုနောက်၌ command မတိုင်မီ **run မည့် username field အပိုတစ်ခု** (`42 6 * * * root /usr/local/bin/cleansystem`) ပါဝင်ခြင်းဖြစ်သည်။ (`/etc/cron.daily/`, `/etc/cron.hourly/` ထဲရှိ scripts များကို `run-parts` ဖြင့် run ပေးသည်။)
+
+### 7.6.3 Timer Units (`.timer` + `.service`) <SectionRef section="7.6.3" />
+
+`systemd` timer တစ်ခုအတွက် ဖိုင် ၂ ဖိုင် (`/etc/systemd/system/loggertest.timer` + `loggertest.service`) တွဲရေးရသည်-
+
+- `.timer` ဖိုင်တွင် `OnCalendar=*-*-* *:00/20` (format: `year-month-day hour:min:sec`) နှင့် `WantedBy=timers.target` ထည့်သည်။
+- `.service` ဖိုင်တွင် **`Type=oneshot`** ကို သုံးသဖြင့် `ExecStart=` များစွာ ထည့်နိုင်ပြီး dependencies နှင့် journal start/end records များ ပိုတိကျသည်။ *(သတိ- အလွန်မြန်မြန် exit ဖြစ်သွားသော short-lived `logger` service တွင် `journald` က PID lookup မမီဘဲ `_SYSTEMD_UNIT` field လွတ်သွားနိုင်သော race condition ရှိတတ်သည်။)*
+
+### 7.6.4 `cron` vs. Timer Units <SectionRef section="7.6.4" />
+
+- **`cron` အားသာချက်:** Configuration ၁ ကြောင်းတည်းဖြင့် ရိုးရှင်းခြင်း၊ third-party software အများစုနှင့် compatibility ကောင်းခြင်း၊ regular users အတွက် သုံးရလွယ်ခြင်း။
+- **`systemd.timer` အားသာချက်:** `cgroups` ဖြင့် child processes အားလုံးကို ခြေရာခံနိုင်ခြင်း၊ `journald` logs အပြည့်အစုံရခြင်း၊ ပိုမိုစုံလင်သော timing options နှင့် `systemd` dependencies သုံးနိုင်ခြင်း။
+
+<CronFieldMatcher />
+
+---
+
+## 7.7 Scheduling One-Time Tasks with `at` <SectionRef section="7.7" />
+
+အနာဂတ်တွင် **တစ်ကြိမ်တည်း** သာ run မည့် job များအတွက် `at` ကို သုံးသည် (`at 22:30` → command ရိုက် → `Ctrl+D` ဖြင့် ပိတ်; `atq` ဖြင့် queue ကြည့်; `atrm <id>` ဖြင့် ဖျက်)။
+
+### 7.7.1 Timer Unit Equivalents (`systemd-run`) <SectionRef section="7.7.1" />
+
+Unit ဖိုင်မရေးဘဲ transient timer တစ်ကြိမ် run ရန် **`systemd-run`** ကို သုံးနိုင်သည် (`systemctl list-timers` ဖြင့် ကြည့်နိုင်)-
+
+```bash
+# တိကျသော အနာဂတ် ရက်စွဲ+အချိန် (future date မထည့်လျှင် နေ့စဉ် ထပ် run နေမည်!)
+sudo systemd-run --on-calendar='2026-12-31 18:00' /bin/echo "one-time task"
+# သို့မဟုတ် ယခုမှ မိနစ် ၃၀ အကြာ
+sudo systemd-run --on-active=30m /bin/echo "in 30 minutes"
+```
+
+---
+
+## 7.8 Timer Units Running as Regular Users <SectionRef section="7.8" />
+
+Regular user အနေဖြင့် `systemd-run --user ...` ဖြင့် user timer ဖန်တီးနိုင်သော်လည်း **user logout လုပ်လိုက်သည်နှင့် user manager ရပ်သွား၍ timer မ run တော့ပါ**။ Logout ပြီးနောက်မှာပါ user timers များ ဆက် run စေချင်လျှင် **`loginctl enable-linger`** (သို့ root အနေဖြင့် `loginctl enable-linger <user>`) ကို ဖွင့်ထားရမည်။
+
+---
+
+## 7.9 User Access Topics <SectionRef section="7.9" />
+
+### 7.9.1 User IDs and User Switching <SectionRef section="7.9.1" />
+
+User ပြောင်းခြင်း (`sudo`, `su`) သည် kernel အဆင့်တွင် process ၏ **UID ပြောင်းခြင်း** သာဖြစ်ပြီး နည်းလမ်း ၂ ခု (`setuid` executable နှင့် `setuid()` syscall family) ရှိသည်။ Kernel စည်းမျဉ်း ၃ ချက်မှာ-
+
+1. File execute permission ရှိလျှင် process တစ်ခုသည် `setuid` executable ကို run နိုင်သည်။
+2. **Root (UID 0)** အဖြစ် run နေသော process တစ်ခုသာ `setuid()` ဖြင့် မည်သည့်အခြား user ID သို့မဆို ပြောင်းနိုင်သည်။
+3. Root မဟုတ်သော process သည် `setuid()` သုံးခွင့် အလွန်တင်းကျပ်စွာ ကန့်သတ်ခံထားရသည်။
+
+### 7.9.2 Process Ownership: `euid`, `ruid`, and `saved UID` <SectionRef section="7.9.2" />
+
+Process တိုင်းတွင် UID တစ်ခုမက ရှိသည် (`ps -eo pid,euser,ruser,comm` ဖြင့် စစ်နိုင်)-
+
+- **Effective UID (<TermTooltip term="euid" meaningMy="Process တစ်ခု၏ လက်ရှိ file permissions နှင့် access rights ကို ဆုံးဖြတ်ပေးသော Effective User ID (Actor)။" sectionRef="7.9.2" /> — Actor):** Process သည် ဘယ်ဖိုင်ကို ဖတ်/ရေးခွင့်ရှိသလဲ ဆုံးဖြတ်ပေးသည်။ `setuid` binary run ချိန်တွင် binary owner (ဥပမာ root `0`) သို့ ပြောင်းသွားသည်။
+- **Real UID (`ruid` — Owner):** Process ကို စတင်ပိုင်ဆိုင်သူ (signal/kill ပို့ခွင့်ရှိသူ)။ `sudo` ကဲ့သို့ program များက `setuid()` ဖြင့် `ruid` နှင့် `euid` နှစ်ခုလုံးကို root ပြောင်းလိုက်သောကြောင့် regular user က `sudo` process ကို ပြန် kill မရခြင်းဖြစ်သည် (`/etc/sudoers` တွင် `Defaults stay_setuid` မထည့်ထားလျှင်)။
+- **Saved UID (နှင့် `fsuid`):** Process က `euid` ကို `ruid` နှင့် `saved UID` ကြား အပြန်အလှန် ပြောင်းနိုင်ရန် backup သိမ်းထားသော UID (`fsuid` သည် filesystem access အတွက် သီးသန့် Linux UID ဖြစ်ပြီး အသုံးနည်းသည်)။
+
+<Warning title="setuid-root Binaries Security Caution" sectionRef="7.9.2">
+`bash` ကဲ့သို့ shell ကို `setuid-root` ပေးမိပါက မည်သည့် local user မဆို root ဖြစ်သွားမည်။ ထို့အပြင် `setuid-root` program တစ်ခုခုတွင် bug ရှိပါက local privilege escalation တိုက်ခိုက်ခံရနိုင်သဖြင့် စနစ်ထဲတွင် `setuid` permissions ရှိသော programs အရေအတွက်ကို အနည်းဆုံးထားရမည်။
+</Warning>
+
+<UidSwitching />
+
+### 7.9.3 User Identification, Authentication, and Authorization <SectionRef section="7.9.3" />
+
+- **Identification (ဘယ်သူလဲ):** Username / UID သတ်မှတ်ခြင်း။
+- **Authentication (ဟုတ်မှန်ကြောင်း သက်သေပြခြင်း):** Password / SSH key / 2FA စစ်ဆေးခြင်း — **100% user space** တွင် ဖြစ်သည် (kernel သည် username/password ကို လုံးဝမသိပါ)။
+- **Authorization (ဘာလုပ်ခွင့်ရှိသလဲ):** Kernel က numeric UID/GID နှင့် file permissions / `setuid()` rules များဖြင့် ထိန်းချုပ်သည်။
+
+### 7.9.4 Using Libraries for User Information (`getpwuid()`) <SectionRef section="7.9.4" />
+
+Program တိုင်းက `/etc/passwd` ကို ကိုယ်တိုင် parse မလုပ်ဘဲ standard C shared library ၏ **`getpwuid()`** (NSS — Name Service Switch) ကို ခေါ်သုံးသဖြင့် application များကို recompile မလုပ်ဘဲ local `/etc/passwd` မှ LDAP/SSSD network directory သို့ ပြောင်းနိုင်သည်။ သို့သော် traditional password verification တွင် system-wide encryption, smart cards, 2FA စသည်တို့ကို ထည့်ရခက်ခဲသဖြင့် PAM ပေါ်ပေါက်လာခဲ့သည်။
+
+---
+
+## 7.10 Pluggable Authentication Modules (`PAM`) <SectionRef section="7.10" />
+
+1995 တွင် Sun Microsystems စတင်ခဲ့သော **<TermTooltip term="PAM" meaningMy="Pluggable Authentication Modules: applications များက dynamically loadable .so modules (pam_unix.so, 2FA စသည်) ဖြင့် authentication/authorization ကို ပြောင်းလွယ်ပြင်လွယ် စီမံနိုင်သော Linux စနစ်။" sectionRef="7.10" />** သည် dynamically loadable shared object modules (ဥပမာ `pam_unix.so`) များဖြင့် authentication နှင့် service authorization ကို ခွဲထုတ်စီမံပေးသည်။
+
+### 7.10.1 PAM Configuration (`/etc/pam.d`) <SectionRef section="7.10.1" />
+
+PAM config ဖိုင်များကို `/etc/pam.d/` (`sshd`, `login`, `sudo`, `passwd`, `chsh`) တွင် ထားပြီး တစ်ကြောင်းလျှင် **`<function-type> <control-flag> <module> [arguments]`** ပုံစံဖြင့် ရေးသည်-
+
+#### Function Types ၄ မျိုး (High-level Goals)
+
+1. **`auth`:** User ဟုတ်မှန်ကြောင်း သက်သေပြခြင်း (password/2FA စစ်)။
+2. **`account`:** Account သက်တမ်းမကုန်သေးကြောင်းနှင့် ဝန်ဆောင်မှုသုံးခွင့်ရှိမရှိ စစ်ခြင်း (authorization)။
+3. **`session`:** Login session စ/ဆုံးချိန် လုပ်ဆောင်ချက်များ (MOTD ပြခြင်း, home mount, resource limits)။
+4. **`password`:** User password အသစ် ပြောင်းလဲခြင်း (`pam_unix.so` သည် `auth` တွင် စစ်ပြီး `password` တွင် သတ်မှတ်သည်)။
+
+#### Stacked Control Flags ၃ မျိုး (Simple Syntax)
+
+1. **`sufficient`:** ဤ rule **အောင်မြင်လျှင်** ချက်ချင်း pass ပြန်ပြီး ကျန် rules များကို ဆက်မစစ်တော့ပါ။ ရှုံးလျှင် အောက် rule သို့ ဆက်သွားသည်။
+2. **`requisite`:** ဤ rule **ရှုံးလျှင်** ချက်ချင်း fail ပြန်ပြီး stack ကို ရပ်လိုက်သည်။ အောင်မြင်လျှင် အောက်သို့ ဆက်သွားသည်။
+3. **`required`:** ဤ rule ရှုံးသော်လည်း **ကျန် rules များအားလုံး ဆုံးအောင် ဆက်စစ်ပြီးမှ** နောက်ဆုံးတွင် fail ပြန်ပေးသည် (attacker ကို ဘယ်အဆင့်မှာ ရှုံးသွားမှန်း မသိစေရန် အသုံးဝင်)။
+
+*(Module argument ဥပမာ- `pam_unix.so nullok` သည် password မရှိသော user ကို ခွင့်ပြုသည်; default မှာ deny ဖြစ်သည်။)*
+
+<Chapter7HeroScenes />
+
+### 7.10.2 Tips on PAM Configuration Syntax <SectionRef section="7.10.2" />
+
+- စနစ်ထဲရှိ PAM modules များရှာရန် `man -k pam_` ကို သုံးပါ။
+- `/etc/pam.d/` ဖိုင်အများစုသည် distro tools များက auto-generate လုပ်ထားသဖြင့် မပြင်မီ ဖိုင်ထိပ်မှ comments များကို အရင်ဖတ်ပါ။
+- **`/etc/pam.d/other`:** ကိုယ်ပိုင် PAM config မရှိသော application များအတွက် default fallback (ပုံမှန်အားဖြင့် deny all) ဖြစ်သည်။
+- `@include` (သို့ Rocky/RHEL တွင် `include`/`substack`) ဖြင့် common PAM stacks များကို မျှဝေသုံးပြီး၊ `/etc/security/` ထဲတွင် per-user restrictions (`limits.conf` စသည်) ထားသည်။
+
+<BeyondBook title="Rocky Linux တွင် PAM ကို authselect ဖြင့် စီမံခြင်း">
+Rocky Linux / RHEL 9 တွင် `/etc/pam.d/system-auth` နှင့် `/etc/pam.d/password-auth` တို့ကို `authselect` tool က auto-generate လုပ်ထားသည်။ ထို့ကြောင့် ထိုဖိုင်များကို လက်ဖြင့်တိုက်ရိုက်မပြင်ဘဲ `authselect current` ဖြင့် စစ်ဆေးစီမံရသည်။
+</BeyondBook>
+
+### 7.10.3 PAM and Passwords <SectionRef section="7.10.3" />
+
+`/etc/login.defs` သည် ရှေးဟောင်း shadow password suite ၏ config ဖြစ်ပြီး PAM စနစ်တွင် password hashing algorithm (ဥပမာ `sha512` သို့ `yescrypt`) ကို `/etc/pam.d/` ထဲရှိ `password ... pam_unix.so` လိုင်း (`grep password.*unix /etc/pam.d/*`) က သတ်မှတ်သည်။ Login ဝင်၍ verify လုပ်ချိန် (`auth`) တွင်မူ `pam_unix.so` သည် `libcrypt` မှတစ်ဆင့် `/etc/shadow` hash prefix ကို ကြည့်၍ algorithm ကို အလိုအလျောက် စစ်ဆေးပေးသည်။
+
+---
+
+## 7.11 Looking Forward <SectionRef section="7.11" />
+
+Chapter 7 တွင် user space ၏ အဓိက configuration များဖြစ်သော logging, `/etc`, users/groups, time, `cron`/timers, `setuid`, နှင့် PAM တို့ကို အပြည့်အစုံ လေ့လာပြီးပြီဖြစ်သည်။ **Chapter 8 (A Closer Look at Processes and Resource Utilization)** တွင် kernel အတွင်းသို့ ပြန်ဝင်၍ `top`, `lsof`, `strace`, threads, page faults, virtual memory, နှင့် `cgroups v2` တို့ကို ဆက်လက်လေ့လာကြမည်။
+
+---
+
+## Chapter 7 Summary (What to keep)
+
+1. **System Logging (`journalctl` & `logrotate`):** ပြဿနာဖြစ်တိုင်း `journalctl` (`-S`, `-u`, `-b`, `-k`, `-p 0..7`, `-f`) ဖြင့် စစ်ပါ။ Plaintext logs များကို `logrotate` က rename လုပ်ပြီး open fd သည် renamed inode ထဲ ဆက်ရေးသည်; `journald` သည် ကိုယ်တိုင် size/age cleanup လုပ်သည်။
+2. **`/etc` & User Files:** `/etc/*.d/` drop-ins များသည် upgrade overwrite ကို ကာကွယ်သည်။ `/etc/passwd` (7 fields, `x` → `/etc/shadow`, blank `::` လုံးဝမထားရ), `/etc/group` (4 fields), နှင့် တိုက်ရိုက်မပြင်ဘဲ `useradd`/`passwd`/`vipw` ကိုသာ သုံးပါ။
+3. **Time & Scheduling:** Kernel သည် Unix Epoch seconds (`date +%s`) ကိုသာ သိမ်းပြီး `/etc/localtime` + `TZ` က local time ပြောင်းပေးသည် (RTC ကို UTC ထား၍ `chronyd`/`timesyncd` ဖြင့် sync လုပ်ပါ)။ Recurring jobs အတွက် 5-field `cron` (`/etc/crontab` တွင် extra username field ပါ) သို့မဟုတ် `systemd` `.timer` + `Type=oneshot` `.service` (ad-hoc `systemd-run`, user timers အတွက် `loginctl enable-linger`) ကို သုံးပါ။
+4. **UIDs & `setuid`:** `euid` (actor/permissions) vs `ruid` (owner/signals) နှင့် `saved UID` ကို ခွဲခြားသိပါ; `setuid-root` binaries များကို အနည်းဆုံးထားပါ။
+5. **PAM Architecture:** `/etc/pam.d/` တွင် `auth`/`account`/`session`/`password` functions ၄ မျိုးနှင့် `sufficient` (အောင်လျှင်ချက်ချင်းပြီး), `requisite` (ရှုံးလျှင်ချက်ချင်းရပ်), `required` (ရှုံးသော်လည်း stack ဆုံးအောင်ဆက်စစ်ပြီးမှ fail) control flags ၃ မျိုးဖြင့် flexible authentication တည်ဆောက်ထားသည်။

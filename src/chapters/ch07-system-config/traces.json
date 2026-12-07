@@ -1,0 +1,96 @@
+[
+  {
+    "id": "trace.ch07.journalctl",
+    "command": "journalctl -b -p 0..4 -n 15 --no-pager",
+    "sectionRef": "7.1.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`journalctl` သည် `/var/log/journal` (သို့ `/run/log/journal`) ရှိ indexed binary journal ဖိုင်များကို ဖွင့်၍ current boot (`-b`) နှင့် severity 0–4 (`-p 0..4`) အလိုက် စစ်ထုတ်သည်။",
+        "whyMy": "Plaintext grep မလိုဘဲ trusted metadata fields များဖြင့် မြန်ဆန်တိကျစွာ log ရှာနိုင်ရန်။",
+        "verifyWith": "journalctl -b -p 0..4 -n 15 --no-pager",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "VFS မှတစ်ဆင့် binary journal files များကို memory-map လုပ်ဖတ်ပြီး human-readable timestamps ဖြင့် terminal သို့ ထုတ်ပြသည်။",
+        "whyMy": "Log ဖိုင်ကြီးများကို အကုန်မဖတ်ဘဲ index ဖြင့် တိုက်ရိုက်ခုန်ဖတ်နိုင်ရန်။",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch07.passwd-group",
+    "command": "getent passwd root && id",
+    "sectionRef": "7.3.1",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`getent` နှင့် `id` သည် standard C library (`getpwuid()` / NSS) မှတစ်ဆင့် `/etc/passwd` နှင့် `/etc/group` ကို ဖတ်၍ UID/GID နှင့် usernames ကို map လုပ်ပြသည်။",
+        "whyMy": "Program များက `/etc/passwd` ကို ကိုယ်တိုင် parse မလုပ်ဘဲ shared library မှတစ်ဆင့် ဖတ်ခြင်းဖြင့် LDAP/SSSD နှင့်ပါ တွဲသုံးနိုင်ရန်။",
+        "verifyWith": "getent passwd root && id",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`id` သည် `geteuid()`, `getuid()`, `getgroups()` syscalls များဖြင့် kernel မှ numeric IDs များကို တောင်းယူသည်။",
+        "whyMy": "Kernel သည် numeric UID/GID များကိုသာ သိရှိပြီး usernames များကို user space တွင်သာ translate လုပ်သောကြောင့်။",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch07.time-tz",
+    "command": "date +%s && timedatectl status",
+    "sectionRef": "7.5.1",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`date +%s` သည် `clock_gettime()` syscall ဖြင့် kernel ၏ Unix Epoch seconds (1970-01-01 UTC မှစသော စက္ကန့်) ကို တိုက်ရိုက်ဖတ်သည်။",
+        "whyMy": "Kernel clock သည် timezone-free epoch seconds အဖြစ်သာ ထိန်းသိမ်းထားကြောင်း မြင်ရန်။",
+        "verifyWith": "date +%s && timedatectl status",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`timedatectl` သည် `/etc/localtime` timezone link နှင့် `chronyd` / NTP sync status ကို စစ်ဆေးပြသသည်။",
+        "whyMy": "Hardware RTC (UTC), local timezone, နှင့် NTP synchronization မှန်ကန်ကြောင်း အတည်ပြုရန်။",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch07.timers",
+    "command": "systemctl list-timers --all --no-pager | head -n 15",
+    "sectionRef": "7.6.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`systemctl list-timers` သည် `systemd` PID 1 ထံမှ active `.timer` units များ၏ NEXT run time, LAST run time နှင့် တွဲဖက် `.service` unit များကို ပြသည်။",
+        "whyMy": "Rocky Linux တွင် `logrotate.timer` ကဲ့သို့ periodic tasks များ မည်သည့်အချိန် run မည်ကို စစ်ဆေးရန်။",
+        "verifyWith": "systemctl list-timers --all --no-pager | head -n 15",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch07.uid-pam",
+    "command": "ps -eo pid,euser,ruser,comm | head -n 15 && ls /etc/pam.d/ | head -n 12",
+    "sectionRef": "7.9.2",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`ps` သည် `/proc/<pid>/status` မှ process တစ်ခုစီ၏ Effective UID (`euser`) နှင့် Real UID (`ruser`) ကို ဖတ်ပြသည်။",
+        "whyMy": "ပုံမှန် processes များတွင် `euid == ruid` ဖြစ်ပြီး `setuid` binaries များတွင် ကွဲပြားနိုင်ကြောင်း မြင်ရန်။",
+        "verifyWith": "ps -eo pid,euser,ruser,comm | head -n 15",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`/etc/pam.d/` directory ထဲတွင် `login`, `sshd`, `sudo`, `passwd`, `other` စသော application-specific PAM stacks များကို တွေ့ရသည်။",
+        "whyMy": "Authentication logic ကို application တိုင်းထဲ hardcode မလုပ်ဘဲ PAM modules များဖြင့် ခွဲထုတ်ထားပုံကို စစ်ဆေးရန်။",
+        "beyondBook": false
+      }
+    ]
+  }
+]
