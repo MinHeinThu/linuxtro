@@ -68,7 +68,8 @@ export type LabExpectRule = z.infer<typeof LabExpectRule>;
 export const LabStep = z.object({
   id: z.string().min(1),
   titleMy: z.string().min(1),
-  command: z.string().min(1),
+  setup: z.string().min(1).optional(), // Phase 1 (Red Hat style): breaks or prepares VM state
+  command: z.string().min(1), // Phase 2: solve & verify command
   runAs: z.enum(["user", "root"]),
   risk: Risk,
   tier: LabEnvTier.optional(), // Inherits Lab.tier when omitted

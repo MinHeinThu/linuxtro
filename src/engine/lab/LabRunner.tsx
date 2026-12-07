@@ -45,6 +45,8 @@ function LabStepCard({
     hints: string[];
   } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [setupCopied, setSetupCopied] = useState(false);
+  const [cleanCopied, setCleanCopied] = useState(false);
 
   const effectiveTier = step.tier ?? lab.tier;
   const promptChar = step.runAs === "root" ? "#" : "$";
@@ -79,6 +81,24 @@ function LabStepCard({
     }
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1200);
+  };
+
+  const handleCopySetup = () => {
+    if (!step.setup) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(step.setup);
+    }
+    setSetupCopied(true);
+    window.setTimeout(() => setSetupCopied(false), 1200);
+  };
+
+  const handleCopyClean = () => {
+    if (step.cleanup.length === 0) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(step.cleanup.join(" && "));
+    }
+    setCleanCopied(true);
+    window.setTimeout(() => setCleanCopied(false), 1200);
   };
 
   const handleValidate = () => {
@@ -122,7 +142,28 @@ function LabStepCard({
 
       <h3>{step.titleMy}</h3>
 
-      {/* Guided Mode: Predict -> Unlock flow */}
+      {/* Phase 1: Setup (Red Hat 3-phase lab — always visible even in Exam Mode) */}
+      {step.setup ? (
+        <div style={{ marginBottom: 12 }} data-testid="lab-setup-phase">
+          <div style={{ fontFamily: "var(--mono)", fontSize: "0.76rem", color: "var(--accent)", marginBottom: 4 }}>
+            PHASE 1 · SETUP (VM တွင် အရင် run ၍ lab အခြေအနေ ပြင်ဆင်/ဖျက်ပါ)
+          </div>
+          <div className="code-line">
+            <code>
+              {promptChar} {step.setup}
+            </code>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={handleCopySetup}
+            >
+              {setupCopied ? "Copied" : "Copy Setup"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Phase 2: Solve — Guided Mode (Predict -> Unlock) or Exam Mode (No Spoilers) */}
       {!isExam ? (
         <div className="lab-predict-box">
           <p style={{ marginTop: 0 }}>
@@ -236,10 +277,22 @@ function LabStepCard({
         />
 
         <div className="card-footer">
-          <div style={{ fontFamily: "var(--mono)", fontSize: "0.78rem", color: "var(--fg-2)" }}>
-            {step.cleanup.length > 0
-              ? `cleanup: ${step.cleanup.join(" ; ")}`
-              : "cleanup: none (read-only)"}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: "0.78rem", color: "var(--fg-2)" }}>
+            <span>
+              {step.cleanup.length > 0
+                ? `PHASE 3 · CLEAN: ${step.cleanup.join(" && ")}`
+                : "PHASE 3 · CLEAN: none (read-only)"}
+            </span>
+            {step.cleanup.length > 0 ? (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ padding: "2px 8px", fontSize: "0.74rem" }}
+                onClick={handleCopyClean}
+              >
+                {cleanCopied ? "Copied" : "Copy Clean"}
+              </button>
+            ) : null}
           </div>
           <button
             type="button"
