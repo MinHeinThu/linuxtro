@@ -102,4 +102,31 @@ describe("OutputValidator & LabRunner", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Output မှန်ကန်ပါသည်။");
     expect(useProgressStore.getState().labSteps["L4.4.1"].completed).toBe(true);
   });
+
+  it("shows clear unlocked banner after Confirm Prediction & Unlock and supports Exam Mode", () => {
+    render(
+      <LabRunner
+        lab={sampleLab}
+        tracesById={new Map([[sampleTrace.id, sampleTrace]])}
+      />
+    );
+
+    const predictInput = screen.getByPlaceholderText(/သင်ထင်မြင်ချက်/i);
+    fireEvent.change(predictInput, { target: { value: "mount ဖြစ်သွားမည်" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Confirm Prediction & Unlock/i })
+    );
+    expect(screen.getByTestId("lab-unlocked-banner")).toHaveTextContent("Unlocked");
+
+    // Switch to Exam Mode -> command should be hidden
+    fireEvent.click(screen.getByRole("button", { name: /Exam Mode/i }));
+    expect(screen.getByTestId("exam-hidden-cmd")).toBeInTheDocument();
+
+    const textarea = screen.getByPlaceholderText(/Rocky Linux VM/i);
+    fireEvent.change(textarea, {
+      target: { value: "/mnt /dev/loop0p1 ext4 rw" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Validate Output" }));
+    expect(screen.getByRole("status")).toHaveTextContent("solved independently");
+  });
 });

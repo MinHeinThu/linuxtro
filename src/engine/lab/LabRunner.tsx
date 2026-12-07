@@ -17,15 +17,19 @@ export interface LabRunnerProps {
   ) => ReactNode;
 }
 
+type LabMode = "guided" | "exam";
+
 function LabStepCard({
   lab,
   step,
   trace,
+  mode,
   renderScene,
 }: {
   lab: Lab;
   step: LabStep;
   trace?: CommandTrace;
+  mode: LabMode;
   renderScene?: LabRunnerProps["renderScene"];
 }) {
   const recordLabStep = useProgressStore((s) => s.recordLabStep);
@@ -35,6 +39,7 @@ function LabStepCard({
   const [unlocked, setUnlocked] = useState(Boolean(saved));
   const [predictedFlag, setPredictedFlag] = useState(saved?.predicted ?? false);
   const [pastedOutput, setPastedOutput] = useState(saved?.lastOutput ?? "");
+  const [hintRevealed, setHintRevealed] = useState(false);
   const [validation, setValidation] = useState<{
     passed: boolean;
     hints: string[];
@@ -43,6 +48,8 @@ function LabStepCard({
 
   const effectiveTier = step.tier ?? lab.tier;
   const promptChar = step.runAs === "root" ? "#" : "$";
+  const isExam = mode === "exam";
+  const canSubmitOutput = isExam || unlocked;
 
   const handleConfirmPredict = () => {
     setPredictedFlag(true);
@@ -79,7 +86,7 @@ function LabStepCard({
     setValidation(res);
     if (res.passed) {
       recordLabStep(step.id, {
-        predicted: predictedFlag,
+        predicted: isExam ? true : predictedFlag,
         completed: true,
         simulated: lab.simulatedFallback,
         lastOutput: pastedOutput,
@@ -102,66 +109,113 @@ function LabStepCard({
         >
           risk: {step.risk}
         </span>
+        <span className="pill">runAs: {step.runAs}</span>
         <span className="pill">capturedOn: {step.capturedOn}</span>
         {step.beyondBook ? <BeyondBookBadge /> : null}
         {lab.simulatedFallback ? (
           <span className="pill warn">simulated-only</span>
         ) : null}
+        {isExam ? (
+          <span className="pill danger">EXAM MODE · No Command</span>
+        ) : null}
       </div>
 
       <h3>{step.titleMy}</h3>
 
-      {/* 1-2. Brief & Predict */}
-      <div className="lab-predict-box">
-        <p style={{ marginTop: 0 }}>
-          <strong>Predict:</strong> {step.predictPromptMy}
-        </p>
-        <input
-          type="text"
-          className="lab-input"
-          placeholder="မြန်မာ သို့မဟုတ် English ဖြင့် သင်ထင်မြင်ချက် ရေးပြီး Enter နှိပ်ပါ..."
-          value={prediction}
-          onChange={(e) => setPrediction(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && prediction.trim()) {
-              handleConfirmPredict();
-            }
-          }}
-        />
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-          <button
-            type="button"
-            className="btn"
-            disabled={!prediction.trim()}
-            onClick={handleConfirmPredict}
-          >
-            ✓ Confirm Prediction &amp; Unlock
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={handleSkipPredict}
-          >
-            Skip Predict (marks predicted: false)
-          </button>
+      {/* Guided Mode: Predict -> Unlock flow */}
+      {!isExam ? (
+        <div className="lab-predict-box">
+          <p style={{ marginTop: 0 }}>
+            <strong>Predict:</strong> {step.predictPromptMy}
+          </p>
+          <input
+            type="text"
+            className="lab-input"
+            placeholder="မြန်မာ သို့မဟုတ် English ဖြင့် သင်ထင်မြင်ချက် ရေးပြီး Enter နှိပ်ပါ..."
+            value={prediction}
+            onChange={(e) => setPrediction(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && prediction.trim()) {
+                handleConfirmPredict();
+              }
+            }}
+          />
+          {!unlocked ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+              <button
+                type="button"
+                className="btn"
+                disabled={!prediction.trim()}
+                onClick={handleConfirmPredict}
+              >
+                ✓ Confirm Prediction &amp; Unlock
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={handleSkipPredict}
+              >
+                Skip Predict (marks predicted: false)
+              </button>
+            </div>
+          ) : (
+            <div
+              className="callout good-to-know"
+              style={{ marginTop: 10, marginBottom: 0, padding: "10px 14px" }}
+              data-testid="lab-unlocked-banner"
+            >
+              <strong>
+                ✓ Unlocked{" "}
+                {predictedFlag
+                  ? "(Prediction မှတ်တမ်းတင်ပြီး)"
+                  : "(Skipped prediction)"}
+              </strong>{" "}
+              — ယခု အောက်ပါ command ကို Rocky Linux VM တွင် run ပြီး output ကို paste လုပ်၍ Validate Output နှိပ်နိုင်ပါပြီ။
+            </div>
+          )}
         </div>
-      </div>
+      ) : (
+        <div className="callout" style={{ marginTop: 8, marginBottom: 12 }}>
+          <div className="callout-title">Hands-On Exam Objective (Command Hidden)</div>
+          <p style={{ margin: "4px 0 0" }}>
+            {step.predictPromptMy}
+          </p>
+          <p style={{ margin: "6px 0 0", fontSize: "0.84rem", color: "var(--fg-2)" }}>
+            Command အပြည့်အစုံ မကြည့်ဘဲ သင့် Rocky Linux VM ပေါ်တွင် ကိုယ်တိုင်စဉ်းစား run ပြီး ရလာသော terminal output ကို အောက်တွင် paste လုပ်ကာ Validate Output နှိပ်၍ စစ်ဆေးပါ။
+          </p>
+        </div>
+      )}
 
-      {/* 3-5. Run, Paste, Validate */}
+      {/* Run, Paste, Validate */}
       <div style={{ marginTop: 14 }}>
-        <div className="code-line">
-          <code>
-            {promptChar} {step.command}
-          </code>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={!unlocked}
-            onClick={handleCopy}
-          >
-            {copied ? "Copied" : "Copy"}
-          </button>
-        </div>
+        {!isExam || hintRevealed ? (
+          <div className="code-line">
+            <code>
+              {promptChar} {step.command}
+            </code>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!canSubmitOutput}
+              onClick={handleCopy}
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
+        ) : (
+          <div className="code-line" data-testid="exam-hidden-cmd">
+            <code style={{ color: "var(--fg-2)" }}>
+              {promptChar} [Command hidden in Exam Mode — solve on your Rocky Linux VM]
+            </code>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setHintRevealed(true)}
+            >
+              Reveal Command Hint
+            </button>
+          </div>
+        )}
 
         {step.installHintMy ? (
           <p style={{ fontSize: "0.84rem", color: "var(--fg-2)", margin: "6px 0 0" }}>
@@ -171,11 +225,11 @@ function LabStepCard({
 
         <textarea
           className="terminal-input"
-          disabled={!unlocked}
+          disabled={!canSubmitOutput}
           value={pastedOutput}
           onChange={(e) => setPastedOutput(e.target.value)}
           placeholder={
-            unlocked
+            canSubmitOutput
               ? "Rocky Linux VM မှ output ကို ဤနေရာတွင် paste လုပ်ပါ..."
               : "အပေါ်မှ Predict ဖြေ (သို့) Skip Predict နှိပ်ပြီးမှ Output ထည့်နိုင်ပါမည်..."
           }
@@ -190,7 +244,7 @@ function LabStepCard({
           <button
             type="button"
             className="btn"
-            disabled={!unlocked}
+            disabled={!canSubmitOutput}
             onClick={handleValidate}
           >
             Validate Output
@@ -206,14 +260,18 @@ function LabStepCard({
             }}
           >
             {validation.passed
-              ? "✓ Output မှန်ကန်ပါသည်။"
+              ? isExam
+                ? hintRevealed
+                  ? "✓ Output မှန်ကန်ပါသည်။ (Exam Pass — with command hint)"
+                  : "✓ Output မှန်ကန်ပါသည်။ (Exam Pass — solved independently without command!)"
+                : "✓ Output မှန်ကန်ပါသည်။"
               : `✗ ${validation.hints.join(" | ")}`}
           </div>
         ) : null}
       </div>
 
-      {/* 6. Animate (TraceReplay) */}
-      {unlocked && trace ? (
+      {/* Animate (TraceReplay) — shown after unlock in Guided Mode, or after passing in Exam Mode */}
+      {((!isExam && unlocked) || (isExam && validation?.passed)) && trace ? (
         <div style={{ marginTop: 18 }}>
           <TraceReplay
             trace={trace}
@@ -228,7 +286,7 @@ function LabStepCard({
         </div>
       ) : null}
 
-      {/* 7. Break it */}
+      {/* Break it */}
       {step.breakItMy ? (
         <div className="callout warning" style={{ marginBottom: 0 }}>
           <div className="callout-title">Break It Experiment</div>
@@ -240,18 +298,50 @@ function LabStepCard({
 }
 
 /**
- * 8-step interactive VM lab runner (§7.1).
+ * Interactive Rocky Linux Lab Runner with Guided Mode (Predict -> Run -> Validate -> TraceReplay)
+ * and Certification-Style Exam Mode (hides commands so learners solve independently).
  */
 export function LabRunner({ lab, tracesById, renderScene }: LabRunnerProps) {
+  const [mode, setMode] = useState<LabMode>("guided");
+
   return (
     <section className="lab-runner" aria-label={lab.titleMy}>
-      <div className="pill-row">
-        <span className="pill accent">Lab {lab.id}</span>
-        {lab.sectionRefs.map((ref) => (
-          <SectionRef key={ref} section={ref} />
-        ))}
-        <span className="pill">requires: {lab.requires.join(", ") || "none"}</span>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+          gap: 10,
+          marginBottom: 8,
+        }}
+      >
+        <div className="pill-row" style={{ marginBottom: 0 }}>
+          <span className="pill accent">Lab {lab.id}</span>
+          {lab.sectionRefs.map((ref) => (
+            <SectionRef key={ref} section={ref} />
+          ))}
+          <span className="pill">requires: {lab.requires.join(", ") || "none"}</span>
+        </div>
+
+        <div className="player-controls" role="group" aria-label="Lab mode">
+          <button
+            type="button"
+            className={`btn btn-ghost${mode === "guided" ? " active-toggle" : ""}`}
+            onClick={() => setMode("guided")}
+          >
+            Guided Lab
+          </button>
+          <button
+            type="button"
+            className={`btn btn-ghost${mode === "exam" ? " active-toggle" : ""}`}
+            onClick={() => setMode("exam")}
+          >
+            Exam Mode (No Command)
+          </button>
+        </div>
       </div>
+
       <h3>{lab.titleMy}</h3>
       <div style={{ display: "grid", gap: 16 }}>
         {lab.steps.map((step) => (
@@ -260,6 +350,7 @@ export function LabRunner({ lab, tracesById, renderScene }: LabRunnerProps) {
             lab={lab}
             step={step}
             trace={tracesById.get(step.traceId)}
+            mode={mode}
             renderScene={renderScene}
           />
         ))}
