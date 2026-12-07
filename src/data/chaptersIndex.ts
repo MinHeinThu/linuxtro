@@ -48,7 +48,7 @@ export const CHAPTERS_INDEX: ChapterSummary[] = [
     titleEn: "Disks and Filesystems",
     subtitleMy: "Partitions, VFS, mount, UUID, fstab, fsck, LVM နှင့် inodes",
     threeDTier: "hero",
-    status: "gold-standard-next",
+    status: "planned",
   },
   {
     chapter: 5,

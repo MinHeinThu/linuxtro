@@ -84,9 +84,9 @@
 
 - [x] **T4.0** — Chapter 0: Preface (`ch00-preface`)  
   `feat(ch00): add preface guide, rocky preflight intro, and safety quiz`
-- [ ] **T4.1** — Chapter 1: The Big Picture (`ch01-big-picture`)  
+- [x] **T4.1** — Chapter 1: The Big Picture (`ch01-big-picture`)  
   `feat(ch01): add big picture content, kernel stack hero 3d, labs, and quizzes`
-- [ ] **T4.3** — Chapter 3: Devices (`ch03-devices`)  
+- [x] **T4.3** — Chapter 3: Devices (`ch03-devices`)  
   `feat(ch03): add devices content, driver stack 3d, udev labs, and quizzes`
 - [ ] **T5.2** — Chapter 2: Basic Commands and Directory Hierarchy (`ch02-commands-and-fhs`)  
   `feat(ch02): add commands, fhs directory tree 3d, labs, and quizzes`

@@ -1,0 +1,243 @@
+[
+  {
+    "id": "l3-dev-null",
+    "titleMy": "Device file interface ကို စမ်းသပ်ခြင်း",
+    "sectionRefs": ["3.1"],
+    "tier": "A",
+    "requires": [],
+    "steps": [
+      {
+        "id": "L3.1",
+        "titleMy": "/dev အောက် device files နှင့် /dev/null ကို စမ်းရန်",
+        "command": "ls -l /dev | head -n 10; echo hi > /dev/null; echo exit:$?",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux တွင် coreutils/util-linux 기본 ပါရှိသည်။",
+        "predictPromptMy": "`echo hi > /dev/null` ပြီးနောက် exit code ဘာဖြစ်မလဲ၊ /dev/null က ဘာလုပ်ပေးသလဲ?",
+        "expect": [
+          { "kind": "contains", "value": "/dev", "hintMy": "output ထဲတွင် /dev listing ကို မြင်ရပါမည်။" },
+          { "kind": "contains", "value": "exit:0", "hintMy": "command သည် အောင်မြင်သင့်ပြီး exit:0 ကို မြင်ရပါမည်။" }
+        ],
+        "traceId": "t3.dd-dev-zero",
+        "animation": { "scene": "KernelStackScene", "phases": ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"] },
+        "breakItMy": "`echo hi > /dev/not-a-real-device` ကို run ကြည့်ပြီး error message ကို ဖတ်ကြည့်ပါ။",
+        "cleanup": [],
+        "verifyWith": "ls -l /dev/null",
+        "capturedOn": "Simulated (pending real Rocky Linux 9.x VM capture)"
+      }
+    ],
+    "simulatedFallback": true
+  },
+  {
+    "id": "l3-dd-zero",
+    "titleMy": "dd ဖြင့် block copy လုပ်ခြင်း",
+    "sectionRefs": ["3.3"],
+    "tier": "A",
+    "requires": [],
+    "steps": [
+      {
+        "id": "L3.2",
+        "titleMy": "/dev/zero မှ 1KiB file ဖန်တီးရန်",
+        "command": "dd if=/dev/zero of=/tmp/hlw-dd-test bs=1024 count=1 status=none; ls -lh /tmp/hlw-dd-test",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux တွင် dd (coreutils) ပါရှိသည်။",
+        "predictPromptMy": "output file size ကို ဘယ်လောက်မြင်ရမလဲ?",
+        "expect": [
+          { "kind": "regex", "value": "1\\.0K|1024", "hintMy": "file size 1.0K သို့မဟုတ် 1024 bytes အနီးတဝိုက် ဖြစ်သင့်သည်။" }
+        ],
+        "traceId": "t3.dd-dev-zero",
+        "animation": { "scene": "MajorMinorMap", "phases": ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"] },
+        "breakItMy": "`count=2` လုပ်ကြည့်ပြီး file size ပြောင်းလဲမှုကို စစ်ပါ။",
+        "cleanup": ["rm -f /tmp/hlw-dd-test"],
+        "verifyWith": "stat -c '%n %s' /tmp/hlw-dd-test",
+        "capturedOn": "Simulated (pending real Rocky Linux 9.x VM capture)"
+      }
+    ],
+    "simulatedFallback": true
+  },
+  {
+    "id": "l3-sysfs-block",
+    "titleMy": "sysfs မှ major:minor နှင့် device path စစ်ခြင်း",
+    "sectionRefs": ["3.2", "3.4.1"],
+    "tier": "A",
+    "requires": [],
+    "steps": [
+      {
+        "id": "L3.3",
+        "titleMy": "/sys/block မှ device major:minor ကိုကြည့်ရန်",
+        "command": "ls /sys/block | head -n 10; echo '---'; cat /sys/block/*/dev 2>/dev/null | head -n 10",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "sysfs သည် Rocky Linux VM တွင် များသောအားဖြင့် mount လုပ်ထားပြီးသားဖြစ်သည်။",
+        "predictPromptMy": "major:minor format ကို ဘယ်ပုံစံမြင်မလဲ (ဥပမာ 8:0)?",
+        "expect": [
+          { "kind": "regex", "value": "[0-9]+:[0-9]+", "hintMy": "major:minor format (ဥပမာ 8:0) ကို တွေ့ရပါမည်။" }
+        ],
+        "traceId": "t3.udevadm-info",
+        "animation": { "scene": "SysfsPathDecode", "phases": ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"] },
+        "breakItMy": "`cat /sys/block/notexist/dev` ကို run ကြည့်ပြီး kernel/sysfs error ကို စစ်ပါ။",
+        "cleanup": [],
+        "verifyWith": "ls /sys/block",
+        "capturedOn": "Simulated (pending real Rocky Linux 9.x VM capture)"
+      }
+    ],
+    "simulatedFallback": true
+  },
+  {
+    "id": "l3-udevadm-info",
+    "titleMy": "udevadm info ဖြင့် device attributes စစ်ခြင်း",
+    "sectionRefs": ["3.5.3", "3.6.2"],
+    "tier": "B",
+    "requires": ["root"],
+    "steps": [
+      {
+        "id": "L3.4",
+        "titleMy": "storage device တစ်ခု၏ udev attributes ကို ကြည့်ရန်",
+        "command": "sudo udevadm info --query=all --name=/dev/sda | head -n 40",
+        "runAs": "root",
+        "risk": "needs-root",
+        "tier": "B",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux တွင် udevadm သည် systemd-udev package နှင့် ပါတတ်သည်။ `/dev/sda` မရှိပါက `lsblk` ဖြင့်ရှိသော disk ကိုရွေးပါ။",
+        "predictPromptMy": "output ထဲတွင် DEVNAME, DEVPATH, SUBSYSTEM စသည့် field များ တွေ့မလား?",
+        "expect": [
+          { "kind": "regex", "value": "DEVNAME|DEVPATH|SUBSYSTEM", "hintMy": "udevadm output တွင် DEVNAME/DEVPATH/SUBSYSTEM field များ ပါသင့်သည်။" }
+        ],
+        "traceId": "t3.udevadm-info",
+        "animation": { "scene": "UdevRuleSimulator", "phases": ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"] },
+        "breakItMy": "မရှိသော device name (ဥပမာ `/dev/sdzz`) ကို query လုပ်ကြည့်ပါ။",
+        "cleanup": [],
+        "verifyWith": "lsblk -ndo NAME,TYPE | head -n 10",
+        "capturedOn": "Simulated (pending real Rocky Linux 9.x VM capture)"
+      }
+    ],
+    "simulatedFallback": true
+  },
+  {
+    "id": "l3-udev-monitor-loop",
+    "titleMy": "udevadm monitor ဖြင့် loop device event ကြည့်ခြင်း",
+    "sectionRefs": ["3.5.4", "3.4.11"],
+    "tier": "B",
+    "requires": ["root", "loop"],
+    "steps": [
+      {
+        "id": "L3.5",
+        "titleMy": "kernel uevent ကို monitor လုပ်ပြီး loop device တစ်ခု ဖန်တီးရန်",
+        "command": "dd if=/dev/zero of=/tmp/hlw-loop.img bs=1M count=16 status=none; sudo udevadm monitor --kernel --subsystem-match=block & MON=$!; sudo losetup -fP --show /tmp/hlw-loop.img; sleep 1; sudo kill $MON 2>/dev/null || true",
+        "runAs": "root",
+        "risk": "needs-root",
+        "tier": "B",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux VM တွင် root/sudo နှင့် loop support လိုသည်။ USB မရှိလျှင် loop device သည် device event စမ်းရန် လုံခြုံသော နည်းလမ်းဖြစ်သည် (Beyond book practical choice).",
+        "predictPromptMy": "loop device attach လုပ်ချိန်တွင် kernel/udev monitor ထဲမှာ ဘာ event type ကို မြင်မလဲ?",
+        "expect": [
+          { "kind": "contains", "value": "/dev/loop", "hintMy": "losetup output တွင် /dev/loopX path ကို မြင်ရပါမည်။" }
+        ],
+        "traceId": "t3.udevadm-monitor-loop",
+        "animation": { "scene": "UeventFlow", "phases": ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"] },
+        "breakItMy": "monitor မဖွင့်ဘဲ losetup လုပ်ကြည့်ပြီး event မမြင်ရတော့ပုံကို နှိုင်းယှဉ်ပါ။",
+        "cleanup": ["sudo losetup -D || true", "rm -f /tmp/hlw-loop.img"],
+        "verifyWith": "losetup -a | head -n 5",
+        "capturedOn": "Simulated (pending real Rocky Linux 9.x VM capture)"
+      }
+    ],
+    "simulatedFallback": true
+  },
+  {
+    "id": "l3-scsi-lsblk",
+    "titleMy": "SCSI/block device mapping ကို ကြည့်ခြင်း",
+    "sectionRefs": ["3.6.1", "3.6.2", "3.6.4"],
+    "tier": "A",
+    "requires": [],
+    "steps": [
+      {
+        "id": "L3.6",
+        "titleMy": "lsblk ဖြင့် block device များနှင့် names ကို ကြည့်ရန်",
+        "command": "lsblk -o NAME,TYPE,SIZE,MODEL | head -n 20; echo '---'; ls -l /dev/disk/by-id 2>/dev/null | head -n 10",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux တွင် `lsblk` ပါလေ့ရှိသည်။ `lsscsi` မပါပါက `sudo dnf install lsscsi` ဖြင့် ထည့်နိုင်သည် (optional).",
+        "predictPromptMy": "တူညီ device တစ်ခုကို `/dev/sdX` နှင့် `/dev/disk/by-id/...` က ဘယ်လို ဆက်စပ်မလဲ?",
+        "expect": [
+          { "kind": "contains", "value": "NAME", "hintMy": "lsblk header တွင် NAME column ကို မြင်ရပါမည်။" }
+        ],
+        "traceId": "t3.udevadm-info",
+        "animation": { "scene": "DriverStack3D", "phases": ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"] },
+        "breakItMy": "`lsscsi` မရှိလျှင် error ကိုဖတ်ပြီး package name ကို ခန့်မှန်းကြည့်ပါ (`dnf provides lsscsi` concept).",
+        "cleanup": [],
+        "verifyWith": "lsblk | head -n 10",
+        "capturedOn": "Simulated (pending real Rocky Linux 9.x VM capture)"
+      }
+    ],
+    "simulatedFallback": true
+  },
+  {
+    "id": "l3-dev-names",
+    "titleMy": "Device name မျိုးစုံကို လေ့လာခြင်း",
+    "sectionRefs": ["3.4.7", "3.4.11"],
+    "tier": "A",
+    "requires": [],
+    "steps": [
+      {
+        "id": "L3.7",
+        "titleMy": "named pipe တစ်ခု ဖန်တီးပြီး file type ကို စစ်ရန်",
+        "command": "rm -f /tmp/hlw-fifo; mkfifo /tmp/hlw-fifo; ls -l /tmp/hlw-fifo",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux တွင် mkfifo (coreutils) ပါရှိသည်။",
+        "predictPromptMy": "`ls -l` output ရဲ့ ပထမအက္ခရာက ဘာဖြစ်မလဲ?",
+        "expect": [
+          { "kind": "regex", "value": "^p|\\nprw|prw", "hintMy": "named pipe ကို `p` file type ဖြင့် မြင်ရသင့်သည်။" }
+        ],
+        "traceId": "t3.dd-dev-zero",
+        "animation": { "scene": "MajorMinorMap", "phases": ["shell-parse", "syscalls", "state-diff", "evidence"] },
+        "breakItMy": "FIFO ကို regular file နဲ့ မရောမှားအောင် `file /tmp/hlw-fifo` ကို စမ်းကြည့်ပါ။",
+        "cleanup": ["rm -f /tmp/hlw-fifo"],
+        "verifyWith": "file /tmp/hlw-fifo",
+        "capturedOn": "Simulated (pending real Rocky Linux 9.x VM capture)"
+      }
+    ],
+    "simulatedFallback": true
+  },
+  {
+    "id": "l3-proc-devices",
+    "titleMy": "/proc/devices ဖြင့် driver major numbers ကြည့်ခြင်း",
+    "sectionRefs": ["3.1", "3.4.1", "3.6.4"],
+    "tier": "A",
+    "requires": [],
+    "steps": [
+      {
+        "id": "L3.8",
+        "titleMy": "kernel မှ သိထားသော device major numbers ကိုကြည့်ရန်",
+        "command": "cat /proc/devices | head -n 30",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "installHintMy": "/proc သည် Rocky Linux တွင် များသောအားဖြင့် mount လုပ်ထားပြီးသားဖြစ်သည်။",
+        "predictPromptMy": "block နှင့် character device major များကို ခွဲခြားမြင်ရမလား?",
+        "expect": [
+          { "kind": "contains", "value": "Character devices", "hintMy": "output တွင် Character devices heading ကို မြင်ရနိုင်သည်။" }
+        ],
+        "traceId": "t3.udevadm-info",
+        "animation": { "scene": "MajorMinorMap", "phases": ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"] },
+        "breakItMy": "`grep ' loop' /proc/devices || true` ဖြင့် loop driver major ကို ရှာကြည့်ပါ။",
+        "cleanup": [],
+        "verifyWith": "grep -n \"block\" /proc/devices | head -n 1",
+        "capturedOn": "Simulated (pending real Rocky Linux 9.x VM capture)"
+      }
+    ],
+    "simulatedFallback": true
+  }
+]

@@ -1,0 +1,44 @@
+[
+  {
+    "id":"t3.dd-dev-zero",
+    "command":"dd if=/dev/zero of=/tmp/testfile bs=1024 count=1",
+    "sectionRef":"3.3",
+    "steps":[
+      {"layer":"shell","whatMy":"shell က dd command နှင့် arguments များကို parse လုပ်သည်","whyMy":"dd သည် userspace program ဖြစ်ပြီး arguments က input/output/block size/count ကို သတ်မှတ်သည်","evidence":"dd argv","verifyWith":"printf 'if=/dev/zero of=/tmp/testfile bs=1024 count=1\\n'"},
+      {"layer":"user","whatMy":"dd process စတင် run ပြီး /dev/zero ကို ဖတ်ရန် ပြင်ဆင်သည်","whyMy":"dd သည် block copy loop ကို userspace မှ စတင်လုပ်ဆောင်သည်","evidence":"userspace process","verifyWith":"dd --version | head -n 1"},
+      {"layer":"syscall","whatMy":"dd က open/read/write syscalls များကို loop ဖြင့် ခေါ်သည်","whyMy":"device/file data ကို kernel မှတစ်ဆင့် ဖတ်ရေးရသည်","evidence":"openat/read/write","verifyWith":"strace -e trace=openat,read,write dd if=/dev/zero of=/tmp/testfile bs=1024 count=1 2>&1 | tail -n 20"},
+      {"layer":"vfs","whatMy":"VFS က /dev/zero နှင့် /tmp/testfile path များကို သက်ဆိုင်ရာ inode/file operations သို့ route လုပ်သည်","whyMy":"Linux သည် device နှင့် regular file နှစ်မျိုးလုံးကို file interface ဖြင့် တူညီစွာ handle လုပ်နိုင်သည်","evidence":"/dev/zero device node","verifyWith":"ls -l /dev/zero /tmp/testfile"},
+      {"layer":"kernel","whatMy":"kernel က zero device driver logic မှ zero bytes ထုတ်ပေးပြီး output file သို့ buffer copy လုပ်ပေးသည်","whyMy":"device file backend သည် real disk မဟုတ်ဘဲ kernel-provided data source ဖြစ်နိုင်သည်","evidence":"major/minor device node","verifyWith":"stat -c '%n %F %t %T' /dev/zero"},
+      {"layer":"driver","whatMy":"storage/filesystem driver/path က /tmp/testfile အတွက် write ကို လက်ခံသည်","whyMy":"output target သည် regular file ဖြစ်သော်လည်း data write path ကို kernel subsystem က ကိုင်တွယ်သည်","evidence":"file size","verifyWith":"ls -lh /tmp/testfile"},
+      {"layer":"hardware","whatMy":"စနစ်ပေါ်မူတည်၍ RAM buffering ပြီးနောက် storage hardware သို့ data ရောက်နိုင်သည်","whyMy":"file write သည် ချက်ချင်း physical disk commit ဖြစ်မနေဘဲ buffering/caching ပါနိုင်သည်","evidence":"file content/size","verifyWith":"du -h /tmp/testfile"}
+    ]
+  },
+  {
+    "id":"t3.udevadm-info",
+    "command":"udevadm info --query=all --name=/dev/sda",
+    "sectionRef":"3.5.3",
+    "steps":[
+      {"layer":"shell","whatMy":"shell က udevadm command ကို run သည်","whyMy":"udevadm သည် udev database/sysfs information ကို query လုပ်သော userspace tool","evidence":"udevadm argv","verifyWith":"udevadm --version | head -n 1"},
+      {"layer":"user","whatMy":"udevadm က device name ကို resolve လုပ်ပြီး udev/sysfs data ကို ရှာသည်","whyMy":"device node name တစ်ခုမှ နောက်ခံ device attributes/paths ကို ပြန်လိုက်နိုင်ရမည်","evidence":"udevadm output","verifyWith":"udevadm info --query=all --name=/dev/sda | head -n 20"},
+      {"layer":"syscall","whatMy":"udevadm က sysfs/udev database files များကို open/read လုပ်သည်","whyMy":"device metadata သည် kernel-exported sysfs နှင့် udev records တွင်ရှိသည်","evidence":"openat/read","verifyWith":"strace -e trace=openat,read udevadm info --query=all --name=/dev/sda 2>&1 | tail -n 10"},
+      {"layer":"vfs","whatMy":"VFS က /sys နှင့် /run/udev data paths များကို file access အဖြစ်ပေးသည်","whyMy":"sysfs/udev info များကို file interface မှတစ်ဆင့် ဖတ်နိုင်သည်","evidence":"/sys paths","verifyWith":"ls /sys/block 2>/dev/null | head -n 5"},
+      {"layer":"kernel","whatMy":"kernel က sysfs မှ device attributes/relationships ကို expose လုပ်ထားသည်","whyMy":"udev နှင့် userspace tools များက kernel device model ကို ဖတ်နိုင်ရန်","evidence":"sysfs","verifyWith":"ls /sys/class/block 2>/dev/null | head -n 5"},
+      {"layer":"driver","whatMy":"storage/controller driver များက device ကို kernel device model ထဲ register လုပ်ထားသောကြောင့် attributes ရှိနေသည်","whyMy":"driver registration က device identity, bus path, block properties များကို ဖြစ်ပေါ်စေသည်","evidence":"DEVPATH/ID fields","verifyWith":"udevadm info --query=property --name=/dev/sda 2>/dev/null | head -n 10"},
+      {"layer":"hardware","whatMy":"physical/virtual storage device သည် driver မှတစ်ဆင့် kernel model ထဲတွင် ကိုယ်စားပြုခံထားရသည်","whyMy":"udev metadata သည် နောက်ဆုံးတွင် hardware/virtual device တစ်ခုနှင့် ချိတ်နေသည်","evidence":"device node","verifyWith":"lsblk 2>/dev/null | head -n 10"}
+    ]
+  },
+  {
+    "id":"t3.udevadm-monitor-loop",
+    "command":"udevadm monitor --kernel --udev",
+    "sectionRef":"3.5.4",
+    "steps":[
+      {"layer":"shell","whatMy":"shell က udevadm monitor ကို စတင်သည်","whyMy":"event stream ကို userspace terminal ထဲတွင် စောင့်ကြည့်ရန်","evidence":"running command","verifyWith":"udevadm monitor --help | head -n 2"},
+      {"layer":"user","whatMy":"udevadm monitor process က uevent/socket stream ကို နားထောင်နေသည်","whyMy":"kernel နှင့် udev events များကို real-time ပြနိုင်ရန်","evidence":"monitor output","verifyWith":"timeout 2 udevadm monitor --kernel --udev 2>/dev/null | tail -n 5"},
+      {"layer":"syscall","whatMy":"monitor process က socket/read/poll syscalls ဖြင့် event များကို စောင့်သည်","whyMy":"kernel/udev event messages သည် runtime stream အဖြစ် ရောက်လာသည်","evidence":"poll/read","verifyWith":"strace -e trace=poll,read,recvmsg timeout 1 udevadm monitor --kernel --udev 2>&1 | tail -n 10"},
+      {"layer":"kernel","whatMy":"loop device add/remove ဖြစ်စဉ်တွင် kernel က uevent ထုတ်သည်","whyMy":"hardware/virtual device state ပြောင်းလဲမှုကို userspace ထံ အသိပေးရန်","evidence":"KERNEL event","verifyWith":"true"},
+      {"layer":"driver","whatMy":"loop/block subsystem က device object ကို register/unregister လုပ်ရာတွင် event data ပါဝင်သည်","whyMy":"ဘယ် device ဖြစ်ပေါ်/ပြောင်းလဲ/ဖယ်ရှားသွားသည်ကို rule matching အတွက်လိုသည်","evidence":"ACTION/DEVNAME","verifyWith":"true"},
+      {"layer":"user","whatMy":"udevd က rules များကို match လုပ်ပြီး node/symlink actions ကို ဆုံးဖြတ်နိုင်သည်","whyMy":"udev သည် policy layer ဖြစ်ပြီး kernel event ကို system policy အဖြစ် ပြောင်းပေးသည်","evidence":"UDEV event","verifyWith":"udevadm monitor --udev --kernel --property 2>/dev/null | head -n 5"},
+      {"layer":"hardware","whatMy":"loop device သည် file-backed virtual block device ဖြစ်သော်လည်း block device lifecycle ကို စမ်းရန် လုံခြုံသည်","whyMy":"real USB disk မလိုဘဲ device event flow ကို reproduce လုပ်နိုင်သည် (Beyond-book practical choice)","evidence":"/dev/loop*","verifyWith":"losetup -f"}
+    ]
+  }
+]

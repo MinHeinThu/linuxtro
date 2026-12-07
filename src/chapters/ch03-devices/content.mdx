@@ -1,0 +1,181 @@
+import { Chapter3HeroScenes } from "./scenes";
+import {
+  MajorMinorMap,
+  SysfsPathDecode,
+  UdevRuleSimulator,
+  UeventFlow,
+} from "./scenes2d";
+
+# Chapter 3 — Devices
+
+Linux စနစ်တွင် hardware device များကို user-space programs များက တိုက်ရိုက်နားမလည်နိုင်သော signal/register များအဖြစ်သာ မထားဘဲ **file interface** အဖြစ် ဖော်ပြပေးထားသည်။ ဤအယူအဆကြောင့် `cat`, `dd`, `ls`, `udevadm` စသည့် tools များက device များကိုလည်း ဖိုင်တစ်ခုလိုမျိုး interact လုပ်နိုင်သည်။ သို့သော် "file လိုမြင်ရသည်" ဆိုတာ hardware ကို ရိုးရှင်းသွားစေသည် မဟုတ်ဘဲ kernel driver/subsystem များက အနောက်မှာ အလုပ်များစွာလုပ်ပေးနေခြင်းဖြစ်သည်။ <SectionRef section="3.1" />
+
+ဤအခန်း၏ core mental model:
+- `/dev` = userspace က device ကို access လုပ်ရန် node များ
+- `/sys` = kernel device model/attributes ကို ကြည့်ရန် window
+- `udev` = kernel event များကို policy အဖြစ် ပြောင်းပြီး `/dev` ကို စနစ်တကျ ထိန်းပေးသူ
+- SCSI/libata/USB layers = storage device အများစု၏ နောက်ခံ path
+
+<Chapter3HeroScenes />
+
+<figure className="inline-figure">
+  <svg viewBox="0 0 760 210" role="img" aria-label="Device file to driver path">
+    <rect x="40" y="70" width="150" height="60" rx="10" fill="#f6efe3" stroke="#d8d1c7"/>
+    <text x="115" y="96" textAnchor="middle" fontSize="14" fill="#1d1b18">User process</text>
+    <text x="115" y="116" textAnchor="middle" fontSize="11" fill="#6a665f" fontFamily="monospace">read(/dev/sda)</text>
+    <rect x="240" y="70" width="140" height="60" rx="10" fill="#efe6d7" stroke="#c8a06a"/>
+    <text x="310" y="96" textAnchor="middle" fontSize="14" fill="#1d1b18">/dev node</text>
+    <text x="310" y="116" textAnchor="middle" fontSize="11" fill="#6a665f" fontFamily="monospace">type b, major:minor</text>
+    <rect x="430" y="70" width="140" height="60" rx="10" fill="#eef3ea" stroke="#8aa88a"/>
+    <text x="500" y="96" textAnchor="middle" fontSize="14" fill="#1d1b18">Kernel driver</text>
+    <text x="500" y="116" textAnchor="middle" fontSize="11" fill="#6a665f">device subsystem</text>
+    <rect x="610" y="70" width="110" height="60" rx="10" fill="#f3f0ea" stroke="#d8d1c7"/>
+    <text x="665" y="96" textAnchor="middle" fontSize="14" fill="#1d1b18">Hardware</text>
+    <text x="665" y="116" textAnchor="middle" fontSize="11" fill="#6a665f">disk/device</text>
+    <line x1="190" y1="100" x2="240" y2="100" stroke="#9a948a" strokeWidth="2"/>
+    <line x1="380" y1="100" x2="430" y2="100" stroke="#9a948a" strokeWidth="2"/>
+    <line x1="570" y1="100" x2="610" y2="100" stroke="#9a948a" strokeWidth="2"/>
+    <text x="380" y="170" textAnchor="middle" fontSize="12" fill="#6a665f">Device file name က interface ဖြစ်ပြီး actual work ကို kernel driver က လုပ်သည်</text>
+  </svg>
+  <figcaption><span className="fig-title">Figure: Device file as an interface.</span> User process သည် `/dev` node ကို သုံးပြီး kernel driver ထံ ရောက်ကာ hardware ကို effect ဖြစ်စေသည်။</figcaption>
+</figure>
+
+## 3.1 Device Files
+
+Linux တွင် device တစ်ခုကို `/dev` အောက်ရှိ file တစ်ခု (device node) အဖြစ် ကိုယ်စားပြုလေ့ရှိသည်။ Program တစ်ခုက device file ကို open/read/write လုပ်သောအခါ kernel က ထို operation ကို သက်ဆိုင်ရာ device driver သို့ လွှဲပေးသည်။ ဒါကြောင့် device များကို "everything is a file" အတွေးအခေါ်အတိုင်း တူညီသော interface ဖြင့် အသုံးပြုနိုင်သည်။ <SectionRef section="3.1" />
+
+Device files များတွင် အမျိုးအစားအဓိက နှစ်မျိုးကို တွေ့ရသည်။
+- **Block device (`b`)** — disk ကဲ့သို့ block-oriented data access (ဥပမာ `/dev/sda`, `/dev/sda1`)
+- **Character device (`c`)** — terminal, `/dev/null`, random devices ကဲ့သို့ character/stream-oriented access
+
+`ls -l /dev` output တွင် block/char type အပြင် **major/minor numbers** ကိုလည်း တွေ့ရမည်။ Major number သည် driver အမျိုးအစား/ခေါင်းစဉ်နှင့် ဆက်စပ်ပြီး minor number သည် driver ထဲရှိ တိကျသော device instance ကို ခွဲခြားပေးသည်။ Filename သည် လူအတွက် အဆင်ပြေစေရန်သာဖြစ်ပြီး kernel routing အတွက် major/minor/driver mapping က အရေးကြီးသည်။ <SectionRef section="3.1" />
+
+<Warning title="Device file သည် ပုံမှန်ဖိုင်မဟုတ်" sectionRef="3.1">
+`/dev/sda` ကဲ့သို့ device file ကို ပုံမှန်ဖိုင်လို မထင်ပါနှင့်။ မှားယွင်းပြီး write/copy လုပ်မိလျှင် filesystem သို့မဟုတ် disk data ကို ထိခိုက်နိုင်သည်။ Command မ run ခင် target ကို အမြဲစစ်ပါ။
+</Warning>
+
+<MajorMinorMap />
+
+## 3.2 The sysfs Device Path
+
+`/dev` က access point ဖြစ်다면 `/sys` (sysfs) သည် kernel device model ကို ဖော်ပြပေးသော information view ဖြစ်သည်။ sysfs သည် memory-based virtual filesystem တစ်မျိုးဖြစ်ပြီး device attributes, relationships, bus paths, block device properties စသည်တို့ကို ဖိုင်/ဖိုလ်ဒါအဖြစ် ပြသပေးသည်။ <SectionRef section="3.2" />
+
+ဥပမာ `/sys/block` အောက်တွင် block devices များ၏ entries ကိုတွေ့နိုင်ပြီး device တစ်ခုချင်းစီအတွက် major/minor (`dev`), size, queue settings, partitions စသည့် attribute များကို ဆက်လက်ဖတ်နိုင်သည်။ ဤအချက်အလက်များကြောင့် `udevadm`, `lsblk`, `lsscsi` ကဲ့သို့ tools များက device ကို ခွဲခြားသိနိုင်သည်။ <SectionRef section="3.2" />
+
+`/dev` နှင့် `/sys` ကို တွဲမှတ်ရန် အရေးကြီးသည်။
+- `/dev` = "ဒီ device ကို သုံးမယ်" (access)
+- `/sys` = "ဒီ device က ဘာလဲ၊ ဘယ်လိုချိတ်ထားလဲ" (metadata/structure)
+
+<SysfsPathDecode />
+
+## 3.3 dd and Devices
+
+`dd` သည် block-oriented data copier တစ်ခုဖြစ်ပြီး input file (`if`), output file (`of`), block size (`bs`), count (`count`) စသည်တို့ကို သတ်မှတ်၍ data ကို copy လုပ်သည်။ Device များကို file interface အဖြစ် မြင်နိုင်သောကြောင့် `dd` သည် `/dev/zero` ကဲ့သို့ device ကိုဖတ်ခြင်း၊ disk image/partition တို့ကို read/write လုပ်ခြင်းများတွင် အသုံးဝင်သည်။ <SectionRef section="3.3" />
+
+ဥပမာ `dd if=/dev/zero of=/tmp/testfile bs=1024 count=1` သည် zero byte 1024 bytes (1KiB) ကို ဖိုင်တစ်ခုထဲရေးပေးသည်။ ဤနေရာတွင် `/dev/zero` သည် physical disk မဟုတ်ဘဲ kernel က zero stream ထုတ်ပေးသော device တစ်ခုဖြစ်သည်။ ဒါကြောင့် device file တစ်ခုချင်းစီ၏ backend behavior မတူနိုင်ကြောင်း နားလည်ရမည်။ <SectionRef section="3.3" />
+
+`dd` သည် powerful ဖြစ်သော်လည်း အန္တရာယ်လည်းများသည်။ `of=` ကို မှားရေးမိလျှင် disk/partition ပေါ်ရှိ data များကို overwrite လုပ်နိုင်သည်။ ထို့ကြောင့် lab များတွင် loop device သို့မဟုတ် `/tmp` file များကိုသာ သုံးသင့်သည်။ <SectionRef section="3.3" />
+
+<Warning title="dd ကို disk device ပေါ်မ run ခင် နှစ်ကြိမ်စစ်ပါ" sectionRef="3.3">
+`dd` သည် confirmation မတောင်းဘဲ copy လုပ်နိုင်သည်။ `if=`/`of=`/device name မှားလျှင် data loss ဖြစ်နိုင်သည်။ Rocky Linux lab တွင်လည်း real disk (`/dev/sd*`, `/dev/nvme*`) ကို မထိဘဲ loop device/file target များသာ သုံးပါ။
+</Warning>
+
+## 3.4 Device Name Summary
+
+Linux device names တွေက random မဟုတ်ဘဲ convention များအပေါ် အခြေခံထားသည်။ သို့သော် device discovery order, bus changes, hotplug timing တို့ကြောင့် အချို့နာမည်များ (ဥပမာ `/dev/sda`) သည် boot တစ်ခါနှင့်တစ်ခါ ပြောင်းနိုင်သည်။ ထို့ကြောင့် "နာမည်ကို အမြဲတမ်းတည်မြဲမယ်" ဟု မယူဆသင့်ဘဲ stable identifier (UUID, by-id symlink) များနှင့် တွဲသုံးတတ်ရန် လိုသည်။ <SectionRef section="3.4" />
+
+### 3.4.1 Hard Disks: /dev/sd*
+
+SATA/SCSI/USB mass storage disks များစွာကို Linux တွင် `/dev/sda`, `/dev/sdb` စသဖြင့် တွေ့ရတတ်သည်။ `sd` သည် SCSI disk-style naming convention ကို ကိုယ်စားပြုပြီး disk တစ်ခုလုံးက `sda`, partitions များက `sda1`, `sda2` စသည်ဖြင့် ဆက်ပေါ်သည်။ Modern SATA disks များပင် SCSI subsystem path မှတစ်ဆင့် ဤနာမည်မျိုး ပေါ်လာနိုင်သည်။ <SectionRef section="3.4.1" />
+
+### 3.4.2 Virtual Disks: /dev/xvd*, /dev/vd*
+
+Virtual machine များတွင် paravirtualized storage driver များသုံးလျှင် `/dev/vda`, `/dev/xvda` စသည့် နာမည်များ ပေါ်နိုင်သည်။ ဤနာမည်က "disk မဟုတ်" ဟု မဆိုလိုဘဲ virtualization environment/driver က ပေးသော naming ဖြစ်သည်။ <SectionRef section="3.4.2" />
+
+### 3.4.3 Non-Volatile Memory Devices: /dev/nvme*
+
+NVMe SSD များသည် `sd` naming မသုံးဘဲ `/dev/nvme0n1` စသည့် ပုံစံကို သုံးသည်။ ဤပုံစံတွင် controller, namespace, partition စသည်တို့ကို ဖော်ပြနိုင်ပြီး high-performance NVMe device များ၏ structure နှင့် ကိုက်ညီသည်။ <SectionRef section="3.4.3" />
+
+### 3.4.4 Device Mapper: /dev/dm-*, /dev/mapper/*
+
+Device Mapper သည် Linux kernel ၏ mapping layer တစ်ခုဖြစ်ပြီး LVM, encryption, RAID အချို့ပုံစံများကဲ့သို့ virtual block devices များ ဖန်တီးရာတွင် အသုံးပြုသည်။ ဤ devices များကို `/dev/dm-0` စသည့် generic names သို့မဟုတ် `/dev/mapper/vg-lv` ကဲ့သို့ ပိုဖတ်လွယ်သော names များဖြင့် တွေ့နိုင်သည်။ <SectionRef section="3.4.4" />
+
+### 3.4.5 CD and DVD Drives: /dev/sr*
+
+Optical drives (CD/DVD) များကို `/dev/sr0` စသည်ဖြင့် တွေ့ရတတ်သည်။ Data disc ကို ဖတ်ရန် သို့မဟုတ် ISO image များ burn/read workflow များတွင် ဤ device node များ ပါဝင်နိုင်သည်။ <SectionRef section="3.4.5" />
+
+### 3.4.6 PATA Hard Disks: /dev/hd*
+
+`/dev/hda` စသည့် PATA/IDE disk names များသည် legacy systems တွင် တွေ့ရဖူးပြီး modern Linux များတွင် SATA/PATA devices များကို libata/SCSI path မှတစ်ဆင့် `sd*` အဖြစ် တွေ့ရခြင်းက ပိုများသည်။ သို့သော် legacy naming ကို သိထားခြင်းက စာအုပ်/စနစ်ဟောင်း logs များ ဖတ်ရာတွင် အထောက်အကူဖြစ်သည်။ <SectionRef section="3.4.6" />
+
+### 3.4.7 Terminals: /dev/tty*, /dev/pts/*, and /dev/tty
+
+Terminal များသည်လည်း device files ဖြစ်သည်။ Virtual console များ (`/dev/tty1` စသည်), serial terminals (`/dev/ttyS*`), pseudo-terminals (`/dev/pts/*`) စသည်တို့က user input/output session များကို ကိုယ်စားပြုသည်။ `/dev/tty` သည် အထူးအနေဖြင့် လက်ရှိ process ၏ controlling terminal ကို ရည်ညွှန်းသည်။ <SectionRef section="3.4.7" />
+
+### 3.4.8 Serial Ports: /dev/ttyS*, /dev/ttyUSB*, /dev/ttyACM*
+
+Serial hardware ports များကို `/dev/ttyS*` အဖြစ်တွေ့နိုင်ပြီး USB-to-serial adapters များကို `/dev/ttyUSB*` သို့မဟုတ် `/dev/ttyACM*` အဖြစ်တွေ့နိုင်သည်။ Embedded devices, routers, microcontrollers များနှင့် ချိတ်ဆက်ရာတွင် ဤနာမည်များ အရေးကြီးသည်။ <SectionRef section="3.4.8" />
+
+### 3.4.9 Parallel Ports: /dev/lp0 and /dev/lp1
+
+Parallel ports များကို `/dev/lp0`, `/dev/lp1` စသဖြင့် ကိုယ်စားပြုနိုင်သည်။ ယနေ့ခေတ် desktop/server များတွင် အသုံးနည်းသော်လည်း device naming convention ကို နားလည်ရန် အထောက်အကူဖြစ်သည်။ <SectionRef section="3.4.9" />
+
+### 3.4.10 Audio Devices: /dev/snd/*, /dev/dsp, /dev/audio, and More
+
+Audio hardware များသည်လည်း kernel driver မှတစ်ဆင့် device files အဖြစ် ပေါ်လာသည်။ Modern Linux systems များတွင် ALSA subsystem အောက်ရှိ `/dev/snd/*` ကို ပိုတွေ့ရပြီး older interfaces များလည်း သမိုင်းအရ ရှိခဲ့သည်။ <SectionRef section="3.4.10" />
+
+### 3.4.11 Device File Creation
+
+Device file တစ်ခုကို `mknod` ဖြင့် type, major, minor သတ်မှတ်ပြီး manual ဖန်တီးနိုင်သည်။ သို့သော် modern Linux systems များတွင် device များကို hotplug ဖြစ်ပေါ်/ဖယ်ရှားနိုင်သောကြောင့် manual `mknod` သည် ပုံမှန် workflow မဟုတ်တော့ပါ။ အများအားဖြင့် kernel + devtmpfs + udev က အလိုအလျောက် စီမံပေးသည်။ <SectionRef section="3.4.11" />
+
+## 3.5 udev
+
+Kernel သည် device ကို detect လုပ်သိရုံသာမက userspace ကိုလည်း "device အသစ်ပေါ်လာပြီ/ပြောင်းသွားပြီ" ဟု အသိပေးရသည်။ ထိုအခါ userspace daemon ဖြစ်သော `udev` (systemd-udevd) က event ကို ဖတ်ပြီး `/dev` nodes, permissions, symlinks, names များကို policy အတိုင်း ဖန်တီး/ပြင်ဆင်ပေးသည်။ <SectionRef section="3.5" />
+
+ဤစနစ်ကြောင့် `/dev/disk/by-id/...`, `/dev/disk/by-uuid/...` ကဲ့သို့ stable names များ ရလာနိုင်ပြီး user/admin tools များက device ကို ပိုယုံကြည်စိတ်ချစွာ ရည်ညွှန်းနိုင်သည်။ <SectionRef section="3.5" />
+
+<UeventFlow />
+
+### 3.5.1 devtmpfs
+
+`devtmpfs` သည် boot အစောပိုင်းမှာ kernel က device nodes အခြေခံကို ဖန်တီးပေးနိုင်သော filesystem ဖြစ်သည်။ ဒါကြောင့် system စတင်ချိန်တွင် `/dev` အောက်၌ အခြေခံ nodes များ ရှိနိုင်ပြီး နောက်မှ udev က naming/permissions/symlink policy များကို ပိုမိုသေချာစွာ စီမံနိုင်သည်။ <SectionRef section="3.5.1" />
+
+### 3.5.2 udevd Operation and Configuration
+
+udev rules များသည် device attributes များကို match လုပ်ပြီး လိုအပ်သော action များကိုလုပ်သည်။ Rule syntax ကို ဖတ်ရာတွင် အဓိကအားဖြင့် နှစ်ပိုင်းခွဲသိထားရမည်။
+- **Match conditions** (`==`, `!=`) — ဒီ rule ကို ဒီ device event နဲ့ ကိုက်သလား စစ်ခြင်း
+- **Assignments/actions** (`=`, `+=`, `:=`) — ကိုက်လျှင် name, symlink, permission, environment စသည် သတ်မှတ်ခြင်း
+
+Rule files များကို system defaults နှင့် local overrides အဖြစ် ခွဲထားလေ့ရှိပြီး order သည်လည်း အရေးကြီးသည်။ ဒါကြောင့် device naming/policy ကို customize လုပ်ရာတွင် "ဘယ် rule က နောက်ဆုံး effect ဖြစ်သွားလဲ" ကို သတိထားရမည်။ <SectionRef section="3.5.2" />
+
+<UdevRuleSimulator />
+
+### 3.5.3 udevadm
+
+`udevadm` သည် udev နှင့် device metadata ကို စစ်ဆေး/ထိန်းချုပ်ရန် tool ဖြစ်သည်။ အထူးသဖြင့် `udevadm info` က device တစ်ခု၏ DEVPATH, subsystem, properties, IDs စသည်တို့ကို ပြပေးသဖြင့် rule debugging နှင့် device identity နားလည်ရာတွင် အသုံးဝင်သည်။ <SectionRef section="3.5.3" />
+
+### 3.5.4 Device Monitoring with udevadm
+
+`udevadm monitor` ကို သုံး하면 kernel uevents နှင့် udev events ကို real-time မြင်နိုင်သည်။ Device တစ်ခု plug in/out လုပ်ချိန် သို့မဟုတ် loop device attach/detach လုပ်ချိန်တွင် event stream ကို ကြည့်ခြင်းဖြင့် "kernel ကဘာပို့လဲ၊ udev ကဘာလုပ်လဲ" ကို ခွဲခြားမြင်နိုင်သည်။ <SectionRef section="3.5.4" />
+
+## 3.6 In-Depth: SCSI and the Linux Kernel
+
+Storage device မျိုးစုံ (SATA disk, USB flash drive, optical drive, some virtual disks) ကို Linux က တစ်ခါတရံ တူညီသော SCSI-based abstraction path မှတစ်ဆင့် ကိုင်တွယ်သည်။ ဒါကြောင့် user-space တွင် `sd*`/`sr*` ကဲ့သို့ နာမည်များ မြင်ရပေမယ့် နောက်ကွယ်တွင် transport မတူနိုင်ပါ။ ဤအပိုင်းသည် in-depth ဖြစ်သော်လည်း device naming ကို နားလည်ရန် အရမ်းအသုံးဝင်သည်။ <SectionRef section="3.6" />
+
+### 3.6.1 USB Storage and SCSI
+
+USB mass storage device များသည် USB bus ပေါ်တွင် ချိတ်ဆက်ထားသော်လည်း Linux kernel က SCSI command-style interface တစ်ခုအဖြစ် bridge လုပ်တတ်သည်။ ရလဒ်အနေဖြင့် USB stick တစ်ခုသည် disk-like `/dev/sdX` node အဖြစ် ပေါ်လာနိုင်သည်။ <SectionRef section="3.6.1" />
+
+### 3.6.2 SCSI and ATA
+
+SATA (ATA family) disks များကိုလည်း Linux က libata layer မှတစ်ဆင့် SCSI subsystem နှင့် ချိတ်ဆက်ပေးနိုင်သည်။ ထို့ကြောင့် SATA disk များကို `/dev/hd*` အစား `/dev/sd*` အဖြစ် တွေ့ရခြင်းများသည်။ ဤ abstraction ကြောင့် upper layers/tools များက storage များကို ပိုတူညီသော interface ဖြင့် ကိုင်တွယ်နိုင်သည်။ <SectionRef section="3.6.2" />
+
+### 3.6.3 Generic SCSI Devices
+
+`/dev/sg*` (generic SCSI) devices များသည် SCSI command-level pass-through access ကို ပေးနိုင်သည်။ တူညီ physical device ကို `/dev/sr0` (block-like optical interface) နှင့် `/dev/sg*` (generic SCSI interface) စသည်ဖြင့် interface မတူကွဲလျက် access လုပ်နိုင်ခြင်းက "one device, multiple interfaces" ကို သရုပ်ပြသည်။ <SectionRef section="3.6.3" />
+
+### 3.6.4 Multiple Access Methods for a Single Device
+
+တစ်ခုတည်းသော hardware device ကို user-space က နည်းလမ်းအမျိုးမျိုးဖြင့် ဝင်ရောက်နိုင်သည် (ဥပမာ block device node, generic SCSI node, by-id symlink path)။ ဤနည်းလမ်းများသည် level မတူညီသော abstraction များဖြစ်ကြပြီး use case အလိုက် ရွေးသုံးရသည်။ အရေးကြီးတာက underlying device အတူတူပင် ဖြစ်နိုင်သော်လည်း interface မတူလျှင် capability/behavior က မတူနိုင်ခြင်းဖြစ်သည်။ <SectionRef section="3.6.4" />
+
+
