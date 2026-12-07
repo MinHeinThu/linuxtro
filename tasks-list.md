@@ -46,7 +46,7 @@
 - [x] **T1.5** — Build shared 3D base (`KernelStackScene`, `LayerHighlight`) with mobile auto-downgrade and mandatory 2D fallback wrapper  
   `feat(3d): add reusable kernel stack 3d scene with 2d fallback`
 
-- [ ] **T1.6** — Build `LabRunner` (8-step flow), `TraceReplay`, `QuizEngine` (`distractorWhyMy` + Spaced Repetition), and Rocky Linux `scripts/lab-preflight/check.sh`  
+- [x] **T1.6** — Build `LabRunner` (8-step flow), `TraceReplay`, `QuizEngine` (`distractorWhyMy` + Spaced Repetition), and Rocky Linux `scripts/lab-preflight/check.sh`  
   `feat(engine): add lab runner, trace replay, quiz engine, and rocky preflight`
 
 ---
