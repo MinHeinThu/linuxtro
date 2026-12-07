@@ -6,6 +6,14 @@ import { SceneMeta, type Phase } from "../../schema";
  */
 export const SCENE_REGISTRY: SceneMeta[] = [
   {
+    id: "SiteTour2D",
+    kind: "2d",
+    chapter: 0,
+    layers: ["shell", "user"],
+    supportsPhases: ["shell-parse", "state-diff", "evidence"],
+    descriptionMy: "Chapter 0 site tour နှင့် Rocky Linux preflight orientation",
+  },
+  {
     id: "KernelStack2D",
     kind: "2d",
     chapter: 1,

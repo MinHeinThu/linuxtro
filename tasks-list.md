@@ -82,7 +82,7 @@
 
 ## Phase 4–9 — Remaining Chapters (One Chapter per Milestone, Full DoD)
 
-- [ ] **T4.0** — Chapter 0: Preface (`ch00-preface`)  
+- [x] **T4.0** — Chapter 0: Preface (`ch00-preface`)  
   `feat(ch00): add preface guide, rocky preflight intro, and safety quiz`
 - [ ] **T4.1** — Chapter 1: The Big Picture (`ch01-big-picture`)  
   `feat(ch01): add big picture content, kernel stack hero 3d, labs, and quizzes`
