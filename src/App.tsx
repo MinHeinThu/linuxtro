@@ -1,18 +1,69 @@
 import { MDXProvider } from "@mdx-js/react";
+import { useEffect, useState } from "react";
 import { HashRouter, Link, Route, Routes } from "react-router-dom";
+import { ChapterSidebar } from "./components/ChapterSidebar";
 import { ThemeToggle } from "./components/ThemeToggle";
 import { ChapterPage } from "./pages/ChapterPage";
 import { HomePage } from "./pages/HomePage";
 
+const SIDEBAR_STORAGE_KEY = "linuxtro-sidebar";
+
+function resolveInitialCollapsed(): boolean {
+  const saved = localStorage.getItem(SIDEBAR_STORAGE_KEY);
+  if (saved === "collapsed") return true;
+  if (saved === "open") return false;
+  return window.innerWidth <= 900;
+}
+
 export function App() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    resolveInitialCollapsed
+  );
+
+  useEffect(() => {
+    document.body.classList.toggle("sidebar-collapsed", sidebarCollapsed);
+    localStorage.setItem(
+      SIDEBAR_STORAGE_KEY,
+      sidebarCollapsed ? "collapsed" : "open"
+    );
+  }, [sidebarCollapsed]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && window.innerWidth <= 900) {
+        setSidebarCollapsed(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const handleSelectChapter = () => {
+    if (window.innerWidth <= 900) {
+      setSidebarCollapsed(true);
+    }
+  };
+
   return (
     <HashRouter>
       <MDXProvider>
         <header className="site-header">
-          <div className="container header-inner">
-            <Link to="/" className="brand-prompt">
-              kio@<span className="host">rocky-lab</span>:~/linuxtro$
-            </Link>
+          <div className="header-inner">
+            <div className="header-left">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-expanded={!sidebarCollapsed}
+                aria-controls="chapterSidebar"
+                onClick={() => setSidebarCollapsed((prev) => !prev)}
+                title="Show or hide chapter sidebar"
+              >
+                {sidebarCollapsed ? "☰ Show Chapters" : "☰ Chapters"}
+              </button>
+              <Link to="/" className="brand-prompt">
+                kio@<span className="host">rocky-lab</span>:~/linuxtro$
+              </Link>
+            </div>
             <div className="nav-cluster">
               <nav aria-label="Primary navigation">
                 <ul className="nav-links">
@@ -31,19 +82,33 @@ export function App() {
           </div>
         </header>
 
-        <main className="container">
-          <Routes>
-            <Route path="/" element={<HomePage />} />
-            <Route path="/chapter/:slug" element={<ChapterPage />} />
-          </Routes>
-        </main>
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setSidebarCollapsed(true)}
+        />
 
-        <footer className="site-footer">
-          <div className="container">
-            Linuxtro · How Linux Works (3rd Ed.) Study Site · Rocky Linux Labs ·
-            Static GitHub Pages Build
+        <div className="app-shell">
+          <ChapterSidebar
+            onHide={() => setSidebarCollapsed(true)}
+            onSelectChapter={handleSelectChapter}
+          />
+
+          <div className="main-area">
+            <main className="container">
+              <Routes>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/chapter/:slug" element={<ChapterPage />} />
+              </Routes>
+            </main>
+
+            <footer className="site-footer">
+              <div className="container">
+                Linuxtro · How Linux Works (3rd Ed.) Study Site · Rocky Linux
+                Labs · Static GitHub Pages Build
+              </div>
+            </footer>
           </div>
-        </footer>
+        </div>
       </MDXProvider>
     </HashRouter>
   );

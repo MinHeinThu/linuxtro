@@ -2,7 +2,8 @@
 
 > **Execution Rules:**
 > - **Task by task:** Do not implement everything at once. Complete and verify one task before starting the next.
-> - **Source of Truth:** Check `dokumen 1.pdf` (*How Linux Works*, 3rd Edition) whenever anything about chapter TOC, concepts, warnings, or depth is uncertain. Never commit `dokumen 1.pdf` or `source/`.
+> - **Content Source of Truth:** Check `dokumen 1.pdf` (*How Linux Works*, 3rd Edition) whenever anything about chapter TOC, concepts, warnings, or depth is uncertain. Never commit `dokumen 1.pdf` or `source/`.
+> - **UI/UX Source of Truth:** Match `preview.html` for all design, layout, and interaction decisions (Systems Monograph Light/Dark tokens, flat collapsible left chapter sidebar with zero box-shadow, full-width mode when hidden, Prev/Next chapter switching).
 > - **Burmese Depth Rule:** Keep technical terms in English, write explanations in Burmese (Noto Sans Myanmar), and **do not over-compact** explanations—preserve Brian Ward's core values, mental models, nuances, and warnings faithfully.
 > - **Lab Target Distro:** **Rocky Linux** (RHEL family — `dnf`, `systemd`, loop devices, SELinux/firewalld awareness). Expected outputs must come from real Rocky Linux VM runs (`capturedOn`), or be clearly marked `simulated-only` where Tier B/C is unavailable.
 > - **Conventional Commits:** Every task includes its target Conventional Commit message.
@@ -17,10 +18,10 @@
 - [x] **T0.2** — Create clean project directory structure, `README.md`, `src/styles/tokens.css`, and `tasks-list.md` with Rocky Linux & author-fidelity conventions  
   `docs(project): define project structure, readme, design tokens, and task roadmap`
 
-- [x] **T0.3** — Build standalone `preview.html` UI/UX design preview (Light + Dark mode, minimal "Systems Monograph" aesthetic inspired by `portfolio-min`, Noto Sans Myanmar + Newsreader + Geist Mono)  
+- [x] **T0.3** — Build standalone `preview.html` UI/UX design source of truth (Light + Dark mode, minimal "Systems Monograph" aesthetic, flat collapsible left chapter sidebar, full-width reading mode when hidden)  
   `feat(ui): add standalone dark/light minimal ui/ux preview`
 
-- [x] **T0.4** — Initialize Vite + React + TypeScript + MDX project skeleton (`package.json`, `tsconfig.json`, `vite.config.ts` with `base: "/linuxtro/"`, `HashRouter`, theme switcher, Noto Sans Myanmar font)  
+- [x] **T0.4** — Initialize Vite + React + TypeScript + MDX project skeleton (`package.json`, `tsconfig.json`, `vite.config.ts` with `base: "/linuxtro/"`, `HashRouter`, theme switcher, collapsible left chapter sidebar matching `preview.html`)  
   `chore(setup): initialize vite react typescript mdx skeleton`
 
 - [x] **T0.5** — Add GitHub Actions deployment workflow (`.github/workflows/deploy.yml`) and verify initial `npm run build`  
@@ -36,7 +37,7 @@
 - [ ] **T1.2** — Implement `scripts/check-coverage.ts`, `scripts/validate-content.ts` (including `/dev/loop*` safety rule R5 & warning checks), `npm run test:content`, and enable it in `.github/workflows/deploy.yml`  
   `feat(validation): add checklist coverage and content cross-reference scripts`
 
-- [ ] **T1.3** — Build shared UI components (`Warning`, `BeyondBook`, `SectionRef`, `TermTooltip`, `ThemeToggle`, layout shell) and `ProgressStore` (Zustand + `localStorage` + JSON export/import)  
+- [ ] **T1.3** — Build shared study UI components (`Warning`, `BeyondBook`, `SectionRef`, `TermTooltip`, `ThemeToggle`, `ChapterSidebar` matching `preview.html` design SoT) and `ProgressStore` (Zustand + `localStorage` + JSON export/import)  
   `feat(ui): add core study components and persistent progress store`
 
 - [ ] **T1.4** — Build `SceneMeta` registry and `StepPlayer` engine (Play/Pause/Next/Prev/Reset, speed control, Slow-mo, keyboard shortcuts, `prefers-reduced-motion`)  

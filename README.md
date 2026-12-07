@@ -43,7 +43,7 @@
 - **State & Validation:** Zustand (`localStorage` + JSON export/import), Zod schemas
 - **Terminal Display:** `xterm.js`
 - **Tests & CI:** Vitest + Playwright + GitHub Actions → GitHub Pages
-- **UI/UX Theme ("Systems Monograph"):** Clean, minimal, flat surface editorial layout with Light (`#faf8f4` paper) & Dark (`#111214` charcoal) mode toggle, `#0b57d0` / `#58a6ff` accents, `Noto Sans Myanmar` + `Newsreader` + `Geist Mono` typography.
+- **UI/UX Source of Truth (`preview.html`):** All React layout, styling, and interactive patterns must match `preview.html` (Systems Monograph light/dark palette, flat collapsible left chapter sidebar with zero box-shadow, full-width reading mode when sidebar is hidden, and clean Prev/Next chapter navigation).
 
 ---
 
@@ -55,7 +55,7 @@ linuxtro/
 ├── AGENTS.md                         # Authoritative architecture, rules & chapter specs
 ├── README.md                         # Project overview, structure, rules & workflow
 ├── tasks-list.md                     # Task-by-task roadmap with Conventional Commit messages
-├── preview.html                      # Standalone Light/Dark UI/UX design preview
+├── preview.html                      # Authoritative UI/UX design source of truth (Light/Dark + collapsible sidebar)
 ├── package.json                      # Scripts & dependencies (Phase 0)
 ├── tsconfig.json                     # TypeScript strict configuration
 ├── vite.config.ts                    # Vite + MDX + React (`base: "/linuxtro/"`)

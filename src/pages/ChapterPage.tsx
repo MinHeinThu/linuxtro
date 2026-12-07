@@ -1,10 +1,12 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { CHAPTERS_INDEX } from "../data/chaptersIndex";
 import SkeletonNote from "../chapters/ch00-preface/skeleton-note.mdx";
 
 export function ChapterPage() {
   const { slug } = useParams<{ slug: string }>();
-  const chapter = CHAPTERS_INDEX.find((item) => item.slug === slug);
+  const navigate = useNavigate();
+  const idx = CHAPTERS_INDEX.findIndex((item) => item.slug === slug);
+  const chapter = idx >= 0 ? CHAPTERS_INDEX[idx] : undefined;
 
   if (!chapter) {
     return (
@@ -19,10 +21,17 @@ export function ChapterPage() {
     );
   }
 
+  const prevChapter = idx > 0 ? CHAPTERS_INDEX[idx - 1] : undefined;
+  const nextChapter =
+    idx < CHAPTERS_INDEX.length - 1 ? CHAPTERS_INDEX[idx + 1] : undefined;
+
   return (
     <section className="section">
       <div className="section-index">
-        CHAPTER {String(chapter.chapter).padStart(2, "0")} // SKELETON ROUTE
+        CHAPTER {String(chapter.chapter).padStart(2, "0")} //{" "}
+        {chapter.status === "gold-standard-next"
+          ? "GOLD STANDARD TEMPLATE"
+          : "SKELETON ROUTE"}
       </div>
       <h1>{chapter.titleEn}</h1>
       <p className="lead">{chapter.subtitleMy}</p>
@@ -33,13 +42,37 @@ export function ChapterPage() {
         <span className="pill">Status: {chapter.status}</span>
       </div>
 
+      <div className="chapter-switcher-bar" style={{ marginBottom: "1.5rem" }}>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={!prevChapter}
+            onClick={() =>
+              prevChapter && navigate(`/chapter/${prevChapter.slug}`)
+            }
+          >
+            ← Prev Chapter
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={!nextChapter}
+            onClick={() =>
+              nextChapter && navigate(`/chapter/${nextChapter.slug}`)
+            }
+          >
+            Next Chapter →
+          </button>
+        </div>
+        <Link to="/" style={{ fontFamily: "var(--mono)", fontSize: "0.8rem" }}>
+          All Chapters Index
+        </Link>
+      </div>
+
       <div className="card">
         <SkeletonNote />
       </div>
-
-      <p style={{ marginTop: "1.5rem" }}>
-        <Link to="/">← Back to Chapter Index</Link>
-      </p>
     </section>
   );
 }
