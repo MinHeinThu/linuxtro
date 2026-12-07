@@ -3,9 +3,26 @@ import { SceneMeta, type Phase } from "../../schema";
 /**
  * Authoritative metadata registry for all 2D and 3D scenes (§5.5).
  * Kept free of WebGL/DOM imports so Node validation scripts can import it directly.
- * Scenes are added here as engine/chapter implementations land (T1.5, Phase 2+).
  */
-export const SCENE_REGISTRY: SceneMeta[] = [];
+export const SCENE_REGISTRY: SceneMeta[] = [
+  {
+    id: "KernelStack2D",
+    kind: "2d",
+    chapter: 1,
+    layers: ["shell", "user", "syscall", "vfs", "kernel", "driver", "hardware", "network"],
+    supportsPhases: ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"],
+    descriptionMy: "Hardware မှ Kernel နှင့် User space အထိ အလွှာလိုက် 2D diagram",
+  },
+  {
+    id: "KernelStackScene",
+    kind: "3d",
+    chapter: 1,
+    layers: ["shell", "user", "syscall", "vfs", "kernel", "driver", "hardware", "network"],
+    supportsPhases: ["shell-parse", "syscalls", "kernel-path", "state-diff", "evidence"],
+    descriptionMy: "Hardware, Kernel, User space ၃ ထပ်ကို 3D slab များဖြင့် ပြသခြင်း",
+    fallbackSceneId: "KernelStack2D",
+  },
+];
 
 export function validateSceneRegistry(
   scenes: readonly SceneMeta[]
@@ -18,7 +35,6 @@ export function validateSceneRegistry(
     }
     map.set(parsed.id, parsed);
   }
-  // Verify every 3D scene's fallbackSceneId resolves to a registered 2D scene
   for (const scene of map.values()) {
     if (scene.kind === "3d" && scene.fallbackSceneId) {
       const fb = map.get(scene.fallbackSceneId);

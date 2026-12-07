@@ -43,7 +43,7 @@
 - [x] **T1.4** — Build `SceneMeta` registry and `StepPlayer` engine (Play/Pause/Next/Prev/Reset, speed control, Slow-mo, keyboard shortcuts, `prefers-reduced-motion`)  
   `feat(engine): add scene registry and accessible step player`
 
-- [ ] **T1.5** — Build shared 3D base (`KernelStackScene`, `LayerHighlight`) with mobile auto-downgrade and mandatory 2D fallback wrapper  
+- [x] **T1.5** — Build shared 3D base (`KernelStackScene`, `LayerHighlight`) with mobile auto-downgrade and mandatory 2D fallback wrapper  
   `feat(3d): add reusable kernel stack 3d scene with 2d fallback`
 
 - [ ] **T1.6** — Build `LabRunner` (8-step flow), `TraceReplay`, `QuizEngine` (`distractorWhyMy` + Spaced Repetition), and Rocky Linux `scripts/lab-preflight/check.sh`  
