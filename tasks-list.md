@@ -37,7 +37,7 @@
 - [x] **T1.2** — Implement `scripts/check-coverage.ts`, `scripts/validate-content.ts` (including `/dev/loop*` safety rule R5 & warning checks), `npm run test:content`, and enable it in `.github/workflows/deploy.yml`  
   `feat(validation): add checklist coverage and content cross-reference scripts`
 
-- [ ] **T1.3** — Build shared study UI components (`Warning`, `BeyondBook`, `SectionRef`, `TermTooltip`, `ThemeToggle`, `ChapterSidebar` matching `preview.html` design SoT) and `ProgressStore` (Zustand + `localStorage` + JSON export/import)  
+- [x] **T1.3** — Build shared study UI components (`Warning`, `BeyondBook`, `SectionRef`, `TermTooltip`, `ThemeToggle`, `ChapterSidebar` matching `preview.html` design SoT) and `ProgressStore` (Zustand + `localStorage` + JSON export/import)  
   `feat(ui): add core study components and persistent progress store`
 
 - [ ] **T1.4** — Build `SceneMeta` registry and `StepPlayer` engine (Play/Pause/Next/Prev/Reset, speed control, Slow-mo, keyboard shortcuts, `prefers-reduced-motion`)  

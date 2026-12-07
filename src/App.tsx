@@ -1,10 +1,23 @@
 import { MDXProvider } from "@mdx-js/react";
 import { useEffect, useState } from "react";
 import { HashRouter, Link, Route, Routes } from "react-router-dom";
-import { ChapterSidebar } from "./components/ChapterSidebar";
-import { ThemeToggle } from "./components/ThemeToggle";
+import {
+  BeyondBook,
+  ChapterSidebar,
+  SectionRef,
+  TermTooltip,
+  ThemeToggle,
+  Warning,
+} from "./components";
 import { ChapterPage } from "./pages/ChapterPage";
 import { HomePage } from "./pages/HomePage";
+
+const MDX_COMPONENTS = {
+  Warning,
+  BeyondBook,
+  SectionRef,
+  TermTooltip,
+};
 
 const SIDEBAR_STORAGE_KEY = "linuxtro-sidebar";
 
@@ -46,7 +59,7 @@ export function App() {
 
   return (
     <HashRouter>
-      <MDXProvider>
+      <MDXProvider components={MDX_COMPONENTS}>
         <header className="site-header">
           <div className="header-inner">
             <div className="header-left">
