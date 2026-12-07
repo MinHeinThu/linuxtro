@@ -68,6 +68,8 @@ Chapter 0 (Preface) မှ Chapter 17 (Virtualization) အထိ မကျန်
      - Narrative bottom: `Back` and `Next: <Step>` + quiet keyboard hint (`← → step · Space play/pause · R replay`).
      - Below stage: **1 single-row horizontal step rail**.
      - **Do not** add speed dropdowns, Slow-mo buttons, or multi-row button toolbars to visual stages.
+3. **3D Scene Camera Standard (Front-Facing Default):**
+   - Every 3D `<Canvas>` (`react-three-fiber`) must default to a **straight, eye-level front-facing camera** (`position: [0, 0.1, 6.6..7.2]`, `fov: 42`, `<OrbitControls target={[0, 0, 0]} />`) so whenever a chapter loads or reloads, the 3D stack faces the learner straight-on from the front (while still allowing free 3D orbit rotation).
 
 ---
 

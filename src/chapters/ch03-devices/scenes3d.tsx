@@ -51,7 +51,7 @@ export function DriverStack3D() {
           return (
             <div>
               <div className="scene-3d-canvas">
-                <Canvas camera={{ position: [4.4, 2.2, 5.3], fov: 44 }}>
+                <Canvas camera={{ position: [0, 0.1, 6.8], fov: 42 }}>
                   <ambientLight intensity={0.8} />
                   <directionalLight position={[5, 8, 5]} intensity={0.9} />
                   {STACK.map((layer, idx) => {
@@ -66,7 +66,7 @@ export function DriverStack3D() {
                       </group>
                     );
                   })}
-                  <OrbitControls enablePan={false} minDistance={4} maxDistance={10} />
+                  <OrbitControls target={[0, 0, 0]} enablePan={false} minDistance={4} maxDistance={11} />
                 </Canvas>
               </div>
               <div className="trace-panel">

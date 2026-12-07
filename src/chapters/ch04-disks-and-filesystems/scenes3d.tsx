@@ -53,7 +53,7 @@ export function DiskAnatomy3D() {
           return (
             <div>
               <div className="scene-3d-canvas">
-                <Canvas camera={{ position: [4.4, 2.2, 5.3], fov: 44 }}>
+                <Canvas camera={{ position: [0, 0.1, 6.6], fov: 42 }}>
                   <ambientLight intensity={0.8} />
                   <directionalLight position={[5, 8, 5]} intensity={0.9} />
                   {DISK_LAYERS.map((layer, idx) => {
@@ -68,7 +68,7 @@ export function DiskAnatomy3D() {
                       </group>
                     );
                   })}
-                  <OrbitControls enablePan={false} minDistance={4} maxDistance={10} />
+                  <OrbitControls target={[0, 0, 0]} enablePan={false} minDistance={4} maxDistance={11} />
                 </Canvas>
               </div>
               <div className="trace-panel">
@@ -162,7 +162,7 @@ export function LvmPool3D() {
           return (
             <div>
               <div className="scene-3d-canvas">
-                <Canvas camera={{ position: [4.8, 2.6, 6.2], fov: 44 }}>
+                <Canvas camera={{ position: [0, 0.1, 7.2], fov: 42 }}>
                   <ambientLight intensity={0.85} />
                   <directionalLight position={[5, 8, 5]} intensity={0.95} />
 
@@ -205,7 +205,7 @@ export function LvmPool3D() {
                     </>
                   )}
 
-                  <OrbitControls enablePan={false} minDistance={4.5} maxDistance={11} />
+                  <OrbitControls target={[0, 0, 0]} enablePan={false} minDistance={4.5} maxDistance={11} />
                 </Canvas>
               </div>
               <div className="trace-panel">

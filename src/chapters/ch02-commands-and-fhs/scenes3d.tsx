@@ -36,7 +36,7 @@ export function DirectoryTree3D() {
   return (
     <div>
       <div className="scene-3d-canvas" data-testid="directory-tree-3d">
-        <Canvas camera={{ position: [0, 1.2, 6.2], fov: 44 }}>
+        <Canvas camera={{ position: [0, 0.1, 6.6], fov: 42 }}>
           <ambientLight intensity={0.8} />
           <directionalLight position={[4, 6, 5]} intensity={0.9} />
           <RoundedBox args={[1.4, 0.45, 1.0]} position={[0, 1.9, 0]} radius={0.06}>
@@ -55,7 +55,7 @@ export function DirectoryTree3D() {
               </Text>
             </group>
           ))}
-          <OrbitControls enablePan={false} minDistance={4} maxDistance={10} />
+          <OrbitControls target={[0, 0, 0]} enablePan={false} minDistance={4} maxDistance={11} />
         </Canvas>
       </div>
       <div className="trace-panel">
