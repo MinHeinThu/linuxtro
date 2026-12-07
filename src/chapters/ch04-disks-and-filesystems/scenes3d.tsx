@@ -1,6 +1,5 @@
 import { OrbitControls, RoundedBox, Text } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
-import { useState } from "react";
 import { StepPlayer } from "../../engine/StepPlayer";
 
 const DISK_LAYERS = [
@@ -85,26 +84,68 @@ export function DiskAnatomy3D() {
   );
 }
 
+const LVM_STEPS = [
+  {
+    title: "1. pvcreate — Physical Volumes (PV1 & PV2) ကို အရင်ဖန်တီးခြင်း",
+    cmd: "sudo pvcreate /dev/loop0 /dev/loop1",
+    desc: "အဆင့် (၁) တွင် raw disk/partition များပေါ်သို့ `pvcreate` ဖြင့် LVM header နှင့် Physical Extents (PEs) များ စတင်ဖန်တီးသည်။ VG နှင့် LV မရှိသေးပါ။",
+    dm: "(none yet — PVs not grouped into a VG)",
+  },
+  {
+    title: "2. vgcreate — Volume Group (VG) Pool အဖြစ် ပေါင်းစည်းခြင်း",
+    cmd: "sudo vgcreate myvg /dev/loop0 /dev/loop1",
+    desc: "အဆင့် (၂) တွင် PV1 နှင့် PV2 နှစ်ခုကို `myvg` ဟူသော Volume Group (PE pool) တစ်ခုတည်းအဖြစ် ပေါင်းစည်းလိုက်သည်။",
+    dm: "(none yet — VG pool ready for LV carving)",
+  },
+  {
+    title: "3. lvcreate — Logical Volume (LV) & Kernel device-mapper",
+    cmd: "sudo lvcreate -L 200M -n mylv myvg",
+    desc: "အဆင့် (၃) တွင် `myvg` pool ထဲမှ 200M ခွဲယူ၍ `mylv` ကို ဖန်တီးသည်။ Kernel `device-mapper` က `/dev/mapper/myvg-mylv` block device အဖြစ် map လုပ်ပေးသည်။",
+    dm: "0 409600 linear /dev/loop0 2048",
+  },
+  {
+    title: "4. lvextend — PV2 ဆီသို့ ချဲ့ထွင်ခြင်း (Stable Device Name)",
+    cmd: "sudo lvextend -r -L +200M myvg/mylv",
+    desc: "အဆင့် (၄) တွင် `mylv` ကို 400M အထိ ချဲ့လိုက်သောအခါ device-mapper က PV1 + PV2 နှစ်ခုလုံးပေါ် span လုပ်ပေးပြီး `/dev/mapper/myvg-mylv` နာမည် မပြောင်းလဲပါ။",
+    dm: "0 409600 linear /dev/loop0 + 409600 409600 linear /dev/loop1",
+  },
+] as const;
+
 export function LvmPool2D() {
-  const [expanded, setExpanded] = useState(false);
   return (
     <div className="scene-2d-wrap" data-testid="lvm-pool-2d">
-      <div className="theater-grid">
-        <div className="tree-box">
-          <div className="box-title">PVs -&gt; VG Pool -&gt; LV</div>
-          <div>PV1: /dev/loop0 (500M) + PV2: /dev/loop1 (500M)</div>
-          <div className="node highlight">VG: myvg (PE pool)</div>
-          <div className="node attached">{expanded ? "LV: mylv (400M, spans PV1+PV2)" : "LV: mylv (200M, on PV1)"}</div>
-        </div>
-        <div className="tree-box">
-          <div className="box-title">Mapping result</div>
-          <div>{expanded ? "2 linear segments (PV1 + PV2)" : "1 linear segment (PV1)"}</div>
-          <div className="muted">LV name stays stable; mapping changes underneath.</div>
-        </div>
-      </div>
-      <div style={{ marginTop: 10 }}>
-        <button type="button" className="btn btn-ghost" onClick={() => setExpanded(v=>!v)}>{expanded ? "Show before resize" : "Simulate lvextend/lvresize"}</button>
-      </div>
+      <StepPlayer totalSteps={LVM_STEPS.length} label="LVM pool 2D">
+        {({ currentStep }) => {
+          const st = LVM_STEPS[currentStep];
+          const showVg = currentStep >= 1;
+          const showLv = currentStep >= 2;
+          const expanded = currentStep >= 3;
+          return (
+            <div>
+              <div style={{ display: "grid", gap: 6 }}>
+                <div className={`quiz-option${currentStep === 3 ? " selected-ok" : ""}`} style={{ opacity: showLv ? 1 : 0.35 }}>
+                  <strong>4. Kernel device-mapper:</strong> {showLv ? "/dev/mapper/myvg-mylv (stable block device)" : "(not mapped yet)"}
+                </div>
+                <div className={`quiz-option${currentStep === 2 ? " selected-ok" : ""}`} style={{ opacity: showLv ? 1 : 0.35 }}>
+                  <strong>3. Logical Volume (LV):</strong> {expanded ? "mylv (400M — spans PV1 + PV2)" : showLv ? "mylv (200M — on PV1)" : "(run lvcreate)"}
+                </div>
+                <div className={`quiz-option${currentStep === 1 ? " selected-ok" : ""}`} style={{ opacity: showVg ? 1 : 0.35 }}>
+                  <strong>2. Volume Group (VG):</strong> {showVg ? "myvg (combined PE pool)" : "(run vgcreate)"}
+                </div>
+                <div className={`quiz-option${currentStep === 0 ? " selected-ok" : ""}`}>
+                  <strong>1. Physical Volumes (PVs):</strong> PV1: /dev/loop0 (500M) + PV2: /dev/loop1 (500M)
+                </div>
+              </div>
+              <div className="trace-panel" style={{ marginTop: 10 }}>
+                <strong>{st.title}</strong>
+                <div style={{ fontFamily: "var(--mono)", fontSize: "0.8rem", color: "var(--accent)", marginTop: 4 }}>$ {st.cmd}</div>
+                <div style={{ color: "var(--fg-2)", marginTop: 4 }}>{st.desc}</div>
+                <div style={{ marginTop: 6, fontSize: "0.82rem" }}><code>dmsetup table</code>: {st.dm}</div>
+              </div>
+            </div>
+          );
+        }}
+      </StepPlayer>
     </div>
   );
 }
@@ -112,43 +153,66 @@ export function LvmPool2D() {
 export function LvmPool3D() {
   return (
     <div data-testid="lvm-pool-3d">
-      <StepPlayer totalSteps={3} label="LVM pool">
+      <StepPlayer totalSteps={LVM_STEPS.length} label="LVM pool">
         {({ currentStep }) => {
-          const expanded = currentStep >= 2;
-          const showLv = currentStep >= 1;
+          const st = LVM_STEPS[currentStep];
+          const showVg = currentStep >= 1;
+          const showLv = currentStep >= 2;
+          const expanded = currentStep >= 3;
           return (
             <div>
               <div className="scene-3d-canvas">
-                <Canvas camera={{ position: [4.5, 2.5, 5.5], fov: 44 }}>
-                  <ambientLight intensity={0.8} />
-                  <directionalLight position={[5, 8, 5]} intensity={0.9} />
-                  <RoundedBox args={[2.1, 0.5, 2.0]} position={[-1.3, -1.1, 0]} radius={0.05}><meshStandardMaterial color="#5b5750" /></RoundedBox>
-                  <Text position={[-1.3, -1.1, 1.05]} fontSize={0.2} color="#ffffff">PV1: /dev/loop0</Text>
-                  <RoundedBox args={[2.1, 0.5, 2.0]} position={[1.3, -1.1, 0]} radius={0.05}><meshStandardMaterial color={currentStep >= 1 ? "#6a6660" : "#4a4744"} /></RoundedBox>
-                  <Text position={[1.3, -1.1, 1.05]} fontSize={0.2} color="#ffffff">PV2: /dev/loop1</Text>
+                <Canvas camera={{ position: [4.8, 2.6, 6.2], fov: 44 }}>
+                  <ambientLight intensity={0.85} />
+                  <directionalLight position={[5, 8, 5]} intensity={0.95} />
 
-                  <RoundedBox args={[4.8, 0.55, 2.1]} position={[0, 0, 0]} radius={0.06}><meshStandardMaterial color={showLv ? "#0b57d0" : "#334155"} /></RoundedBox>
-                  <Text position={[0, 0, 1.1]} fontSize={0.22} color="#ffffff">VG: myvg (PE pool)</Text>
+                  {/* Layer 1: Physical Volumes (always first — pvcreate) */}
+                  <RoundedBox args={[2.1, 0.5, 2.0]} position={[-1.3, -1.5, 0]} radius={0.05}>
+                    <meshStandardMaterial color={currentStep === 0 ? "#b06000" : "#5b5750"} />
+                  </RoundedBox>
+                  <Text position={[-1.3, -1.5, 1.05]} fontSize={0.19} color="#ffffff">PV1: /dev/loop0</Text>
 
-                  {showLv && (
+                  <RoundedBox args={[2.1, 0.5, 2.0]} position={[1.3, -1.5, 0]} radius={0.05}>
+                    <meshStandardMaterial color={currentStep === 0 || expanded ? "#b06000" : "#4a4744"} />
+                  </RoundedBox>
+                  <Text position={[1.3, -1.5, 1.05]} fontSize={0.19} color="#ffffff">PV2: /dev/loop1</Text>
+
+                  {/* Layer 2: Volume Group Pool (appears at step 2 — vgcreate) */}
+                  {showVg && (
                     <>
-                      <RoundedBox args={[expanded ? 4.2 : 2.2, 0.55, 1.8]} position={[expanded ? 0 : -1.0, 1.1, 0]} radius={0.06}><meshStandardMaterial color="#137333" /></RoundedBox>
-                      <Text position={[expanded ? 0 : -1.0, 1.1, 0.95]} fontSize={0.2} color="#ffffff">{expanded ? "LV: mylv (400M)" : "LV: mylv (200M)"}</Text>
+                      <RoundedBox args={[4.8, 0.52, 2.1]} position={[0, -0.5, 0]} radius={0.06}>
+                        <meshStandardMaterial color={currentStep === 1 ? "#0b57d0" : "#334155"} />
+                      </RoundedBox>
+                      <Text position={[0, -0.5, 1.1]} fontSize={0.21} color="#ffffff">VG: myvg (PE Pool)</Text>
                     </>
                   )}
-                  <OrbitControls enablePan={false} minDistance={4} maxDistance={10} />
+
+                  {/* Layer 3: Logical Volume (appears at step 3 — lvcreate) */}
+                  {showLv && (
+                    <>
+                      <RoundedBox args={[expanded ? 4.4 : 2.3, 0.52, 1.85]} position={[expanded ? 0 : -1.05, 0.5, 0]} radius={0.06}>
+                        <meshStandardMaterial color="#137333" />
+                      </RoundedBox>
+                      <Text position={[expanded ? 0 : -1.05, 0.5, 0.98]} fontSize={0.19} color="#ffffff">
+                        {expanded ? "LV: mylv (400M · PV1+PV2)" : "LV: mylv (200M · PV1)"}
+                      </Text>
+
+                      {/* Layer 4: Kernel device-mapper interface */}
+                      <RoundedBox args={[4.2, 0.42, 1.6]} position={[0, 1.45, 0]} radius={0.06}>
+                        <meshStandardMaterial color="#6b3fa0" />
+                      </RoundedBox>
+                      <Text position={[0, 1.45, 0.86]} fontSize={0.18} color="#ffffff">/dev/mapper/myvg-mylv (dm)</Text>
+                    </>
+                  )}
+
+                  <OrbitControls enablePan={false} minDistance={4.5} maxDistance={11} />
                 </Canvas>
               </div>
               <div className="trace-panel">
-                <strong>{["1. PVs provide physical extents", "2. LV carved from VG pool", "3. LV extended across PVs"][currentStep]}</strong>
-                <div style={{ color: "var(--fg-2)", marginTop: 4 }}>
-                  {[
-                    "PV1/PV2 ကို LVM က physical storage sources အဖြစ် မြင်သည်။",
-                    "VG pool ထဲမှ PE များကို ယူပြီး mylv ကို ဖန်တီးသည် (LV name stable).",
-                    "lvextend/lvresize လုပ်သော် mapping က PV2 ဆီပါ တိုးသွားနိုင်သည် — filesystem resize ကိုလည်း လိုအပ်နိုင်သည်။",
-                  ][currentStep]}
-                </div>
-                <div style={{ marginTop: 8 }}><code>dmsetup table</code>: {expanded ? "0 409600 linear PV1 + 409600 409600 linear PV2" : "0 409600 linear PV1"}</div>
+                <strong>{st.title}</strong>
+                <div style={{ fontFamily: "var(--mono)", fontSize: "0.82rem", color: "var(--accent)", marginTop: 4 }}>$ {st.cmd}</div>
+                <div style={{ color: "var(--fg-2)", marginTop: 4 }}>{st.desc}</div>
+                <div style={{ marginTop: 8, fontSize: "0.84rem" }}><code>dmsetup table</code>: {st.dm}</div>
               </div>
             </div>
           );
