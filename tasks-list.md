@@ -20,7 +20,7 @@
 - [x] **T0.3** — Build standalone `preview.html` UI/UX design preview (Light + Dark mode, minimal "Systems Monograph" aesthetic inspired by `portfolio-min`, Noto Sans Myanmar + Newsreader + Geist Mono)  
   `feat(ui): add standalone dark/light minimal ui/ux preview`
 
-- [ ] **T0.4** — Initialize Vite + React + TypeScript + MDX project skeleton (`package.json`, `tsconfig.json`, `vite.config.ts` with `base: "/linuxtro/"`, `HashRouter`, theme switcher, Noto Sans Myanmar font)  
+- [x] **T0.4** — Initialize Vite + React + TypeScript + MDX project skeleton (`package.json`, `tsconfig.json`, `vite.config.ts` with `base: "/linuxtro/"`, `HashRouter`, theme switcher, Noto Sans Myanmar font)  
   `chore(setup): initialize vite react typescript mdx skeleton`
 
 - [ ] **T0.5** — Add GitHub Actions deployment workflow (`.github/workflows/deploy.yml`) and verify initial `npm run build`  
