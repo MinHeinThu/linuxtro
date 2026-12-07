@@ -20,6 +20,13 @@ Chapter 0 (Preface) မှ Chapter 17 (Virtualization) အထိ မကျန်
 5. **Lab Animation (`TraceReplay` + `StraceImporter`)** — Command နောက်ကွယ်မှ shell/syscall/VFS/kernel လုပ်ဆောင်ပုံ။
 6. **Diagnostic Quiz** — အဖြေမှားလျှင် `distractorWhyMy` ဖြင့် အကြောင်းရင်းရှင်းပြ + Spaced Repetition (`1 → 3 → 7` ရက်)။
 
+### 1.1 Explanation Content Standard (Deep, Accurate, Fast Learning)
+
+ဤ site သည် commercial/resale အတွက်မဟုတ်ဘဲ Owner ကိုယ်တိုင် စာအုပ်ကို **မှန်ကန်စွာ၊ နက်နဲစွာ၊ မြန်ဆန်စွာ** နားလည်သင်ယူရန် ဖြစ်သည်။ ထို့ကြောင့် section တစ်ခုချင်းစီ (`content.mdx`) ကို ရေးသားရာတွင်-
+- **Read the actual section in `dokumen 1.pdf` first** — ခန့်မှန်းမရေးဘဲ Brian Ward ၏ true meaning, reasoning ("why"), edge cases, နှင့် warnings အားလုံးကို မပျောက်စေဘဲ မြန်မာဘာသာဖြင့် ရှင်းလင်းပြည့်စုံစွာ ပြန်လည်ရှင်းပြပါ (do not over-compact or water down concepts)။
+- **Structure per major section:** (1) Core concept & "Why" Linux designs it this way → (2) Under-the-hood mechanism (user space ↔ kernel/hardware) → (3) Inline `DiagramStage` / architectural SVG visual → (4) Practical Rocky Linux command example → (5) `<Warning>` (book traps) & `<BeyondBook>` (Rocky/modern notes)။
+- **Ethical & Clean Repo:** `dokumen 1.pdf` ကို local reference အဖြစ်သာ သုံးပြီး commit မလုပ်ရ; ကိုယ်ပိုင်မြန်မာရှင်းလင်းချက်နှင့် ကိုယ်ပိုင် SVG diagrams များဖြင့် တည်ဆောက်မည်။
+
 ---
 
 ## 2. Hard Rules (R1–R13)
