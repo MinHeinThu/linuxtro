@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { DiagramStage, type DiagramStageStep } from "../../engine/scenes2d/DiagramStage";
-import { StepPlayer } from "../../engine/StepPlayer";
 
 const SHELL_EXPANSION_STEPS: DiagramStageStep[] = [
   {
@@ -18,7 +17,7 @@ const SHELL_EXPANSION_STEPS: DiagramStageStep[] = [
     shortLabel: "2 Glob Match",
     tag: "SHELL PARSE",
     heading: "2. Shell Expands Wildcard (*)",
-    bodyMy: "Bourne shell သည် လက်ရှိ directory ကို ဖတ်ပြီး `*.txt` နှင့် ကိုက်သော `a.txt`, `b.txt` များကို အစားထိုးသည်။",
+    bodyMy: "Bourne shell သည် လက်ရှိ directory ကို ဖတ်ပြီး `*.txt` နှင့် ကိုက်သော `a.txt`, `b.txt` များကို အစားထိုးသည်။ (Windows လို `*.*` မသုံးဘဲ Unix တွင် ဖိုင်အားလုံးအတွက် `*` ကိုသာ သုံးရသည်။)",
     kpis: [
       { label: "Stage", value: "globbing", tone: "accent" },
       { label: "Matches", value: "a.txt, b.txt", tone: "ok" },
@@ -88,6 +87,119 @@ export function ShellExpansion() {
               </text>
               <text x="476" y="106" fill={execed ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11">
                 {execed ? '"a.txt", "b.txt"]' : ""}
+              </text>
+            </svg>
+          );
+        }}
+      />
+    </div>
+  );
+}
+
+const PATH_LOOKUP_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 /usr/local/bin",
+    tag: "MISS",
+    heading: "1. Check First `$PATH` Entry: `/usr/local/bin/ls`",
+    bodyMy:
+      "User က `ls` ဟု ရိုက်လိုက်သောအခါ shell သည် `$PATH` environment variable ထဲရှိ directory များကို ဘယ်မှညာ အစဉ်လိုက် စစ်ဆေးသည်။ ပထမဆုံး `/usr/local/bin/ls` ကို ရှာရာ မတွေ့ (`ENOENT`) ပါ။",
+    kpis: [
+      { label: "Probe", value: "/usr/local/bin/ls" },
+      { label: "Result", value: "ENOENT", tone: "danger" },
+    ],
+    diffs: [{ kind: "mod", symbol: "~", text: "stat(/usr/local/bin/ls) -> not found" }],
+  },
+  {
+    shortLabel: "2 /usr/bin",
+    tag: "HIT",
+    tagTone: "ok",
+    heading: "2. Found Executable in `/usr/bin/ls`",
+    bodyMy:
+      "ဒုတိယ directory ဖြစ်သော `/usr/bin/ls` တွင် executable binary ကို တွေ့ရှိသည်။ Shell သည် `fork()` + `execve(\"/usr/bin/ls\", ...)` ဖြင့် ချက်ချင်း run သည်။",
+    kpis: [
+      { label: "Probe", value: "/usr/bin/ls", tone: "ok" },
+      { label: "Result", value: "EXEC", tone: "ok" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "execve('/usr/bin/ls') succeeds" }],
+  },
+  {
+    shortLabel: "3 Stop Search",
+    tag: "FIRST MATCH",
+    tagTone: "ok",
+    heading: "3. Search Stops — `/bin/ls` Is Never Reached",
+    bodyMy:
+      "ပထမဆုံးတွေ့သော directory မှ program ကိုသာ run ပြီး ကျန် `$PATH` entries များကို ဆက်မရှာတော့ပါ။ ထို့ကြောင့် `$PATH` ထဲတွင် directory အစဉ်အလိုက် (order) သည် အလွန်အရေးကြီးသည်။",
+    kpis: [
+      { label: "Winner", value: "/usr/bin/ls", tone: "ok" },
+      { label: "Skipped", value: "/bin" },
+    ],
+    diffs: [{ kind: "mod", symbol: "~", text: "Remaining $PATH dirs skipped (first match wins)" }],
+    callout: {
+      tone: "good-to-know",
+      label: "Builtin vs $PATH",
+      textMy: "`cd` ကဲ့သို့ shell built-in commands များသည် `$PATH` ကို မရှာဘဲ shell ကိုယ်တိုင် တိုက်ရိုက်လုပ်ဆောင်သည်။ (`type cd` ဖြင့် စစ်နိုင်သည်။)",
+    },
+  },
+];
+
+export function PathLookup() {
+  return (
+    <div data-testid="scene-path-lookup">
+      <DiagramStage
+        title="$PATH Left-to-Right Lookup Order"
+        sectionRef="2.9"
+        steps={PATH_LOOKUP_STEPS}
+        legend={["● Red: ENOENT miss", "● Green: first executable match wins"]}
+        renderDiagram={(stepIdx) => {
+          const hit = stepIdx >= 1;
+          return (
+            <svg viewBox="0 0 660 190" role="img" aria-label="PATH environment variable lookup order block diagram">
+              {/* Dir 1 */}
+              <rect x="24" y="42" width="182" height="106" rx="10" fill="var(--bg-3)" />
+              <rect
+                x="18"
+                y="36"
+                width="182"
+                height="106"
+                rx="10"
+                fill={stepIdx === 0 ? "var(--danger-soft)" : "var(--bg)"}
+                stroke={stepIdx === 0 ? "var(--danger)" : "var(--line)"}
+                strokeWidth="1.6"
+              />
+              <text x="34" y="64" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">1ST IN $PATH</text>
+              <text x="34" y="90" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12.5" fontWeight="600">/usr/local/bin</text>
+              <text x="34" y="118" fill="var(--danger)" fontFamily="var(--mono)" fontSize="11">ls → ENOENT</text>
+
+              <line x1="200" y1="89" x2="240" y2="89" stroke="var(--accent)" strokeWidth="2" />
+              <polygon points="233,84 233,94 240,89" fill="var(--accent)" />
+
+              {/* Dir 2 */}
+              <rect x="246" y="42" width="182" height="106" rx="10" fill="var(--bg-3)" />
+              <rect
+                x="240"
+                y="36"
+                width="182"
+                height="106"
+                rx="10"
+                fill={hit ? "var(--ok-soft)" : "var(--bg)"}
+                stroke={hit ? "var(--ok)" : "var(--fg)"}
+                strokeWidth={hit ? 2 : 1.4}
+              />
+              <text x="256" y="64" fill={hit ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="10.5">2ND IN $PATH</text>
+              <text x="256" y="90" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12.5" fontWeight="600">/usr/bin</text>
+              <text x="256" y="118" fill={hit ? "var(--ok)" : "var(--fg-2)"} fontFamily="var(--mono)" fontSize="11">
+                {hit ? "ls -> FOUND!" : "pending..."}
+              </text>
+
+              <line x1="422" y1="89" x2="462" y2="89" stroke="var(--line)" strokeWidth="1.5" strokeDasharray="5 5" />
+
+              {/* Dir 3 */}
+              <rect x="468" y="42" width="174" height="106" rx="10" fill="var(--bg-3)" />
+              <rect x="462" y="36" width="174" height="106" rx="10" fill="var(--bg)" stroke="var(--line)" strokeWidth="1.3" />
+              <text x="478" y="64" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10.5">3RD IN $PATH</text>
+              <text x="478" y="90" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="12.5" fontWeight="600">/bin</text>
+              <text x="478" y="118" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="11">
+                {stepIdx === 2 ? "skipped" : "not checked"}
               </text>
             </svg>
           );
@@ -202,26 +314,113 @@ export function FdPlumbing() {
   );
 }
 
-export function PathLookup() {
-  const dirs = ["/usr/local/bin", "/usr/bin", "/bin"];
-  const steps = [
-    "1. Check /usr/local/bin/ls -> ENOENT (not found)",
-    "2. Check /usr/bin/ls -> FOUND (executable) -> execve(/usr/bin/ls)!",
-    "3. Stop searching — /bin/ls is not reached (first match wins).",
-  ];
+const SIGNAL_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1 Background",
+    tag: "RUNNING",
+    tagTone: "ok",
+    heading: "1. Background Process Created (`sleep 30 &`)",
+    bodyMy:
+      "`&` ဖြင့် command ကို background တွင် run လိုက်သောအခါ shell က PID အသစ်ကို ပြပြီး prompt ချက်ချင်း ပြန်ပေးသည်။ Process သည် `S` (sleeping/running) state တွင် ရှိနေသည်။",
+    kpis: [
+      { label: "State", value: "S (Sleeping)", tone: "ok" },
+      { label: "Signal", value: "none" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "PID 4210 spawned in background" }],
+  },
+  {
+    shortLabel: "2 SIGSTOP",
+    tag: "SUSPENDED",
+    tagTone: "accent",
+    heading: "2. Freeze Process (`kill -STOP` / `CTRL-Z`)",
+    bodyMy:
+      "`kill -STOP $PID` (သို့မဟုတ် foreground တွင် `CTRL-Z`) ပို့လိုက်လျှင် kernel က ထို process ကို ခဏရပ် (`T` stopped state) ထားလိုက်သည်။ Process သည် memory ထဲတွင် ကျန်နေဆဲဖြစ်သည်။",
+    kpis: [
+      { label: "State", value: "T (Stopped)", tone: "accent" },
+      { label: "Signal", value: "SIGSTOP", tone: "accent" },
+    ],
+    diffs: [{ kind: "mod", symbol: "~", text: "Kernel suspends scheduling for PID 4210" }],
+  },
+  {
+    shortLabel: "3 SIGCONT",
+    tag: "RESUMED",
+    tagTone: "ok",
+    heading: "3. Resume Process (`kill -CONT` / `fg` / `bg`)",
+    bodyMy:
+      "`kill -CONT $PID` (သို့မဟုတ် `fg` / `bg`) ဖြင့် ရပ်ထားသော process ကို ပြန်လည်လည်ပတ်စေသည်။",
+    kpis: [
+      { label: "State", value: "S (Resumed)", tone: "ok" },
+      { label: "Signal", value: "SIGCONT", tone: "ok" },
+    ],
+    diffs: [{ kind: "add", symbol: "+", text: "PID 4210 returns to active scheduling" }],
+  },
+  {
+    shortLabel: "4 SIGTERM",
+    tag: "GRACEFUL",
+    tagTone: "danger",
+    heading: "4. Graceful Stop (`kill $PID` = `SIGTERM`)",
+    bodyMy:
+      "Default `kill $PID` သည် `SIGTERM` ပို့ပြီး process ကို ဖိုင်များသိမ်း/cleanup လုပ်ကာ ယဉ်ကျေးစွာ ရပ်ခိုင်းသည်။ Process လုံးဝမတုံ့ပြန်မှသာ နောက်ဆုံးနည်းအဖြစ် `kill -9` (`SIGKILL`) ကို သုံးရမည်။",
+    kpis: [
+      { label: "State", value: "Terminated", tone: "danger" },
+      { label: "Signal", value: "SIGTERM (15)", tone: "danger" },
+    ],
+    diffs: [{ kind: "err", symbol: "!", text: "Prefer SIGTERM before resorting to SIGKILL (-9)" }],
+  },
+];
+
+export function SignalDelivery() {
   return (
-    <div className="card" data-testid="scene-path-lookup" style={{ margin: "1.2rem 0" }}>
-      <h3 style={{ marginTop: 0 }}>$PATH Lookup Order (§2.9)</h3>
-      <div className="pill-row">
-        {dirs.map((d, i) => (
-          <span key={d} className={`pill${i === 1 ? " ok" : ""}`}>
-            {i + 1}. {d}
-          </span>
-        ))}
-      </div>
-      <StepPlayer totalSteps={steps.length} label="PATH lookup">
-        {({ currentStep }) => <div className="trace-panel">{steps[currentStep]}</div>}
-      </StepPlayer>
+    <div data-testid="scene-signal-delivery">
+      <DiagramStage
+        title="Process Signal Lifecycle (STOP / CONT / TERM)"
+        sectionRef="2.16"
+        steps={SIGNAL_STEPS}
+        legend={["● Green: active/resumed", "● Blue: suspended (T)", "● Red: terminated"]}
+        renderDiagram={(stepIdx) => {
+          const stateText =
+            stepIdx === 0 ? "S (running/sleep)" : stepIdx === 1 ? "T (stopped)" : stepIdx === 2 ? "S (resumed)" : "EXITED";
+          const stroke =
+            stepIdx === 0 || stepIdx === 2 ? "var(--ok)" : stepIdx === 1 ? "var(--accent)" : "var(--danger)";
+          const fill =
+            stepIdx === 0 || stepIdx === 2 ? "var(--ok-soft)" : stepIdx === 1 ? "var(--accent-soft)" : "var(--danger-soft)";
+          const sig =
+            stepIdx === 0 ? "spawn (&)" : stepIdx === 1 ? "SIGSTOP" : stepIdx === 2 ? "SIGCONT" : "SIGTERM (15)";
+
+          return (
+            <svg viewBox="0 0 660 190" role="img" aria-label="Signal delivery from shell through kernel to target process">
+              {/* Shell */}
+              <rect x="24" y="46" width="166" height="98" rx="10" fill="var(--bg-3)" />
+              <rect x="18" y="40" width="166" height="98" rx="10" fill="var(--bg)" stroke="var(--fg)" strokeWidth="1.5" />
+              <text x="34" y="68" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">User Shell</text>
+              <text x="34" y="94" fill="var(--accent)" fontFamily="var(--mono)" fontSize="11">
+                {stepIdx === 0 ? "sleep 30 &" : stepIdx === 1 ? "kill -STOP 4210" : stepIdx === 2 ? "kill -CONT 4210" : "kill 4210"}
+              </text>
+              <text x="34" y="118" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">syscall: kill(2)</text>
+
+              <line x1="184" y1="89" x2="244" y2="89" stroke={stroke} strokeWidth="2.2" />
+              <polygon points="237,84 237,94 244,89" fill={stroke} />
+
+              {/* Kernel Signal Dispatcher */}
+              <rect x="250" y="46" width="168" height="98" rx="10" fill="var(--bg-3)" />
+              <rect x="244" y="40" width="168" height="98" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1.6" />
+              <text x="260" y="68" fill="var(--accent)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">Linux Kernel</text>
+              <text x="260" y="94" fill="var(--fg)" fontFamily="var(--mono)" fontSize="11.5">{sig}</text>
+              <text x="260" y="118" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">checks UID ownership</text>
+
+              <line x1="412" y1="89" x2="472" y2="89" stroke={stroke} strokeWidth="2.2" />
+              <polygon points="465,84 465,94 472,89" fill={stroke} />
+
+              {/* Target Process */}
+              <rect x="478" y="46" width="164" height="98" rx="10" fill="var(--bg-3)" />
+              <rect x="472" y="40" width="164" height="98" rx="10" fill={fill} stroke={stroke} strokeWidth="1.8" />
+              <text x="488" y="68" fill="var(--fg)" fontFamily="var(--mono)" fontSize="12" fontWeight="600">PID 4210 (sleep)</text>
+              <text x="488" y="96" fill={stroke} fontFamily="var(--mono)" fontSize="12" fontWeight="600">{stateText}</text>
+              <text x="488" y="118" fill="var(--fg-2)" fontFamily="var(--mono)" fontSize="10">visible in `ps x`</text>
+            </svg>
+          );
+        }}
+      />
     </div>
   );
 }
@@ -235,8 +434,11 @@ export function PermBits() {
   const sym = bits.map((on, i) => (on ? labels[i][2] : "-")).join("");
 
   return (
-    <div className="card" data-testid="scene-perm-bits" style={{ margin: "1.2rem 0" }}>
+    <div className="card" data-testid="scene-perm-bits" style={{ margin: "1.4rem 0" }}>
       <h3 style={{ marginTop: 0 }}>Permission Bits Calculator (rwx ↔ Octal · §2.17)</h3>
+      <p className="scene-desc" style={{ marginBottom: 12 }}>
+        User (`u`), Group (`g`), Other (`o`) bits များကို နှိပ်၍ octal (`chmod`) နှင့် symbolic (`ls -l`) ပုံစံ ပြောင်းလဲပုံကို စမ်းကြည့်ပါ။
+      </p>
       <div className="pill-row">
         {labels.map((lbl, i) => (
           <button
@@ -252,23 +454,6 @@ export function PermBits() {
       <div className="trace-panel" style={{ fontFamily: "var(--mono)" }}>
         chmod {octal} file  →  -{sym}
       </div>
-    </div>
-  );
-}
-
-export function SignalDelivery() {
-  const steps = [
-    "sleep 30 & -> background PID created (state: S sleeping)",
-    "kill -STOP $PID -> Kernel suspends process (state: T stopped)",
-    "kill -CONT $PID -> Kernel resumes process",
-    "kill $PID (SIGTERM) -> Graceful termination requested (prefer over -9)",
-  ];
-  return (
-    <div className="card" data-testid="scene-signal-delivery" style={{ margin: "1.2rem 0" }}>
-      <h3 style={{ marginTop: 0 }}>Signal Delivery Lifecycle (§2.16)</h3>
-      <StepPlayer totalSteps={steps.length} label="Signal delivery">
-        {({ currentStep }) => <div className="trace-panel">{steps[currentStep]}</div>}
-      </StepPlayer>
     </div>
   );
 }
