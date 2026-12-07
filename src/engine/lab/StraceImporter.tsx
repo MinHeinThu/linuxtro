@@ -35,6 +35,8 @@ export function StraceImporter({
         VM ထဲတွင် <code>strace -f -tt -o /tmp/trace.txt {defaultCommand}</code>{" "}
         run ပြီး ရလာသော text ကို paste လုပ်ပါ။ Parse မရသော line များကို
         မဖျောက်ဘဲ <code>unrecognized</code> အဖြစ် ပြသပေးပါမည်။
+        (Rocky Linux တွင် <code>strace</code> မပါသေးလျှင်{" "}
+        <code>sudo dnf install -y strace</code> ဖြင့် အရင် install လုပ်ပါ။)
       </p>
 
       <textarea
