@@ -23,7 +23,7 @@
 - [x] **T0.4** — Initialize Vite + React + TypeScript + MDX project skeleton (`package.json`, `tsconfig.json`, `vite.config.ts` with `base: "/linuxtro/"`, `HashRouter`, theme switcher, Noto Sans Myanmar font)  
   `chore(setup): initialize vite react typescript mdx skeleton`
 
-- [ ] **T0.5** — Add GitHub Actions deployment workflow (`.github/workflows/deploy.yml`) and verify initial `npm run build`  
+- [x] **T0.5** — Add GitHub Actions deployment workflow (`.github/workflows/deploy.yml`) and verify initial `npm run build`  
   `ci(pages): add github actions workflow for pages deployment`
 
 ---
@@ -33,7 +33,7 @@
 - [ ] **T1.1** — Implement Zod schemas (`concept.ts`, `trace.ts`, `lab.ts`, `quiz.ts`, `chapter.ts`, `scene.ts`) per `AGENTS.md` §5  
   `feat(schema): add zod schemas for concepts, traces, labs, quizzes, and scenes`
 
-- [ ] **T1.2** — Implement `scripts/check-coverage.ts`, `scripts/validate-content.ts` (including `/dev/loop*` safety rule R5 & warning checks), and `npm run test:content`  
+- [ ] **T1.2** — Implement `scripts/check-coverage.ts`, `scripts/validate-content.ts` (including `/dev/loop*` safety rule R5 & warning checks), `npm run test:content`, and enable it in `.github/workflows/deploy.yml`  
   `feat(validation): add checklist coverage and content cross-reference scripts`
 
 - [ ] **T1.3** — Build shared UI components (`Warning`, `BeyondBook`, `SectionRef`, `TermTooltip`, `ThemeToggle`, layout shell) and `ProgressStore` (Zustand + `localStorage` + JSON export/import)  
