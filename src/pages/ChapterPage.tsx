@@ -9,12 +9,6 @@ const LazyChapter0View = lazy(() =>
   }))
 );
 
-const LazyChapter4View = lazy(() =>
-  import("../chapters/ch04-disks-and-filesystems/Chapter4View").then((m) => ({
-    default: m.Chapter4View,
-  }))
-);
-
 const LazyChapter1View = lazy(() =>
   import("../chapters/ch01-big-picture/Chapter1View").then((m) => ({
     default: m.Chapter1View,
@@ -30,6 +24,12 @@ const LazyChapter2View = lazy(() =>
 const LazyChapter3View = lazy(() =>
   import("../chapters/ch03-devices/Chapter3View").then((m) => ({
     default: m.Chapter3View,
+  }))
+);
+
+const LazyChapter4View = lazy(() =>
+  import("../chapters/ch04-disks-and-filesystems/Chapter4View").then((m) => ({
+    default: m.Chapter4View,
   }))
 );
 
@@ -61,44 +61,24 @@ export function ChapterPage() {
       <div className="section-index">
         CHAPTER {String(chapter.chapter).padStart(2, "0")} //{" "}
         {chapter.status === "gold-standard-next"
-          ? "GOLD STANDARD TEMPLATE"
-          : "SKELETON ROUTE"}
+          ? "GOLD STANDARD"
+          : "STUDY MODULE"}
       </div>
       <h1>{chapter.titleEn}</h1>
-      <p className="lead">{chapter.subtitleMy}</p>
+      <p className="lead" style={{ marginBottom: "0.75rem" }}>
+        {chapter.subtitleMy}
+      </p>
 
-      <div className="pill-row">
-        <span className="pill accent">3D Tier: {chapter.threeDTier}</span>
-        <span className="pill">Target: Rocky Linux</span>
-        <span className="pill">Status: {chapter.status}</span>
-      </div>
-
-      <div className="chapter-switcher-bar" style={{ marginBottom: "1.5rem" }}>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={!prevChapter}
-            onClick={() =>
-              prevChapter && navigate(`/chapter/${prevChapter.slug}`)
-            }
-          >
-            ← Prev Chapter
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            disabled={!nextChapter}
-            onClick={() =>
-              nextChapter && navigate(`/chapter/${nextChapter.slug}`)
-            }
-          >
-            Next Chapter →
-          </button>
-        </div>
-        <Link to="/" style={{ fontFamily: "var(--mono)", fontSize: "0.8rem" }}>
-          All Chapters Index
-        </Link>
+      <div className="meta-strip">
+        <span>
+          <strong>Book:</strong> How Linux Works (3rd Ed.)
+        </span>
+        <span>
+          <strong>Lab Distro:</strong> Rocky Linux
+        </span>
+        <span>
+          <strong>3D Tier:</strong> {chapter.threeDTier}
+        </span>
       </div>
 
       {chapter.slug === "ch00-preface" ? (
@@ -108,7 +88,9 @@ export function ChapterPage() {
           <LazyChapter0View />
         </Suspense>
       ) : chapter.slug === "ch01-big-picture" ? (
-        <Suspense fallback={<div className="scene-loading">Loading Chapter 1...</div>}>
+        <Suspense
+          fallback={<div className="scene-loading">Loading Chapter 1...</div>}
+        >
           <LazyChapter1View />
         </Suspense>
       ) : chapter.slug === "ch02-commands-and-fhs" ? (
@@ -118,7 +100,9 @@ export function ChapterPage() {
           <LazyChapter2View />
         </Suspense>
       ) : chapter.slug === "ch03-devices" ? (
-        <Suspense fallback={<div className="scene-loading">Loading Chapter 3...</div>}>
+        <Suspense
+          fallback={<div className="scene-loading">Loading Chapter 3...</div>}
+        >
           <LazyChapter3View />
         </Suspense>
       ) : chapter.slug === "ch04-disks-and-filesystems" ? (
@@ -128,10 +112,40 @@ export function ChapterPage() {
           <LazyChapter4View />
         </Suspense>
       ) : (
-        <div className="card">
+        <article className="chapter-prose">
           <SkeletonNote />
-        </div>
+        </article>
       )}
+
+      <nav
+        className="chapter-switcher-bar chapter-footer-nav"
+        aria-label="Chapter pagination"
+      >
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={!prevChapter}
+          onClick={() =>
+            prevChapter && navigate(`/chapter/${prevChapter.slug}`)
+          }
+        >
+          {prevChapter
+            ? `← ch${String(prevChapter.chapter).padStart(2, "0")} ${prevChapter.titleEn}`
+            : "← Prev Chapter"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={!nextChapter}
+          onClick={() =>
+            nextChapter && navigate(`/chapter/${nextChapter.slug}`)
+          }
+        >
+          {nextChapter
+            ? `ch${String(nextChapter.chapter).padStart(2, "0")} ${nextChapter.titleEn} →`
+            : "Next Chapter →"}
+        </button>
+      </nav>
     </section>
   );
 }

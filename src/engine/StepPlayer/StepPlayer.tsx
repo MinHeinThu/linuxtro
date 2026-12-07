@@ -12,10 +12,9 @@ export interface StepPlayerProps {
   children?: (controls: StepPlayerControls) => ReactNode;
 }
 
-const SPEED_OPTIONS = [0.5, 1, 1.5, 2];
-
 /**
- * Accessible playback toolbar shared by 2D/3D scenes and TraceReplay (§6, R9).
+ * Minimal playback toolbar aligned with AGENTS.md §3 & preview.html.
+ * Controls: Back, Play/Pause, Next, Replay + quiet step counter & keyboard hint.
  */
 export function StepPlayer({
   totalSteps,
@@ -49,7 +48,7 @@ export function StepPlayer({
             disabled={!controls.canPrev}
             aria-label="Previous step"
           >
-            ⏮ Prev
+            ← Back
           </button>
           <button
             type="button"
@@ -67,7 +66,7 @@ export function StepPlayer({
             disabled={!controls.canNext}
             aria-label="Next step"
           >
-            ⏭ Next
+            Next →
           </button>
           <button
             type="button"
@@ -75,35 +74,12 @@ export function StepPlayer({
             onClick={controls.reset}
             aria-label="Reset to first step"
           >
-            🔁 Reset
-          </button>
-          <button
-            type="button"
-            className={`btn btn-ghost${controls.slowMo ? " active-toggle" : ""}`}
-            aria-pressed={controls.slowMo}
-            onClick={controls.toggleSlowMo}
-            title="Slow-mo step-by-step playback"
-          >
-            Slow-mo
+            ↺ Replay
           </button>
         </div>
 
         <div className="player-meta">
-          <label className="player-speed">
-            <span>Speed</span>
-            <select
-              aria-label="Playback speed"
-              value={controls.speed}
-              disabled={controls.slowMo}
-              onChange={(e) => controls.setSpeed(Number(e.target.value))}
-            >
-              {SPEED_OPTIONS.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}x
-                </option>
-              ))}
-            </select>
-          </label>
+          <span className="kbd-hint">← → step · R replay</span>
           <span className="player-counter" aria-live="polite">
             Step {totalSteps === 0 ? 0 : controls.currentStep + 1} / {totalSteps}
           </span>
@@ -112,7 +88,7 @@ export function StepPlayer({
 
       {controls.prefersReducedMotion ? (
         <div className="player-reduced-note">
-          Reduced motion enabled — transitions simplified (use Prev/Next or ←/→).
+          Reduced motion enabled — use Back/Next or ←/→.
         </div>
       ) : null}
     </div>

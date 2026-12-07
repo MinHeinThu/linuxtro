@@ -8,7 +8,7 @@ import quizRaw from "./quiz.json";
 import tracesRaw from "./traces.json";
 
 export function Chapter0View() {
-  const [tab, setTab] = useState<"explain" | "lab" | "quiz">("explain");
+  const [tab, setTab] = useState<"read" | "lab" | "quiz">("read");
 
   const tracesById = useMemo(() => {
     const map = new Map<string, CommandTrace>();
@@ -23,18 +23,20 @@ export function Chapter0View() {
 
   return (
     <div>
-      <div className="pill-row" style={{ marginBottom: 18 }}>
+      <div className="chapter-tabs" role="tablist" aria-label="Chapter 0 sections">
         {(
           [
-            ["explain", "1. Preface Guide"],
-            ["lab", "2. Rocky Preflight & Strace"],
-            ["quiz", `3. Safety Quiz (${questions.length})`],
+            ["read", "Read & Visuals"],
+            ["lab", "Rocky Preflight & Strace"],
+            ["quiz", `Quiz (${questions.length})`],
           ] as const
         ).map(([id, label]) => (
           <button
             key={id}
             type="button"
-            className={`btn btn-ghost${tab === id ? " active-toggle" : ""}`}
+            role="tab"
+            aria-selected={tab === id}
+            className={`chapter-tab${tab === id ? " active" : ""}`}
             onClick={() => setTab(id)}
           >
             {label}
@@ -42,8 +44,8 @@ export function Chapter0View() {
         ))}
       </div>
 
-      {tab === "explain" ? (
-        <article className="card">
+      {tab === "read" ? (
+        <article className="chapter-prose">
           <Ch00Content />
         </article>
       ) : null}

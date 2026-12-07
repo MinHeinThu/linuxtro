@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 describe("StepPlayer", () => {
-  it("steps forward, backward, and resets via buttons and keyboard", () => {
+  it("steps forward, backward, and replays via buttons and keyboard", () => {
     render(
       <StepPlayer totalSteps={3}>
         {({ currentStep }) => (
@@ -56,17 +56,9 @@ describe("StepPlayer", () => {
     ).toBeInTheDocument();
   });
 
-  it("toggles Slow-mo and disables speed selector while Slow-mo is active", () => {
+  it("keeps toolbar minimal without speed dropdown or Slow-mo clutter", () => {
     render(<StepPlayer totalSteps={4} />);
-
-    const speedSelect = screen.getByLabelText("Playback speed");
-    const slowBtn = screen.getByRole("button", { name: "Slow-mo" });
-
-    expect(speedSelect).not.toBeDisabled();
-    expect(slowBtn).toHaveAttribute("aria-pressed", "false");
-
-    fireEvent.click(slowBtn);
-    expect(slowBtn).toHaveAttribute("aria-pressed", "true");
-    expect(speedSelect).toBeDisabled();
+    expect(screen.queryByLabelText("Playback speed")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Slow-mo" })).not.toBeInTheDocument();
   });
 });
