@@ -21,6 +21,12 @@ const LazyChapter1View = lazy(() =>
   }))
 );
 
+const LazyChapter2View = lazy(() =>
+  import("../chapters/ch02-commands-and-fhs/Chapter2View").then((m) => ({
+    default: m.Chapter2View,
+  }))
+);
+
 const LazyChapter3View = lazy(() =>
   import("../chapters/ch03-devices/Chapter3View").then((m) => ({
     default: m.Chapter3View,
@@ -104,6 +110,12 @@ export function ChapterPage() {
       ) : chapter.slug === "ch01-big-picture" ? (
         <Suspense fallback={<div className="scene-loading">Loading Chapter 1...</div>}>
           <LazyChapter1View />
+        </Suspense>
+      ) : chapter.slug === "ch02-commands-and-fhs" ? (
+        <Suspense
+          fallback={<div className="scene-loading">Loading Chapter 2...</div>}
+        >
+          <LazyChapter2View />
         </Suspense>
       ) : chapter.slug === "ch03-devices" ? (
         <Suspense fallback={<div className="scene-loading">Loading Chapter 3...</div>}>

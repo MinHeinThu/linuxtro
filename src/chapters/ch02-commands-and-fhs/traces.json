@@ -1,0 +1,114 @@
+[
+  {
+    "id": "trace.ch02.glob",
+    "command": "echo * && echo '*' && echo *nomatch_xyz",
+    "sectionRef": "2.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Unquoted * ကို shell က လက်ရှိ directory ရှိ ဖိုင်အမည်များအဖြစ် expand လုပ်သည်",
+        "whyMy": "Glob expansion သည် echo မ run မီ shell ထဲတွင် ဖြစ်ပွားသည်",
+        "verifyWith": "echo *"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Single-quoted '*' ကို literal asterisk အတိုင်း echo ထံ ပို့သည်",
+        "whyMy": "Single quotes သည် shell globbing ကို ပိတ်ထားသည်",
+        "verifyWith": "echo '*'"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch02.redir",
+    "command": "ls /nonexistent_xyz > /tmp/out 2> /tmp/err",
+    "sectionRef": "2.14",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် fork ပြီးနောက် fd 1 -> /tmp/out နှင့် fd 2 -> /tmp/err ကို dup2(2) ဖြင့် ပြောင်းသည်",
+        "whyMy": "ls program ကိုယ်တိုင်က stdout/stderr ဘယ်ကိုသွားနေလဲ သိစရာမလိုစေရန်ဖြစ်သည်",
+        "evidence": "dup2(fd, 1), dup2(fd, 2)",
+        "verifyWith": "cat /tmp/err"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch02.path",
+    "command": "echo $PATH && type ls && type cd",
+    "sectionRef": "2.9",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "ls ကို $PATH ထဲတွင် ရှာတွေ့ပြီး cd ကို shell builtin အဖြစ် အသိအမှတ်ပြုသည်",
+        "whyMy": "cd သည် parent shell ၏ current working directory ကို ပြောင်းရသဖြင့် external child process မဖြစ်နိုင်ပါ",
+        "verifyWith": "type cd ls"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch02.perm",
+    "command": "touch /tmp/perm_test && chmod 644 /tmp/perm_test && ls -l /tmp/perm_test",
+    "sectionRef": "2.17",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "chmod 644 သည် chmod(2) syscall ဖြင့် inode permission bits ကို rw-r--r-- (0644) သို့ ပြောင်းသည်",
+        "whyMy": "Permission များကို filename ထဲ မသိမ်းဘဲ inode metadata ထဲတွင် bit များဖြင့် သိမ်းသည်",
+        "evidence": "fchmodat(AT_FDCWD, \"/tmp/perm_test\", 0644)",
+        "verifyWith": "stat -c '%a %A' /tmp/perm_test"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch02.symlink",
+    "command": "ln -s /nonexistent_target /tmp/dangling_link && ls -l /tmp/dangling_link",
+    "sectionRef": "2.17",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "symlink(2) သည် target ရှိ/မရှိ မစစ်ဘဲ path string ကို သိမ်းသော link file ဖန်တီးသည်",
+        "whyMy": "Target မရှိသဖြင့် cat လုပ်ချိန်တွင် VFS က ENOENT ပြန်ပေးမည်",
+        "verifyWith": "readlink /tmp/dangling_link"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch02.tar",
+    "command": "tar czf /tmp/demo.tar.gz /etc/hostname && tar tzf /tmp/demo.tar.gz",
+    "sectionRef": "2.18",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "tar သည် file headers + data ကို stream ထုတ်ပြီး gzip filter ဖြင့် compress လုပ်သည်",
+        "whyMy": "tar tvf / tzf ဖြင့် extract မလုပ်မီ အတွင်းရှိ path များကို ကြိုစစ်နိုင်သည်",
+        "verifyWith": "tar tzf /tmp/demo.tar.gz"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch02.signals",
+    "command": "sleep 30 & PID=$!; kill -STOP $PID; kill -CONT $PID; kill $PID",
+    "sectionRef": "2.16",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "kill(2) syscall သည် kernel မှတစ်ဆင့် target PID ထံ SIGSTOP, SIGCONT, SIGTERM ပို့သည်",
+        "whyMy": "Process များကို kernel scheduler က suspend/resume/terminate လုပ်ပေးနိုင်ရန်ဖြစ်သည်",
+        "verifyWith": "jobs -l"
+      }
+    ]
+  },
+  {
+    "id": "trace.ch02.sudo",
+    "command": "sudo true && sudo journalctl -n 3 SYSLOG_IDENTIFIER=sudo",
+    "sectionRef": "2.20",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "sudo သည် /etc/sudoers စစ်ပြီး root privilege ဖြင့် run ကာ journald ထဲ audit log ရေးသည်",
+        "whyMy": "Admin command တိုင်းကို ဘယ်သူ ဘယ်အချိန် run ခဲ့လဲ ခြေရာခံနိုင်ရန်ဖြစ်သည်",
+        "verifyWith": "sudo journalctl -n 3 SYSLOG_IDENTIFIER=sudo"
+      }
+    ]
+  }
+]

@@ -88,7 +88,7 @@
   `feat(ch01): add big picture content, kernel stack hero 3d, labs, and quizzes`
 - [x] **T4.3** — Chapter 3: Devices (`ch03-devices`)  
   `feat(ch03): add devices content, driver stack 3d, udev labs, and quizzes`
-- [ ] **T5.2** — Chapter 2: Basic Commands and Directory Hierarchy (`ch02-commands-and-fhs`)  
+- [x] **T5.2** — Chapter 2: Basic Commands and Directory Hierarchy (`ch02-commands-and-fhs`)  
   `feat(ch02): add commands, fhs directory tree 3d, labs, and quizzes`
 - [ ] **T6.5** — Chapter 5: How the Linux Kernel Boots (`ch05-boot`)  
   `feat(ch05): add kernel boot content, grub simulator, labs, and quizzes`
