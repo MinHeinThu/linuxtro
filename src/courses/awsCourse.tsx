@@ -215,14 +215,39 @@ export const AWS_COURSE: CourseTrack = {
   id: "aws",
   number: "05",
   slug: "aws",
-  titleEn: "AWS Cloud Architecture & Operations",
-  titleMy: "IAM Least Privilege, VPC Networking, Multi-AZ HA, Storage Selection, Security & FinOps",
+  titleEn: "AWS Cloud (Beginner to Advanced)",
+  titleMy: "Cloud အခြေခံ (Regions, AZs, Shared Responsibility) မှ IAM, VPC, Multi-AZ HA, DR, FinOps & CIS Security Hardening အထိ",
   referenceBook: "AWS Well-Architected Framework & SAA-C03 / SysOps Official Docs",
-  subtitleMy: "Cloud Engineer နှင့် SRE များအတွက် IAM policy evaluation, VPC public/private subnets, SG vs NACL, ALB/ASG/RDS Multi-AZ, S3 lifecycle, CloudTrail/CloudWatch နှင့် FinOps cost control။",
+  subtitleMy: "Cloud Computing အခြေခံမှစ၍ IAM least privilege, VPC subnets, SG vs NACL, ALB/ASG/RDS Multi-AZ, RTO/RPO DR, FinOps နှင့် CIS AWS Security Hardening အထိ။",
   modules: [
+    {
+      id: "aws-m0",
+      code: "A.0",
+      level: "Beginner",
+      titleEn: "AWS Cloud Fundamentals: Regions, AZs, Shared Responsibility & Billing Safety",
+      titleMy: "Cloud Computing အခြေခံ၊ Regions vs Availability Zones, Shared Responsibility နှင့် Billing Alarm",
+      summaryMy: "AWS ကို စတင်သုံးသူတိုင်း service များ မဖွင့်ခင် **Region**, **Availability Zone**, **Shared Responsibility** Model, နှင့် Billing Alarm တို့ကို အရင်နားလည်ထားမှ surprise bill နှင့် security mistake များကို ရှောင်နိုင်မည်။",
+      deepDiveMy: [
+        "**Region vs Availability Zone (AZ):** **Region** (ဥပမာ `ap-southeast-1` Singapore) သည် geographical area ဖြစ်ပြီး Region တစ်ခုထဲတွင် သီးခြား power/network ရှိသော data centers (**Availability Zone** 3+ ခု) ပါဝင်သည်။ Data residency နှင့် user latency နည်းသော Region ကို ရွေးရသည်။",
+        "**Shared Responsibility Model:** AWS သည် **Security OF the Cloud** (physical servers, cables, hypervisor) ကို တာဝန်ယူပြီး၊ သင် (Customer) သည် **Security IN the Cloud** (IAM users/roles, Security Group ports, OS patches, S3 public access, data encryption) ကို 100% တာဝန်ယူရသည်။",
+        "**Day-1 Account Setup Checklist:** (1) Root account တွင် Hardware/App MFA ဖွင့်ပြီး daily work အတွက် လုံးဝမသုံးပါနှင့်, (2) **AWS Budgets** တွင် \$1 / \$5 Zero-Spend Billing Alarm ဖွင့်ပါ, (3) IAM Identity Center (သို့ admin IAM Role) ဖြင့်သာ ဝင်သုံးပါ။",
+        "**Core Service Map:** Compute (`EC2`, `ECS/EKS`, `Lambda`), Storage (`S3`, `EBS`, `EFS`), Database (`RDS`, `DynamoDB`), Networking (`VPC`, `ALB`, `Route 53`), Security (`IAM`, `KMS`, `CloudTrail`, `GuardDuty`)။",
+      ],
+      commands: [
+        { cmd: "aws sts get-caller-identity", noteMy: "AWS CLI တွင် လက်ရှိ မည်သည့် IAM Account / Role ဖြင့် ဝင်နေကြောင်း ချက်ချင်းစစ်ဆေးခြင်း" },
+      ],
+      warningMy: "Before launching your first EC2 or NAT Gateway (NAT GW is NOT Free Tier — ~$32/mo!), ALWAYS configure an AWS Budgets billing alert and delete unused lab resources immediately.",
+      beyondMy: "AWS learning labs များကို AWS Free Tier တွင်သာမက local Rocky Linux VM ပေါ်တွင် JSON IAM/S3 policies, VPC CIDR subnetting (`python3 ipaddress`), နှင့် LocalStack တို့ဖြင့် \$0 cost ဖြင့် အပြည့်အဝ လေ့ကျင့်နိုင်သည်။",
+      keyPointsMy: [
+        "Regions contain multiple isolated Availability Zones for fault tolerance.",
+        "AWS secures the physical Cloud; YOU are responsible for IAM, VPC firewalls, S3 permissions, and OS security.",
+        "Enable Root MFA and AWS Budgets billing alarms on day one before creating any resources.",
+      ],
+    },
     {
       id: "aws-m1",
       code: "A.1",
+      level: "Beginner",
       titleEn: "IAM Least Privilege, Roles & STS Federation",
       titleMy: "IAM Policy Evaluation (Explicit Deny Wins), Roles vs Users နှင့် STS",
       summaryMy: "AWS security ၏ အခြေခံအကျဆုံးမှာ IAM ဖြစ်သည်။ Root account ကို MFA ဖွင့်၍ သိမ်းထားပြီး workloads အားလုံးအတွက် temporary STS credentials ပေးသော IAM Roles ကိုသာ သုံးရမည်။",
@@ -241,6 +266,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m2",
       code: "A.2",
+      level: "Intermediate",
       titleEn: "VPC Networking, Routing & Security Groups vs NACLs",
       titleMy: "Public/Private Subnets, IGW, NAT Gateway, VPC Endpoints နှင့် SG vs NACL",
       summaryMy: "Linux networking (Ch 09) ၏ CIDR, routing table, နှင့် stateful firewall concepts များသည် AWS VPC တွင် တိုက်ရိုက်အသုံးချရသည်။",
@@ -259,6 +285,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m3",
       code: "A.3",
+      level: "Intermediate",
       titleEn: "Multi-AZ Compute, Load Balancing & Storage Architecture",
       titleMy: "EC2, ALB vs NLB, Auto Scaling, EBS vs EFS vs S3 နှင့် RDS Multi-AZ",
       summaryMy: "Single point of failure မရှိစေရန် AZ ၂ ခုကျော် Multi-AZ architecture နှင့် workload အလိုက် မှန်ကန်သော storage tier ရွေးချယ်နည်း။",
@@ -276,6 +303,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m4",
       code: "A.4",
+      level: "Intermediate",
       titleEn: "Governance, Observability & Cloud FinOps",
       titleMy: "CloudTrail vs CloudWatch, KMS Encryption, Secrets Manager နှင့် Cost Optimization",
       summaryMy: "Production Cloud Engineer သည် architecture ဆွဲရုံသာမက security audit trail, monitoring alerts, နှင့် monthly AWS bill optimization ကိုပါ တာဝန်ယူရသည်။",
@@ -293,6 +321,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m5",
       code: "A.5",
+      level: "Advanced",
       titleEn: "Backup, Disaster Recovery (RTO/RPO) & Route 53 Routing",
       titleMy: "RTO vs RPO, DR Strategies (Backup/Pilot Light/Warm Standby/Active-Active) & Route 53",
       summaryMy: "Region outage သို့ ransomware incident ဖြစ်ချိန် business continuity ထိန်းနိုင်ရန် RTO/RPO targets များနှင့် ကိုက်ညီသော AWS Backup နှင့် Route 53 failover architecture ဒီဇိုင်းဆွဲနည်း။",
@@ -310,6 +339,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m6",
       code: "A.6",
+      level: "Advanced",
       titleEn: "AWS Cloud Security Hardening (CIS Benchmark Baseline)",
       titleMy: "Root MFA + Org SCPs, IMDSv2 (SSRF Defense), SSM No-SSH, S3 TLS-Only, KMS & GuardDuty",
       summaryMy: "Cloud security breaches 90% ကျော်သည် misconfigurations (public S3, open port 22, leaked IAM keys, IMDSv1 SSRF) ကြောင့် ဖြစ်သည်။ AWS Production account တိုင်းတွင် မဖြစ်မနေ ချမှတ်ရမည့် hardening baseline ဖြစ်သည်။",

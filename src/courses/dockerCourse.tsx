@@ -175,14 +175,40 @@ export const DOCKER_COURSE: CourseTrack = {
   id: "docker",
   number: "03",
   slug: "docker",
-  titleEn: "Docker & Production Containers",
-  titleMy: "Multi-Stage Builds, Container Networking, Volumes, Security Hardening နှင့် Compose",
+  titleEn: "Docker & Podman (Beginner to Advanced)",
+  titleMy: "Container အခြေခံ (run/ps/logs/exec) မှ Multi-Stage Builds, Networking, Compose & Security Hardening အထိ",
   referenceBook: "Docker Deep Dive (Nigel Poulton) & Container Security (Liz Rice)",
-  subtitleMy: "Chapter 17 Linux Namespaces/OverlayFS အပေါ်တင်၍ production-grade Dockerfiles, non-root security hardening, custom bridge DNS, named volumes နှင့် Podman/Docker Compose ကို လက်တွေ့တည်ဆောက်နည်း။",
+  subtitleMy: "Container vs VM အခြေခံမှစ၍ Dockerfile, Multi-Stage Build, Custom Bridge DNS, Named Volume, Docker Compose နှင့် Rootless/Seccomp/SELinux/Cosign security hardening အထိ အဆင့်ဆင့် သင်ယူရန်။",
   modules: [
+    {
+      id: "doc-m0",
+      code: "D.0",
+      level: "Beginner",
+      titleEn: "Container Fundamentals: Containers vs VMs & Core CLI",
+      titleMy: "Container ဆိုတာဘာလဲ (VM နှင့် ကွာခြားချက်)၊ Image vs Container နှင့် ပထမဆုံး CLI Commands",
+      summaryMy: "**Container** သည် သင့် application နှင့် ၎င်းလိုအပ်သော libraries အားလုံးကို တစ်ထုပ်တည်း ထည့်ထားသော portable package ဖြစ်ပြီး၊ VM ကဲ့သို့ guest OS အပြည့် မတင်ဘဲ host Linux kernel ကို မျှဝေသုံးသဖြင့် စက္ကန့်ပိုင်းအတွင်း စတင်နိုင်သည်။",
+      deepDiveMy: [
+        "**Image vs Container:** **Image** သည် read-only blueprint/template (ဥပမာ `nginx:1.27-alpine`) ဖြစ်ပြီး၊ **Container** သည် ထို image မှ `docker run` / `podman run` ဖြင့် run နေသော live process instance ဖြစ်သည်။",
+        "**Container vs Virtual Machine:** VM တိုင်းတွင် ကိုယ်ပိုင် guest kernel ပါ၍ RAM GB ချီစားပြီး boot ကြာသည်။ Container သည် host Linux kernel ကို မျှဝေသုံး၍ MB အနည်းငယ်သာ စားပြီး milliseconds အတွင်း တက်သည်။",
+        "**Essential Beginner CLI:** `run` (စတင်), `ps -a` (run နေ/ရပ်နေသော containers စာရင်း), `logs -f` (stdout/stderr ကြည့်), `exec -it <id> sh` (container အတွင်း shell ဝင်), `stop` & `rm` (ရပ် & ဖျက်)။",
+        "**Your First Dockerfile:** `FROM` (base image) → `WORKDIR` (working folder) → `COPY` (code ကူး) → `RUN` (install) → `CMD` (default start command) ဟူသော အဆင့် ၅ ဆင့်ဖြင့် image build လုပ်သည်။",
+      ],
+      commands: [
+        { cmd: "podman run -d --name web -p 127.0.0.1:8080:80 nginx:1.27-alpine", noteMy: "Nginx container ကို background (-d) ဖြင့် run ပြီး localhost port 8080 သို့ ချိတ်ဆက်ခြင်း" },
+        { cmd: "podman ps && podman logs --tail 20 web && podman exec -it web sh", noteMy: "Running container စစ်ခြင်း၊ logs ဖတ်ခြင်း၊ နှင့် container အတွင်း shell ဝင်ကြည့်ခြင်း" },
+        { cmd: "podman stop web && podman rm web", noteMy: "Container ကို စနစ်တကျ ရပ်တန့်ပြီး ဖျက်သိမ်းခြင်း" },
+      ],
+      beyondMy: "Rocky Linux 9/10 တွင် Docker နှင့် CLI syntax 100% နီးပါးတူသော **Podman** (daemonless, Rootless by default) ကို built-in သုံးနိုင်ပြီး `alias docker=podman` ဟု ထားသုံးနိုင်သည်။",
+      keyPointsMy: [
+        "Image = read-only blueprint; Container = running isolated Linux process sharing the host kernel.",
+        "Master the core lifecycle: `run`, `ps`, `logs`, `exec`, `stop`, `rm`, and `build`.",
+        "Always bind local dev ports to `127.0.0.1:<port>:<container_port>` instead of exposing `0.0.0.0`.",
+      ],
+    },
     {
       id: "doc-m1",
       code: "D.1",
+      level: "Intermediate",
       titleEn: "OCI Image Layers, Caching & Multi-Stage Builds",
       titleMy: "Layer Caching Order နှင့် Multi-Stage Minimal Production Images",
       summaryMy: "Dockerfile instruction တိုင်း (`FROM`, `RUN`, `COPY`) သည် immutable OCI layer ဖန်တီးသည်။ Layer order မှန်ကန်စွာ စီခြင်းနှင့် multi-stage builds ဖြင့် image size ကို 95% အထိ လျှော့ချနိုင်သည်။",
@@ -205,6 +231,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m2",
       code: "D.2",
+      level: "Intermediate",
       titleEn: "Container Networking & Persistent Volumes",
       titleMy: "Custom Bridge DNS, Port Binding နှင့် Named Volumes vs Bind Mounts",
       summaryMy: "Production container networking တွင် service discovery အတွက် user-defined bridge network နှင့် data persistence အတွက် named volumes ကို စနစ်တကျ ခွဲခြားသုံးရမည်။",
@@ -225,6 +252,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m3",
       code: "D.3",
+      level: "Intermediate",
       titleEn: "Container Security Hardening",
       titleMy: "Non-Root USER, Read-Only RootFS, Capabilities Drop နှင့် Image Scanning",
       summaryMy: "Containers များသည် host kernel ကို မျှဝေသုံးသောကြောင့် least-privilege hardening သည် production SRE/Cloud Engineer တိုင်းအတွက် မဖြစ်မနေလိုအပ်သည်။",
@@ -247,6 +275,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m4",
       code: "D.4",
+      level: "Intermediate",
       titleEn: "Docker Compose & Healthcheck Orchestration",
       titleMy: "Multi-Container compose.yaml, Healthchecks နှင့် Signal Handling (SIGTERM)",
       summaryMy: "Microservices stack တစ်ခုလုံးကို `compose.yaml` ဖိုင်တစ်ခုတည်းဖြင့် reproducible ဖွင့်/ပိတ်နိုင်ပြီး graceful shutdown အတွက် exec-form `CMD` ကို သုံးရသည်။",
@@ -266,6 +295,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m5",
       code: "D.5",
+      level: "Advanced",
       titleEn: "Registries, Digest Pinning & Production Troubleshooting",
       titleMy: "OCI Registries, Immutable @sha256 Digest Pinning နှင့် Container Debugging",
       summaryMy: "Running container crash ဖြစ်ခြင်း၊ OOMKilled (Exit 137) ဖြစ်ခြင်း၊ နှင့် network connectivity ပြဿနာများကို production တွင် စနစ်တကျ debug လုပ်နည်း။",
@@ -285,6 +315,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m6",
       code: "D.6",
+      level: "Advanced",
       titleEn: "Container Security Hardening (Rootless, Seccomp, SBOM & Cosign)",
       titleMy: "Defense-in-Depth Hardening: Rootless Podman, Seccomp, SELinux, Trivy CVE & Image Signing",
       summaryMy: "Container security သည် Dockerfile တစ်ခုတည်းမဟုတ်ဘဲ Host OS + Build + Registry + Runtime အလွှာ ၄ ခုလုံးကို ကာကွယ်ရသော defense-in-depth စနစ်ဖြစ်သည်။",

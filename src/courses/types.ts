@@ -2,9 +2,12 @@ import type { ReactNode } from "react";
 import type { CommandTrace, Lab, Question } from "../schema";
 import type { MockExam } from "../data/mockExams";
 
+export type ModuleLevel = "Beginner" | "Intermediate" | "Advanced";
+
 export interface CourseModule {
   id: string;
   code: string;
+  level?: ModuleLevel;
   titleEn: string;
   titleMy: string;
   summaryMy: string;

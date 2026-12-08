@@ -186,14 +186,41 @@ export const GIT_COURSE: CourseTrack = {
   id: "git",
   number: "02",
   slug: "git",
-  titleEn: "Git Internals & Production Workflows",
-  titleMy: "Git Internals (.git Objects), Branching, Rebase, Reflog Recovery နှင့် CI-Ready Workflows",
-  referenceBook: "Pro Git (2nd Ed., Scott Chacon & Ben Straub)",
-  subtitleMy: "Command အလွတ်ကျက်ခြင်းမဟုတ်ဘဲ .git object graph (blob/tree/commit), 3-way merge, rebase golden rule, reflog recovery နှင့် automated git bisect ကို ကျွမ်းကျင်စွာ ကိုင်တွယ်နည်း။",
+  titleEn: "Git & GitHub (Beginner to Advanced)",
+  titleMy: "Git/GitHub အခြေခံ (Clone, Commit, PR) မှ Internals, Rebase, Reflog & Security Hardening အထိ",
+  referenceBook: "Pro Git (2nd Ed., Scott Chacon & Ben Straub) & GitHub Docs",
+  subtitleMy: "လုံးဝအစကနေ စတင်သူများအတွက် Git vs GitHub, Pull Requests, Forks မှစ၍ .git object graph, 3-way merge, rebase, reflog recovery, bisect နှင့် SSH commit signing အထိ အဆင့်ဆင့် သင်ယူရန်။",
   modules: [
+    {
+      id: "git-m0",
+      code: "G.0",
+      level: "Beginner",
+      titleEn: "Git & GitHub Fundamentals (First Repo, Push & Pull Request)",
+      titleMy: "Git နှင့် GitHub ကွာခြားချက်၊ ပထမဆုံး Repository, Commit, Branch, Fork & Pull Request",
+      summaryMy: "**Git** သည် သင့်စက်ပေါ်တွင် အလုပ်လုပ်သော distributed version control tool ဖြစ်ပြီး၊ **GitHub** သည် ထို Git Repository များကို cloud ပေါ်တွင် host လုပ်၍ team နှင့် Pull Request / Issues / Actions တွဲသုံးသော platform ဖြစ်သည်။",
+      deepDiveMy: [
+        "**First-Time Identity Setup:** Commit တိုင်းတွင် author အမည်နှင့် email မှတ်တမ်းဝင်ရန် `git config --global user.name` နှင့် `user.email` ကို ပထမဆုံး တစ်ကြိမ် သတ်မှတ်ရသည်။",
+        "**Daily Beginner Loop:** `git clone <url>` (GitHub repo ကူး) → `git switch -c feat/login` (Branch အသစ်ခွဲ) → ဖိုင်ပြင် → `git status` → `git add <file>` (Staging Index ထဲထည့်) → `git commit -m '...'` (Snapshot သိမ်း) → `git push -u origin feat/login` (GitHub ပေါ်တင်)။",
+        "**GitHub Collaboration (Fork & Pull Request):** Team project တွင် `main` သို့ တိုက်ရိုက် push မလုပ်ဘဲ feature Branch မှ **Pull Request** ဖွင့်၍ teammate code review + automated CI tests pass မှ merge လုပ်သည်။ Open-source repo များတွင် အရင် **Fork** လုပ်ပြီးမှ PR တင်ရသည်။",
+        "**SSH Key Auth (No Passwords):** GitHub သည် password push မပေးတော့သဖြင့် `ssh-keygen -t ed25519` ဖြင့် SSH key ထုတ်ကာ `.pub` key ကို GitHub Settings → SSH Keys ထဲ ထည့်သုံးပါ။",
+      ],
+      commands: [
+        { cmd: "git config --global user.name 'Your Name' && git config --global user.email 'you@example.com' && git config --global init.defaultBranch main", noteMy: "Git ပထမဆုံး စတင်အသုံးပြုရန် global identity နှင့် default branch သတ်မှတ်ခြင်း" },
+        { cmd: "git init && git add README.md && git commit -m 'docs: initial commit'", noteMy: "Repository အသစ်ဖန်တီးပြီး ပထမဆုံး Commit snapshot သိမ်းဆည်းခြင်း" },
+        { cmd: "git switch -c feat/first-pr && git push -u origin feat/first-pr", noteMy: "Feature Branch အသစ်ခွဲ၍ GitHub သို့ Pull Request ဖွင့်ရန် push လုပ်ခြင်း" },
+      ],
+      warningMy: "Never push `.env`, API keys, or private SSH keys (`id_ed25519`) to GitHub — always create a `.gitignore` file BEFORE your first `git add .`!",
+      beyondMy: "Beginner အများစုသည် `git pull` ကို မျက်စိမှိတ် run တတ်ကြသည်။ `git fetch` (remote ပြောင်းလဲမှုကို ကြည့်ရုံသာ) နှင့် `git pull --ff-only` ကို အကျင့်လုပ်ထားလျှင် မမျှော်လင့်သော merge commits များ မဖြစ်တော့ပါ။",
+      keyPointsMy: [
+        "Git runs locally on your machine; GitHub hosts remote Repositories and Pull Request workflows.",
+        "Follow the loop: switch branch → edit → `git add` → `git commit` → `git push` → open Pull Request.",
+        "Always configure `.gitignore` and SSH keys (`ed25519`) from day one.",
+      ],
+    },
     {
       id: "git-m1",
       code: "G.1",
+      level: "Intermediate",
       titleEn: "Git Internals: Content-Addressed Object Store",
       titleMy: ".git Directory အတွင်းပိုင်း (Blobs, Trees, Commits နှင့် Branch Refs)",
       summaryMy: "Git သည် ဖိုင် diffs များကို သိမ်းသော VCS မဟုတ်ဘဲ content-addressed key-value database (`.git/objects`) ဖြစ်သည်။ File content တူလျှင် hash တူပြီး blob တစ်ခုတည်းကိုသာ မျှဝေသိမ်းသည်။",
@@ -217,6 +244,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m2",
       code: "G.2",
+      level: "Beginner",
       titleEn: "The Three Trees, Staging & Reset vs Revert",
       titleMy: "Working Tree, Staging Index, HEAD နှင့် Reset/Revert ကွာခြားချက်",
       summaryMy: "Git ၏ နေ့စဉ် workflow တစ်ခုလုံးသည် Working Directory, Staging Index (`.git/index`), နှင့် HEAD Repository ဟူသော trees ၃ ခုကြား data ရွှေ့ပြောင်းခြင်းသာ ဖြစ်သည်။",
@@ -239,6 +267,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m3",
       code: "G.3",
+      level: "Intermediate",
       titleEn: "Merging, Rebase, Cherry-Pick & Reflog Recovery",
       titleMy: "3-Way Merge Conflicts, Interactive Rebase နှင့် git reflog ဖြင့် Data ပြန်ကယ်နည်း",
       summaryMy: "Branch ၂ ခု ပေါင်းစပ်ရာတွင် 3-way merge နှင့် rebase တို့၏ trade-offs ကို နားလည်ပြီး၊ မတော်တဆ `reset --hard` သို့ branch ဖျက်မိလျှင် `git reflog` ဖြင့် ပြန်ကယ်နိုင်ရမည်။",
@@ -262,6 +291,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m4",
       code: "G.4",
+      level: "Advanced",
       titleEn: "Debugging with git bisect, Hooks & Signed Commits",
       titleMy: "git bisect Bug Hunting, Git Hooks နှင့် SSH Commit Signing",
       summaryMy: "Production outage ဖြစ်ချိန် ဘယ် commit က bug စထည့်လိုက်မှန်း မိနစ်ပိုင်းအတွင်း ရှာပေးသော `git bisect` နှင့် supply-chain security အတွက် commit signing ဖြစ်သည်။",
@@ -284,6 +314,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m5",
       code: "G.5",
+      level: "Advanced",
       titleEn: "Worktrees, Submodules, Stash & Release Tagging",
       titleMy: "git worktree, Submodules, Annotated Tags နှင့် Multi-Branch Context Switching",
       summaryMy: "Production hotfix လုပ်နေစဉ် feature branch အလုပ်မပျက်စေရန် `git worktree` နှင့် semantic release versioning (`v1.2.0` annotated tags) ကို စနစ်တကျ သုံးနည်း။",
@@ -304,6 +335,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m6",
       code: "G.6",
+      level: "Advanced",
       titleEn: "Git Security Hardening (Signing, Branch Protection & Secret Scrubbing)",
       titleMy: "SSH/GPG Commit Signing, Branch Protection Rules နှင့် Secret Leak Prevention/Rotation",
       summaryMy: "Git သည် supply-chain security ၏ ပထမဆုံးခံတပ်ဖြစ်သည်။ Unsigned commits, unreviewed pushes to `main`, နှင့် leaked API keys များကို စနစ်တကျ ပိတ်ဆို့ကာကွယ်ရမည်။",

@@ -224,14 +224,37 @@ export const CICD_COURSE: CourseTrack = {
   id: "cicd",
   number: "04",
   slug: "cicd",
-  titleEn: "CI/CD Pipelines & Supply-Chain Security",
-  titleMy: "GitHub Actions, Build-Once Artifacts, OIDC Zero-Static-Key Security နှင့် Blue-Green/Canary Deploy",
+  titleEn: "CI/CD Pipelines (Beginner to Advanced)",
+  titleMy: "CI/CD အခြေခံနှင့် ပထမဆုံး GitHub Action မှ Build-Once Artifacts, OIDC, Canary & DevSecOps အထိ",
   referenceBook: "Continuous Delivery (Humble & Farley) & GitHub Actions Docs",
-  subtitleMy: "Automated test/build pipelines, GitHub Actions YAML hardening, script-injection ကာကွယ်နည်း, OIDC cloud auth, နှင့် zero-downtime deployment strategies များ။",
+  subtitleMy: "Manual deploy မှ Automated CI/CD သို့ ကူးပြောင်းနည်း အခြေခံမှစ၍ GitHub Actions YAML, OIDC zero-static-key security, Canary/Blue-Green deploy နှင့် Supply-Chain Hardening အထိ။",
   modules: [
+    {
+      id: "ci-m0",
+      code: "CI.0",
+      level: "Beginner",
+      titleEn: "CI/CD Fundamentals & Your First GitHub Action",
+      titleMy: "CI/CD ဆိုတာဘာလဲ၊ Manual Deploy ပြဿနာများနှင့် ပထမဆုံး GitHub Actions Workflow",
+      summaryMy: "Developer တိုင်း ကိုယ့်စက်ပေါ်မှာ အလုပ်လုပ်ပေမယ့် server ပေါ်တင်မှ crash ဖြစ်တတ်သော \"works on my machine\" ပြဿနာကို **Continuous Integration** နှင့် automated deployment pipelines များက အပြီးတိုင် ဖြေရှင်းပေးသည်။",
+      deepDiveMy: [
+        "**Why Manual Deploy Fails:** လူကိုယ်တိုင် SSH ဝင်ပြီး `git pull` + restart လုပ်ခြင်းသည် steps မေ့တတ်ခြင်း၊ tests မစစ်ဘဲ တင်မိခြင်း၊ နှင့် audit log မရှိခြင်းတို့ ဖြစ်စေသည်။",
+        "**Anatomy of a GitHub Actions Workflow:** `.github/workflows/ci.yml` ဖိုင်ထဲတွင် (1) `on:` (Trigger: `push`, `pull_request`), (2) `jobs:` (Parallel runs), (3) `runs-on:` (Fresh cloud **Runner** VM), နှင့် (4) `steps:` (Checkout + Shell commands) ဟူ၍ အဆင့် ၄ ဆင့်သာ ပါဝင်သည်။",
+        "**Exit Codes Drive Everything:** Pipeline step တစ်ခု၏ command က exit code `0` ပြန်လျှင် green check (PASS) ဖြစ်ပြီး၊ non-zero (`1`) ပြန်လျှင် pipeline ချက်ချင်း ရပ်တန့်ကာ buggy code ကို `main` သို့ merge မဖြစ်အောင် တားဆီးပေးသည်။",
+      ],
+      commands: [
+        { cmd: "mkdir -p .github/workflows && cat <<'EOF' > .github/workflows/ci.yml\nname: CI\non: [push, pull_request]\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo 'Running automated tests...'\nEOF", noteMy: "အခြေခံအကျဆုံး least-privilege GitHub Actions workflow ဖိုင် ဖန်တီးခြင်း" },
+      ],
+      beyondMy: "Beginner အနေဖြင့် CI workflow ကို ရေးပြီးသည်နှင့် GitHub Branch Protection Rules တွင် ထို `test` job ကို **Required Status Check** အဖြစ် ချိတ်ထားပါ — သို့မှသာ test fail နေသော PR ကို မတော်တဆ merge မလုပ်မိမည်။",
+      keyPointsMy: [
+        "CI automates lint, test, and build on every Push and Pull Request on a clean ephemeral Runner.",
+        "Every step succeeds on exit code `0` and blocks merge on any non-zero exit code.",
+        "Start simple: `.github/workflows/ci.yml` with `permissions: contents: read` + checkout + test.",
+      ],
+    },
     {
       id: "ci-m1",
       code: "CI.1",
+      level: "Intermediate",
       titleEn: "CI/CD Pipeline Design & Build-Once Artifacts",
       titleMy: "Continuous Integration vs Delivery vs Deployment",
       summaryMy: "Code commit မှ production release အထိ manual human errors များကို ဖယ်ရှား၍ fast feedback နှင့် repeatable deployments ပေးသော automated pipeline architecture ဖြစ်သည်။",
@@ -248,6 +271,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m2",
       code: "CI.2",
+      level: "Intermediate",
       titleEn: "GitHub Actions Workflows, Permissions & Concurrency",
       titleMy: "Workflow YAML, Least-Privilege Permissions, Caching & Matrix Testing",
       summaryMy: "`.github/workflows/*.yml` တွင် ephemeral runners, `needs:` DAG ordering, `concurrency:` cancel-in-progress, နှင့် `permissions:` hardening တို့ကို စနစ်တကျ ရေးသားနည်း။",
@@ -264,6 +288,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m3",
       code: "CI.3",
+      level: "Advanced",
       titleEn: "CI/CD Supply-Chain Security (OIDC & Injection Defense)",
       titleMy: "OIDC Short-Lived Cloud Auth, Action SHA Pinning & Script Injection Prevention",
       summaryMy: "CI/CD pipelines များသည် production deploy ခွင့်ရှိသောကြောင့် attackers များ၏ ထိပ်တန်းပစ်မှတ်ဖြစ်သည်။ OIDC, SHA pinning, နှင့် untrusted input sanitization တို့သည် မဖြစ်မနေ လိုအပ်သည်။",
@@ -282,6 +307,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m4",
       code: "CI.4",
+      level: "Advanced",
       titleEn: "Deployment Strategies & Safe Rollbacks",
       titleMy: "Rolling, Blue-Green, Canary Releases နှင့် Backward-Compatible DB Migrations",
       summaryMy: "Production deploy တိုင်းသည် zero-downtime ဖြစ်ရမည်ဖြစ်ပြီး ပြဿနာတက်ပါက စက္ကန့်ပိုင်းအတွင်း rollback ပြန်လုပ်နိုင်ရမည်။",
@@ -299,6 +325,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m5",
       code: "CI.5",
+      level: "Advanced",
       titleEn: "Artifact Registries, Semantic Versioning & Rollback Drills",
       titleMy: "Immutable Artifacts (GHCR/ECR), SemVer Tagging & Automated Rollback Verification",
       summaryMy: "Production release တိုင်းသည် ဘယ် Git commit SHA မှ ထွက်လာသလဲ 100% trace လိုက်နိုင်ရမည်ဖြစ်ပြီး၊ rollback procedure ကို incident မဖြစ်ခင်ကတည်းက ပုံမှန် drill စမ်းသပ်ထားရမည်။",
@@ -316,6 +343,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m6",
       code: "CI.6",
+      level: "Advanced",
       titleEn: "CI/CD Supply-Chain Security Hardening (DevSecOps)",
       titleMy: "SHA Action Pinning, pull_request_target Trap, SAST/DAST/Secret Gates, SLSA & Protected Envs",
       summaryMy: "Modern supply-chain attacks (SolarWinds, Codecov, tj-actions) များသည် CI/CD pipelines များကို တိုက်ရိုက်ပစ်မှတ်ထားသည်။ Production pipelines တိုင်းတွင် အောက်ပါ hardening controls များ မဖြစ်မနေ ပါဝင်ရမည်။",

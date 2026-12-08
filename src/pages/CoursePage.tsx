@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { BeyondBook, Warning } from "../components";
+import { CourseRichText, CourseTermsBar } from "../components/CourseRichText";
+import { extractModuleTerms } from "../courses/courseGlossary";
 import { LabRunner } from "../engine/lab";
 import { QuizEngine } from "../engine/quiz";
 import type { CommandTrace } from "../schema";
@@ -48,6 +50,27 @@ export function CoursePage() {
 
   const safeModIdx = Math.min(activeModIdx, course.modules.length - 1);
   const activeMod = course.modules[safeModIdx];
+  const moduleTerms = useMemo(
+    () =>
+      extractModuleTerms([
+        activeMod.titleEn,
+        activeMod.titleMy,
+        activeMod.summaryMy,
+        ...activeMod.deepDiveMy,
+        ...(activeMod.commands?.map((c) => c.noteMy) ?? []),
+        activeMod.warningMy ?? "",
+        activeMod.beyondMy ?? "",
+        ...activeMod.keyPointsMy,
+      ]),
+    [activeMod]
+  );
+
+  const levelColor =
+    activeMod.level === "Beginner"
+      ? "var(--ok)"
+      : activeMod.level === "Advanced"
+        ? "#dc2626"
+        : "var(--accent)";
 
   return (
     <section className="section">
@@ -115,11 +138,37 @@ export function CoursePage() {
           </div>
 
           <article className="chapter-prose">
-            <h2>
-              {activeMod.code} {activeMod.titleEn}
-            </h2>
-            <p style={{ color: "var(--fg-2)", marginTop: -4 }}>{activeMod.titleMy}</p>
-            <p>{activeMod.summaryMy}</p>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 4 }}>
+              <h2 style={{ margin: 0 }}>
+                {activeMod.code} {activeMod.titleEn}
+              </h2>
+              {activeMod.level ? (
+                <span
+                  style={{
+                    fontFamily: "var(--mono)",
+                    fontSize: "0.72rem",
+                    fontWeight: 700,
+                    letterSpacing: "0.06em",
+                    textTransform: "uppercase",
+                    padding: "2px 8px",
+                    borderRadius: 999,
+                    border: `1px solid ${levelColor}`,
+                    color: levelColor,
+                    background: "var(--bg-2)",
+                  }}
+                >
+                  {activeMod.level}
+                </span>
+              ) : null}
+            </div>
+            <p style={{ color: "var(--fg-2)", marginTop: 4 }}>
+              <CourseRichText text={activeMod.titleMy} />
+            </p>
+            <p>
+              <CourseRichText text={activeMod.summaryMy} />
+            </p>
+
+            <CourseTermsBar terms={moduleTerms} />
 
             {activeMod.diagram ? (
               <div style={{ margin: "18px 0" }}>{activeMod.diagram()}</div>
@@ -128,7 +177,9 @@ export function CoursePage() {
             <h3>Core Architecture &amp; Mental Model</h3>
             <ul>
               {activeMod.deepDiveMy.map((line) => (
-                <li key={line}>{line}</li>
+                <li key={line}>
+                  <CourseRichText text={line} />
+                </li>
               ))}
             </ul>
 
@@ -150,7 +201,7 @@ export function CoursePage() {
                         <code>{c.cmd}</code>
                       </pre>
                       <div style={{ fontSize: "0.9rem", color: "var(--fg-2)" }}>
-                        {c.noteMy}
+                        <CourseRichText text={c.noteMy} />
                       </div>
                     </div>
                   ))}
@@ -159,19 +210,23 @@ export function CoursePage() {
             ) : null}
 
             {activeMod.warningMy ? (
-              <Warning title="Production Pitfall & Safety">{activeMod.warningMy}</Warning>
+              <Warning title="Production Pitfall & Safety">
+                <CourseRichText text={activeMod.warningMy} />
+              </Warning>
             ) : null}
 
             {activeMod.beyondMy ? (
               <BeyondBook title="SRE / Cloud Engineer Best Practice">
-                {activeMod.beyondMy}
+                <CourseRichText text={activeMod.beyondMy} />
               </BeyondBook>
             ) : null}
 
             <h3>What to Keep ({activeMod.code})</h3>
             <ul>
               {activeMod.keyPointsMy.map((pt) => (
-                <li key={pt}>{pt}</li>
+                <li key={pt}>
+                  <CourseRichText text={pt} />
+                </li>
               ))}
             </ul>
 
