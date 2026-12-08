@@ -105,4 +105,37 @@ describe("QuizEngine", () => {
     expect(statuses[0]).toHaveTextContent("မှန်ပါသည်");
     expect(statuses[1]).toHaveTextContent("မှန်ပါသည်");
   });
+
+  it("scopes Needs Review banner and progress recording strictly by courseId", () => {
+    const goQuestions: Question[] = [
+      {
+        id: "QGO.test.1",
+        type: "mcq",
+        conceptIds: ["go.interfaces.typed-nil"],
+        sectionRef: "GO.6",
+        promptMy: "Typed-nil error test?",
+        options: ["Wrong", "Right"],
+        answer: "Right",
+        explainMy: "Interface holds (type, value).",
+        difficulty: "core",
+      },
+    ];
+
+    const { unmount } = render(
+      <QuizEngine questions={goQuestions} courseId="go" title="Go Quiz" />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Wrong" }));
+    expect(screen.getByText("go.interfaces.typed-nil")).toBeInTheDocument();
+    expect(useProgressStore.getState().getWeakConceptIds("linux")).toEqual([]);
+    expect(useProgressStore.getState().getWeakConceptIds("go")).toEqual([
+      "go.interfaces.typed-nil",
+    ]);
+    unmount();
+
+    // Linux QuizEngine must NOT show Go's weak concept
+    render(
+      <QuizEngine questions={sampleQuestions} courseId="linux" title="Linux Quiz" />
+    );
+    expect(screen.queryByText("go.interfaces.typed-nil")).not.toBeInTheDocument();
+  });
 });

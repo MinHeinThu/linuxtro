@@ -485,7 +485,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "QA.1",
       type: "mcq",
-      conceptIds: ["ch09.routing"],
+      conceptIds: ["aws.iam.explicit-deny"],
       sectionRef: "A.1",
       promptMy: "IAM User တစ်ဦး၏ Identity Policy တွင် `s3:GetObject` ကို `Allow` ပေးထားသော်လည်း Organization SCP (သို့ S3 Bucket Policy) တွင် `Explicit Deny` ပါနေပါက ရလဒ်မှာ အဘယ်နည်း။",
       options: [
@@ -506,7 +506,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "QA.2",
       type: "mcq",
-      conceptIds: ["ch09.routing"],
+      conceptIds: ["aws.vpc.gateway-endpoint"],
       sectionRef: "A.2",
       promptMy: "Private Subnet ထဲရှိ EC2 instances များက S3 bucket သို့ ဖိုင် TB များစွာ နေ့စဉ် upload လုပ်နေရာ NAT Gateway data-processing bill အလွန်တက်နေသည်။ အကောင်းဆုံး Cloud Engineer ဖြေရှင်းနည်းမှာ အဘယ်နည်း။",
       options: [
@@ -527,8 +527,8 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "QA.3",
       type: "mcq",
-      conceptIds: ["ch09.routing"],
-      sectionRef: "A.3",
+      conceptIds: ["aws.db.multiaz-vs-replica"],
+      sectionRef: "A.5",
       promptMy: "RDS Multi-AZ နှင့် RDS Read Replica တို့၏ အဓိက ရည်ရွယ်ချက် ကွာခြားချက်မှာ အဘယ်နည်း။",
       options: [
         "Multi-AZ = Synchronous standby (High Availability / auto-failover) | Read Replica = Asynchronous copy (read-heavy performance scaling)",
@@ -548,8 +548,8 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "QA.4",
       type: "mcq",
-      conceptIds: ["ch09.routing"],
-      sectionRef: "A.4",
+      conceptIds: ["aws.governance.cloudtrail"],
+      sectionRef: "A.10",
       promptMy: "AWS Production Account တွင် Security Group rule တစ်ခုကို ဘယ် IAM user က ဘယ်အချိန် ဖျက်လိုက်သလဲ စုံစမ်းစစ်ဆေးရန် မည်သည့် AWS service ကို ကြည့်ရမည်နည်း။",
       options: [
         "AWS CloudTrail (API audit logs)",
@@ -569,8 +569,8 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "QA.5",
       type: "mcq",
-      conceptIds: ["ch09.routing"],
-      sectionRef: "A.6",
+      conceptIds: ["aws.ec2.imdsv2"],
+      sectionRef: "A.3",
       promptMy: "EC2 instance ပေါ်ရှိ web application တွင် SSRF vulnerability ရှိနေပါက attacker က `http://169.254.169.254/latest/meta-data/iam/security-credentials/` မှ IAM Role credentials ခိုးယူခြင်းကို ကာကွယ်ရန် အထိရောက်ဆုံး AWS hardening setting မှာ အဘယ်နည်း။",
       options: [
         "EC2 Instance Metadata Service တွင် IMDSv2 ကို enforce လုပ်ခြင်း (HttpTokens=required, HttpPutResponseHopLimit=1)",
@@ -590,8 +590,8 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "QA.6",
       type: "mcq",
-      conceptIds: ["ch09.routing"],
-      sectionRef: "A.6",
+      conceptIds: ["aws.ec2.ssm-session"],
+      sectionRef: "A.3",
       promptMy: "Private Subnet ထဲရှိ Rocky Linux EC2 instances များသို့ public IP မပေးဘဲ၊ Bastion host မလိုဘဲ၊ SSH Port 22 လုံးဝမဖွင့်ဘဲ IAM-audited shell access ဝင်ရောက်ရန် AWS recommended နည်းလမ်းမှာ အဘယ်နည်း။",
       options: [
         "AWS Systems Manager (SSM Session Manager) နှင့် IAM Role + VPC Interface Endpoints သုံးခြင်း",
@@ -611,7 +611,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "QA.7",
       type: "mcq",
-      conceptIds: ["ch09.routing"],
+      conceptIds: ["aws.iam.permission-boundary"],
       sectionRef: "A.8",
       promptMy: "Developer တစ်ဦးအား မိမိ app အတွက် IAM Roles အသစ်များ ဖန်တီးခွင့်ပေးထားသော်လည်း AdministratorAccess role ဖန်တီး၍ privilege escalation မလုပ်နိုင်အောင် တားဆီးပေးသော AWS IAM guardrail မှာ အဘယ်နည်း။",
       options: [
@@ -632,7 +632,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "QA.8",
       type: "mcq",
-      conceptIds: ["ch09.routing"],
+      conceptIds: ["aws.finops.spot-instances"],
       sectionRef: "A.10",
       promptMy: "Fault-tolerant stateless batch processing jobs များကို AWS EC2 cost အသက်သာဆုံး (90% အထိ လျှော့စျေး) ဖြင့် run ရန် မည်သည့် pricing model ကို ရွေးသင့်သနည်း။",
       options: [

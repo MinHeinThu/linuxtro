@@ -230,7 +230,7 @@ export const SRE_COURSE: CourseTrack = {
     {
       id: "QS.1",
       type: "mcq",
-      conceptIds: ["ch08.load-average"],
+      conceptIds: ["sre.slo.error-budget"],
       sectionRef: "S.6",
       promptMy: "30-day rolling window အတွက် Service တစ်ခု၏ Availability **SLO** ကို `99.9%` သတ်မှတ်ထားပါက ၎င်း၏ **Error Budget** (allowable downtime) မှာ ခန့်မှန်းခြေ မည်မျှနည်း။",
       options: [
@@ -251,7 +251,7 @@ export const SRE_COURSE: CourseTrack = {
     {
       id: "QS.2",
       type: "mcq",
-      conceptIds: ["ch08.load-average"],
+      conceptIds: ["sre.metrics.cardinality"],
       sectionRef: "S.2",
       promptMy: "Prometheus metric labels များထဲတွင် `user_id` သို့ `email` ကဲ့သို့ unbounded values များကို အဘယ်ကြောင့် ဘယ်တော့မှ မထည့်သင့်သနည်း။",
       options: [
@@ -272,7 +272,7 @@ export const SRE_COURSE: CourseTrack = {
     {
       id: "QS.3",
       type: "mcq",
-      conceptIds: ["ch08.load-average"],
+      conceptIds: ["sre.incident.blameless-postmortem"],
       sectionRef: "S.7",
       promptMy: "Google SRE **Blameless Postmortem** ၏ အဓိက ရည်ရွယ်ချက်မှာ အဘယ်နည်း။",
       options: [

@@ -443,8 +443,8 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "QD.1",
       type: "mcq",
-      conceptIds: ["ch17.docker-deep"],
-      sectionRef: "D.1",
+      conceptIds: ["docker.build.layer-cache"],
+      sectionRef: "D.2",
       promptMy: "Dockerfile တွင် `COPY package.json . && RUN npm ci` ကို `COPY . .` ထက် ဘာကြောင့် အရင်ရေးသင့်သနည်း။",
       options: [
         "Source code ပြင်တိုင်း dependency install layer cache မပျက်စေဘဲ build အလွန်မြန်စေရန်",
@@ -464,8 +464,8 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "QD.2",
       type: "mcq",
-      conceptIds: ["ch17.docker-deep"],
-      sectionRef: "D.4",
+      conceptIds: ["docker.runtime.exec-form"],
+      sectionRef: "D.2",
       promptMy: "Production Dockerfile တွင် `CMD /app/server` (shell form) အစား `CMD [\"/app/server\"]` (exec form) ကို ဘာကြောင့် သုံးသင့်သနည်း။",
       options: [
         "Exec form သည် /app/server ကို PID 1 အဖြစ် တိုက်ရိုက် run စေ၍ SIGTERM graceful shutdown signal ကို ချက်ချင်းလက်ခံရရှိနိုင်သောကြောင့်",
@@ -485,8 +485,8 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "QD.3",
       type: "mcq",
-      conceptIds: ["ch17.containers"],
-      sectionRef: "D.3",
+      conceptIds: ["docker.security.privileged-socket"],
+      sectionRef: "D.6",
       promptMy: "Production container တွင် `--privileged` သို့ `/var/run/docker.sock` mount ကို ဘာကြောင့် လုံးဝ ရှောင်သင့်သနည်း။",
       options: [
         "Container အတွင်းမှ host Linux kernel/root filesystem ကို အပြည့်အဝ ထိန်းချုပ် (container breakout) နိုင်သွားသောကြောင့်",
@@ -506,7 +506,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "QD.4",
       type: "mcq",
-      conceptIds: ["ch17.docker-deep"],
+      conceptIds: ["docker.build.buildkit-secrets"],
       sectionRef: "D.2",
       promptMy: "Dockerfile build ချိန်တွင် private package registry token တစ်ခုကို image layer နှင့် `docker history` ထဲ လုံးဝမကျန်စေဘဲ အလုံခြုံဆုံး ထည့်သုံးနည်းမှာ အဘယ်နည်း။",
       options: [
@@ -527,7 +527,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "QD.5",
       type: "mcq",
-      conceptIds: ["ch17.containers"],
+      conceptIds: ["docker.ops.oom-exit137"],
       sectionRef: "D.6",
       promptMy: "Production container တစ်ခုသည် `Exit Code 137` ဖြင့် ရုတ်တရက် ရပ်သွားပြီး `docker inspect` တွင် `OOMKilled: true` ပြနေသည်။ အကြောင်းရင်းမှာ အဘယ်နည်း။",
       options: [
@@ -548,7 +548,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "QD.6",
       type: "mcq",
-      conceptIds: ["ch17.containers"],
+      conceptIds: ["docker.podman.selinux-relabel"],
       sectionRef: "D.8",
       promptMy: "SELinux `Enforcing` ဖွင့်ထားသော Rocky Linux host ပေါ်တွင် host directory တစ်ခုကို Podman container တစ်ခုတည်းသို့ private bind mount လုပ်ရာတွင် `Permission denied` မဖြစ်စေရန် မည်သည့် option ထည့်ရမည်နည်း။",
       options: [
@@ -569,7 +569,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "QD.7",
       type: "mcq",
-      conceptIds: ["ch17.docker-deep"],
+      conceptIds: ["docker.compose.secrets"],
       sectionRef: "D.5",
       promptMy: "Docker Compose တွင် database password ကို `environment: POSTGRES_PASSWORD=secret` အစား `secrets:` block (`/run/secrets/db_password`) + `POSTGRES_PASSWORD_FILE` သုံးရခြင်း၏ အဓိကအကြောင်းရင်းမှာ အဘယ်နည်း။",
       options: [

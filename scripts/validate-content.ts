@@ -11,6 +11,12 @@ import {
   TracesFile,
   type LabEnvTier,
 } from "../src/schema";
+import {
+  COURSE_CONCEPT_REGISTRY,
+  getCourseConceptMap,
+  type CourseConcept,
+  type NonLinuxCourseId,
+} from "../src/courses/concepts";
 
 export interface ChapterContentInput {
   chapterDir: string;
@@ -31,7 +37,148 @@ const TIER_RANK: Record<LabEnvTier, number> = {
 const FORBIDDEN_DISK_DEVICE_RE =
   /\/dev\/(?:sd|nvme|hd|vd|xvd|mmcblk)[a-z0-9]*/i;
 
+const DESTRUCTIVE_DISK_CMD_RE =
+  /\b(?:mkfs(?:\.[a-z0-9]+)?|fdisk|sfdisk|parted|gdisk|wipefs|pvcreate|vgcreate|lvcreate|mkswap|shred|blkdiscard)\b|\bdd\b[^\n]*\bof=\/dev\//i;
+
+const BROAD_LOSETUP_DETACH_RE = /\blosetup\b[^\n]*(?:-D\b|--detach-all\b)/;
+
+const HARDCODED_LOOP0_RE = /\/dev\/loop0(?:p\d+)?\b/;
+
+const HOST_FSTAB_MODIFY_RE =
+  /(?:>>?\s*|tee\s+(?:-a\s+)?|sed\s+-i[^\n]*|mv\s+[^\n]*|cp\s+[^\n]*)\/etc\/fstab\b/;
+
+const HOST_SYSTEMD_ETC_MODIFY_RE =
+  /(?:>>?\s*|tee\s+(?:-a\s+)?|sed\s+-i[^\n]*|rm\s+[^\n]*|mv\s+[^\n]*|cp\s+[^\n]*)\/etc\/systemd\/system\//;
+
+const SHARED_MNT_MOUNT_RE =
+  /\b(?:mount|umount)\b[^\n]*\s+\/mnt(?:\s|$|;|&&|\|)/;
+
+const DANGEROUS_RM_RE =
+  /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(?:\/(?:\*|\s|$|;)|\/(?:etc|var|usr|bin|sbin|lib|boot|root|home|mnt|srv)(?:\s|$|;|\/\*)|~|\$HOME\b)/;
+
 const DEV_PATH_RE = /\/dev\/[a-zA-Z0-9_./-]+/g;
+
+/**
+ * Validates executable shell commands across setup, command, and cleanup fields
+ * regardless of the declared risk label (§2.3).
+ */
+export function validateCommandSafety(
+  tag: string,
+  ownerLabel: string,
+  field: string,
+  cmd: string,
+  risk: string
+): string[] {
+  const errors: string[] = [];
+
+  if (BROAD_LOSETUP_DETACH_RE.test(cmd)) {
+    errors.push(
+      `${tag} Safety violation: ${ownerLabel} [${field}] uses broad loop detach (losetup -D / --detach-all); detach only tracked lab loop devices`
+    );
+  }
+
+  if (HOST_FSTAB_MODIFY_RE.test(cmd)) {
+    errors.push(
+      `${tag} Safety violation: ${ownerLabel} [${field}] modifies host /etc/fstab directly; use an isolated --tab-file / mount -T test file`
+    );
+  }
+
+  if (HOST_SYSTEMD_ETC_MODIFY_RE.test(cmd)) {
+    errors.push(
+      `${tag} Safety violation: ${ownerLabel} [${field}] modifies persistent /etc/systemd/system/ without isolation; use ephemeral /run/systemd/system/`
+    );
+  }
+
+  if (SHARED_MNT_MOUNT_RE.test(cmd)) {
+    errors.push(
+      `${tag} Safety violation: ${ownerLabel} [${field}] mounts or unmounts shared /mnt root; use a dedicated /mnt/<lab_dir> mountpoint`
+    );
+  }
+
+  if (DANGEROUS_RM_RE.test(cmd)) {
+    errors.push(
+      `${tag} Safety violation: ${ownerLabel} [${field}] runs destructive broad rm -rf against a protected system directory`
+    );
+  }
+
+  if (DESTRUCTIVE_DISK_CMD_RE.test(cmd) && FORBIDDEN_DISK_DEVICE_RE.test(cmd)) {
+    errors.push(
+      `${tag} Safety violation (R5): ${ownerLabel} [${field}] runs destructive storage operation against a real host disk device: ${cmd}`
+    );
+  }
+
+  if (risk === "loop-device-only") {
+    if (HARDCODED_LOOP0_RE.test(cmd)) {
+      errors.push(
+        `${tag} Safety violation: loop-device-only ${ownerLabel} [${field}] hardcodes /dev/loop0; resolve the actual loop device dynamically`
+      );
+    }
+    if (FORBIDDEN_DISK_DEVICE_RE.test(cmd)) {
+      errors.push(
+        `${tag} Safety violation (R5): loop-device-only command in "${ownerLabel}" [${field}] references real disk device: ${cmd}`
+      );
+    }
+    const devMatches = cmd.match(DEV_PATH_RE) ?? [];
+    for (const devPath of devMatches) {
+      if (!isAllowedLoopCommandDevPath(devPath)) {
+        errors.push(
+          `${tag} Safety violation (R5): loop-device-only command in "${ownerLabel}" [${field}] uses disallowed /dev path "${devPath}"`
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
+export interface CourseQuizValidationItem {
+  id: string;
+  conceptIds: string[];
+}
+
+/**
+ * Validates non-Linux course quiz concept mappings against COURSE_CONCEPT_REGISTRY (§2.1).
+ * Rejects empty conceptIds, unknown/deleted conceptIds, and cross-course concept references.
+ */
+export function validateCourseQuizzes(
+  courseId: NonLinuxCourseId,
+  quizzes: readonly CourseQuizValidationItem[],
+  conceptMap: ReadonlyMap<string, CourseConcept> = getCourseConceptMap()
+): string[] {
+  const errors: string[] = [];
+  const tag = `[course:${courseId}]`;
+
+  for (const dup of collectDuplicateIds([...quizzes])) {
+    errors.push(`${tag} Duplicate question id: "${dup}"`);
+  }
+
+  for (const q of quizzes) {
+    if (!Array.isArray(q.conceptIds) || q.conceptIds.length === 0) {
+      errors.push(`${tag} Quiz "${q.id}" has no conceptIds mapped`);
+      continue;
+    }
+    for (const cid of q.conceptIds) {
+      const concept = conceptMap.get(cid);
+      if (!concept) {
+        if (/^ch\d{2}\./.test(cid)) {
+          errors.push(
+            `${tag} Cross-course violation: Quiz "${q.id}" references Linux conceptId "${cid}" instead of a "${courseId}" concept`
+          );
+        } else {
+          errors.push(
+            `${tag} Quiz "${q.id}" references unknown or deleted conceptId "${cid}"`
+          );
+        }
+      } else if (concept.courseId !== courseId) {
+        errors.push(
+          `${tag} Cross-course violation: Quiz "${q.id}" references conceptId "${cid}" belonging to course "${concept.courseId}"`
+        );
+      }
+    }
+  }
+
+  return errors;
+}
 
 function isAllowedLoopCommandDevPath(devPath: string): boolean {
   return (
@@ -187,24 +334,25 @@ export function validateChapterContent(
           }
         }
 
-        // Rule 5: loop-device-only commands must never touch real block devices (R5)
-        if (step.risk === "loop-device-only") {
-          const allCmds = [step.command, ...step.cleanup];
-          for (const cmd of allCmds) {
-            if (FORBIDDEN_DISK_DEVICE_RE.test(cmd)) {
-              errors.push(
-                `${tag} Safety violation (R5): loop-device-only command in "${lab.id}/${step.id}" references real disk device: ${cmd}`
-              );
-            }
-            const devMatches = cmd.match(DEV_PATH_RE) ?? [];
-            for (const devPath of devMatches) {
-              if (!isAllowedLoopCommandDevPath(devPath)) {
-                errors.push(
-                  `${tag} Safety violation (R5): loop-device-only command in "${lab.id}/${step.id}" uses disallowed /dev path "${devPath}"`
-                );
-              }
-            }
-          }
+        // Rule 5: Validate ALL executable command fields (setup, command, cleanup) regardless of risk label
+        const cmdEntries: Array<[string, string]> = [];
+        if (step.setup) {
+          cmdEntries.push(["setup", step.setup]);
+        }
+        cmdEntries.push(["command", step.command]);
+        step.cleanup.forEach((cleanupCmd, idx) => {
+          cmdEntries.push([`cleanup[${idx}]`, cleanupCmd]);
+        });
+        for (const [field, cmd] of cmdEntries) {
+          errors.push(
+            ...validateCommandSafety(
+              tag,
+              `${lab.id}/${step.id}`,
+              field,
+              cmd,
+              step.risk
+            )
+          );
         }
       }
 
@@ -320,6 +468,50 @@ export async function runValidateCli(
     console.log(
       "validate-content: 0 chapters have content JSON files yet (schemas ready for Phase 2)."
     );
+  }
+
+  // Validate non-Linux course concept registry and quiz concept mappings (§2.1)
+  const dupConcepts = collectDuplicateIds([...COURSE_CONCEPT_REGISTRY]);
+  for (const dup of dupConcepts) {
+    hasErrors = true;
+    console.error(`FAIL [course-concepts] Duplicate course concept id: "${dup}"`);
+  }
+
+  const coursesDir = path.resolve("src/courses");
+  if (fs.existsSync(coursesDir)) {
+    const courseFiles = fs
+      .readdirSync(coursesDir)
+      .filter((f) => f.endsWith("Course.tsx"))
+      .sort();
+    for (const file of courseFiles) {
+      const src = fs.readFileSync(path.join(coursesDir, file), "utf8");
+      const idMatch = src.match(/id:\s*"([^"]+)"/);
+      if (!idMatch) continue;
+      const courseId = idMatch[1] as NonLinuxCourseId;
+      const quizBlockMatch = src.match(
+        /quizzes:\s*\[([\s\S]*?)\n\s*\],\s*\n\s*mockExam:/
+      );
+      if (!quizBlockMatch) continue;
+      const items: CourseQuizValidationItem[] = [];
+      const qRe =
+        /id:\s*"([^"]+)",\s*\n\s*type:\s*"[^"]+",\s*\n\s*conceptIds:\s*\[([^\]]*)\]/g;
+      let m: RegExpExecArray | null;
+      while ((m = qRe.exec(quizBlockMatch[1])) !== null) {
+        const cids = Array.from(m[2].matchAll(/"([^"]+)"/g)).map((x) => x[1]);
+        items.push({ id: m[1], conceptIds: cids });
+      }
+      const courseErrors = validateCourseQuizzes(courseId, items);
+      if (courseErrors.length > 0) {
+        hasErrors = true;
+        for (const err of courseErrors) {
+          console.error(`FAIL ${err}`);
+        }
+      } else {
+        console.log(
+          `OK   [course:${courseId}]: ${items.length} quizzes mapped to valid course concepts`
+        );
+      }
+    }
   }
 
   return hasErrors ? 1 : 0;

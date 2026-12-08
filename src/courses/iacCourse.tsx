@@ -221,7 +221,7 @@ export const IAC_COURSE: CourseTrack = {
     {
       id: "QTF.1",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["iac.hcl.sensitive-state"],
       sectionRef: "TF.2",
       promptMy: "Terraform variable တစ်ခုတွင် `sensitive = true` ထည့်ထားပါက မည်သည့်အရာကိုသာ ကာကွယ်ပေးပြီး မည်သည့်နေရာတွင် သတိထားရမည်နည်း။",
       options: [
@@ -242,7 +242,7 @@ export const IAC_COURSE: CourseTrack = {
     {
       id: "QTF.2",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["iac.state.locking"],
       sectionRef: "TF.3",
       promptMy: "Production team တစ်ခုတွင် Terraform remote state backend ၌ **State Locking** မဖွင့်ထားပါက မည်သည့် critical failure ဖြစ်နိုင်သနည်း။",
       options: [
@@ -263,7 +263,7 @@ export const IAC_COURSE: CourseTrack = {
     {
       id: "QTF.3",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["iac.state.moved-block"],
       sectionRef: "TF.5",
       promptMy: "Production RDS resource တစ်ခုကို Terraform module အသစ်ထဲသို့ refactor ရွှေ့ပြောင်းရာတွင် database destroy & recreate မဖြစ်စေရန် မည်သည့် Terraform feature ကို သုံးရမည်နည်း။",
       options: [
@@ -284,7 +284,7 @@ export const IAC_COURSE: CourseTrack = {
     {
       id: "QTF.4",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["iac.ops.drift-detection"],
       sectionRef: "TF.6",
       promptMy: "Engineer တစ်ဦးက AWS Console ထဲ ဝင်ပြီး Security Group rule တစ်ခုကို လက်ဖြင့် ပြောင်းလိုက်သဖြင့် live infra နှင့် Terraform code မကိုက်တော့သည့် အခြေအနေကို မည်သို့ခေါ်ပြီး မည်သို့ ဖမ်းယူသနည်း။",
       options: [

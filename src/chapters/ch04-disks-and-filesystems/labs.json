@@ -15,17 +15,17 @@
       {
         "id": "L4.1.1",
         "titleMy": "1G disk.img ဖန်တီးပြီး losetup ချိတ်ဆက်ခြင်း",
-        "command": "truncate -s 1G disk.img && sudo losetup -fP --show disk.img",
+        "command": "mkdir -p /var/tmp/lt_ch04_lab && [ ! -e /var/tmp/lt_ch04_lab/disk.img ] && truncate -s 1G /var/tmp/lt_ch04_lab/disk.img; LOOP=$(sudo losetup -fP --show /var/tmp/lt_ch04_lab/disk.img) && printf '%s\\n' \"$LOOP\" > /var/tmp/lt_ch04_lab/loop.dev && echo \"$LOOP\"",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
         "installHintMy": "Rocky Linux တွင် util-linux ပါဝင်ပြီးဖြစ်သည် (losetup -V ဖြင့်စစ်)",
-        "predictPromptMy": "losetup -fP --show disk.img run ပြီးနောက် မည်သည့် device path ထွက်လာမည်နည်း?",
+        "predictPromptMy": "losetup -fP --show /var/tmp/lt_ch04_lab/disk.img run ပြီးနောက် မည်သည့် device path ထွက်လာမည်နည်း?",
         "expect": [
           {
             "kind": "regex",
             "value": "/dev/loop\\d+",
-            "hintMy": "Output ထဲတွင် /dev/loop0 ကဲ့သို့ loop device path ပါဝင်ရမည်"
+            "hintMy": "Output ထဲတွင် /dev/loopN ကဲ့သို့ dynamic loop device path ပါဝင်ရမည်"
           }
         ],
         "traceId": "trace.ch04.losetup",
@@ -38,7 +38,7 @@
           ]
         },
         "cleanup": [
-          "sudo losetup -d /dev/loop0 && rm -f disk.img"
+          "for l in $(losetup -j /var/tmp/lt_ch04_lab/disk.img 2>/dev/null | cut -d: -f1); do sudo losetup -d \"$l\"; done && rm -rf /var/tmp/lt_ch04_lab"
         ],
         "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
         "beyondBook": true
@@ -62,7 +62,7 @@
       {
         "id": "L4.2.1",
         "titleMy": "fdisk ဖြင့် partition ခွဲပြီး /proc/partitions စစ်ခြင်း",
-        "command": "printf 'n\\np\\n1\\n\\n\\nw\\n' | sudo fdisk /dev/loop0 && lsblk /dev/loop0 && grep loop /proc/partitions",
+        "command": "LOOP=$(losetup -j /var/tmp/lt_ch04_lab/disk.img | head -n1 | cut -d: -f1); [ -b \"$LOOP\" ] && printf 'n\\np\\n1\\n\\n\\nw\\n' | sudo fdisk \"$LOOP\" && sudo partprobe \"$LOOP\" 2>/dev/null || true; lsblk \"$LOOP\" && grep \"$(basename \"$LOOP\")\" /proc/partitions",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
@@ -106,8 +106,8 @@
     "steps": [
       {
         "id": "L4.3.1",
-        "titleMy": "/dev/loop0p1 ပေါ်တွင် ext4 format ချခြင်း",
-        "command": "sudo mkfs -t ext4 /dev/loop0p1",
+        "titleMy": "Tracked loop partition ပေါ်တွင် ext4 format ချခြင်း",
+        "command": "LOOP=$(losetup -j /var/tmp/lt_ch04_lab/disk.img | head -n1 | cut -d: -f1); [ -b \"${LOOP}p1\" ] && sudo mkfs -t ext4 -F \"${LOOP}p1\"",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
@@ -136,7 +136,7 @@
   },
   {
     "id": "L4.4",
-    "titleMy": "Mount Theater — /dev/loop0p1 ကို /mnt သို့ Mount လုပ်ခြင်း",
+    "titleMy": "Mount Theater — Loop Partition ကို Dedicated Mountpoint သို့ Mount လုပ်ခြင်း",
     "sectionRefs": [
       "4.2.3"
     ],
@@ -149,17 +149,17 @@
     "steps": [
       {
         "id": "L4.4.1",
-        "titleMy": "sudo mount /dev/loop0p1 /mnt နှင့် findmnt စစ်ခြင်း",
-        "command": "sudo mount /dev/loop0p1 /mnt && findmnt /mnt",
+        "titleMy": "sudo mount \"${LOOP}p1\" /mnt/lt_ch04_disk နှင့် findmnt စစ်ခြင်း",
+        "command": "LOOP=$(losetup -j /var/tmp/lt_ch04_lab/disk.img | head -n1 | cut -d: -f1); [ -b \"${LOOP}p1\" ] && sudo mkdir -p /mnt/lt_ch04_disk && sudo mount \"${LOOP}p1\" /mnt/lt_ch04_disk && findmnt /mnt/lt_ch04_disk",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
-        "predictPromptMy": "mount လုပ်ပြီးနောက် findmnt /mnt တွင် TARGET နှင့် SOURCE မည်သို့ ပြသမည်နည်း?",
+        "predictPromptMy": "mount လုပ်ပြီးနောက် findmnt /mnt/lt_ch04_disk တွင် TARGET နှင့် SOURCE မည်သို့ ပြသမည်နည်း?",
         "expect": [
           {
             "kind": "regex",
-            "value": "/mnt\\s+/dev/loop\\d+p1\\s+ext4",
-            "hintMy": "findmnt output တွင် /mnt, /dev/loop0p1, ext4 ပါဝင်ရမည်"
+            "value": "/mnt/lt_ch04_disk\\s+/dev/loop\\d+p1\\s+ext4",
+            "hintMy": "findmnt output တွင် /mnt/lt_ch04_disk, /dev/loopNp1, ext4 ပါဝင်ရမည်"
           }
         ],
         "traceId": "trace.ch04.mount",
@@ -174,7 +174,7 @@
           ]
         },
         "cleanup": [
-          "sudo umount /mnt"
+          "sudo umount /mnt/lt_ch04_disk 2>/dev/null || true && sudo rmdir /mnt/lt_ch04_disk 2>/dev/null || true"
         ],
         "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
         "beyondBook": true
@@ -196,8 +196,8 @@
     "steps": [
       {
         "id": "L4.5.1",
-        "titleMy": "UUID ထုတ်ယူ၍ UUID= ဖြင့် mount လုပ်ခြင်း",
-        "command": "sudo blkid /dev/loop0p1 && sudo mount UUID=$(sudo blkid -s UUID -o value /dev/loop0p1) /mnt && findmnt /mnt",
+        "titleMy": "UUID ထုတ်ယူ၍ UUID= ဖြင့် dedicated mountpoint တွင် mount လုပ်ခြင်း",
+        "command": "LOOP=$(losetup -j /var/tmp/lt_ch04_lab/disk.img | head -n1 | cut -d: -f1); [ -b \"${LOOP}p1\" ] && sudo mkdir -p /mnt/lt_ch04_disk && sudo blkid \"${LOOP}p1\" && sudo mount \"UUID=$(sudo blkid -s UUID -o value \"${LOOP}p1\")\" /mnt/lt_ch04_disk && findmnt /mnt/lt_ch04_disk",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
@@ -219,7 +219,7 @@
           ]
         },
         "cleanup": [
-          "sudo umount /mnt"
+          "sudo umount /mnt/lt_ch04_disk 2>/dev/null || true && sudo rmdir /mnt/lt_ch04_disk 2>/dev/null || true"
         ],
         "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
         "beyondBook": true
@@ -242,7 +242,7 @@
       {
         "id": "L4.6.1",
         "titleMy": "remount,ro ပြောင်းပြီး file ရေးကြည့်ခြင်း",
-        "command": "sudo mount -o remount,ro /mnt && sudo touch /mnt/ro_test 2>&1 || true",
+        "command": "sudo mount -o remount,ro /mnt/lt_ch04_disk && sudo touch /mnt/lt_ch04_disk/ro_test 2>&1 || true",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
@@ -265,7 +265,7 @@
         },
         "breakItMy": "Read-only filesystem ပေါ်တွင် write လုပ်သည့်အခါ kernel VFS က EROFS error ပြန်ပေးပုံကို တွေ့မြင်ရမည်။",
         "cleanup": [
-          "sudo umount /mnt"
+          "sudo umount /mnt/lt_ch04_disk 2>/dev/null || true && sudo rmdir /mnt/lt_ch04_disk 2>/dev/null || true"
         ],
         "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
         "beyondBook": true
@@ -332,7 +332,7 @@
       {
         "id": "L4.8.1",
         "titleMy": "umount ပြီးနောက် fsck -n run ခြင်း",
-        "command": "sudo umount /mnt 2>/dev/null || true; sudo fsck -n /dev/loop0p1",
+        "command": "LOOP=$(losetup -j /var/tmp/lt_ch04_lab/disk.img | head -n1 | cut -d: -f1); sudo umount /mnt/lt_ch04_disk 2>/dev/null || true; [ -b \"${LOOP}p1\" ] && sudo fsck -n \"${LOOP}p1\"",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
@@ -374,7 +374,7 @@
       {
         "id": "L4.9.1",
         "titleMy": "256M swap file ဖန်တီး၍ swapon ဖွင့်ခြင်း",
-        "command": "fallocate -l 256M /tmp/swapf && chmod 600 /tmp/swapf && sudo mkswap /tmp/swapf && sudo swapon /tmp/swapf && swapon --show",
+        "command": "[ ! -e /var/tmp/lt_ch04_swapf ] && fallocate -l 256M /var/tmp/lt_ch04_swapf && chmod 600 /var/tmp/lt_ch04_swapf && sudo mkswap /var/tmp/lt_ch04_swapf && sudo swapon /var/tmp/lt_ch04_swapf && swapon --show",
         "runAs": "root",
         "risk": "needs-root",
         "needsNetwork": false,
@@ -382,8 +382,8 @@
         "expect": [
           {
             "kind": "contains",
-            "value": "/tmp/swapf",
-            "hintMy": "swapon --show တွင် /tmp/swapf ပေါ်ရမည်"
+            "value": "/var/tmp/lt_ch04_swapf",
+            "hintMy": "swapon --show တွင် /var/tmp/lt_ch04_swapf ပေါ်ရမည်"
           }
         ],
         "traceId": "trace.ch04.swap",
@@ -396,7 +396,7 @@
           ]
         },
         "cleanup": [
-          "sudo swapoff /tmp/swapf && rm -f /tmp/swapf"
+          "sudo swapoff /var/tmp/lt_ch04_swapf 2>/dev/null || true && rm -f /var/tmp/lt_ch04_swapf"
         ],
         "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
         "beyondBook": false
@@ -405,7 +405,7 @@
   },
   {
     "id": "L4.10",
-    "titleMy": "/etc/fstab Backup/Restore နှင့် noauto စမ်းသပ်ခြင်း",
+    "titleMy": "Isolated Test fstab (`--tab-file` / `mount -T`) နှင့် noauto စမ်းသပ်ခြင်း",
     "sectionRefs": [
       "4.2.8"
     ],
@@ -418,17 +418,17 @@
     "steps": [
       {
         "id": "L4.10.1",
-        "titleMy": "/etc/fstab backup ယူပြီး noauto entry စစ်ဆေး၍ ပြန် restore လုပ်ခြင်း",
-        "command": "sudo cp /etc/fstab /etc/fstab.bak && sudo mkdir -p /mnt/test && echo '/dev/loop0p1 /mnt/test ext4 defaults,noauto 0 0' | sudo tee -a /etc/fstab && sudo findmnt --verify && sudo mount /mnt/test && sudo mv /etc/fstab.bak /etc/fstab",
+        "titleMy": "Host /etc/fstab ကို မထိဘဲ isolated test.fstab ဖြင့် verify နှင့် mount စမ်းသပ်ခြင်း",
+        "command": "LOOP=$(losetup -j /var/tmp/lt_ch04_lab/disk.img | head -n1 | cut -d: -f1); UUID=$(sudo blkid -s UUID -o value \"${LOOP}p1\"); mkdir -p /var/tmp/lt_ch04_lab && sudo mkdir -p /mnt/lt_ch04_fstab && printf 'UUID=%s /mnt/lt_ch04_fstab ext4 defaults,noauto 0 0\\n' \"$UUID\" > /var/tmp/lt_ch04_lab/test.fstab && findmnt --verify --tab-file /var/tmp/lt_ch04_lab/test.fstab && sudo mount -T /var/tmp/lt_ch04_lab/test.fstab /mnt/lt_ch04_fstab && findmnt /mnt/lt_ch04_fstab",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
-        "predictPromptMy": "noauto option ပါသည့်အခါ mount -a run လျှင် /mnt/test mount ဖြစ်မည်လား?",
+        "predictPromptMy": "Host /etc/fstab ကို မပြင်ဘဲ isolated test.fstab ဖြင့် noauto option ပါသည့်အခါ mount -a run လျှင် /mnt/lt_ch04_fstab mount ဖြစ်မည်လား?",
         "expect": [
           {
-            "kind": "exitCode",
-            "value": "0",
-            "hintMy": "findmnt --verify နှင့် mount /mnt/test အောင်မြင်ရမည် (cleanup တွင် backup ပြန် restore ပါပြီး)"
+            "kind": "contains",
+            "value": "/mnt/lt_ch04_fstab",
+            "hintMy": "findmnt --verify --tab-file နှင့် mount -T အောင်မြင်ပြီး /mnt/lt_ch04_fstab ကို ပြရမည် (host /etc/fstab ကို လုံးဝ မပြင်ပါ)"
           }
         ],
         "traceId": "trace.ch04.fstab",
@@ -441,8 +441,8 @@
           ]
         },
         "cleanup": [
-          "sudo umount /mnt/test 2>/dev/null || true",
-          "[ -f /etc/fstab.bak ] && sudo mv /etc/fstab.bak /etc/fstab || true"
+          "sudo umount /mnt/lt_ch04_fstab 2>/dev/null || true",
+          "sudo rmdir /mnt/lt_ch04_fstab 2>/dev/null || true && rm -f /var/tmp/lt_ch04_lab/test.fstab"
         ],
         "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
         "beyondBook": true
@@ -466,12 +466,12 @@
       {
         "id": "L4.11.1",
         "titleMy": "vgcreate, lvcreate, lvresize -r နှင့် dmsetup table စစ်ခြင်း",
-        "command": "truncate -s 500M lvm1.img lvm2.img && L1=$(sudo losetup -f --show lvm1.img) && L2=$(sudo losetup -f --show lvm2.img) && sudo pvcreate $L1 $L2 && sudo vgcreate myvg $L1 $L2 && sudo lvcreate -L 200M -n mylv myvg && sudo mkfs.ext4 /dev/mapper/myvg-mylv && sudo lvresize -r -L +100M /dev/mapper/myvg-mylv && sudo dmsetup table myvg-mylv",
+        "command": "mkdir -p /var/tmp/lt_ch04_lvm && ! sudo vgs vg_lt_ch04 >/dev/null 2>&1 && truncate -s 500M /var/tmp/lt_ch04_lvm/lvm1.img /var/tmp/lt_ch04_lvm/lvm2.img && L1=$(sudo losetup -f --show /var/tmp/lt_ch04_lvm/lvm1.img) && L2=$(sudo losetup -f --show /var/tmp/lt_ch04_lvm/lvm2.img) && sudo pvcreate \"$L1\" \"$L2\" && sudo vgcreate vg_lt_ch04 \"$L1\" \"$L2\" && sudo lvcreate -L 200M -n lv_lt_ch04 vg_lt_ch04 && sudo mkfs.ext4 /dev/mapper/vg_lt_ch04-lv_lt_ch04 && sudo lvresize -r -L +100M /dev/mapper/vg_lt_ch04-lv_lt_ch04 && sudo dmsetup table vg_lt_ch04-lv_lt_ch04",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
         "installHintMy": "Rocky Linux တွင် lvm2 မရှိပါက: sudo dnf install lvm2",
-        "predictPromptMy": "dmsetup table myvg-mylv output တွင် မည်သည့် device mapping line များ ထွက်လာမည်နည်း?",
+        "predictPromptMy": "dmsetup table vg_lt_ch04-lv_lt_ch04 output တွင် မည်သည့် device mapping line များ ထွက်လာမည်နည်း?",
         "expect": [
           {
             "kind": "contains",
@@ -489,8 +489,8 @@
           ]
         },
         "cleanup": [
-          "sudo lvremove -y myvg/mylv && sudo vgremove -y myvg",
-          "sudo losetup -D && rm -f lvm1.img lvm2.img"
+          "sudo lvremove -y vg_lt_ch04/lv_lt_ch04 2>/dev/null || true && sudo vgremove -y vg_lt_ch04 2>/dev/null || true",
+          "for img in /var/tmp/lt_ch04_lvm/lvm1.img /var/tmp/lt_ch04_lvm/lvm2.img; do for l in $(losetup -j \"$img\" 2>/dev/null | cut -d: -f1); do sudo pvremove -y \"$l\" 2>/dev/null || true; sudo losetup -d \"$l\"; done; done && rm -rf /var/tmp/lt_ch04_lvm"
         ],
         "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
         "beyondBook": true
@@ -512,12 +512,12 @@
     "steps": [
       {
         "id": "L4.12.1",
-        "titleMy": "cd /mnt ဝင်ထားပြီး umount /mnt စမ်းသပ်ခြင်း",
-        "command": "sudo mount /dev/loop0p1 /mnt && (cd /mnt && sudo umount /mnt 2>&1 || true)",
+        "titleMy": "Dedicated mountpoint /mnt/lt_ch04_busy ထဲဝင်ထားပြီး umount စမ်းသပ်ခြင်း",
+        "command": "LOOP=$(losetup -j /var/tmp/lt_ch04_lab/disk.img | head -n1 | cut -d: -f1); [ -b \"${LOOP}p1\" ] && sudo mkdir -p /mnt/lt_ch04_busy && sudo mount \"${LOOP}p1\" /mnt/lt_ch04_busy && (cd /mnt/lt_ch04_busy && sudo umount /mnt/lt_ch04_busy 2>&1 || true)",
         "runAs": "root",
         "risk": "loop-device-only",
         "needsNetwork": false,
-        "predictPromptMy": "Shell ၏ current directory က /mnt ထဲ ရှိနေစဉ် umount /mnt run လျှင် ဘာဖြစ်မည်နည်း?",
+        "predictPromptMy": "Shell ၏ current directory က /mnt/lt_ch04_busy ထဲ ရှိနေစဉ် umount /mnt/lt_ch04_busy run လျှင် ဘာဖြစ်မည်နည်း?",
         "expect": [
           {
             "kind": "contains",
@@ -535,9 +535,10 @@
             "evidence"
           ]
         },
-        "breakItMy": "cd /mnt ကြောင့် shell process က /mnt inode ကို hold လုပ်ထားသဖြင့် EBUSY ဖြစ်ပုံကို ကိုယ်တိုင်မြင်တွေ့ရမည်။",
+        "breakItMy": "cd /mnt/lt_ch04_busy ကြောင့် shell process က mountpoint inode ကို hold လုပ်ထားသဖြင့် EBUSY ဖြစ်ပုံကို ကိုယ်တိုင်မြင်တွေ့ရမည်။",
         "cleanup": [
-          "sudo umount /mnt"
+          "sudo umount /mnt/lt_ch04_busy 2>/dev/null || true",
+          "sudo rmdir /mnt/lt_ch04_busy 2>/dev/null || true"
         ],
         "capturedOn": "Rocky Linux 9 (pending owner VM verification)",
         "beyondBook": true

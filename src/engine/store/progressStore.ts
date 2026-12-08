@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import {
+  inferCourseIdFromConceptId,
+  type ProgressCourseId,
+} from "../../courses/concepts";
 
 export const LabStepProgressSchema = z.object({
   predicted: z.boolean(),
@@ -18,6 +22,7 @@ export const QuizHistoryEntrySchema = z.object({
   intervalDays: z.union([z.literal(1), z.literal(3), z.literal(7)]),
   nextReviewAt: z.string(),
   conceptIds: z.array(z.string()),
+  courseId: z.string().optional(),
   updatedAt: z.string(),
 });
 export type QuizHistoryEntry = z.infer<typeof QuizHistoryEntrySchema>;
@@ -59,11 +64,13 @@ export interface ProgressState {
     questionId: string,
     correct: boolean,
     conceptIds: string[],
-    now?: Date
+    now?: Date,
+    courseId?: ProgressCourseId
   ) => void;
   setPreflight: (snapshot: PreflightSnapshot) => void;
-  getDueReviewQuestionIds: (now?: Date) => string[];
-  getWeakConceptIds: () => string[];
+  getDueReviewQuestionIds: (now?: Date, courseId?: ProgressCourseId) => string[];
+  getWeakConceptIds: (courseId?: ProgressCourseId) => string[];
+  getWeakConceptsByCourse: () => Record<ProgressCourseId, string[]>;
   exportProgressJson: () => string;
   importProgressJson: (raw: string) => { ok: true } | { ok: false; error: string };
   resetProgress: () => void;
@@ -114,10 +121,21 @@ export const useProgressStore = create<ProgressState>()(
           },
         })),
 
-      recordQuizResult: (questionId, correct, conceptIds, now = new Date()) =>
+      recordQuizResult: (
+        questionId,
+        correct,
+        conceptIds,
+        now = new Date(),
+        courseId
+      ) =>
         set((state) => {
           const prev = state.quizHistory[questionId];
           const intervalDays = nextInterval(prev?.intervalDays, correct);
+          const resolvedCourseId: ProgressCourseId =
+            courseId ??
+            (conceptIds[0]
+              ? inferCourseIdFromConceptId(conceptIds[0])
+              : "linux");
           return {
             quizHistory: {
               ...state.quizHistory,
@@ -128,6 +146,7 @@ export const useProgressStore = create<ProgressState>()(
                 intervalDays,
                 nextReviewAt: addDaysIso(now, intervalDays),
                 conceptIds,
+                courseId: resolvedCourseId,
                 updatedAt: now.toISOString(),
               },
             },
@@ -136,23 +155,73 @@ export const useProgressStore = create<ProgressState>()(
 
       setPreflight: (snapshot) => set({ preflight: snapshot }),
 
-      getDueReviewQuestionIds: (now = new Date()) => {
+      getDueReviewQuestionIds: (now = new Date(), courseId) => {
         const nowIso = now.toISOString();
         return Object.entries(get().quizHistory)
-          .filter(([, entry]) => entry.nextReviewAt <= nowIso)
+          .filter(([, entry]) => {
+            if (entry.nextReviewAt > nowIso) return false;
+            if (!courseId) return true;
+            const entryCourse =
+              entry.courseId ??
+              (entry.conceptIds[0]
+                ? inferCourseIdFromConceptId(entry.conceptIds[0])
+                : "linux");
+            return entryCourse === courseId;
+          })
           .map(([id]) => id);
       },
 
-      getWeakConceptIds: () => {
+      getWeakConceptIds: (courseId) => {
         const weak = new Set<string>();
         for (const entry of Object.values(get().quizHistory)) {
-          if (entry.lastResult === "wrong") {
-            for (const cid of entry.conceptIds) {
+          if (entry.lastResult !== "wrong") continue;
+          const entryCourse =
+            entry.courseId ??
+            (entry.conceptIds[0]
+              ? inferCourseIdFromConceptId(entry.conceptIds[0])
+              : "linux");
+          if (courseId && entryCourse !== courseId) continue;
+          for (const cid of entry.conceptIds) {
+            if (!courseId || inferCourseIdFromConceptId(cid) === courseId) {
               weak.add(cid);
             }
           }
         }
         return Array.from(weak);
+      },
+
+      getWeakConceptsByCourse: () => {
+        const grouped: Record<ProgressCourseId, Set<string>> = {
+          linux: new Set(),
+          git: new Set(),
+          docker: new Set(),
+          cicd: new Set(),
+          aws: new Set(),
+          iac: new Set(),
+          k8s: new Set(),
+          sre: new Set(),
+          go: new Set(),
+          capstone: new Set(),
+        };
+        for (const entry of Object.values(get().quizHistory)) {
+          if (entry.lastResult !== "wrong") continue;
+          for (const cid of entry.conceptIds) {
+            const owner = inferCourseIdFromConceptId(cid);
+            grouped[owner].add(cid);
+          }
+        }
+        return {
+          linux: Array.from(grouped.linux),
+          git: Array.from(grouped.git),
+          docker: Array.from(grouped.docker),
+          cicd: Array.from(grouped.cicd),
+          aws: Array.from(grouped.aws),
+          iac: Array.from(grouped.iac),
+          k8s: Array.from(grouped.k8s),
+          sre: Array.from(grouped.sre),
+          go: Array.from(grouped.go),
+          capstone: Array.from(grouped.capstone),
+        };
       },
 
       exportProgressJson: () => {

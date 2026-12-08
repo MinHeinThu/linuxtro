@@ -155,10 +155,10 @@ export const GO_COURSE: CourseTrack = {
   id: "go",
   number: "09",
   slug: "go",
-  titleEn: "Go — အခြေခံမှ Backend အထိ (Ch 1–18)",
-  titleMy: "Part 1: Go 1.24 အခြေခံ (အခန်း 1–12) နှင့် Part 2: Production Tasks REST API + PostgreSQL pgx + Docker (အခန်း 13–18)",
-  referenceBook: "Go လေ့လာရန် စာအုပ် — အခြေခံမှ Backend အထိ (@kio, Go 1.24 · 18 Chapters)",
-  subtitleMy: "Python နှင့် Rust တို့ဖြင့် နှိုင်းယှဉ်ရှင်းပြထားသော Go 1.24 အခြေခံ (Variables, Slices, Structs, Interfaces, Errors, Goroutines, Channels, Context, Generics, Testing) မှ Framework မသုံးဘဲ `net/http` + `pgx` + `slog` + Graceful Shutdown + Multi-Stage Distroless Docker Backend အထိ အခန်း 18 ခန်း အပြည့်အစုံ။",
+  titleEn: "Go — အခြေခံမှ Backend အထိ (Core Ch 1–18 + Supplementary Ch 19)",
+  titleMy: "Core Course (Part 1: Go 1.24 အခြေခံ Ch 1–12 & Part 2: Tasks REST API + pgx + Docker Ch 13–18) + Supplementary Ch 19: Clean Code & Idiomatic Go",
+  referenceBook: "Go လေ့လာရန် စာအုပ် — အခြေခံမှ Backend အထိ (Core Ch 1–18, Go 1.24) + Supplementary Ch 19 (Clean Code & Idiomatic Go)",
+  subtitleMy: "Core Chapters 1–18 တွင် Python နှင့် Rust တို့ဖြင့် နှိုင်းယှဉ်ရှင်းပြထားသော Go 1.24 အခြေခံမှ Framework မသုံးဘဲ `net/http` + `pgx` + `slog` + Graceful Shutdown + Distroless Docker Backend အထိ အပြည့်အစုံပါဝင်ပြီး၊ Supplementary Chapter 19 တွင် Clean Code & Idiomatic Go Best Practices ကို ထပ်ဆောင်းသင်ယူနိုင်သည်။",
   modules: [
     // ── INTRO ──
     {
@@ -629,7 +629,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "QGO.1",
       type: "mcq",
-      conceptIds: ["ch15.toolchain"],
+      conceptIds: ["go.types.strings-runes"],
       sectionRef: "GO.2",
       promptMy: "Go တွင် `len(\"မြန်မာ\")` သည် `6` မဟုတ်ဘဲ `18` ထွက်ရခြင်း၏ အကြောင်းရင်းနှင့် Unicode code points အရေအတွက် မှန်ကန်စွာ တွက်နည်းမှာ အဘယ်နည်း။",
       options: [
@@ -650,7 +650,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "QGO.2",
       type: "spot-the-bug",
-      conceptIds: ["ch15.toolchain"],
+      conceptIds: ["go.interfaces.typed-nil"],
       sectionRef: "GO.6",
       promptMy: "`func mayFail(fail bool) error` ထဲတွင် `var e *MyErr` (nil pointer) ကြေညာပြီး `fail == false` ဖြစ်ချိန် `return e` လုပ်လိုက်ရာ caller တွင် `err == nil` က `false` ထွက်နေသည်။ ဘာကြောင့်နည်း။",
       options: [
@@ -671,7 +671,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "QGO.3",
       type: "mcq",
-      conceptIds: ["ch15.toolchain"],
+      conceptIds: ["go.errors.wrap-is-as"],
       sectionRef: "GO.7",
       promptMy: "`fmt.Errorf(\"handler: %w\", ErrNotFound)` ဖြင့် wrap ထားသော error ကို စစ်ဆေးရာတွင် `err == ErrNotFound` အစား မည်သည့် function ကို အမြဲသုံးရမည်နည်း။",
       options: [
@@ -692,7 +692,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "QGO.4",
       type: "mcq",
-      conceptIds: ["ch15.toolchain"],
+      conceptIds: ["go.concurrency.race-detector"],
       sectionRef: "GO.10",
       promptMy: "Go concurrent tests များတွင် shared map သို့ counter ပေါ် data races များကို ဖမ်းယူရန် CI တွင် မည်သည့် command ကို အမြဲ run ရမည်နည်း။",
       options: [
@@ -713,7 +713,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "QGO.5",
       type: "mcq",
-      conceptIds: ["ch15.toolchain"],
+      conceptIds: ["go.http.patch-pointer"],
       sectionRef: "GO.14",
       promptMy: "Tasks API ၏ `PATCH /tasks/{id}` request struct တွင် `Done bool` အစား `Done *bool` (pointer) ကို အဘယ်ကြောင့် သုံးရသနည်း။",
       options: [
@@ -734,7 +734,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "QGO.6",
       type: "mcq",
-      conceptIds: ["ch15.toolchain"],
+      conceptIds: ["go.lifecycle.run-defer-exit"],
       sectionRef: "GO.17",
       promptMy: "Tasks API တွင် `main()` ကို ရိုးရိုးထားပြီး logic ကို `run(log) error` ခွဲရေးကာ `main()` တွင်သာ `os.Exit(1)` ခေါ်ရခြင်း၏ အဓိကအကြောင်းရင်းမှာ အဘယ်နည်း။",
       options: [

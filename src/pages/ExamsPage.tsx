@@ -95,6 +95,21 @@ export function ExamsPage() {
     return map;
   }, [exam.tasks, gradeOutput]);
 
+  const parsedDiagnostics = useMemo(() => {
+    const map: Record<string, string> = {};
+    const lines = gradeOutput.split(/\r?\n/);
+    for (const t of exam.tasks) {
+      const failLine = lines.find((l) => l.includes(`FAIL: ${t.id}`));
+      if (failLine) {
+        map[t.id] = failLine.trim();
+      }
+    }
+    return map;
+  }, [exam.tasks, gradeOutput]);
+
+  const hasSystemLevelTasks = exam.tasks.some(
+    (t) => t.risk === "needs-root" || t.risk === "loop-device-only"
+  );
   const earnedPoints = exam.tasks.reduce(
     (acc, t) => acc + (parsedResults[t.id] === "pass" ? t.points : 0),
     0
@@ -188,6 +203,15 @@ export function ExamsPage() {
           ) : null}
         </div>
 
+        {examFinished && status === "fail" && parsedDiagnostics[task.id] ? (
+          <div
+            className="callout warning"
+            style={{ margin: 0, fontFamily: "var(--mono)", fontSize: "0.82rem" }}
+          >
+            <strong>Grader Diagnostic:</strong> {parsedDiagnostics[task.id]}
+          </div>
+        ) : null}
+
         {examFinished && isRevealed ? (
           <div
             style={{
@@ -277,7 +301,20 @@ export function ExamsPage() {
         </div>
       </div>
 
-      <p style={{ marginBottom: 20 }}>{exam.overviewEn}</p>
+      <p style={{ marginBottom: 16 }}>{exam.overviewEn}</p>
+
+      {hasSystemLevelTasks ? (
+        <div className="callout warning" style={{ marginBottom: 20 }}>
+          <div className="callout-title">Disposable VM Safety Notice</div>
+          <p style={{ margin: 0 }}>
+            This exam includes tasks requiring <code>needs-root</code> or{" "}
+            <code>loop-device-only</code> system-level operations (LVM, systemd,
+            firewalld, SELinux, or <code>/etc/hosts</code>). Run setup, grading,
+            and cleanup exclusively inside a disposable Rocky Linux VM or
+            isolated lab environment—never on a production host.
+          </p>
+        </div>
+      ) : null}
 
       <div style={{ display: "grid", gap: 18 }}>
         {exam.tasks.map((task, idx) => renderTask(task, idx))}

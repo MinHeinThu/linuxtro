@@ -1,11 +1,16 @@
 import { useMemo, useState } from "react";
 import type { Question } from "../../schema";
 import { SectionRef } from "../../components/SectionRef";
+import {
+  inferCourseIdFromConceptId,
+  type ProgressCourseId,
+} from "../../courses/concepts";
 import { useProgressStore } from "../store/progressStore";
 
 export interface QuizEngineProps {
   questions: readonly Question[];
   title?: string;
+  courseId?: ProgressCourseId;
 }
 
 const MYANMAR_DIGITS: Record<string, string> = {
@@ -56,7 +61,11 @@ function isTextAnswerCorrect(q: Question, rawInput: string): boolean {
  * Interactive QuizEngine with MCQ, click-to-order sequences, bilingual EN/MY text-fill,
  * distractorWhyMy feedback, core/deep filter, and Spaced Repetition tracking.
  */
-export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProps) {
+export function QuizEngine({
+  questions,
+  title = "Chapter Quiz",
+  courseId = "linux",
+}: QuizEngineProps) {
   const [difficultyFilter, setDifficultyFilter] = useState<"all" | "core" | "deep">("all");
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [orderedAnswers, setOrderedAnswers] = useState<Record<string, string[]>>({});
@@ -66,14 +75,21 @@ export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProp
   const weakConceptIds = useMemo(() => {
     const weak = new Set<string>();
     for (const entry of Object.values(quizHistory)) {
-      if (entry.lastResult === "wrong") {
-        for (const cid of entry.conceptIds) {
+      if (entry.lastResult !== "wrong") continue;
+      const entryCourse =
+        entry.courseId ??
+        (entry.conceptIds[0]
+          ? inferCourseIdFromConceptId(entry.conceptIds[0])
+          : "linux");
+      if (entryCourse !== courseId) continue;
+      for (const cid of entry.conceptIds) {
+        if (inferCourseIdFromConceptId(cid) === courseId) {
           weak.add(cid);
         }
       }
     }
     return Array.from(weak);
-  }, [quizHistory]);
+  }, [courseId, quizHistory]);
 
   const visibleQuestions = useMemo(() => {
     if (difficultyFilter === "all") return questions;
@@ -85,7 +101,7 @@ export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProp
       normalizeAnswer(option) === normalizeAnswer(q.answer);
     setSelectedAnswers((prev) => ({ ...prev, [q.id]: option }));
     setSubmitted((prev) => ({ ...prev, [q.id]: true }));
-    recordQuizResult(q.id, isCorrect, q.conceptIds);
+    recordQuizResult(q.id, isCorrect, q.conceptIds, undefined, courseId);
   };
 
   const handleToggleOrderItem = (q: Question, option: string) => {
@@ -108,14 +124,14 @@ export function QuizEngine({ questions, title = "Chapter Quiz" }: QuizEngineProp
     const seq = orderedAnswers[q.id] ?? [];
     const isCorrect = normalizeAnswer(seq) === normalizeAnswer(q.answer);
     setSubmitted((prev) => ({ ...prev, [q.id]: true }));
-    recordQuizResult(q.id, isCorrect, q.conceptIds);
+    recordQuizResult(q.id, isCorrect, q.conceptIds, undefined, courseId);
   };
 
   const handleTextSubmit = (q: Question) => {
     const val = selectedAnswers[q.id] ?? "";
     const isCorrect = isTextAnswerCorrect(q, val);
     setSubmitted((prev) => ({ ...prev, [q.id]: true }));
-    recordQuizResult(q.id, isCorrect, q.conceptIds);
+    recordQuizResult(q.id, isCorrect, q.conceptIds, undefined, courseId);
   };
 
   return (

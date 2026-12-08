@@ -267,7 +267,7 @@ export const K8S_COURSE: CourseTrack = {
     {
       id: "QK.1",
       type: "mcq",
-      conceptIds: ["ch17.containers"],
+      conceptIds: ["k8s.probes.readiness-liveness"],
       sectionRef: "K.2",
       promptMy: "Kubernetes `readinessProbe` နှင့် `livenessProbe` တို့ fail ဖြစ်ချိန် Kubernetes ၏ တုံ့ပြန်မှု ကွာခြားချက်မှာ အဘယ်နည်း။",
       options: [
@@ -288,7 +288,7 @@ export const K8S_COURSE: CourseTrack = {
     {
       id: "QK.2",
       type: "mcq",
-      conceptIds: ["ch17.containers"],
+      conceptIds: ["k8s.security.pss-restricted"],
       sectionRef: "K.5",
       promptMy: "Kubernetes **Pod Security Standards (Restricted)** နှင့် ကိုက်ညီရန် container `securityContext` တွင် မဖြစ်မနေ ပါဝင်ရမည့် settings များမှာ အဘယ်နည်း။",
       options: [
@@ -309,7 +309,7 @@ export const K8S_COURSE: CourseTrack = {
     {
       id: "QK.3",
       type: "mcq",
-      conceptIds: ["ch17.containers"],
+      conceptIds: ["k8s.rbac.auth-can-i"],
       sectionRef: "K.6",
       promptMy: "Kubernetes ServiceAccount `app-sa` သည် `prod` namespace ထဲရှိ `secrets` ကို ဖတ်ခွင့်ရှိ/မရှိ RBAC negative test စစ်ဆေးရန် မည်သည့် command သုံးရမည်နည်း။",
       options: [
@@ -330,7 +330,7 @@ export const K8S_COURSE: CourseTrack = {
     {
       id: "QK.4",
       type: "mcq",
-      conceptIds: ["ch17.containers"],
+      conceptIds: ["k8s.gitops.argocd-pull"],
       sectionRef: "K.9",
       promptMy: "**ArgoCD** GitOps pull model သည် push-based CI/CD ထက် cluster security ပိုကောင်းရခြင်း၏ အဓိကအကြောင်းရင်းမှာ အဘယ်နည်း။",
       options: [

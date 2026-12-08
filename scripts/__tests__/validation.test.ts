@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { evaluateChapterCoverage } from "../check-coverage";
 import {
   validateChapterContent,
+  validateCommandSafety,
+  validateCourseQuizzes,
   type ChapterContentInput,
 } from "../validate-content";
 import type { SceneMeta } from "../../src/schema";
@@ -89,8 +91,8 @@ function makeValidChapter(): ChapterContentInput {
         steps: [
           {
             id: "L4.4.1",
-            titleMy: "Mount /dev/loop0p1",
-            command: "sudo mount /dev/loop0p1 /mnt",
+            titleMy: "Mount tracked loop partition",
+            command: "LOOP=$(losetup -j /var/tmp/lt_test/disk.img | head -n1 | cut -d: -f1); sudo mount \"${LOOP}p1\" /mnt/lt_test",
             runAs: "root",
             risk: "loop-device-only",
             needsNetwork: false,
@@ -99,7 +101,7 @@ function makeValidChapter(): ChapterContentInput {
               {
                 kind: "exitCode",
                 value: "0",
-                hintMy: "loop device နှင့် /mnt ရှိမရှိ စစ်ပါ",
+                hintMy: "loop device နှင့် /mnt/lt_test ရှိမရှိ စစ်ပါ",
               },
             ],
             traceId: "trace.ch04.mount",
@@ -107,7 +109,7 @@ function makeValidChapter(): ChapterContentInput {
               scene: "MountTheater",
               phases: ["shell-parse", "syscalls", "kernel-path"],
             },
-            cleanup: ["sudo umount /mnt"],
+            cleanup: ["sudo umount /mnt/lt_test 2>/dev/null || true"],
             capturedOn: "Rocky Linux 9.4",
             beyondBook: true,
           },
@@ -199,5 +201,66 @@ describe("validate-content", () => {
     labs[0].steps[0].tier = "B";
     const errors = validateChapterContent(ch, mockScenes);
     expect(errors.some((e) => e.includes("highest tier"))).toBe(true);
+  });
+
+  it("rejects unsafe commands in setup, command, and cleanup regardless of risk label", () => {
+    expect(
+      validateCommandSafety("[test]", "L4.11/L4.11.1", "cleanup[0]", "sudo losetup -D", "needs-root").length
+    ).toBeGreaterThan(0);
+
+    expect(
+      validateCommandSafety("[test]", "L4.10/L4.10.1", "command", "echo x | sudo tee -a /etc/fstab", "needs-root").length
+    ).toBeGreaterThan(0);
+
+    expect(
+      validateCommandSafety("[test]", "L6.7/L6.7.1", "setup", "sudo tee /etc/systemd/system/foo.service", "needs-root").length
+    ).toBeGreaterThan(0);
+
+    expect(
+      validateCommandSafety("[test]", "L4.4/L4.4.1", "command", "sudo mount /dev/loop1p1 /mnt", "loop-device-only").length
+    ).toBeGreaterThan(0);
+
+    expect(
+      validateCommandSafety("[test]", "L4.1/L4.1.1", "cleanup[0]", "sudo losetup -d /dev/loop0", "loop-device-only").length
+    ).toBeGreaterThan(0);
+
+    expect(
+      validateCommandSafety("[test]", "L4.3/L4.3.1", "setup", "sudo mkfs.ext4 /dev/nvme0n1p2", "needs-root").length
+    ).toBeGreaterThan(0);
+
+    expect(
+      validateCommandSafety("[test]", "L1.1/L1.1.1", "cleanup[0]", "sudo rm -rf /etc", "modifies-files").length
+    ).toBeGreaterThan(0);
+  });
+
+  it("detects unsafe setup command inside validateChapterContent", () => {
+    const ch = makeValidChapter();
+    const labs = ch.labs as Array<{ steps: Array<{ setup?: string }> }>;
+    labs[0].steps[0].setup = "sudo mkfs.ext4 /dev/sda1";
+    const errors = validateChapterContent(ch, mockScenes);
+    expect(errors.some((e) => e.includes("[setup]"))).toBe(true);
+  });
+});
+
+describe("validateCourseQuizzes", () => {
+  it("passes when course quizzes reference valid concepts owned by the same course", () => {
+    const errors = validateCourseQuizzes("go", [
+      { id: "QGO.1", conceptIds: ["go.types.strings-runes"] },
+      { id: "QGO.2", conceptIds: ["go.interfaces.typed-nil"] },
+    ]);
+    expect(errors).toEqual([]);
+  });
+
+  it("rejects cross-course Linux concept IDs, cross-course sibling concepts, unknown concepts, and empty mappings", () => {
+    const errors = validateCourseQuizzes("git", [
+      { id: "QG.bad.linux", conceptIds: ["ch11.basics"] },
+      { id: "QG.bad.docker", conceptIds: ["docker.build.layer-cache"] },
+      { id: "QG.bad.unknown", conceptIds: ["git.deleted.concept"] },
+      { id: "QG.bad.empty", conceptIds: [] },
+    ]);
+    expect(errors.some((e) => e.includes("Linux conceptId"))).toBe(true);
+    expect(errors.some((e) => e.includes('belonging to course "docker"'))).toBe(true);
+    expect(errors.some((e) => e.includes("unknown or deleted"))).toBe(true);
+    expect(errors.some((e) => e.includes("no conceptIds"))).toBe(true);
   });
 });

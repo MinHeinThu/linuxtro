@@ -559,7 +559,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "QG.1",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["git.objects"],
       sectionRef: "G.1",
       promptMy: "Git ၏ `.git/objects/` database ထဲတွင် ဖိုင် content ကိုယ်တိုင်နှင့် directory/filename mapping တို့ကို မည်သည့် object types များအဖြစ် သိမ်းဆည်းသနည်း။",
       options: [
@@ -580,7 +580,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "QG.2",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["git.undo.revert"],
       sectionRef: "G.2",
       promptMy: "Push လုပ်ပြီးသား shared `main` branch ပေါ်မှ bad commit တစ်ခုကို teammate များ၏ history မပျက်စေဘဲ undo လုပ်ရန် အကောင်းဆုံး command မှာ အဘယ်နည်း။",
       options: [
@@ -601,8 +601,8 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "QG.3",
       type: "command-fill",
-      conceptIds: ["ch11.basics"],
-      sectionRef: "G.3",
+      conceptIds: ["git.recovery.reflog"],
+      sectionRef: "G.5",
       promptMy: "Local တွင် `git reset --hard` မှားလုပ်မိ၍ ပျောက်သွားသော commit hash ကို ပြန်ရှာရန် မည်သည့် Git command ကို run ရမည်နည်း။",
       answer: "git reflog",
       acceptableAnswers: ["git reflog", "git reflog -n 10"],
@@ -612,8 +612,8 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "QG.4",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
-      sectionRef: "G.4",
+      conceptIds: ["git.debug.bisect"],
+      sectionRef: "G.5",
       promptMy: "Commits 1,000 ခုကြားမှ automated test ကျရှုံးစေသော regression commit ကို O(log N) (~10 steps) ဖြင့် အလိုအလျောက် ရှာဖွေပေးသော command မှာ အဘယ်နည်း။",
       options: [
         "git bisect run ./test.sh",
@@ -633,7 +633,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "QG.5",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["git.security.secret-rotation"],
       sectionRef: "G.8",
       promptMy: "Developer တစ်ဦးသည် AWS Secret Access Key ကို GitHub repository သို့ မတော်တဆ `git push` လုပ်မိသွားသည်။ ပထမဆုံးနှင့် အရေးကြီးဆုံး လုပ်ရမည့် security action မှာ အဘယ်နည်း။",
       options: [
@@ -654,7 +654,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "QG.6",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["git.security.hooks-enforcement"],
       sectionRef: "G.8",
       promptMy: "Local `.git/hooks/pre-commit` secret scanner ရှိနေသော်လည်း CI pipeline နှင့် server-side checks များတွင်ပါ အဘယ်ကြောင့် ထပ်မံ enforce လုပ်ရသနည်း။",
       options: [
@@ -675,7 +675,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "QG.7",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["git.merge.diff3"],
       sectionRef: "G.3",
       promptMy: "`git config --global merge.conflictstyle diff3` ဖွင့်ထားခြင်း၏ အဓိက အကျိုးကျေးဇူးမှာ အဘယ်နည်း။",
       options: [
@@ -696,7 +696,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "QG.8",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["git.history.cherry-pick"],
       sectionRef: "G.5",
       promptMy: "Release branch ပေါ်သို့ hotfix commit တစ်ခုကို `git cherry-pick -x <sha>` ဖြင့် ကူးတင်ရာတွင် `-x` flag ၏ တာဝန်မှာ အဘယ်နည်း။",
       options: [

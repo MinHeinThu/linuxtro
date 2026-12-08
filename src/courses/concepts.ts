@@ -1,0 +1,431 @@
+export type NonLinuxCourseId =
+  | "git"
+  | "docker"
+  | "cicd"
+  | "aws"
+  | "iac"
+  | "k8s"
+  | "sre"
+  | "go"
+  | "capstone";
+
+export type ProgressCourseId = "linux" | NonLinuxCourseId;
+
+export interface CourseConcept {
+  id: string;
+  courseId: NonLinuxCourseId;
+  moduleCode: string;
+  titleEn: string;
+  summaryMy: string;
+}
+
+/**
+ * Authoritative concept registry for all non-Linux courses (Node CLI & browser safe).
+ * Every non-Linux quiz question MUST reference concept IDs belonging strictly to its own course.
+ */
+export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
+  // ── 02. Git ──
+  {
+    id: "git.objects",
+    courseId: "git",
+    moduleCode: "G.1",
+    titleEn: "Git Object Store (Blob, Tree, Commit, Tag)",
+    summaryMy: "`.git/objects/` ထဲတွင် content ကို blob၊ directory mapping ကို tree၊ snapshot ကို commit အဖြစ် content-addressable hash ဖြင့် သိမ်းဆည်းပုံ။",
+  },
+  {
+    id: "git.undo.revert",
+    courseId: "git",
+    moduleCode: "G.2",
+    titleEn: "Safe Shared-Branch Undo (git revert vs reset)",
+    summaryMy: "Push ပြီးသား shared branch တွင် history မဖျက်ဘဲ `git revert` ဖြင့် inverse commit ဖန်တီးခြင်း။",
+  },
+  {
+    id: "git.merge.diff3",
+    courseId: "git",
+    moduleCode: "G.3",
+    titleEn: "3-Way Merge Conflicts & diff3",
+    summaryMy: "`merge.conflictstyle diff3` ဖြင့် common ancestor base code ကိုပါ ယှဉ်ကြည့်ပြီး conflict မှန်ကန်စွာ ဖြေရှင်းခြင်း။",
+  },
+  {
+    id: "git.recovery.reflog",
+    courseId: "git",
+    moduleCode: "G.5",
+    titleEn: "HEAD Recovery with git reflog",
+    summaryMy: "`git reset --hard` မှားလုပ်မိသည့်တိုင် local HEAD movement log (`git reflog`) မှတစ်ဆင့် commit ပြန်ကယ်ခြင်း။",
+  },
+  {
+    id: "git.debug.bisect",
+    courseId: "git",
+    moduleCode: "G.5",
+    titleEn: "Binary Search Regression Isolation (git bisect)",
+    summaryMy: "Commit များစွာကြားမှ bug စတင်ဝင်သည့် commit ကို O(log N) binary search ဖြင့် ရှာဖွေခြင်း။",
+  },
+  {
+    id: "git.history.cherry-pick",
+    courseId: "git",
+    moduleCode: "G.5",
+    titleEn: "Hotfix Backporting (git cherry-pick -x)",
+    summaryMy: "Release branch သို့ hotfix ကူးတင်ရာတွင် `-x` ဖြင့် မူရင်း commit provenance မှတ်တမ်းချန်ထားခြင်း။",
+  },
+  {
+    id: "git.security.secret-rotation",
+    courseId: "git",
+    moduleCode: "G.8",
+    titleEn: "Leaked Secret Incident Response (Revoke First)",
+    summaryMy: "Repository ထဲ credential ပေါက်ကြားလျှင် history rewrite ထက် အရင်ဆုံး key revoke/rotate လုပ်ရခြင်း။",
+  },
+  {
+    id: "git.security.hooks-enforcement",
+    courseId: "git",
+    moduleCode: "G.8",
+    titleEn: "Client Hooks vs Server-Side/CI Policy Enforcement",
+    summaryMy: "Local pre-commit hook ကို `--no-verify` ဖြင့် ကျော်နိုင်၍ server-side push protection နှင့် CI gate မဖြစ်မနေ လိုအပ်ခြင်း။",
+  },
+
+  // ── 03. Docker ──
+  {
+    id: "docker.build.layer-cache",
+    courseId: "docker",
+    moduleCode: "D.2",
+    titleEn: "Dockerfile Layer Caching Order",
+    summaryMy: "Dependency manifest (`package.json`) ကို source code ထက်အရင် `COPY` လုပ်၍ BuildKit layer cache အသုံးချခြင်း။",
+  },
+  {
+    id: "docker.build.buildkit-secrets",
+    courseId: "docker",
+    moduleCode: "D.2",
+    titleEn: "BuildKit Ephemeral Build Secrets",
+    summaryMy: "`RUN --mount=type=secret` သုံးခြင်းဖြင့် private token များ image layer နှင့် `docker history` ထဲ မကျန်အောင် ကာကွယ်ခြင်း။",
+  },
+  {
+    id: "docker.runtime.exec-form",
+    courseId: "docker",
+    moduleCode: "D.2",
+    titleEn: "CMD/ENTRYPOINT Exec Form & PID 1 SIGTERM",
+    summaryMy: "Exec form (`[\"/app/server\"]`) သုံးမှ app ကိုယ်တိုင် PID 1 ဖြစ်ပြီး `SIGTERM` graceful shutdown ရရှိခြင်း။",
+  },
+  {
+    id: "docker.compose.secrets",
+    courseId: "docker",
+    moduleCode: "D.5",
+    titleEn: "Compose File-Based Secrets vs Env Vars",
+    summaryMy: "Plaintext env vars အစား `/run/secrets/*` tmpfs mount သုံး၍ `docker inspect` / crash dump leak လျှော့ချခြင်း။",
+  },
+  {
+    id: "docker.security.privileged-socket",
+    courseId: "docker",
+    moduleCode: "D.6",
+    titleEn: "Host Escape Risks (--privileged & docker.sock)",
+    summaryMy: "`--privileged` နှင့် `/var/run/docker.sock` mount သည် host root-equivalent access ဖြစ်၍ production တွင် ရှောင်ကြဉ်ခြင်း။",
+  },
+  {
+    id: "docker.ops.oom-exit137",
+    courseId: "docker",
+    moduleCode: "D.6",
+    titleEn: "Diagnosing Exit Code 137 & OOMKilled",
+    summaryMy: "Container memory limit (`cgroup`) ကျော်လွန်၍ kernel OOM killer က `SIGKILL` (128+9=137) ပို့ခြင်းကို စစ်ဆေးခြင်း။",
+  },
+  {
+    id: "docker.podman.selinux-relabel",
+    courseId: "docker",
+    moduleCode: "D.8",
+    titleEn: "Rootless Podman & SELinux Bind Mount Relabeling",
+    summaryMy: "SELinux Enforcing Rocky Linux တွင် bind mount ကို `:Z` (private) သို့ `:z` (shared) label ဖြင့် ခွင့်ပြုခြင်း။",
+  },
+
+  // ── 04. CI/CD ──
+  {
+    id: "cicd.dora.metrics",
+    courseId: "cicd",
+    moduleCode: "CI.1",
+    titleEn: "DORA Four Key Delivery Metrics",
+    summaryMy: "Deployment Frequency, Lead Time for Changes, Change Failure Rate, နှင့် Time to Restore Service (MTTR)။",
+  },
+  {
+    id: "cicd.security.script-injection",
+    courseId: "cicd",
+    moduleCode: "CI.3",
+    titleEn: "Workflow Script Injection Defense",
+    summaryMy: "Untrusted GitHub context (`pull_request.title`) ကို shell ထဲ တိုက်ရိုက်မထည့်ဘဲ `env:` variable မှတစ်ဆင့် safely pass လုပ်ခြင်း။",
+  },
+  {
+    id: "cicd.security.oidc",
+    courseId: "cicd",
+    moduleCode: "CI.3",
+    titleEn: "OIDC Short-Lived Cloud Federation",
+    summaryMy: "Static long-lived AWS keys အစား OIDC JWT token ဖြင့် short-lived IAM role credentials ယူခြင်း။",
+  },
+  {
+    id: "cicd.deploy.canary",
+    courseId: "cicd",
+    moduleCode: "CI.4",
+    titleEn: "Progressive Canary Rollouts",
+    summaryMy: "Production traffic အနည်းငယ် (5%) ကိုသာ အရင်လွှဲပြီး error rate/latency စောင့်ကြည့်ကာ တဖြည်းဖြည်း တိုးခြင်း။",
+  },
+  {
+    id: "cicd.deploy.feature-flags",
+    courseId: "cicd",
+    moduleCode: "CI.4",
+    titleEn: "Decoupling Deployment from Release (Feature Flags)",
+    summaryMy: "Code deploy နှင့် user-facing release ကို feature flag ဖြင့် ခွဲထုတ်ပြီး redeploy မလိုဘဲ instant kill-switch လုပ်နိုင်ခြင်း။",
+  },
+  {
+    id: "cicd.security.pr-target",
+    courseId: "cicd",
+    moduleCode: "CI.6",
+    titleEn: "pull_request_target & Untrusted Checkout Risk",
+    summaryMy: "`pull_request_target` သည် base repo write token/secrets ရရှိ၍ fork PR head code ကို checkout+run လုပ်လျှင် Pwn Request ဖြစ်နိုင်ခြင်း။",
+  },
+  {
+    id: "cicd.security.sha-pinning",
+    courseId: "cicd",
+    moduleCode: "CI.6",
+    titleEn: "Immutable Full Commit SHA Action Pinning",
+    summaryMy: "Mutable tag (`@v4`) အစား immutable 40-char commit SHA ဖြင့် third-party actions များကို supply-chain attack မှ ကာကွယ်ခြင်း။",
+  },
+
+  // ── 05. AWS ──
+  {
+    id: "aws.iam.explicit-deny",
+    courseId: "aws",
+    moduleCode: "A.1",
+    titleEn: "IAM Policy Evaluation & SCP Explicit Deny",
+    summaryMy: "AWS policy evaluation တွင် မည်သည့် policy/SCP ၌မဆိုပါသော Explicit Deny သည် Allow အားလုံးကို အမြဲ override လုပ်ခြင်း။",
+  },
+  {
+    id: "aws.vpc.gateway-endpoint",
+    courseId: "aws",
+    moduleCode: "A.2",
+    titleEn: "VPC Gateway Endpoint for S3",
+    summaryMy: "Private subnet မှ S3 သို့ NAT Gateway data processing fee မကျဘဲ AWS backbone ပေါ်မှ အခမဲ့ တိုက်ရိုက်ချိတ်ဆက်ခြင်း။",
+  },
+  {
+    id: "aws.ec2.imdsv2",
+    courseId: "aws",
+    moduleCode: "A.3",
+    titleEn: "EC2 IMDSv2 SSRF Defense",
+    summaryMy: "`HttpTokens=required` (IMDSv2) ဖြင့် PUT session token တောင်းစေပြီး GET-based SSRF credential theft ကို ကာကွယ်ခြင်း။",
+  },
+  {
+    id: "aws.ec2.ssm-session",
+    courseId: "aws",
+    moduleCode: "A.3",
+    titleEn: "Private Access via SSM Session Manager",
+    summaryMy: "Public IP, port 22, နှင့် Bastion host မလိုဘဲ IAM-authenticated, audited session ဖြင့် private EC2 ဝင်ရောက်ခြင်း။",
+  },
+  {
+    id: "aws.db.multiaz-vs-replica",
+    courseId: "aws",
+    moduleCode: "A.5",
+    titleEn: "RDS Multi-AZ (HA) vs Read Replicas (Scaling)",
+    summaryMy: "Multi-AZ သည် synchronous replication ဖြင့် automatic failover (HA) အတွက်ဖြစ်ပြီး Read Replica သည် asynchronous read scaling အတွက်ဖြစ်ခြင်း။",
+  },
+  {
+    id: "aws.iam.permission-boundary",
+    courseId: "aws",
+    moduleCode: "A.8",
+    titleEn: "IAM Permission Boundaries",
+    summaryMy: "Delegated IAM role creators များက မိမိခွင့်ပြုချက်ထက် ကျော်လွန်သော privilege escalation မလုပ်နိုင်အောင် maximum ceiling သတ်မှတ်ခြင်း။",
+  },
+  {
+    id: "aws.governance.cloudtrail",
+    courseId: "aws",
+    moduleCode: "A.10",
+    titleEn: "CloudTrail Control-Plane Audit Logging",
+    summaryMy: "AWS account အတွင်း ဘယ် identity က ဘယ် API call ကို ဘယ်အချိန် ခေါ်ခဲ့သလဲ မှတ်တမ်းတင် စစ်ဆေးခြင်း။",
+  },
+  {
+    id: "aws.finops.spot-instances",
+    courseId: "aws",
+    moduleCode: "A.10",
+    titleEn: "EC2 Spot Instances for Fault-Tolerant Batch",
+    summaryMy: "2-minute interruption ခံနိုင်သော stateless batch jobs များအတွက် EC2 cost အများဆုံး လျှော့ချနိုင်သော purchasing option။",
+  },
+
+  // ── 06. IaC (Terraform) ──
+  {
+    id: "iac.hcl.sensitive-state",
+    courseId: "iac",
+    moduleCode: "TF.2",
+    titleEn: "Terraform sensitive = true vs State File Plaintext",
+    summaryMy: "`sensitive = true` သည် CLI output တွင်သာ ဖုံးပေးပြီး state file ထဲ plaintext ကျန်နေနိုင်၍ encrypted remote state + secret manager လိုအပ်ခြင်း။",
+  },
+  {
+    id: "iac.state.locking",
+    courseId: "iac",
+    moduleCode: "TF.3",
+    titleEn: "Remote State Locking & Concurrency Protection",
+    summaryMy: "Engineer နှစ်ဦး တစ်ပြိုင်နက် `terraform apply` run ၍ remote state file corrupt ဖြစ်ခြင်းကို state lock ဖြင့် ကာကွယ်ခြင်း။",
+  },
+  {
+    id: "iac.state.moved-block",
+    courseId: "iac",
+    moduleCode: "TF.5",
+    titleEn: "Zero-Downtime Refactoring with moved Blocks",
+    summaryMy: "Declarative `moved {}` block သုံး၍ production resource ကို destroy/recreate မဖြစ်စေဘဲ module address ပြောင်းရွှေ့ခြင်း။",
+  },
+  {
+    id: "iac.ops.drift-detection",
+    courseId: "iac",
+    moduleCode: "TF.6",
+    titleEn: "Configuration Drift Detection & Reconciliation",
+    summaryMy: "Console မှ manual ပြင်ဆင်မှုကြောင့် IaC state နှင့် real infra ကွဲလွဲခြင်း (drift) ကို `terraform plan` ဖြင့် စစ်ဆေးညှိနှိုင်းခြင်း။",
+  },
+
+  // ── 07. Kubernetes ──
+  {
+    id: "k8s.probes.readiness-liveness",
+    courseId: "k8s",
+    moduleCode: "K.2",
+    titleEn: "readinessProbe vs livenessProbe",
+    summaryMy: "readinessProbe fail လျှင် Service Endpoints မှ ဖယ်ရှားပြီး livenessProbe fail လျှင် kubelet က container ကို restart လုပ်ခြင်း။",
+  },
+  {
+    id: "k8s.security.pss-restricted",
+    courseId: "k8s",
+    moduleCode: "K.5",
+    titleEn: "Pod Security Standards (Restricted Profile)",
+    summaryMy: "`runAsNonRoot`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, နှင့် `RuntimeDefault` seccomp profile သတ်မှတ်ခြင်း။",
+  },
+  {
+    id: "k8s.rbac.auth-can-i",
+    courseId: "k8s",
+    moduleCode: "K.6",
+    titleEn: "RBAC Least-Privilege Verification (auth can-i)",
+    summaryMy: "`kubectl auth can-i --as=system:serviceaccount:<ns>:<sa>` ဖြင့် ServiceAccount ၏ တကယ့် RBAC permission ကို စစ်ဆေးခြင်း။",
+  },
+  {
+    id: "k8s.gitops.argocd-pull",
+    courseId: "k8s",
+    moduleCode: "K.9",
+    titleEn: "Pull-Based GitOps (ArgoCD) Security Model",
+    summaryMy: "External CI သို့ cluster-admin credentials မပေးဘဲ cluster အတွင်းရှိ controller က Git state ကို pull-reconcile လုပ်ခြင်း။",
+  },
+
+  // ── 08. SRE & Observability ──
+  {
+    id: "sre.metrics.cardinality",
+    courseId: "sre",
+    moduleCode: "S.2",
+    titleEn: "Prometheus Metric Label Cardinality Control",
+    summaryMy: "`user_id`/`email` ကဲ့သို့ unbounded labels ကြောင့် time-series cardinality explosion နှင့် Prometheus OOM မဖြစ်အောင် ကာကွယ်ခြင်း။",
+  },
+  {
+    id: "sre.slo.error-budget",
+    courseId: "sre",
+    moduleCode: "S.6",
+    titleEn: "SLI, SLO & Error Budget Calculation",
+    summaryMy: "30-day 99.9% availability SLO ၏ error budget (0.1% ≈ 43.2 minutes) နှင့် release velocity vs reliability trade-off။",
+  },
+  {
+    id: "sre.incident.blameless-postmortem",
+    courseId: "sre",
+    moduleCode: "S.7",
+    titleEn: "Blameless Postmortems & Systemic Fixes",
+    summaryMy: "လူကို အပြစ်တင်ခြင်းထက် system/process/guardrail အားနည်းချက်ကို ရှာဖွေပြင်ဆင်ပြီး ထပ်မဖြစ်အောင် ကာကွယ်ခြင်း။",
+  },
+
+  // ── 09. Go ──
+  {
+    id: "go.types.strings-runes",
+    courseId: "go",
+    moduleCode: "GO.2",
+    titleEn: "UTF-8 Byte Length vs Unicode Rune Count",
+    summaryMy: "`len(s)` သည် UTF-8 byte count ဖြစ်ပြီး မြန်မာစာ/Unicode character အရေအတွက်အတွက် `utf8.RuneCountInString(s)` သုံးရခြင်း။",
+  },
+  {
+    id: "go.interfaces.typed-nil",
+    courseId: "go",
+    moduleCode: "GO.6",
+    titleEn: "Interface (type, value) Pair & Typed-Nil Error Gotcha",
+    summaryMy: "Concrete nil pointer ကို `error` interface အဖြစ် return ပြန်လျှင် `(type=*MyErr, val=nil)` ဖြစ်၍ `err != nil` ဖြစ်သွားပုံ။",
+  },
+  {
+    id: "go.errors.wrap-is-as",
+    courseId: "go",
+    moduleCode: "GO.7",
+    titleEn: "Error Wrapping (%w) & errors.Is / errors.As",
+    summaryMy: "`%w` ဖြင့် wrap ထားမှ underlying sentinel/typed error chain ကို `errors.Is` / `errors.As` ဖြင့် စစ်ဆေးနိုင်ခြင်း (`%v` သည် string သာ)။",
+  },
+  {
+    id: "go.concurrency.race-detector",
+    courseId: "go",
+    moduleCode: "GO.10",
+    titleEn: "Go Data Race Detection (go test -race)",
+    summaryMy: "Concurrent goroutine access များကြောင့် ဖြစ်တတ်သော data races များကို CI တွင် `go test -race ./...` ဖြင့် ဖမ်းယူခြင်း။",
+  },
+  {
+    id: "go.http.patch-pointer",
+    courseId: "go",
+    moduleCode: "GO.14",
+    titleEn: "Partial PATCH Structs with Pointer Fields (*bool)",
+    summaryMy: "JSON PATCH တွင် omitted field (`nil`) နှင့် explicit `false` ကို ခွဲခြားနိုင်ရန် pointer field (`*bool`) အသုံးပြုခြင်း။",
+  },
+  {
+    id: "go.lifecycle.run-defer-exit",
+    courseId: "go",
+    moduleCode: "GO.17",
+    titleEn: "main() vs run() Pattern for defer Cleanup",
+    summaryMy: "`os.Exit(1)` သည် `defer` များကို မ run ပေး၍ `run() error` ထဲတွင် `defer` cleanup များထားပြီး return ပြီးမှ `main()` က exit လုပ်ခြင်း။",
+  },
+
+  // ── 10. Capstone ──
+  {
+    id: "capstone.k8s.security-evidence",
+    courseId: "capstone",
+    moduleCode: "CAP.4",
+    titleEn: "Kubernetes Workload Security Evidence Contract",
+    summaryMy: "Non-root, readOnlyRootFilesystem, drop ALL capabilities, နှင့် default-deny NetworkPolicy တို့ကို evidence ဖြင့် သက်သေပြခြင်း။",
+  },
+  {
+    id: "capstone.dr.failover-drill",
+    courseId: "capstone",
+    moduleCode: "CAP.5",
+    titleEn: "DR Failover Drill & RTO/RPO Verification",
+    summaryMy: "Production DR failover စမ်းသပ်ပြီး တကယ်တိုင်းတာရရှိသော RTO/RPO ကို target နှင့် နှိုင်းယှဉ်ကာ postmortem မှတ်တမ်းတင်ခြင်း။",
+  },
+];
+
+const CONCEPT_BY_ID = new Map<string, CourseConcept>(
+  COURSE_CONCEPT_REGISTRY.map((c) => [c.id, c])
+);
+
+export function getCourseConcept(conceptId: string): CourseConcept | undefined {
+  return CONCEPT_BY_ID.get(conceptId);
+}
+
+export function getCourseConceptMap(): ReadonlyMap<string, CourseConcept> {
+  return CONCEPT_BY_ID;
+}
+
+export function getConceptsForCourse(
+  courseId: NonLinuxCourseId
+): CourseConcept[] {
+  return COURSE_CONCEPT_REGISTRY.filter((c) => c.courseId === courseId);
+}
+
+/**
+ * Infers which course owns a concept ID.
+ * - Linux chapters use `ch00.*` .. `ch17.*`
+ * - Non-Linux courses use their registered `courseId.*` namespace
+ */
+export function inferCourseIdFromConceptId(conceptId: string): ProgressCourseId {
+  const registered = CONCEPT_BY_ID.get(conceptId);
+  if (registered) return registered.courseId;
+  if (/^ch\d{2}\./.test(conceptId)) return "linux";
+  const prefix = conceptId.split(".")[0];
+  if (
+    prefix === "git" ||
+    prefix === "docker" ||
+    prefix === "cicd" ||
+    prefix === "aws" ||
+    prefix === "iac" ||
+    prefix === "k8s" ||
+    prefix === "sre" ||
+    prefix === "go" ||
+    prefix === "capstone"
+  ) {
+    return prefix;
+  }
+  return "linux";
+}

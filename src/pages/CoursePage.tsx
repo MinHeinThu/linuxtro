@@ -245,6 +245,7 @@ export function CoursePage() {
       {tab === "quiz" ? (
         <QuizEngine
           questions={course.quizzes}
+          courseId={course.id}
           title={`${course.titleEn} Diagnostic Quiz (${course.quizzes.length} Questions)`}
         />
       ) : null}

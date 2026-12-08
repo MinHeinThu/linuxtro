@@ -49,13 +49,13 @@ export const MOCK_EXAMS: MockExam[] = [
           "Must be writable and contain a verification file /mnt/exam1_data/ready.txt",
         ],
         setupCmd:
-          "sudo dd if=/dev/zero of=/var/tmp/exam1_disk.img bs=1M count=300 status=none && sudo mkdir -p /mnt/exam1_data",
+          "mkdir -p /var/tmp/lt_exam1_t1\nif sudo vgs vg_exam1 >/dev/null 2>&1; then echo 'ERROR: vg_exam1 already exists; aborting to protect existing VG' >&2; exit 1; fi\n[ ! -d /mnt/exam1_data ] && touch /var/tmp/lt_exam1_t1/created_mnt\nsudo dd if=/dev/zero of=/var/tmp/exam1_disk.img bs=1M count=300 status=none && sudo mkdir -p /mnt/exam1_data",
         gradeCmd:
-          "findmnt -no FSTYPE /mnt/exam1_data | grep -qx xfs && sudo vgs --noheadings -o vg_extent_size --units m vg_exam1 | grep -q '16.00m' && [ -f /mnt/exam1_data/ready.txt ] && echo 'PASS: E1-T1 (20/20)' || echo 'FAIL: E1-T1'",
+          "E1T1_ERR=''\nPE=$(sudo vgs --noheadings -o vg_extent_size --units m vg_exam1 2>/dev/null | tr -d ' ')\n[ \"$PE\" = '16.00m' ] || E1T1_ERR=\"${E1T1_ERR} VG vg_exam1 missing or PE!=16m (got '${PE:-none}');\"\nLV_MB=$(sudo lvs --noheadings -o lv_size --units m --nosuffix vg_exam1/lv_data 2>/dev/null | tr -d ' ')\nawk -v v=\"${LV_MB:-0}\" 'BEGIN{exit !(v+0 >= 160)}' || E1T1_ERR=\"${E1T1_ERR} LV vg_exam1/lv_data missing or <160MiB (got '${LV_MB:-none}');\"\nFST=$(findmnt -no FSTYPE /mnt/exam1_data 2>/dev/null)\n[ \"$FST\" = 'xfs' ] || E1T1_ERR=\"${E1T1_ERR} /mnt/exam1_data not mounted as xfs (got '${FST:-unmounted}');\"\nSRC=$(findmnt -no SOURCE /mnt/exam1_data 2>/dev/null)\nSRC_REAL=$(readlink -f \"$SRC\" 2>/dev/null); LV_REAL=$(readlink -f /dev/vg_exam1/lv_data 2>/dev/null)\n[ -n \"$SRC_REAL\" ] && [ \"$SRC_REAL\" = \"$LV_REAL\" ] || E1T1_ERR=\"${E1T1_ERR} mounted source '${SRC:-none}' is not vg_exam1/lv_data;\"\nfindmnt -no OPTIONS /mnt/exam1_data 2>/dev/null | grep -qw rw || E1T1_ERR=\"${E1T1_ERR} /mnt/exam1_data is not mounted rw;\"\n[ -f /mnt/exam1_data/ready.txt ] || E1T1_ERR=\"${E1T1_ERR} /mnt/exam1_data/ready.txt missing;\"\n[ -z \"$E1T1_ERR\" ] && echo 'PASS: E1-T1 (20/20)' || echo \"FAIL: E1-T1 —${E1T1_ERR}\"",
         solutionCmd:
           "LOOP=$(sudo losetup --find --show /var/tmp/exam1_disk.img)\nsudo pvcreate \"$LOOP\"\nsudo vgcreate -s 16M vg_exam1 \"$LOOP\"\nsudo lvcreate -L 160M -n lv_data vg_exam1\nsudo mkfs.xfs /dev/vg_exam1/lv_data\nsudo mount /dev/vg_exam1/lv_data /mnt/exam1_data\necho 'ok' | sudo tee /mnt/exam1_data/ready.txt >/dev/null",
         cleanCmd:
-          "sudo umount /mnt/exam1_data 2>/dev/null || true\nsudo lvremove -y /dev/vg_exam1/lv_data 2>/dev/null || true\nsudo vgremove -y vg_exam1 2>/dev/null || true\nfor l in $(losetup -j /var/tmp/exam1_disk.img | cut -d: -f1); do sudo pvremove -y \"$l\" 2>/dev/null || true; sudo losetup -d \"$l\"; done\nsudo rm -rf /var/tmp/exam1_disk.img /mnt/exam1_data",
+          "sudo umount /mnt/exam1_data 2>/dev/null || true\nsudo lvremove -y /dev/vg_exam1/lv_data 2>/dev/null || true\nsudo vgremove -y vg_exam1 2>/dev/null || true\nfor l in $(losetup -j /var/tmp/exam1_disk.img 2>/dev/null | cut -d: -f1); do sudo pvremove -y \"$l\" 2>/dev/null || true; sudo losetup -d \"$l\"; done\nsudo rm -f /var/tmp/exam1_disk.img\n[ -f /var/tmp/lt_exam1_t1/created_mnt ] && sudo rmdir /mnt/exam1_data 2>/dev/null || true\nrm -rf /var/tmp/lt_exam1_t1",
       },
       {
         id: "E1-T2",
@@ -71,13 +71,13 @@ export const MOCK_EXAMS: MockExam[] = [
           "Exact octal permissions: 3770 (SGID + Sticky Bit + rwxrwx---)",
         ],
         setupCmd:
-          "sudo groupadd -f examops && sudo mkdir -p /srv/exam1_collab && sudo chmod 0755 /srv/exam1_collab",
+          "mkdir -p /var/tmp/lt_exam1_t2\nif ! getent group examops >/dev/null 2>&1; then sudo groupadd examops && touch /var/tmp/lt_exam1_t2/created_group; fi\nif [ ! -d /srv/exam1_collab ]; then sudo mkdir -p /srv/exam1_collab && touch /var/tmp/lt_exam1_t2/created_dir; else stat -c '%g:%a' /srv/exam1_collab > /var/tmp/lt_exam1_t2/orig_meta; fi\nsudo chmod 0755 /srv/exam1_collab",
         gradeCmd:
-          "stat -c '%G:%a' /srv/exam1_collab | grep -qx 'examops:3770' && echo 'PASS: E1-T2 (15/15)' || echo 'FAIL: E1-T2'",
+          "E1T2_ERR=''\ngetent group examops >/dev/null 2>&1 || E1T2_ERR=\"${E1T2_ERR} group examops missing;\"\nMETA=$(stat -c '%G:%a' /srv/exam1_collab 2>/dev/null)\n[ \"$META\" = 'examops:3770' ] || E1T2_ERR=\"${E1T2_ERR} expected /srv/exam1_collab=examops:3770 (got '${META:-missing}');\"\n[ -z \"$E1T2_ERR\" ] && echo 'PASS: E1-T2 (15/15)' || echo \"FAIL: E1-T2 —${E1T2_ERR}\"",
         solutionCmd:
           "sudo chgrp examops /srv/exam1_collab\nsudo chmod 3770 /srv/exam1_collab",
         cleanCmd:
-          "sudo rm -rf /srv/exam1_collab && sudo groupdel examops 2>/dev/null || true",
+          "if [ -f /var/tmp/lt_exam1_t2/created_dir ]; then sudo rm -rf /srv/exam1_collab; elif [ -f /var/tmp/lt_exam1_t2/orig_meta ]; then IFS=: read -r OG OM < /var/tmp/lt_exam1_t2/orig_meta; sudo chgrp \"$OG\" /srv/exam1_collab 2>/dev/null || true; sudo chmod \"$OM\" /srv/exam1_collab 2>/dev/null || true; fi\n[ -f /var/tmp/lt_exam1_t2/created_group ] && sudo groupdel examops 2>/dev/null || true\nrm -rf /var/tmp/lt_exam1_t2",
       },
       {
         id: "E1-T3",
@@ -93,13 +93,13 @@ export const MOCK_EXAMS: MockExam[] = [
           "Service is 'enabled'",
         ],
         setupCmd:
-          "cat <<'EOF' | sudo tee /etc/systemd/system/exam1-worker.service >/dev/null\n[Unit]\nDescription=Exam1 Worker Service\n[Service]\nType=simple\nExecStart=/usr/bin/nonexistent_sleep 3600\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\nEOF\nsudo systemctl daemon-reload && sudo systemctl start exam1-worker.service 2>/dev/null || true",
+          "mkdir -p /var/tmp/lt_exam1_t3\nif [ -f /etc/systemd/system/exam1-worker.service ] && [ ! -f /var/tmp/lt_exam1_t3/orig.service ]; then sudo cp -p /etc/systemd/system/exam1-worker.service /var/tmp/lt_exam1_t3/orig.service; elif [ ! -f /etc/systemd/system/exam1-worker.service ]; then touch /var/tmp/lt_exam1_t3/created_unit; fi\ncat <<'EOF' | sudo tee /etc/systemd/system/exam1-worker.service >/dev/null\n[Unit]\nDescription=Exam1 Worker Service\n[Service]\nType=simple\nExecStart=/usr/bin/nonexistent_sleep 3600\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\nEOF\nsudo systemctl daemon-reload && sudo systemctl start exam1-worker.service 2>/dev/null || true",
         gradeCmd:
-          "systemctl is-active -q exam1-worker.service && systemctl is-enabled -q exam1-worker.service && echo 'PASS: E1-T3 (20/20)' || echo 'FAIL: E1-T3'",
+          "E1T3_ERR=''\n[ -f /etc/systemd/system/exam1-worker.service ] || E1T3_ERR=\"${E1T3_ERR} unit file missing;\"\n! grep -q 'nonexistent_sleep' /etc/systemd/system/exam1-worker.service 2>/dev/null || E1T3_ERR=\"${E1T3_ERR} broken ExecStart still present;\"\nsystemctl is-active -q exam1-worker.service || E1T3_ERR=\"${E1T3_ERR} service not active;\"\nsystemctl is-enabled -q exam1-worker.service || E1T3_ERR=\"${E1T3_ERR} service not enabled;\"\n[ -z \"$E1T3_ERR\" ] && echo 'PASS: E1-T3 (20/20)' || echo \"FAIL: E1-T3 —${E1T3_ERR}\"",
         solutionCmd:
           "sudo sed -i 's|/usr/bin/nonexistent_sleep|/usr/bin/sleep|' /etc/systemd/system/exam1-worker.service\nsudo systemctl daemon-reload\nsudo systemctl enable --now exam1-worker.service",
         cleanCmd:
-          "sudo systemctl disable --now exam1-worker.service 2>/dev/null || true\nsudo rm -f /etc/systemd/system/exam1-worker.service\nsudo systemctl daemon-reload",
+          "sudo systemctl disable --now exam1-worker.service 2>/dev/null || true\nif [ -f /var/tmp/lt_exam1_t3/orig.service ]; then sudo cp -p /var/tmp/lt_exam1_t3/orig.service /etc/systemd/system/exam1-worker.service; elif [ -f /var/tmp/lt_exam1_t3/created_unit ]; then sudo rm -f /etc/systemd/system/exam1-worker.service; fi\nsudo systemctl daemon-reload\nrm -rf /var/tmp/lt_exam1_t3",
       },
       {
         id: "E1-T4",
@@ -117,7 +117,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "rm -rf /var/tmp/exam1_src /var/tmp/exam1_logs.tar.gz && mkdir -p /var/tmp/exam1_src && dd if=/dev/zero of=/var/tmp/exam1_src/app_big.log bs=1024 count=4 status=none && echo small > /var/tmp/exam1_src/app_small.log && dd if=/dev/zero of=/var/tmp/exam1_src/notes.txt bs=1024 count=4 status=none",
         gradeCmd:
-          "tar -tzf /var/tmp/exam1_logs.tar.gz | grep -q 'app_big.log' && ! tar -tzf /var/tmp/exam1_logs.tar.gz | grep -qE 'app_small.log|notes.txt' && echo 'PASS: E1-T4 (15/15)' || echo 'FAIL: E1-T4'",
+          "E1T4_ERR=''\n[ -f /var/tmp/exam1_logs.tar.gz ] || E1T4_ERR=\"${E1T4_ERR} archive missing;\"\ntar -tzf /var/tmp/exam1_logs.tar.gz 2>/dev/null | grep -q 'app_big.log' || E1T4_ERR=\"${E1T4_ERR} app_big.log not found in gzip archive;\"\n! tar -tzf /var/tmp/exam1_logs.tar.gz 2>/dev/null | grep -qE 'app_small.log|notes.txt' || E1T4_ERR=\"${E1T4_ERR} excluded files (app_small.log or notes.txt) present in archive;\"\n[ -z \"$E1T4_ERR\" ] && echo 'PASS: E1-T4 (15/15)' || echo \"FAIL: E1-T4 —${E1T4_ERR}\"",
         solutionCmd:
           "find /var/tmp/exam1_src -type f -name '*.log' -size +2k -print0 | xargs -0 tar -czf /var/tmp/exam1_logs.tar.gz",
         cleanCmd: "rm -rf /var/tmp/exam1_src /var/tmp/exam1_logs.tar.gz",
@@ -135,13 +135,14 @@ export const MOCK_EXAMS: MockExam[] = [
           "exam1-heartbeat.timer is active and enabled",
           "/var/tmp/exam1_heartbeat.log is created when the service runs",
         ],
-        setupCmd: "sudo rm -f /var/tmp/exam1_heartbeat.log",
+        setupCmd:
+          "mkdir -p /var/tmp/lt_exam1_t5\nfor ext in service timer; do f=/etc/systemd/system/exam1-heartbeat.$ext; if [ -f \"$f\" ] && [ ! -f \"/var/tmp/lt_exam1_t5/orig.$ext\" ]; then sudo cp -p \"$f\" \"/var/tmp/lt_exam1_t5/orig.$ext\"; elif [ ! -f \"$f\" ]; then touch \"/var/tmp/lt_exam1_t5/created.$ext\"; fi; done\nsudo rm -f /var/tmp/exam1_heartbeat.log",
         gradeCmd:
-          "systemctl is-active -q exam1-heartbeat.timer && systemctl is-enabled -q exam1-heartbeat.timer && sudo systemctl start exam1-heartbeat.service && [ -s /var/tmp/exam1_heartbeat.log ] && echo 'PASS: E1-T5 (15/15)' || echo 'FAIL: E1-T5'",
+          "E1T5_ERR=''\nsystemctl is-active -q exam1-heartbeat.timer || E1T5_ERR=\"${E1T5_ERR} timer not active;\"\nsystemctl is-enabled -q exam1-heartbeat.timer || E1T5_ERR=\"${E1T5_ERR} timer not enabled;\"\ngrep -q 'OnCalendar=\\*:0/5' /etc/systemd/system/exam1-heartbeat.timer 2>/dev/null || E1T5_ERR=\"${E1T5_ERR} OnCalendar=*:0/5 missing in timer;\"\nsudo systemctl start exam1-heartbeat.service 2>/dev/null || E1T5_ERR=\"${E1T5_ERR} heartbeat service failed to run;\"\n[ -s /var/tmp/exam1_heartbeat.log ] || E1T5_ERR=\"${E1T5_ERR} /var/tmp/exam1_heartbeat.log missing or empty;\"\n[ -z \"$E1T5_ERR\" ] && echo 'PASS: E1-T5 (15/15)' || echo \"FAIL: E1-T5 —${E1T5_ERR}\"",
         solutionCmd:
           "cat <<'EOF' | sudo tee /etc/systemd/system/exam1-heartbeat.service >/dev/null\n[Unit]\nDescription=Exam1 Heartbeat\n[Service]\nType=oneshot\nExecStart=/bin/sh -c 'date -Iseconds >> /var/tmp/exam1_heartbeat.log'\nEOF\ncat <<'EOF' | sudo tee /etc/systemd/system/exam1-heartbeat.timer >/dev/null\n[Unit]\nDescription=Run Exam1 Heartbeat every 5 min\n[Timer]\nOnCalendar=*:0/5\nPersistent=true\n[Install]\nWantedBy=timers.target\nEOF\nsudo systemctl daemon-reload && sudo systemctl enable --now exam1-heartbeat.timer",
         cleanCmd:
-          "sudo systemctl disable --now exam1-heartbeat.timer 2>/dev/null || true\nsudo rm -f /etc/systemd/system/exam1-heartbeat.{service,timer} /var/tmp/exam1_heartbeat.log\nsudo systemctl daemon-reload",
+          "sudo systemctl disable --now exam1-heartbeat.timer 2>/dev/null || true\nfor ext in service timer; do f=/etc/systemd/system/exam1-heartbeat.$ext; if [ -f \"/var/tmp/lt_exam1_t5/orig.$ext\" ]; then sudo cp -p \"/var/tmp/lt_exam1_t5/orig.$ext\" \"$f\"; elif [ -f \"/var/tmp/lt_exam1_t5/created.$ext\" ]; then sudo rm -f \"$f\"; fi; done\nsudo rm -f /var/tmp/exam1_heartbeat.log\nsudo systemctl daemon-reload\nrm -rf /var/tmp/lt_exam1_t5",
       },
       {
         id: "E1-T6",
@@ -159,7 +160,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "cat <<'EOF' > /var/tmp/exam1_fstab\n# Staged fstab for exam1\n/dev/sdb1  /mnt/archive  xfs  defualts  0 0\nEOF",
         gradeCmd:
-          "grep -q '^UUID=1111-2222-3333-4444' /var/tmp/exam1_fstab && grep -q 'defaults,nofail' /var/tmp/exam1_fstab && ! grep -q '/dev/sdb1' /var/tmp/exam1_fstab && awk '!/^#/ && NF>0 { if (NF!=6) exit 1 }' /var/tmp/exam1_fstab && echo 'PASS: E1-T6 (15/15)' || echo 'FAIL: E1-T6'",
+          "E1T6_ERR=''\ngrep -q '^UUID=1111-2222-3333-4444' /var/tmp/exam1_fstab 2>/dev/null || E1T6_ERR=\"${E1T6_ERR} UUID=1111-2222-3333-4444 missing;\"\ngrep -q 'defaults,nofail' /var/tmp/exam1_fstab 2>/dev/null || E1T6_ERR=\"${E1T6_ERR} defaults,nofail option missing;\"\n! grep -q '/dev/sdb1' /var/tmp/exam1_fstab 2>/dev/null || E1T6_ERR=\"${E1T6_ERR} /dev/sdb1 still present;\"\nawk '!/^#/ && NF>0 { if (NF!=6) exit 1 }' /var/tmp/exam1_fstab 2>/dev/null || E1T6_ERR=\"${E1T6_ERR} active line does not have 6 columns;\"\n[ -z \"$E1T6_ERR\" ] && echo 'PASS: E1-T6 (15/15)' || echo \"FAIL: E1-T6 —${E1T6_ERR}\"",
         solutionCmd:
           "sed -i -e 's|/dev/sdb1|UUID=1111-2222-3333-4444|' -e 's|defualts|defaults,nofail|' /var/tmp/exam1_fstab",
         cleanCmd: "rm -f /var/tmp/exam1_fstab",
@@ -191,7 +192,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "sudo ip netns del exam_ns1 2>/dev/null || true; sudo ip netns del exam_ns2 2>/dev/null || true",
         gradeCmd:
-          "sudo ip netns exec exam_ns1 ping -c1 -W1 10.200.1.2 >/dev/null 2>&1 && echo 'PASS: E2-T1 (20/20)' || echo 'FAIL: E2-T1'",
+          "E2T1_ERR=''\nip netns list | grep -qw exam_ns1 || E2T1_ERR=\"${E2T1_ERR} exam_ns1 missing;\"\nip netns list | grep -qw exam_ns2 || E2T1_ERR=\"${E2T1_ERR} exam_ns2 missing;\"\nsudo ip netns exec exam_ns1 ping -c1 -W1 10.200.1.2 >/dev/null 2>&1 || E2T1_ERR=\"${E2T1_ERR} ping 10.200.1.2 from exam_ns1 failed;\"\n[ -z \"$E2T1_ERR\" ] && echo 'PASS: E2-T1 (20/20)' || echo \"FAIL: E2-T1 —${E2T1_ERR}\"",
         solutionCmd:
           "sudo ip netns add exam_ns1 && sudo ip netns add exam_ns2\nsudo ip link add veth1 type veth peer name veth2\nsudo ip link set veth1 netns exam_ns1 && sudo ip link set veth2 netns exam_ns2\nsudo ip netns exec exam_ns1 ip addr add 10.200.1.1/24 dev veth1\nsudo ip netns exec exam_ns2 ip addr add 10.200.1.2/24 dev veth2\nsudo ip netns exec exam_ns1 ip link set lo up && sudo ip netns exec exam_ns1 ip link set veth1 up\nsudo ip netns exec exam_ns2 ip link set lo up && sudo ip netns exec exam_ns2 ip link set veth2 up",
         cleanCmd:
@@ -213,7 +214,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "mkdir -p /var/tmp/exam2_web && printf 'HEALTHY\\n' > /var/tmp/exam2_web/health && printf 'PORT=18099\\n' > /var/tmp/exam2_svc.env",
         gradeCmd:
-          "grep -qx 'PORT=18082' /var/tmp/exam2_svc.env && ss -tln | grep -q '127.0.0.1:18082' && curl -fsS http://127.0.0.1:18082/health | grep -qx 'HEALTHY' && echo 'PASS: E2-T2 (15/15)' || echo 'FAIL: E2-T2'",
+          "E2T2_ERR=''\ngrep -qx 'PORT=18082' /var/tmp/exam2_svc.env 2>/dev/null || E2T2_ERR=\"${E2T2_ERR} PORT=18082 missing in env;\"\nss -tln | grep -q '127.0.0.1:18082' || E2T2_ERR=\"${E2T2_ERR} 127.0.0.1:18082 not listening;\"\ncurl -fsS http://127.0.0.1:18082/health 2>/dev/null | grep -qx 'HEALTHY' || E2T2_ERR=\"${E2T2_ERR} /health did not return HEALTHY;\"\n[ -z \"$E2T2_ERR\" ] && echo 'PASS: E2-T2 (15/15)' || echo \"FAIL: E2-T2 —${E2T2_ERR}\"",
         solutionCmd:
           "sed -i 's/PORT=18099/PORT=18082/' /var/tmp/exam2_svc.env\n. /var/tmp/exam2_svc.env\nnohup python3 -m http.server \"$PORT\" --bind 127.0.0.1 --directory /var/tmp/exam2_web >/dev/null 2>&1 &\necho $! > /var/tmp/exam2_web.pid\nsleep 1",
         cleanCmd:
@@ -236,7 +237,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "cat <<'EOF' > /var/tmp/exam2_sshd_hardened.conf\nPort 2222\nPermitRootLogin yes\nPasswordAuthentication yes\nX11Forwarding yes\nEOF",
         gradeCmd:
-          "grep -qx 'PermitRootLogin no' /var/tmp/exam2_sshd_hardened.conf && grep -qx 'PasswordAuthentication no' /var/tmp/exam2_sshd_hardened.conf && grep -qx 'X11Forwarding no' /var/tmp/exam2_sshd_hardened.conf && sudo sshd -t -f /var/tmp/exam2_sshd_hardened.conf && echo 'PASS: E2-T3 (20/20)' || echo 'FAIL: E2-T3'",
+          "E2T3_ERR=''\ngrep -qx 'PermitRootLogin no' /var/tmp/exam2_sshd_hardened.conf 2>/dev/null || E2T3_ERR=\"${E2T3_ERR} PermitRootLogin not set to no;\"\ngrep -qx 'PasswordAuthentication no' /var/tmp/exam2_sshd_hardened.conf 2>/dev/null || E2T3_ERR=\"${E2T3_ERR} PasswordAuthentication not set to no;\"\ngrep -qx 'X11Forwarding no' /var/tmp/exam2_sshd_hardened.conf 2>/dev/null || E2T3_ERR=\"${E2T3_ERR} X11Forwarding not set to no;\"\nsudo sshd -t -f /var/tmp/exam2_sshd_hardened.conf >/dev/null 2>&1 || E2T3_ERR=\"${E2T3_ERR} sshd -t syntax validation failed;\"\n[ -z \"$E2T3_ERR\" ] && echo 'PASS: E2-T3 (20/20)' || echo \"FAIL: E2-T3 —${E2T3_ERR}\"",
         solutionCmd:
           "cat <<'EOF' > /var/tmp/exam2_sshd_hardened.conf\nPort 2222\nPermitRootLogin no\nPasswordAuthentication no\nX11Forwarding no\nEOF\nsudo sshd -t -f /var/tmp/exam2_sshd_hardened.conf",
         cleanCmd: "rm -f /var/tmp/exam2_sshd_hardened.conf",
@@ -254,13 +255,13 @@ export const MOCK_EXAMS: MockExam[] = [
           "TCP port 8443/tcp saved in permanent config (--permanent)",
         ],
         setupCmd:
-          "sudo firewall-cmd --remove-port=8443/tcp 2>/dev/null || true; sudo firewall-cmd --permanent --remove-port=8443/tcp 2>/dev/null || true",
+          "mkdir -p /var/tmp/lt_exam2_t4\nif systemctl is-active -q firewalld; then sudo firewall-cmd --query-port=8443/tcp >/dev/null 2>&1 && touch /var/tmp/lt_exam2_t4/had_runtime || true; sudo firewall-cmd --permanent --query-port=8443/tcp >/dev/null 2>&1 && touch /var/tmp/lt_exam2_t4/had_perm || true; sudo firewall-cmd --remove-port=8443/tcp 2>/dev/null || true; sudo firewall-cmd --permanent --remove-port=8443/tcp 2>/dev/null || true; fi",
         gradeCmd:
-          "sudo firewall-cmd --query-port=8443/tcp && sudo firewall-cmd --permanent --query-port=8443/tcp && echo 'PASS: E2-T4 (15/15)' || echo 'FAIL: E2-T4 (or firewalld inactive)'",
+          "E2T4_ERR=''\nsystemctl is-active -q firewalld || E2T4_ERR=\"${E2T4_ERR} firewalld inactive;\"\nsudo firewall-cmd --query-port=8443/tcp >/dev/null 2>&1 || E2T4_ERR=\"${E2T4_ERR} 8443/tcp not open in runtime;\"\nsudo firewall-cmd --permanent --query-port=8443/tcp >/dev/null 2>&1 || E2T4_ERR=\"${E2T4_ERR} 8443/tcp not saved in permanent config;\"\n[ -z \"$E2T4_ERR\" ] && echo 'PASS: E2-T4 (15/15)' || echo \"FAIL: E2-T4 —${E2T4_ERR}\"",
         solutionCmd:
           "sudo firewall-cmd --permanent --add-port=8443/tcp\nsudo firewall-cmd --reload",
         cleanCmd:
-          "sudo firewall-cmd --permanent --remove-port=8443/tcp 2>/dev/null || true\nsudo firewall-cmd --reload 2>/dev/null || true",
+          "if systemctl is-active -q firewalld; then [ ! -f /var/tmp/lt_exam2_t4/had_perm ] && sudo firewall-cmd --permanent --remove-port=8443/tcp 2>/dev/null || true; [ -f /var/tmp/lt_exam2_t4/had_perm ] && sudo firewall-cmd --permanent --add-port=8443/tcp 2>/dev/null || true; sudo firewall-cmd --reload 2>/dev/null || true; [ -f /var/tmp/lt_exam2_t4/had_runtime ] && sudo firewall-cmd --add-port=8443/tcp 2>/dev/null || true; fi\nrm -rf /var/tmp/lt_exam2_t4",
       },
       {
         id: "E2-T5",
@@ -275,11 +276,12 @@ export const MOCK_EXAMS: MockExam[] = [
           "SELinux type is httpd_sys_content_t (verified via ls -Z)",
         ],
         setupCmd:
-          "sudo mkdir -p /var/www/html && printf '<h1>Exam2</h1>\\n' > /tmp/exam2_index.html && sudo mv /tmp/exam2_index.html /var/www/html/exam2_index.html",
+          "mkdir -p /var/tmp/lt_exam2_t5\n[ ! -d /var/www/html ] && touch /var/tmp/lt_exam2_t5/created_dir || true\nsudo mkdir -p /var/www/html && printf '<h1>Exam2</h1>\\n' > /tmp/exam2_index.html && sudo mv /tmp/exam2_index.html /var/www/html/exam2_index.html",
         gradeCmd:
-          "ls -Z /var/www/html/exam2_index.html | grep -q 'httpd_sys_content_t' && echo 'PASS: E2-T5 (15/15)' || echo 'FAIL: E2-T5'",
+          "E2T5_ERR=''\n[ -f /var/www/html/exam2_index.html ] || E2T5_ERR=\"${E2T5_ERR} /var/www/html/exam2_index.html missing;\"\nls -Z /var/www/html/exam2_index.html 2>/dev/null | grep -q 'httpd_sys_content_t' || E2T5_ERR=\"${E2T5_ERR} SELinux type is not httpd_sys_content_t;\"\n[ -z \"$E2T5_ERR\" ] && echo 'PASS: E2-T5 (15/15)' || echo \"FAIL: E2-T5 —${E2T5_ERR}\"",
         solutionCmd: "sudo restorecon -v /var/www/html/exam2_index.html",
-        cleanCmd: "sudo rm -f /var/www/html/exam2_index.html",
+        cleanCmd:
+          "sudo rm -f /var/www/html/exam2_index.html\n[ -f /var/tmp/lt_exam2_t5/created_dir ] && sudo rmdir /var/www/html 2>/dev/null || true\nrm -rf /var/tmp/lt_exam2_t5",
       },
       {
         id: "E2-T6",
@@ -293,13 +295,14 @@ export const MOCK_EXAMS: MockExam[] = [
           "getent hosts app.exam2.local returns 127.0.0.10",
           "Existing /etc/hosts entries remain intact",
         ],
-        setupCmd: "sudo cp /etc/hosts /var/tmp/exam2_hosts.bak",
+        setupCmd:
+          "mkdir -p /var/tmp/lt_exam2_t6 && [ ! -f /var/tmp/lt_exam2_t6/hosts.orig ] && sudo cp -p /etc/hosts /var/tmp/lt_exam2_t6/hosts.orig || true",
         gradeCmd:
-          "getent hosts app.exam2.local | grep -q '^127\\.0\\.0\\.10' && echo 'PASS: E2-T6 (15/15)' || echo 'FAIL: E2-T6'",
+          "E2T6_ERR=''\ngetent hosts app.exam2.local | grep -q '^127\\.0\\.0\\.10' || E2T6_ERR=\"${E2T6_ERR} app.exam2.local does not resolve to 127.0.0.10;\"\ngetent hosts localhost >/dev/null 2>&1 || E2T6_ERR=\"${E2T6_ERR} existing localhost entry broken;\"\n[ -z \"$E2T6_ERR\" ] && echo 'PASS: E2-T6 (15/15)' || echo \"FAIL: E2-T6 —${E2T6_ERR}\"",
         solutionCmd:
           "echo '127.0.0.10 app.exam2.local' | sudo tee -a /etc/hosts >/dev/null",
         cleanCmd:
-          "sudo sed -i '/app\\.exam2\\.local/d' /etc/hosts && sudo rm -f /var/tmp/exam2_hosts.bak",
+          "if [ -f /var/tmp/lt_exam2_t6/hosts.orig ]; then sudo cp -p /var/tmp/lt_exam2_t6/hosts.orig /etc/hosts; fi\nrm -rf /var/tmp/lt_exam2_t6",
       },
     ],
   },
@@ -329,7 +332,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "mkdir -p /var/tmp/exam3_dir /var/tmp/exam3_tmp && touch '/var/tmp/exam3_dir/my file.txt' && cat <<'EOF' > /var/tmp/exam3_script.sh\n#!/bin/sh\nif [ $1 = run ]; then\n  TMP=/var/tmp/exam3_tmp/leak.tmp\n  ls $2 > $TMP\n  echo \"PROCESSED: $(basename $2)\"\nelse\n  echo \"USAGE_SAFE\"\nfi\nEOF\nchmod +x /var/tmp/exam3_script.sh",
         gradeCmd:
-          "/var/tmp/exam3_script.sh | grep -qx 'USAGE_SAFE' && /var/tmp/exam3_script.sh run '/var/tmp/exam3_dir/my file.txt' | grep -qx 'PROCESSED: my file.txt' && [ -z \"$(ls -A /var/tmp/exam3_tmp)\" ] && echo 'PASS: E3-T1 (20/20)' || echo 'FAIL: E3-T1'",
+          "E3T1_ERR=''\n/var/tmp/exam3_script.sh 2>/dev/null | grep -qx 'USAGE_SAFE' || E3T1_ERR=\"${E3T1_ERR} no-arg call did not print USAGE_SAFE;\"\n/var/tmp/exam3_script.sh run '/var/tmp/exam3_dir/my file.txt' 2>/dev/null | grep -qx 'PROCESSED: my file.txt' || E3T1_ERR=\"${E3T1_ERR} spaced filename handling failed;\"\n[ -z \"$(ls -A /var/tmp/exam3_tmp 2>/dev/null)\" ] || E3T1_ERR=\"${E3T1_ERR} temporary file leaked in /var/tmp/exam3_tmp;\"\n[ -z \"$E3T1_ERR\" ] && echo 'PASS: E3-T1 (20/20)' || echo \"FAIL: E3-T1 —${E3T1_ERR}\"",
         solutionCmd:
           "cat <<'EOF' > /var/tmp/exam3_script.sh\n#!/bin/sh\nif [ \"$1\" = \"run\" ]; then\n  TMP=\"$(mktemp /var/tmp/exam3_tmp/work.XXXXXX)\" || exit 1\n  trap 'rm -f \"$TMP\"' INT TERM EXIT\n  ls \"$2\" > \"$TMP\"\n  echo \"PROCESSED: $(basename \"$2\")\"\nelse\n  echo \"USAGE_SAFE\"\nfi\nEOF\nchmod +x /var/tmp/exam3_script.sh",
         cleanCmd:
@@ -351,7 +354,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "rm -rf /var/tmp/exam3_src /var/tmp/exam3_dst && mkdir -p /var/tmp/exam3_src/.git /var/tmp/exam3_dst && touch /var/tmp/exam3_src/release.bin /var/tmp/exam3_src/debug.bak /var/tmp/exam3_src/.git/HEAD /var/tmp/exam3_dst/old.tmp",
         gradeCmd:
-          "[ -f /var/tmp/exam3_dst/release.bin ] && [ ! -e /var/tmp/exam3_dst/old.tmp ] && [ ! -e /var/tmp/exam3_dst/.git ] && [ ! -e /var/tmp/exam3_dst/debug.bak ] && [ ! -d /var/tmp/exam3_dst/exam3_src ] && echo 'PASS: E3-T2 (15/15)' || echo 'FAIL: E3-T2'",
+          "E3T2_ERR=''\n[ -f /var/tmp/exam3_dst/release.bin ] || E3T2_ERR=\"${E3T2_ERR} release.bin missing in dst;\"\n[ ! -e /var/tmp/exam3_dst/old.tmp ] || E3T2_ERR=\"${E3T2_ERR} stale old.tmp was not deleted;\"\n[ ! -e /var/tmp/exam3_dst/.git ] && [ ! -e /var/tmp/exam3_dst/debug.bak ] || E3T2_ERR=\"${E3T2_ERR} .git or *.bak not excluded;\"\n[ ! -d /var/tmp/exam3_dst/exam3_src ] || E3T2_ERR=\"${E3T2_ERR} trailing slash missing (nested exam3_src created);\"\n[ -z \"$E3T2_ERR\" ] && echo 'PASS: E3-T2 (15/15)' || echo \"FAIL: E3-T2 —${E3T2_ERR}\"",
         solutionCmd:
           "rsync -a --delete --exclude=.git --exclude='*.bak' /var/tmp/exam3_src/ /var/tmp/exam3_dst/",
         cleanCmd: "rm -rf /var/tmp/exam3_src /var/tmp/exam3_dst",
@@ -370,7 +373,7 @@ export const MOCK_EXAMS: MockExam[] = [
         ],
         setupCmd: "sudo systemctl stop exam3-capped.service 2>/dev/null || true",
         gradeCmd:
-          "systemctl is-active -q exam3-capped.service && systemctl show -p MemoryMax --value exam3-capped.service | grep -qx '67108864' && echo 'PASS: E3-T3 (15/15)' || echo 'FAIL: E3-T3'",
+          "E3T3_ERR=''\nsystemctl is-active -q exam3-capped.service || E3T3_ERR=\"${E3T3_ERR} exam3-capped.service not active;\"\nMEM=$(systemctl show -p MemoryMax --value exam3-capped.service 2>/dev/null)\n[ \"$MEM\" = '67108864' ] || E3T3_ERR=\"${E3T3_ERR} MemoryMax expected 67108864 (got '${MEM:-none}');\"\n[ -z \"$E3T3_ERR\" ] && echo 'PASS: E3-T3 (15/15)' || echo \"FAIL: E3-T3 —${E3T3_ERR}\"",
         solutionCmd:
           "sudo systemd-run --unit=exam3-capped -p MemoryMax=64M /usr/bin/sleep 300",
         cleanCmd: "sudo systemctl stop exam3-capped.service 2>/dev/null || true",
@@ -391,7 +394,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "cat <<'EOF' > /var/tmp/exam3_bashrc\necho \"Welcome!\"\nexport PATH=\".:/usr/bin:/bin\"\nexport LD_LIBRARY_PATH=/opt/bad/lib\nPS1='\\u> '\numask 000\nEOF",
         gradeCmd:
-          "! grep -qE 'echo |LD_LIBRARY_PATH|PATH=\"\\.:|>' /var/tmp/exam3_bashrc && grep -q 'umask 027' /var/tmp/exam3_bashrc && echo 'PASS: E3-T4 (15/15)' || echo 'FAIL: E3-T4'",
+          "E3T4_ERR=''\n! grep -qE 'echo |LD_LIBRARY_PATH|PATH=\"\\.:|>' /var/tmp/exam3_bashrc 2>/dev/null || E3T4_ERR=\"${E3T4_ERR} forbidden dotfile pitfall still present;\"\ngrep -q 'umask 027' /var/tmp/exam3_bashrc 2>/dev/null || E3T4_ERR=\"${E3T4_ERR} umask 027 missing;\"\n[ -z \"$E3T4_ERR\" ] && echo 'PASS: E3-T4 (15/15)' || echo \"FAIL: E3-T4 —${E3T4_ERR}\"",
         solutionCmd:
           "cat <<'EOF' > /var/tmp/exam3_bashrc\nexport PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"\nPS1='\\u@\\h:\\W\\$ '\numask 027\nEOF",
         cleanCmd: "rm -f /var/tmp/exam3_bashrc",
@@ -412,7 +415,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "sudo umount /var/tmp/exam3_ovl/merged 2>/dev/null || true; rm -rf /var/tmp/exam3_ovl && mkdir -p /var/tmp/exam3_ovl/{lower,upper,work,merged} && printf 'v1\\n' > /var/tmp/exam3_ovl/lower/config.ini",
         gradeCmd:
-          "findmnt -no FSTYPE /var/tmp/exam3_ovl/merged | grep -qx overlay && grep -qx 'v1' /var/tmp/exam3_ovl/lower/config.ini && grep -qx 'v2' /var/tmp/exam3_ovl/upper/config.ini && echo 'PASS: E3-T5 (20/20)' || echo 'FAIL: E3-T5'",
+          "E3T5_ERR=''\nfindmnt -no FSTYPE /var/tmp/exam3_ovl/merged 2>/dev/null | grep -qx overlay || E3T5_ERR=\"${E3T5_ERR} overlay not mounted at /var/tmp/exam3_ovl/merged;\"\ngrep -qx 'v1' /var/tmp/exam3_ovl/lower/config.ini 2>/dev/null || E3T5_ERR=\"${E3T5_ERR} lower/config.ini modified (expected v1);\"\ngrep -qx 'v2' /var/tmp/exam3_ovl/upper/config.ini 2>/dev/null || E3T5_ERR=\"${E3T5_ERR} upper/config.ini does not contain v2;\"\n[ -z \"$E3T5_ERR\" ] && echo 'PASS: E3-T5 (20/20)' || echo \"FAIL: E3-T5 —${E3T5_ERR}\"",
         solutionCmd:
           "sudo mount -t overlay overlay -o lowerdir=/var/tmp/exam3_ovl/lower,upperdir=/var/tmp/exam3_ovl/upper,workdir=/var/tmp/exam3_ovl/work /var/tmp/exam3_ovl/merged\nprintf 'v2\\n' | sudo tee /var/tmp/exam3_ovl/merged/config.ini >/dev/null",
         cleanCmd:
@@ -433,7 +436,7 @@ export const MOCK_EXAMS: MockExam[] = [
         setupCmd:
           "rm -rf /var/tmp/exam3_venv /var/tmp/exam3_mk && mkdir -p /var/tmp/exam3_mk && printf 'all: done.flag\\ndone.flag:\\n    touch done.flag\\n' > /var/tmp/exam3_mk/Makefile",
         gradeCmd:
-          "[ -f /var/tmp/exam3_venv/bin/activate ] && grep -q $'^\\ttouch done.flag' /var/tmp/exam3_mk/Makefile && echo 'PASS: E3-T6 (15/15)' || echo 'FAIL: E3-T6'",
+          "E3T6_ERR=''\n[ -f /var/tmp/exam3_venv/bin/activate ] || E3T6_ERR=\"${E3T6_ERR} Python venv /var/tmp/exam3_venv/bin/activate missing;\"\ngrep -q $'^\\ttouch done.flag' /var/tmp/exam3_mk/Makefile 2>/dev/null || E3T6_ERR=\"${E3T6_ERR} Makefile recipe does not start with literal TAB;\"\nif command -v make >/dev/null 2>&1; then [ -f /var/tmp/exam3_mk/done.flag ] || E3T6_ERR=\"${E3T6_ERR} done.flag not built by make;\"\nfi\n[ -z \"$E3T6_ERR\" ] && echo 'PASS: E3-T6 (15/15)' || echo \"FAIL: E3-T6 —${E3T6_ERR}\"",
         solutionCmd:
           "python3 -m venv /var/tmp/exam3_venv\nsed -i 's/^    /\\t/' /var/tmp/exam3_mk/Makefile\ncommand -v make >/dev/null 2>&1 && make -C /var/tmp/exam3_mk || true",
         cleanCmd: "rm -rf /var/tmp/exam3_venv /var/tmp/exam3_mk",

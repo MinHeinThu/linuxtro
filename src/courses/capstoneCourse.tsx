@@ -194,7 +194,7 @@ export const CAPSTONE_COURSE: CourseTrack = {
     {
       id: "QCAP.1",
       type: "mcq",
-      conceptIds: ["ch17.containers"],
+      conceptIds: ["capstone.dr.failover-drill"],
       sectionRef: "CAP.5",
       promptMy: "Capstone Milestone C5 တွင် Production DR failover drill လုပ်ပြီးနောက် မှတ်တမ်းတင်ရမည့် အရေးကြီးဆုံး objective metrics ၂ ခုမှာ အဘယ်နည်း။",
       options: [
@@ -215,7 +215,7 @@ export const CAPSTONE_COURSE: CourseTrack = {
     {
       id: "QCAP.2",
       type: "mcq",
-      conceptIds: ["ch17.containers"],
+      conceptIds: ["capstone.k8s.security-evidence"],
       sectionRef: "CAP.4",
       promptMy: "Capstone Kubernetes deployment (Milestone C4) တွင် security evidence contract ပြည့်စုံစေရန် config ရေးရုံသာမက မည်သည့် test ကို မဖြစ်မနေ တွဲပြရမည်နည်း။",
       options: [

@@ -70,4 +70,29 @@ describe("useProgressStore", () => {
     const bad = useProgressStore.getState().importProgressJson('{"version": 99}');
     expect(bad.ok).toBe(false);
   });
+
+  it("isolates non-Linux course quiz weak concepts from Linux weak concepts", () => {
+    const day0 = new Date("2026-12-01T00:00:00.000Z");
+
+    useProgressStore
+      .getState()
+      .recordQuizResult("QG.1", false, ["git.objects"], day0, "git");
+    useProgressStore
+      .getState()
+      .recordQuizResult("QGO.1", false, ["go.types.strings-runes"], day0, "go");
+
+    // Failing Git and Go quizzes MUST NOT pollute Linux weak concepts
+    expect(useProgressStore.getState().getWeakConceptIds("linux")).toEqual([]);
+    expect(useProgressStore.getState().getWeakConceptIds("git")).toEqual([
+      "git.objects",
+    ]);
+    expect(useProgressStore.getState().getWeakConceptIds("go")).toEqual([
+      "go.types.strings-runes",
+    ]);
+
+    const grouped = useProgressStore.getState().getWeakConceptsByCourse();
+    expect(grouped.linux).toEqual([]);
+    expect(grouped.git).toEqual(["git.objects"]);
+    expect(grouped.go).toEqual(["go.types.strings-runes"]);
+  });
 });

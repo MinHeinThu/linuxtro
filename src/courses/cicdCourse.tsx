@@ -426,7 +426,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "QCI.1",
       type: "spot-the-bug",
-      conceptIds: ["ch11.quoting-intro"],
+      conceptIds: ["cicd.security.script-injection"],
       sectionRef: "CI.3",
       promptMy: "GitHub Actions workflow တွင် `run: echo \"${{ github.event.pull_request.title }}\"` ဟု ရေးထားခြင်းသည် မည်သည့် critical vulnerability ဖြစ်သနည်း။",
       options: [
@@ -447,7 +447,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "QCI.2",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["cicd.security.oidc"],
       sectionRef: "CI.3",
       promptMy: "GitHub Actions မှ AWS သို့ deploy လုပ်ရာတွင် long-lived static `AWS_ACCESS_KEY_ID` များ မသိမ်းဘဲ အလုံခြုံဆုံး authenticate လုပ်နည်းမှာ အဘယ်နည်း။",
       options: [
@@ -468,7 +468,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "QCI.3",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["cicd.deploy.canary"],
       sectionRef: "CI.4",
       promptMy: "Production traffic 5% ကိုသာ version အသစ်သို့ အရင်လွှဲပြီး error rate နှင့် latency စောင့်ကြည့်ကာ အဆင်ပြေမှ 100% တိုးသွားသော deployment strategy မှာ အဘယ်နည်း။",
       options: [
@@ -489,7 +489,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "QCI.4",
       type: "spot-the-bug",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["cicd.security.pr-target"],
       sectionRef: "CI.6",
       promptMy: "Public repository ၏ workflow တစ်ခုတွင် `on: pull_request_target` ဖြင့် `actions/checkout` ကို `ref: ${{ github.event.pull_request.head.sha }}` ဟု ချိန်၍ `npm test` run ထားသည်။ ၎င်းသည် အဘယ်ကြောင့် critical security vulnerability ဖြစ်သနည်း။",
       options: [
@@ -510,7 +510,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "QCI.5",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["cicd.security.sha-pinning"],
       sectionRef: "CI.6",
       promptMy: "Third-party GitHub Action တစ်ခုကို supply-chain tag-hijacking attack မှ ကာကွယ်ရန် အလုံခြုံဆုံး pin လုပ်နည်းမှာ အဘယ်နည်း။",
       options: [
@@ -531,7 +531,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "QCI.6",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["cicd.dora.metrics"],
       sectionRef: "CI.1",
       promptMy: "Engineering delivery performance ကို တိုင်းတာသော **DORA Metrics 4 ခု** တွင် ပါဝင်သော metrics များမှာ အဘယ်နည်း။",
       options: [
@@ -552,7 +552,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "QCI.7",
       type: "mcq",
-      conceptIds: ["ch11.basics"],
+      conceptIds: ["cicd.deploy.feature-flags"],
       sectionRef: "CI.4",
       promptMy: "Code ကို production သို့ deploy တင်ပြီးသားဖြစ်သော်လည်း users များထံ ဖွင့်/ပိတ် (release) ကို re-deploy မလုပ်ဘဲ စက္ကန့်ပိုင်းအတွင်း ထိန်းချုပ်နိုင်စေသော technique မှာ အဘယ်နည်း။",
       options: [
