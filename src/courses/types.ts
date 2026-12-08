@@ -20,7 +20,16 @@ export interface CourseModule {
 }
 
 export interface CourseTrack {
-  id: "git" | "docker" | "cicd" | "aws";
+  id:
+    | "git"
+    | "docker"
+    | "cicd"
+    | "aws"
+    | "iac"
+    | "k8s"
+    | "sre"
+    | "go"
+    | "capstone";
   number: string;
   slug: string;
   titleEn: string;

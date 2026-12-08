@@ -1,0 +1,362 @@
+import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
+import type { CourseTrack } from "./types";
+
+const SRE_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. Telemetry Pipeline",
+    tag: "OTEL + TLS",
+    tagTone: "accent",
+    heading: "App → OpenTelemetry Collector (Auth + PII Redaction) → Prometheus / Loki / Tempo",
+    bodyMy: "Metrics (Prometheus), structured JSON Logs (Loki), နှင့် Distributed Traces (Jaeger/Tempo) အားလုံးကို **OpenTelemetry** Collector မှတစ်ဆင့် mTLS + PII redaction ဖြင့် ပို့ဆောင်သည်။",
+    kpis: [{ label: "Signals", value: "Metrics · Logs · Traces" }, { label: "Security", value: "TLS + PII Redact", tone: "accent" }],
+    diffs: [{ kind: "err", symbol: "!", text: "Logs နှင့် trace attributes ထဲ Authorization header / PII များ လုံးဝမပါဝင်အောင် ingest မှာ redact လုပ်ပါ" }],
+  },
+  {
+    shortLabel: "2. SLO & Burn Rate",
+    tag: "RELIABILITY",
+    tagTone: "ok",
+    heading: "SLI → SLO (99.9%) → Error Budget (0.1%) → Multi-Window Burn-Rate Alert → Blameless Postmortem",
+    bodyMy: "Cause-based noisy CPU alerts အစား user-facing **SLI**/**SLO** နှင့် **Error Budget** **Burn Rate** ဖြင့် page လုပ်ပြီး incident ပြီးတိုင်း Blameless **Postmortem** ရေးသည်။",
+    kpis: [{ label: "99.9% SLO", value: "43.2m / 30d Budget", tone: "ok" }, { label: "Culture", value: "Blameless RCA" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Alertmanager silences နှင့် acks များကို audit trail မှတ်တမ်းတင်ထားပါ" }],
+  },
+];
+
+function SreObservabilityDiagram() {
+  return (
+    <DiagramStage
+      title="SreObservabilityDiagram — Unified Telemetry, SLO Burn-Rate Alerting & SRE Loop"
+      sectionRef="S.1"
+      steps={SRE_STEPS}
+      renderDiagram={(step) => (
+        <svg viewBox="0 0 760 195" role="img" aria-label="Observability pipeline and SRE SLO burn-rate loop">
+          {[
+            { t: "1. 4 Golden Signals", s: "Lat · Traf · Err · Sat", x: 20, hi: step === 0 },
+            { t: "2. OTel Collector", s: "mTLS + PII Redact", x: 205, hi: step === 0 },
+            { t: "3. Prom / Loki / Trace", s: "RBAC + KMS At-Rest", x: 390, hi: step === 1 },
+            { t: "4. SLO Burn Alert", s: "Incident → Postmortem", x: 575, hi: step === 1 },
+          ].map((b, i) => (
+            <g key={b.t} transform={`translate(${b.x}, 48)`}>
+              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              {i < 3 ? <line x1="165" y1="46" x2="185" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
+export const SRE_COURSE: CourseTrack = {
+  id: "sre",
+  number: "08",
+  slug: "sre",
+  titleEn: "Observability & SRE (Beginner to Advanced)",
+  titleMy: "Observability & SRE (Tracks 1–13): Four Golden Signals, Prometheus/PromQL, Structured Logs, OpenTelemetry, Tracing, Grafana, Burn-Rate Alerts, SLOs & Blameless Postmortems",
+  referenceBook: "Google SRE Book & Workbook · Prometheus · OpenTelemetry · Grafana · DORA · 2026 Curriculum (Tracks 1–13)",
+  subtitleMy: "Four Golden Signals နှင့် Prometheus/PromQL မှစ၍ JSON Logs + PII Redaction, OpenTelemetry Collector, Jaeger/Tempo Distributed Tracing, Multi-Window Burn-Rate Alerting, SLI/SLO/Error Budgets နှင့် Blameless Postmortems အထိ Tracks 1–13 အပြည့်အစုံ။",
+  modules: [
+    {
+      id: "sre-m1",
+      code: "S.1",
+      level: "Beginner",
+      titleEn: "Track 1: Monitoring Fundamentals & Four Golden Signals",
+      titleMy: "Four Golden Signals (Latency, Traffic, Errors, Saturation), White-Box vs Black-Box & Symptom-Based Alerting",
+      summaryMy: "Dashboard များစွာ ဆွဲထားရုံဖြင့် system မလုံခြုံပါ — **Four Golden Signals** နှင့် user-facing symptom-based alerting ကသာ alert fatigue မရှိဘဲ outage အစစ်ကို ဖမ်းပေးသည်။",
+      diagram: () => <SreObservabilityDiagram />,
+      deepDiveMy: [
+        "**Four Golden Signals (SRE Book Ch.6):** (1) **Latency** (request ကြာချိန် — p95/p99 ကြည့်, average မကြည့်ရ!), (2) **Traffic** (req/sec), (3) **Errors** (5xx rate %), (4) **Saturation** (CPU/RAM/disk queue ဘယ်လောက်ပြည့်နေပြီလဲ)။",
+        "**White-Box vs Black-Box:** White-box = app internal metrics/logs (`/metrics`); Black-box = external user perspective (synthetic HTTP probe)။",
+        "**Symptom vs Cause Alerting:** CPU 85% တက်ရုံဖြင့် ည ၃ နာရီ page မလုပ်ဘဲ (cause) user 5xx error rate သို့ p99 latency ကျော်မှ (symptom) page လုပ်ပါ။",
+      ],
+      keyPointsMy: [
+        "Monitor the Four Golden Signals and measure tail latency (p95/p99), not misleading averages.",
+        "Page on-call engineers on user-facing symptoms, not noisy internal causes.",
+      ],
+    },
+    {
+      id: "sre-m2",
+      code: "S.2",
+      level: "Beginner",
+      titleEn: "Tracks 2 & 3: Metrics, Prometheus, PromQL & Recording Rules",
+      titleMy: "Prometheus Pull Model, `node_exporter`, TLS Metrics Endpoints, `rate()`/`histogram_quantile()` & Cardinality Safety",
+      summaryMy: "**Prometheus** သည် `/metrics` endpoints များမှ time-series metrics များကို pull-scrape လုပ်၍ **PromQL** ဖြင့် query/alert လုပ်ပေးသည်။",
+      deepDiveMy: [
+        "**Prometheus Data Model & Scraping:** `metric_name{label=\"value\"} timestamp value`။ `scrape_configs` ဖြင့် app နှင့် Linux `node_exporter` ကို scrape လုပ်ပြီး **TLS + Auth** ဖြင့် metric endpoints ကို ကာကွယ်ပါ (never plaintext scrape in prod)။",
+        "**Essential PromQL:** Instant vs Range vectors (`[5m]`), Counters အတွက် `rate(http_requests_total[5m])` / `increase()`, Latency histograms အတွက် `histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))`။",
+        "**High-Cardinality Danger & Recording Rules:** `user_id` သို့ raw URL path ကဲ့သို့ unbounded values များကို label မထည့်ရ (TSDB OOM ဖြစ်မည်!)။ Heavy dashboard queries များကို **Recording Rules** ဖြင့် pre-compute လုပ်ထားပါ။",
+      ],
+      commands: [
+        { cmd: "promtool check config prometheus.yml && promtool check rules alerts.yml", noteMy: "Prometheus config နှင့် alert/recording rules syntax ကို deploy မလုပ်မီ စစ်ဆေးခြင်း" },
+      ],
+      warningMy: "NEVER put unbounded high-cardinality values (`user_id`, `email`, `request_id`) into Prometheus labels — it causes memory exhaustion!",
+      keyPointsMy: [
+        "Protect `/metrics` endpoints with TLS and network/auth restrictions.",
+        "Use `rate()` on counters, `histogram_quantile()` for p99 latency, and Recording Rules for expensive queries.",
+      ],
+    },
+    {
+      id: "sre-m3",
+      code: "S.3",
+      level: "Intermediate",
+      titleEn: "Track 4: Structured Logging & PII/Secret Redaction",
+      titleMy: "JSON Structured Logs, Correlation IDs, Loki Pipelines & Field-Level PII/Secret Redaction",
+      summaryMy: "Unstructured plain text logs များကို regex လိုက်ရှာရခက်ခဲသည်။ **JSON structured logs** + `request_id`/`trace_id` correlation နှင့် strict PII redaction သည် production standard ဖြစ်သည်။",
+      deepDiveMy: [
+        "**Structured JSON + Correlation ID:** Log line တိုင်းတွင် `timestamp`, `level`, `service`, `trace_id`, `msg`, `latency_ms` ပါဝင်စေ၍ distributed request တစ်ခုလုံးကို services အားလုံးကြား ချိတ်ဆက်ရှာနိုင်သည်။",
+        "**Field-Level Redaction (Security):** `Authorization`, `Cookie`, passwords, API keys, နှင့် user PII များ logs ထဲ မဝင်စေရန် **allowlist** ဦးစားပေးပြီး app logger + Collector နှစ်နေရာလုံးတွင် redact/drop လုပ်ကာ seeded secret test ဖြင့် verify လုပ်ပါ။",
+      ],
+      keyPointsMy: [
+        "Emit JSON logs with correlation/trace IDs to stdout (12-Factor XI).",
+        "Redact auth headers, tokens, and PII at source and ingest; encrypt log storage at rest.",
+      ],
+    },
+    {
+      id: "sre-m4",
+      code: "S.4",
+      level: "Intermediate",
+      titleEn: "Tracks 5 & 6: OpenTelemetry Collector & Distributed Tracing",
+      titleMy: "Unified Traces/Metrics/Logs, OTel Collector (`receivers`/`processors`/`exporters`), W3C Trace Context, Sampling & Jaeger/Tempo",
+      summaryMy: "**OpenTelemetry** သည် vendor lock-in မရှိဘဲ Traces, Metrics, နှင့် Logs ကို Collector pipeline တစ်ခုတည်းဖြင့် စုဆောင်း၍ **Jaeger/Tempo** တွင် request latency bottlenecks များကို မြင်သာစေသည်။",
+      deepDiveMy: [
+        "**OTel Collector Pipeline:** `receivers` (OTLP gRPC/HTTP with Bearer/OIDC auth) → `processors` (`batch`, `memory_limiter`, `attributes` PII redaction) → `exporters` (mTLS to Prometheus/Loki/Tempo)။",
+        "**Distributed Tracing & Propagation:** Request တစ်ခုကို **Trace** တစ်ခုအဖြစ် မှတ်ပြီး service hop တိုင်းကို **Span** အဖြစ် **W3C Trace Context** (`traceparent` HTTP header) ဖြင့် propagate လုပ်သည်။",
+        "**Sampling Strategies:** 100% traces သိမ်းလျှင် cost ကြီး၍ **Head-based** (probabilistic 5% at entry) သို့ **Tail-based** (100% of error & slow >500ms traces + 5% normal traces) sampling သုံးပါ။",
+      ],
+      keyPointsMy: [
+        "Authenticate OTel Collector endpoints, enforce mTLS to backends, and strip secrets in processors.",
+        "Use W3C `traceparent` propagation and tail-based sampling to keep all slow/error traces affordably.",
+      ],
+    },
+    {
+      id: "sre-m5",
+      code: "S.5",
+      level: "Intermediate",
+      titleEn: "Tracks 7 & 8: Grafana Dashboards-as-Code & Alertmanager Burn-Rate Alerting",
+      titleMy: "Grafana RBAC & Provisioned Dashboards, Alertmanager Routing/Inhibition/Silencing & Multi-Window Multi-Burn-Rate Alerts",
+      summaryMy: "Dashboards များကို UI မှာ လက်ဖြင့် မဆွဲဘဲ Git ထဲ JSON/Helm dashboards-as-code ထားပြီး **Alertmanager** တွင် multi-window **Burn Rate** alerts ဖြင့် precision alerting လုပ်ရမည်။",
+      deepDiveMy: [
+        "**Grafana Security & As-Code:** Provisioned JSON dashboards in Git (zero secrets in dashboard JSON!), least-privilege Viewer/Editor **RBAC**, နှင့် scoped data-source permissions။",
+        "**Alertmanager:** Routing tree (critical → PagerDuty, warning → Slack), Inhibition rules (cluster down ဖြစ်လျှင် individual pod alerts များ mute), နှင့် **audited silences** (ဘယ်သူက ဘာကြောင့် alert ကို silence လုပ်လိုက်သလဲ immutable log ကျန်)။",
+        "**Multi-Window Multi-Burn-Rate (SRE Workbook Ch.5):** 5m + 1h window တွင် 14.4x burn rate (2% monthly budget in 1h) ကျော်မှ immediate page လုပ်ခြင်းဖြင့် ခဏတာ glitch များကြောင့် false-positive pages မဖြစ်စေပါ။",
+      ],
+      keyPointsMy: [
+        "Manage Grafana dashboards as code in Git with strict RBAC and zero embedded credentials.",
+        "Use multi-window multi-burn-rate alerts and maintain an immutable audit trail of alert silences.",
+      ],
+    },
+    {
+      id: "sre-m6",
+      code: "S.6",
+      level: "Advanced",
+      titleEn: "Tracks 9, 10 & 11: SLI/SLO/Error Budgets, On-Call & Incident Management",
+      titleMy: "SLI vs SLO vs Error Budget Policy, Sustainable On-Call Rotations & Incident Command Structure",
+      summaryMy: "**100% reliability သည် target မဟုတ်ပါ** — **Error Budget** သည် product velocity နှင့် system stability ကို objective data ဖြင့် ညှိပေးသော SRE ၏ core science ဖြစ်သည်။",
+      deepDiveMy: [
+        "**SLI / SLO / Error Budget (SRE Book Ch.4):** **SLI** = `(good requests / total valid requests) * 100%`; **SLO** = `99.9%` over 30d; **Error Budget** = `0.1%` (~43.2 minutes downtime/month)။ Budget ကျန်နေလျှင် feature releases ဆက်တင်ပြီး budget ကုန်သွားလျှင် reliability/bugfix work ကိုသာ ဦးစားပေး (feature freeze)။",
+        "**Sustainable On-Call (SRE Book Ch.11):** Escalation tiers (Primary → Secondary → Manager), handoff notes, နှင့် shift တစ်ခုလျှင် actionable pages နည်းအောင် toil/noisy alerts များ ဖယ်ရှားခြင်း။",
+        "**Incident Management (SRE Book Ch.14):** Roles ခွဲထားပါ — **Incident Commander (IC)** (coordinates, does NOT SSH debug), **Operations Lead** (mitigates/rollbacks), **Communications Lead** (status page updates every 15–30m)။ Mitigate first (rollback/failover), deep root-cause later!",
+      ],
+      keyPointsMy: [
+        "Error Budget (`100% - SLO`) objectively balances release speed and reliability.",
+        "During outages, mitigate user impact first under clear Incident Commander roles.",
+      ],
+    },
+    {
+      id: "sre-m7",
+      code: "S.7",
+      level: "Advanced",
+      titleEn: "Tracks 12 & 13: Blameless Postmortems & DORA Metrics",
+      titleMy: "Blameless RCA Structure, Concrete Action Items (Owner + Deadline) & DORA Elite Benchmarks",
+      summaryMy: "Incident တိုင်းသည် system ကို ပိုခိုင်မာစေမည့် သင်ခန်းစာဖြစ်သည်။ လူကို အပြစ်မတင်ဘဲ **Blameless Postmortem** ဖြင့် systemic weakness ကို အပြီးတိုင် ပြင်ဆင်ရမည်။",
+      deepDiveMy: [
+        "**Blameless Culture (SRE Book Ch.15):** Engineer တစ်ဦး မှား run မိလျှင် \"ဘယ်သူမှားလဲ\" မမေးဘဲ \"ဘာကြောင့် system/guardrail က ဒီအမှားကို ခွင့်ပြုခဲ့တာလဲ\" ဟု မေး၍ guardrails (CI gate, confirmation, canary) ထည့်ပါ။",
+        "**Postmortem Sections:** Impact summary, Root Cause Analysis (5 Whys), exact UTC Timeline, What went well / What went poorly, နှင့် **Priority Action Items (every item MUST have a single owner + due date + tracking ticket)**။",
+        "**DORA Metrics Feedback Loop (Track 13):** Deploy on demand, Lead Time < 1 day, CFR < 5%, MTTR < 1 hour ဖြစ်/မဖြစ် postmortems နှင့် pipeline metrics များဖြင့် စဉ်ဆက်မပြတ် တိုင်းတာပါ။",
+      ],
+      keyPointsMy: [
+        "Blameless postmortems fix systems and guardrails, never punish individuals.",
+        "Every postmortem must produce tracked action items with clear owners and deadlines.",
+      ],
+    },
+  ],
+  traces: [
+    {
+      id: "trace.sre.slo",
+      command: "python3 -c \"slo=99.9; print(f'ErrorBudget={30*24*60*(1-slo/100):.1f} min/30d')\"",
+      sectionRef: "S.6",
+      steps: [
+        {
+          layer: "user",
+          whatMy: "30-day rolling window အတွက် SLO percentage မှ allowable Error Budget minutes ကို တိကျစွာ တွက်ချက်သည်။",
+          whyMy: "Engineering team နှင့် product owners ကြား concrete reliability budget သတ်မှတ်နိုင်ရန်။",
+          verifyWith: "python3 -c \"print(round(30*24*60*0.001, 1))\"",
+          beyondBook: false,
+        },
+      ],
+    },
+  ],
+  labs: [
+    {
+      id: "LS.1",
+      titleMy: "Telemetry PII/Secret Redaction Audit & Error Budget Calculator",
+      sectionRefs: ["S.3", "S.6"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LS.1.1",
+          titleMy: "JSON Log Stream မှ Authorization Bearer Token ကို Redact လုပ်ပြီး Seeded Secret မကျန်ကြောင်း Verify လုပ်ပါ",
+          setup: "rm -rf /tmp/lt_sre_1 && mkdir -p /tmp/lt_sre_1 && printf '{\"level\":\"info\",\"authorization\":\"Bearer SECRET_JWT_999\",\"path\":\"/api/v1\"}\\n' > /tmp/lt_sre_1/raw.log",
+          command: "python3 -c \"import json; d=json.load(open('/tmp/lt_sre_1/raw.log')); d['authorization']='[REDACTED]'; open('/tmp/lt_sre_1/clean.log','w').write(json.dumps(d)+'\\n')\" && ! grep -q 'SECRET_JWT_999' /tmp/lt_sre_1/clean.log && grep -q 'REDACTED' /tmp/lt_sre_1/clean.log && echo 'TELEMETRY_REDACTED_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Cleaned JSON log ထဲတွင် `SECRET_JWT_999` လုံးဝမကျန်ဘဲ `[REDACTED]` ဖြစ်သွားကြောင်း `TELEMETRY_REDACTED_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "TELEMETRY_REDACTED_OK", hintMy: "Seeded secret token ကို redact လုပ်ပြီးဖြစ်ရမည်။" }],
+          traceId: "trace.sre.slo",
+          animation: { scene: "PathLookup", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /tmp/lt_sre_1"],
+          capturedOn: "Rocky Linux 9/10",
+          beyondBook: false,
+        },
+      ],
+    },
+  ],
+  quizzes: [
+    {
+      id: "QS.1",
+      type: "mcq",
+      conceptIds: ["ch08.load-average"],
+      sectionRef: "S.6",
+      promptMy: "30-day rolling window အတွက် Service တစ်ခု၏ Availability **SLO** ကို `99.9%` သတ်မှတ်ထားပါက ၎င်း၏ **Error Budget** (allowable downtime) မှာ ခန့်မှန်းခြေ မည်မျှနည်း။",
+      options: [
+        "0.1% (~43.2 minutes per 30 days)",
+        "10% (~72 hours per 30 days)",
+        "0 seconds (zero downtime allowed ever)",
+        "50% (15 days)"
+      ],
+      answer: "0.1% (~43.2 minutes per 30 days)",
+      explainMy: "`30 days × 24h × 60m = 43,200 minutes`; `0.1%` သည် `43.2 minutes` ဖြစ်သည်။",
+      distractorWhyMy: {
+        "10% (~72 hours per 30 days)": "၎င်းသည် 90% SLO အတွက်သာ ဖြစ်သည်။",
+        "0 seconds (zero downtime allowed ever)": "100% SLO သည် မဖြစ်နိုင်ဘဲ innovation ကို ရပ်တန့်စေသည်။",
+        "50% (15 days)": "50% availability သည် unusable service ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QS.2",
+      type: "mcq",
+      conceptIds: ["ch08.load-average"],
+      sectionRef: "S.2",
+      promptMy: "Prometheus metric labels များထဲတွင် `user_id` သို့ `email` ကဲ့သို့ unbounded values များကို အဘယ်ကြောင့် ဘယ်တော့မှ မထည့်သင့်သနည်း။",
+      options: [
+        "Unique label combination တိုင်းက time-series အသစ်တစ်ခု ဖန်တီးသဖြင့် high-cardinality explosion ဖြစ်ပြီး Prometheus TSDB RAM OOM crash ဖြစ်စေသောကြောင့်",
+        "Prometheus သည် string labels ကို မပံ့ပိုးသောကြောင့်",
+        "Grafana သည် 2 labels ထက်ပို မပြနိုင်သောကြောင့်",
+        "PromQL သည် lowercase letters ကိုသာ ဖတ်နိုင်သောကြောင့်"
+      ],
+      answer: "Unique label combination တိုင်းက time-series အသစ်တစ်ခု ဖန်တီးသဖြင့် high-cardinality explosion ဖြစ်ပြီး Prometheus TSDB RAM OOM crash ဖြစ်စေသောကြောင့်",
+      explainMy: "High-cardinality user IDs များကို metrics labels အစား structured logs နှင့် distributed traces ထဲတွင်သာ (redacted/hashed) ထားရသည်။",
+      distractorWhyMy: {
+        "Prometheus သည် string labels ကို မပံ့ပိုးသောကြောင့်": "Labels အားလုံးသည် strings ဖြစ်သော်လည်း low-cardinality (bounded set) ဖြစ်ရမည်။",
+        "Grafana သည် 2 labels ထက်ပို မပြနိုင်သောကြောင့်": "Grafana က labels များစွာ ပြနိုင်သည်။",
+        "PromQL သည် lowercase letters ကိုသာ ဖတ်နိုင်သောကြောင့်": "Case sensitivity နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QS.3",
+      type: "mcq",
+      conceptIds: ["ch08.load-average"],
+      sectionRef: "S.7",
+      promptMy: "Google SRE **Blameless Postmortem** ၏ အဓိက ရည်ရွယ်ချက်မှာ အဘယ်နည်း။",
+      options: [
+        "လူကို အပြစ်မတင်ဘဲ အမှားဖြစ်ခွင့်ပေးခဲ့သော systemic weakness/guardrail ကို ရှာဖွေပြင်ဆင်ပြီး owner + deadline ပါ concrete action items ချမှတ်ရန်",
+        "အမှားလုပ်မိသော engineer ကို အလုပ်ထုတ်ရန်",
+        "Incident ဖြစ်ခဲ့ကြောင်း ဖုံးကွယ်ထားရန်",
+        "Monitoring alerts အားလုံး ပိတ်ပစ်ရန်"
+      ],
+      answer: "လူကို အပြစ်မတင်ဘဲ အမှားဖြစ်ခွင့်ပေးခဲ့သော systemic weakness/guardrail ကို ရှာဖွေပြင်ဆင်ပြီး owner + deadline ပါ concrete action items ချမှတ်ရန်",
+      explainMy: "Blameless culture သည် engineers များကို အမှန်အတိုင်း မြန်မြန် report လုပ်ရဲစေပြီး system resilience ကို တကယ်တိုးတက်စေသည်။",
+      distractorWhyMy: {
+        "အမှားလုပ်မိသော engineer ကို အလုပ်ထုတ်ရန်": "Punitive culture သည် အမှားဖုံးကွယ်မှုနှင့် ထပ်တလဲလဲ outages ကိုသာ ဖြစ်စေသည်။",
+        "Incident ဖြစ်ခဲ့ကြောင်း ဖုံးကွယ်ထားရန်": "Transparency နှင့် learning သည် SRE ၏ အခြေခံဖြစ်သည်။",
+        "Monitoring alerts အားလုံး ပိတ်ပစ်ရန်": "Outages ကို မမြင်ရတော့ဘဲ ပိုဆိုးစေမည်။"
+      },
+      difficulty: "core",
+    },
+  ],
+  mockExam: {
+    id: "exam-sre-1",
+    code: "SRE-01",
+    title: "Observability & SRE Mock Exam — PromQL SLO Alert, Telemetry PII Redaction & Blameless Postmortem",
+    durationMinutes: 60,
+    passPercent: 70,
+    targetDistro: "Rocky Linux 9/10 (Offline YAML/JSON Telemetry & SRE Verification)",
+    overviewEn:
+      "Blind performance-based SRE exam. Write a Prometheus 5xx error-rate alert rule, redact seeded PII/tokens from a structured log pipeline, and produce a structured blameless postmortem JSON spec with owner and deadline.",
+    tasks: [
+      {
+        id: "ES-T1",
+        title: "Author Symptom-Based High 5xx Error Rate Prometheus Alert Rule",
+        points: 35,
+        domain: "Prometheus & Alerting (S.2 / S.5)",
+        risk: "modifies-files",
+        ticketPromptEn:
+          "Create /var/tmp/sre_exam_1/alerts.yml defining an alert `HighErrorRate` using `rate(` on `http_requests_total` with `for: 5m` and `severity: critical`.",
+        requirementsEn: [
+          "Contains alert: HighErrorRate, rate(, http_requests_total, for: 5m, and severity: critical",
+        ],
+        setupCmd: "rm -rf /var/tmp/sre_exam_1 && mkdir -p /var/tmp/sre_exam_1",
+        gradeCmd:
+          "F=/var/tmp/sre_exam_1/alerts.yml; grep -q 'HighErrorRate' \"$F\" && grep -q 'rate(' \"$F\" && grep -q 'http_requests_total' \"$F\" && grep -q 'for: *5m' \"$F\" && grep -q 'severity: *critical' \"$F\" && echo 'PASS: ES-T1 (35/35)' || echo 'FAIL: ES-T1'",
+        solutionCmd:
+          "cat <<'EOF' > /var/tmp/sre_exam_1/alerts.yml\ngroups:\n  - name: slo-alerts\n    rules:\n      - alert: HighErrorRate\n        expr: sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m])) > 0.05\n        for: 5m\n        labels:\n          severity: critical\nEOF",
+        cleanCmd: "rm -rf /var/tmp/sre_exam_1",
+      },
+      {
+        id: "ES-T2",
+        title: "Redact Seeded API Keys & PII from Structured JSON Logs",
+        points: 35,
+        domain: "Telemetry Security (S.3)",
+        risk: "modifies-files",
+        ticketPromptEn:
+          "Process /var/tmp/sre_exam_2/in.log and write sanitized valid JSON to /var/tmp/sre_exam_2/out.log so that `api_key` and `email` values are replaced with `[REDACTED]` while preserving `trace_id`.",
+        requirementsEn: [
+          "out.log is valid JSON preserving trace_id='tr-42'",
+          "Zero occurrences of 'sk_live_9999' or 'alice@corp.io' in out.log",
+        ],
+        setupCmd:
+          "rm -rf /var/tmp/sre_exam_2 && mkdir -p /var/tmp/sre_exam_2 && printf '{\"trace_id\":\"tr-42\",\"api_key\":\"sk_live_9999\",\"email\":\"alice@corp.io\"}\\n' > /var/tmp/sre_exam_2/in.log",
+        gradeCmd:
+          "python3 -c \"import json; d=json.load(open('/var/tmp/sre_exam_2/out.log')); assert d['trace_id']=='tr-42' and d['api_key']=='[REDACTED]' and d['email']=='[REDACTED]'\" 2>/dev/null && echo 'PASS: ES-T2 (35/35)' || echo 'FAIL: ES-T2'",
+        solutionCmd:
+          "python3 -c \"import json; d=json.load(open('/var/tmp/sre_exam_2/in.log')); d['api_key']='[REDACTED]'; d['email']='[REDACTED]'; json.dump(d, open('/var/tmp/sre_exam_2/out.log','w'))\"",
+        cleanCmd: "rm -rf /var/tmp/sre_exam_2",
+      },
+      {
+        id: "ES-T3",
+        title: "Write SLO & Error Budget Specification JSON (99.9% / 30d)",
+        points: 30,
+        domain: "SLI / SLO Design (S.6)",
+        risk: "modifies-files",
+        ticketPromptEn:
+          "Create /var/tmp/sre_exam_3/slo.json containing `{\"service\": \"fastapi\", \"slo_percent\": 99.9, \"window_days\": 30, \"error_budget_minutes\": 43.2}`.",
+        requirementsEn: [
+          "Valid JSON with slo_percent == 99.9, window_days == 30, and error_budget_minutes == 43.2",
+        ],
+        setupCmd: "rm -rf /var/tmp/sre_exam_3 && mkdir -p /var/tmp/sre_exam_3",
+        gradeCmd:
+          "python3 -c \"import json; d=json.load(open('/var/tmp/sre_exam_3/slo.json')); assert d['slo_percent']==99.9 and d['window_days']==30 and abs(d['error_budget_minutes']-43.2)<0.1\" 2>/dev/null && echo 'PASS: ES-T3 (30/30)' || echo 'FAIL: ES-T3'",
+        solutionCmd:
+          "printf '{\"service\":\"fastapi\",\"slo_percent\":99.9,\"window_days\":30,\"error_budget_minutes\":43.2}\\n' > /var/tmp/sre_exam_3/slo.json",
+        cleanCmd: "rm -rf /var/tmp/sre_exam_3",
+      },
+    ],
+  },
+};

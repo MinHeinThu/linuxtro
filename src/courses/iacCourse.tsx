@@ -1,0 +1,377 @@
+import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
+import type { CourseTrack } from "./types";
+
+const TF_FLOW_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. Init & Validate",
+    tag: "SAFE START",
+    tagTone: "accent",
+    heading: "terraform init → fmt -check → validate → Checkov / tfsec Security Scan",
+    bodyMy: "Provider plugins နှင့် remote backend ကို `init` လုပ်ပြီး syntax/formatting နှင့် IaC security misconfigurations များကို plan မဆွဲမီ စစ်ဆေးသည်။",
+    kpis: [{ label: "Model", value: "Declarative HCL" }, { label: "Scan", value: "Checkov / tfsec", tone: "accent" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Plan review မလုပ်ဘဲ blind `terraform apply -auto-approve` ဘယ်တော့မှ မrun ပါနှင့်" }],
+  },
+  {
+    shortLabel: "2. Plan & Locked Apply",
+    tag: "REMOTE STATE",
+    tagTone: "ok",
+    heading: "terraform plan -out=tfplan → PR Review → Apply with S3 KMS + State Locking",
+    bodyMy: "Remote S3 bucket (SSE-KMS + Versioning + Object Lock) နှင့် State Locking ဖြင့် concurrent write corruption ကို ကာကွယ်ပြီး reviewed plan ကိုသာ apply လုပ်သည်။",
+    kpis: [{ label: "State", value: "S3 KMS + Locked", tone: "ok" }, { label: "Secrets", value: "Zero in .tf / logs" }],
+    diffs: [{ kind: "err", symbol: "!", text: "State ဖိုင်ထဲ sensitive metadata ပါနိုင်၍ local state ကို Git ထဲ ဘယ်တော့မှ commit မလုပ်ရ!" }],
+  },
+];
+
+function TerraformFlowDiagram() {
+  return (
+    <DiagramStage
+      title="TerraformFlowDiagram — Declarative Workflow & Encrypted Locked Remote State"
+      sectionRef="TF.1"
+      steps={TF_FLOW_STEPS}
+      renderDiagram={(step) => (
+        <svg viewBox="0 0 760 190" role="img" aria-label="Terraform init plan apply and remote state locking">
+          {[
+            { t: "1. HCL (.tf)", s: "fmt + validate + Checkov", x: 20, hi: step === 0 },
+            { t: "2. Plan Diff", s: "Review + PR Approve", x: 205, hi: step === 0 },
+            { t: "3. State Lock", s: "S3 KMS + DynamoDB", x: 390, hi: step === 1 },
+            { t: "4. Apply / Drift", s: "AWS Live Infra", x: 575, hi: step === 1 },
+          ].map((b, i) => (
+            <g key={b.t} transform={`translate(${b.x}, 48)`}>
+              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <text x="82" y="34" textAnchor="middle" fontSize="12" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              {i < 3 ? <line x1="165" y1="46" x2="185" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
+export const IAC_COURSE: CourseTrack = {
+  id: "iac",
+  number: "06",
+  slug: "iac",
+  titleEn: "Infrastructure as Code — Terraform (Beginner to Advanced)",
+  titleMy: "Terraform Foundation (Tracks A–H): Declarative HCL, Remote Encrypted State Locking, Modules, Drift Detection & IaC Security",
+  referenceBook: "HashiCorp Terraform Associate 004 · HashiCorp State Security Docs · 2026 Curriculum (Tracks A–H)",
+  subtitleMy: "Declarative IaC အခြေခံနှင့် core workflow မှစ၍ HCL, Remote Encrypted/Locked State (S3+KMS+DynamoDB), Pinned Modules, Import/State Maintenance, Workspaces နှင့် Checkov/Drift Governance အထိ Tracks A–H အပြည့်အစုံ။",
+  modules: [
+    {
+      id: "tf-m1",
+      code: "TF.1",
+      level: "Beginner",
+      titleEn: "Tracks A & B: Declarative IaC Concepts & Core Workflow",
+      titleMy: "Declarative vs Imperative, Providers, State နှင့် `init / fmt / validate / plan / apply / destroy`",
+      summaryMy: "**Terraform** သည် infrastructure ကို step-by-step script (imperative) အစား desired end-state (declarative **HCL**) ဖြင့် ရေးသား၍ version-controlled plan/apply လုပ်ပေးသော IaC tool ဖြစ်သည်။",
+      diagram: () => <TerraformFlowDiagram />,
+      deepDiveMy: [
+        "**Declarative vs Imperative:** Imperative script ကို ၂ ခါ run လျှင် duplicate servers ဖြစ်နိုင်သော်လည်း Declarative Terraform သည် live state နှင့် code ကို နှိုင်းယှဉ်၍ လိုအပ်သော diff ကိုသာ idempotent ဖြစ်အောင် ပြင်ပေးသည်။",
+        "**Providers & Dependency Graph:** `required_providers` ဖြင့် AWS/GCP/K8s plugin version ကို constraint (`~> 5.0`) pin လုပ်ပြီး Terraform က resources ကြား implicit dependencies ကို DAG graph အဖြစ် အလိုအလျောက် စီပေးသည်။",
+        "**Core 6-Command Workflow:** `terraform fmt -check` (formatting) → `terraform init` (plugins/backend) → `terraform validate` (syntax) → `terraform plan -out=tfplan` (diff review!) → `terraform apply tfplan` → `terraform destroy` (lab cleanup)။",
+      ],
+      commands: [
+        { cmd: "terraform fmt -check -recursive && terraform validate && terraform plan -out=tfplan", noteMy: "Formatting, syntax validation နှင့် reviewable plan file ထုတ်ခြင်း" },
+      ],
+      warningMy: "NEVER run blind `terraform apply -auto-approve` in production — always inspect the exact plan diff (`+ create`, `~ update`, `- destroy`) first!",
+      keyPointsMy: [
+        "Terraform is declarative: declare the desired end state, review the plan diff, then apply.",
+        "Always pin provider versions (`~> 5.x`) and commit `.terraform.lock.hcl` to Git.",
+      ],
+    },
+    {
+      id: "tf-m2",
+      code: "TF.2",
+      level: "Beginner",
+      titleEn: "Track C: HCL Configuration & Secret Hygiene",
+      titleMy: "Resources, Data Sources, Variables/Outputs/Locals, `sensitive = true` & Zero Plaintext Secrets",
+      summaryMy: "**HCL** တွင် `resource`, `data`, `variable`, `locals`, နှင့် `output` blocks များကို စနစ်တကျ ဖွဲ့စည်းပြီး plaintext credentials များ `.tf` ဖိုင်နှင့် logs ထဲ လုံးဝမပါဝင်အောင် ထိန်းသိမ်းရမည်။",
+      deepDiveMy: [
+        "**`resource` vs `data`:** `resource` သည် Terraform က အသစ်ဖန်တီး/စီမံသော infra ဖြစ်ပြီး `data` source သည် ရှိပြီးသား AWS AMI ID သို့ VPC ID ကို read-only လှမ်းဖတ်ခြင်းဖြစ်သည်။",
+        "**Variables, Validation & Locals:** Input variables များတွင် `type` + `validation` block ထည့်၍ invalid CIDR/env names များကို plan မဆွဲမီ တားဆီးပြီး၊ `locals` ဖြင့် standard naming/tagging expressions များ DRY ဖြစ်အောင် စုစည်းပါ။",
+        "**Secret Hygiene (Load-Bearing Security Item #2):** `sensitive = true` သည် CLI plan/output တွင် value ကို `(sensitive value)` ဟု ဖုံးပေးသော်လည်း **state ဖိုင်ထဲတွင် plaintext ကျန်နေနိုင်သည်!** ထို့ကြောင့် `.tf` ဖိုင်ထဲ secrets လုံးဝမရေးဘဲ AWS Secrets Manager / ephemeral values ကိုသာ သုံးပါ။",
+      ],
+      warningMy: "`sensitive = true` hides values from terminal output ONLY — it does NOT encrypt them inside `terraform.tfstate`. Never hardcode passwords in `.tf` or `terraform.tfvars`!",
+      keyPointsMy: [
+        "Use `data` sources to read existing infra and `locals` to keep tags/names DRY.",
+        "Never store plaintext secrets in `.tf`, `.tfvars`, plans, or CI logs — use Secrets Manager.",
+      ],
+    },
+    {
+      id: "tf-m3",
+      code: "TF.3",
+      level: "Intermediate",
+      titleEn: "Track D: Remote State Management, Locking & Recovery",
+      titleMy: "Local vs Remote Backend (S3 + KMS + State Locking), Per-Env Isolation & State Recovery",
+      summaryMy: "Terraform State (`terraform.tfstate`) သည် load-bearing security item #1 ဖြစ်သည်။ Production တွင် local state ဘယ်တော့မှ မသုံးဘဲ encrypted, versioned, locked remote backend ကိုသာ သုံးရမည်။",
+      deepDiveMy: [
+        "**Why Remote State Is Mandatory:** Local state သည် team collaboration မရဘဲ Git ထဲ commit မိပါက sensitive attributes အားလုံး leak ဖြစ်မည်။",
+        "**Hardened S3 Backend Architecture:** (1) `encrypt = true` + SSE-KMS encryption at rest, (2) **State Locking** (DynamoDB table သို့ S3 native `use_lockfile = true`) ဖြင့် concurrent `apply` corruption ကာကွယ်, (3) S3 Bucket **Versioning** + Object Lock + IAM deny `s3:DeleteObject` (state recovery အတွက်), (4) CloudTrail audit logging။",
+        "**Per-Environment State Isolation:** `dev`, `staging`, နှင့် `prod` ကို state key/bucket သီးခြားခွဲထားမှ dev experiment ကြောင့် prod blast radius မထိခိုက်မည်။",
+      ],
+      commands: [
+        { cmd: "terraform state list && terraform state show aws_s3_bucket.app", noteMy: "Remote state ထဲရှိ tracked resources စာရင်းနှင့် attributes များ စစ်ဆေးခြင်း" },
+      ],
+      keyPointsMy: [
+        "Never commit `terraform.tfstate` to Git — store it in an encrypted, versioned, locked S3 backend.",
+        "Deny `s3:DeleteObject` on the state bucket and isolate state strictly per environment.",
+      ],
+    },
+    {
+      id: "tf-m4",
+      code: "TF.4",
+      level: "Intermediate",
+      titleEn: "Track E: Reusable Modules & Supply-Chain Pinning",
+      titleMy: "Module Structure (`main.tf`/`variables.tf`/`outputs.tf`), Exact Version Pinning & Third-Party Audit",
+      summaryMy: "Reusable Terraform modules များဖြင့် VPC, EKS, RDS standards များကို အဖွဲ့လိုက် မျှဝေသုံးနိုင်သော်လည်း third-party modules များကို unpinned မသုံးဘဲ code audit + version pin လုပ်ရမည်။",
+      deepDiveMy: [
+        "**Standard Module Layout:** `main.tf` (resources), `variables.tf` (inputs + validation), `outputs.tf` (exported IDs/ARNs), `versions.tf` (provider constraints)။",
+        "**Supply-Chain Pinning:** Registry modules ကို exact `version = \"5.13.0\"` ဖြင့် pin လုပ်ပြီး Git modules ကို mutable `?ref=main` အစား immutable 40-char commit SHA (`?ref=<sha>`) ဖြင့် pin လုပ်ပါ။",
+        "**Security Review:** Third-party module မသုံးမီ ၎င်းဖန်တီးမည့် IAM roles, Security Groups, နှင့် public exposure defaults များကို source code ဖတ်စစ်ပြီးမှ သုံးပါ။",
+      ],
+      keyPointsMy: [
+        "Pin Registry modules to exact versions and Git modules to immutable commit SHAs.",
+        "Always inspect third-party module source code before running `terraform apply`.",
+      ],
+    },
+    {
+      id: "tf-m5",
+      code: "TF.5",
+      level: "Advanced",
+      titleEn: "Tracks F & F.5: State Maintenance, Import, Workspaces & Debugging",
+      titleMy: "`terraform import`, `state mv/rm`, `terraform workspace`, `terraform console` & `TF_LOG`",
+      summaryMy: "Existing cloud resources များကို Terraform ထဲ သွင်းယူခြင်း (`import`), refactor လုပ်ချိန် downtime မရှိစေဘဲ `state mv` / `moved {}` သုံးခြင်း, နှင့် safe troubleshooting။",
+      deepDiveMy: [
+        "**`terraform import` / `import {}` block:** Console မှ လက်ဖြင့် ဖန်တီးထားပြီးသား resource ကို recreate မလုပ်ဘဲ Terraform state အောက်သို့ သွင်းယူနိုင်သည်။",
+        "**State Operations (`state list/show/mv/rm`):** Resource rename/module refactor လုပ်ချိန် `moved {}` block သို့ `terraform state mv` သုံးမှ live resource destroy & recreate မဖြစ်မည်။ State edit မလုပ်မီ အမြဲ `terraform state pull > backup.tfstate` ယူပါ။",
+        "**Workspaces & Console (Track F.5):** `terraform workspace new/select/list` ဖြင့် dev/staging state isolation လုပ်နိုင်ပြီး (prod တွင် separate backend/folder ပိုလုံခြုံသည်) `terraform console` ဖြင့် HCL expressions (`cidrsubnet(...)`) ကို interactive စမ်းသပ်နိုင်သည်။ `TF_LOG=DEBUG` ဖွင့် debug လုပ်လျှင် logs ထဲ sensitive tokens ပါနိုင်၍ redact/delete လုပ်ပါ။",
+      ],
+      commands: [
+        { cmd: "terraform workspace list && echo 'cidrsubnet(\"10.0.0.0/16\", 8, 2)' | terraform console", noteMy: "Active workspace စစ်ခြင်းနှင့် terraform console ဖြင့် VPC subnet expression စမ်းသပ်ခြင်း" },
+      ],
+      keyPointsMy: [
+        "Always back up state before manual `state mv`/`rm`, and prefer declarative `moved {}` blocks.",
+        "Restrict and purge `TF_LOG=DEBUG` artifacts because verbose logs may capture sensitive responses.",
+      ],
+    },
+    {
+      id: "tf-m6",
+      code: "TF.6",
+      level: "Advanced",
+      titleEn: "Tracks G & H: Static Security Analysis, Testing, Drift & Ecosystem",
+      titleMy: "`Checkov`/`tfsec`, `terraform test`, Scheduled Drift Detection, Terragrunt & PR Workflows (Atlantis/TFC)",
+      summaryMy: "Production IaC ကို CI/CD pipeline ထဲ ထည့်၍ **Checkov** security scanning, `terraform test`, နှင့် scheduled **Drift** detection ဖြင့် continuous compliance ထိန်းသိမ်းရမည်။",
+      deepDiveMy: [
+        "**Static IaC Security Scanning:** PR တိုင်းတွင် `terraform fmt -check`, `terraform validate`, နှင့် **Checkov** / `trivy config .` run ၍ unencrypted S3, public RDS, သို့ open SG `0.0.0.0/0` များကို apply မဖြစ်မီ block လုပ်ပါ။",
+        "**Native Testing & Drift Detection:** Terraform 1.6+ ၏ `terraform test` ဖြင့် automated integration assertions ရေးနိုင်ပြီး၊ scheduled CI job (`terraform plan -detailed-exitcode`) ဖြင့် manual AWS Console changes (**Drift**) ဖြစ်တိုင်း alert ပို့နိုင်သည်။",
+        "**Ecosystem (Track H — Conceptual):** **Terragrunt** သည် multi-env repos တွင် backend/provider config DRY ဖြစ်စေပြီး **Atlantis / HCP Terraform** သည် GitHub PR comments မှတစ်ဆင့် auditable plan/apply workflow ပေးသည်။ Small teams အတွက် raw Terraform + GitHub Actions OIDC သည် လုံလောက်ပြီး ရိုးရှင်းသည်။",
+      ],
+      keyPointsMy: [
+        "Gate every IaC PR with `fmt -check`, `validate`, and Checkov/Trivy IaC security scans.",
+        "Detect manual console Drift automatically with scheduled `terraform plan -detailed-exitcode`.",
+      ],
+    },
+  ],
+  traces: [
+    {
+      id: "trace.iac.audit",
+      command: "grep -nE 'encrypt|sensitive|0\\.0\\.0\\.0/0' *.tf",
+      sectionRef: "TF.3",
+      steps: [
+        {
+          layer: "user",
+          whatMy: "Terraform HCL files များတွင် remote backend encryption, sensitive variable marking, နှင့် open `0.0.0.0/0` SSH exposure မပါကြောင်း static audit စစ်ဆေးသည်။",
+          whyMy: "Cloud သို့ apply မလုပ်မီ IaC security violations များကို PR အဆင့်ကတည်းက ဖမ်းနိုင်ရန်။",
+          verifyWith: "grep -n 'encrypt' backend.tf",
+          beyondBook: false,
+        },
+      ],
+    },
+  ],
+  labs: [
+    {
+      id: "LTF.1",
+      titleMy: "Harden Terraform S3 Remote Backend & Security Group HCL (Offline Audit)",
+      sectionRefs: ["TF.3", "TF.6"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LTF.1.1",
+          titleMy: "Unencrypted Local State နှင့် Open Port 22 (0.0.0.0/0) HCL ကို Encrypted Locked S3 Backend + Scoped CIDR သို့ ပြင်ဆင်ပါ",
+          setup: "rm -rf /tmp/lt_tf_1 && mkdir -p /tmp/lt_tf_1 && cat <<'EOF' > /tmp/lt_tf_1/main.tf\nterraform {\n  backend \"local\" {}\n}\nresource \"aws_security_group\" \"web\" {\n  ingress { from_port = 22 to_port = 22 protocol = \"tcp\" cidr_blocks = [\"0.0.0.0/0\"] }\n}\nEOF",
+          command: "cat <<'EOF' > /tmp/lt_tf_1/main.tf\nterraform {\n  backend \"s3\" {\n    bucket       = \"acme-prod-tfstate\"\n    key          = \"prod/app/terraform.tfstate\"\n    region       = \"ap-southeast-1\"\n    encrypt      = true\n    use_lockfile = true\n  }\n}\nresource \"aws_security_group\" \"web\" {\n  ingress { from_port = 443 to_port = 443 protocol = \"tcp\" cidr_blocks = [\"10.0.0.0/16\"] }\n}\nEOF\ngrep -q 'encrypt *= true' /tmp/lt_tf_1/main.tf && grep -q 'use_lockfile *= true' /tmp/lt_tf_1/main.tf && ! grep -q '0\\.0\\.0\\.0/0' /tmp/lt_tf_1/main.tf && echo 'TF_HARDENED_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "S3 remote backend တွင် `encrypt = true`, `use_lockfile = true` ပါပြီး `0.0.0.0/0` SSH exposure မရှိတော့ကြောင်း `TF_HARDENED_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "TF_HARDENED_OK", hintMy: "Encrypted S3 backend နှင့် scoped ingress ဖြစ်ရမည်။" }],
+          traceId: "trace.iac.audit",
+          animation: { scene: "PathLookup", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /tmp/lt_tf_1"],
+          capturedOn: "Rocky Linux 9/10",
+          beyondBook: false,
+        },
+      ],
+    },
+  ],
+  quizzes: [
+    {
+      id: "QTF.1",
+      type: "mcq",
+      conceptIds: ["ch11.basics"],
+      sectionRef: "TF.2",
+      promptMy: "Terraform variable တစ်ခုတွင် `sensitive = true` ထည့်ထားပါက မည်သည့်အရာကိုသာ ကာကွယ်ပေးပြီး မည်သည့်နေရာတွင် သတိထားရမည်နည်း။",
+      options: [
+        "CLI plan/apply output တွင် value ကို ဖုံးပေးသော်လည်း `terraform.tfstate` ဖိုင်ထဲတွင် plaintext ကျန်နေနိုင်၍ remote state ကို KMS encrypt + least-privilege ထားရမည်",
+        "State ဖိုင်ကို အလိုအလျောက် hardware encrypt လုပ်ပေးသည်",
+        "Variable ကို Git ထဲ commit ခွင့်ပိတ်ပေးသည်",
+        "AWS Secrets Manager ထဲ အလိုအလျောက် rotate လုပ်ပေးသည်"
+      ],
+      answer: "CLI plan/apply output တွင် value ကို ဖုံးပေးသော်လည်း `terraform.tfstate` ဖိုင်ထဲတွင် plaintext ကျန်နေနိုင်၍ remote state ကို KMS encrypt + least-privilege ထားရမည်",
+      explainMy: "`sensitive = true` သည် terminal output redaction သက်သက်သာဖြစ်ပြီး secret store အစားထိုးမဟုတ်ပါ။",
+      distractorWhyMy: {
+        "State ဖိုင်ကို အလိုအလျောက် hardware encrypt လုပ်ပေးသည်": "State encryption ကို backend level (SSE-KMS) တွင် သီးခြားဖွင့်ရသည်။",
+        "Variable ကို Git ထဲ commit ခွင့်ပိတ်ပေးသည်": "Git commit ကို မတားပါ။",
+        "AWS Secrets Manager ထဲ အလိုအလျောက် rotate လုပ်ပေးသည်": "Secrets Manager ကို သီးခြား configure လုပ်ရသည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QTF.2",
+      type: "mcq",
+      conceptIds: ["ch11.basics"],
+      sectionRef: "TF.3",
+      promptMy: "Production team တစ်ခုတွင် Terraform remote state backend ၌ **State Locking** မဖွင့်ထားပါက မည်သည့် critical failure ဖြစ်နိုင်သနည်း။",
+      options: [
+        "Team member ၂ ဦး တစ်ပြိုင်နက် `terraform apply` run မိပါက state file race condition ဖြစ်ပြီး state corruption / duplicate resources ဖြစ်နိုင်သည်",
+        "Terraform CLI syntax error တက်မည်",
+        "AWS CLI login မရတော့ပါ",
+        "HCL formatting ပျက်သွားမည်"
+      ],
+      answer: "Team member ၂ ဦး တစ်ပြိုင်နက် `terraform apply` run မိပါက state file race condition ဖြစ်ပြီး state corruption / duplicate resources ဖြစ်နိုင်သည်",
+      explainMy: "State locking (DynamoDB သို့ S3 lockfile) သည် တစ်ချိန်လျှင် apply တစ်ခုတည်းသာ state ကို write ခွင့်ပြု၍ corruption ကို ကာကွယ်ပေးသည်။",
+      distractorWhyMy: {
+        "Terraform CLI syntax error တက်မည်": "Syntax error မတက်သော်လည်း concurrent apply အန္တရာယ်ရှိသည်။",
+        "AWS CLI login မရတော့ပါ": "Auth နှင့် မဆိုင်ပါ။",
+        "HCL formatting ပျက်သွားမည်": "Formatting နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QTF.3",
+      type: "mcq",
+      conceptIds: ["ch11.basics"],
+      sectionRef: "TF.5",
+      promptMy: "Production RDS resource တစ်ခုကို Terraform module အသစ်ထဲသို့ refactor ရွှေ့ပြောင်းရာတွင် database destroy & recreate မဖြစ်စေရန် မည်သည့် Terraform feature ကို သုံးရမည်နည်း။",
+      options: [
+        "`moved {}` block (သို့ `terraform state mv`)",
+        "`terraform destroy && terraform apply`",
+        "`.tfstate` ဖိုင်ကို ဖျက်ပစ်ခြင်း",
+        "`terraform fmt`"
+      ],
+      answer: "`moved {}` block (သို့ `terraform state mv`)",
+      explainMy: "`moved {}` block သည် resource address ပြောင်းသွားကြောင်း Terraform ကို အသိပေး၍ live database ကို မထိခိုက်ဘဲ state mapping သာ ပြောင်းပေးသည်။",
+      distractorWhyMy: {
+        "`terraform destroy && terraform apply`": "Production database data အားလုံး ဖျက်ခံရမည်!",
+        "`.tfstate` ဖိုင်ကို ဖျက်ပစ်ခြင်း": "Orphaned cloud resources ဖြစ်ကုန်မည်။",
+        "`terraform fmt`": "Code formatting သာ လုပ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QTF.4",
+      type: "mcq",
+      conceptIds: ["ch11.basics"],
+      sectionRef: "TF.6",
+      promptMy: "Engineer တစ်ဦးက AWS Console ထဲ ဝင်ပြီး Security Group rule တစ်ခုကို လက်ဖြင့် ပြောင်းလိုက်သဖြင့် live infra နှင့် Terraform code မကိုက်တော့သည့် အခြေအနေကို မည်သို့ခေါ်ပြီး မည်သို့ ဖမ်းယူသနည်း။",
+      options: [
+        "Infrastructure Drift — scheduled `terraform plan -detailed-exitcode` (exit code 2 = drift detected) ဖြင့် ဖမ်းယူသည်",
+        "Git Merge Conflict — `git stash` ဖြင့် ဖမ်းယူသည်",
+        "OOMKilled — `docker stats` ဖြင့် ဖမ်းယူသည်",
+        "DNS Spoofing — `dig` ဖြင့် ဖမ်းယူသည်"
+      ],
+      answer: "Infrastructure Drift — scheduled `terraform plan -detailed-exitcode` (exit code 2 = drift detected) ဖြင့် ဖမ်းယူသည်",
+      explainMy: "`terraform plan -detailed-exitcode` သည် changes မရှိလျှင် `0`, error ဆိုလျှင် `1`, နှင့် drift တွေ့လျှင် `2` ပြန်ပေး၍ automated alerting ချိတ်နိုင်သည်။",
+      distractorWhyMy: {
+        "Git Merge Conflict — `git stash` ဖြင့် ဖမ်းယူသည်": "Git branch conflict နှင့် မဆိုင်ပါ။",
+        "OOMKilled — `docker stats` ဖြင့် ဖမ်းယူသည်": "Container memory limit နှင့် မဆိုင်ပါ။",
+        "DNS Spoofing — `dig` ဖြင့် ဖမ်းယူသည်": "DNS attack နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "core",
+    },
+  ],
+  mockExam: {
+    id: "exam-iac-1",
+    code: "TF-01",
+    title: "Terraform IaC Mock Exam — Remote State Security, Module Pinning & Drift Remediation",
+    durationMinutes: 60,
+    passPercent: 70,
+    targetDistro: "Rocky Linux 9/10 (Offline HCL Security & State Audit)",
+    overviewEn:
+      "Blind performance-based Terraform IaC exam. Remediate an insecure local backend to encrypted/locked S3 remote state, remove hardcoded secrets from variables.tf, and pin an unpinned Git module source to an exact version.",
+    tasks: [
+      {
+        id: "ETF-T1",
+        title: "Harden Terraform Backend (Encrypted + Locked S3 Remote State)",
+        points: 35,
+        domain: "State Security (TF.3)",
+        risk: "modifies-files",
+        ticketPromptEn:
+          "Fix /var/tmp/tf_exam_1/backend.tf to use an `s3` backend with `bucket = \"prod-tf-state\"`, `encrypt = true`, and `use_lockfile = true` (or `dynamodb_table`). Remove `backend \"local\"`.",
+        requirementsEn: [
+          "Uses backend \"s3\" (no backend \"local\")",
+          "Enables encrypt = true and locking (use_lockfile = true or dynamodb_table)",
+        ],
+        setupCmd:
+          "rm -rf /var/tmp/tf_exam_1 && mkdir -p /var/tmp/tf_exam_1 && printf 'terraform {\\n  backend \"local\" {}\\n}\\n' > /var/tmp/tf_exam_1/backend.tf",
+        gradeCmd:
+          "F=/var/tmp/tf_exam_1/backend.tf; grep -q 'backend \"s3\"' \"$F\" && ! grep -q 'backend \"local\"' \"$F\" && grep -q 'encrypt *= *true' \"$F\" && grep -qE '(use_lockfile *= *true|dynamodb_table)' \"$F\" && echo 'PASS: ETF-T1 (35/35)' || echo 'FAIL: ETF-T1'",
+        solutionCmd:
+          "cat <<'EOF' > /var/tmp/tf_exam_1/backend.tf\nterraform {\n  backend \"s3\" {\n    bucket       = \"prod-tf-state\"\n    key          = \"prod/terraform.tfstate\"\n    region       = \"ap-southeast-1\"\n    encrypt      = true\n    use_lockfile = true\n  }\n}\nEOF",
+        cleanCmd: "rm -rf /var/tmp/tf_exam_1",
+      },
+      {
+        id: "ETF-T2",
+        title: "Remove Hardcoded DB Password & Mark Variable Sensitive",
+        points: 35,
+        domain: "Secret Hygiene (TF.2)",
+        risk: "modifies-files",
+        ticketPromptEn:
+          "Fix /var/tmp/tf_exam_2/variables.tf: remove the hardcoded `default = \"SuperSecret123!\"` from variable `db_password` and add `sensitive = true`.",
+        requirementsEn: [
+          "Zero hardcoded 'SuperSecret123!' in variables.tf",
+          "variable \"db_password\" has sensitive = true",
+        ],
+        setupCmd:
+          "rm -rf /var/tmp/tf_exam_2 && mkdir -p /var/tmp/tf_exam_2 && printf 'variable \"db_password\" {\\n  type    = string\\n  default = \"SuperSecret123!\"\\n}\\n' > /var/tmp/tf_exam_2/variables.tf",
+        gradeCmd:
+          "F=/var/tmp/tf_exam_2/variables.tf; ! grep -q 'SuperSecret123!' \"$F\" && grep -q 'sensitive *= *true' \"$F\" && echo 'PASS: ETF-T2 (35/35)' || echo 'FAIL: ETF-T2'",
+        solutionCmd:
+          "cat <<'EOF' > /var/tmp/tf_exam_2/variables.tf\nvariable \"db_password\" {\n  type      = string\n  sensitive = true\n}\nEOF",
+        cleanCmd: "rm -rf /var/tmp/tf_exam_2",
+      },
+      {
+        id: "ETF-T3",
+        title: "Pin Third-Party Terraform Registry Module Version",
+        points: 30,
+        domain: "Supply-Chain Pinning (TF.4)",
+        risk: "modifies-files",
+        ticketPromptEn:
+          "Fix /var/tmp/tf_exam_3/vpc.tf so module `vpc` (source `terraform-aws-modules/vpc/aws`) pins an explicit `version = \"5.13.0\"` constraint.",
+        requirementsEn: [
+          "module \"vpc\" specifies version = \"5.13.0\"",
+        ],
+        setupCmd:
+          "rm -rf /var/tmp/tf_exam_3 && mkdir -p /var/tmp/tf_exam_3 && printf 'module \"vpc\" {\\n  source = \"terraform-aws-modules/vpc/aws\"\\n}\\n' > /var/tmp/tf_exam_3/vpc.tf",
+        gradeCmd:
+          "F=/var/tmp/tf_exam_3/vpc.tf; grep -q 'terraform-aws-modules/vpc/aws' \"$F\" && grep -q 'version *= *\"5\\.13\\.0\"' \"$F\" && echo 'PASS: ETF-T3 (30/30)' || echo 'FAIL: ETF-T3'",
+        solutionCmd:
+          "cat <<'EOF' > /var/tmp/tf_exam_3/vpc.tf\nmodule \"vpc\" {\n  source  = \"terraform-aws-modules/vpc/aws\"\n  version = \"5.13.0\"\n}\nEOF",
+        cleanCmd: "rm -rf /var/tmp/tf_exam_3",
+      },
+    ],
+  },
+};

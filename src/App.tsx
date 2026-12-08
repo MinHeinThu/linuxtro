@@ -146,6 +146,56 @@ export function App() {
                   </li>
                   <li>
                     <NavLink
+                      to="/course/iac/tf-m1"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      06.IaC
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink
+                      to="/course/k8s/k8s-m1"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      07.K8s
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink
+                      to="/course/sre/sre-m1"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      08.SRE
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink
+                      to="/course/go/go-m1"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      09.Go
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink
+                      to="/course/capstone/cap-m1"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      10.Capstone
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink
                       to="/exams"
                       style={({ isActive }) =>
                         isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined

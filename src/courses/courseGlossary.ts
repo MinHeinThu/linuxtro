@@ -443,6 +443,186 @@ export const COURSE_GLOSSARY: GlossaryEntry[] = [
     meaningMy: "Single-digit millisecond latency ရှိသော AWS serverless NoSQL key-value/document database (Partition Key + Optional Sort Key)။",
     sectionRef: "A.5",
   },
+
+  // ── 06. IaC / Terraform ──
+  {
+    term: "Terraform",
+    meaningMy: "Cloud နှင့် infrastructure resources များကို HCL declarative code ဖြင့် version-controlled plan/apply လုပ်ပေးသော IaC tool။",
+    sectionRef: "TF.1",
+  },
+  {
+    term: "HCL",
+    meaningMy: "HashiCorp Configuration Language — Terraform resources, data sources, variables, locals, နှင့် modules ရေးသားသော declarative syntax။",
+    sectionRef: "TF.2",
+  },
+  {
+    term: "State Locking",
+    meaningMy: "Team member ၂ ဦး တစ်ပြိုင်နက် `terraform apply` run ၍ remote state ဖိုင် corrupt မဖြစ်စေရန် DynamoDB/S3 lock ဖြင့် ကာကွယ်ခြင်း။",
+    sectionRef: "TF.3",
+  },
+  {
+    term: "Drift",
+    meaningMy: "Live cloud infrastructure state သည် Git ထဲရှိ Terraform code/state နှင့် မတူညီတော့ဘဲ manual console changes ကြောင့် ကွဲလွဲသွားခြင်း။",
+    sectionRef: "TF.6",
+  },
+  {
+    term: "Checkov",
+    meaningMy: "Terraform `.tf` files များ apply မလုပ်မီ security misconfigurations (unencrypted S3, open SG 0.0.0.0/0) ကို CI တွင် static scan စစ်ပေးသော IaC scanner။",
+    sectionRef: "TF.6",
+  },
+  {
+    term: "Terragrunt",
+    meaningMy: "Multi-environment Terraform repos များတွင် backend/provider config ထပ်တလဲလဲ မရေးရအောင် DRY wrapper ပေးသော tool။",
+    sectionRef: "TF.6",
+  },
+
+  // ── 07. Kubernetes & ArgoCD ──
+  {
+    term: "Pod",
+    meaningMy: "Kubernetes ၏ အသေးဆုံး deployable unit — shared network IP နှင့် storage volume ကို မျှဝေသုံးသော container တစ်ခု (သို့ sidecar တွဲ)။",
+    sectionRef: "K.1",
+  },
+  {
+    term: "Deployment",
+    meaningMy: "ReplicaSet မှတစ်ဆင့် stateless Pods များ၏ replica count, rolling updates, နှင့် rollback ကို declarative စီမံပေးသော K8s controller။",
+    sectionRef: "K.1",
+  },
+  {
+    term: "ConfigMap",
+    meaningMy: "Kubernetes workload များအတွက် non-sensitive configuration key-value pairs များကို image rebuild မလုပ်ဘဲ inject ပေးသော object။",
+    sectionRef: "K.2",
+  },
+  {
+    term: "NetworkPolicy",
+    meaningMy: "Kubernetes cluster အတွင်း Pod-to-Pod နှင့် egress traffic ကို default-deny + explicit allow rules ဖြင့် ကန့်သတ်သော L3/L4 firewall။",
+    sectionRef: "K.3",
+  },
+  {
+    term: "Ingress",
+    meaningMy: "HTTP/HTTPS external traffic ကို host/path routing နှင့် TLS termination ဖြင့် cluster အတွင်းရှိ Services များဆီ ပို့ပေးသော L7 router။",
+    sectionRef: "K.3",
+  },
+  {
+    term: "RBAC",
+    meaningMy: "Role-Based Access Control — Kubernetes `Role`/`ClusterRole` နှင့် `RoleBinding` ဖြင့် users နှင့် ServiceAccounts များကို least-privilege API access ပေးခြင်း။",
+    sectionRef: "K.6",
+  },
+  {
+    term: "ServiceAccount",
+    meaningMy: "Kubernetes Pod အတွင်းရှိ process များ API server သို့ authenticate လုပ်ရန် သီးသန့်သတ်မှတ်ပေးသော workload identity။",
+    sectionRef: "K.5",
+  },
+  {
+    term: "Pod Security Standards",
+    meaningMy: "Kubernetes built-in workload hardening profiles (`Privileged`, `Baseline`, `Restricted`) — Restricted သည် non-root, drop ALL caps, seccomp enforce လုပ်သည်။",
+    sectionRef: "K.5",
+  },
+  {
+    term: "etcd",
+    meaningMy: "Kubernetes cluster ၏ state နှင့် Secrets အားလုံးကို သိမ်းဆည်းထားသော distributed Raft key-value store (encryption at rest + snapshot backup မဖြစ်မနေလို)။",
+    sectionRef: "K.7",
+  },
+  {
+    term: "Helm",
+    meaningMy: "Kubernetes YAML manifests များကို templated Charts (`values.yaml`) ဖြင့် versioned release/rollback စီမံပေးသော package manager။",
+    sectionRef: "K.8",
+  },
+  {
+    term: "Kustomize",
+    meaningMy: "Template syntax မသုံးဘဲ base YAML ပေါ်တွင် dev/staging/prod overlays နှင့် patches တင်၍ customize လုပ်သော built-in `kubectl -k` tool။",
+    sectionRef: "K.8",
+  },
+  {
+    term: "ArgoCD",
+    meaningMy: "Git repository ကို single source of truth အဖြစ် စောင့်ကြည့်၍ Kubernetes cluster state ကို အလိုအလျောက် pull-reconcile & drift-heal လုပ်ပေးသော GitOps controller။",
+    sectionRef: "K.9",
+  },
+  {
+    term: "GitOps",
+    meaningMy: "Cluster အတွင်းရှိ pull-based controller (ArgoCD) က Git repo ၏ declarative desired state နှင့် live state ကို အမြဲတူညီအောင် reconcile လုပ်သော operational model။",
+    sectionRef: "K.9",
+  },
+
+  // ── 08. Observability & SRE ──
+  {
+    term: "Four Golden Signals",
+    meaningMy: "Google SRE ၏ အဓိက service health metrics ၄ ခု — **Latency**, **Traffic**, **Errors**, နှင့် **Saturation**။",
+    sectionRef: "S.1",
+  },
+  {
+    term: "Prometheus",
+    meaningMy: "HTTP `/metrics` endpoints များမှ time-series metrics များကို pull-scrape လုပ်သိမ်းဆည်းပြီး PromQL ဖြင့် query/alert လုပ်သော monitoring system။",
+    sectionRef: "S.2",
+  },
+  {
+    term: "PromQL",
+    meaningMy: "Prometheus time-series metrics များကို `rate()`, `increase()`, `histogram_quantile()` တို့ဖြင့် တွက်ချက်သော query language။",
+    sectionRef: "S.2",
+  },
+  {
+    term: "Alertmanager",
+    meaningMy: "Prometheus alerts များကို deduplicate, group, route (Slack/PagerDuty), inhibit, နှင့် audited silence လုပ်ပေးသော component။",
+    sectionRef: "S.5",
+  },
+  {
+    term: "SLI",
+    meaningMy: "Service Level Indicator — User ခံစားရသော service quality ၏ တိုင်းတာချက် (ဥပမာ successful HTTP requests / total requests %)။",
+    sectionRef: "S.6",
+  },
+  {
+    term: "SLO",
+    meaningMy: "Service Level Objective — SLI အတွက် သတ်မှတ်ထားသော target reliability goal (ဥပမာ 30-day rolling window တွင် 99.9% availability)။",
+    sectionRef: "S.6",
+  },
+  {
+    term: "Error Budget",
+    meaningMy: "`100% - SLO` (ဥပမာ 99.9% SLO = 0.1% သို့ ~43.2 min/month allowable downtime) — feature velocity နှင့် reliability ကို မျှတအောင် ထိန်းပေးသော budget။",
+    sectionRef: "S.6",
+  },
+  {
+    term: "Burn Rate",
+    meaningMy: "Error Budget ကို ဘယ်လောက်မြန်မြန် သုံးဖြုန်းနေသလဲ တိုင်းတာသော နှုန်း (multi-window multi-burn-rate alerts သည် false-positive pages ကို လျှော့ချပေးသည်)။",
+    sectionRef: "S.5",
+  },
+  {
+    term: "Postmortem",
+    meaningMy: "Incident ပြီးနောက် လူကို အပြစ်မတင်ဘဲ (blameless) root cause, timeline, နှင့် concrete owner/deadline ပါ action items များ မှတ်တမ်းတင်သော SRE document။",
+    sectionRef: "S.7",
+  },
+
+  // ── 09. Go for DevOps ──
+  {
+    term: "Goroutine",
+    meaningMy: "Go runtime scheduler က စီမံပေးသော lightweight concurrent execution unit (OS thread ထက် များစွာ ပေါ့ပါးပြီး ~2KB stack ဖြင့် စတင်သည်)။",
+    sectionRef: "GO.3",
+  },
+  {
+    term: "Channel",
+    meaningMy: "Goroutines များကြား type-safe data ပေးပို့ညှိနှိုင်းရန် သုံးသော Go concurrency primitive (`chan T`)။",
+    sectionRef: "GO.3",
+  },
+  {
+    term: "Race Detector",
+    meaningMy: "`go test -race ./...` ဖြင့် concurrent goroutines များ shared memory ကို sync မလုပ်ဘဲ တစ်ပြိုင်နက် ဖတ်/ရေးနေသော data races များကို ဖမ်းပေးသော Go tool။",
+    sectionRef: "GO.3",
+  },
+  {
+    term: "Sidecar",
+    meaningMy: "Main application (ဥပမာ FastAPI) နှင့်အတူ တွဲ run ၍ metrics export, health probing, သို့ telemetry processing တာဝန်ယူပေးသော helper container။",
+    sectionRef: "GO.6",
+  },
+  {
+    term: "Reconcile Loop",
+    meaningMy: "Kubernetes controllers များက desired state (spec) နှင့် actual cluster state ကို အဆက်မပြတ် နှိုင်းယှဉ်ပြုပြင်ပေးသော Go control loop။",
+    sectionRef: "GO.7",
+  },
+
+  // ── 10. Capstone ──
+  {
+    term: "Chaos Engineering",
+    meaningMy: "Production/staging system ထဲသို့ controlled failures (network latency, pod kill, AZ outage) တမင်ထည့်သွင်း၍ resilience နှင့် alert/runbook များကို သက်သေပြခြင်း။",
+    sectionRef: "CAP.6",
+  },
 ];
 
 const GLOSSARY_MAP = new Map<string, GlossaryEntry>(
