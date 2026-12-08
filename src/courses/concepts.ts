@@ -81,6 +81,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     titleEn: "Client Hooks vs Server-Side/CI Policy Enforcement",
     summaryMy: "Local pre-commit hook ကို `--no-verify` ဖြင့် ကျော်နိုင်၍ server-side push protection နှင့် CI gate မဖြစ်မနေ လိုအပ်ခြင်း။",
   },
+  {
+    id: "git.workflow.force-with-lease",
+    courseId: "git",
+    moduleCode: "G.4",
+    titleEn: "Safe Force Push (--force-with-lease vs --force)",
+    summaryMy: "Feature branch rebase ပြီး push လုပ်ရာတွင် teammate ၏ push အသစ်ကို မဖျက်မိစေရန် `--force` အစား `--force-with-lease` သုံးခြင်း။",
+  },
+  {
+    id: "git.worktrees.hotfix",
+    courseId: "git",
+    moduleCode: "G.6",
+    titleEn: "Parallel Branch Checkouts with git worktree",
+    summaryMy: "WIP feature branch ကို stash/commit မလုပ်ဘဲ production hotfix branch ကို သီးခြား directory (`git worktree add`) ဖြင့် ပြိုင်တူ ဖွင့်ပြင်ခြင်း။",
+  },
+  {
+    id: "git.internals.packfiles",
+    courseId: "git",
+    moduleCode: "G.7",
+    titleEn: "Git Plumbing Inspection (git cat-file -p & Packfiles)",
+    summaryMy: "`git cat-file -p` ဖြင့် raw commit/tree/blob objects များကို စစ်ဆေးခြင်းနှင့် loose objects များကို delta-compressed packfiles အဖြစ် သိမ်းဆည်းပုံ။",
+  },
 
   // ── 03. Docker ──
   {
@@ -132,6 +153,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     titleEn: "Rootless Podman & SELinux Bind Mount Relabeling",
     summaryMy: "SELinux Enforcing Rocky Linux တွင် bind mount ကို `:Z` (private) သို့ `:z` (shared) label ဖြင့် ခွင့်ပြုခြင်း။",
   },
+  {
+    id: "docker.network.bridge-internal",
+    courseId: "docker",
+    moduleCode: "D.3",
+    titleEn: "User-Defined Bridge DNS & Internal Tier Segmentation",
+    summaryMy: "Default `bridge` တွင် automatic DNS မပါ၍ user-defined bridge နှင့် `internal: true` backend network ဖြင့် DB tier ကို internet မှ ခွဲထုတ်ခြင်း။",
+  },
+  {
+    id: "docker.storage.volumes-backup",
+    courseId: "docker",
+    moduleCode: "D.4",
+    titleEn: "Persistent Named Volumes & Consistent Database Backup",
+    summaryMy: "Container writable layer သည် ephemeral ဖြစ်၍ named volume နှင့် consistent `pg_dump` / volume tarball backup ပြုလုပ်ခြင်း။",
+  },
+  {
+    id: "docker.supplychain.sbom-cosign",
+    courseId: "docker",
+    moduleCode: "D.7",
+    titleEn: "OCI SBOM Generation, Trivy Scanning & Cosign Verification",
+    summaryMy: "Image build တိုင်း SBOM (`syft`), vulnerability scan (`trivy`), နှင့် cryptographic signature (`cosign`) ဖြင့် supply-chain integrity စစ်ဆေးခြင်း။",
+  },
 
   // ── 04. CI/CD ──
   {
@@ -182,6 +224,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     moduleCode: "CI.6",
     titleEn: "Immutable Full Commit SHA Action Pinning",
     summaryMy: "Mutable tag (`@v4`) အစား immutable 40-char commit SHA ဖြင့် third-party actions များကို supply-chain attack မှ ကာကွယ်ခြင်း။",
+  },
+  {
+    id: "cicd.supplychain.sbom-trivy",
+    courseId: "cicd",
+    moduleCode: "CI.2",
+    titleEn: "SBOM Artifact Provenance & Vulnerability Gating",
+    summaryMy: "CI build တွင် SBOM ထုတ်၍ CRITICAL CVE များကို fail-closed gate ဖြင့် block ပြီး immutable `@sha256` digest ကိုသာ promote လုပ်ခြင်း။",
+  },
+  {
+    id: "cicd.deploy.rollback-approval",
+    courseId: "cicd",
+    moduleCode: "CI.4",
+    titleEn: "Environment Approval Gates & Automated Canary Rollback",
+    summaryMy: "Production deploy မတိုင်မီ manual approval + canary error-rate threshold ကျော်လျှင် automated rollback trigger ချိတ်ဆက်ခြင်း။",
+  },
+  {
+    id: "cicd.ops.telemetry-logs",
+    courseId: "cicd",
+    moduleCode: "CI.5",
+    titleEn: "Post-Deploy Verification & 12-Factor Telemetry Hygiene",
+    summaryMy: "Deploy ပြီးနောက် smoke/health checks နှင့် `stdout` structured JSON logs (zero secrets) ဖြင့် release ကျန်းမာရေး အတည်ပြုခြင်း။",
   },
 
   // ── 05. AWS ──
@@ -241,6 +304,34 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     titleEn: "EC2 Spot Instances for Fault-Tolerant Batch",
     summaryMy: "2-minute interruption ခံနိုင်သော stateless batch jobs များအတွက် EC2 cost အများဆုံး လျှော့ချနိုင်သော purchasing option။",
   },
+  {
+    id: "aws.vpc.sg-vs-nacl",
+    courseId: "aws",
+    moduleCode: "A.2",
+    titleEn: "Stateful Security Groups vs Stateless NACLs (Ephemeral Ports)",
+    summaryMy: "Security Group သည် stateful (return traffic auto-allowed) ဖြစ်ပြီး NACL သည် stateless ဖြစ်၍ return ephemeral ports (`1024–65535`) ဖွင့်ပေးရခြင်း။",
+  },
+  {
+    id: "aws.storage.s3-ebs-efs",
+    courseId: "aws",
+    moduleCode: "A.4",
+    titleEn: "Choosing S3 (Object), EBS (Single-AZ Block) & EFS (Multi-AZ POSIX)",
+    summaryMy: "Object storage (S3), single-AZ low-latency block volume (EBS gp3), နှင့် multi-AZ shared NFS filesystem (EFS) တို့၏ architecture ရွေးချယ်မှု။",
+  },
+  {
+    id: "aws.ha.elb-rto-rpo",
+    courseId: "aws",
+    moduleCode: "A.6",
+    titleEn: "ALB Multi-AZ Failover & Disaster Recovery (RTO vs RPO)",
+    summaryMy: "RTO (recovery speed target) နှင့် RPO (max acceptable data loss) အပေါ်အခြေခံပြီး Backup/Restore, Pilot Light, Warm Standby, Active-Active ရွေးချယ်ခြင်း။",
+  },
+  {
+    id: "aws.security.kms-envelope",
+    courseId: "aws",
+    moduleCode: "A.9",
+    titleEn: "KMS Envelope Encryption, TLS & Secrets Manager Rotation",
+    summaryMy: "KMS Customer Managed Key ဖြင့် Data Encryption Key (DEK) ကို wrap လုပ်သည့် envelope encryption နှင့် automated secret rotation။",
+  },
 
   // ── 06. IaC (Terraform) ──
   {
@@ -284,6 +375,20 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     moduleCode: "TF.4",
     titleEn: "Supply-Chain Module Version & SHA Pinning",
     summaryMy: "Third-party Terraform module များကို mutable branch (`?ref=main`) အစား exact semantic version သို့ commit SHA ဖြင့် pin လုပ်ခြင်း။",
+  },
+  {
+    id: "iac.state.plan-replacement",
+    courseId: "iac",
+    moduleCode: "TF.1",
+    titleEn: "Interpreting Plan `# forces replacement` (-/+)",
+    summaryMy: "`terraform plan` output တွင် `-/+ destroy and then create replacement` (`# forces replacement`) ကို ဖတ်ရှုပြီး production downtime ကြိုတင်ကာကွယ်ခြင်း။",
+  },
+  {
+    id: "iac.state.inspection-recovery",
+    courseId: "iac",
+    moduleCode: "TF.5",
+    titleEn: "Safe State Backup, Inspection & Lock Recovery",
+    summaryMy: "State edit မလုပ်မီ `terraform state pull > backup.tfstate` ယူခြင်းနှင့် active CI run မရှိကြောင်း အတည်ပြုပြီးမှသာ `force-unlock` သုံးခြင်း။",
   },
 
   // ── 07. Kubernetes ──
@@ -329,6 +434,34 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     titleEn: "etcd Snapshot Backup & Cluster Recovery",
     summaryMy: "Cluster object state အားလုံး သိမ်းဆည်းရာ etcd ကို `etcdctl snapshot save` ဖြင့် backup ယူပြီး disaster recovery ပြန်တင်ခြင်း။",
   },
+  {
+    id: "k8s.troubleshoot.crashloop-oom",
+    courseId: "k8s",
+    moduleCode: "K.1",
+    titleEn: "Diagnosing CrashLoopBackOff, OOMKilled (137) & Previous Logs",
+    summaryMy: "`kubectl describe pod` နှင့် `kubectl logs --previous` ဖြင့် Exit Code 137 (`OOMKilled`) နှင့် application crash (Exit 1) ကို ခွဲခြားစစ်ဆေးခြင်း။",
+  },
+  {
+    id: "k8s.network.service-dns",
+    courseId: "k8s",
+    moduleCode: "K.3",
+    titleEn: "Service Selector/Endpoints & CoreDNS Egress",
+    summaryMy: "Service selector mismatch ကြောင့် Endpoints empty ဖြစ်ခြင်းနှင့် Default-Deny NetworkPolicy တွင် UDP/TCP 53 DNS egress ဖွင့်ပေးရန် လိုအပ်ခြင်း။",
+  },
+  {
+    id: "k8s.storage.pvc-binding",
+    courseId: "k8s",
+    moduleCode: "K.4",
+    titleEn: "PVC Pending Diagnosis & ReadWriteOnce Access Mode",
+    summaryMy: "PVC `Pending` ဖြစ်ရခြင်း (StorageClass mismatch / WaitForFirstConsumer) နှင့် `ReadWriteOnce` volume ကို multi-node pods တွင် attach မရခြင်း။",
+  },
+  {
+    id: "k8s.packaging.helm-kustomize",
+    courseId: "k8s",
+    moduleCode: "K.8",
+    titleEn: "Helm Charts vs Kustomize Overlays",
+    summaryMy: "Versioned third-party packages အတွက် Helm (`helm template` + `--atomic`) နှင့် template-free environment patches အတွက် Kustomize ရွေးချယ်ခြင်း။",
+  },
 
   // ── 08. SRE & Observability ──
   {
@@ -365,6 +498,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     moduleCode: "S.5",
     titleEn: "Multi-Window SLO Burn-Rate Alerting",
     summaryMy: "Noisy CPU spike alert အစား error budget ကုန်ဆုံးနှုန်း (burn rate) ပေါ်အခြေခံပြီး user impact တကယ်ရှိမှ page လုပ်ခြင်း။",
+  },
+  {
+    id: "sre.promql.latency-errors",
+    courseId: "sre",
+    moduleCode: "S.2",
+    titleEn: "PromQL Rate, Error Ratio & p99 Histogram Quantiles",
+    summaryMy: "Counter metrics အပေါ် `rate()` သုံးပြီး 5xx error ratio နှင့် `histogram_quantile(0.99, sum by (le) (...))` p99 latency တွက်ချက်ခြင်း။",
+  },
+  {
+    id: "sre.logging.pii-redaction",
+    courseId: "sre",
+    moduleCode: "S.3",
+    titleEn: "Structured JSON Logging & Telemetry PII Redaction",
+    summaryMy: "Centralized log pipeline သို့ မပို့မီ Authorization tokens, passwords, နှင့် PII fields များကို processor/middleware တွင် scrub လုပ်ခြင်း။",
+  },
+  {
+    id: "sre.tracing.otel-correlation",
+    courseId: "sre",
+    moduleCode: "S.4",
+    titleEn: "OpenTelemetry Collector & Trace-Log Correlation",
+    summaryMy: "W3C `traceparent` မှ `trace_id`/`span_id` ကို structured logs ထဲ inject လုပ်၍ latency spike request ကို logs + spans တစ်ပြိုင်နက် ခြေရာခံခြင်း။",
   },
 
   // ── 09. Go ──
@@ -431,6 +585,48 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     titleEn: "Goroutine Ownership, Deterministic Exit & Handle-Once Errors",
     summaryMy: "Goroutine တိုင်းတွင် deterministic stop path (`ctx.Done()`, channel close, `WaitGroup`) သတ်မှတ်ခြင်းနှင့် error ကို log+return နှစ်ခါမလုပ်ဘဲ handle-once လိုက်နာခြင်း။",
   },
+  {
+    id: "go.control.defer-loop",
+    courseId: "go",
+    moduleCode: "GO.3",
+    titleEn: "defer Function-Scope Execution & Loop FD Leak Avoidance",
+    summaryMy: "`defer` သည် loop iteration အဆုံးမဟုတ်ဘဲ function return မှ run ၍ loop ထဲ file များစွာဖွင့်လျှင် helper function ခွဲထုတ်ပြီး ချက်ချင်း close လုပ်ရခြင်း။",
+  },
+  {
+    id: "go.slices.shared-backing-array",
+    courseId: "go",
+    moduleCode: "GO.4",
+    titleEn: "Slice Shared Backing Array & Full Slice Expression (s[low:high:max])",
+    summaryMy: "Sub-slice သည် underlying array ကို မျှဝေထား၍ `append` လုပ်ချိန် မူရင်း slice overwrite မဖြစ်စေရန် `s[low:high:max]` သို့ `slices.Clone` သုံးခြင်း။",
+  },
+  {
+    id: "go.concurrency.worker-context",
+    courseId: "go",
+    moduleCode: "GO.9",
+    titleEn: "Bounded Worker Pool & Context Cancellation",
+    summaryMy: "Fixed N workers + `select { case <-ctx.Done(): ... }` + `sync.WaitGroup` ဖြင့် goroutine leak နှင့် memory exhaustion ကို ကာကွယ်ခြင်း။",
+  },
+  {
+    id: "go.testing.table-benchmark",
+    courseId: "go",
+    moduleCode: "GO.12",
+    titleEn: "Table-Driven Tests, t.Run Subtests & Benchmarks",
+    summaryMy: "`[]struct{...}` table-driven tests + `go test -race -bench=. -benchmem` ဖြင့် correctness နှင့် heap allocation နှစ်မျိုးလုံး စစ်ဆေးခြင်း။",
+  },
+  {
+    id: "go.http.middleware-chain",
+    courseId: "go",
+    moduleCode: "GO.15",
+    titleEn: "Middleware Execution Order (RequestID -> Logging -> Recover)",
+    summaryMy: "`RequestID` အပြင်ဆုံး → `Logging` → `Recover` အတွင်းဆုံး စီမှ handler panic ဖြစ်လျှင် 500 JSON + `request_id` ကို log ဖမ်းမိခြင်း။",
+  },
+  {
+    id: "go.db.pgx-sql-tx",
+    courseId: "go",
+    moduleCode: "GO.16",
+    titleEn: "pgx/v5 Parameterized SQL ($1) & Transaction Rollback",
+    summaryMy: "SQL injection ကာကွယ်ရန် `$1` placeholders သုံးခြင်းနှင့် multi-step write တွင် `defer tx.Rollback(ctx)` + `tx.Commit(ctx)` သုံးခြင်း။",
+  },
 
   // ── 10. Capstone ──
   {
@@ -453,6 +649,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     moduleCode: "CAP.3",
     titleEn: "Immutable Image Digest Promotion & Cosign Verification",
     summaryMy: "Mutable tag (`:latest`) အစား build-once immutable digest (`@sha256:...`) နှင့် Cosign signature စစ်ဆေးပြီး staging → prod promote လုပ်ခြင်း။",
+  },
+  {
+    id: "capstone.arch.e2e-integration",
+    courseId: "capstone",
+    moduleCode: "CAP.1",
+    titleEn: "End-to-End 3-Tier Integration & Security Contract",
+    summaryMy: "App + Go sidecar + hardened container + Terraform + OIDC CI + K8s + SRE observability ကို single auditable release contract အဖြစ် ချိတ်ဆက်ခြင်း။",
+  },
+  {
+    id: "capstone.iac.aws-deploy",
+    courseId: "capstone",
+    moduleCode: "CAP.2",
+    titleEn: "Single-Region AWS Terraform Provisioning & Drift Gate",
+    summaryMy: "VPC/IAM/RDS infrastructure ကို encrypted locked remote state ဖြင့် provision ပြီး cross-layer blast radius ထိန်းသိမ်းခြင်း။",
+  },
+  {
+    id: "capstone.ops.cold-fix-triage",
+    courseId: "capstone",
+    moduleCode: "CAP.6",
+    titleEn: "Multi-Layer Cold-Fix Production Incident Triage",
+    summaryMy: "Linux disk/cgroup, container OOM/secret, Kubernetes NetPol/RBAC, နှင့် Go/DB latency များကို cold incident အဖြစ် စနစ်တကျ triage လုပ်ခြင်း။",
   },
 ];
 

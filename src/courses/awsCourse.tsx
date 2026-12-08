@@ -480,6 +480,58 @@ export const AWS_COURSE: CourseTrack = {
         },
       ],
     },
+    {
+      id: "LA.3",
+      titleMy: "IAM Policy Evaluation Simulator (SCP + Boundary + Explicit Deny) & IMDSv2 Lab",
+      sectionRefs: ["A.1", "A.3", "A.8"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LA.3.1",
+          titleMy: "Identity Allow + SCP Explicit Deny evaluation simulator နှင့် EC2 Launch Template IMDSv2 (`HttpTokens=required`) hardening ကို စစ်ဆေးပါ",
+          setup: "rm -rf /var/tmp/lt_aws_3 && mkdir -p /var/tmp/lt_aws_3 && printf '{\"identity\":\"Allow\",\"boundary\":\"Allow\",\"scp\":\"Deny\",\"HttpTokens\":\"optional\"}\\n' > /var/tmp/lt_aws_3/spec.json",
+          command: "python3 - <<'PY'\nimport json\ns = json.load(open('/var/tmp/lt_aws_3/spec.json'))\ndecision = 'DENY' if 'Deny' in (s['identity'], s['boundary'], s['scp']) else ('ALLOW' if s['identity']=='Allow' and s['boundary']=='Allow' and s['scp']=='Allow' else 'IMPLICIT_DENY')\nassert decision == 'DENY'\ns['HttpTokens'] = 'required'\ns['HttpPutResponseHopLimit'] = 1\nassert s['HttpTokens'] == 'required' and s['HttpPutResponseHopLimit'] == 1\nprint('AWS_IAM_EVAL=' + decision + ' IMDSV2_OK')\nPY",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "SCP Explicit Deny ကြောင့် `AWS_IAM_EVAL=DENY` ဖြစ်ပြီး `HttpTokens=required` (hop limit 1) ဖြစ်ကြောင်း `IMDSV2_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "AWS_IAM_EVAL=DENY IMDSV2_OK", hintMy: "Explicit Deny evaluation နှင့် IMDSv2 hop limit 1 ကို အတည်ပြုရမည်။" }],
+          traceId: "trace.aws.iam-validate",
+          animation: { scene: "AwsVpcIam2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_aws_3"],
+          capturedOn: "Rocky Linux 9/10 (offline policy & IMDSv2 audit)",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LA.4",
+      titleMy: "VPC NACL Ephemeral Return-Port Triage & KMS Envelope Encryption Spec Lab",
+      sectionRefs: ["A.2", "A.6", "A.9"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LA.4.1",
+          titleMy: "Outbound HTTPS 443 return traffic ပိတ်နေသော stateless NACL ကို ephemeral ports `1024-65535` ဖွင့်ပြီး S3 KMS CMK encryption spec ကို စစ်ဆေးပါ",
+          setup: "rm -rf /var/tmp/lt_aws_4 && mkdir -p /var/tmp/lt_aws_4 && printf '{\"nacl_inbound_ephemeral\":false,\"sse_algorithm\":\"AES256\",\"alb_multi_az\":false}\\n' > /var/tmp/lt_aws_4/net_kms.json",
+          command: "python3 - <<'PY'\nimport json\nc = json.load(open('/var/tmp/lt_aws_4/net_kms.json'))\nc.update({'nacl_inbound_ephemeral': True, 'ephemeral_range': '1024-65535', 'sse_algorithm': 'aws:kms', 'bucket_key_enabled': True, 'alb_multi_az': True})\nassert c['nacl_inbound_ephemeral'] and c['ephemeral_range'] == '1024-65535'\nassert c['sse_algorithm'] == 'aws:kms' and c['bucket_key_enabled'] and c['alb_multi_az']\nprint('AWS_NACL_KMS_HA_OK')\nPY",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Stateless NACL ephemeral return ports (`1024-65535`), `aws:kms` + Bucket Key (FinOps), နှင့် Multi-AZ ALB အားလုံး `AWS_NACL_KMS_HA_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "AWS_NACL_KMS_HA_OK", hintMy: "NACL ephemeral range, KMS Bucket Key နှင့် Multi-AZ ALB ပါဝင်ရမည်။" }],
+          traceId: "trace.aws.iam-validate",
+          animation: { scene: "AwsVpcIam2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_aws_4"],
+          capturedOn: "Rocky Linux 9/10 (offline VPC/KMS audit)",
+          beyondBook: false,
+        },
+      ],
+    },
   ],
   quizzes: [
     {
@@ -649,6 +701,90 @@ export const AWS_COURSE: CourseTrack = {
         "NAT Gateway": "Networking service ဖြစ်ပြီး compute pricing model မဟုတ်ပါ။"
       },
       difficulty: "core",
+    },
+    {
+      id: "QA.9",
+      type: "spot-the-bug",
+      conceptIds: ["aws.vpc.sg-vs-nacl"],
+      sectionRef: "A.2",
+      promptMy: "Private subnet ထဲရှိ EC2 instance သည် NAT Gateway မှတစ်ဆင့် `https://api.github.com:443` သို့ ချိတ်ဆက်မရဘဲ timeout ဖြစ်နေသည်။ Security Group တွင် Outbound 443 ဖွင့်ထားသော်လည်း custom subnet NACL တွင် Inbound rules ၌ port 443 တစ်ခုတည်းသာ ဖွင့်ထားသည်။ Bug မှာ အဘယ်နည်း။",
+      options: [
+        "NACL သည် stateless ဖြစ်၍ outbound HTTPS connection ၏ return response packets များအတွက် Inbound ephemeral ports (`1024–65535`) ကို explicit Allow rule ဖွင့်ပေးရန် ကျန်ခဲ့ခြင်း",
+        "Security Group သည် stateless ဖြစ်၍ Inbound 443 ထပ်ဖွင့်ရန် လိုခြင်း",
+        "NAT Gateway သည် TCP 443 ကို မပံ့ပိုးခြင်း",
+        "Route53 hosted zone မရှိခြင်း"
+      ],
+      answer: "NACL သည် stateless ဖြစ်၍ outbound HTTPS connection ၏ return response packets များအတွက် Inbound ephemeral ports (`1024–65535`) ကို explicit Allow rule ဖွင့်ပေးရန် ကျန်ခဲ့ခြင်း",
+      explainMy: "Security Groups များသည် stateful ဖြစ်၍ return traffic အလိုအလျောက် ခွင့်ပြုသော်လည်း NACLs များသည် stateless ဖြစ်၍ inbound နှင့် outbound နှစ်ဖက်လုံး (ephemeral ports 1024–65535 အပါအဝင်) ဖွင့်ပေးရသည်။",
+      distractorWhyMy: {
+        "Security Group သည် stateless ဖြစ်၍ Inbound 443 ထပ်ဖွင့်ရန် လိုခြင်း": "Security Groups များသည် stateful ဖြစ်သည်။",
+        "NAT Gateway သည် TCP 443 ကို မပံ့ပိုးခြင်း": "TCP/UDP/ICMP outbound traffic အားလုံးကို ပံ့ပိုးသည်။",
+        "Route53 hosted zone မရှိခြင်း": "Outbound HTTPS timeout သည် NACL return packet drop ကြောင့်ဖြစ်သည်။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QA.10",
+      type: "mcq",
+      conceptIds: ["aws.storage.s3-ebs-efs"],
+      sectionRef: "A.4",
+      promptMy: "EC2 instances များ AZ 3 ခုပေါ် ဖြန့်ထားပြီး shared POSIX filesystem mount လိုအပ်သည့် CMS uploads နှင့် single-AZ low-latency database disk တို့အတွက် AWS storage တွဲစပ်မှု အမှန်မှာ အဘယ်နည်း။",
+      options: [
+        "Multi-AZ shared POSIX files = **Amazon EFS** | Single-AZ low-latency block volume = **Amazon EBS (`gp3`)** | Static object/archive = **Amazon S3**",
+        "Multi-AZ shared POSIX files = EBS gp3 | Static archive = EC2 Instance Store",
+        "၃ ခုလုံးအတွက် S3 bucket ကို kernel block device အဖြစ် mount လုပ်ရသည်",
+        "Database disk အတွက် S3 Glacier Deep Archive ကို သုံးရသည်"
+      ],
+      answer: "Multi-AZ shared POSIX files = **Amazon EFS** | Single-AZ low-latency block volume = **Amazon EBS (`gp3`)** | Static object/archive = **Amazon S3**",
+      explainMy: "EBS သည် single-AZ block storage, EFS သည် multi-AZ NFS/POSIX shared filesystem, နှင့် S3 သည် HTTP/API object storage ဖြစ်သည်။",
+      distractorWhyMy: {
+        "Multi-AZ shared POSIX files = EBS gp3 | Static archive = EC2 Instance Store": "EBS သည် single-AZ ဖြစ်ပြီး Instance Store သည် ephemeral ဖြစ်၍ stop/terminate လျှင် data ပျက်သည်။",
+        "၃ ခုလုံးအတွက် S3 bucket ကို kernel block device အဖြစ် mount လုပ်ရသည်": "S3 သည် object storage API ဖြစ်ပြီး POSIX database filesystem မဟုတ်ပါ။",
+        "Database disk အတွက် S3 Glacier Deep Archive ကို သုံးရသည်": "Glacier Deep Archive သည် retrieval နာရီပေါင်းများစွာ ကြာသော cold archive ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QA.11",
+      type: "mcq",
+      conceptIds: ["aws.ha.elb-rto-rpo"],
+      sectionRef: "A.6",
+      promptMy: "Business requirement အရ Disaster Recovery တွင် maximum data loss **RPO <= 5 minutes** နှင့် recovery time **RTO <= 15 minutes** လိုအပ်ပါက မည်သည့် DR pattern သည် cost နှင့် requirement ကို အကောင်းဆုံး ချိန်ညှိပေးသနည်း။",
+      options: [
+        "Warm Standby (scaled-down active copy + continuous DB replication ရှိထားပြီး failover ချိန် scale up လုပ်ခြင်း)",
+        "Daily S3 Backup & Restore only (24-hour RPO)",
+        "Single-AZ EC2 with no backups",
+        "Manual hardware shipping"
+      ],
+      answer: "Warm Standby (scaled-down active copy + continuous DB replication ရှိထားပြီး failover ချိန် scale up လုပ်ခြင်း)",
+      explainMy: "Backup & Restore သည် နာရီပိုင်း RTO/RPO သာ ပေးနိုင်ပြီး Warm Standby (သို့ Multi-Site Active-Active) သည် မိနစ်ပိုင်း RTO/RPO requirement ကို ဖြည့်ဆည်းပေးသည်။",
+      distractorWhyMy: {
+        "Daily S3 Backup & Restore only (24-hour RPO)": "24-hour RPO သည် 5-minute RPO requirement ကို မပြည့်မီပါ။",
+        "Single-AZ EC2 with no backups": "AZ outage တွင် permanent data loss ဖြစ်မည်။",
+        "Manual hardware shipping": "Cloud DR pattern မဟုတ်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QA.12",
+      type: "mcq",
+      conceptIds: ["aws.security.kms-envelope"],
+      sectionRef: "A.9",
+      promptMy: "S3 bucket တွင် ဖိုင်သန်းပေါင်းများစွာကို SSE-KMS (`aws:kms`) ဖြင့် encrypt လုပ်ရာ KMS API call charges များစွာ မတက်စေဘဲ security ထိန်းသိမ်းနိုင်မည့် feature မှာ အဘယ်နည်း။",
+      options: [
+        "**S3 Bucket Keys** ဖွင့်ထားခြင်း (bucket-level short-lived data key ဖြင့် KMS API requests ကို 99% အထိ လျှော့ချပေးသည်)",
+        "Encryption လုံးဝ ပိတ်ပစ်ခြင်း",
+        "KMS key policy တွင် `Principal: \"*\"` ဖွင့်ပေးခြင်း",
+        "S3 files အားလုံးကို public-read ပြောင်းခြင်း"
+      ],
+      answer: "**S3 Bucket Keys** ဖွင့်ထားခြင်း (bucket-level short-lived data key ဖြင့် KMS API requests ကို 99% အထိ လျှော့ချပေးသည်)",
+      explainMy: "S3 Bucket Keys သည် SSE-KMS ၏ CloudTrail audit/key-policy control ကို ထိန်းသိမ်းရင်း object တိုင်းအတွက် KMS `GenerateDataKey` call ကုန်ကျစရိတ်ကို 99% အထိ လျှော့ချပေးသည်။",
+      distractorWhyMy: {
+        "Encryption လုံးဝ ပိတ်ပစ်ခြင်း": "Compliance နှင့် data-at-rest security ချိုးဖောက်မှု ဖြစ်သည်။",
+        "KMS key policy တွင် `Principal: \"*\"` ဖွင့်ပေးခြင်း": "Critical key exposure vulnerability ဖြစ်သည်။",
+        "S3 files အားလုံးကို public-read ပြောင်းခြင်း": "Data breach ဖြစ်စေမည်။"
+      },
+      difficulty: "deep",
     },
   ],
   mockExam: {

@@ -450,7 +450,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "LG.2",
       titleMy: "Recovering a 'Lost' Commit After git reset --hard via git reflog",
-      sectionRefs: ["G.2", "G.3"],
+      sectionRefs: ["G.2", "G.5"],
       tier: "A",
       requires: [],
       simulatedFallback: false,
@@ -502,7 +502,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "LG.4",
       titleMy: "Automated Regression Hunting with git bisect run",
-      sectionRefs: ["G.4"],
+      sectionRefs: ["G.5"],
       tier: "A",
       requires: [],
       simulatedFallback: false,
@@ -550,6 +550,35 @@ export const GIT_COURSE: CourseTrack = {
           animation: { scene: "GitCommitGraph2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_git_hook"],
           capturedOn: "Rocky Linux 9/10",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LG.6",
+      titleMy: "Parallel Production Hotfix with `git worktree` (Zero Stash/Context Loss)",
+      sectionRefs: ["G.6", "G.7"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LG.6.1",
+          titleMy: "WIP feature branch ကို မထိဘဲ `git worktree add` ဖြင့် hotfix directory ခွဲထုတ်ပြီး commit + `git cat-file -t` စစ်ဆေး၍ worktree ပြန်ဖျက်ပါ",
+          setup: "rm -rf /var/tmp/lt_git_wt /var/tmp/lt_git_wt_hotfix && mkdir -p /var/tmp/lt_git_wt && cd /var/tmp/lt_git_wt && git init -q -b main && git config user.name Lab && git config user.email lab@local && echo v1 > app.txt && git add . && git commit -qm 'init' && git checkout -qb feat && echo wip >> app.txt",
+          command: "cd /var/tmp/lt_git_wt && git worktree add -q -b hotfix /var/tmp/lt_git_wt_hotfix main && (cd /var/tmp/lt_git_wt_hotfix && echo v1-patched > app.txt && git commit -qam 'hotfix' && git cat-file -t HEAD) && git worktree list && git worktree remove /var/tmp/lt_git_wt_hotfix && grep -q 'wip' /var/tmp/lt_git_wt/app.txt && echo 'GIT_WORKTREE_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Feature branch ထဲက `wip` edit မပျက်ဘဲ separate hotfix worktree တွင် `commit` object ဖန်တီးပြီး `GIT_WORKTREE_OK` ထွက်မည်လား။",
+          expect: [
+            { kind: "contains", value: "commit", hintMy: "`git cat-file -t HEAD` သည် `commit` ထွက်ရမည်။" },
+            { kind: "contains", value: "GIT_WORKTREE_OK", hintMy: "Worktree remove ပြီးနောက် feature WIP ကျန်နေရမည်။" },
+          ],
+          traceId: "trace.git.objects",
+          animation: { scene: "GitCommitGraph2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_git_wt /var/tmp/lt_git_wt_hotfix"],
+          capturedOn: "Rocky Linux 9/10 (Git CLI)",
           beyondBook: false,
         },
       ],
@@ -712,6 +741,59 @@ export const GIT_COURSE: CourseTrack = {
         "Conflicts အားလုံးကို ignore လုပ်ခြင်း": "Conflict ရှိလျှင် ပုံမှန်အတိုင်း pause ဖြစ်မည်။",
         "Signed GPG tag ဖန်တီးခြင်း": "Tag ဖန်တီးရန် `git tag -s` သုံးရသည်။"
       },
+      difficulty: "core",
+    },
+    {
+      id: "QG.9",
+      type: "spot-the-bug",
+      conceptIds: ["git.workflow.force-with-lease"],
+      sectionRef: "G.4",
+      promptMy: "Feature branch `feat/pay` ကို rebase လုပ်ပြီးနောက် `git push --force origin feat/pay` run လိုက်ရာ teammate တစ်ဦး လွန်ခဲ့သော ၂ မိနစ်က push ထားသော commit ကို မသိလိုက်ဘဲ ဖျက်ချမိသွားသည်။ မည်သည့် flag ကို သုံးခဲ့သင့်သနည်း။",
+      options: [
+        "`git push --force-with-lease` — local remote-tracking ref နှင့် remote server tip မကိုက်ညီလျှင် push ကို reject လုပ်၍ teammate ၏ commit ကို ကာကွယ်ပေးသည်",
+        "`git push --all --delete`",
+        "`git reset --hard origin/main`",
+        "`git gc --prune=now`"
+      ],
+      answer: "`git push --force-with-lease` — local remote-tracking ref နှင့် remote server tip မကိုက်ညီလျှင် push ကို reject လုပ်၍ teammate ၏ commit ကို ကာကွယ်ပေးသည်",
+      explainMy: "`--force-with-lease` သည် optimistic lock အနေဖြင့် အလုပ်လုပ်ပြီး အခြားသူ push ထားသည့် commit အသစ်ရှိနေပါက overwrite မလုပ်ဘဲ fail ပေးသည်။",
+      distractorWhyMy: {
+        "`git push --all --delete`": "Remote branches များကို ဖျက်ပစ်မည့် dangerous command ဖြစ်သည်။",
+        "`git reset --hard origin/main`": "Local feature commits များကို ဖျက်ပစ်မည်။",
+        "`git gc --prune=now`": "Garbage collection command သာ ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QG.10",
+      type: "mcq",
+      conceptIds: ["git.worktrees.hotfix"],
+      sectionRef: "G.6",
+      promptMy: "ကြီးမားသော feature refactor လုပ်နေစဉ် (uncommitted files များစွာ + build cache ရှိနေစဉ်) production `main` တွင် urgent hotfix ပြင်ရန် ပေါ်လာပါက `git stash` ထက် ပိုသန့်ရှင်းသော Git feature မှာ အဘယ်နည်း။",
+      options: [
+        "`git worktree add ../repo-hotfix -b hotfix/tls main` ဖြင့် shared `.git` object store ကို သုံးသော သီးခြား working directory အသစ်တစ်ခု ဖွင့်ပြင်ခြင်း",
+        "Repo တစ်ခုလုံးကို `rm -rf` လုပ်ပြီး အသစ် clone ပြန်လုပ်ခြင်း",
+        "Feature code များအားလုံးကို `main` branch ပေါ် တိုက်ရိုက် copy-paste လုပ်ခြင်း",
+        "`.git/HEAD` ဖိုင်ကို manual text editor ဖြင့် ဖျက်ခြင်း"
+      ],
+      answer: "`git worktree add ../repo-hotfix -b hotfix/tls main` ဖြင့် shared `.git` object store ကို သုံးသော သီးခြား working directory အသစ်တစ်ခု ဖွင့်ပြင်ခြင်း",
+      explainMy: "`git worktree` သည် WIP feature working tree နှင့် build caches များကို လုံးဝမထိခိုက်စေဘဲ branch ၂ ခုကို ပြိုင်တူ ဖွင့်လုပ်နိုင်စေသည်။",
+      distractorWhyMy: {
+        "Repo တစ်ခုလုံးကို `rm -rf` လုပ်ပြီး အသစ် clone ပြန်လုပ်ခြင်း": "Uncommitted WIP အားလုံး ပျောက်သွားမည်။",
+        "Feature code များအားလုံးကို `main` branch ပေါ် တိုက်ရိုက် copy-paste လုပ်ခြင်း": "Unfinished code များ production ထဲ ရောဝင်သွားမည်။",
+        "`.git/HEAD` ဖိုင်ကို manual text editor ဖြင့် ဖျက်ခြင်း": "Repository metadata ကို ပျက်စီးစေမည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QG.11",
+      type: "command-fill",
+      conceptIds: ["git.internals.packfiles"],
+      sectionRef: "G.7",
+      promptMy: "Git object store ထဲရှိ `HEAD` commit ၏ raw content (`tree`, `parent`, `author`, message) ကို pretty-print ကြည့်ရန် plumbing command ဖြည့်ပါ- `git ______ -p HEAD`",
+      answer: "cat-file",
+      acceptableAnswers: ["git cat-file -p HEAD", "cat-file -p HEAD"],
+      explainMy: "`git cat-file -p <sha>` သည် commit, tree, blob, နှင့် annotated tag objects များ၏ အတွင်းပိုင်း raw structure ကို တိုက်ရိုက်စစ်ဆေးနိုင်သော core plumbing command ဖြစ်သည်။",
       difficulty: "core",
     },
   ],

@@ -161,6 +161,54 @@ function GoTasksApiDiagram() {
   );
 }
 
+const GO_CONCUR_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. Bounded Worker Pool",
+    tag: "CONCURRENCY",
+    tagTone: "accent",
+    heading: "Producer → Buffered jobs Channel → Fixed N Workers (WaitGroup) → results",
+    bodyMy: "Item 10,000 ခုအတွက် goroutine 10,000 မဖွင့်ဘဲ fixed worker count N ဖြင့် bounded concurrency ထိန်းပြီး sender ကသာ `close(jobs)` လုပ်၍ workers များကို သန့်ရှင်းစွာ ရပ်စေသည်။",
+    kpis: [{ label: "Workers", value: "Bounded N", tone: "accent" }, { label: "Close Rule", value: "Sender Only" }],
+    diffs: [{ kind: "add", symbol: "+", text: "`wg.Add(1)` ကို `go func()` မစခင် အမြဲခေါ်ပြီး အတွင်းမှာ `defer wg.Done()` ထားပါ" }],
+  },
+  {
+    shortLabel: "2. Context Cancel & -race",
+    tag: "SAFE EXIT",
+    tagTone: "ok",
+    heading: "select { case <-ctx.Done(): return } + Mutex/atomic + go test -race",
+    bodyMy: "Client disconnect သို့ timeout ဖြစ်လျှင် `<-ctx.Done()` ဖြင့် goroutine ချက်ချင်း ထွက်စေပြီး shared state ကို `sync.Mutex` ဖြင့် ကာကွယ်ကာ `go test -race` ဖြင့် concurrent paths များကို exercise လုပ်စစ်ဆေးပါ။",
+    kpis: [{ label: "Exit Path", value: "ctx.Done() / close", tone: "ok" }, { label: "Detector", value: "Dynamic -race" }],
+    diffs: [{ kind: "err", symbol: "!", text: "`go test -race` သည် execute ဖြစ်သော concurrent paths များတွင်သာ race ဖမ်းနိုင်၍ concurrent test cases များ ရေးရသည်" }],
+  },
+];
+
+function GoConcurrencyContextDiagram() {
+  return (
+    <DiagramStage
+      title="GoConcurrencyContextDiagram — Bounded Worker Pool, select + ctx.Done() & Race Safety"
+      sectionRef="GO.10"
+      steps={GO_CONCUR_STEPS}
+      renderDiagram={(step) => (
+        <svg viewBox="0 0 760 190" role="img" aria-label="Go bounded worker pool with context cancellation and waitgroup">
+          {[
+            { t: "1. jobs chan", s: "Sender closes ch", x: 20, hi: step === 0 },
+            { t: "2. N Workers", s: "wg.Add + defer Done", x: 205, hi: step === 0 },
+            { t: "3. select + ctx", s: "<-ctx.Done() exit", x: 390, hi: step === 1 },
+            { t: "4. Mutex & -race", s: "No Data Race/Leak", x: 575, hi: step === 1 },
+          ].map((b, i) => (
+            <g key={b.t} transform={`translate(${b.x}, 48)`}>
+              <rect width="165" height="90" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="82" y="62" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              {i < 3 ? <line x1="165" y1="45" x2="185" y2="45" stroke="var(--accent)" strokeWidth="2" /> : null}
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
 export const GO_COURSE: CourseTrack = {
   id: "go",
   number: "09",
@@ -378,6 +426,7 @@ export const GO_COURSE: CourseTrack = {
       titleEn: "Ch 10: `sync`, `select` & `context`",
       titleMy: "Data Races (`go test -race`), `sync.Mutex`/`RWMutex`, `sync/atomic`, `select` Timeouts & `context.Context` 4 Rules",
       summaryMy: "HTTP server သည် request တိုင်းကို goroutine တစ်ခုစီဖြင့် concurrent run ပေး၍ shared state ကို **Mutex** / `atomic` ဖြင့် ကာကွယ်ခြင်းနှင့် `context.Context` ဖြင့် cancellation/deadlines ပို့ခြင်းသည် backend အတွက် မဖြစ်မနေလိုအပ်သည်။",
+      diagram: () => <GoConcurrencyContextDiagram />,
       deepDiveMy: [
         "**Race Conditions & Race Detector:** `n++` သည် read → add → write ၃ ဆင့်ဖြစ်၍ concurrent goroutines များ ကြားဝင်လျှင် lost updates ဖြစ်မည်။ CI နှင့် local တွင် အမြဲ `go test -race ./...` run ၍ data races များ ဖမ်းပါ။",
         "**`sync.Mutex`, `RWMutex` & `sync/atomic`:** Struct ထဲ `mu sync.Mutex` ထည့်ပြီး `c.mu.Lock(); defer c.mu.Unlock()` သုံးပါ (**Mutex ပါသော struct ကို copy မလုပ်ရ — pointer receiver သုံးပါ!**)။ Read-heavy workload အတွက် `sync.RWMutex` နှင့် simple counter အတွက် `atomic.Int64` သုံးပါ။",
@@ -678,6 +727,58 @@ export const GO_COURSE: CourseTrack = {
         },
       ],
     },
+    {
+      id: "LGO.4",
+      titleMy: "Bounded Worker Pool, `context` Cancellation & Data Race Fix Lab (`go test -race -bench`)",
+      sectionRefs: ["GO.9", "GO.10", "GO.12"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LGO.4.1",
+          titleMy: "Data race ရှိသော shared counter ကို `sync.Mutex` + `context` cancellation ပါ bounded worker pool အဖြစ် ပြင်ပြီး `go test -race -v` နှင့် benchmark run စစ်ဆေးပါ",
+          setup: "rm -rf /var/tmp/lt_go_4 && mkdir -p /var/tmp/lt_go_4 && cd /var/tmp/lt_go_4 && go mod init example.com/poollab",
+          command: "cd /var/tmp/lt_go_4 && cat <<'EOF' > pool.go\npackage poollab\nimport (\"context\"; \"sync\")\nfunc Process(ctx context.Context, workers int, jobs []int) (int, error) {\n\tif workers <= 0 { workers = 1 }\n\tch := make(chan int)\n\tvar (mu sync.Mutex; sum int; wg sync.WaitGroup)\n\tfor range workers {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tfor {\n\t\t\t\tselect {\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\tcase v, ok := <-ch:\n\t\t\t\t\tif !ok { return }\n\t\t\t\t\tmu.Lock(); sum += v; mu.Unlock()\n\t\t\t\t}\n\t\t\t}\n\t\t}()\n\t}\n\tfor _, j := range jobs {\n\t\tselect {\n\t\tcase <-ctx.Done(): close(ch); wg.Wait(); return sum, ctx.Err()\n\t\tcase ch <- j:\n\t\t}\n\t}\n\tclose(ch)\n\twg.Wait()\n\treturn sum, ctx.Err()\n}\nEOF\ncat <<'EOF' > pool_test.go\npackage poollab\nimport (\"context\"; \"testing\")\nfunc TestProcess(t *testing.T) {\n\tgot, err := Process(context.Background(), 4, []int{1, 2, 3, 4, 5})\n\tif err != nil || got != 15 { t.Fatalf(\"got (%d,%v), want 15\", got, err) }\n\tctx, cancel := context.WithCancel(context.Background()); cancel()\n\tif _, err := Process(ctx, 2, []int{1, 2}); err == nil { t.Fatal(\"expected context canceled\") }\n}\nfunc BenchmarkProcess(b *testing.B) {\n\tjobs := []int{1, 2, 3, 4, 5, 6, 7, 8}\n\tfor i := 0; i < b.N; i++ { _, _ = Process(context.Background(), 2, jobs) }\n}\nEOF\ngo vet ./... && go test -race -v -bench=. ./... && echo 'GO_CONCURRENCY_RACE_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Bounded worker pool သည် cancellation စစ်ဆေးချက်အောင်ပြီး `go test -race -v -bench=.` တွင် race မရှိဘဲ `GO_CONCURRENCY_RACE_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "GO_CONCURRENCY_RACE_OK", hintMy: "go vet, go test -race နှင့် benchmark အားလုံး PASS ဖြစ်ရမည်။" }],
+          traceId: "trace.go.verify",
+          animation: { scene: "GoHttpMiddleware2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_go_4"],
+          capturedOn: "Rocky Linux 9/10 (Go 1.24)",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LGO.5",
+      titleMy: "HTTP Middleware Chain (`RequestID/Recover`), `httptest` & Parameterized `pgx` SQL Lab",
+      sectionRefs: ["GO.15", "GO.16", "GO.17"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LGO.5.1",
+          titleMy: "`Recover` middleware panic→500 handler ကို `httptest` ဖြင့် စစ်ဆေးပြီး concatenated SQL query ကို `$1` parameterized SQL အဖြစ် ပြင်ဆင်ပါ",
+          setup: "rm -rf /var/tmp/lt_go_5 && mkdir -p /var/tmp/lt_go_5 && cd /var/tmp/lt_go_5 && go mod init example.com/apilab",
+          command: "cd /var/tmp/lt_go_5 && cat <<'EOF' > api.go\npackage apilab\nimport \"net/http\"\nconst InsertTaskSQL = \"INSERT INTO tasks (title) VALUES ($1) RETURNING id\"\nfunc Recover(next http.Handler) http.Handler {\n\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tdefer func() {\n\t\t\tif recover() != nil { http.Error(w, `{\"error\":\"internal server error\"}`, http.StatusInternalServerError) }\n\t\t}()\n\t\tnext.ServeHTTP(w, r)\n\t})\n}\nEOF\ncat <<'EOF' > api_test.go\npackage apilab\nimport (\"net/http\"; \"net/http/httptest\"; \"strings\"; \"testing\")\nfunc TestRecoverAndSQL(t *testing.T) {\n\tif !strings.Contains(InsertTaskSQL, \"VALUES ($1)\") { t.Fatal(\"SQL must use $1 placeholder\") }\n\th := Recover(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(\"boom\") }))\n\trec := httptest.NewRecorder()\n\th.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, \"/boom\", nil))\n\tif rec.Code != http.StatusInternalServerError { t.Fatalf(\"want 500, got %d\", rec.Code) }\n}\nEOF\ngo vet ./... && go test -race -v ./... && echo 'GO_MIDDLEWARE_SQL_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "`httptest` panic recovery test (500 JSON) နှင့် `$1` parameterized SQL check နှစ်ခုလုံး pass ဖြစ်၍ `GO_MIDDLEWARE_SQL_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "GO_MIDDLEWARE_SQL_OK", hintMy: "Recover middleware 500 test နှင့် $1 SQL placeholder pass ဖြစ်ရမည်။" }],
+          traceId: "trace.go.verify",
+          animation: { scene: "GoHttpMiddleware2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_go_5"],
+          capturedOn: "Rocky Linux 9/10 (Go 1.24)",
+          beyondBook: false,
+        },
+      ],
+    },
   ],
   quizzes: [
     {
@@ -868,6 +969,120 @@ export const GO_COURSE: CourseTrack = {
         "Function တိုင်းကို line 40 အောက် အတင်းဖြတ်ပြီး `init()` ထဲတွင် global DB ချိတ်ထားရမည်": "Rigid line limits နှင့် global `init()` side effects နှစ်ခုလုံးကို Clean Go တွင် ရှောင်ကြဉ်သည်။"
       },
       difficulty: "core",
+    },
+    {
+      id: "QGO.10",
+      type: "spot-the-bug",
+      conceptIds: ["go.slices.shared-backing-array"],
+      sectionRef: "GO.4",
+      promptMy: "`orig := []int{1, 2, 3, 4}` မှ `sub := orig[0:2]` ယူပြီး `sub = append(sub, 99)` လုပ်လိုက်ရာ `orig` သည် `[1, 2, 99, 4]` ဖြစ်သွားသည်။ ဘာကြောင့်ဖြစ်ပြီး မည်သို့ ကာကွယ်ရမည်နည်း။",
+      options: [
+        "`sub` ၏ capacity (`cap=4`) ကျန်နေသေး၍ `append` က `orig` နှင့် မျှဝေထားသော backing array index 2 ကို overwrite လုပ်လိုက်ခြင်း — full slice expression `orig[0:2:2]` (သို့ `slices.Clone`) ဖြင့် ကာကွယ်ရသည်",
+        "Go တွင် `append` သည် slice အသစ် အမြဲ allocate လုပ်ပေး၍ မဖြစ်နိုင်ပါ",
+        "`int` slice များသည် read-only ဖြစ်၍ဖြစ်သည်",
+        "`orig` ကို pointer မထည့်ခဲ့၍ဖြစ်သည်"
+      ],
+      answer: "`sub` ၏ capacity (`cap=4`) ကျန်နေသေး၍ `append` က `orig` နှင့် မျှဝေထားသော backing array index 2 ကို overwrite လုပ်လိုက်ခြင်း — full slice expression `orig[0:2:2]` (သို့ `slices.Clone`) ဖြင့် ကာကွယ်ရသည်",
+      explainMy: "3-index slice `orig[0:2:2]` သည် `cap=2` ကန့်သတ်ပေးသဖြင့် နောက် `append` လုပ်သည်နှင့် Go runtime က backing array အသစ် allocate လုပ်ပေးပြီး `orig` ကို မထိခိုက်စေပါ။",
+      distractorWhyMy: {
+        "Go တွင် `append` သည် slice အသစ် အမြဲ allocate လုပ်ပေး၍ မဖြစ်နိုင်ပါ": "`len < cap` ဖြစ်နေသရွေ့ ရှိပြီးသား backing array ထဲ တိုက်ရိုက်ရေးသည်။",
+        "`int` slice များသည် read-only ဖြစ်၍ဖြစ်သည်": "Slice elements များ mutable ဖြစ်သည်။",
+        "`orig` ကို pointer မထည့်ခဲ့၍ဖြစ်သည်": "Slice header ထဲတွင် backing array pointer ပါပြီးသားဖြစ်သည်။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QGO.11",
+      type: "spot-the-bug",
+      conceptIds: ["go.control.defer-loop"],
+      sectionRef: "GO.3",
+      promptMy: "Function တစ်ခုထဲရှိ `for _, path := range paths { f, _ := os.Open(path); defer f.Close() }` loop တွင် file 10,000 ဖတ်ရာ `too many open files` error တက်သွားသည်။ Root cause မှာ အဘယ်နည်း။",
+      options: [
+        "`defer` သည် loop iteration အဆုံးတွင် မrun ဘဲ enclosing function return ပြန်မှ run သဖြင့် file descriptors 10,000 လုံး တစ်ပြိုင်နက် ပွင့်နေခြင်း — per-file helper function ခွဲထုတ်ပြီး ၎င်းအတွင်း `defer f.Close()` ရေးရမည်",
+        "`os.Open` သည် file များကို ဘယ်တော့မှ close လုပ်ခွင့်မပေးခြင်း",
+        "Go တွင် loop ထဲ `defer` ရေးလျှင် compile error တက်ခြင်း",
+        "Linux kernel သည် file 10 ခုသာ ဖွင့်ခွင့်ပေးခြင်း"
+      ],
+      answer: "`defer` သည် loop iteration အဆုံးတွင် မrun ဘဲ enclosing function return ပြန်မှ run သဖြင့် file descriptors 10,000 လုံး တစ်ပြိုင်နက် ပွင့်နေခြင်း — per-file helper function ခွဲထုတ်ပြီး ၎င်းအတွင်း `defer f.Close()` ရေးရမည်",
+      explainMy: "`defer` သည် block-scoped မဟုတ်ဘဲ function-scoped ဖြစ်၍ loop ထဲတွင် resources များစွာဖွင့်ပါက helper function ခွဲထုတ်ပြီး iteration တိုင်း ချက်ချင်း close ဖြစ်စေရသည်။",
+      distractorWhyMy: {
+        "`os.Open` သည် file များကို ဘယ်တော့မှ close လုပ်ခွင့်မပေးခြင်း": "`f.Close()` ဖြင့် ပုံမှန် close လုပ်နိုင်သည်။",
+        "Go တွင် loop ထဲ `defer` ရေးလျှင် compile error တက်ခြင်း": "Compile ဖြစ်သော်လည်း runtime FD leak ဖြစ်စေသည်။",
+        "Linux kernel သည် file 10 ခုသာ ဖွင့်ခွင့်ပေးခြင်း": "Default `ulimit -n` သည် 1024+ ဖြစ်ပြီး leak ကြောင့် ပြည့်သွားခြင်းဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QGO.12",
+      type: "ordering",
+      conceptIds: ["go.http.middleware-chain"],
+      sectionRef: "GO.15",
+      promptMy: "HTTP handler panic ဖြစ်လျှင် JSON 500 ပြန်ပေးပြီး ထို 500 status နှင့် `request_id` ကို structured log ဖမ်းမိစေရန် Request ဝင်ရောက်ဖြတ်သန်းရမည့် Middleware အစဉ် (Outer → Inner) အတိုင်း စီပါ။",
+      options: [
+        "Recover (catches panic -> writes 500 JSON)",
+        "RequestID (generates/attaches X-Request-ID to ctx)",
+        "Logging (wraps ResponseWriter & logs status + request_id)"
+      ],
+      answer: [
+        "RequestID (generates/attaches X-Request-ID to ctx)",
+        "Logging (wraps ResponseWriter & logs status + request_id)",
+        "Recover (catches panic -> writes 500 JSON)"
+      ],
+      explainMy: "RequestID (outermost) → Logging → Recover (innermost around mux) စီမှ `Logging` သည် `request_id` ကို ctx မှ ရရှိပြီး `Recover` ရေးလိုက်သော HTTP 500 status code ကိုပါ မှတ်တမ်းတင်နိုင်သည်။",
+      difficulty: "core",
+    },
+    {
+      id: "QGO.13",
+      type: "command-fill",
+      conceptIds: ["go.testing.table-benchmark"],
+      sectionRef: "GO.12",
+      promptMy: "Go module တစ်ခုလုံးရှိ tests + benchmarks များကို heap allocation stats (`allocs/op`) နှင့်တကွ run ရန် command ဖြည့်ပါ- `go test -bench=. ______ ./...`",
+      answer: "-benchmem",
+      acceptableAnswers: ["go test -bench=. -benchmem ./...", "-benchmem ./..."],
+      explainMy: "`-benchmem` သည် benchmark တစ်ခုချင်းစီ၏ `B/op` နှင့် `allocs/op` (GC pressure) ကို ဖော်ပြပေးသည်။",
+      difficulty: "core",
+    },
+    {
+      id: "QGO.14",
+      type: "output-interpret",
+      conceptIds: ["go.concurrency.worker-context"],
+      sectionRef: "GO.9",
+      promptMy: "Go test တစ်ခု run ရာ `WARNING: DATA RACE · Write at 0x00c00012 by goroutine 8 · Previous read at 0x00c00012 by goroutine 7` ဟု ပေါ်လာသည်။ ဘာကို ဆိုလိုပြီး ဘယ်လို ဖြေရှင်းရမည်နည်း။",
+      options: [
+        "Goroutines 2 ခုသည် synchronization မပါဘဲ တူညီသော memory address ကို တစ်ပြိုင်နက် read/write လုပ်နေခြင်း — `sync.Mutex`/`RWMutex`, `sync/atomic`, သို့ channel ownership ဖြင့် synchronize လုပ်ရမည်",
+        "Go compiler bug ဖြစ်၍ `-race` flag ကို ဖြုတ်လိုက်ရုံဖြင့် ပြေလည်သည်",
+        "CPU core များလွန်း၍ `GOMAXPROCS=1` ပေးထားရုံဖြင့် production bug ပျောက်သွားသည်",
+        "Heap memory မလောက်ခြင်းသာ ဖြစ်သည်"
+      ],
+      answer: "Goroutines 2 ခုသည် synchronization မပါဘဲ တူညီသော memory address ကို တစ်ပြိုင်နက် read/write လုပ်နေခြင်း — `sync.Mutex`/`RWMutex`, `sync/atomic`, သို့ channel ownership ဖြင့် synchronize လုပ်ရမည်",
+      explainMy: "Data race သည် undefined behavior (corrupted state သို့ `fatal error: concurrent map writes` crash) ဖြစ်စေ၍ `-race` flag ကို မဖြုတ်ဘဲ proper synchronization ထည့်ရသည်။",
+      distractorWhyMy: {
+        "Go compiler bug ဖြစ်၍ `-race` flag ကို ဖြုတ်လိုက်ရုံဖြင့် ပြေလည်သည်": "`-race` ဖြုတ်လိုက်လျှင် bug ပျောက်မသွားဘဲ production တွင် silent corruption ဖြစ်မည်။",
+        "CPU core များလွန်း၍ `GOMAXPROCS=1` ပေးထားရုံဖြင့် production bug ပျောက်သွားသည်": "Race condition ကို မဖြေရှင်းဘဲ concurrency performance ကိုပါ ဖျက်ဆီးသည်။",
+        "Heap memory မလောက်ခြင်းသာ ဖြစ်သည်": "Memory exhaustion မဟုတ်ဘဲ unsynchronized concurrent access ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QGO.15",
+      type: "mcq",
+      conceptIds: ["go.db.pgx-sql-tx"],
+      sectionRef: "GO.16",
+      promptMy: "`pgx/v5` transaction (`tx, err := pool.Begin(ctx)`) ဖြင့် step 2 ခု (debit + credit) ရေးရာတွင် step 2 fail ဖြစ်လျှင် partial write မကျန်စေရန် idiomatic Go pattern မှာ အဘယ်နည်း။",
+      options: [
+        "`defer tx.Rollback(ctx)` ကို `Begin` ပြီးပြီးချင်း ရေးထားပြီး step အားလုံး အောင်မြင်မှ `return tx.Commit(ctx)` ခေါ်ခြင်း (Commit ပြီးသား tx ပေါ် Rollback ခေါ်လျှင် `pgx.ErrTxClosed` ဖြင့် safe no-op ဖြစ်သည်)",
+        "Error ဖြစ်မှ manually `DELETE` query ပြန် run ခြင်း",
+        "Transaction မသုံးဘဲ SQL string concatenation ဖြင့် တစ်ကြောင်းတည်း ပေါင်းရေးခြင်း",
+        "`tx.Commit(ctx)` ကို `defer` ထဲ ထည့်ထားခြင်း"
+      ],
+      answer: "`defer tx.Rollback(ctx)` ကို `Begin` ပြီးပြီးချင်း ရေးထားပြီး step အားလုံး အောင်မြင်မှ `return tx.Commit(ctx)` ခေါ်ခြင်း (Commit ပြီးသား tx ပေါ် Rollback ခေါ်လျှင် `pgx.ErrTxClosed` ဖြင့် safe no-op ဖြစ်သည်)",
+      explainMy: "`defer tx.Rollback(ctx)` သည် early return သို့ panic ဖြစ်သည့် မည်သည့် error path တွင်မဆို uncommitted transaction ကို အလိုအလျောက် rollback လုပ်ပေးသည်။",
+      distractorWhyMy: {
+        "Error ဖြစ်မှ manually `DELETE` query ပြန် run ခြင်း": "Process crash ဖြစ်လျှင် partial inconsistent data ကျန်ခဲ့မည်။",
+        "Transaction မသုံးဘဲ SQL string concatenation ဖြင့် တစ်ကြောင်းတည်း ပေါင်းရေးခြင်း": "SQL injection vulnerability ဖြစ်စေမည်။",
+        "`tx.Commit(ctx)` ကို `defer` ထဲ ထည့်ထားခြင်း": "Error ဖြစ်ပြီး return ပြန်ချိန်တွင်ပင် partial bad data ကို commit လုပ်မိသွားမည်!"
+      },
+      difficulty: "deep",
     },
   ],
   mockExam: {

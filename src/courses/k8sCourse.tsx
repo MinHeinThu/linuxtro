@@ -49,6 +49,54 @@ function K8sArchDiagram() {
   );
 }
 
+const K8S_TROUBLESHOOT_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. Pod Crash & Probes",
+    tag: "DIAGNOSE",
+    tagTone: "danger",
+    heading: "Pending (Scheduler/PVC) vs CrashLoopBackOff (Exit 1 / OOM 137) vs Unready (Endpoints=0)",
+    bodyMy: "`kubectl describe pod` ၏ Events/Last State (`Exit Code 137 = OOMKilled`) နှင့် `kubectl logs --previous` ကို စစ်ဆေးခြင်းဖြင့် scheduler, image pull, probe, နှင့် app crash ကို ချက်ချင်း ခွဲခြားနိုင်သည်။",
+    kpis: [{ label: "OOM Exit", value: "137 (SIGKILL)", tone: "danger" }, { label: "Logs", value: "--previous" }],
+    diffs: [{ kind: "err", symbol: "!", text: "readinessProbe fail လျှင် Pod Running ပြနေသော်လည်း Service Endpoints empty ဖြစ်၍ 503 တက်သည်" }],
+  },
+  {
+    shortLabel: "2. NetPol & RBAC Verify",
+    tag: "ZERO-TRUST",
+    tagTone: "ok",
+    heading: "Default-Deny NetworkPolicy (+ UDP/53 DNS Egress) & kubectl auth can-i --as=...",
+    bodyMy: "Default-Deny NetworkPolicy ချပြီးနောက် UDP/TCP 53 CoreDNS egress မဖွင့်ပေးပါက Service name resolution fail ဖြစ်မည်။ RBAC ကို `kubectl auth can-i` ဖြင့် positive + negative test နှစ်မျိုးလုံး စစ်ပါ။",
+    kpis: [{ label: "DNS Port", value: "UDP/TCP 53", tone: "ok" }, { label: "RBAC Check", value: "auth can-i" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Deny path ပါ စမ်းသပ်မှ Zero-Trust isolation တကယ်အလုပ်လုပ်ကြောင်း သေချာသည်" }],
+  },
+];
+
+function K8sTroubleshootFlowDiagram() {
+  return (
+    <DiagramStage
+      title="K8sTroubleshootFlowDiagram — Pod Triage (Describe/Logs), PVC/Service & NetPol/RBAC"
+      sectionRef="K.7"
+      steps={K8S_TROUBLESHOOT_STEPS}
+      renderDiagram={(step) => (
+        <svg viewBox="0 0 760 190" role="img" aria-label="Kubernetes troubleshooting pipeline from pod status to network policy and RBAC">
+          {[
+            { t: "1. Describe/Events", s: "Pending · PVC · Image", x: 20, hi: step === 0 },
+            { t: "2. Logs --previous", s: "Exit 1 vs OOM 137", x: 205, hi: step === 0 },
+            { t: "3. Svc & CoreDNS", s: "Endpoints + UDP/53", x: 390, hi: step === 1 },
+            { t: "4. RBAC & NetPol", s: "auth can-i + Deny", x: 575, hi: step === 1 },
+          ].map((b, i) => (
+            <g key={b.t} transform={`translate(${b.x}, 48)`}>
+              <rect width="165" height="90" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="82" y="62" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              {i < 3 ? <line x1="165" y1="45" x2="185" y2="45" stroke="var(--accent)" strokeWidth="2" /> : null}
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
 export const K8S_COURSE: CourseTrack = {
   id: "k8s",
   number: "07",
@@ -174,6 +222,7 @@ export const K8S_COURSE: CourseTrack = {
       titleEn: "Track G: Operations, Troubleshooting & etcd Backup/Restore",
       titleMy: "`describe`/`logs`/`events`, CrashLoopBackOff & ImagePullBackOff Triage, Ephemeral Debug Containers & etcd Snapshots",
       summaryMy: "Production Kubernetes incident များကို စနစ်တကျ debug လုပ်နည်းနှင့် cluster state အားလုံးသိမ်းထားသော **etcd** backup/restore fundamentals ဖြစ်သည်။",
+      diagram: () => <K8sTroubleshootFlowDiagram />,
       deepDiveMy: [
         "**Systematic Pod Triage:** (1) `kubectl get events --sort-by=.lastTimestamp`, (2) `kubectl describe pod <name>` (Pending scheduling, ImagePullBackOff, OOMKilled), (3) `kubectl logs <pod> --previous` (crash ဖြစ်သွားသော container ၏ logs), (4) `kubectl debug -it <pod> --image=busybox` (distroless pods အတွက် ephemeral debug container)။",
         "**etcd Backup & Restore:** `ETCDCTL_API=3 etcdctl snapshot save /backup/etcd.db` ဖြင့် encrypted snapshot ပုံမှန်သိမ်းပြီး disaster ဖြစ်လျှင် `etcdctl snapshot restore` ဖြင့် ပြန်တင်နိုင်ရမည်။",
@@ -258,6 +307,58 @@ export const K8S_COURSE: CourseTrack = {
           animation: { scene: "K8sReconcileLoop2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_k8s_1"],
           capturedOn: "Rocky Linux 9/10",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LK.2",
+      titleMy: "CrashLoopBackOff (OOMKilled), Broken Readiness Probe & Pending PVC Triage Lab",
+      sectionRefs: ["K.1", "K.2", "K.4", "K.7"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LK.2.1",
+          titleMy: "OOMKilled (limit 32Mi), မမှန်သော readinessProbe port (`9999` vs `8080`), နှင့် typos ပါ StorageClass (`gp3-typo`) manifests များကို ပြင်ဆင်အတည်ပြုပါ",
+          setup: "rm -rf /var/tmp/lt_k8s_2 && mkdir -p /var/tmp/lt_k8s_2 && cat <<'EOF' > /var/tmp/lt_k8s_2/broken-app.yaml\ncontainerPort: 8080\nreadinessProbe_port: 9999\nmemory_limit: 32Mi\nstorageClassName: gp3-typo\nEOF",
+          command: "cat <<'EOF' > /var/tmp/lt_k8s_2/fixed-app.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-api\nspec:\n  template:\n    spec:\n      containers:\n        - name: api\n          ports:\n            - containerPort: 8080\n          readinessProbe:\n            httpGet: { path: /healthz, port: 8080 }\n          livenessProbe:\n            httpGet: { path: /livez, port: 8080 }\n          resources:\n            requests: { memory: \"128Mi\", cpu: \"100m\" }\n            limits: { memory: \"256Mi\", cpu: \"500m\" }\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: orders-data\nspec:\n  storageClassName: gp3\n  accessModes: [\"ReadWriteOnce\"]\n  resources:\n    requests: { storage: \"10Gi\" }\nEOF\ngrep -q 'path: /healthz, port: 8080' /var/tmp/lt_k8s_2/fixed-app.yaml && grep -q 'memory: \"256Mi\"' /var/tmp/lt_k8s_2/fixed-app.yaml && grep -q 'storageClassName: gp3$' /var/tmp/lt_k8s_2/fixed-app.yaml && echo 'K8S_TRIAGE_FIXED_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Probe port (`8080`), memory limit (`256Mi`), နှင့် valid `storageClassName: gp3` အားလုံး ကိုက်ညီပြီး `K8S_TRIAGE_FIXED_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "K8S_TRIAGE_FIXED_OK", hintMy: "Probe port, memory limit နှင့် StorageClass ၃ ခုလုံး ပြင်ပြီးဖြစ်ရမည်။" }],
+          traceId: "trace.k8s.audit",
+          animation: { scene: "K8sReconcileLoop2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_k8s_2"],
+          capturedOn: "Rocky Linux 9/10 (offline manifest triage)",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LK.3",
+      titleMy: "Service Selector/DNS Repair, Default-Deny NetworkPolicy (with DNS Egress) & RBAC Lab",
+      sectionRefs: ["K.3", "K.6"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LK.3.1",
+          titleMy: "Mismatched Service selector ကို ညှိပြီး Default-Deny NetworkPolicy (UDP/53 CoreDNS egress ပါဝင်) နှင့် least-privilege Role YAML ကို စစ်ဆေးပါ",
+          setup: "rm -rf /var/tmp/lt_k8s_3 && mkdir -p /var/tmp/lt_k8s_3 && printf 'selector: app=wrong\\nverbs: [\"*\"]\\n' > /var/tmp/lt_k8s_3/net-rbac.yaml",
+          command: "cat <<'EOF' > /var/tmp/lt_k8s_3/net-rbac.yaml\napiVersion: v1\nkind: Service\nmetadata:\n  name: orders-svc\nspec:\n  selector: { app: orders-api }\n  ports: [{ port: 80, targetPort: 8080 }]\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-allow-dns\nspec:\n  podSelector: {}\n  policyTypes: [\"Ingress\", \"Egress\"]\n  egress:\n    - ports:\n        - { protocol: UDP, port: 53 }\n        - { protocol: TCP, port: 53 }\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: config-reader\nrules:\n  - apiGroups: [\"\"]\n    resources: [\"configmaps\"]\n    verbs: [\"get\", \"list\"]\nEOF\ngrep -q 'app: orders-api' /var/tmp/lt_k8s_3/net-rbac.yaml && grep -q 'protocol: UDP, port: 53' /var/tmp/lt_k8s_3/net-rbac.yaml && ! grep -q '\"\\*\"' /var/tmp/lt_k8s_3/net-rbac.yaml && echo 'K8S_NET_RBAC_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Service selector, Default-Deny + DNS port 53 egress, နှင့် wildcard မပါသော least-privilege Role အားလုံး `K8S_NET_RBAC_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "K8S_NET_RBAC_OK", hintMy: "Service selector, UDP/53 DNS egress နှင့် no-wildcard Role ဖြစ်ရမည်။" }],
+          traceId: "trace.k8s.audit",
+          animation: { scene: "K8sReconcileLoop2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_k8s_3"],
+          capturedOn: "Rocky Linux 9/10 (offline policy audit)",
           beyondBook: false,
         },
       ],
@@ -389,6 +490,101 @@ export const K8S_COURSE: CourseTrack = {
         "`kube-scheduler` binary ကို copy ကူးထားရသည်": "Scheduler သည် stateless binary ဖြစ်သည်။"
       },
       difficulty: "deep",
+    },
+    {
+      id: "QK.7",
+      type: "output-interpret",
+      conceptIds: ["k8s.troubleshoot.crashloop-oom"],
+      sectionRef: "K.1",
+      promptMy: "`kubectl describe pod api-7f8b` တွင် `State: Waiting (Reason: CrashLoopBackOff)` နှင့် `Last State: Terminated · Reason: OOMKilled · Exit Code: 137` ဟု ပြနေပါက root cause နှင့် အရင်စစ်ရမည့် အချက်မှာ အဘယ်နည်း။",
+      options: [
+        "Container သည် memory limit ကျော်လွန်သွား၍ Linux kernel OOM killer က SIGKILL (128+9=137) ပို့သတ်လိုက်ခြင်းဖြစ်သည် — memory leak စစ်ပြီး `resources.limits.memory` ကို တကယ့် usage နှင့် ညှိရမည်",
+        "Container image pull credential မှားနေခြင်းဖြစ်သည်",
+        "DNS server ကျနေခြင်းဖြစ်သည်",
+        "Service selector label မကိုက်ခြင်းဖြစ်သည်"
+      ],
+      answer: "Container သည် memory limit ကျော်လွန်သွား၍ Linux kernel OOM killer က SIGKILL (128+9=137) ပို့သတ်လိုက်ခြင်းဖြစ်သည် — memory leak စစ်ပြီး `resources.limits.memory` ကို တကယ့် usage နှင့် ညှိရမည်",
+      explainMy: "`OOMKilled` + Exit Code `137` သည် cgroup memory limit breach ကို ညွှန်ပြပြီး `kubectl logs --previous` နှင့် memory profiling ဖြင့် leak vs under-sized limit ကို ခွဲခြားရသည်။",
+      distractorWhyMy: {
+        "Container image pull credential မှားနေခြင်းဖြစ်သည်": "Image pull failure သည် `ImagePullBackOff` / `ErrImagePull` ပြသည်။",
+        "DNS server ကျနေခြင်းဖြစ်သည်": "DNS failure သည် `OOMKilled` Exit 137 မဖြစ်စေပါ။",
+        "Service selector label မကိုက်ခြင်းဖြစ်သည်": "Selector mismatch သည် Endpoints empty ဖြစ်စေသော်လည်း container ကို OOM kill မလုပ်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QK.8",
+      type: "spot-the-bug",
+      conceptIds: ["k8s.network.service-dns"],
+      sectionRef: "K.3",
+      promptMy: "Namespace တစ်ခုတွင် `policyTypes: [Ingress, Egress]` ပါ Default-Deny `NetworkPolicy` ချပြီးနောက် API pod အတွက် Postgres port 5432 egress ကိုသာ ဖွင့်ပေးလိုက်ရာ `dial tcp: lookup postgres-svc: i/o timeout` တက်နေသည်။ ဘယ် rule ကျန်ခဲ့သနည်း။",
+      options: [
+        "`kube-dns` / CoreDNS သို့ UDP/TCP port 53 egress rule ဖွင့်ပေးရန် ကျန်ခဲ့သဖြင့် pod သည် `postgres-svc` hostname ကို IP သို့ resolve မလုပ်နိုင်တော့ခြင်း",
+        "Pod ကို `privileged: true` မဖွင့်ပေးခဲ့ခြင်း",
+        "`hostNetwork: true` မဖွင့်ပေးခဲ့ခြင်း",
+        "Deployment replicas ကို 10 မတိုးခဲ့ခြင်း"
+      ],
+      answer: "`kube-dns` / CoreDNS သို့ UDP/TCP port 53 egress rule ဖွင့်ပေးရန် ကျန်ခဲ့သဖြင့် pod သည် `postgres-svc` hostname ကို IP သို့ resolve မလုပ်နိုင်တော့ခြင်း",
+      explainMy: "Default-Deny Egress သည် DNS UDP/TCP 53 ကိုပါ ပိတ်ပစ်သဖြင့် `kube-system` CoreDNS pods သို့ port 53 egress rule မဖြစ်မနေ တွဲဖွင့်ပေးရသည်။",
+      distractorWhyMy: {
+        "Pod ကို `privileged: true` မဖွင့်ပေးခဲ့ခြင်း": "DNS resolution အတွက် privileged mode မလိုပါ။",
+        "`hostNetwork: true` မဖွင့်ပေးခဲ့ခြင်း": "Cluster networking isolation ကို ချိုးဖောက်ပြီး မလိုအပ်ပါ။",
+        "Deployment replicas ကို 10 မတိုးခဲ့ခြင်း": "Replica count သည် DNS egress block ကို မဖြေရှင်းပါ။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QK.9",
+      type: "command-fill",
+      conceptIds: ["k8s.troubleshoot.crashloop-oom"],
+      sectionRef: "K.7",
+      promptMy: "CrashLoopBackOff ဖြစ်ပြီး restart ကျသွားသော pod `api-1` ၏ ယခင် crash ဖြစ်ခဲ့သည့် container instance မှ logs ကို ကြည့်ရန် `kubectl logs api-1 ______` flag ကို ဖြည့်ပါ။",
+      answer: "--previous",
+      acceptableAnswers: ["-p", "kubectl logs api-1 --previous", "kubectl logs -p api-1"],
+      explainMy: "`kubectl logs --previous` (သို့ `-p`) သည် လက်ရှိ restart အသစ်မဟုတ်ဘဲ ယခင် crash ဖြစ်သွားသော container ၏ stderr/panic stack trace ကို ပြသပေးသည်။",
+      difficulty: "core",
+    },
+    {
+      id: "QK.10",
+      type: "mcq",
+      conceptIds: ["k8s.storage.pvc-binding"],
+      sectionRef: "K.4",
+      promptMy: "AWS EBS (`ReadWriteOnce`) PVC တစ်ခုကို Deployment `replicas: 3` (worker nodes 3 ခုပေါ် ဖြန့်ထား) တွင် mount လုပ်လိုက်ပါက အဘယ်ကြောင့် pods 2 ခု `ContainerCreating` / `Multi-Attach error` တွင် တစ်နေသနည်း။",
+      options: [
+        "`ReadWriteOnce` (RWO) block volume သည် တစ်ချိန်တည်းတွင် worker node တစ်ခုတည်းပေါ်၌သာ read-write attach လုပ်နိုင်သောကြောင့် — multi-node shared access အတွက် EFS (`ReadWriteMany`) သို့ per-pod StatefulSet `volumeClaimTemplates` သုံးရသည်",
+        "EBS volumes များသည် Kubernetes တွင် လုံးဝ အလုပ်မလုပ်သောကြောင့်",
+        "PVC size 10Gi ထက် ငယ်နေသောကြောင့်",
+        "CoreDNS ကျနေသောကြောင့်"
+      ],
+      answer: "`ReadWriteOnce` (RWO) block volume သည် တစ်ချိန်တည်းတွင် worker node တစ်ခုတည်းပေါ်၌သာ read-write attach လုပ်နိုင်သောကြောင့် — multi-node shared access အတွက် EFS (`ReadWriteMany`) သို့ per-pod StatefulSet `volumeClaimTemplates` သုံးရသည်",
+      explainMy: "Block storage (EBS) သည် RWO ဖြစ်၍ node တစ်ခုတည်းသာ mount ခွင့်ရှိသည်။ Multi-node shared files အတွက် RWX (EFS/NFS) သို့ per-replica PVC (StatefulSet) ကို ရွေးရသည်။",
+      distractorWhyMy: {
+        "EBS volumes များသည် Kubernetes တွင် လုံးဝ အလုပ်မလုပ်သောကြောင့်": "AWS EBS CSI driver ဖြင့် single-node / StatefulSet pods တွင် အသုံးများသည်။",
+        "PVC size 10Gi ထက် ငယ်နေသောကြောင့်": "Multi-Attach error သည် volume size ကြောင့်မဟုတ်ဘဲ RWO accessMode ကြောင့်ဖြစ်သည်။",
+        "CoreDNS ကျနေသောကြောင့်": "Volume attachment controller နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QK.11",
+      type: "mcq",
+      conceptIds: ["k8s.packaging.helm-kustomize"],
+      sectionRef: "K.8",
+      promptMy: "Third-party observability stack (Prometheus/Grafana) install လုပ်ခြင်းနှင့် ကိုယ်ပိုင် app YAML ကို dev/staging/prod environment အလိုက် patch လုပ်ခြင်းအတွက် Helm နှင့် Kustomize ကို မည်သို့ ရွေးချယ်သင့်သနည်း။",
+      options: [
+        "Versioned third-party packaged apps အတွက် Helm (`helm template` စစ်ပြီး `helm upgrade --install --atomic`) နှင့် ကိုယ်ပိုင် template-free env overlays အတွက် Kustomize (`kubectl apply -k`) ကို ရွေးချယ်သင့်သည်",
+        "Plaintext DB passwords များကို Helm `values.yaml` ထဲ commit လုပ်ပြီး Kustomize ကို လုံးဝ မသုံးသင့်ပါ",
+        "Helm သည် Kubernetes 1.30 တွင် ဖျက်သိမ်းလိုက်ပြီ ဖြစ်သည်",
+        "Kustomize သည် Docker Compose ဖိုင်များကိုသာ run နိုင်သည်"
+      ],
+      answer: "Versioned third-party packaged apps အတွက် Helm (`helm template` စစ်ပြီး `helm upgrade --install --atomic`) နှင့် ကိုယ်ပိုင် template-free env overlays အတွက် Kustomize (`kubectl apply -k`) ကို ရွေးချယ်သင့်သည်",
+      explainMy: "Helm သည် versioned release packaging/rollback တွင် အားကောင်းပြီး Kustomize သည် Go template complexity မပါဘဲ clean base/overlay patches ဖန်တီးရာတွင် အားကောင်းသည်။",
+      distractorWhyMy: {
+        "Plaintext DB passwords များကို Helm `values.yaml` ထဲ commit လုပ်ပြီး Kustomize ကို လုံးဝ မသုံးသင့်ပါ": "Plaintext secrets ကို Git ထဲ ဘယ်တော့မှ commit မလုပ်ရပါ။",
+        "Helm သည် Kubernetes 1.30 တွင် ဖျက်သိမ်းလိုက်ပြီ ဖြစ်သည်": "CNCF graduated standard package manager အဖြစ် ဆက်လက်အသုံးပြုနေသည်။",
+        "Kustomize သည် Docker Compose ဖိုင်များကိုသာ run နိုင်သည်": "`kubectl` ထဲတွင် built-in ပါဝင်သော Kubernetes manifest customizer ဖြစ်သည်။"
+      },
+      difficulty: "core",
     },
   ],
   mockExam: {

@@ -189,6 +189,32 @@ export const CAPSTONE_COURSE: CourseTrack = {
         },
       ],
     },
+    {
+      id: "LCAP.2",
+      titleMy: "Cross-Domain Integration Drill: Go Distroless + Terraform State + OIDC Digest + K8s NetPol + SLO DR",
+      sectionRefs: ["CAP.1", "CAP.2", "CAP.3", "CAP.4", "CAP.5", "CAP.6"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LCAP.2.1",
+          titleMy: "Courses 01–09 အားလုံးကို ချိတ်ဆက်သော Release Evidence Contract (Static Go Digest, Locked Terraform Backend, OIDC CI, Restricted K8s + NetPol, 99.9% SLO Burn-Rate & Measured DR RTO/RPO) ကို End-to-End Verify လုပ်ပါ",
+          setup: "rm -rf /var/tmp/lt_cap_2 && mkdir -p /var/tmp/lt_cap_2 && cat <<'EOF' > /var/tmp/lt_cap_2/release-contract.json\n{\"go_image\":\"ghcr.io/kio/tasks-api:latest\",\"tf_backend_encrypted\":false,\"ci_oidc_pinned\":false,\"k8s_restricted_pss\":false,\"k8s_default_deny_netpol\":false,\"slo_burn_rate_multi_window\":false,\"dr_rto_min\":45,\"dr_target_rto_min\":15}\nEOF",
+          command: "python3 - <<'PY'\nimport json, re\nc = {\n  'go_image': 'ghcr.io/kio/tasks-api@sha256:' + 'a'*64,\n  'tf_backend_encrypted': True,\n  'tf_state_locked': True,\n  'ci_oidc_pinned': True,\n  'cosign_verified': True,\n  'k8s_restricted_pss': True,\n  'k8s_default_deny_netpol': True,\n  'k8s_dns_egress_53': True,\n  'slo_burn_rate_multi_window': True,\n  'dr_rto_min': 9,\n  'dr_target_rto_min': 15,\n  'dr_rpo_min': 2,\n  'dr_target_rpo_min': 5\n}\nopen('/var/tmp/lt_cap_2/release-contract.json', 'w').write(json.dumps(c, indent=2))\nassert re.match(r'^.+@sha256:[0-9a-f]{64}$', c['go_image'])\nassert all(c[k] is True for k in ['tf_backend_encrypted','tf_state_locked','ci_oidc_pinned','cosign_verified','k8s_restricted_pss','k8s_default_deny_netpol','k8s_dns_egress_53','slo_burn_rate_multi_window'])\nassert c['dr_rto_min'] <= c['dr_target_rto_min'] and c['dr_rpo_min'] <= c['dr_target_rpo_min']\nprint('CAPSTONE_E2E_INTEGRATION_OK')\nPY",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Go digest, Terraform encrypted+locked state, OIDC+Cosign, K8s Restricted+NetPol(+DNS 53), multi-window burn-rate, နှင့် DR RTO/RPO targets အားလုံး ပြည့်စုံပြီး `CAPSTONE_E2E_INTEGRATION_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "CAPSTONE_E2E_INTEGRATION_OK", hintMy: "Cross-domain release contract checks အားလုံး pass ဖြစ်ရမည်။" }],
+          traceId: "trace.cap.verify",
+          animation: { scene: "CapstoneDeliveryFlow2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_cap_2"],
+          capturedOn: "Rocky Linux 9/10 (E2E release contract verification)",
+          beyondBook: false,
+        },
+      ],
+    },
   ],
   quizzes: [
     {
@@ -251,6 +277,90 @@ export const CAPSTONE_COURSE: CourseTrack = {
         "Kubernetes သည် tag ပါသော image names များကို pull မလုပ်နိုင်သောကြောင့်": "K8s က tags ကို pull လုပ်နိုင်သော်လည်း mutable tag သည် supply-chain risk ရှိသည်။",
         "Digest သုံးလိုက်လျှင် image size 90% သေးသွားသောကြောင့်": "Digest သည် content hash reference သာဖြစ်ပြီး size မပြောင်းပါ။",
         "Cosign သည် Dockerfile ထဲက syntax error များကို အလိုအလျောက် ပြင်ပေးသောကြောင့်": "Cosign သည် artifact signing/verification tool ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QCAP.4",
+      type: "ordering",
+      conceptIds: ["capstone.arch.e2e-integration"],
+      sectionRef: "CAP.1",
+      promptMy: "Capstone End-to-End Production Delivery Lifecycle (C1 → C5) ကို မှန်ကန်သော မှီခိုမှုအစီအစဉ်အတိုင်း စီပါ။",
+      options: [
+        "Deploy digest-pinned workload to K8s (Restricted PSS + Default-Deny NetPol) with Golden Signals",
+        "Provision AWS VPC/RDS/IAM via Terraform encrypted remote state",
+        "Build hardened Go/App distroless containers + sign @sha256 via OIDC CI/CD",
+        "Run SLO burn-rate alert test, DR failover drill & blameless postmortem"
+      ],
+      answer: [
+        "Provision AWS VPC/RDS/IAM via Terraform encrypted remote state",
+        "Build hardened Go/App distroless containers + sign @sha256 via OIDC CI/CD",
+        "Deploy digest-pinned workload to K8s (Restricted PSS + Default-Deny NetPol) with Golden Signals",
+        "Run SLO burn-rate alert test, DR failover drill & blameless postmortem"
+      ],
+      explainMy: "Infra foundation (Terraform) → Immutable signed artifacts (Docker + OIDC CI) → Hardened runtime & telemetry (K8s + OTel) → Continuous resilience verification (SLO + DR + Postmortem)။",
+      difficulty: "core",
+    },
+    {
+      id: "QCAP.5",
+      type: "spot-the-bug",
+      conceptIds: ["capstone.iac.aws-deploy"],
+      sectionRef: "CAP.2",
+      promptMy: "Capstone Milestone C2 → C4 ချိတ်ဆက်ရာတွင် Terraform က RDS instance ကို Private Subnet တွင် ဆောက်ထားပြီး Kubernetes cluster မှ API pods များသည် RDS သို့ ချိတ်ဆက်မရဘဲ timeout ဖြစ်နေသည်။ စစ်ဆေးရမည့် cross-layer network chain မှာ အဘယ်နည်း။",
+      options: [
+        "K8s Egress NetworkPolicy (port 5432 + CoreDNS 53) → AWS VPC Route Table → RDS Security Group inbound rule (K8s worker SG မှ 5432 allow) ၃ လွှာလုံးကို အဆင့်လိုက် စစ်ရမည်",
+        "RDS ကို `publicly_accessible = true` နှင့် `0.0.0.0/0` ဖွင့်လိုက်ရမည်",
+        "API pod ကို `runAsUser: 0` (root) ပြောင်းလိုက်ရမည်",
+        "Terraform state ဖိုင်ကို Git ထဲ commit လုပ်လိုက်ရမည်"
+      ],
+      answer: "K8s Egress NetworkPolicy (port 5432 + CoreDNS 53) → AWS VPC Route Table → RDS Security Group inbound rule (K8s worker SG မှ 5432 allow) ၃ လွှာလုံးကို အဆင့်လိုက် စစ်ရမည်",
+      explainMy: "Multi-layer cloud networking တွင် K8s CNI NetworkPolicy, VPC routing/NACL, နှင့် AWS Security Group ၃ ခုလုံး ခွင့်ပြုမှ packet ရောက်မည်ဖြစ်ပြီး security boundary မဖျက်ဘဲ layer အလိုက် isolate လုပ်စစ်ရသည်။",
+      distractorWhyMy: {
+        "RDS ကို `publicly_accessible = true` နှင့် `0.0.0.0/0` ဖွင့်လိုက်ရမည်": "Critical database exposure violation ဖြစ်သည်။",
+        "API pod ကို `runAsUser: 0` (root) ပြောင်းလိုက်ရမည်": "UID 0 သည် network routing/firewall rules ကို မကျော်နိုင်ဘဲ Restricted PSS ကို ချိုးဖောက်သည်။",
+        "Terraform state ဖိုင်ကို Git ထဲ commit လုပ်လိုက်ရမည်": "Secret exposure risk ဖြစ်ပြီး networking နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QCAP.6",
+      type: "output-interpret",
+      conceptIds: ["capstone.dr.failover-drill"],
+      sectionRef: "CAP.5",
+      promptMy: "Capstone DR Failover Drill တွင် Target RTO = 15 min, Target RPO = 5 min သတ်မှတ်ထားရာ တကယ်စမ်းသပ်ချိန် Measured RTO = 28 min (DNS TTL 1800s ကြောင့်) နှင့် Measured RPO = 1 min ရရှိခဲ့သည်။ ဘယ်လို အကဲဖြတ်ပြီး ဘာပြင်ရမည်နည်း။",
+      options: [
+        "RPO (1m <= 5m) PASS ဖြစ်သော်လည်း RTO (28m > 15m) FAIL ဖြစ်သည် — Route 53 failover record TTL ကို 60s သို့ လျှော့ချပြီး automated health-check failover + re-drill လုပ်ရမည်",
+        "RPO ကောင်းနေ၍ DR drill တစ်ခုလုံး PASS ဟု မှတ်ယူနိုင်သည်",
+        "Target RTO ကို 60 minutes သို့ ခိုးပြောင်းလိုက်ရုံသာ",
+        "Database backups များကို ပိတ်လိုက်ရမည်"
+      ],
+      answer: "RPO (1m <= 5m) PASS ဖြစ်သော်လည်း RTO (28m > 15m) FAIL ဖြစ်သည် — Route 53 failover record TTL ကို 60s သို့ လျှော့ချပြီး automated health-check failover + re-drill လုပ်ရမည်",
+      explainMy: "DR drill ၏ အနှစ်သာရမှာ 1800s DNS TTL ကဲ့သို့ hidden bottleneck ကို outage မဖြစ်ခင် တွေ့ရှိပြင်ဆင်ပြီး target RTO/RPO နှစ်ခုလုံး ပြည့်မီသည်အထိ ပြန်စမ်းသပ်ခြင်းဖြစ်သည်။",
+      distractorWhyMy: {
+        "RPO ကောင်းနေ၍ DR drill တစ်ခုလုံး PASS ဟု မှတ်ယူနိုင်သည်": "RTO target ကျော်နေသရွေ့ failover SLA မပြည့်မီပါ။",
+        "Target RTO ကို 60 minutes သို့ ခိုးပြောင်းလိုက်ရုံသာ": "Business SLA requirement ကို မပြင်ဘဲ system bottleneck (DNS TTL) ကို ပြင်ရမည်။",
+        "Database backups များကို ပိတ်လိုက်ရမည်": "RPO ကို ဖျက်ဆီးမည်။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QCAP.7",
+      type: "mcq",
+      conceptIds: ["capstone.ops.cold-fix-triage"],
+      sectionRef: "CAP.6",
+      promptMy: "Final Cold-Fix Gate တွင် production API သည် 502/503 error rate 40% တက်နေပြီး pod restarts တိုးနေသည်။ SRE Incident Response အရ ပထမဆုံး လုပ်ဆောင်ရမည့် လမ်းကြောင်း အမှန်မှာ အဘယ်နည်း။",
+      options: [
+        "Recent deploy/change စစ်ပြီး user impact မြန်မြန်လျှော့ရန် safe rollback/mitigation ဆုံးဖြတ်ရင်း တစ်ပြိုင်နက် `kubectl describe`/`logs --previous` + `trace_id` ဖြင့် root cause အထောက်အထား စုဆောင်းခြင်း",
+        "Cluster nodes အားလုံးကို ချက်ချင်း `terraform destroy` လုပ်ခြင်း",
+        "Production pod ထဲ SSH ဝင်ပြီး source code ကို live hot-edit လုပ်ခြင်း",
+        "Alerts အားလုံး silence လုပ်ပြီး နောက်နေ့မှ ကြည့်ခြင်း"
+      ],
+      answer: "Recent deploy/change စစ်ပြီး user impact မြန်မြန်လျှော့ရန် safe rollback/mitigation ဆုံးဖြတ်ရင်း တစ်ပြိုင်နက် `kubectl describe`/`logs --previous` + `trace_id` ဖြင့် root cause အထောက်အထား စုဆောင်းခြင်း",
+      explainMy: "Mitigate user impact first (rollback/traffic shift) while preserving diagnostic evidence (`describe`, `--previous`, `trace_id`) သည် real-world SRE cold-fix mastery ၏ အဓိက စံနှုန်းဖြစ်သည်။",
+      distractorWhyMy: {
+        "Cluster nodes အားလုံးကို ချက်ချင်း `terraform destroy` လုပ်ခြင်း": "Outage ကို 100% total loss ဖြစ်စေမည်။",
+        "Production pod ထဲ SSH ဝင်ပြီး source code ကို live hot-edit လုပ်ခြင်း": "Immutable artifact + GitOps drift ဖြစ်စေပြီး restart ကျလျှင် ပျောက်သွားမည်။",
+        "Alerts အားလုံး silence လုပ်ပြီး နောက်နေ့မှ ကြည့်ခြင်း": "40% 5xx outage ကို လျစ်လျူရှုခြင်းဖြစ်သည်။"
       },
       difficulty: "core",
     },

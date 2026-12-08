@@ -49,6 +49,54 @@ function SreObservabilityDiagram() {
   );
 }
 
+const SRE_INCIDENT_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. Multi-Window Burn Rate",
+    tag: "PAGE GATE",
+    tagTone: "danger",
+    heading: "5m + 1h Burn Rate > 14.4x → Fast Page (2% Budget Burned in 1h)",
+    bodyMy: "Short window (5m) နှင့် long window (1h) နှစ်ခုလုံး error budget burn rate threshold ကျော်မှ page လုပ်ခြင်းဖြင့် brief blip false positives ကို ဖယ်ရှားပြီး real outage ကို မြန်မြန်သိနိုင်သည်။",
+    kpis: [{ label: "Fast Burn", value: "14.4x (5m & 1h)", tone: "danger" }, { label: "Budget/hr", value: "2% consumed" }],
+    diffs: [{ kind: "err", symbol: "!", text: "CPU spike ထက် user-facing 5xx / p99 symptom ကိုသာ page လုပ်သည်" }],
+  },
+  {
+    shortLabel: "2. Trace-Log Correlation & Postmortem",
+    tag: "MITIGATE → RCA",
+    tagTone: "ok",
+    heading: "Mitigate First (Rollback/Failover) → Correlate trace_id → Blameless Postmortem",
+    bodyMy: "Incident Commander ဦးဆောင်၍ user impact ကို အရင် mitigate (rollback/failover) လုပ်ပြီးနောက် `trace_id` ဖြင့် root span + structured logs ကို ချိတ်ဆက်ကာ owner + due-date ပါ blameless postmortem ရေးသည်။",
+    kpis: [{ label: "Order", value: "Mitigate → RCA", tone: "ok" }, { label: "Link Key", value: "trace_id" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Action item တိုင်းတွင် single owner + tracking ticket + due date ပါရသည်" }],
+  },
+];
+
+function SreIncidentBurnRateDiagram() {
+  return (
+    <DiagramStage
+      title="SreIncidentBurnRateDiagram — Multi-Window Burn-Rate Alert → Incident Roles → Blameless Postmortem"
+      sectionRef="S.5"
+      steps={SRE_INCIDENT_STEPS}
+      renderDiagram={(step) => (
+        <svg viewBox="0 0 760 190" role="img" aria-label="SRE burn-rate alerting to incident response and blameless postmortem lifecycle">
+          {[
+            { t: "1. PromQL Ratio", s: "5xx / total (5m,1h)", x: 20, hi: step === 0 },
+            { t: "2. Burn Alert", s: "rate > 14.4x → Page", x: 205, hi: step === 0 },
+            { t: "3. IC + Mitigate", s: "Rollback · trace_id", x: 390, hi: step === 1 },
+            { t: "4. Postmortem", s: "Systemic Fix + Due", x: 575, hi: step === 1 },
+          ].map((b, i) => (
+            <g key={b.t} transform={`translate(${b.x}, 48)`}>
+              <rect width="165" height="90" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="82" y="62" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              {i < 3 ? <line x1="165" y1="45" x2="185" y2="45" stroke="var(--accent)" strokeWidth="2" /> : null}
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
 export const SRE_COURSE: CourseTrack = {
   id: "sre",
   number: "08",
@@ -137,6 +185,7 @@ export const SRE_COURSE: CourseTrack = {
       titleEn: "Tracks 7 & 8: Grafana Dashboards-as-Code & Alertmanager Burn-Rate Alerting",
       titleMy: "Grafana RBAC & Provisioned Dashboards, Alertmanager Routing/Inhibition/Silencing & Multi-Window Multi-Burn-Rate Alerts",
       summaryMy: "Dashboards များကို UI မှာ လက်ဖြင့် မဆွဲဘဲ Git ထဲ JSON/Helm dashboards-as-code ထားပြီး **Alertmanager** တွင် multi-window **Burn Rate** alerts ဖြင့် precision alerting လုပ်ရမည်။",
+      diagram: () => <SreIncidentBurnRateDiagram />,
       deepDiveMy: [
         "**Grafana Security & As-Code:** Provisioned JSON dashboards in Git (zero secrets in dashboard JSON!), least-privilege Viewer/Editor **RBAC**, နှင့် scoped data-source permissions။",
         "**Alertmanager:** Routing tree (critical → PagerDuty, warning → Slack), Inhibition rules (cluster down ဖြစ်လျှင် individual pod alerts များ mute), နှင့် **audited silences** (ဘယ်သူက ဘာကြောင့် alert ကို silence လုပ်လိုက်သလဲ immutable log ကျန်)။",
@@ -221,6 +270,58 @@ export const SRE_COURSE: CourseTrack = {
           animation: { scene: "SreTelemetrySlo2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_sre_1"],
           capturedOn: "Rocky Linux 9/10",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LS.2",
+      titleMy: "PromQL Golden Signals (p99 & 5xx Ratio) + Multi-Window Burn-Rate Alert Rule Lab",
+      sectionRefs: ["S.1", "S.2", "S.5"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LS.2.1",
+          titleMy: "Noisy CPU alert ကို 99.9% SLO Multi-Window Burn-Rate (5m + 1h > 14.4 * 0.001) နှင့် p99 latency PromQL recording rule အဖြစ် ပြောင်းလဲစစ်ဆေးပါ",
+          setup: "rm -rf /var/tmp/lt_sre_2 && mkdir -p /var/tmp/lt_sre_2 && printf 'alert: HighCPU\\nexpr: node_cpu > 80\\n' > /var/tmp/lt_sre_2/alerts.yaml",
+          command: "cat <<'EOF' > /var/tmp/lt_sre_2/alerts.yaml\ngroups:\n  - name: api-slo-rules\n    rules:\n      - record: api:http_request_duration_seconds:p99\n        expr: histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))\n      - alert: ApiHighErrorBudgetBurnFast\n        expr: |\n          (sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m])) > (14.4 * 0.001))\n          and\n          (sum(rate(http_requests_total{status=~\"5..\"}[1h])) / sum(rate(http_requests_total[1h])) > (14.4 * 0.001))\n        for: 2m\n        labels: { severity: page }\nEOF\ngrep -q 'histogram_quantile(0.99' /var/tmp/lt_sre_2/alerts.yaml && grep -q '14.4 \\* 0.001' /var/tmp/lt_sre_2/alerts.yaml && grep -q '\\[1h\\]' /var/tmp/lt_sre_2/alerts.yaml && echo 'SRE_BURN_RATE_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "p99 histogram_quantile recording rule နှင့် 5m+1h multi-window burn-rate alert rule မှန်ကန်ပြီး `SRE_BURN_RATE_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "SRE_BURN_RATE_OK", hintMy: "histogram_quantile(0.99) နှင့် 5m+1h multi-window 14.4x burn rate ပါဝင်ရမည်။" }],
+          traceId: "trace.sre.slo",
+          animation: { scene: "SreTelemetrySlo2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_sre_2"],
+          capturedOn: "Rocky Linux 9/10 (PromQL rule audit)",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LS.3",
+      titleMy: "OpenTelemetry `trace_id` Log-Span Correlation & Blameless Incident Postmortem Lab",
+      sectionRefs: ["S.4", "S.7"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LS.3.1",
+          titleMy: "Slow request `trace_id` ဖြင့် structured log နှင့် OTel span ကို correlate လုပ်ပြီး owner + due_date ပါ blameless postmortem JSON ကို validate လုပ်ပါ",
+          setup: "rm -rf /var/tmp/lt_sre_3 && mkdir -p /var/tmp/lt_sre_3 && printf '{\"trace_id\":\"tr-991\",\"service\":\"api\",\"status\":504,\"msg\":\"db pool timeout\"}\\n' > /var/tmp/lt_sre_3/logs.jsonl && printf '{\"trace_id\":\"tr-991\",\"span\":\"pgx.query\",\"duration_ms\":3120}\\n' > /var/tmp/lt_sre_3/spans.jsonl",
+          command: "python3 - <<'PY'\nimport json\nlog = json.load(open('/var/tmp/lt_sre_3/logs.jsonl'))\nspan = json.load(open('/var/tmp/lt_sre_3/spans.jsonl'))\nassert log['trace_id'] == span['trace_id'] and span['duration_ms'] > 3000\npm = {\n  'incident_id': 'INC-2026-042',\n  'blameless': True,\n  'correlated_trace_id': log['trace_id'],\n  'mitigation': 'Rolled back v2.4 and increased pgxpool MaxConns',\n  'action_items': [{'task': 'Add connection pool saturation alert', 'owner': 'sre-team', 'due_date': '2026-12-20'}]\n}\nassert pm['blameless'] and pm['action_items'][0]['owner'] and pm['action_items'][0]['due_date']\nprint('OTEL_CORRELATED_POSTMORTEM_OK')\nPY",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "`trace_id` correlation နှင့် owner + due_date ပါ blameless postmortem validation အောင်မြင်၍ `OTEL_CORRELATED_POSTMORTEM_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "OTEL_CORRELATED_POSTMORTEM_OK", hintMy: "Log+span trace_id ကိုက်ညီပြီး action item တွင် owner + due_date ပါရမည်။" }],
+          traceId: "trace.sre.slo",
+          animation: { scene: "SreTelemetrySlo2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_sre_3"],
+          capturedOn: "Rocky Linux 9/10 (OTel & postmortem verification)",
           beyondBook: false,
         },
       ],
@@ -331,6 +432,80 @@ export const SRE_COURSE: CourseTrack = {
         "Error budget ကို အမြဲ 100% ဖြစ်အောင် အလိုအလျောက် ပြင်ပေးသောကြောင့်": "Alerting သည် outage ကို ဖော်ထုတ်ပေးရုံသာဖြစ်ပြီး auto-fix မဟုတ်ပါ။"
       },
       difficulty: "deep",
+    },
+    {
+      id: "QS.6",
+      type: "spot-the-bug",
+      conceptIds: ["sre.promql.latency-errors"],
+      sectionRef: "S.2",
+      promptMy: "PromQL query `histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m]))` ကို multi-pod API service ပေါ် run ရာ cluster တစ်ခုလုံး၏ aggregate p99 မရဘဲ instance တစ်ခုချင်းစီ ခွဲထွက်နေသည်။ မည်သည့် aggregation clause လိုအပ်သနည်း။",
+      options: [
+        "`sum by (le) (rate(http_request_duration_seconds_bucket[5m]))` ဖြင့် `le` bucket label ကို ချန်၍ pods အားလုံးကို အရင်ပေါင်း (sum) ပြီးမှ `histogram_quantile` တွက်ရသည်",
+        "`avg(http_request_duration_seconds_bucket)` ဖြင့် `le` label ကို ဖျက်ပစ်ရသည်",
+        "`rate()` ကို ဖယ်ပြီး raw counter ကို တိုက်ရိုက်ထည့်ရသည်",
+        "`user_id` label ကို `by (user_id)` ထည့်ပေးရသည်"
+      ],
+      answer: "`sum by (le) (rate(http_request_duration_seconds_bucket[5m]))` ဖြင့် `le` bucket label ကို ချန်၍ pods အားလုံးကို အရင်ပေါင်း (sum) ပြီးမှ `histogram_quantile` တွက်ရသည်",
+      explainMy: "Prometheus histogram quantiles ကို pods အများကြီးပေါ် aggregate လုပ်ရန် `le` (less-than-or-equal bucket) label ကို ထိန်းထားပြီး `sum by (le)` လုပ်မှ မှန်ကန်သော p99 ရသည်။",
+      distractorWhyMy: {
+        "`avg(http_request_duration_seconds_bucket)` ဖြင့် `le` label ကို ဖျက်ပစ်ရသည်": "`le` label ပျောက်သွားလျှင် `histogram_quantile` တွက်မရပါ။",
+        "`rate()` ကို ဖယ်ပြီး raw counter ကို တိုက်ရိုက်ထည့်ရသည်": "Cumulative counter ပေါ် rate window မသုံးလျှင် process start ကတည်းက ပျမ်းမျှသာ ဖြစ်သွားမည်။",
+        "`user_id` label ကို `by (user_id)` ထည့်ပေးရသည်": "High-cardinality explosion ဖြစ်စေမည်။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QS.7",
+      type: "output-interpret",
+      conceptIds: ["sre.tracing.otel-correlation"],
+      sectionRef: "S.4",
+      promptMy: "User checkout request တစ်ခု 3.2s ကြာသွားသည်ကို debug လုပ်ရာ API log တွင် `trace_id=tr-991` ပါပြီး OpenTelemetry trace waterfall တွင် `api-handler (3200ms) → pgx.query (3120ms)` ဟု ပြနေသည်။ ဘယ်အလွှာကို အရင် troubleshoot လုပ်သင့်သနည်း။",
+      options: [
+        "Database query / connection pool (`pgx.query` က 3120ms/3200ms = 97.5% latency ယူနေ၍ slow SQL/index/pool contention ကို အရင်စစ်ရမည်)",
+        "Frontend CSS rendering ကို အရင်ပြင်ရမည်",
+        "DNS TTL ကို ပြောင်းရမည်",
+        "TLS certificate သက်တမ်းကို တိုးရမည်"
+      ],
+      answer: "Database query / connection pool (`pgx.query` က 3120ms/3200ms = 97.5% latency ယူနေ၍ slow SQL/index/pool contention ကို အရင်စစ်ရမည်)",
+      explainMy: "Distributed tracing နှင့် log `trace_id` correlation သည် request latency ၏ critical path bottleneck (`pgx.query` 97.5%) ကို စက္ကန့်ပိုင်းအတွင်း တိကျစွာ ညွှန်ပြပေးသည်။",
+      distractorWhyMy: {
+        "Frontend CSS rendering ကို အရင်ပြင်ရမည်": "Server-side DB span latency နှင့် မဆိုင်ပါ။",
+        "DNS TTL ကို ပြောင်းရမည်": "Bottleneck သည် `pgx.query` span ထဲတွင် ဖြစ်နေသည်။",
+        "TLS certificate သက်တမ်းကို တိုးရမည်": "Certificate expiry နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QS.8",
+      type: "command-fill",
+      conceptIds: ["sre.slo.error-budget"],
+      sectionRef: "S.6",
+      promptMy: "30-day window (43,200 minutes) အတွက် Availability SLO `99.95%` သတ်မှတ်ပါက ခွင့်ပြုထားသော Error Budget သည် မိနစ်မည်မျှ (`minutes`) ဖြစ်သနည်း (ဂဏန်းဖြင့်သာ ဖြေပါ)။",
+      answer: "21.6",
+      acceptableAnswers: ["21.6 minutes", "21.6m", "21.6 min"],
+      explainMy: "`43,200 × (1 - 0.9995) = 43,200 × 0.0005 = 21.6 minutes` ဖြစ်သည်။ (`99.9%` ၏ 43.2m ထက် တစ်ဝက်တိတိ နည်းသွားသည်)။",
+      difficulty: "core",
+    },
+    {
+      id: "QS.9",
+      type: "mcq",
+      conceptIds: ["sre.logging.pii-redaction"],
+      sectionRef: "S.3",
+      promptMy: "Production structured JSON logs များကို centralized log backend (Loki/CloudWatch) သို့ မပို့မီ OpenTelemetry Collector / logging middleware တွင် မဖြစ်မနေ လုပ်ရမည့် security step မှာ အဘယ်နည်း။",
+      options: [
+        "`Authorization` headers, JWTs, API keys, passwords, နှင့် PII fields များကို ingest pipeline တွင် automated redaction/scrubbing လုပ်ပြီး seeded secret test ဖြင့် စစ်ဆေးခြင်း",
+        "Debug mode ဖွင့်ပြီး raw HTTP request bodies အားလုံးကို plaintext သိမ်းထားခြင်း",
+        "Log များကို JSON အစား unstructured multi-line print ဖြင့်သာ ထုတ်ခြင်း",
+        "Log retention ကို ဖျက်ပစ်ပြီး logging လုံးဝ ပိတ်ထားခြင်း"
+      ],
+      answer: "`Authorization` headers, JWTs, API keys, passwords, နှင့် PII fields များကို ingest pipeline တွင် automated redaction/scrubbing လုပ်ပြီး seeded secret test ဖြင့် စစ်ဆေးခြင်း",
+      explainMy: "Unredacted centralized logs များသည် high-impact credential/PII breach vector ဖြစ်၍ pipeline-level redaction နှင့် automated negative tests မဖြစ်မနေ လိုအပ်သည်။",
+      distractorWhyMy: {
+        "Debug mode ဖွင့်ပြီး raw HTTP request bodies အားလုံးကို plaintext သိမ်းထားခြင်း": "Passwords နှင့် tokens များ log storage ထဲ ပေါက်ကြားစေမည်။",
+        "Log များကို JSON အစား unstructured multi-line print ဖြင့်သာ ထုတ်ခြင်း": "Structured JSON သည် field-level redaction နှင့် `trace_id` query အတွက် ပိုကောင်းသည်။",
+        "Log retention ကို ဖျက်ပစ်ပြီး logging လုံးဝ ပိတ်ထားခြင်း": "Observability နှင့် security audit trail ပျောက်ဆုံးသွားမည်။"
+      },
+      difficulty: "core",
     },
   ],
   mockExam: {

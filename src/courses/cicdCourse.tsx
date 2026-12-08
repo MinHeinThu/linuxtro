@@ -421,6 +421,61 @@ export const CICD_COURSE: CourseTrack = {
         },
       ],
     },
+    {
+      id: "LC.3",
+      titleMy: "SBOM Integrity, Trivy CRITICAL Gate & OIDC Least-Privilege Workflow Lab",
+      sectionRefs: ["CI.2", "CI.3", "CI.6"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LC.3.1",
+          titleMy: "SBOM artifact + Trivy CRITICAL fail-closed gate + OIDC `id-token: write` least-privilege workflow ကို ရေးသားစစ်ဆေးပါ",
+          setup: "rm -rf /var/tmp/lt_ci_3 && mkdir -p /var/tmp/lt_ci_3 && printf '{\"critical\":1,\"high\":0}\\n' > /var/tmp/lt_ci_3/trivy-report.json",
+          command: "cat <<'EOF' > /var/tmp/lt_ci_3/release.yml\npermissions:\n  contents: read\n  id-token: write\njobs:\n  supply_chain:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Generate SBOM & Verify Digest\n        run: echo \"syft packages dir:. -o cyclonedx-json > sbom.json\"\n      - name: Trivy Gate\n        run: echo \"trivy image --exit-code 1 --severity CRITICAL $IMAGE_DIGEST\"\nEOF\npython3 -c \"import json; r=json.load(open('/var/tmp/lt_ci_3/trivy-report.json')); print('TRIVY_GATE_BLOCKED' if r['critical']>0 else 'TRIVY_PASS')\" && grep -q 'id-token: write' /var/tmp/lt_ci_3/release.yml && grep -qE '@[0-9a-f]{40}' /var/tmp/lt_ci_3/release.yml && echo 'CICD_SUPPLY_CHAIN_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Trivy CRITICAL=1 ကို gate က block (`TRIVY_GATE_BLOCKED`) ပြီး 40-char SHA pinned OIDC workflow ဖြစ်ကြောင်း `CICD_SUPPLY_CHAIN_OK` ထွက်မည်လား။",
+          expect: [
+            { kind: "contains", value: "TRIVY_GATE_BLOCKED", hintMy: "CRITICAL CVE ရှိလျှင် fail-closed block ဖြစ်ရမည်။" },
+            { kind: "contains", value: "CICD_SUPPLY_CHAIN_OK", hintMy: "OIDC permissions နှင့် 40-char SHA pin ပါဝင်ရမည်။" },
+          ],
+          traceId: "trace.cicd.audit",
+          animation: { scene: "CicdPipelineGate2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_ci_3"],
+          capturedOn: "Rocky Linux 9/10 (offline workflow & gate test)",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LC.4",
+      titleMy: "Canary Rollout Approval & Automated Metric Rollback Simulation Lab",
+      sectionRefs: ["CI.4", "CI.5"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LC.4.1",
+          titleMy: "5% Canary error rate (`2.4% > 1.0%` threshold) တက်လာချိန် automated rollback trigger လုပ်ပြီး post-deploy smoke log စစ်ဆေးပါ",
+          setup: "rm -rf /var/tmp/lt_ci_4 && mkdir -p /var/tmp/lt_ci_4 && printf '{\"version\":\"v2.1\",\"canary_5xx_pct\":2.4,\"threshold_pct\":1.0,\"approved\":true}\\n' > /var/tmp/lt_ci_4/canary.json",
+          command: "python3 - <<'PY'\nimport json\nc = json.load(open('/var/tmp/lt_ci_4/canary.json'))\nassert c['approved'] is True\naction = 'AUTO_ROLLBACK_TO_V2_0' if c['canary_5xx_pct'] > c['threshold_pct'] else 'PROMOTE_100_PCT'\nassert action == 'AUTO_ROLLBACK_TO_V2_0'\nprint('CANARY_DECISION=' + action)\nPY",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Canary 5xx error rate သည် threshold 1.0% ထက် ကျော်လွန်နေသဖြင့် `CANARY_DECISION=AUTO_ROLLBACK_TO_V2_0` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "CANARY_DECISION=AUTO_ROLLBACK_TO_V2_0", hintMy: "Error threshold ကျော်လျှင် auto-rollback ဆုံးဖြတ်ရမည်။" }],
+          traceId: "trace.cicd.audit",
+          animation: { scene: "CicdPipelineGate2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_ci_4"],
+          capturedOn: "Rocky Linux 9/10 (canary rollback simulation)",
+          beyondBook: false,
+        },
+      ],
+    },
   ],
   quizzes: [
     {
@@ -567,6 +622,88 @@ export const CICD_COURSE: CourseTrack = {
         "Manual SSH git pull": "Unautomated, risky deployment method ဖြစ်သည်။",
         "Deleting the database": "Data loss ဖြစ်စေမည်။",
         "Disabling HTTPS": "Security vulnerability ဖြစ်စေမည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QCI.8",
+      type: "ordering",
+      conceptIds: ["cicd.deploy.rollback-approval"],
+      sectionRef: "CI.4",
+      promptMy: "SLSA / DevSecOps secure release pipeline ၏ မှန်ကန်သော အဆင့်အစီအစဉ်အတိုင်း စီပါ။",
+      options: [
+        "Canary 5% rollout & automated rollback gate",
+        "Build immutable artifact (@sha256) + SBOM & Trivy scan",
+        "Sign digest (Cosign) + Production environment approval"
+      ],
+      answer: [
+        "Build immutable artifact (@sha256) + SBOM & Trivy scan",
+        "Sign digest (Cosign) + Production environment approval",
+        "Canary 5% rollout & automated rollback gate"
+      ],
+      explainMy: "Build-once artifact + vulnerability gate → cryptographic signing + approval → progressive canary rollout & rollback သည် production delivery risk ကို အနည်းဆုံးဖြစ်စေသည်။",
+      difficulty: "core",
+    },
+    {
+      id: "QCI.9",
+      type: "spot-the-bug",
+      conceptIds: ["cicd.security.oidc"],
+      sectionRef: "CI.3",
+      promptMy: "AWS IAM OIDC Trust Policy တွင် `\"StringLike\": { \"token.actions.githubusercontent.com:sub\": \"repo:myorg/*\" }` ဟု wildcard ပေးထားခြင်း၏ security flaw မှာ အဘယ်နည်း။",
+      options: [
+        "Org ထဲရှိ မည်သည့် repo နှင့် မည်သည့် feature/PR branch ကမဆို production deploy IAM role ကို assume လုပ်နိုင်သွားမည် — `repo:myorg/app:ref:refs/heads/main` (သို့ `environment:prod`) ဟု တိတိကျကျ scope ကန့်သတ်ရမည်",
+        "OIDC tokens များသည် wildcard ပါလျှင် ဘယ်တော့မှ expire မဖြစ်တော့ပါ",
+        "GitHub Actions သည် `StringLike` ကို မပံ့ပိုးပါ",
+        "AWS IAM တွင် `sub` claim မရှိပါ"
+      ],
+      answer: "Org ထဲရှိ မည်သည့် repo နှင့် မည်သည့် feature/PR branch ကမဆို production deploy IAM role ကို assume လုပ်နိုင်သွားမည် — `repo:myorg/app:ref:refs/heads/main` (သို့ `environment:prod`) ဟု တိတိကျကျ scope ကန့်သတ်ရမည်",
+      explainMy: "Over-broad OIDC `sub` claim wildcards များသည် untrusted repo/branch မှ production cloud takeover ဖြစ်နိုင်သည့် အဓိက OIDC misconfiguration ဖြစ်သည်။",
+      distractorWhyMy: {
+        "OIDC tokens များသည် wildcard ပါလျှင် ဘယ်တော့မှ expire မဖြစ်တော့ပါ": "Token TTL သည် short-lived ပဲဖြစ်သော်လည်း unauthorized callers များ assume ခွင့်ရသွားမည်။",
+        "GitHub Actions သည် `StringLike` ကို မပံ့ပိုးပါ": "AWS IAM trust policy condition operator ဖြစ်သည်။",
+        "AWS IAM တွင် `sub` claim မရှိပါ": "`sub` claim သည် GitHub OIDC subject identity အဓိက field ဖြစ်သည်။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QCI.10",
+      type: "mcq",
+      conceptIds: ["cicd.supplychain.sbom-trivy"],
+      sectionRef: "CI.2",
+      promptMy: "CI pipeline တွင် Trivy vulnerability scanner က CRITICAL CVE တွေ့သော်လည်း step ပေါ်တွင် `continue-on-error: true` ထည့်ထားပါက ဘာပြဿနာဖြစ်မည်နည်း။",
+      options: [
+        "Security gate သည် fail-open ဖြစ်သွားပြီး CRITICAL vulnerability ပါသော artifact သည် production သို့ အတားအဆီးမရှိ ဆက်တက်သွားမည်",
+        "Build speed 5 ဆ မြန်သွားမည်",
+        "Trivy သည် CVE များကို အလိုအလျောက် patch လုပ်ပေးမည်",
+        "SBOM ဖိုင် size သေးသွားမည်"
+      ],
+      answer: "Security gate သည် fail-open ဖြစ်သွားပြီး CRITICAL vulnerability ပါသော artifact သည် production သို့ အတားအဆီးမရှိ ဆက်တက်သွားမည်",
+      explainMy: "Release security gates များသည် fail-closed (`--exit-code 1`, no `continue-on-error`) ဖြစ်ရမည်ဖြစ်ပြီး exception လိုအပ်ပါက time-bound VEX/ignore entry ဖြင့် auditable ခွင့်ပြုရသည်။",
+      distractorWhyMy: {
+        "Build speed 5 ဆ မြန်သွားမည်": "Speed နှင့် မဆိုင်ပါ။",
+        "Trivy သည် CVE များကို အလိုအလျောက် patch လုပ်ပေးမည်": "Scanner သာဖြစ်ပြီး auto-patcher မဟုတ်ပါ။",
+        "SBOM ဖိုင် size သေးသွားမည်": "SBOM size နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QCI.11",
+      type: "mcq",
+      conceptIds: ["cicd.ops.telemetry-logs"],
+      sectionRef: "CI.5",
+      promptMy: "CI/CD deployment ပြီးပြီးချင်း post-deploy verification တွင် HTTP `200 OK` smoke check အပြင် 12-factor structured logs များကို ဘာကြောင့် စစ်ဆေးသင့်သနည်း။",
+      options: [
+        "Background workers/DB migrations/secret-redaction errors များသည် `/health` 200 ပြနေချိန်တွင်ပင် structured `stdout` error logs များတွင် ချက်ချင်းပေါ်တတ်သောကြောင့်",
+        "12-factor apps များသည် local disk `/var/log/app.log` ထဲတွင်သာ ရေးရမည်ဖြစ်သောကြောင့်",
+        "Logs ထဲတွင် user passwords များ ပါ/မပါ စစ်ပြီး plaintext သိမ်းရန်",
+        "HTTP 200 သည် အမြဲတမ်း error code ဖြစ်သောကြောင့်"
+      ],
+      answer: "Background workers/DB migrations/secret-redaction errors များသည် `/health` 200 ပြနေချိန်တွင်ပင် structured `stdout` error logs များတွင် ချက်ချင်းပေါ်တတ်သောကြောင့်",
+      explainMy: "Post-deploy verification သည် health endpoint + error-rate/latency metrics + structured `stdout` error logs ၃ ခုလုံးကို တွဲဖက်စစ်ဆေးမှ silent regression များကို ဖမ်းနိုင်သည်။",
+      distractorWhyMy: {
+        "12-factor apps များသည် local disk `/var/log/app.log` ထဲတွင်သာ ရေးရမည်ဖြစ်သောကြောင့်": "12-factor apps များသည် logs ကို event stream အဖြစ် `stdout`/`stderr` သို့ ထုတ်ရသည်။",
+        "Logs ထဲတွင် user passwords များ ပါ/မပါ စစ်ပြီး plaintext သိမ်းရန်": "Passwords များကို log ထဲ လုံးဝ မထည့်ရပါ။",
+        "HTTP 200 သည် အမြဲတမ်း error code ဖြစ်သောကြောင့်": "200 OK သည် success status ဖြစ်သည်။"
       },
       difficulty: "core",
     },

@@ -49,6 +49,54 @@ function TerraformFlowDiagram() {
   );
 }
 
+const TF_LIFECYCLE_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. State Backup & moved {}",
+    tag: "REFACTOR",
+    tagTone: "accent",
+    heading: "terraform state pull > backup.tfstate → Declarative moved {} Block",
+    bodyMy: "Resource ကို module အသစ်သို့ ရွှေ့ရာတွင် `moved { from = ... to = ... }` ထည့်ထားပါက Terraform plan သည် `0 to add, 0 to destroy` ဖြင့် state address ကိုသာ ပြောင်းပေးသည်။",
+    kpis: [{ label: "Downtime", value: "0s (Zero Destroy)", tone: "ok" }, { label: "Guard", value: "state pull backup" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Git PR review ဖြင့် state address move ကို auditable ဖြစ်စေသည်" }],
+  },
+  {
+    shortLabel: "2. Drift Detection (-detailed-exitcode)",
+    tag: "DRIFT",
+    tagTone: "danger",
+    heading: "Scheduled plan → Exit 0 (Clean) · Exit 1 (Error) · Exit 2 (Drift Detected)",
+    bodyMy: "Console မှ manual SG/IAM ပြင်ဆင်မှု ဖြစ်ပါက `terraform plan -detailed-exitcode` က exit code `2` ပြန်ပေး၍ CI alert ချက်ချင်း ထုတ်ပေးသည်။",
+    kpis: [{ label: "Drift Code", value: "Exit 2", tone: "danger" }, { label: "Action", value: "Reconcile via PR" }],
+    diffs: [{ kind: "err", symbol: "!", text: "Manual hotfix ကို code ထဲ ပြန်ထည့်မလား သို့မဟုတ် plan apply ဖြင့် revert လုပ်မလား team review ဆုံးဖြတ်ရသည်" }],
+  },
+];
+
+function TerraformStateLifecycleDiagram() {
+  return (
+    <DiagramStage
+      title="TerraformStateLifecycleDiagram — Safe State Refactor (moved {}) & Drift Reconciliation"
+      sectionRef="TF.5"
+      steps={TF_LIFECYCLE_STEPS}
+      renderDiagram={(step) => (
+        <svg viewBox="0 0 760 190" role="img" aria-label="Terraform state backup, moved refactor, and drift reconciliation">
+          {[
+            { t: "1. State Pull", s: "backup.tfstate", x: 20, hi: step === 0 },
+            { t: "2. moved {} Block", s: "0 destroy · in-place", x: 205, hi: step === 0 },
+            { t: "3. Plan Exit Code", s: "0=ok · 2=drift", x: 390, hi: step === 1 },
+            { t: "4. Reconcile", s: "PR + saved tfplan", x: 575, hi: step === 1 },
+          ].map((b, i) => (
+            <g key={b.t} transform={`translate(${b.x}, 48)`}>
+              <rect width="165" height="90" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="82" y="62" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              {i < 3 ? <line x1="165" y1="45" x2="185" y2="45" stroke="var(--accent)" strokeWidth="2" /> : null}
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
 export const IAC_COURSE: CourseTrack = {
   id: "iac",
   number: "06",
@@ -142,6 +190,7 @@ export const IAC_COURSE: CourseTrack = {
       titleEn: "Tracks F & F.5: State Maintenance, Import, Workspaces & Debugging",
       titleMy: "`terraform import`, `state mv/rm`, `terraform workspace`, `terraform console` & `TF_LOG`",
       summaryMy: "Existing cloud resources များကို Terraform ထဲ သွင်းယူခြင်း (`import`), refactor လုပ်ချိန် downtime မရှိစေဘဲ `state mv` / `moved {}` သုံးခြင်း, နှင့် safe troubleshooting။",
+      diagram: () => <TerraformStateLifecycleDiagram />,
       deepDiveMy: [
         "**`terraform import` / `import {}` block:** Console မှ လက်ဖြင့် ဖန်တီးထားပြီးသား resource ကို recreate မလုပ်ဘဲ Terraform state အောက်သို့ သွင်းယူနိုင်သည်။",
         "**State Operations (`state list/show/mv/rm`):** Resource rename/module refactor လုပ်ချိန် `moved {}` block သို့ `terraform state mv` သုံးမှ live resource destroy & recreate မဖြစ်မည်။ State edit မလုပ်မီ အမြဲ `terraform state pull > backup.tfstate` ယူပါ။",
@@ -212,6 +261,61 @@ export const IAC_COURSE: CourseTrack = {
           animation: { scene: "TerraformStateFlow2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_tf_1"],
           capturedOn: "Rocky Linux 9/10",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LTF.2",
+      titleMy: "State Inspection (Plaintext Secret Audit) & Declarative `moved {}` Refactor Lab",
+      sectionRefs: ["TF.2", "TF.5"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LTF.2.1",
+          titleMy: "Simulated `terraform.tfstate` ထဲတွင် `sensitive = true` secret plaintext ကျန်နေမှုကို စစ်ဆေးပြီး production RDS module refactor အတွက် `moved {}` block ရေးသားအတည်ပြုပါ",
+          setup: "rm -rf /var/tmp/lt_tf_2 && mkdir -p /var/tmp/lt_tf_2 && cat <<'EOF' > /var/tmp/lt_tf_2/terraform.tfstate\n{\"version\":4,\"resources\":[{\"type\":\"aws_db_instance\",\"name\":\"orders\",\"instances\":[{\"attributes\":{\"identifier\":\"prod-orders\",\"password\":\"PLAIN_DB_SECRET_42\"}}]}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_tf_2/refactor.tf\n# TODO: add moved block from aws_db_instance.orders to module.database.aws_db_instance.orders\nEOF",
+          command: "python3 -c \"import json; s=json.load(open('/var/tmp/lt_tf_2/terraform.tfstate')); attrs=s['resources'][0]['instances'][0]['attributes']; assert 'PLAIN_DB_SECRET_42' in attrs.values(); print('STATE_SECRET_EXPOSED_VERIFIED')\" && cat <<'EOF' > /var/tmp/lt_tf_2/refactor.tf\nmoved {\n  from = aws_db_instance.orders\n  to   = module.database.aws_db_instance.orders\n}\nEOF\ngrep -q 'from = aws_db_instance.orders' /var/tmp/lt_tf_2/refactor.tf && grep -q 'to   = module.database.aws_db_instance.orders' /var/tmp/lt_tf_2/refactor.tf && echo 'TF_MOVED_REFACTOR_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "`terraform.tfstate` ထဲ plaintext password ရှိနေကြောင်း တွေ့ရှိပြီး `moved {}` block ဖြင့် zero-destroy refactor ပြင်ဆင်ပြီးလျှင် `TF_MOVED_REFACTOR_OK` ထွက်မည်လား။",
+          expect: [
+            { kind: "contains", value: "STATE_SECRET_EXPOSED_VERIFIED", hintMy: "State JSON ထဲ plaintext password ကျန်နေကြောင်း စစ်ဆေးတွေ့ရှိရမည်။" },
+            { kind: "contains", value: "TF_MOVED_REFACTOR_OK", hintMy: "`moved { from = ... to = ... }` block မှန်ကန်စွာ ပါဝင်ရမည်။" },
+          ],
+          traceId: "trace.iac.audit",
+          animation: { scene: "TerraformStateFlow2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_tf_2"],
+          capturedOn: "Rocky Linux 9/10 (offline state & HCL audit)",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LTF.3",
+      titleMy: "Drift Detection (`-detailed-exitcode`) & Module Version Pinning Gate Lab",
+      sectionRefs: ["TF.4", "TF.6"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LTF.3.1",
+          titleMy: "Unpinned `?ref=main` module source ကို exact commit SHA/version ဖြင့် pin ပြီး simulated drift diff (exit code 2) CI gate script ကို စစ်ဆေးပါ",
+          setup: "rm -rf /var/tmp/lt_tf_3 && mkdir -p /var/tmp/lt_tf_3 && printf 'module \"vpc\" {\\n  source = \"git::https://github.com/org/vpc.git?ref=main\"\\n}\\n' > /var/tmp/lt_tf_3/modules.tf && printf '{\"desired_cidr\":\"10.0.0.0/16\",\"live_cidr\":\"0.0.0.0/0\"}\\n' > /var/tmp/lt_tf_3/drift.json",
+          command: "cat <<'EOF' > /var/tmp/lt_tf_3/modules.tf\nmodule \"vpc\" {\n  source  = \"terraform-aws-modules/vpc/aws\"\n  version = \"5.8.1\"\n}\nEOF\n! grep -q 'ref=main' /var/tmp/lt_tf_3/modules.tf && grep -q 'version = \"5.8.1\"' /var/tmp/lt_tf_3/modules.tf && python3 -c \"import json,sys; d=json.load(open('/var/tmp/lt_tf_3/drift.json')); sys.exit(2 if d['desired_cidr']!=d['live_cidr'] else 0)\"; EC=$?; [ \"$EC\" -eq 2 ] && echo \"DRIFT_EXIT_CODE=$EC TF_PIN_OK\"",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Module version pin ပြီး drift check script run လျှင် `terraform plan -detailed-exitcode` convention အတိုင်း `DRIFT_EXIT_CODE=2 TF_PIN_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "DRIFT_EXIT_CODE=2 TF_PIN_OK", hintMy: "Mutable ref=main ဖယ်ပြီး drift exit code 2 ကို ဖမ်းမိရမည်။" }],
+          traceId: "trace.iac.audit",
+          animation: { scene: "TerraformStateFlow2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_tf_3"],
+          capturedOn: "Rocky Linux 9/10 (offline CI gate simulation)",
           beyondBook: false,
         },
       ],
@@ -343,6 +447,78 @@ export const IAC_COURSE: CourseTrack = {
         "`?ref=main` သည် state locking ကို ပိတ်ပစ်သောကြောင့်": "State locking နှင့် မဆိုင်ပါ။"
       },
       difficulty: "deep",
+    },
+    {
+      id: "QTF.7",
+      type: "output-interpret",
+      conceptIds: ["iac.state.plan-replacement"],
+      sectionRef: "TF.1",
+      promptMy: "Production `terraform plan` output တွင် `# aws_db_instance.orders must be replaced` နှင့် `-/+ resource \"aws_db_instance\" \"orders\" { ~ identifier = \"prod-db-1\" -> \"prod-db-2\" # forces replacement }` ဟု ပေါ်လာပါက မည်သည့်အန္တရာယ်ရှိသနည်း။",
+      options: [
+        "Terraform သည် live production database ကို destroy လုပ်ပြီး အသစ်ပြန်ဆောက်မည် (data loss/downtime risk) — apply မလုပ်ဘဲ change ကို ချက်ချင်း ရပ်တန့်စစ်ဆေးရမည်",
+        "Zero-downtime in-place rename သာ ဖြစ်၍ ချက်ချင်း apply လုပ်နိုင်သည်",
+        "Plan output သည် warning သာဖြစ်ပြီး apply တွင် database ကို မထိပါ",
+        "State lock ပျက်သွားခြင်းကိုသာ ဖော်ပြသည်"
+      ],
+      answer: "Terraform သည် live production database ကို destroy လုပ်ပြီး အသစ်ပြန်ဆောက်မည် (data loss/downtime risk) — apply မလုပ်ဘဲ change ကို ချက်ချင်း ရပ်တန့်စစ်ဆေးရမည်",
+      explainMy: "`-/+` နှင့် `# forces replacement` သည် immutable attribute ပြောင်းလဲမှုကြောင့် destroy-then-recreate ဖြစ်မည်ကို သတိပေးခြင်းဖြစ်ပြီး `prevent_destroy = true` lifecycle rule ဖြင့် ကာကွယ်ထားသင့်သည်။",
+      distractorWhyMy: {
+        "Zero-downtime in-place rename သာ ဖြစ်၍ ချက်ချင်း apply လုပ်နိုင်သည်": "In-place update သည် `~` သာပြပြီး `-/+` (`# forces replacement`) မပြပါ။",
+        "Plan output သည် warning သာဖြစ်ပြီး apply တွင် database ကို မထိပါ": "Saved plan apply လုပ်လိုက်လျှင် တကယ် destroy လုပ်မည်။",
+        "State lock ပျက်သွားခြင်းကိုသာ ဖော်ပြသည်": "State lock error မဟုတ်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QTF.8",
+      type: "ordering",
+      conceptIds: ["iac.state.inspection-recovery"],
+      sectionRef: "TF.5",
+      promptMy: "Production Terraform state ကို manually inspect/refactor လုပ်ရာတွင် အန္တရာယ်အကင်းဆုံး လုပ်ဆောင်ရမည့် အစဉ်အတိုင်း စီပါ။",
+      options: [
+        "Verify `terraform plan` shows 0 destroy before applying",
+        "Pull a state backup (`terraform state pull > backup.tfstate`)",
+        "Add declarative `moved {}` block in HCL"
+      ],
+      answer: [
+        "Pull a state backup (`terraform state pull > backup.tfstate`)",
+        "Add declarative `moved {}` block in HCL",
+        "Verify `terraform plan` shows 0 destroy before applying"
+      ],
+      explainMy: "State operation မစမီ အမြဲ backup အရင်ယူ → `moved {}` block ရေး → `terraform plan` တွင် 0 destroy ဖြစ်ကြောင်း သေချာစစ်ပြီးမှ apply လုပ်ရသည်။",
+      difficulty: "core",
+    },
+    {
+      id: "QTF.9",
+      type: "spot-the-bug",
+      conceptIds: ["iac.state.inspection-recovery"],
+      sectionRef: "TF.3",
+      promptMy: "CI job တစ်ခု run နေစဉ် teammate တစ်ဦးက `Error acquiring the state lock` မြင်လိုက်သည်နှင့် ချက်ချင်း `terraform force-unlock -force <LOCK_ID>` run လိုက်ခြင်း၏ အဓိက bug/risk မှာ အဘယ်နည်း။",
+      options: [
+        "အခြား active CI/engineer apply တစ်ခု တကယ် run နေဆဲဖြစ်ပါက lock ကို အတင်းဖြုတ်လိုက်ခြင်းကြောင့် concurrent state write corruption နှင့် duplicate/broken cloud resources ဖြစ်သွားနိုင်သည်",
+        "`force-unlock` သည် AWS account တစ်ခုလုံးကို delete လုပ်ပစ်သည်",
+        "Terraform တွင် `force-unlock` command မရှိပါ",
+        "Lock ID ကို ဖျက်လိုက်လျှင် Terraform version downgrade ဖြစ်သွားသည်"
+      ],
+      answer: "အခြား active CI/engineer apply တစ်ခု တကယ် run နေဆဲဖြစ်ပါက lock ကို အတင်းဖြုတ်လိုက်ခြင်းကြောင့် concurrent state write corruption နှင့် duplicate/broken cloud resources ဖြစ်သွားနိုင်သည်",
+      explainMy: "`terraform force-unlock` ကို stale/crashed process ကြောင့် lock ကျန်ခဲ့ကြောင်း active CI pipelines နှင့် team ကို 100% အတည်ပြုပြီးမှသာ သုံးရသည်။",
+      distractorWhyMy: {
+        "`force-unlock` သည် AWS account တစ်ခုလုံးကို delete လုပ်ပစ်သည်": "Account delete မလုပ်သော်လည်း concurrent write ကြောင့် state corrupt ဖြစ်နိုင်သည်။",
+        "Terraform တွင် `force-unlock` command မရှိပါ": "ရှိပါသည် — crashed lock recovery အတွက်သာ သုံးရသည်။",
+        "Lock ID ကို ဖျက်လိုက်လျှင် Terraform version downgrade ဖြစ်သွားသည်": "Version နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QTF.10",
+      type: "command-fill",
+      conceptIds: ["iac.ops.drift-detection"],
+      sectionRef: "TF.6",
+      promptMy: "CI scheduled drift detection တွင် changes မရှိလျှင် exit 0, drift ရှိလျှင် exit 2 ပြန်ပေးစေရန် `terraform plan` နောက်တွင် ထည့်ရမည့် flag အတိအကျကို ရေးပါ- `terraform plan ______`",
+      answer: "-detailed-exitcode",
+      acceptableAnswers: ["terraform plan -detailed-exitcode", "--detailed-exitcode"],
+      explainMy: "`terraform plan -detailed-exitcode` သည် automated drift alerting pipelines များအတွက် standard exit-code contract (`0=clean`, `1=error`, `2=drift`) ဖြစ်သည်။",
+      difficulty: "core",
     },
   ],
   mockExam: {
