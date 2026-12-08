@@ -235,8 +235,8 @@ export function App() {
 
             <footer className="site-footer">
               <div className="container">
-                Linuxtro · How Linux Works (3rd Ed.) Study Site · Rocky Linux
-                Labs · Static GitHub Pages Build
+                Linuxtro · Independent DevOps / Cloud / SRE Study Notes · Rocky Linux Labs ·
+                Not affiliated with No Starch Press, Red Hat, Docker, AWS, HashiCorp, or CNCF.
               </div>
             </footer>
           </div>
