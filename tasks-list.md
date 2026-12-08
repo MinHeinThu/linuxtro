@@ -111,7 +111,7 @@
   `feat(ch12): add rsync/fuse scenes, rocky labs, and quizzes`
 - [x] **T8.13** — Chapter 13: User Environments (`ch13-user-environments`)  
   `feat(ch13): add startup maze 3d, ps1/umask labs, and quizzes`
-- [ ] **T9.14** — Chapter 14: Linux Desktop and Printing (`ch14-desktop-printing`)  
+- [x] **T9.14** — Chapter 14: Linux Desktop and Printing (`ch14-desktop-printing`)  
   `feat(ch14): add compositor layers 3d, xvfb/cups labs, and quizzes`
 - [ ] **T9.15** — Chapter 15: Development Tools (`ch15-dev-tools`)  
   `feat(ch15): add build factory 3d, make/ldd labs, and quizzes`
