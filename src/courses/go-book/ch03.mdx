@@ -1,0 +1,979 @@
+### အခန်း 3: Functions, Control Flow နဲ့ defer
+
+**ဒီအခန်းရဲ့ ရည်ရွယ်ချက်:** function ရေးတတ်ဖို့၊ function တစ်ခုက တန်ဖိုးအများကြီး ပြန်ပေးတာကို နားလည်ဖို့၊ `if` / `for` / `switch` နဲ့ ဆုံးဖြတ်ချက်ချတတ်ဖို့၊ `defer` နဲ့ cleanup လုပ်တတ်ဖို့ ဖြစ်ပါတယ်။ Python ကနေ လာတဲ့သူတွေအတွက် **Go မှာ ကွာတဲ့ အချက် ၃ ခု** ရှိပါတယ်: (၁) function က တန်ဖိုး နှစ်ခု ပြန်နိုင်တယ်၊ (၂) argument တွေကို copy ကူးပြီး ပို့တယ်၊ (၃) loop အတွက် `for` တစ်မျိုးတည်းပဲ ရှိတယ်။ ဒီအချက်တွေကို အောက်မှာ တစ်ခုချင်း ရှင်းပါမယ်။ "တန်ဖိုး ၂ ခု ပြန်ပေးတဲ့ function" ပုံစံက အခန်း 7 (error handling) ရဲ့ အခြေခံပါ။ Closure နဲ့ defer လို မျက်စိမလည်တတ်တဲ့ အပိုင်းတွေကို ကုဒ်ကို အရင်ခန့်မှန်းပြီးမှ run ကြည့်လို့ရအောင် ရေးထားပါတယ်။
+
+#### 3.1 Function အခြေခံ
+
+```go
+// main.go
+
+package main
+
+import "fmt"
+
+// parameter တွေရဲ့ type ကို နာမည်နောက်မှာ ရေးတယ် (Python/Rust လို : မပါဘူး)
+// type တူတဲ့ parameter တွေကို a, b int လို့ စုရေးလို့ရတယ်
+// return type ကို parameter စာရင်းနောက်မှာ ရေးတယ်
+func add(a, b int) int {
+	return a + b
+}
+
+func main() {
+	fmt.Println(add(2, 3)) // 5
+}
+```
+
+Rust နဲ့ ကွာတာက Go မှာ `return` ကို **မဖြစ်မနေ ရေးရတယ်**။ Rust လို နောက်ဆုံး expression ကို အလိုအလျောက် return လုပ်တာ မရှိပါဘူး။ Return type ရှိတဲ့ function မှာ `return` မပါဘဲ ပြီးသွားနိုင်တဲ့ လမ်းကြောင်း တစ်ခုခုရှိရင် compiler က တားပါတယ်။
+
+```go
+func f(a int) int {
+	if a > 0 {
+		return 1
+	}
+} // a <= 0 ဆိုရင် ဘာမှ return မလုပ်ဘူး
+```
+
+```text
+missing return
+```
+
+##### Function ခေါ်လိုက်ရင် တကယ် ဘာဖြစ်သွားလဲ
+
+`add(2, 3)` လို့ ခေါ်လိုက်ရင် နောက်ကွယ်မှာ ဘာဖြစ်လဲ ဆိုတာ ကြိုသိထားရင် အခန်း 4 (pointer၊ slice) နဲ့ ဒီအခန်းရဲ့ 3.7 (closure) ကို နားလည်ရ အများကြီး ပိုလွယ်ပါတယ်။ အဆင့် ၄ ဆင့်ပါ။
+
+1. Go က function အတွက် ယာယီ နေရာအသစ်တစ်ခု (အလုပ်လုပ်ဖို့ memory နေရာ) ပေးပါတယ်။
+2. ခေါ်တဲ့နေရာက argument တွေရဲ့ **တန်ဖိုးကို copy ကူး**ပြီး parameter variable အသစ်တွေထဲ ထည့်ပါတယ်။ `add(a, b int)` ထဲက `a` နဲ့ `b` က ကိုယ်ပိုင် variable တွေပါ၊ ခေါ်တဲ့နေရာက variable တွေ မဟုတ်ပါဘူး။
+3. Function body ကို run ပါတယ်။ ထဲမှာ ကြေညာတဲ့ variable (local variable) တွေက ဒီ function အတွက်ပဲ ရှိပါတယ်။
+4. `return` က တန်ဖိုးကို ခေါ်တဲ့နေရာကို ပြန်ပေးပြီး ယာယီ နေရာကို ပြန်ရှင်းပါတယ်။ ဒါကြောင့် local variable တွေက ပုံမှန်အားဖြင့် ပျောက်သွားပါတယ်။ (Closure မှာတော့ ပျောက်မသွားဘဲ ကျန်နေနိုင်ပါတယ်၊ 3.7 မှာ ကြည့်ပါ။)
+
+အဆင့် ၂ ကို ကုဒ်နဲ့ ကြည့်ပါ။ Function ထဲမှာ parameter ကို ပြင်လိုက်ရင် ခေါ်တဲ့နေရာက variable ပြောင်းသွားမလား။ အရင်ခန့်မှန်းပြီးမှ ဆက်ဖတ်ပါ။
+
+```go
+// main.go
+package main
+
+import "fmt"
+
+// double က x ကို ၂ ဆ လုပ်တယ်၊ ဒါပေမဲ့ x က "copy" ဖြစ်တယ်
+func double(x int) int {
+	x = x * 2 // ဒီ x က function ထဲက ကိုယ်ပိုင် variable
+	return x
+}
+
+func main() {
+	n := 5
+	r := double(n)    // n ရဲ့ တန်ဖိုး 5 ကို copy ကူးပြီး double ထဲ ပို့တယ်
+	fmt.Println(n, r) // 5 10: n က မပြောင်းဘူး
+}
+```
+
+```text
+5 10
+```
+
+`double` ထဲက `x` က `n` ရဲ့ copy ပါ။ `x = x * 2` လုပ်တာက copy ကိုပဲ ပြောင်းတာမို့ `n` က 5 အတိုင်း ကျန်ပါတယ်။ ဒီအပြုအမူကို **pass by value** (တန်ဖိုးကို copy ကူးပြီး ပို့ခြင်း) လို့ ခေါ်ပါတယ်။
+
+Python မှာ int ပို့တာက ဒီလိုပဲ ဖြစ်ပေမဲ့ list ကို ပို့ပြီး function ထဲက `.append` လုပ်ရင် အပြင်ကပါ ပြောင်းသွားတာ တွေ့ဖူးမှာပါ။ Go မှာ `int`၊ `string`၊ struct လို type တွေက ဒီ copy ပုံစံအတိုင်း ရှိပါတယ် (ပြင်လို့ အပြင်ကို မထိဘူး)။ ခေါ်တဲ့နေရာက variable ကို function ထဲက တကယ်ပြင်စေချင်ရင် pointer (အခန်း 4) ကို သုံးရပါတယ်။ Slice နဲ့ map ကတော့ ကူးတာ "ညွှန်ပြတဲ့ အပိုင်း" ပဲ ဖြစ်လို့ အတွင်း data ကို မျှဝေပါတယ်၊ ဒါကို အခန်း 4 မှာ အသေးစိတ် ရှင်းပါမယ်။ အခု "argument က copy ကူးတာ" ဆိုတာကိုပဲ မှတ်ထားပါ။
+
+#### 3.2 တန်ဖိုး အများကြီး ပြန်ပေးခြင်း
+
+Go function တစ်ခုက တန်ဖိုး **အများကြီး** ပြန်ပေးလို့ရပါတယ်။ Python မှာ tuple ပြန်ပြီး unpack လုပ်တာနဲ့ ဆင်ပေမဲ့ Go မှာ ဒါက language ရဲ့ ပုံမှန် ရေးနည်းပါ။
+
+```go
+// return type နှစ်ခုကို ကွင်းထဲမှာ ရေးတယ်
+func divmod(a, b int) (int, int) {
+	return a / b, a % b
+}
+
+func main() {
+	q, r := divmod(17, 5)
+	fmt.Println(q, r) // 3 2
+
+	// မလိုတဲ့ တန်ဖိုးကို _ နဲ့ လွှင့်ပစ်ရတယ်၊ ဒါမှ "declared and not used" error မပေါ်မှာ
+	_, rem := divmod(17, 5)
+	fmt.Println(rem) // 2
+}
+```
+
+တန်ဖိုး ၂ ခု ပြန်တဲ့ function ကို variable တစ်ခုတည်းနဲ့ ယူရင် error ပေါ်ပါတယ်။
+
+```go
+a := divmod(17, 5)
+```
+
+```text
+assignment mismatch: 1 variable but divmod returns 2 values
+```
+
+##### `(value, error)` ပုံစံ
+
+Go မှာ အလုပ်ဖြစ်မှာ မဖြစ်မှာ မသေချာတဲ့ function တွေက **နောက်ဆုံး ပြန်တန်ဖိုးအဖြစ် `error`** ကို ပေးတယ်ဆိုတဲ့ ထုံးစံ ရှိပါတယ်။ အောင်မြင်ရင် `error` နေရာမှာ `nil` ("error မရှိဘူး") ပါပါတယ်။
+
+```go
+import "errors"
+
+func divide(a, b int) (int, error) {
+	if b == 0 {
+		// errors.New က error တန်ဖိုးတစ်ခု ဖန်တီးတယ်
+		return 0, errors.New("divide by zero")
+	}
+	return a / b, nil
+}
+
+func main() {
+	result, err := divide(10, 2)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
+	fmt.Println("ok:", result)
+}
+```
+
+`err != nil` ကို စစ်ပြီးမှ ရလဒ်ကို သုံးတာ Go code တိုင်းမှာ တွေ့ရမယ့် ပုံစံပါ။ Python ရဲ့ `try/except` နဲ့ ကွာပါတယ်။ ဒီမှာ error က ပစ်ပြီး ကျော်မသွားဘဲ **ပြန်ပေးတဲ့ တန်ဖိုး** ဖြစ်လို့ ကုဒ်ရေးသူက ကိုင်ရမယ်ဆိုတာ မြင်ရပါတယ်။ အခန်း 7 မှာ အသေးစိတ် ရှင်းပါမယ်။
+
+##### Named return
+
+Return တန်ဖိုးတွေကို နာမည်ပေးလို့ရပါတယ်။ ပေးထားရင် function ထဲမှာ အဲဒီနာမည်တွေက variable တွေအဖြစ် ကြေညာပြီးသား ဖြစ်ပြီး `return` တစ်လုံးတည်း (**naked return**) နဲ့ အဲဒီတန်ဖိုးတွေကို ပြန်ပေးပါတယ်။
+
+```go
+// min, max ဆိုတာ ပြန်ပေးမယ့် variable နာမည်တွေ၊ function အစကတည်းက ကြေညာပြီးသား
+func minMax(nums []int) (min, max int) {
+	min, max = nums[0], nums[0]
+	for _, n := range nums {
+		if n < min {
+			min = n
+		}
+		if n > max {
+			max = n
+		}
+	}
+	return // min, max ကို ပြန်ပေး
+}
+```
+
+Named return က return တန်ဖိုးတွေ ဘာတွေလဲဆိုတာ signature မှာ စာရွက်စာတမ်းလို ဖြစ်စေတာ အကျိုးရှိပါတယ်။ ဒါပေမဲ့ naked `return` ကို function ရှည်ရင် မသုံးပါနဲ့။ ဘာကို ပြန်နေလဲ ဖတ်သူ ရှာရခက်ပါတယ်။ (ဒီဥပမာမှာ `min`/`max` ကို နာမည်ပေးတာ Go 1.21 ကစပြီး built-in function တွေ `min`/`max` ရှိတာကို ဖုံးအုပ်သွားတာမို့ တကယ့်ကုဒ်မှာ `lo`/`hi` လို နာမည်ကို ရွေးတာ ပိုကောင်းပါတယ်။)
+
+##### Variadic function
+
+**Variadic function** ဆိုတာ argument အရေအတွက် မသတ်မှတ်ဘဲ လက်ခံတဲ့ function ပါ။ Python ရဲ့ `*args` နဲ့ တူပါတယ်။
+
+```go
+// nums ...int ဆိုတာ int တွေ ဘယ်နှခုမဆို လက်ခံမယ်၊ function ထဲမှာ nums က []int (slice) ဖြစ်တယ်
+func sum(nums ...int) int {
+	total := 0
+	for _, n := range nums {
+		total += n
+	}
+	return total
+}
+
+func main() {
+	fmt.Println(sum())        // 0
+	fmt.Println(sum(1, 2, 3)) // 6
+
+	// slice ရှိပြီးသားဆိုရင် ... နဲ့ ဖြန့်ပေးတယ် (Python ရဲ့ *list နဲ့ တူ)
+	fmt.Println(sum([]int{4, 5}...)) // 9
+}
+```
+
+`fmt.Println` ကိုယ်တိုင်လည်း variadic function ပါ။ ဒါကြောင့် argument ဘယ်နှခုပေးပေး ရတာပါ။ Slice (`[]int`) ကို အခန်း 4 မှာ သင်ပါမယ်။
+
+#### 3.3 if / else
+
+```go
+func main() {
+	n := 7
+
+	// condition ကို ကွင်း ( ) နဲ့ မဝိုင်းရဘူး၊ { } ကတော့ မဖြစ်မနေလိုတယ် (တစ်ကြောင်းတည်းဆိုရင်တောင်)
+	if n%2 == 0 {
+		fmt.Println("even")
+	} else if n > 5 {
+		fmt.Println("odd and big")
+	} else {
+		fmt.Println("odd and small")
+	}
+}
+```
+
+Condition က `bool` ပဲ ဖြစ်ရပါမယ်။ Python လို `if x:` ကို `x` က 0 မဟုတ်ရင် မှန်တယ် လို့ မယူပါဘူး။
+
+```go
+x := 1
+if x { // ...
+```
+
+```text
+non-boolean condition in if statement
+```
+
+##### `if` ရဲ့ initialization statement
+
+`if` မှာ condition မစစ်ခင် statement တစ်ခု run လို့ရပါတယ် (`;` ခြား)။ အဲဒီမှာ ကြေညာတဲ့ variable က **`if`/`else` block တွေထဲမှာပဲ** ရှိပါတယ်။ `(value, error)` ကို စစ်တဲ့ ပုံစံမှာ အရမ်းအသုံးများပါတယ်။
+
+```go
+if v, err := divide(10, 2); err != nil {
+	fmt.Println("error:", err)
+} else {
+	fmt.Println("ok:", v) // v ကို else ထဲမှာလည်း သုံးလို့ရ
+}
+// ဒီနေရာမှာ v နဲ့ err ကို မသုံးနိုင်တော့ဘူး (scope ပြီးပြီ)
+```
+
+`if` ပြီးတာနဲ့ variable က scope ထဲကနေ ပျောက်သွားလို့ ကုဒ်ရှင်းပါတယ်။ `err` လို နာမည်တူကို ထပ်ခါထပ်ခါ သုံးလည်း မရောပါဘူး။
+
+##### Scope နဲ့ shadowing
+
+**Scope** (variable ကို မြင်နိုင်တဲ့ နယ်ပယ်) ဆိုတာ variable တစ်ခုကို ကုဒ်ရဲ့ ဘယ်နေရာတွေမှာ သုံးလို့ရလဲ ဆိုတဲ့ အပိုင်းပါ။ Go မှာ `{ }` တစ်စုံစီက **block** တစ်ခုဖြစ်ပြီး block ထဲမှာ ကြေညာတဲ့ variable က အဲဒီ block ပြီးရင် ပျောက်ပါတယ်။ `if`၊ `for`၊ `switch` ရဲ့ `{ }` တွေလည်း block တွေပါပဲ။
+
+Python နဲ့ ကွာပါတယ်။ Python မှာ `if` ထဲမှာ ကြေညာတဲ့ variable ကို `if` ပြီးတဲ့နောက်လည်း သုံးလို့ရပါတယ် (function ပဲ scope အသစ်ဖွင့်တယ်)။ Go မှာ ဒီလို မရပါဘူး:
+
+```go
+// main.go
+package main
+
+import "fmt"
+
+func main() {
+	if true {
+		y := 1
+		_ = y
+	}
+	fmt.Println(y) // y က အပေါ်က block ထဲမှာပဲ ရှိတယ်
+}
+```
+
+```text
+undefined: y
+```
+
+Compiler က `y` ကို မသိဘူးလို့ ပြောတာပါ။ Block ထဲက variable ကို အပြင်မှာ လိုချင်ရင် block မတိုင်ခင် ကြေညာထားရပါမယ်။
+
+###### Shadowing: နာမည်တူ variable အသစ်
+
+Block အတွင်းမှာ အပြင်က variable နဲ့ နာမည်တူ variable ကို `:=` နဲ့ ကြေညာရင် variable **အသစ်** တစ်ခု ဖြစ်သွားပါတယ်။ အပြင်ကဟာကို ဖုံးထားတာမို့ ဒါကို **shadowing** (အပေါ်ကဟာကို အရိပ်ကွယ်ခြင်း) လို့ ခေါ်ပါတယ်။ Compiler က error မပေးပါဘူး။ ဒါကြောင့် bug ဖြစ်လွယ်ပါတယ်။ အောက်ကုဒ်ကို run မယ့်အရင် `outer err` က ဘာထွက်မလဲ ခန့်မှန်းကြည့်ပါ။
+
+```go
+// main.go
+package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+func divide(a, b int) (int, error) {
+	if b == 0 {
+		return 0, errors.New("divide by zero")
+	}
+	return a / b, nil
+}
+
+func main() {
+	x := 10
+	if true {
+		x := 99 // := က block ထဲမှာ variable အသစ် ဖန်တီးတယ်
+		fmt.Println("inside:", x)
+	}
+	fmt.Println("outside:", x)
+
+	var err error
+	if true {
+		_, err := divide(1, 0) // err အသစ် ဖြစ်သွားတယ်
+		fmt.Println("inner err:", err)
+	}
+	fmt.Println("outer err:", err)
+
+	if true {
+		_, err = divide(1, 0) // = က ရှိပြီးသား err ကို ပြင်တယ်
+	}
+	fmt.Println("outer err after fix:", err)
+}
+```
+
+```text
+inside: 99
+outside: 10
+inner err: divide by zero
+outer err: <nil>
+outer err after fix: divide by zero
+```
+
+`outer err: <nil>` က ထူးခြားတာပါ။ Block ထဲမှာ error ဖြစ်ခဲ့ပေမဲ့ အပြင်က `err` ကို မထိခဲ့ပါဘူး၊ ဘာကြောင့်လဲဆိုတော့ `:=` က `err` အသစ်ကို ဖန်တီးခဲ့လို့ပါ။ Error ကို အပြင်ကို ပို့ချင်ရင် `=` သုံးရပါတယ်။
+
+စည်းမျဉ်းကို မှတ်ရလွယ်အောင် ပြောရရင်:
+
+- `:=` က variable **အသစ်** ဖန်တီးတယ်။ Block အသစ်ထဲမှာ သုံးရင် shadowing ဖြစ်နိုင်တယ်။
+- `=` က **ရှိပြီးသား** variable ကို တန်ဖိုးပြောင်းတယ်။
+- Scope တစ်ခုတည်းမှာ `a, err := ...` ပြီးနောက် `b, err := ...` လို့ ရေးရင် `b` ကသာ အသစ်ဖြစ်ပြီး `err` ကို ပြန်သုံးတယ် (`:=` ရဲ့ ဘယ်ဘက်မှာ အနည်းဆုံး variable အသစ် တစ်ခု ရှိရမယ်)။
+
+ဒီအချက်တွေက ဒီအခန်းရဲ့ `if` init statement (`if err := ...; err != nil`) နဲ့ အခန်း 5 က error handling မှာ ထပ်ပြီး အရေးပါပါလိမ့်မယ်။
+
+#### 3.4 for: Go မှာ loop keyword တစ်ခုတည်း
+
+Go မှာ `while` မရှိပါဘူး။ `for` တစ်ခုတည်းက loop အားလုံးကို လုပ်ပါတယ်။
+
+```go
+// ၁။ C ပုံစံ: init; condition; post
+for i := 0; i < 3; i++ {
+	fmt.Print(i, " ") // 0 1 2
+}
+
+// ၂။ while လို: condition ပဲ ထည့်
+n := 3
+for n > 0 {
+	fmt.Print(n, " ") // 3 2 1
+	n--
+}
+
+// ၃။ အဆုံးမရှိ loop: ဘာမှမထည့်၊ break နဲ့ ထွက်
+k := 0
+for {
+	k++
+	if k == 2 {
+		continue // ဒီအကြိမ်ကို ကျော်ပြီး နောက်တစ်ကြိမ်ကို သွား
+	}
+	if k > 4 {
+		break // loop ကနေ ထွက်
+	}
+	fmt.Print(k, " ") // 1 3 4
+}
+```
+
+##### `range`: collection တွေကို ပတ်ခြင်း
+
+```go
+// ကိန်းတစ်ခုပေးရင် 0 ကနေ n-1 အထိ ပတ်တယ် (Go 1.22 မှာ ထပ်ထည့်တာ)
+for i := range 3 {
+	fmt.Print(i, " ") // 0 1 2
+}
+
+// slice ပေးရင် (index, value) တွဲပေးတယ်၊ Python ရဲ့ enumerate နဲ့ တူ
+for i, f := range []string{"apple", "banana"} {
+	fmt.Println(i, f)
+}
+```
+
+`range` ကို string၊ map၊ channel တွေမှာလည်း သုံးပါတယ် (အခန်း 2, 4, 9 မှာ တွေ့ပါမယ်)။ Index ကို မလိုရင် `_` နဲ့ လွှင့်ပါ (`for _, f := range ...`)။
+
+##### Label နဲ့ ထွက်ခြင်း
+
+အတွင်း loop ထဲကနေ အပြင် loop ကို ထိန်းချုပ်ချင်ရင် **label** (loop တစ်ခုရဲ့ နာမည်) ကို သုံးပါတယ်။
+
+```go
+outer:
+	for i := 0; i < 3; i++ {
+		for j := 0; j < 3; j++ {
+			if j == 2 {
+				continue outer // အပြင် loop ရဲ့ နောက်တစ်ကြိမ်ကို သွား
+			}
+			if i == 2 {
+				break outer // အပြင် loop ကနေ ထွက်
+			}
+			fmt.Printf("(%d,%d) ", i, j)
+		}
+	}
+// (0,0) (0,1) (1,0) (1,1)
+```
+
+##### Loop variable (Go 1.22 ပြောင်းလဲချက်)
+
+Go 1.22 ကစပြီး `for` loop ရဲ့ variable က **အကြိမ်တိုင်း အသစ်** ဖြစ်ပါတယ်။ ဒါကို closure နဲ့ သုံးတဲ့အခါ အရေးကြီးပါတယ်။
+
+```go
+var funcs []func()
+for i := 0; i < 3; i++ {
+	// closure က i ကို ဖမ်းထားတယ်၊ Go 1.22+ မှာ အကြိမ်တိုင်း i က မတူဘူး
+	funcs = append(funcs, func() { fmt.Print(i, " ") })
+}
+for _, f := range funcs {
+	f()
+}
+// Go 1.22+ : 0 1 2
+// Go 1.21 နဲ့ အရင်: 3 3 3 (i တစ်ခုတည်းကို အားလုံးက မျှဝေသုံးလို့)
+```
+
+`go.mod` ထဲက `go` version က 1.22 နဲ့အထက်ဆိုရင် ဒီအပြုအမူအသစ်ကို သုံးပါတယ်။ အင်တာနက်ပေါ်က ဟောင်းတဲ့ tutorial တွေက `i := i` လို့ ရေးဖို့ ပြောတာတွေ့ရင် အဲဒါက ဒီပြဿနာကို ရှောင်ဖို့ပါ။ ဒီ project တွေမှာ မလိုတော့ပါဘူး။ Goroutine တွေ (အခန်း 9) မှာ ဒီအချက်က အရေးကြီးပါလိမ့်မယ်။
+
+#### 3.5 switch
+
+Go ရဲ့ `switch` က C/Java ထက် လုံခြုံပါတယ်။ Case တစ်ခုက ပြီးရင် **အလိုအလျောက် ထွက်ပါတယ်** (`break` မလိုဘူး)။
+
+```go
+day := 6
+switch day {
+case 1, 2, 3, 4, 5: // case တစ်ခုမှာ တန်ဖိုးအများကြီး ထည့်လို့ရ
+	fmt.Println("weekday")
+case 6, 7:
+	fmt.Println("weekend")
+default:
+	fmt.Println("invalid")
+}
+// weekend
+```
+
+နောက် case ကို ဆက်ပြေးစေချင်ရင် `fallthrough` ကို ထင်ရှားအောင် ရေးရပါတယ်။ ရှားပါးတဲ့ လိုအပ်ချက်ပါ။
+
+```go
+switch 1 {
+case 1:
+	fmt.Println("one")
+	fallthrough // နောက် case ရဲ့ body ကိုပါ run (condition မစစ်ဘူး)
+case 2:
+	fmt.Println("two (via fallthrough)")
+case 3:
+	fmt.Println("three")
+}
+// one
+// two (via fallthrough)
+```
+
+တန်ဖိုးမပါတဲ့ `switch` (`switch {`) ကို `if / else if` အစား သုံးလို့ရပါတယ်။ Case တစ်ခုချင်းက bool expression ဖြစ်ပါတယ်။ စာရှည်တဲ့ `if` ကွင်းဆက်ထက် ဖတ်ရလွယ်ပါတယ်။
+
+```go
+import "strconv"
+
+func fizzbuzz(n int) string {
+	switch {
+	case n%15 == 0: // 15 ကို အရင်စစ်၊ မဟုတ်ရင် 3 နဲ့ပဲ ကိုက်ပြီး Fizz ထွက်သွားမယ်
+		return "FizzBuzz"
+	case n%3 == 0:
+		return "Fizz"
+	case n%5 == 0:
+		return "Buzz"
+	default:
+		return strconv.Itoa(n) // int ကို string ပြောင်းတာ (2.4 က အလိုအလျောက်မပြောင်းဘူးဆိုတဲ့ အချက်)
+	}
+}
+```
+
+`strconv.Itoa` ကို "integer to ASCII" လို့ မှတ်ပါ။ `string(65)` လို့ရေးရင် "A" ထွက်ပါလိမ့်မယ် (rune အဖြစ် ယူလို့)၊ "65" မထွက်ပါဘူး။ ဒီအမှားကို `go vet` က သတိပေးပါတယ်။
+
+#### 3.6 defer
+
+**`defer`** က function တစ်ခုကို "လက်ရှိ function ပြီးတဲ့အခါ run ပေးပါ" လို့ ချိန်းထားပေးတာပါ။ File ပိတ်တာ၊ lock ဖွင့်တာ၊ connection ပိတ်တာ စတဲ့ **cleanup** လုပ်ဖို့ သုံးပါတယ်။ Python ရဲ့ `with` statement ရဲ့ ရည်ရွယ်ချက်နဲ့ ဆင်ပါတယ်။
+
+###### defer မရှိရင် ဘာပြဿနာ ရှိလဲ
+
+`defer` ကို မသုံးခင် ဘာလို့ လိုလဲဆိုတာ အရင်ကြည့်ပါ။ File၊ database connection လို ပိတ်ပေးရမယ့် အရာ (resource) ကို ဖွင့်ထားပြီး မပိတ်ခဲ့ရင် **resource leak** (ပိတ်ဖို့ မေ့လို့ အရင်းအမြစ် ကုန်သွားခြင်း) ဖြစ်ပါတယ်။ Function တစ်ခုမှာ `return` နေရာ အများကြီး ရှိလာရင် နေရာတိုင်းမှာ ပိတ်ဖို့ ကိုယ်တိုင် မှတ်ထားရပြီး တစ်နေရာ မေ့ရင်ပဲ leak ဖြစ်ပါတယ်။ အောက်ကုဒ်က file ကို အတုလုပ်ထားတဲ့ `Resource` နဲ့ နှစ်နည်းလုံးကို နှိုင်းယှဉ်ပြထားပါတယ်။
+
+```go
+// main.go
+package main
+
+import "fmt"
+
+// Resource က file / connection လို ပိတ်ပေးရမယ့် အရာကို အတုလုပ်ထားတာ
+type Resource struct{ name string }
+
+func open(name string) *Resource {
+	fmt.Println("open", name)
+	return &Resource{name}
+}
+
+func (r *Resource) Close() { fmt.Println("close", r.name) }
+
+// defer မသုံးဘဲ: return လမ်းကြောင်းတိုင်းမှာ Close ကို ကိုယ်တိုင် ရေးရတယ်
+func withoutDefer(fail bool) error {
+	r := open("a.txt")
+	if fail {
+		r.Close() // ဒီလမ်းကြောင်းမှာ မေ့ရင် leak ဖြစ်မယ်
+		return fmt.Errorf("something failed")
+	}
+	fmt.Println("working")
+	r.Close()
+	return nil
+}
+
+// defer သုံးရင်: ရယူတဲ့ နေရာမှာတင် ပိတ်တာကို ကြေညာပြီး
+func withDefer(fail bool) error {
+	r := open("b.txt")
+	defer r.Close() // function က ဘယ်လမ်းကြောင်းနဲ့ပဲ ထွက်ထွက် run မယ်
+	if fail {
+		return fmt.Errorf("something failed")
+	}
+	fmt.Println("working")
+	return nil
+}
+
+func main() {
+	_ = withoutDefer(true)
+	_ = withoutDefer(false)
+	_ = withDefer(true)
+	_ = withDefer(false)
+}
+```
+
+```text
+open a.txt
+close a.txt
+open a.txt
+working
+close a.txt
+open b.txt
+close b.txt
+open b.txt
+working
+close b.txt
+```
+
+နှစ်နည်းလုံး `close` ထွက်ပါတယ်။ ကွာတာက `withoutDefer` မှာ `r.Close()` ကို return လမ်းကြောင်းတိုင်းမှာ ကိုယ်တိုင် ရေးထားရတာပါ၊ `withDefer` မှာတော့ `open` ပြီးတာနဲ့ တစ်ကြိမ်တည်း ရေးထားပါတယ်။ နောက်ပိုင်း `return` လမ်းကြောင်း ထပ်တိုးလာရင်လည်း `defer` ကတော့ အလိုအလျောက် ဖုံးလွှမ်းထားပါတယ်။ ဒါကြောင့် "ဖွင့်ပြီးတာနဲ့ ပိတ်တာကို ချက်ချင်း defer နဲ့ ကြေညာပါ" ဆိုတာ Go ရဲ့ အကျင့်ကောင်း ဖြစ်ပါတယ်။
+
+```go
+func main() {
+	fmt.Println("start")
+
+	for i := 1; i <= 3; i++ {
+		defer fmt.Println("deferred", i)
+	}
+
+	// defer ကို ကြေညာတဲ့အချိန်မှာ argument တွေရဲ့ တန်ဖိုးကို တွက်ပြီးသား
+	x := 10
+	defer fmt.Println("x at defer time:", x)
+	x = 20
+
+	fmt.Println("end of main, x =", x)
+}
+```
+
+```text
+start
+end of main, x = 20
+x at defer time: 10
+deferred 3
+deferred 2
+deferred 1
+```
+
+အရေးကြီးတဲ့ အချက် ၂ ချက်ရှိပါတယ်။
+
+1. **LIFO အစီအစဉ်**: နောက်ဆုံး defer ထားတာကို အရင်ဆုံး run ပါတယ် (stack လိုပဲ)။ `deferred 3` က အရင်ထွက်တာ ကြည့်ပါ။
+2. **Argument ကို defer လုပ်တဲ့အချိန်မှာ တွက်ထားတယ်**: `x` ကို နောက်ပိုင်း `20` ပြောင်းပေမဲ့ defer ထားတုန်းက `x` ရဲ့ တန်ဖိုး `10` ကို မှတ်ထားပြီးသား။
+
+Cleanup ကို ရယူတဲ့နေရာနဲ့ ကပ်ရေးတာက `defer` ရဲ့ အားသာချက်ပါ။ အခန်း 10 မှာ `defer mu.Unlock()`၊ အခန်း 16 မှာ `defer tx.Rollback(ctx)` ရေးတာတွေကို တွေ့ရပါမယ်။ Function ကနေ `return` ဖြစ်တာ၊ panic ဖြစ်တာ ဘယ်လမ်းကြောင်းကပဲ ထွက်ထွက် `defer` က အလုပ်လုပ်ပါတယ်။
+
+###### defer ကို loop ထဲ ထည့်ရင် သတိထားရမယ့် အချက်
+
+`defer` က **block ပြီးတာနဲ့ မဟုတ်ဘဲ function ပြီးမှ** run ပါတယ်။ ဒါကို loop ထဲ ထည့်ရင် မမျှော်လင့်တဲ့ အတိုင်း ဖြစ်တတ်ပါတယ်။ ခန့်မှန်းပြီးမှ ဆက်ဖတ်ပါ။
+
+```go
+// main.go
+package main
+
+import "fmt"
+
+func loopDefer() {
+	for i := 1; i <= 3; i++ {
+		// defer ကို loop ထဲ ထည့်ရင် loop ပြီးတာနဲ့ မဟုတ်ဘူး၊ function ပြီးမှ အားလုံး run မယ်
+		defer fmt.Println("deferred", i)
+	}
+	fmt.Println("loop ပြီးပြီ")
+}
+
+// result ကို named return ထားရင် defer ထဲက ပြင်လို့ရတယ်
+func triple() (result int) {
+	defer func() { result *= 3 }() // return ပြီးမှ run: 2 * 3
+	return 2
+}
+
+func main() {
+	loopDefer()
+	fmt.Println(triple()) // 6
+}
+```
+
+```text
+loop ပြီးပြီ
+deferred 3
+deferred 2
+deferred 1
+6
+```
+
+`loop ပြီးပြီ` က အရင်ထွက်ပြီး `deferred` တွေက function ပြီးမှ ပြောင်းပြန် (3၊ 2၊ 1) အစီအစဉ်နဲ့ ထွက်ပါတယ်။ Loop တစ်ကြိမ်ပတ်တိုင်း file တစ်ခုဖွင့်ပြီး `defer Close()` လုပ်ရင် function မပြီးမချင်း file တွေ အားလုံး ဖွင့်လျက်ကျန်နေမှာပါ။ ဒီလိုအခါ loop body ကို function သေးသေးလေးတစ်ခုအဖြစ် ခွဲပြီး အဲဒီ function ထဲမှာ `defer` သုံးပါ။
+
+နောက်ထပ် အရေးကြီးတာက `triple()` ပါ။ `return 2` လုပ်တာနဲ့ `result` ထဲကို 2 ထည့်ပြီး ထွက်မယ့်အချိန်မှာ `defer` ထဲက function က `result` ကို 3 ဆ လုပ်လို့ နောက်ဆုံး 6 ပြန်ပါတယ်။ Function ရဲ့ ရလဒ်ကို နာမည်ပေးထားတဲ့ (named result) ဆိုရင်ပဲ `defer` ကနေ ပြင်လို့ရတာပါ။ ဒါကို နောက်ပိုင်း error ကို `defer` ထဲမှာ ထပ်ထည့်ပေးတဲ့ ပုံစံတွေမှာ တွေ့ရပါမယ်။
+
+#### 3.7 Function တွေကို တန်ဖိုးအဖြစ် သုံးခြင်း
+
+Go မှာ function ဟာ တန်ဖိုးတစ်ခုပါ။ ဒါကို first-class function လို့ ခေါ်ပါတယ်။ ဆိုလိုတာက function ကို variable ထဲ ထည့်လို့ရတယ်၊ argument အဖြစ် ပေးလို့ရတယ်၊ return အဖြစ် ပြန်လို့ရတယ်၊ number တွေကို ကိုင်တွယ်တဲ့အတိုင်းပါပဲ။ ဒီအပိုင်းကို အဆင့်ဆင့် တင်ပြီး နောက်ဆုံးမှာ closure ဆိုတာ ဘာလဲဆိုတာကို အေးအေးဆေးဆေး ရှင်းပါမယ်။
+
+##### ၁။ Function ကို တန်ဖိုးအဖြစ် သုံးတာ
+
+Function literal (နာမည်မပါတဲ့ function) ဆိုတာ `func(n int) int { ... }` လို့ နာမည်မပါဘဲ ရေးတဲ့ function ပါ။ ဒီအတိုင်း variable ထဲ ထည့်လို့ရပါတယ်။
+
+```go
+// f1/main.go
+package main
+
+import "fmt"
+
+// apply က function တစ်ခုကို argument အဖြစ် လက်ခံတယ်
+func apply(nums []int, f func(int) int) []int {
+	out := make([]int, 0, len(nums))
+	for _, n := range nums {
+		out = append(out, f(n))
+	}
+	return out
+}
+
+// makeAdder က function တစ်ခုကို return အဖြစ် ပြန်ပေးတယ်
+func makeAdder(n int) func(int) int {
+	return func(x int) int { return x + n }
+}
+
+func main() {
+	// နာမည်မပါတဲ့ function (function literal) ကို variable ထဲ ထည့်
+	double := func(n int) int { return n * 2 }
+	fmt.Println(double(4)) // 8
+
+	// function ကို argument အဖြစ် ပေးတာ
+	fmt.Println(apply([]int{1, 2, 3}, double)) // [2 4 6]
+
+	// function ကို return အဖြစ် ပြန်ယူတာ
+	add10 := makeAdder(10)
+	fmt.Println(add10(5)) // 15
+
+	// ရေးပြီးတန်းခေါ်တာ (function literal ရဲ့ နောက်မှာ ( ) ထည့်)
+	fmt.Println(func(a, b int) int { return a * b }(3, 4)) // 12
+}
+```
+
+```text
+8
+[2 4 6]
+15
+12
+```
+
+အဆင့်ဆင့် ကြည့်ပါမယ်။
+
+1. `double := func(n int) int { return n * 2 }` မှာ အပိုင်းနှစ်ပိုင်း ပါပါတယ်။ `func(n int) int { ... }` က function တစ်ခုကို နာမည်မပေးဘဲ တန်းဆောက်ထားတာ၊ `double :=` က ဒီ function ကို `double` ဆိုတဲ့ နာမည်နဲ့ ချိတ်တာပါ။ `double(4)` လို့ ခေါ်ရင် `8` ရပါတယ်။
+2. `apply(nums, f)` မှာ `f func(int) int` ဆိုတာ "int တစ်ခုယူပြီး int တစ်ခုပြန်တဲ့ function" လို့ ပြောတာပါ။ `apply` က ဒီ function ကို element တစ်ခုချင်းစီအတွက် ခေါ်ပေးပါတယ်။ ဒီပုံစံက JavaScript ရဲ့ `map` နဲ့ အတူတူပါပဲ။
+3. `makeAdder(10)` က function တစ်ခုကို return ပြန်ပါတယ်။ ပြန်လာတဲ့ function ထဲမှာ `n` ကို သုံးထားပါတယ်။ `makeAdder` ပြီးသွားပြီးနောက် `add10(5)` ကို ခေါ်တဲ့အခါ `n` ရဲ့ တန်ဖိုး `10` ကို မှတ်မိနေလို့ `15` ရပါတယ်။
+
+အချက် (3) က closure ရဲ့ အဓိက ဇာတ်ကောင်ပါ။ `makeAdder` ပြီးသွားပြီဆိုတော့ parameter `n` ပျောက်သွားသင့်တယ်လို့ ထင်ရပါတယ်။ ဒါပေမဲ့ မပျောက်ပါဘူး။ ဘာကြောင့်လဲဆိုတာ အောက်မှာ အဆင့်ဆင့် ကြည့်ပါမယ်။
+
+##### ၂။ Closure ဆိုတာ ဘာလဲ
+
+ပထမ အယူအဆကို အစကားလုံး နဲ့ မမှတ်ဘဲ ပုံတစ်ခုနဲ့ မှတ်ပါ။
+
+> Closure = function တစ်ခု + သူ့ကို ဖန်တီးခဲ့တဲ့ နေရာက variable တွေကို တွဲထုပ်ထားတဲ့ အထုပ်
+
+Function က ကြေညာထားတဲ့ နေရာက variable တွေကို ကျောပိုးအိတ်ထဲ ထည့်ပြီး ယူသွားသလိုပါ။ ဒါကြောင့် ဒီ function ကို ဘယ်နေရာကို ပို့ပို့၊ ဘယ်အချိန်မှာ ခေါ်ခေါ်၊ ကျောပိုးအိတ်ထဲက variable တွေကို ဆက်သုံးနိုင်ပါတယ်။
+
+##### ၃။ Closure က variable ကို ဖမ်းတာ၊ တန်ဖိုးကို မကူးဘူး
+
+ဒီအချက်က closure ကို နားလည်ဖို့ အရေးအကြီးဆုံး အချက်ပါ။ Closure က variable ရဲ့ တန်ဖိုးကို copy မကူးပါဘူး။ Variable ကိုယ်တိုင်ကို ကိုင်ထားတာပါ။ ဒါကြောင့် variable ပြောင်းရင် closure ကလည်း ပြောင်းသွားတာကို မြင်ပါတယ်။ အောက်က code နဲ့ ကိုယ်တိုင် စမ်းကြည့်ပါ။
+
+```go
+// f2/main.go
+package main
+
+import "fmt"
+
+func main() {
+	// ၁။ closure က variable ရဲ့ "တန်ဖိုး" ကို မကူးဘူး၊ variable ကိုယ်တိုင်ကို ဖမ်းထားတာ
+	x := 1
+	show := func() { fmt.Println("x =", x) }
+	show() // x = 1
+	x = 2  // closure အပြင်ကနေ x ကို ပြောင်းလိုက်တယ်
+	show() // x = 2  (closure က ပြောင်းသွားတာကို မြင်တယ်)
+
+	// ၂။ closure ထဲကနေ ပြောင်းရင် အပြင်ကလည်း မြင်တယ်
+	inc := func() { x++ }
+	inc()
+	inc()
+	fmt.Println("အပြင်က x =", x) // 4
+
+	// ၃။ closure နှစ်ခုက variable တစ်ခုတည်းကို မျှဝေသုံးနိုင်တယ်
+	total := 0
+	add := func(n int) { total += n }
+	get := func() int { return total }
+	add(5)
+	add(7)
+	fmt.Println(get()) // 12
+}
+```
+
+```text
+x = 1
+x = 2
+အပြင်က x = 4
+12
+```
+
+ဘာဖြစ်သွားလဲ ကြည့်ပါမယ်။
+
+1. `show` ကို ဆောက်တုန်းက `x` က `1` ပါ။ ပထမ `show()` က `x = 1` ပြပါတယ်။
+2. နောက်မှ `x = 2` လို့ ပြောင်းလိုက်ပါတယ်။ `show` ကို ပြန်မဆောက်ထားပါဘူး၊ ဒါပေမဲ့ ဒုတိယ `show()` က `x = 2` ပြပါတယ်။ ဒါကတော့ `show` က `1` ကို မှတ်မထားဘဲ `x` ကိုယ်တိုင်ကို ကိုင်ထားလို့ပါ။
+3. `inc()` ကို နှစ်ခါခေါ်တော့ `x` က `2` ကနေ `4` ဖြစ်သွားပါတယ်။ Closure ထဲက ပြောင်းတာကို အပြင်က `x` မှာ ပြန်မြင်ရပါတယ်။
+4. `add` နဲ့ `get` ဆိုတဲ့ closure နှစ်ခုက `total` တစ်ခုတည်းကို မျှဝေပါတယ်။ `add` က ထည့်တာကို `get` က မြင်ပါတယ်။
+
+ကျောပိုးအိတ်နဲ့ ဥပမာပေးရရင် အိတ်ထဲမှာ `x` ရဲ့ ပုံတူ ရှိတာ မဟုတ်ပါဘူး၊ `x` ကိုယ်တိုင်ကို ချည်ထားတဲ့ ကြိုးပဲ ရှိတာပါ။ ကြိုးရဲ့ တစ်ဖက်စွန်းမှာ ရှိတဲ့ `x` ပြောင်းရင် ကြိုးကို ဆွဲကြည့်တဲ့သူ အားလုံး ပြောင်းတာကို မြင်ပါတယ်။
+
+##### ၄။ counter() ကို အဆင့်ဆင့် လိုက်ကြည့်ရအောင်
+
+Closure အကြောင်း ပြောတိုင်း ပါလာတဲ့ ဥပမာပါ။ ပထမဆုံး code ကို ကြည့်ပါ။
+
+```go
+// f3/main.go
+package main
+
+import "fmt"
+
+// counter() ကို ခေါ်တိုင်း count variable အသစ်တစ်ခုနဲ့ closure အသစ်တစ်ခု ရတယ်
+func counter() func() int {
+	count := 0
+	return func() int {
+		count++
+		return count
+	}
+}
+
+func main() {
+	next := counter()
+	fmt.Println(next(), next(), next()) // 1 2 3
+
+	other := counter() // count အသစ်၊ next နဲ့ ဆိုင်ခြင်းမရှိဘူး
+	fmt.Println(other())                // 1
+	fmt.Println(next())                 // 4 (next ရဲ့ count က ဆက်ရှိနေတယ်)
+}
+```
+
+```text
+1 2 3
+1
+4
+```
+
+စာကြောင်းတစ်ကြောင်းချင်း လိုက်ကြည့်ပါမယ်။
+
+
+<table>
+  <thead>
+    <tr><th>အဆင့်</th><th>ဘာဖြစ်တာလဲ</th><th>count ရဲ့ အခြေအနေ</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>{"next := counter()"}</code></td><td><code>{"counter"}</code> ကို ခေါ်တယ်။ <code>{"count := 0"}</code> ဆိုပြီး variable တစ်ခု ဖြစ်လာတယ်။ အဲဒီ <code>{"count"}</code> ကို ဖမ်းထားတဲ့ function ကို return ပြန်တယ်။ <code>{"next"}</code> ထဲ ထည့်တယ်။</td><td><code>{"count"}</code> (အမှတ် A) = 0</td></tr>
+    <tr><td><code>{"next()"}</code> ပထမခါ</td><td><code>{"count++"}</code> ကြောင့် 1 ဖြစ်ပြီး 1 ကို return ပြန်တယ်</td><td>A = 1</td></tr>
+    <tr><td><code>{"next()"}</code> ဒုတိယခါ</td><td>A ကို ဆက်ပြီး တိုးတယ်၊ 2 ပြန်တယ်</td><td>A = 2</td></tr>
+    <tr><td><code>{"next()"}</code> တတိယခါ</td><td>3 ပြန်တယ်</td><td>A = 3</td></tr>
+    <tr><td><code>{"other := counter()"}</code></td><td><code>{"counter"}</code> ကို ထပ်ခေါ်တယ်။ <code>{"count"}</code> အသစ် (အမှတ် B) ဖြစ်လာတယ်။ <code>{"other"}</code> က B ကို ဖမ်းထားတယ်</td><td>A = 3, B = 0</td></tr>
+    <tr><td><code>{"other()"}</code></td><td>B ကို တိုးတယ်၊ 1 ပြန်တယ်</td><td>A = 3, B = 1</td></tr>
+    <tr><td><code>{"next()"}</code> နောက်တစ်ခါ</td><td>A ကို ဆက်တိုးတယ်၊ 4 ပြန်တယ်</td><td>A = 4, B = 1</td></tr>
+  </tbody>
+</table>
+
+
+ဒီဇယားမှာ အဓိကအချက်နှစ်ချက် ရှိပါတယ်။
+
+- `counter()` ကို ခေါ်တိုင်း `count` အသစ်တစ်ခု ဖြစ်လာပါတယ်။ ဒါကြောင့် `next` နဲ့ `other` က တစ်ယောက်နဲ့တစ်ယောက် မထိခိုက်ဘူး။
+- `counter()` ပြီးသွားတာတောင် `count` က မပျောက်ပါဘူး။ `next` ကို ခေါ်တိုင်း `count` ကို ဆက်သုံးနိုင်ပါတယ်။
+
+###### Count ဘာကြောင့် မပျောက်တာလဲ
+
+ပုံမှန်အားဖြင့် function ထဲက local variable က function ပြီးရင် ပျောက်သွားတယ်လို့ ထင်ကြပါတယ်။ Go မှာတော့ compiler က variable ကို function ပြီးပြီးနောက် သုံးနေသေးလားဆိုတာ အရင်စစ်ပါတယ်။ ဒီစစ်တာကို escape analysis လို့ ခေါ်ပါတယ်။ `count` ကို closure က ကိုင်ထားပြီး closure ကို `counter` အပြင်ကို ပြန်ပို့လိုက်တာမို့ `count` က function ရဲ့ အပြင်ကို "လွတ်ထွက်" (escape) သွားတယ်လို့ compiler က သိပါတယ်။ ဒါကြောင့် `count` ကို stack မှာ မထားဘဲ heap ထဲမှာ ထားပါတယ်။ Heap ဆိုတာ function ပြီးသွားရင်တောင် ဆက်ရှိနေတဲ့ memory နေရာပါ။ ဘယ်သူမှ closure ကို မသုံးတော့တဲ့အခါ garbage collector (GC) က `count` ကို ရှင်းပစ်ပါတယ်။
+
+ဒါတွေကို ကိုယ်တိုင် စီမံစရာ မလိုပါဘူး။ Compiler နဲ့ GC က အလိုလို လုပ်ပေးပါတယ်။ Closure ကို မသုံးတော့ဘူးဆိုရင် ကိုင်ထားတဲ့ variable ကို ဖယ်လိုက်ရုံပါပဲ၊ ကျန်တာ GC က လုပ်ပါတယ်။
+
+##### ၅။ Loop ထဲမှာ closure ဆောက်ရင် ဘာဖြစ်လဲ
+
+Loop ထဲမှာ closure ကို ဆောက်ပြီး နောက်မှ ခေါ်တာက လူတွေ အမှားများတဲ့ နေရာပါ။ ဒီမှာ Go ဗားရှင်းအလိုက် ကွာပါတယ်။
+
+```go
+// f4/main.go
+package main
+
+import "fmt"
+
+func main() {
+	// Go 1.22 နဲ့ အထက်: for loop ရဲ့ variable က iteration တစ်ခုချင်းစီမှာ အသစ်ဖြစ်တယ်
+	var funcs []func() int
+	for i := 0; i < 3; i++ {
+		funcs = append(funcs, func() int { return i })
+	}
+	for _, f := range funcs {
+		fmt.Print(f(), " ") // 0 1 2
+	}
+	fmt.Println()
+
+	// variable ကို loop အပြင်မှာ ကြေညာထားရင် iteration အားလုံး တစ်ခုတည်းကို မျှဝေတယ်
+	var shared []func() int
+	var j int
+	for j = 0; j < 3; j++ {
+		shared = append(shared, func() int { return j })
+	}
+	for _, f := range shared {
+		fmt.Print(f(), " ") // 3 3 3
+	}
+	fmt.Println()
+}
+```
+
+```text
+0 1 2 
+3 3 3 
+```
+
+- ပထမ loop: Go 1.22 ကနေစပြီး `for i := ...` ရဲ့ `i` က iteration တစ်ခုချင်းစီမှာ variable အသစ် ဖြစ်ပါတယ်။ ဒါကြောင့် closure သုံးခုက `i` သုံးခုကို တစ်ခုစီ ဖမ်းထားပြီး `0 1 2` ပြပါတယ်။ ဒါက ကိုယ်လိုချင်တဲ့ အဖြေပါ။
+- ဒုတိယ loop: `j` ကို loop အပြင်မှာ ကြေညာထားပါတယ်။ ဒါကြောင့် `j` က တစ်ခုတည်းပါ။ Closure သုံးခုက အဲဒီ `j` တစ်ခုတည်းကို မျှဝေပါတယ်။ Loop ပြီးတဲ့အချိန် `j` က `3` ဖြစ်နေပြီမို့ closure အားလုံးက `3` ပြပါတယ်။ ဒါကို အပေါ်က "variable ကို ဖမ်းတာ၊ တန်ဖိုးကို မကူးဘူး" ဆိုတဲ့ စည်းမျဉ်းနဲ့ ချိတ်ကြည့်ပါ။
+
+Go 1.21 နဲ့ အောက်မှာ ပထမ loop ကိုက `3 3 3` ထွက်ခဲ့ပါတယ်။ အဲဒီအချိန်က `i` ကို loop တစ်ခုလုံးအတွက် တစ်ခုတည်း သုံးခဲ့လို့ပါ။ ဒါကြောင့် အဟောင်း code တွေမှာ `i := i` ဆိုပြီး copy ယူတဲ့ စာကြောင်းကို တွေ့ရင် ဒီပြဿနာကို ရှောင်တာလို့ နားလည်ပါ။ `go.mod` မှာ `go 1.22` နဲ့ အထက်လို့ ရေးထားရင် ဒီအပြောင်းအလဲ အလုပ်လုပ်ပါတယ်။
+
+##### ၆။ လက်တွေ့မှာ ဘယ်လို သုံးလဲ
+
+Closure ကို အထူးအဆန်းအဖြစ် မသုံးပါဘူး။ အောက်ပါ အခြေအနေတွေမှာ code ကို တိုပြီး ရှင်းစေလို့ သုံးပါတယ်။
+
+```go
+// f5/main.go
+package main
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// logged က function တစ်ခုကို ထုပ်ပြီး အရင်/နောက် message ထုတ်တဲ့ function အသစ် ပြန်ပေးတယ်
+// name နဲ့ f ကို closure က ဖမ်းထားတယ်
+func logged(name string, f func(string) string) func(string) string {
+	return func(in string) string {
+		fmt.Println("start:", name)
+		out := f(in)
+		fmt.Println("done:", name)
+		return out
+	}
+}
+
+// fib က ခေါ်တိုင်း Fibonacci တစ်လုံးချင်း ပြန်ပေးတဲ့ closure
+func fib() func() int {
+	a, b := 0, 1 // closure က variable နှစ်ခုကို ဖမ်းထားတယ်
+	return func() int {
+		result := a
+		a, b = b, a+b
+		return result
+	}
+}
+
+func main() {
+	upper := logged("upper", strings.ToUpper)
+	fmt.Println(upper("go"))
+
+	// sort.Slice က closure ကို လက်ခံတယ်၊ closure က words ကို ဖမ်းထားတယ်
+	words := []string{"banana", "fig", "apple"}
+	sort.Slice(words, func(i, j int) bool { return len(words[i]) < len(words[j]) })
+	fmt.Println(words)
+
+	f := fib()
+	for i := 0; i < 8; i++ {
+		fmt.Print(f(), " ")
+	}
+	fmt.Println()
+}
+```
+
+```text
+start: upper
+done: upper
+GO
+[fig apple banana]
+0 1 1 2 3 5 8 13 
+```
+
+- `logged`: function တစ်ခုကို ထုပ်ပြီး ရှေ့နောက်မှာ log ထုတ်တဲ့ function အသစ် ပြန်ပေးပါတယ်။ `name` နဲ့ `f` ကို closure က ဖမ်းထားလို့ ပြန်ရလာတဲ့ function က ခေါ်တဲ့အခါ အဲဒါတွေကို သုံးနိုင်တာပါ။ ဒီပုံစံကို နောက်ပိုင်း HTTP middleware မှာ အများကြီး တွေ့ရပါမယ်။
+- `sort.Slice`: စီတဲ့စည်းမျဉ်းကို function နဲ့ ပေးရပါတယ်။ ဒီ function ထဲမှာ `words` ကို သုံးချင်လို့ closure အဖြစ် ရေးတာပါ။ စာလုံးရေ အတိုဆုံးကနေ အရှည်ဆုံးအထိ စီထားတာကို output မှာ ကြည့်ပါ။
+- `fib`: `a` နဲ့ `b` ကို closure က မှတ်ထားလို့ ခေါ်တိုင်း နောက်ထပ် Fibonacci ဂဏန်းတစ်လုံး ပြန်ပေးပါတယ်။ Struct မဆောက်ဘဲ state တစ်ခုကို မှတ်ထားချင်တဲ့အခါ closure က လွယ်ပါတယ်။
+
+##### ၇။ Python နဲ့ နှိုင်းယှဉ်ရင်
+
+Python မှာလည်း closure ရှိပါတယ်။ ဒါပေမဲ့ ကွာတာ နှစ်ချက်ရှိပါတယ်။
+
+```python
+# closure_demo.py
+def counter():
+    count = 0
+    def next_value():
+        nonlocal count   # Python မှာ ပြောင်းချင်ရင် nonlocal လိုတယ်
+        count += 1
+        return count
+    return next_value
+
+next_value = counter()
+print(next_value(), next_value(), next_value())  # 1 2 3
+
+# late binding: loop variable ကို နောက်မှ ခေါ်မှ ရှာတယ်
+funcs = [lambda: i for i in range(3)]
+print([f() for f in funcs])  # [2, 2, 2]
+
+# default argument နဲ့ အဖြေပေးရတယ်
+funcs = [lambda i=i: i for i in range(3)]
+print([f() for f in funcs])  # [0, 1, 2]
+```
+
+- Python မှာ closure ထဲက outer variable ကို ပြောင်းချင်ရင် `nonlocal` လိုပါတယ်။ ဒါမရှိရင် variable အသစ်တစ်ခု ဖြစ်သွားပါတယ်။ Go မှာ `count++` လို့ ရေးရုံနဲ့ ပြောင်းလို့ရပါတယ်။
+- Python မှာ loop variable က တစ်ခုတည်းပါ။ ဒါကြောင့် `[lambda: i for i in range(3)]` က `[2, 2, 2]` ထွက်ပါတယ်။ Go 1.22 မှာတော့ iteration တစ်ခုချင်းစီက `i` အသစ်ဖြစ်လို့ ဒီအမှားက မဖြစ်တော့ပါဘူး။
+- နှစ်ဘာသာစလုံးမှာ closure က variable ကိုယ်တိုင်ကို ဖမ်းတာပါ၊ တန်ဖိုး မကူးပါဘူး။ ဒါကြောင့် `[2, 2, 2]` နဲ့ Go ရဲ့ `3 3 3` ဥပမာ နှစ်ခုက အကြောင်းအရင်း တူပါတယ်။
+
+##### ကိုယ့်ကိုယ်ကို စစ်ကြည့်ပါ
+
+နားလည်သွားပြီလားဆိုတာ အောက်ပါ မေးခွန်းတွေနဲ့ စစ်ပါ။ Code မကြည့်ဘဲ အရင်ခန့်မှန်းပြီးမှ run ပါ။
+
+1. Closure ဆိုတာ ဘာလဲ၊ ကိုယ့်စကားနဲ့ တစ်ကြောင်းတည်း ပြောပါ။
+2. `counter()` ကို ခေါ်ပြီး `a` နဲ့ `b` နှစ်ခုကို ယူခဲ့ရင် `a()` ကို နှစ်ခါခေါ်ပြီးနောက် `b()` ကို ခေါ်ရင် ဘာထွက်မလဲ။
+3. `x := 1` ပြီးနောက် `f := func() int { return x }` ရေးပြီး `x = 5` လုပ်လိုက်ရင် `f()` က ဘာပြန်မလဲ၊ ဘာကြောင့်လဲ။
+4. `counter()` ပြီးသွားတာတောင် `count` ဘာကြောင့် မပျောက်တာလဲ။
+
+**အဖြေ:** (၁) function တစ်ခု နဲ့ သူ့ကို ဖန်တီးတဲ့ နေရာက variable တွေကို ကိုင်ထားတဲ့ အထုပ်။ (၂) `a()` နှစ်ခါက 1၊ 2 ပြန်ပါတယ်။ `b()` က `count` အသစ်ကို သုံးလို့ 1 ပြန်ပါတယ်။ (၃) `5` ပြန်ပါတယ်၊ closure က `x` ကိုယ်တိုင်ကို ကိုင်ထားလို့ပါ။ (၄) closure ကို အပြင်ပို့လိုက်လို့ compiler က `count` ကို heap မှာ ထားပြီး GC က မရှင်းမချင်း ဆက်ရှိနေပါတယ်။
+
+#### 3.8 Python နဲ့ နှိုင်းယှဉ်ချက်
+
+
+<table>
+  <thead>
+    <tr><th></th><th>Python</th><th>Go</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Function</td><td><code>{"def add(a, b):"}</code></td><td><code>{"func add(a, b int) int {"}</code></td></tr>
+    <tr><td>Return တန်ဖိုး အများကြီး</td><td>Tuple ပြန်ပြီး unpack</td><td><code>{"return a, b"}</code> (language feature)</td></tr>
+    <tr><td>Error ပြန်ပုံ</td><td><code>{"raise"}</code> + <code>{"try/except"}</code></td><td><code>{"(value, error)"}</code> ပြန်ပြီး <code>{"if err != nil"}</code></td></tr>
+    <tr><td><code>{"*args"}</code></td><td><code>{"def f(*args)"}</code></td><td><code>{"func f(args ...int)"}</code></td></tr>
+    <tr><td>Loop</td><td><code>{"for"}</code> နဲ့ <code>{"while"}</code></td><td><code>{"for"}</code> တစ်ခုတည်း</td></tr>
+    <tr><td>Condition</td><td>Truthy/falsy</td><td><code>{"bool"}</code> ပဲ</td></tr>
+    <tr><td><code>{"switch"}</code></td><td><code>{"match"}</code> (3.10+)</td><td><code>{"switch"}</code> (break မလို၊ fallthrough ကို ရေးရ)</td></tr>
+    <tr><td>Cleanup</td><td><code>{"with open(...)"}</code></td><td><code>{"defer f.Close()"}</code></td></tr>
+    <tr><td>Closure</td><td><code>{"nonlocal"}</code> လိုတယ် (ပြောင်းချင်ရင်)</td><td>ဘာမှ မလို</td></tr>
+  </tbody>
+</table>
+
+
+#### အခန်း 3 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>မှတ်ရမယ့် အချက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Function call</td><td>argument က parameter ထဲ <strong>copy</strong> ကူးရောက်တယ် (pass by value)၊ ပြင်လို့ ခေါ်တဲ့ variable မပြောင်းဘူး</td></tr>
+    <tr><td>Scope</td><td>block <code>{"{ }"}</code> တစ်ခုက scope တစ်ခု၊ Python ကဲ့လို <code>{"if"}</code> ထဲက variable ကို အပြင်မှာ မသုံးရဘူး</td></tr>
+    <tr><td>Shadowing</td><td><code>{":="}</code> က block ထဲမှာ နာမည်တူ variable <strong>အသစ်</strong> ဖန်တီးတယ်၊ <code>{"="}</code> က ရှိပြီးသားကို ပြင်တယ်</td></tr>
+    <tr><td>defer</td><td>function ပြီးမှ run၊ LIFO (နောက်ဆုံးထည့်တာ အရင်ထွက်)၊ loop ထဲမှာ သတိထားရမယ်</td></tr>
+    <tr><td>Closure</td><td>function က အပြင်က variable ကို ပြန်သုံးတယ်၊ variable ကို မျှဝေထားတာပါ (copy မဟုတ်ဘူး)</td></tr>
+  </tbody>
+</table>
+
+
+**ဝေါဟာရ စာရင်း (glossary):** scope (variable ကို မြင်နိုင်တဲ့ နယ်ပယ်)၊ block (`{ }` အပိုင်း)၊ shadowing (အပေါ်ကဟာကို အရိပ်ကွယ်ခြင်း)၊ pass by value (တန်ဖိုး copy ကူးပို့ခြင်း)၊ resource leak (ပိတ်ဖို့ မေ့လို့ အရင်းအမြစ် ကုန်သွားခြင်း)၊ closure၊ named result။
+
+#### 3.9 လေ့ကျင့်ခန်း
+
+1. `func isPrime(n int) bool` ရေးပြီး 1 ကနေ 50 အထိ prime ဂဏန်းတွေကို print ပါ။
+2. `func stats(nums []int) (sum int, avg float64)` ရေးပါ။ Slice အလွတ်ဆိုရင် ဘာလုပ်မလဲ ဆုံးဖြတ်ပြီး `(sum, avg, error)` ပုံစံအဖြစ် ပြန်ပြင်ပါ။ (အကြံပြုချက်: `float64(sum) / float64(len(nums))`၊ 2.4 ကို ပြန်ကြည့်ပါ။)
+3. `defer` ၃ ခုကို ဆက်တိုက်ရေးပြီး print ထွက်တဲ့ အစီအစဉ်ကို အရင်ခန့်မှန်းပါ။ ပြီးမှ run ကြည့်ပါ။
+4. `func fib() func() int` ရေးပါ။ ခေါ်တိုင်း Fibonacci နံပါတ် တစ်ခုချင်း (0, 1, 1, 2, 3, 5 ...) ပြန်ပေးရမယ်။ (Closure ထဲမှာ variable နှစ်ခု ဖမ်းထားပါ။)
+5. `switch` ကို `fallthrough` မပါဘဲနဲ့ `fizzbuzz` ပြန်ရေးပါ။ ပြီးရင် `if / else if` နဲ့ ပြန်ရေးပြီး ဘယ်ဟာ ပိုဖတ်လို့ကောင်းလဲ နှိုင်းယှဉ်ပါ။
+6. **Scope နဲ့ defer:** (က) `var total int` ကို အပြင်မှာ ကြေညာပြီး `for` ထဲမှာ `total := total + i` လို့ ရေးရင် အပြင်က `total` ဘာကြောင့် မတိုးတာလဲ ရှင်းပြပါ။ ပြီးရင် ကုဒ်ကို run ပြီး စမ်းကြည့်ပါ။
+
+   (ခ) `for` loop ထဲမှာ file တွေကို `defer Close()` နဲ့ ပိတ်တဲ့ ကုဒ်ကို ရေးပါ။ File တွေ ဘယ်အချိန်အထိ ဖွင့်လျက် ကျန်နေမလဲ၊ ဘယ်လို ပြင်ရမလဲ ကိုယ်တိုင် စဉ်းစားပြီး ရေးပါ။
+7. **ကိုယ့်ကိုယ်ကို မေးပါ**: `(value, error)` နဲ့ `try/except` ကို နှိုင်းယှဉ်ရင် error ကို မေ့ကိုင်ခဲ့တာ ဘယ်ဟာမှာ ပိုလွယ်သလဲ။ ဘာကြောင့် Go က ဒီနည်းကို ရွေးခဲ့တယ်လို့ ထင်လဲ။

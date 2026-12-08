@@ -1,0 +1,414 @@
+### အခန်း 9: Goroutines နဲ့ Channels
+
+Go ကို လူတွေ ရွေးကြတဲ့ အကြီးဆုံး အကြောင်းရင်းက **concurrency** (အလုပ်များစွာကို တစ်ပြိုင်နက် လုပ်နိုင်စွမ်း) ကို ဘာသာစကားထဲမှာ တိုက်ရိုက် ထည့်ထားလို့ပါ။ Web server တစ်ခုက request ထောင်ချီကို တစ်ပြိုင်နက် ကိုင်တွယ်ရတာမို့ backend အတွက် အလွန်အရေးကြီးပါတယ်။ ဒီအခန်းပြီးရင် goroutine ကို စတင်တတ်ပါမယ်၊ channel နဲ့ goroutine တွေကြား data ပို့တတ်ပါမယ်၊ WaitGroup နဲ့ စောင့်တတ်ပါမယ်၊ worker pool ဆောက်တတ်ပါမယ်။ Deadlock ဆိုတာ ဘာလဲ၊ ဘာကြောင့် ဖြစ်လဲဆိုတာကိုလည်း နားလည်ပါမယ်။ ဒီအခန်းက Part 1 မှာ အခက်ဆုံးအခန်း ဖြစ်လို့ code တိုင်းကို ကိုယ်တိုင် run ပြီး ရလဒ်ကို မျက်စိနဲ့ မြင်ပါ။
+
+#### 9.1 Goroutine ဆိုတာ ဘာလဲ
+
+**Goroutine** ဆိုတာ Go runtime က စီမံပေးတဲ့ အလွန်ပေါ့ပါးတဲ့ အလုပ်လုပ်သူ (thread လို အလုပ်လုပ်ပေမဲ့ ပိုပေါ့တယ်) တစ်ခုပါ။ OS thread တစ်ခုက memory MB အဆင့် စားပေမဲ့ goroutine တစ်ခုက အစမှာ KB အနည်းငယ်ပဲ စားလို့ သိန်းနဲ့ချီ ဖန်တီးလို့ရပါတယ်။ ဖန်တီးနည်းက function ခေါ်တဲ့ နေရာရှေ့မှာ `go` ထည့်လိုက်ရုံပါပဲ။
+
+```go
+// c1.go
+package main
+
+import "fmt"
+
+func main() {
+	go fmt.Println("hello from goroutine") // goroutine အသစ်ထဲမှာ run မယ်၊ ဒီနေရာမှာ မစောင့်ဘူး
+
+	fmt.Println("main ပြီးပြီ") // main ပြီးတာနဲ့ program တစ်ခုလုံး ရပ်သွားတယ်
+}
+```
+
+```text
+main ပြီးပြီ
+```
+
+အရေးကြီးတဲ့ အချက်က `main()` ပြီးသွားရင် ကျန်တဲ့ goroutine အားလုံး ချက်ချင်း သေသွားတာပါ။ အပေါ်က ဥပမာမှာ `hello from goroutine` ဆိုတဲ့ စာက အများအားဖြင့် မထွက်ပါဘူး (ထွက်မထွက် အာမခံချက် မရှိပါဘူး)။ အကြောင်းက goroutine က အလုပ် မစနိုင်သေးမှာ main က ပြီးသွားလို့ပါ။ ဒါကြောင့် "goroutine ပြီးတဲ့အထိ စောင့်" ဖို့ နည်းလမ်း လိုပါတယ်။
+
+#### 9.1.1 အချိန်ကို တိုင်းကြည့်ပါ: goroutine ကို ဘာကြောင့် သုံးလဲ
+
+Goroutine ရဲ့ အကျိုးကို စကားနဲ့ မဟုတ်ဘဲ အချိန်နဲ့ မြင်ကြည့်ပါ။ အောက်က `download(id)` က ဖိုင်တစ်ခု download လုပ်တာကို အတုလုပ်ထားပြီး 100ms (မီလီစက္ကန့်၊ စက္ကန့်ရဲ့ ထောင်ပုံ တစ်ပုံ) စောင့်ပါတယ်။ ၃ ခုကို တစ်ခုပြီးမှ တစ်ခု လုပ်ရင် 300ms ကြာမယ်၊ goroutine ၃ ခုနဲ့ တစ်ပြိုင်နက် စောင့်ရင် 100ms ပဲ ကြာရမယ်လို့ ခန့်မှန်းပြီး run ကြည့်ပါ။ (တကယ့် network မဟုတ်ဘဲ `time.Sleep` နဲ့ အတုလုပ်တာပါ။ ဒါပေမဲ့ I/O ကို စောင့်နေတဲ့ အချိန်တွေ ထပ်နေလို့ စုစုပေါင်း မြန်လာတဲ့ သဘောတရားက တကယ့် HTTP request ၃ ခုနဲ့ အတူတူပါ။)
+
+```go
+// c7.go
+package main
+
+import (
+	"fmt"
+	"sync"
+	"time"
+)
+
+// download က အချိန် 100ms ကြာတဲ့ အလုပ်ကို အတုလုပ်ထားတာ
+func download(id int) {
+	time.Sleep(100 * time.Millisecond)
+}
+
+func main() {
+	// ၁) တစ်ခုပြီးမှ တစ်ခု
+	start := time.Now()
+	for i := 1; i <= 3; i++ {
+		download(i)
+	}
+	fmt.Println("sequential:", time.Since(start).Round(100*time.Millisecond))
+
+	// ၂) goroutine ၃ ခု တစ်ပြိုင်နက်
+	start = time.Now()
+	var wg sync.WaitGroup
+	for i := 1; i <= 3; i++ {
+		wg.Add(1) // goroutine မစခင်မှာ Add
+		go func() {
+			defer wg.Done()
+			download(i)
+		}()
+	}
+	wg.Wait() // ၃ ခုလုံး ပြီးတဲ့အထိ စောင့်
+	fmt.Println("concurrent:", time.Since(start).Round(100*time.Millisecond))
+}
+```
+
+```text
+sequential: 300ms
+concurrent: 100ms
+```
+
+အဆင့်ဆင့် ဖတ်ပါ။
+
+1. `time.Now()` က စတဲ့ အချိန်ကို မှတ်ပြီး `time.Since(start)` က အဲဒီကနေ ဘယ်လောက်ကြာပြီလဲ ပြန်ပေးပါတယ်။ `Round(100*time.Millisecond)` က ထွက်လာတဲ့ ဂဏန်း (ဥပမာ 300.4ms) ကို 100ms အနီးဆုံးကို ဝိုင်းပေးလို့ စက်တိုင်းမှာ အတူတူ ဖတ်ရပါတယ်။
+2. ပထမ loop က `download` ကို ၃ ကြိမ် တစ်ခုပြီးမှ တစ်ခု ခေါ်လို့ 100ms × 3 = 300ms ပါ။
+3. ဒုတိယ loop က goroutine ၃ ခု စတင်ပြီး `wg.Wait()` မှာ စောင့်ပါတယ်။ ၃ ခုလုံးက `Sleep` ကို တစ်ပြိုင်နက် စောင့်နေတာမို့ စောင့်ချိန်တွေ ထပ်နေပြီး စုစုပေါင်း 100ms ပဲ ကုန်ပါတယ်။
+
+Python မှာ `threading` နဲ့ ဒီလို I/O စောင့်ချိန်ကို ထပ်ခွင့် ရပါတယ်။ ကွာတာက Go မှာ goroutine ကို `go` တစ်လုံးနဲ့ စလို့ရပြီး thread တစ်ခု ဖန်တီးတဲ့ ကုန်ကျစရိတ် အလွန်နည်းပါတယ်။ ဒါပေမဲ့ goroutine က function ကနေ return ပြန်တဲ့ တန်ဖိုးကို main က တိုက်ရိုက် မရနိုင်ပါဘူး။ ရလဒ်ကို ပြန်ယူစရာ လိုရင် နောက်ပိုင်းက channel ကို သုံးရပါမယ်။
+
+Python နဲ့ နှိုင်းရင် Python မှာ GIL (Global Interpreter Lock) ကြောင့် thread တွေက CPU အလုပ်ကို တကယ် parallel မလုပ်နိုင်ပါဘူး။ `asyncio` ကိုသုံးရင်တော့ function တိုင်းမှာ `async` / `await` ရေးရပါတယ်။ Go မှာတော့ ရိုးရိုး function ကို `go` နဲ့ ခေါ်ရုံပါပဲ၊ CPU core အားလုံးကို သုံးနိုင်ပါတယ်။ Rust မှာ `tokio::spawn` က ဆင်တူပေမဲ့ async runtime ကို သီးခြား ရွေးရပါတယ်။
+
+#### 9.2 sync.WaitGroup: ပြီးတဲ့အထိ စောင့်ခြင်း
+
+`sync.WaitGroup` က counter တစ်ခုပါ။ `Add(1)` နဲ့ counter တိုးပါတယ်၊ `Done()` နဲ့ လျှော့ပါတယ်၊ `Wait()` က counter 0 ဖြစ်တဲ့အထိ စောင့်ပါတယ်။
+
+```go
+// c2.go
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+func main() {
+	var wg sync.WaitGroup
+	results := make([]string, 3) // goroutine တစ်ခုက index တစ်ခုစီကိုပဲ ရေးတယ်၊ ဒါကြောင့် race မဖြစ်ဘူး
+
+	for i := 0; i < 3; i++ {
+		wg.Add(1) // goroutine မစခင်မှာ Add လုပ်ရမယ်
+		go func() {
+			defer wg.Done() // function ပြီးရင် counter ကို 1 လျှော့
+			results[i] = fmt.Sprintf("worker %d done", i)
+		}()
+	}
+
+	wg.Wait() // counter 0 ဖြစ်တဲ့အထိ ဒီမှာ စောင့်
+	fmt.Println(results)
+}
+```
+
+```text
+[worker 0 done worker 1 done worker 2 done]
+```
+
+`wg.Add(1)` ကို goroutine မစခင်မှာ ခေါ်ရတာ အရေးကြီးပါတယ်။ goroutine အထဲမှာ ခေါ်ရင် `Wait()` က `Add` မဖြစ်သေးခင် 0 လို့ မြင်ပြီး ကျော်သွားနိုင်ပါတယ်။ ဒီဥပမာမှာ `i` ကို goroutine ထဲမှာ တိုက်ရိုက် သုံးထားတာ အဆင်ပြေတာက Go 1.22 ကစပြီး loop variable က အကြိမ်တိုင်း အသစ်ဖြစ်လို့ပါ (အခန်း 3)။
+
+#### 9.3 Channel: goroutine တွေကြား ဆက်သွယ်ရေး
+
+**Channel** ဆိုတာ goroutine တစ်ခုကနေ တစ်ခုဆီ value ပို့ဖို့ ပိုက်လိုင်းပါ။ Go ရဲ့ motto တစ်ခုက "memory ကို မျှဝေပြီး ဆက်သွယ်မယ့်အစား၊ ဆက်သွယ်ခြင်းအားဖြင့် memory ကို မျှဝေပါ" (Don't communicate by sharing memory; share memory by communicating) ပါ။
+
+```go
+// c3.go
+package main
+
+import "fmt"
+
+func main() {
+	ch := make(chan string) // unbuffered channel: ပို့သူနဲ့ လက်ခံသူ ဆုံမှ ဖြတ်သွားမယ်
+
+	go func() { ch <- "ping" }() // <- ဘယ်ဘက်မှာ channel ဆိုရင် ပို့တယ်
+
+	fmt.Println(<-ch) // <- ညာဘက်မှာ channel ဆိုရင် လက်ခံတယ်၊ ရောက်လာတဲ့အထိ ဒီမှာ စောင့်တယ် (block)
+
+	buf := make(chan int, 2) // buffered channel: 2 ခုအထိ စောင့်စရာမလိုဘဲ ထည့်လို့ရတယ်
+	buf <- 1
+	buf <- 2
+	fmt.Println(len(buf), cap(buf)) // 2 2 (ပြည့်ပြီ၊ ထပ်ထည့်ရင် block)
+}
+```
+
+```text
+ping
+2 2
+```
+
+- **Unbuffered channel** (`make(chan T)`) က synchronization point ပါ။ ပို့သူက လက်ခံသူ မရှိရင် စောင့်ပါတယ်၊ လက်ခံသူကလည်း ပို့သူ မရှိရင် စောင့်ပါတယ်။
+- **Buffered channel** (`make(chan T, n)`) က n ခုအထိ စောင့်စရာမလိုဘဲ ထည့်လို့ရပါတယ်။ ပြည့်သွားမှ ပို့သူ စောင့်ရပါတယ်။
+- **Directional channel**: function parameter မှာ `<-chan int` (လက်ခံရုံသာ) နဲ့ `chan<- int` (ပို့ရုံသာ) လို့ ကန့်သတ်ထားရင် compiler က မှားသုံးတာကို ကာကွယ်ပေးပါတယ်။
+
+#### 9.3.1 Unbuffered channel ရဲ့ ဆုံတွေ့ခြင်း (rendezvous) ကို အဆင့်ဆင့် ကြည့်ခြင်း
+
+အပေါ်က c3.go မှာ `ch <- "ping"` နဲ့ `<-ch` က ဘာကြောင့် စောင့်ကြလဲ ဆိုတာ ကိုယ့်မျက်စိနဲ့ မြင်ဖို့ အောက်ပါ code ကို run ကြည့်ပါ။ ပို့သူက `ch <- "hello"` မှာ ရပ်စောင့်နေပြီး main က 200ms အိပ်နေတုန်းမှာ ဘာမှ မဖြစ်သေးတာကို မြင်ရပါမယ်။
+
+```go
+// c8.go
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+func main() {
+	ch := make(chan string) // unbuffered
+
+	go func() {
+		fmt.Println("sender: ပို့တော့မယ်")
+		ch <- "hello" // လက်ခံသူ မရောက်မချင်း ဒီမှာ စောင့်နေမယ်
+		fmt.Println("sender: ပို့ပြီးပြီ")
+	}()
+
+	time.Sleep(200 * time.Millisecond) // ဒီအတောအတွင်း sender က ch <- မှာ ပိတ်မိနေတယ်
+	fmt.Println("main: လက်ခံတော့မယ်")
+	msg := <-ch
+	fmt.Println("main: ရပြီ", msg)
+	time.Sleep(50 * time.Millisecond) // sender ရဲ့ နောက်ဆုံး print ကို မြင်ရအောင် စောင့်တာ
+}
+```
+
+```text
+sender: ပို့တော့မယ်
+main: လက်ခံတော့မယ်
+main: ရပြီ hello
+sender: ပို့ပြီးပြီ
+```
+
+အဆင့်ဆင့် ဖတ်ပါ။
+
+1. Goroutine စပြီး `sender: ပို့တော့မယ်` ကို print လုပ်ပါတယ်၊ ပြီးတော့ `ch <- "hello"` မှာ ရောက်ပါတယ်။ Channel က unbuffered မို့ လက်ခံသူ မရှိသေးရင် ဒီမှာ ရပ်ပြီး စောင့်ပါတယ်။
+2. Main က 200ms အိပ်နေပါတယ်။ ဒီအတောအတွင်း `sender: ပို့ပြီးပြီ` မထွက်သေးဘူးဆိုတာ output က သက်သေပါ။ ပို့တာ မပြီးသေးလို့ပါ။
+3. Main က `<-ch` ရောက်တဲ့အခါ ပို့သူနဲ့ လက်ခံသူ ဆုံသွားပြီး value ကူးပါတယ်။ အဲဒီမှသာ goroutine နှစ်ခုလုံး ဆက်သွားနိုင်ပါတယ်။
+
+စည်းကမ်းက `sender: ပို့ပြီးပြီ` ဟာ `main: လက်ခံတော့မယ်` ရဲ့ **မတိုင်ခင် ဘယ်တော့မှ မထွက်ဘူး** ဆိုတာပါ (channel က အာမခံတာ)။ ဒါပေမဲ့ နောက်ဆုံး စာကြောင်းနှစ်ကြောင်း (`main: ရပြီ hello` နဲ့ `sender: ပို့ပြီးပြီ`) ဘယ်ဟာ အရင်ထွက်မလဲဆိုတာကိုတော့ ဆုံပြီးနောက် goroutine နှစ်ခုလုံး ပြိုင်ပြီး ဆက် run တာမို့ အာမခံချက် မရှိပါဘူး။ ကျွန်တော် run စစ်တဲ့ အခါ ၃၀ ကြိမ်လုံး အပေါ်က အစီအစဉ်အတိုင်း ထွက်ခဲ့ပေမဲ့ တခြားစက်မှာ ပြောင်းနိုင်ပါတယ်။ ဒါကြောင့် ကိုယ့် program ရဲ့ မှန်ကန်မှုကို ဒီလို အစီအစဉ်ပေါ် မမူတည်စေပါနဲ့။ `time.Sleep` ကို ဒီမှာ သုံးတာက သင်ခန်းစာအတွက်ပဲ၊ တကယ့် code မှာ `time.Sleep` နဲ့ goroutine တွေရဲ့ အစီအစဉ်ကို ထိန်းတာ မလုပ်ပါနဲ့။ WaitGroup ဒါမှမဟုတ် channel ကို သုံးပါ။
+
+#### 9.4 Channel ပိတ်ခြင်း (close) နဲ့ range
+
+```go
+// c4.go
+package main
+
+import "fmt"
+
+// produce က ပို့ရုံသာ ပို့နိုင်တဲ့ channel (chan<-) ကို လက်ခံတယ်
+func produce(out chan<- int) {
+	for i := 1; i <= 3; i++ {
+		out <- i
+	}
+	close(out) // ပို့သူက "နောက်ထပ် မပို့တော့ဘူး" လို့ ကြေညာတာ
+}
+
+func main() {
+	ch := make(chan int)
+	go produce(ch)
+
+	for v := range ch { // channel ပိတ်တဲ့အထိ ဖတ်၊ ပိတ်ရင် loop က အလိုလို ထွက်
+		fmt.Println("got", v)
+	}
+
+	cc := make(chan int, 1)
+	cc <- 1
+	close(cc)
+
+	v, ok := <-cc
+	fmt.Println(v, ok) // 1 true: ပိတ်ပြီးသားဖြစ်ပေမဲ့ ကျန်နေတဲ့ value ကို ဆက်ဖတ်လို့ရတယ်
+	v, ok = <-cc
+	fmt.Println(v, ok) // 0 false: ကုန်သွားပြီဆိုရင် zero value + ok=false
+}
+```
+
+```text
+got 1
+got 2
+got 3
+1 true
+0 false
+```
+
+`for v := range ch` က channel ပိတ်တဲ့အထိ ဖတ်ပြီး ပိတ်ရင် loop ကနေ အလိုလို ထွက်ပါတယ်။ စည်းကမ်းက channel ကို ပိတ်တာ **ပို့သူ (sender)** ရဲ့ တာဝန်ပါ၊ လက်ခံသူ မပိတ်ရပါဘူး။ ပိတ်ပြီးသား channel ကို ထပ်ပို့ရင် panic ဖြစ်ပါတယ်။ `v, ok := <-ch` ရဲ့ `ok` ပုံစံက အခန်း 4 မှာ တွေ့ခဲ့တဲ့ map ရဲ့ comma-ok နဲ့ အတူတူပါ။
+
+#### 9.5 Worker pool: တကယ်သုံးတဲ့ ပုံစံ
+
+**Worker pool** ဆိုတာ ပုံသေ အရေအတွက် goroutine (worker) တွေက job queue တစ်ခုကနေ အလုပ်တွေ ယူလုပ်တဲ့ ပုံစံပါ။ "email ၁၀၀၀ ပို့ရမယ်၊ ဒါပေမဲ့ တစ်ပြိုင်နက် ၁၀ ခုပဲ ပို့မယ်" လို concurrency ကို ကန့်သတ်ချင်တဲ့အခါ backend မှာ အမြဲလိုလို သုံးပါတယ်။
+
+```go
+// c5.go
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+func worker(jobs <-chan int, results chan<- int, wg *sync.WaitGroup) {
+	defer wg.Done()       // function ပြီးရင် counter လျှော့ (အခန်း 3 defer)
+	for j := range jobs { // jobs ပိတ်တဲ့အထိ အလုပ်ယူတယ်
+		results <- j * j
+	}
+}
+
+func main() {
+	jobs := make(chan int, 10)
+	results := make(chan int, 10)
+	var wg sync.WaitGroup
+
+	for i := 1; i <= 3; i++ { // worker ၃ ယောက်
+		wg.Add(1) // goroutine မစခင်မှာ Add လုပ်ရမယ်
+		go worker(jobs, results, &wg)
+	}
+
+	for i := 1; i <= 5; i++ {
+		jobs <- i
+	}
+	close(jobs) // job ကုန်ပြီ: worker တွေ range ကနေ ထွက်မယ်
+
+	wg.Wait()      // worker အားလုံး ပြီးတဲ့အထိ စောင့်
+	close(results) // ပို့သူတွေ ပြီးမှ ပိတ်တာမို့ range နဲ့ ဖတ်လို့ရမယ်
+
+	sum := 0
+	for r := range results {
+		sum += r
+	}
+	fmt.Println("sum squares:", sum) // 1+4+9+16+25 = 55
+}
+```
+
+```text
+sum squares: 55
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `jobs` channel ထဲကို job ၅ ခု ထည့်ပြီး `close(jobs)` လုပ်ပါတယ်။ ဒါကြောင့် worker တွေရဲ့ `range jobs` က job ကုန်ရင် အလိုလို ထွက်ပါတယ်။
+2. Worker ၃ ယောက်က job တွေကို ပြိုင်ပြီး ယူလုပ်ပါတယ်။ ဘယ် worker က ဘယ် job ယူလဲဆိုတာ အစီအစဉ် မသေချာပါဘူး၊ ဒါပေမဲ့ ရလဒ်ပေါင်းက အမြဲ 55 ပါ။
+3. `wg.Wait()` က worker အားလုံး ပြီးတဲ့အထိ စောင့်ပါတယ်။ ပြီးမှ `close(results)` လုပ်တာမို့ `range results` က ပြည့်စုံစွာ ဖတ်နိုင်ပါတယ်။
+
+တစ်ခု သတိထားပါ။ `results` buffer ကို 1 လောက်ပဲ ထားရင် (job ၅ ခုအတွက် မလုံလောက်) worker တွေက `results <-` မှာ ပိတ်မိနေပြီး main ကလည်း `wg.Wait()` မှာ စောင့်နေလို့ deadlock ဖြစ်ပါတယ်။ ဒါကို စမ်းကြည့်ရင် Go က `all goroutines are asleep - deadlock!` လို့ ပြောပါလိမ့်မယ်။
+
+#### 9.6 Deadlock
+
+**Deadlock** ဆိုတာ goroutine အားလုံး တစ်ခုမှ ဆက်မသွားနိုင်တဲ့ အခြေအနေပါ။ Go runtime က ဒီလို အခြေအနေကို ရှာတွေ့ရင် crash လုပ်ပြီး ပြောပေးပါတယ်။
+
+```go
+// c6.go
+package main
+
+import "fmt"
+
+func main() {
+	ch := make(chan int) // unbuffered
+	ch <- 1              // လက်ခံမယ့်သူ မရှိဘူး၊ main တစ်ခုတည်း: ထာဝရ စောင့်ပြီး ပိတ်မိမယ်
+	fmt.Println(<-ch)
+}
+```
+
+```text
+fatal error: all goroutines are asleep - deadlock!
+
+goroutine 1 [chan send]:
+main.main()
+```
+
+ဒီမှာ `ch <- 1` က လက်ခံမယ့်သူကို စောင့်ပေမဲ့ လက်ခံမယ့် `<-ch` က နောက်စာကြောင်းမှာ ဖြစ်လို့ ဘယ်တော့မှ မရောက်ပါဘူး။ Channel ကို buffer 1 နဲ့ ဖန်တီးရင် (`make(chan int, 1)`) ပို့တာက စောင့်စရာမလိုလို့ ပျောက်သွားပါတယ်။
+
+#### 9.6.1 Deadlock message ကို ဖတ်တတ်ပါ
+
+အောက်က code က c6.go ကို အတိုချုပ်ထားတာပါ။ Run ကြည့်ရင် ဒီလို ထွက်ပါတယ် (ဖိုင်လမ်းကြောင်းကို တိုထားပါတယ်)။
+
+```go
+// c9.go
+package main
+
+func main() {
+	ch := make(chan int)
+	ch <- 1 // လက်ခံမယ့်သူ မရှိလို့ ဒီမှာ ထာဝရ စောင့်နေမယ်
+	<-ch
+}
+```
+
+```text
+fatal error: all goroutines are asleep - deadlock!
+
+goroutine 1 [chan send]:
+main.main()
+	.../c9.go:6 +0x2d
+exit status 2
+```
+
+တစ်ကြောင်းချင်း ဖတ်ပါ။
+
+1. `fatal error: all goroutines are asleep - deadlock!` က Go runtime က ပြောတာပါ၊ ရိုးရိုး `panic` မဟုတ်လို့ `recover` နဲ့ ဖမ်းလို့ မရပါဘူး။ Goroutine **အားလုံး** စောင့်နေပြီး ဘယ်တစ်ခုမှ ဆက်မသွားနိုင်တော့ဘူးလို့ ဆိုလိုပါတယ်။
+2. `goroutine 1 [chan send]` က ပိတ်မိနေတဲ့ goroutine နံပါတ်နဲ့ ဘာကို စောင့်နေလဲ ပြတာပါ။ Goroutine 1 က main ပါ။ `chan send` ဆိုတာ channel ကို ပို့တာမှာ ပိတ်မိနေတယ်လို့ ဆိုပါတယ်။ လက်ခံတာမှာ ပိတ်မိရင် `chan receive` လို့ ပေါ်ပါလိမ့်မယ်။
+3. `.../c9.go:6` က ပိတ်မိနေတဲ့ စာကြောင်းနံပါတ်ပါ။ ဒီမှာ ၆ ကြောင်းမြောက် `ch <- 1` ကို တန်းပြပါတယ်။
+
+သတိထားရမယ့်အချက်က Go က ဒီ message ကို ပေးနိုင်တာ goroutine **အားလုံး** ပိတ်မိနေမှသာ ဖြစ်ပါတယ်။ တခြား goroutine တစ်ခုက ဆက် run နေရင် (ဥပမာ HTTP server က request တွေကို ဆက်ကိုင်နေတုန်း) ပိတ်မိတဲ့ goroutine က error မပြဘဲ တိတ်တိတ်ဆိတ်ဆိတ် ထာဝရ စောင့်နေပါလိမ့်မယ်။ အဲဒါက 9.7 က goroutine leak ပါ၊ ဒါကြောင့် runtime က ဖမ်းပေးမယ်လို့ အားမကိုးပါနဲ့။
+
+#### 9.7 အသုံးများတဲ့ အမှားများ
+
+- **Goroutine leak**: goroutine တစ်ခုက channel မှာ ထာဝရ စောင့်နေရင် memory ဆက်စားနေပါတယ်။ ထွက်ပေါက် (`close` ဒါမှမဟုတ် context cancel၊ အခန်း 10) ကို အမြဲ ပေးထားပါ။
+- **`wg.Add` ကို goroutine အထဲမှာ ခေါ်တာ**: `go` မစခင်မှာပဲ ခေါ်ပါ။
+- **Receiver ကနေ `close` လုပ်တာ**: ပို့သူ (sender) ကပဲ ပိတ်ပါ။ ပိတ်ပြီးသား channel ကို ထပ်ပို့ရင် panic ဖြစ်ပါတယ်။
+- **Goroutine ထဲက error ကို မကိုင်တာ**: goroutine ထဲက error ကို `return` နဲ့ ပြန်လို့မရပါဘူး။ Error ကို channel နဲ့ main ဆီ ပို့ပါ။ (`golang.org/x/sync/errgroup` ဆိုတဲ့ package က ဒီအလုပ်ကို ပိုလွယ်စေပါတယ်၊ ဒါပေမဲ့ ဒီစာအုပ်က standard library ကိုပဲ သုံးတာမို့ မသင်ပါဘူး။)
+
+#### 9.8 Python နဲ့ နှိုင်းယှဉ်ချက်
+
+
+<table>
+  <thead>
+    <tr><th></th><th>Python</th><th>Go</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>အလုပ်လုပ်သူ တစ်ခု စတင်ခြင်း</td><td><code>{"threading.Thread(...)"}</code> / <code>{"asyncio.create_task(...)"}</code></td><td><code>{"go f()"}</code></td></tr>
+    <tr><td>CPU အလုပ်ကို parallel လုပ်ခြင်း</td><td>GIL ကြောင့် <code>{"multiprocessing"}</code> လိုတယ်</td><td>core အားလုံးသုံးနိုင်</td></tr>
+    <tr><td>စောင့်ခြင်း</td><td><code>{"thread.join()"}</code> / <code>{"await"}</code></td><td><code>{"sync.WaitGroup"}</code> / channel</td></tr>
+    <tr><td>ဆက်သွယ်ခြင်း</td><td><code>{"queue.Queue"}</code></td><td>channel</td></tr>
+    <tr><td>အလုပ်လုပ်သူ ကုန်ကျစရိတ်</td><td>thread တစ်ခုက အလေးကြီး</td><td>goroutine က အလွန်ပေါ့</td></tr>
+    <tr><td><code>{"async"}</code> / <code>{"await"}</code></td><td>function တိုင်းမှာ ရေးရ</td><td>မလိုပါ</td></tr>
+  </tbody>
+</table>
+
+
+#### အခန်း 9 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>စည်းကမ်း</th><th>မမှတ်ရင် ဖြစ်မှာ</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>{"go f()"}</code></td><td><code>{"main"}</code> ပြီးရင် goroutine အားလုံး ချက်ချင်း သေသွား</td><td>goroutine ရဲ့ output မထွက်ဘဲ ကျန်ခဲ့</td></tr>
+    <tr><td><code>{"wg.Add(1)"}</code></td><td><code>{"go"}</code> မစခင်မှာ ခေါ်</td><td><code>{"Wait()"}</code> က စောင့်မနေဘဲ ကျော်သွားနိုင်</td></tr>
+    <tr><td>Unbuffered channel</td><td>ပို့သူနဲ့ လက်ခံသူ ဆုံမှ ဖြတ်သွား</td><td>လက်ခံသူ မရှိရင် ပို့သူ ထာဝရ ပိတ်မိ</td></tr>
+    <tr><td>Buffered channel</td><td>buffer ပြည့်မှ ပို့သူ စောင့်</td><td>buffer မလောက်ရင် deadlock</td></tr>
+    <tr><td><code>{"close(ch)"}</code></td><td>ပို့သူက ပိတ်</td><td>ပိတ်ပြီးသား channel ကို ထပ်ပို့ရင် panic</td></tr>
+    <tr><td><code>{"for v := range ch"}</code></td><td>channel ပိတ်တဲ့အထိ ဖတ်</td><td>မပိတ်ရင် loop က ထာဝရ စောင့်</td></tr>
+    <tr><td>Worker pool</td><td>job ပို့ပြီး <code>{"close(jobs)"}</code>၊ <code>{"wg.Wait()"}</code>၊ ပြီးမှ <code>{"close(results)"}</code></td><td>အစီအစဉ်မှားရင် deadlock</td></tr>
+  </tbody>
+</table>
+
+
+**အခန်း 9 စကားလုံး ရှင်းလင်းချက်:** Goroutine (Go runtime က စီမံတဲ့ ပေါ့ပါးတဲ့ အလုပ်လုပ်သူ)၊ Channel (goroutine တွေကြား value ပို့တဲ့ ပိုက်လိုင်း)၊ Unbuffered (သိုလှောင်ခန်း မရှိ၊ ဆုံမှ ဖြတ်)၊ Buffered (သိုလှောင်ခန်း n ခု ပါ)၊ Block (ဆက်မသွားနိုင်ဘဲ စောင့်နေ)၊ Deadlock (goroutine အားလုံး ဆက်မသွားနိုင်တဲ့ အခြေအနေ)၊ Goroutine leak (goroutine တစ်ခု ထာဝရ စောင့်ပြီး memory ဆက်စား)၊ Worker pool (ပုံသေ အရေအတွက် worker တွေက job queue က အလုပ်ယူလုပ်တဲ့ ပုံစံ)၊ WaitGroup (goroutine ပြီးတဲ့အထိ စောင့်ဖို့ counter)။
+
+#### 9.9 လေ့ကျင့်ခန်း
+
+1. Worker pool ကို worker အရေအတွက်၊ job အရေအတွက် ပြောင်းပြီး run ပါ။ `results` buffer ကို 1 ထားရင် ဘာဖြစ်မလဲ ခန့်မှန်းပြီး စမ်းပါ (deadlock ဖြစ်တာ မြင်ရပါမယ်)။ ဘာကြောင့်လဲ ရှင်းပြပါ။
+2. URL ၅ ခုကို `time.Sleep` နဲ့ "download" အတုလုပ်ပါ။ တစ်ခုပြီးမှ တစ်ခု (sequential) နဲ့ goroutine နဲ့ အချိန်ကို နှိုင်းယှဉ်ပါ။
+3. `generator(n int) <-chan int` ရေးပါ။ 1 ကနေ n အထိ channel ကနေ ပို့ပြီး ပြီးရင် ပိတ်ပါ။ `for v := range generator(5)` နဲ့ စမ်းပါ။
+4. Unbuffered channel နဲ့ ping-pong ရေးပါ (goroutine နှစ်ခု တလှည့်စီ ၅ ကြိမ် message ပို့ပါ)။
+5. 9.6 ရဲ့ deadlock ကို buffer 1 ထည့်ပြီး ဘာကြောင့် ပျောက်သွားလဲ ရှင်းပြပါ။
+
+**ကိုယ့်ကိုယ်ကို မေးပါ:** "Memory ကို မျှဝေပြီး ဆက်သွယ်မယ့်အစား ဆက်သွယ်ခြင်းအားဖြင့် memory ကို မျှဝေပါ" ဆိုတာ ဘာကို ဆိုလိုတာလဲ။ Channel ကို ပိတ်တာ ပို့သူရဲ့ တာဝန်ဖြစ်ရတာ ဘာကြောင့်လဲ။ Worker pool မှာ worker အရေအတွက်ကို ကန့်သတ်ထားတာ ဘာအကျိုးရှိလဲ။

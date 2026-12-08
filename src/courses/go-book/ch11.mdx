@@ -1,0 +1,340 @@
+### အခန်း 11: Generics
+
+**Generics** (ဂျင်နရစ်) ဆိုတာ function ဒါမှမဟုတ် type တစ်ခုကို type အမျိုးမျိုးအတွက် တစ်ခါတည်း ရေးထားနိုင်တဲ့ နည်းပါ။ Go 1.18 (2022) ကစပြီး ပါလာပါတယ်။ ဥပမာ ကိန်းပြည့် (`int`) ပေါင်းတဲ့ function နဲ့ ဒသမကိန်း (`float64`) ပေါင်းတဲ့ function ကို ကူးရေးစရာမလိုဘဲ တစ်ခုတည်း ရေးလို့ရပါတယ်။ ဒီအခန်းပြီးရင် generic function နဲ့ generic type ကို ဖတ်နားလည်ပြီး ကိုယ်တိုင် ရေးတတ်ပါမယ်။
+
+အရေးကြီးတဲ့ အမြင်: Go community က generics ကို "လိုမှ သုံး" လို့ ယူဆပါတယ်။ Backend code အများစု (handler၊ repository၊ service) မှာ generics မလိုပါဘူး။ ဒီစာအုပ်ရဲ့ Part 2 (အခန်း 13–18) မှာလည်း မသုံးပါဘူး။ ဒီအခန်းကို သိထားဖို့ပဲ လိုပါတယ်။ Library code ဖတ်တဲ့အခါ တွေ့ရမှာဖြစ်ပြီး ကိုယ်တိုင်ရေးဖို့က ရံဖန်ရံခါပဲ လိုပါမယ်။
+
+#### 11.1 ပထမဆုံး generic function
+
+တန်ဖိုးတွေ ပေါင်းတဲ့ `Sum` ကို ကြည့်ပါ။ Generics မရှိရင် `int` အတွက် `SumInt`၊ `float64` အတွက် `SumFloat` ဆိုပြီး နှစ်ခု ရေးရမှာပါ။
+
+```go
+// main.go
+package main
+
+import "fmt"
+
+// Number က constraint: T ဟာ ဒီ type တွေထဲက တစ်ခု ဖြစ်ရမယ်
+// ~int ဆိုတာ "int ဒါမှမဟုတ် int ကို အခြေခံထားတဲ့ ကိုယ်ပိုင် type" (MyInt လို)
+type Number interface {
+	~int | ~int64 | ~float64
+}
+
+// [T Number] က type parameter: T ကို ခေါ်တဲ့အချိန်မှာ compiler က ဆုံးဖြတ်ပေးတယ်
+func Sum[T Number](xs []T) T {
+	var total T // T ရဲ့ zero value (int ဆို 0၊ float64 ဆို 0.0)
+	for _, x := range xs {
+		total += x
+	}
+	return total
+}
+
+type MyInt int
+
+func main() {
+	fmt.Println(Sum([]int{1, 2, 3}))      // 6
+	fmt.Println(Sum([]float64{1.5, 2.5})) // 4
+	fmt.Println(Sum([]MyInt{4, 5}))       // 9: ~int ကြောင့် MyInt ကိုလည်း လက်ခံတယ်
+	fmt.Println(Sum[int]([]int{7, 8}))    // 15: type ကို ကိုယ်တိုင် ထုတ်ပြောလည်း ရတယ်
+}
+```
+
+```text
+6
+4
+9
+15
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `Number` က **constraint** (ကန့်သတ်ချက်) ပါ။ "T အဖြစ် ဘယ် type တွေကို လက်ခံမလဲ" ဆိုတာကို interface တစ်ခုနဲ့ ရေးထားတာပါ။ အခန်း 6 မှာ interface ကို method စာရင်းအဖြစ် သုံးခဲ့ပေမဲ့ ဒီမှာတော့ type စာရင်း (`~int | ~int64 | ~float64`) အဖြစ် သုံးထားပါတယ်။
+2. `~int` ရဲ့ `~` က "`int` ကိုယ်တိုင် ဒါမှမဟုတ် `int` ကို အခြေခံထားတဲ့ ကိုယ်ပိုင် type" လို့ ဆိုလိုပါတယ်။ `type MyInt int` လို ကိုယ်ပိုင် type ကိုပါ လက်ခံစေချင်ရင် `~` လိုပါတယ်။
+3. `Sum[T Number]` ထဲက `[T Number]` က **type parameter** (type ကို parameter အဖြစ် ယူတာ) ပါ။ ပုံမှန် parameter `(xs []T)` မတိုင်ခင် ရေးပြီး "T ဆိုတာ Number ထဲက type တစ်ခုပါ" လို့ ပြောတာပါ။
+4. `Sum([]int{1, 2, 3})` လို့ ခေါ်ရင် compiler က argument ကိုကြည့်ပြီး `T = int` လို့ ကိုယ်တိုင် ခန့်မှန်းပါတယ် (**type inference**)။ ဒါကြောင့် `Sum[int](...)` လို့ ရေးစရာ မလိုပါဘူး၊ ရေးလည်း ရပါတယ် (နောက်ဆုံး စာကြောင်း)။
+5. `var total T` က `T` ရဲ့ zero value (အခန်း 2) ပါ။ `int` ဆို `0`၊ `float64` ဆို `0.0` ဖြစ်ပါတယ်။
+
+Constraint နဲ့ မကိုက်တဲ့ type ထည့်ရင် compile လုပ်တဲ့အချိန်မှာတင် error ပေးပါတယ်။ `Sum([]string{"a", "b"})` လို့ ခေါ်ကြည့်ရင် ဒီလို ပြပါတယ် (file နဲ့ line နံပါတ်က ရှေ့မှာ ပါပါလိမ့်မယ်):
+
+```text
+string does not satisfy Number (string missing in ~int | ~int64 | ~float64)
+```
+
+ဖတ်ပုံ: `string does not satisfy Number` ဆိုတာ `string` က `Number` ကို မပြည့်မီဘူးလို့ ပြောတာပါ။ ကွင်းထဲက `string missing in ...` က `Number` ရဲ့ type စာရင်းထဲမှာ `string` မပါဘူးလို့ အကြောင်းရင်း ပြတာပါ။ ဒီ code ကို Go 1.24.7 မှာ run တုန်းက အပြည့်အစုံက `main.go:19:17: string does not satisfy Number (string missing in ~int | ~int64 | ~float64)` ပါ။
+
+`~` မပါရင် ဘာဖြစ်လဲ ကိုယ်တိုင်ကြည့်ပါ။ `Number` ကို `int | int64 | float64` လို့ ပြောင်းပြီး `Sum([]MyInt{4, 5})` ကို ခေါ်ရင်:
+
+```
+main.go:21:17: MyInt does not satisfy Number (possibly missing ~ for int in Number)
+```
+
+`possibly missing ~ for int` ဆိုတာ "`int` နောက်မှာ `~` ထည့်ဖို့ မေ့နေတာ ဖြစ်နိုင်တယ်" လို့ compiler က ကိုယ်တိုင် အကြံပေးတာပါ။
+
+Constraint ကို `any` လို့ ထားပြီး `total += x` ရေးရင်လည်း error ပေါ်ပါတယ်:
+
+```
+main.go:9:3: invalid operation: operator + not defined on total (variable of type T constrained by any)
+```
+
+`any` ထဲမှာ `+` သုံးလို့မရတဲ့ type (ဥပမာ struct) တွေလည်း ပါတာမို့ compiler က ငြင်းတာပါ။ Constraint ကို `Number` လို `+` သုံးလို့ရတဲ့ type တွေပဲ ပါတာနဲ့ ကန့်သတ်မှ ရပါတယ်။ ဒါက generics ရဲ့ အဓိက စည်းမျဉ်းပါ: **constraint က ခွင့်ပြုတဲ့ လုပ်ဆောင်ချက်ကိုပဲ function ထဲမှာ သုံးလို့ရတယ်။**
+
+#### 11.2 အသုံးများတဲ့ constraint များ
+
+
+<table>
+  <thead>
+    <tr><th>Constraint</th><th>အဓိပ္ပာယ်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>{"any"}</code></td><td>ဘယ် type မဆို</td></tr>
+    <tr><td><code>{"comparable"}</code></td><td><code>{"=="}</code> နဲ့ <code>{"!="}</code> သုံးလို့ရတဲ့ type (map key ဖြစ်နိုင်တဲ့ type)</td></tr>
+    <tr><td><code>{"cmp.Ordered"}</code></td><td><code>{"<"}</code> <code>{">"}</code> <code>{"<="}</code> <code>{">="}</code> နဲ့ နှိုင်းယှဉ်လို့ရတဲ့ type (ကိန်းတွေ၊ string)။ standard library ရဲ့ <code>{"cmp"}</code> package ထဲမှာ ရှိပါတယ်</td></tr>
+    <tr><td>ကိုယ်ပိုင် interface</td><td>အပေါ်က <code>{"Number"}</code> လို ကိုယ်တိုင် သတ်မှတ်တာ</td></tr>
+  </tbody>
+</table>
+
+
+ဒီမှာ `any` က အခန်း 6 က `any` (empty interface) နဲ့ နာမည်တူပါပဲ။ ဒါပေမဲ့ generics မှာတော့ `T` ရဲ့ type ကို compile လုပ်ချိန်မှာ အတိအကျ သိထားလို့ တန်ဖိုးထဲက type ကို ပြန်စစ်ဖို့ type assertion မလိုပါဘူး။
+
+#### 11.3 Map / Filter / Max
+
+```go
+// main.go
+package main
+
+import (
+	"cmp"
+	"fmt"
+)
+
+// T နဲ့ U နှစ်မျိုးယူတာက input type နဲ့ output type မတူနိုင်လို့
+func Map[T, U any](xs []T, f func(T) U) []U {
+	out := make([]U, 0, len(xs)) // capacity ကို ကြိုပေးထားတယ် (အခန်း 4)
+	for _, x := range xs {
+		out = append(out, f(x))
+	}
+	return out
+}
+
+func Filter[T any](xs []T, keep func(T) bool) []T {
+	var out []T
+	for _, x := range xs {
+		if keep(x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// cmp.Ordered: < > နဲ့ နှိုင်းယှဉ်လို့ရတဲ့ type (int, float, string ...)
+func Max[T cmp.Ordered](a, b T) T {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func main() {
+	doubled := Map([]int{1, 2, 3}, func(i int) string { return fmt.Sprint(i * 2) })
+	fmt.Println(doubled) // [2 4 6]
+
+	evens := Filter([]int{1, 2, 3, 4}, func(i int) bool { return i%2 == 0 })
+	fmt.Println(evens) // [2 4]
+
+	fmt.Println(Max(3, 7), Max("a", "b"), Max(2.5, 1.5)) // 7 b 2.5
+}
+```
+
+```text
+[2 4 6]
+[2 4]
+7 b 2.5
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `Map[T, U any]` မှာ type parameter နှစ်ခု ရှိပါတယ်။ `T` က ဝင်လာတဲ့ element type၊ `U` က ထွက်သွားမယ့် element type ပါ။ ဥပမာမှာ `[]int` ကို `[]string` ပြောင်းထားလို့ `T = int`၊ `U = string` ဖြစ်ပါတယ်။
+2. `Filter` ကတော့ type တစ်မျိုးတည်း ပြန်ပေးလို့ `T` တစ်ခုပဲ လိုပါတယ်။ ကိုက်ညီတာ တစ်ခုမှ မရှိရင် `out` က `nil` slice အဖြစ် ကျန်ပါတယ်၊ ဒါပေမဲ့ `len` က `0` မို့ ပြဿနာ မရှိပါဘူး (အခန်း 4)။
+3. `Max` မှာ `>` သုံးထားလို့ `T` ကို `any` လို့ မထားနိုင်ပါဘူး။ `any` ထဲမှာ `>` သုံးလို့ မရတဲ့ type (ဥပမာ struct) တွေလည်း ပါလို့ပါ။ ဒါကြောင့် `cmp.Ordered` လို့ ကန့်သတ်ရပါတယ်။
+
+မှတ်ရန်: Go 1.21 ကစပြီး `min` နဲ့ `max` က built-in function တွေ ဖြစ်လာပါပြီ (`max(3, 7)`)။ ဒီနေရာက `Max` ကို constraint ကို နားလည်ဖို့ ရေးပြတာပါ။ တကယ့် code မှာ built-in ကို သုံးပါ။
+
+`Max` ကို မမှန်မကန် ခေါ်ကြည့်ရင် ဘာဖြစ်လဲ ကြည့်ရအောင်:
+
+```go
+fmt.Println(Max(3, 2.5))     // compile ဖြစ်တယ်၊ 3 ထွက်တယ်
+fmt.Println(Max(1, "a"))    // error
+fmt.Println(Max(P{1}, P{2})) // error (P က struct)
+```
+
+```
+in call to Max, mismatched types untyped int and untyped string (cannot infer T)
+P does not satisfy cmp.Ordered (P missing in ~int | ~int8 | ... | ~float64 | ~string)
+```
+
+ပထမလိုင်း `Max(3, 2.5)` က error မပေးပါဘူး။ `3` နဲ့ `2.5` နှစ်ခုလုံး type မသတ်မှတ်ရသေးတဲ့ constant (အခန်း 2) မို့ compiler က `float64` လို့ ဆုံးဖြတ်ပေးလို့ပါ။ `Max(1, "a")` မှာတော့ `int` နဲ့ `string` ကို တစ်ခုတည်းသော `T` အဖြစ် ဆုံးဖြတ်လို့ မရလို့ `cannot infer T` လို့ ပြောပါတယ်။ (ဒုတိယ error စာကြောင်းကို ရှည်လွန်းလို့ အလယ်ကို `...` နဲ့ ဖြတ်ထားပါတယ်။)
+
+Python မှာ `[f(x) for x in xs]` (list comprehension) နဲ့ ရေးပါတယ်၊ type ကို run မှသာ သိပါတယ်။ Go မှာ list comprehension မရှိလို့ `Map` / `Filter` ကို generics နဲ့ ကိုယ်တိုင် ရေးလို့ရပါတယ်။ ဒါပေမဲ့ Go community က ရိုးရိုး `for` loop ကို တိုက်ရိုက် ရေးတာကို ပိုနှစ်သက်ပါတယ်။
+
+#### 11.4 Generic type
+
+Function သာမက struct လို type ကိုလည်း generic ဖြစ်အောင် ရေးလို့ရပါတယ်။ ဥပမာ stack (နောက်ဆုံး ထည့်တာ အရင်ထွက်တဲ့ data structure) ပါ။
+
+```go
+// main.go
+package main
+
+import "fmt"
+
+// Stack[T] က T type ဘာဖြစ်ဖြစ် သိမ်းနိုင်တဲ့ stack
+type Stack[T any] struct{ items []T }
+
+func (s *Stack[T]) Push(v T) { s.items = append(s.items, v) }
+
+// Pop: ဗလာဖြစ်နေရင် T ရဲ့ zero value နဲ့ false ပြန်တယ် (comma-ok ပုံစံ၊ အခန်း 4)
+func (s *Stack[T]) Pop() (T, bool) {
+	var zero T
+	if len(s.items) == 0 {
+		return zero, false
+	}
+	v := s.items[len(s.items)-1]
+	s.items = s.items[:len(s.items)-1]
+	return v, true
+}
+
+func main() {
+	s := &Stack[string]{}
+	s.Push("a")
+	s.Push("b")
+	v, ok := s.Pop()
+	fmt.Println(v, ok) // b true
+
+	var e Stack[int]
+	z, ok := e.Pop()
+	fmt.Println(z, ok) // 0 false
+}
+```
+
+```text
+b true
+0 false
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `Stack[T any]` က type parameter `T` ပါတဲ့ struct ပါ။ `Stack[string]` လို့ ရေးရင် `T = string` ဖြစ်ပြီး `Stack[int]` လို့ ရေးရင် `T = int` ဖြစ်ပါတယ်။
+2. Method တွေရဲ့ receiver မှာ `(s *Stack[T])` လို့ `[T]` ကို ပြန်ရေးရပါတယ်။
+3. `Pop` မှာ `var zero T` က `T` ရဲ့ zero value ပါ။ `T` က ဘာဖြစ်မလဲ မသိလို့ `return nil` လို့ မရေးနိုင်ပါဘူး၊ ဒီနည်းနဲ့ပဲ "ဘာမှ မရှိ" ကို ပြန်ပေးရပါတယ်။
+4. `Stack` ကို တည်ဆောက်တဲ့အခါ argument ကနေ type ကို ခန့်မှန်းစရာ မရှိလို့ `Stack[string]{}` လို့ type ကို ကိုယ်တိုင် ထုတ်ပြောရပါတယ်။
+
+ကန့်သတ်ချက်တစ်ခု ရှိပါတယ်။ Method တွေမှာ ကိုယ်ပိုင် type parameter အသစ် မထည့်ရပါဘူး။ ဥပမာ `func (s *Stack[T]) Map[U any](f func(T) U) []U` လို့ ရေးကြည့်ရင် compiler က ဒီလို ပြောပါတယ်:
+
+```text
+syntax error: method must have no type parameters
+```
+
+ဒီလို လိုအပ်ရင် method အစား ရိုးရိုး generic function (`func Map[T, U any](s *Stack[T], ...)`) ကို သုံးပါ။
+
+Generic type ကို type မထည့်ဘဲ သုံးရင်လည်း error ပေါ်ပါတယ်:
+
+```go
+s := Stack{}   // Stack[string]{} လို့ ရေးရမှာကို မရေးခဲ့
+```
+
+```
+cannot use generic type Stack[T any] without instantiation
+```
+
+`instantiation` ဆိုတာ generic ကို `T` အတွက် type အတိအကျ ထည့်ပြီး သုံးတာပါ။ Function ခေါ်တဲ့အခါ argument ကနေ type ကို ခန့်မှန်းလို့ရပေမဲ့ `Stack{}` မှာ ခန့်မှန်းစရာ argument မရှိလို့ ကိုယ်တိုင် `[string]` လို့ ပြောပေးရပါတယ်။ (ဒီ error ကလည်း ဒီအပိုင်းရဲ့ `Stack` code နဲ့ run ထားတာပါ။)
+
+#### 11.5 Standard library က generics
+
+အခန်း 4 မှာ `slices` နဲ့ `maps` package ကို တွေ့ခဲ့ပါပြီ။ အဲဒီ function တွေက generics နဲ့ ရေးထားတာပါ။ ကိုယ်ပိုင် helper မရေးခင် standard library မှာ ရှိပြီးသားလား အရင်ကြည့်ပါ။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+)
+
+func main() {
+	// slices.Sort က generic function: []int, []string စတာတွေ အားလုံးအတွက် ရတယ်
+	nums := []int{3, 1, 2}
+	slices.Sort(nums)
+	fmt.Println(nums, slices.Contains(nums, 2), slices.Index(nums, 3)) // [1 2 3] true 2
+
+	// maps.Keys က iterator ပြန်ပေးတာမို့ slices.Sorted နဲ့ slice အဖြစ် ယူပြီး စီတယ်
+	ages := map[string]int{"b": 2, "a": 1, "c": 3}
+	keys := slices.Sorted(maps.Keys(ages))
+	fmt.Println(keys) // [a b c]
+
+	// Go 1.21 ကစပြီး min / max က built-in function ဖြစ်လာတယ်
+	fmt.Println(min(3, 1, 2), max("a", "b")) // 1 b
+}
+```
+
+```text
+[1 2 3] true 2
+[a b c]
+1 b
+```
+
+`maps.Keys` က slice မဟုတ်ဘဲ iterator (တန်ဖိုးတွေကို တစ်ခုချင်း ထုတ်ပေးတဲ့ object) ကို ပြန်ပေးတာကို သတိပြုပါ။ Map ရဲ့ key တွေကို စီထားတဲ့ slice လိုချင်ရင် `slices.Sorted(maps.Keys(m))` လို့ ရေးပါ။ Map ကို loop ပတ်ရင် အစီအစဉ် မသေချာတာ (အခန်း 4) ကြောင့် စီတာက အရေးကြီးပါတယ်။
+
+#### 11.6 Generics ကို ဘယ်အချိန် သုံးမလဲ
+
+- ပထမဆုံး type အတိအကျနဲ့ ရေးပါ။ တူညီတဲ့ logic ကို type ၂ မျိုး ၃ မျိုးအတွက် ကူးရေးနေရတဲ့အခါမှ generics ကို စဉ်းစားပါ။
+- လိုတာက "method တစ်ခု" (ဥပမာ `Read`) ပဲဆိုရင် interface (အခန်း 6) က ပိုရိုးရှင်းပါတယ်။
+- Container (`Stack`၊ `Set`၊ cache) တွေနဲ့ slice/map ကို ပြောင်းတဲ့ helper တွေက generics နဲ့ ကိုက်ညီတဲ့ နေရာတွေပါ။
+- `slices` / `maps` မှာ ရှိပြီးသားကို ကိုယ်ပိုင် ပြန်မရေးပါနဲ့။
+
+#### 11.7 Python နဲ့ Rust နဲ့ နှိုင်းယှဉ်ချက်
+
+
+<table>
+  <thead>
+    <tr><th>ရည်ရွယ်ချက်</th><th>Python</th><th>Rust</th><th>Go</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>ဘယ် type မဆို လက်ခံ</td><td>type မစစ်ဘဲ run (hint ရေးရင် <code>{"TypeVar"}</code>)</td><td><code>{"fn f<T>(x: T)"}</code></td><td><code>{"func f[T any](x T)"}</code></td></tr>
+    <tr><td>ကန့်သတ်ချက်</td><td><code>{"TypeVar(bound=...)"}</code></td><td>trait bound (<code>{"T: Add"}</code>)</td><td>constraint interface (<code>{"T Number"}</code>)</td></tr>
+    <tr><td>စစ်တဲ့အချိန်</td><td><code>{"mypy"}</code> လို tool နဲ့ပဲ (run မှာ မစစ်)</td><td>compile လုပ်ချိန်</td><td>compile လုပ်ချိန်</td></tr>
+  </tbody>
+</table>
+
+
+#### အခန်း 11 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>ရိုးရှင်းတဲ့ စည်းကမ်း</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Type parameter</td><td><code>{"func Sum[T Number](xs []T) T"}</code> ဆိုတဲ့ <code>{"[T ...]"}</code> က function ကို type များစွာအတွက် တစ်ခုတည်း ရေးခွင့်ပေး</td></tr>
+    <tr><td>Constraint</td><td><code>{"T"}</code> ဘယ် type တွေ ဖြစ်ခွင့်ရှိလဲ ကန့်သတ်တဲ့ interface (<code>{"any"}</code>၊ <code>{"comparable"}</code>၊ <code>{"cmp.Ordered"}</code>၊ ကိုယ်ပိုင်)</td></tr>
+    <tr><td>Generic type</td><td><code>{"Stack[T any]"}</code> လို struct ကိုလည်း generic လုပ်လို့ရ</td></tr>
+    <tr><td>အသုံးပြုချိန်</td><td>တူညီတဲ့ logic ကို type အမျိုးမျိုးအတွက် ထပ်ရေးနေရတဲ့အခါမှ၊ ပထမ type အတိအကျနဲ့ ရေးပါ</td></tr>
+  </tbody>
+</table>
+
+
+**အခန်း 11 စကားလုံး ရှင်းလင်းချက်:** Generics (type ကို parameter အဖြစ် ပေးတဲ့ ရေးနည်း)၊ Type parameter (`[T ...]` ထဲက T)၊ Constraint (T ကို ကန့်သတ်တဲ့ စည်းကမ်း)၊ Instantiation (generic ကို type အတိအကျ ထည့်ပြီး သုံးခြင်း)။
+
+Rust ရဲ့ trait bound က ပိုအားကောင်းပါတယ်။ Go ရဲ့ generics ကတော့ ရိုးရှင်းအောင် ကန့်သတ်ထားပါတယ်၊ ဒါက Go ရဲ့ design သဘောပါ။
+
+#### 11.8 လေ့ကျင့်ခန်း
+
+1. `Reduce[T, A any](xs []T, init A, f func(A, T) A) A` ရေးပြီး `Sum` ကို `Reduce` နဲ့ ပြန်ရေးပါ။
+2. `Keys[K comparable, V any](m map[K]V) []K` ရေးပါ။ ရလဒ်ကို စီချင်ရင် `slices.Sort` သုံးလို့ ရအောင် `K` ကို ဘယ် constraint လို့ ပြောင်းရမလဲ၊ ဘာကြောင့်လဲ စဉ်းစားပါ။
+3. `Stack[T]` မှာ `Peek() (T, bool)` (ထိပ်ဆုံးကို ကြည့်ရုံ၊ မထုတ်ဘူး) နဲ့ `Len() int` ထည့်ပါ။
+4. `Min[T cmp.Ordered](xs ...T) (T, bool)` ရေးပါ။ Input ဗလာဆိုရင် `false` ပြန်ပါ။
+5. `Sum` ကို `[]string` နဲ့ ခေါ်ပြီး compile error ကို ဖတ်ပါ။ ပြီးရင် constraint ကို `any` လို့ ပြောင်းကြည့်ပါ၊ ဘာကြောင့် `total += x` မှာ error ထပ်ပေးလဲ ရှင်းပြပါ။
+
+လေ့ကျင့်ခန်းတွေရဲ့ မျှော်လင့်ရလဒ် (ကိုယ်တိုင်လုပ်ပြီးမှ ကြည့်ပါ): (၁) `Reduce([]int{1,2,3}, 0, ...)` က `6`။ (၂) `Keys` မှာ `K` ကို `cmp.Ordered` လို့ ပြောင်းရပါမယ်၊ `comparable` ကတော့ `==` ပဲ ရပြီး `slices.Sort` က `<` လိုတာမို့ပါ၊ `map[string]int{"b":2,"a":1}` အတွက် `[a b]`။ (၃) `Min(3, 1, 2)` က `1 true`၊ `Min[int]()` က `0 false`။ (၄) `Sum([]string{...})` ရဲ့ error က `string does not satisfy Number ...` ဖြစ်ပြီး `any` လို့ ပြောင်းရင် `operator + not defined on total (variable of type T constrained by any)` ပါ။
+
+**ကိုယ့်ကိုယ်ကို မေးပါ:** Generics နဲ့ interface (အခန်း 6) ကို ဘယ်အခါ ဘယ်ဟာ ရွေးမလဲ။ `~int` ထဲက `~` မပါရင် `MyInt` ကို ဘာကြောင့် လက်မခံတော့လဲ။ Backend code အများစုမှာ generics မလိုတာ ဘာကြောင့်လဲ။

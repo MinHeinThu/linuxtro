@@ -1,0 +1,211 @@
+### အခန်း 15: Middleware နဲ့ Context
+
+Handler တိုင်းမှာ logging၊ panic ကာကွယ်မှု၊ request ID တွေကို အကြိမ်ကြိမ် ရေးနေရမလား? မလိုပါဘူး။ Middleware နဲ့ တစ်ခါတည်းရေးပြီး handler အားလုံးမှာ အသုံးချလို့ရပါတယ်။
+
+#### 15.1 Middleware ဆိုတာ
+
+**Middleware** ဆိုတာ handler တစ်ခုကို ယူပြီး အပိုလုပ်ဆောင်ချက် ထည့်ကာ handler အသစ် ပြန်ပေးတဲ့ function ပါ။ အခန်း 13 မှာ `Handler` က interface တစ်ခုလို့ မြင်ခဲ့တာကို ပြန်သတိရပါ။ ဒါကြောင့်ပဲ middleware ကို ဒီလိုရေးလို့ရတာပါ။
+
+```go
+// internal/httpapi/middleware.go
+// Middleware = handler ကိုယူပြီး handler အသစ်ပြန်ပေးတဲ့ function type
+type Middleware func(http.Handler) http.Handler
+
+// Chain: စာရင်းထဲက ပထမဆုံး middleware က အပြင်ဆုံး (outermost) ဖြစ်မယ်
+func Chain(h http.Handler, mws ...Middleware) http.Handler {
+	for i := len(mws) - 1; i >= 0; i-- { // နောက်ကနေ ပြန်ချိတ်မှ ပထမဆုံး middleware က အပြင်ဆုံးမှာ ရောက်မယ်
+		h = mws[i](h)
+	}
+	return h
+}
+```
+
+အမှန်တကယ် run ကြည့်ရင် အစီအစဉ်ကို မြင်ရပါမယ်။ `Chain(handler, tag("A"), tag("B"))` ကို before/after print လုပ်တဲ့ `tag` middleware နှစ်ခုနဲ့ စမ်းထားတာပါ:
+
+```
+before A
+before B
+handler
+after B
+after A
+```
+
+**Middleware** တွေကို ထပ်ထားတဲ့ အစီအစဉ် (order) က အရေးကြီးပါတယ်။ ဒီစာအုပ်ရဲ့ code မှာ Recover ကို Logging ရဲ့ အတွင်းဘက်မှာ ထားထားပါတယ်။ ဒါကြောင့် handler က panic ဖြစ်ရင် Recover က ဖမ်းပြီး 500 response ပြန်ပေးပါတယ်၊ အဲဒီ 500 ကို Logging က မှတ်တမ်းတင်နိုင်ပါတယ်။
+
+> Python (FastAPI) နဲ့ နှိုင်းယှဉ်ရင် `@app.middleware("http")` နဲ့ အမျိုးအစားတူပါတယ်၊ `await call_next(request)` က `next.ServeHTTP(w, r)` နဲ့ တူပါတယ်။ ကွာတာက Go middleware က framework အပိုင်းအစ မလိုဘဲ ရိုးရိုး function တစ်ခုပဲ ဖြစ်တာပါ။ ဒါကြောင့် `Chain` ကို ကိုယ်တိုင် ၆ ကြောင်းနဲ့ ရေးလို့ရပါတယ်။
+
+#### 15.2 Context ထဲကို data ထည့်ခြင်း — Request ID
+
+**Request ID** (request တစ်ခုချင်းစီကို ခွဲခြားတဲ့ ID) က log တွေထဲမှာ "ဒီ error က ဘယ် request ကနေ လာတာလဲ" လို့ လိုက်ရှာဖို့ အရမ်းအရေးကြီးပါတယ်။ Middleware က ID ကို ဖန်တီးပြီး context ထဲထည့်ထားမှ handler မှာ ပြန်ယူလို့ရပါတယ်:
+
+```go
+// internal/httpapi/middleware.go
+// key type ကို unexported struct လုပ်ထားတယ် — ပြင်ပ package တွေက ဒီ key နဲ့ မတိုက်မိဘူး
+type ctxKey struct{}
+
+func RequestIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(ctxKey{}).(string) // type assertion, comma-ok (အခန်း 6)
+	return id
+}
+
+func RequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b := make([]byte, 8)
+		_, _ = rand.Read(b)
+		id := hex.EncodeToString(b) // ဥပမာ f83da17cafb76aa8
+		w.Header().Set("X-Request-ID", id) // client ကလည်း ပြန်မြင်ရအောင်
+		// context က immutable — WithValue က အသစ်တစ်ခု ပြန်ပေးလို့ r.WithContext နဲ့ request အသစ်လုပ်
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
+	})
+}
+```
+
+`context.Context` က အခန်း 10 မှာ မြင်ခဲ့တဲ့ `ctx` ပါပဲ။ Request တစ်ခုလုံးအတွက် (က) ပယ်ဖျက်ချက် (cancel)၊ (ခ) deadline၊ (ဂ) တန်ဖိုး (value) တွေကို သယ်ပေးတဲ့ object ပါ။ `WithValue` ကို request-scoped အချက်အလက် (request ID၊ login ဝင်ထားတဲ့ user) အတွက်ပဲ သုံးပါ။ Function parameter အစားထိုးအဖြစ် မသုံးပါနဲ့၊ type safety မရှိလို့ပါ။
+
+> Python နဲ့ နှိုင်းယှဉ်ရင် `contextvars.ContextVar` နဲ့ အဓိပ္ပာယ်တူပါတယ်။ Go မှာတော့ context ကို function တိုင်းကို ကိုယ်တိုင် လက်ဆင့်ကမ်း ပေးရပါတယ် (နောက်ကွယ်က အလိုအလျောက် မသယ်ပေးပါဘူး)။ ဒါကြောင့် `ctx context.Context` က function ရဲ့ ပထမ parameter ဖြစ်တာပါ။
+
+#### 15.3 Logging middleware — status code ကို ဘာကြောင့် မသိရတာလဲ
+
+`http.ResponseWriter` ကို "ရေးပြီးသွားတဲ့ status က ဘာလဲ" လို့ ပြန်မေးလို့ မရပါဘူး။ ဒါကြောင့် အောက်က နည်းကို သုံးပါတယ် — embedding (အခန်း 5):
+
+```go
+// internal/httpapi/middleware.go
+type statusRecorder struct {
+	http.ResponseWriter // embed — ကျန် method အားလုံးကို အလိုအလျောက် ပါလာမယ်
+	status int
+}
+
+// WriteHeader ကိုပဲ override — status ကို မှတ်ထားပြီး မူလ ResponseWriter ကို ဆက်ပေးတယ်
+func (s *statusRecorder) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func Logging(log *slog.Logger) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK} // default 200
+			next.ServeHTTP(rec, r)
+			log.Info("request",
+				"method", r.Method, "path", r.URL.Path, "status", rec.status,
+				"duration_ms", time.Since(start).Milliseconds(),
+				"request_id", RequestIDFrom(r.Context()))
+		})
+	}
+}
+```
+
+`Logging(log)` က `Middleware` ကို ပြန်ပေးတဲ့ function ပါ (function တစ်ခုက function ပြန်ပေးတာ)။ `log` ကို closure (အခန်း 3) နဲ့ ဖမ်းထားပါတယ်။ Server ကို run လိုက်ရင် ဒီလို log ထွက်ပါမယ် (အမှန်တကယ် ထွက်လာတဲ့ ရလဒ်၊ အချိန်တန်ဖိုးတွေက အကြိမ်တိုင်း မတူပါဘူး):
+
+```json
+{"time":"2026-10-15T14:53:12.385420037+07:00","level":"INFO","msg":"request","method":"POST","path":"/tasks","status":201,"duration_ms":3,"request_id":"f83da17cafb76aa8"}
+```
+
+အပေါ်က log ရဲ့ format က JSON ပါ (အခန်း 17 မှာ `slog` ကို အသေးစိတ် ရှင်းပါမယ်)။
+
+#### 15.4 Recover middleware
+
+အခန်း 7 က `recover` ကို "HTTP server ထိပ်ဆုံးမှာ သုံးမယ်" လို့ ဆိုထားခဲ့တာ ဒီနေရာပါ:
+
+```go
+func Recover(log *slog.Logger) Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer func() { // handler panic ဖြစ်ရင် ဒီ defer က run မယ်
+				if rec := recover(); rec != nil {
+					log.Error("panic recovered", "panic", rec, "request_id", RequestIDFrom(r.Context()))
+					writeError(w, http.StatusInternalServerError, "internal server error")
+				}
+			}()
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+```
+
+သတိပြုပါ — `net/http` က handler panic ကို ကိုယ်တိုင်လည်း ဖမ်းပေးပါတယ် (server မကျပါဘူး)။ ဒါပေမဲ့ client ဘက်မှာ connection ပြတ်သွားတာကိုပဲ တွေ့ရပြီး JSON 500 မရပါဘူး။ ဒါကြောင့် ကိုယ်ပိုင် middleware လိုတာပါ။ Test (`TestRecoverMiddleware`) က ဒီလို စမ်းထားပါတယ်: handler က `panic("boom")` လုပ်ပါတယ်၊ ရလဒ်အနေနဲ့ status 500 နဲ့ `X-Request-ID` header ပါလာပါတယ်၊ `go test -race` pass ပါတယ်။
+
+#### 15.5 Context က request ပယ်ဖျက်ရင် အောက်ကိုပြန်ပို့တယ်
+
+`r.Context()` က client က connection ပိတ်လိုက်ရင် (ဥပမာ browser ပိတ်လိုက်ရင်) အလိုအလျောက် cancel ဖြစ်ပါတယ်။ ဒီအချက်က အခန်း 16 မှာ database query ကို ရပ်စေဖို့ အရေးကြီးပါတယ်။ အောက်က စမ်းသပ်ချက်က context မှာ deadline သတ်မှတ်ရင် handler က ဒါကို သိတယ်ဆိုတာ ပြပါတယ်:
+
+```go
+// slow.go
+func slowHandler(w http.ResponseWriter, r *http.Request) {
+	select {
+	case <-time.After(2 * time.Second): // အလုပ်က 2 စက္ကန့်ကြာတယ်
+		fmt.Fprintln(w, "done")
+	case <-r.Context().Done(): // cancel ဖြစ်ရင် ဒီဘက်က ရပ်
+		fmt.Println("handler: cancelled:", r.Context().Err())
+	}
+}
+```
+
+100ms deadline ထည့်ပြီး စမ်းရင် (အမှန်တကယ်ရလဒ်):
+
+```
+handler: cancelled: context deadline exceeded
+took <500ms: true
+```
+
+2 စက္ကန့် မစောင့်ဘဲ 100ms မှာပဲ ပြီးသွားပါတယ်။ ကြာတတ်တဲ့ အလုပ်တိုင်း (DB၊ ပြင်ပ API call) ထဲကို handler ရဲ့ `ctx` ကို ဆက်ပေးပါ။ အခန်း 16 မှာ ဒါကို အသုံးချတာ တွေ့ရပါမယ်။
+
+Server အပိုင်းမှာ timeout ထားချင်ရင် `http.TimeoutHandler(h, d, msg)` ကို သုံးနိုင်ပါတယ်။ Handler က `d` ထက်ကြာရင် 503 ပြန်ပေးပြီး context ကို cancel လုပ်ပေးပါတယ် (စမ်းရလဒ်: `503 timeout`)။ ဒီစာအုပ်မှာတော့ `WriteTimeout` နဲ့ပဲ လုံလောက်လို့ မထည့်ထားပါဘူး၊ လိုအပ်ရင် ထည့်ပါ။
+
+#### 15.6 Chain ကို ကိုယ့် API မှာ ဘယ်လိုသုံးထားလဲ
+
+```go
+// internal/httpapi/handlers.go (Routes() ထဲမှာ)
+return Chain(mux, RequestID, Logging(a.log), Recover(a.log))
+```
+
+အစီအစဉ်က **RequestID → Logging → Recover → mux** ဖြစ်ပါတယ်။ RequestID ကို အပြင်ဆုံးမှာ ထားတာကြောင့် log line တိုင်းမှာ ID ပါလာတယ်။ Recover က အတွင်းဆုံးမှာ ရှိတာကြောင့် panic ကြောင့်ဖြစ်တဲ့ 500 ကို Logging က မှတ်တမ်းတင်နိုင်တယ်။
+
+#### လေ့ကျင့်ခန်း
+
+1. `Chain(h, tag("A"), tag("B"), tag("C"))` ကို စမ်းပြီး အစီအစဉ်ကို မှတ်ထားပါ။ ပြီးရင် `Chain` ရဲ့ loop ကို `i := 0; i < len(mws)` ဆိုပြီး အစကနေ ပတ်အောင် ပြောင်းရင် အစီအစဉ် ဘယ်လို ပြောင်းလဲလဲ ကြည့်ပါ။
+2. `Timing` middleware ရေးပါ — response header `X-Response-Time` (ms) ထည့်ပေးရမယ်။ Header ကို body မရေးခင်မှာ ထည့်ရတာကို မမေ့ပါနဲ့ (13.5 ကို ပြန်ကြည့်ပါ)။
+3. `APIKey` middleware ရေးပါ — `X-API-Key` header မမှန်ရင် 401 ပြန်ပြီး `next` ကို မခေါ်ဘဲ `return` လုပ်ပါ။ `/health` ကိုတော့ မစစ်ဘဲ ထားချင်ရင် ဘယ်လိုလုပ်မလဲ စဉ်းစားပါ။
+4. `statusRecorder` ကို မသုံးဘဲ `Logging` ရေးကြည့်ပါ၊ status က ဘာကြောင့် မသိရတာလဲ ရှင်းပြပါ။
+5. Handler တစ်ခုထဲမှာ 3 စက္ကန့် sleep လုပ်ခိုင်းပြီး `r.Context()` ကို စောင့်ကြည့်ပါ။ `curl --max-time 1` နဲ့ ပို့ပြီး server log မှာ cancelled ပြလား ကြည့်ပါ။
+
+လေ့ကျင့်ခန်းတွေရဲ့ မျှော်လင့်ရလဒ် (ကိုယ်တိုင်လုပ်ပြီးမှ ကြည့်ပါ): (၁) `Chain(h, tag("A"), tag("B"), tag("C"))` က `before A`, `before B`, `before C`, `handler`, `after C`, `after B`, `after A` အစီအစဉ်နဲ့ ထွက်ပါတယ်။ Loop ကို နောက်ကနေ ပြောင်းပြန် ပတ်ရင် `before C`, `before B`, `before A`, `handler`, `after A`, `after B`, `after C` ဖြစ်ပြီး စာရင်းထဲက ပထမဆုံးဟာ အပြင်ဆုံး မဟုတ်တော့ပါဘူး။ (၂) `Timing` မှာ `X-Response-Time` header ကို handler မစခင် ထည့်ထားရင် တန်ဖိုး `0` ပေါ်ပါတယ် (ကျွန်တော် စမ်းတုန်းက ရလဒ်)။ Header ကို body မရေးခင်မှာပဲ သတ်မှတ်လို့ရပါတယ်၊ ရေးပြီးရင် မရတော့ပါဘူး။ (၃) `X-API-Key` မပါတာ၊ မှားတာဆိုရင် `401` နဲ့ `unauthorized` ပြန်ပါတယ်။ `/health` ကို path နဲ့ ကျော်ထားရင် key မလိုဘဲ `200` ပါ။ (၄) `statusRecorder` မပါတဲ့ Logging အတွက် ရလဒ်ကို ကျွန်တော် သီးခြား မရိုက်ထုတ်ထားပါဘူး၊ ကိုယ်တိုင် စမ်းကြည့်ပါ။ (၅) ၃ စက္ကန့် အိပ်တဲ့ handler ကို `curl --max-time 1` နဲ့ ပို့ရင် curl က exit code 28 (timeout) နဲ့ ထွက်ပြီး server log မှာ `handler: cancelled: context canceled` ပေါ်ပါတယ်။ Client က connection ပိတ်လိုက်ရင် `context canceled` ဖြစ်ပါတယ်၊ deadline ကျော်တာ (`context deadline exceeded`) နဲ့ မတူပါဘူး။
+
+### အခန်း 15 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>မှတ်ထားရမယ့်အချက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Middleware</td><td><code>{"func(http.Handler) http.Handler"}</code>၊ handler ကို တစ်ထပ်ဖုံးတာ</td></tr>
+    <tr><td>Chain အစီအစဉ်</td><td>စာရင်းထဲ ပထမဆုံးက အပြင်ဆုံး၊ before က အပြင်ကနေ အထဲကို၊ after က အထဲကနေအပြင်</td></tr>
+    <tr><td>Context value</td><td><code>{"WithValue"}</code> က request-scoped data (request ID) အတွက်ပဲ၊ key က unexported type</td></tr>
+    <tr><td>status သိဖို့</td><td><code>{"ResponseWriter"}</code> ကို embed လုပ်ပြီး <code>{"WriteHeader"}</code> ကို override</td></tr>
+    <tr><td>Recover</td><td>handler panic ကို ဖမ်းပြီး JSON 500 ပြန်</td></tr>
+    <tr><td>Cancel</td><td>client ပိတ်ရင် <code>{"r.Context()"}</code> က <code>{"context canceled"}</code>၊ ကြာတဲ့ အလုပ်ထဲကို ctx ဆက်ပေး</td></tr>
+  </tbody>
+</table>
+
+
+### အခန်း 15 စကားလုံးရှင်းလင်းချက်
+
+
+<table>
+  <thead>
+    <tr><th>စကားလုံး</th><th>အဓိပ္ပာယ်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>middleware</td><td>handler ကို ပတ်ဖုံးပြီး အပိုလုပ်ဆောင်ချက် ထည့်တဲ့ function</td></tr>
+    <tr><td>request ID</td><td>request တစ်ခုချင်းစီကို ခွဲခြားတဲ့ ID</td></tr>
+    <tr><td>request-scoped</td><td>request တစ်ခုထဲမှာပဲ အသက်ရှိတဲ့</td></tr>
+    <tr><td>embedding</td><td>struct ထဲမှာ တခြား type ကို နာမည်မပါဘဲ ထည့်ပြီး method တွေကို ကိုယ့်ဟာလို သုံးလို့ရတာ</td></tr>
+    <tr><td>override</td><td>embed လုပ်ထားတဲ့ method ကို ကိုယ့်ဘာသာ အစားထိုး ရေးတာ</td></tr>
+    <tr><td>cancel</td><td>အလုပ်ကို ရပ်ခိုင်းတဲ့ signal</td></tr>
+  </tbody>
+</table>
+
+
+ကိုယ့်ကိုယ်ကို မေးပါ: Middleware chain ရဲ့ အစီအစဉ်ကို ပြောင်းရင် ဘာဖြစ်သွားမလဲ (ဥပမာ `Recover` ကို အပြင်ဆုံး ထားတာနဲ့ အထဲဆုံး ထားတာ)။ FastAPI ရဲ့ middleware နဲ့ ဘာတူ ဘာကွာလဲ။ Request context ထဲ တန်ဖိုး ထည့်တာကို ဘယ်အချိန်မှာ ရှောင်သင့်လဲ။

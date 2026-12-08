@@ -1,0 +1,346 @@
+### အခန်း 7: Error handling
+
+Go မှာ exception မရှိပါဘူး။ Python ရဲ့ `try/except` လို ယန္တရားမျိုး မပါပါဘူး။ Error ဆိုတာ function က return ပြန်ပေးတဲ့ ရိုးရိုး value တစ်ခုပါ။ ဒါကြောင့် error ကို ဘယ်နေရာမှာ ဘယ်လို ကိုင်သလဲဆိုတာ ကုဒ်ထဲမှာ မျက်စိနဲ့ တန်းမြင်ရပါတယ်။ ထပ်ခါထပ်ခါ ရေးရတယ်လို့ မကြိုက်သူတွေ ရှိပေမဲ့ production မှာ "ဘယ် line ကနေ ဘာကြောင့် ပျက်သွားလဲ" ဆိုတာ ခြေရာခံရတာ လွယ်ပါတယ်။ ဒီအခန်းပြီးရင် error ဖန်တီးတာ၊ context ထည့်ပြီး wrap လုပ်တာ၊ `errors.Is` နဲ့ `errors.As` သုံးပြီး error အမျိုးအစား စစ်တာ၊ panic နဲ့ recover ကို ဘယ်အချိန် သုံးရမလဲ ဆိုတာတွေကို ကိုယ်တိုင်လုပ်နိုင်ပါပြီ။ Part 2 တစ်ခုလုံးမှာ ဒီအခန်းကို ပြန်သုံးရမှာမို့ အချိန်ယူပြီး လေ့ကျင့်ပါ။
+
+#### 7.1 error ဆိုတာ interface တစ်ခုပါပဲ
+
+အခန်း 6 မှာ သင်ခဲ့တဲ့ interface ကို ပြန်သုံးထားတာပါ။ `error` ရဲ့ အဓိပ္ပာယ်က ဒါပါပဲ။
+
+```go
+// Go ရဲ့ built-in type
+type error interface {
+	Error() string
+}
+```
+
+`Error() string` method ရှိတဲ့ type ဘာမဆို error ဖြစ်နိုင်ပါတယ်။ `nil` ဆိုတာ "error မရှိဘူး" လို့ ဆိုလိုပါတယ်။ Standard library က function တွေ ဘယ်လို error ပြန်လဲ ကြည့်ပါ။
+
+```go
+// e1.go
+package main
+
+import (
+	"fmt"
+	"strconv"
+)
+
+func main() {
+	n, err := strconv.Atoi("abc")
+	fmt.Println(n, err)
+	fmt.Printf("%T\n", err)
+
+	n, err = strconv.Atoi("42")
+	fmt.Println(n, err) // error မရှိရင် err က nil
+}
+```
+
+```text
+0 strconv.Atoi: parsing "abc": invalid syntax
+*strconv.NumError
+42 <nil>
+```
+
+`strconv.Atoi` က စာသားကို ကိန်းပြည့်အဖြစ် ပြောင်းတဲ့ function ဖြစ်ပြီး (တန်ဖိုး၊ error) နှစ်ခု ပြန်ပါတယ်။ ပြောင်းလို့မရရင် error က `nil` မဟုတ်တော့ဘဲ အကြောင်းပြချက် ပါလာပါတယ်။ `%T` နဲ့ ကြည့်ရင် `*strconv.NumError` ဆိုတဲ့ တကယ့် type ကို မြင်ရပါမယ်၊ အဲဒါလည်း `Error()` method ရှိတဲ့ ရိုးရိုး struct တစ်ခုပါပဲ။
+
+ပုံစံအသေကတော့ ဒီလိုပါ: `if err != nil { return ..., err }`။ Go ကုဒ်ထဲမှာ ဒီစာကြောင်းကို အကြိမ်ရာနဲ့ချီ တွေ့ရပါလိမ့်မယ်။ ပထမတော့ ရှည်တယ်လို့ ထင်ရပေမဲ့ function တစ်ခုချင်းမှာ "ဘာတွေ မှားနိုင်လဲ" ဆိုတာ ကိုယ်တိုင် ဆုံးဖြတ်ခိုင်းတာပါ။
+
+###### Error ကို လျစ်လျူရှုရင် ဘာဖြစ်လဲ
+
+`_` နဲ့ error ကို လျစ်လျူရှုလို့ ရပါတယ်။ ဒါပေမဲ့ ဘာဖြစ်လဲဆိုတာ ကုဒ်နဲ့ မြင်ကြည့်ပါ။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"strconv"
+)
+
+func main() {
+	// error ကို _ နဲ့ လျစ်လျူရှုရင် ဘာဖြစ်လဲ
+	age, _ := strconv.Atoi("abc") // "abc" က ကိန်းမဟုတ်ဘူး
+	fmt.Println("ignored:", age)  // 0 ထွက်တယ်၊ error မပေါ်ဘူး၊ bug ရှိမှန်း မသိရဘူး
+
+	// error ကို စစ်ရင်
+	age, err := strconv.Atoi("abc")
+	if err != nil {
+		fmt.Println("checked:", err)
+		return
+	}
+	fmt.Println(age)
+}
+```
+
+```text
+ignored: 0
+checked: strconv.Atoi: parsing "abc": invalid syntax
+```
+
+ပထမတစ်ကြောင်းမှာ `age` က 0 ဖြစ်သွားပေမဲ့ ဘာ error မှ မပေါ်ပါဘူး။ တကယ့် program မှာ ဒီ 0 ကို အသက်လို့ ယူပြီး ဆက်သွားရင် မှားနေတာ မသိဘဲ ဆက်လုပ်နေမှာပါ။ ဒုတိယနည်းက အကြောင်းရင်းကို တိတိကျကျ ပြောပြပါတယ်။ ဒါကြောင့် `if err != nil` ကို ထပ်ခါထပ်ခါ ရေးရတာကို ပျင်းစရာလို့ မမြင်ဘဲ "မှားနိုင်တဲ့ နေရာကို တစ်နေရာချင်း ဆုံးဖြတ်နေတာ" လို့ မြင်ပါ။
+
+#### 7.2 Sentinel error နဲ့ wrapping
+
+**Sentinel error** (နာမည်ပေးထားတဲ့ ကြိုသတ်မှတ် error တန်ဖိုး) ဆိုတာ package level မှာ တစ်ခါတည်း ကြေညာထားတဲ့ error value ပါ။ "ဒီအမှားအမျိုးအစားလား" လို့ နှိုင်းယှဉ်စစ်ဖို့ သုံးပါတယ်။ **Wrapping** (ထုပ်ပိုးခြင်း) ဆိုတာ error တစ်ခုကို context ထပ်ထည့်ပြီး ပြန်ပေးတာပါ။ `fmt.Errorf` ထဲက `%w` verb နဲ့ လုပ်ပါတယ်။
+
+```go
+// e2.go
+package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrNotFound = errors.New("user not found") // sentinel error
+
+func findUser(id int) (string, error) {
+	if id != 1 {
+		// %w = error ကို ထုပ်ပိုးမယ်၊ မူလ error ကို မဆုံးရှုံးဘူး
+		return "", fmt.Errorf("findUser(%d): %w", id, ErrNotFound)
+	}
+	return "kio", nil
+}
+
+func handler(id int) error {
+	_, err := findUser(id)
+	if err != nil {
+		return fmt.Errorf("handler: %w", err) // layer တစ်ခုချင်းမှာ context ထပ်ထည့်တယ်
+	}
+	return nil
+}
+
+func main() {
+	err := handler(2)
+	fmt.Println(err)
+	fmt.Println(errors.Is(err, ErrNotFound)) // wrap အလွှာတွေကို လိုက်ရှာတယ်
+	fmt.Println(err == ErrNotFound)          // wrap ထားရင် == မမှန်တော့ဘူး
+	fmt.Println(errors.Unwrap(err))          // အလွှာတစ်ထပ်ချင်း ဖြေတယ်
+}
+```
+
+```text
+handler: findUser(2): user not found
+true
+false
+findUser(2): user not found
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `findUser` က `ErrNotFound` ကို `%w` နဲ့ ထုပ်ပြီး "ဘယ် id မှာ မရှိလဲ" ဆိုတဲ့ context ထည့်ပါတယ်။
+2. `handler` က အဲဒီ error ကို နောက်တစ်ထပ် ထုပ်ပြီး "handler မှာ ဖြစ်တာ" ဆိုတဲ့ context ထပ်ထည့်ပါတယ်။
+3. `main` မှာ `errors.Is(err, ErrNotFound)` က ထုပ်ထားတဲ့ အလွှာတွေကို တစ်ထပ်ချင်း ဖြေပြီး `ErrNotFound` ပါလားလို့ စစ်ပေးပါတယ်။ ဒါကြောင့် `true` ထွက်ပါတယ်။
+4. `err == ErrNotFound` ကတော့ `false` ပါ။ `err` က ထုပ်ထားတဲ့ error အသစ်ဖြစ်ပြီး `ErrNotFound` ကိုယ်တိုင် မဟုတ်တော့လို့ပါ။
+
+အရေးကြီးတဲ့ အချက်က wrap ထားပြီးရင် `==` နဲ့ မစစ်ရဘူးဆိုတာပါ။ error ကို စစ်ချင်ရင် `errors.Is` ကိုပဲ အမြဲသုံးပါ။ Error message ကလည်း `handler: findUser(2): user not found` လို့ call chain အတိုင်း ဖတ်လို့ရပါတယ်။ ဒါက stack trace အစားထိုးတာ မဟုတ်ပေမဲ့၊ ဘယ် layer ကနေ ဖြစ်လာတာလဲ ဆိုတာကို ဖတ်လို့ရစေပါတယ်။
+
+Python နဲ့ နှိုင်းရင် `raise NewError(...) from e` ရေးပြီး `except NotFound:` နဲ့ ဖမ်းတာကို Go မှာ `%w` နဲ့ `errors.Is` က လုပ်ပေးပါတယ်။ Rust မှာ `Result<T, E>` နဲ့ `?` operator သုံးတာကို Go မှာ `if err != nil` နဲ့ လက်နဲ့ ရေးရပါတယ်။ Rust မှာ မသုံးဘဲ ထားတဲ့ Result အတွက် compiler က warning ပေးပါတယ်။ Go ကတော့ `_` နဲ့ လျစ်လျူရှုလို့ရပါတယ် (`go vet` နဲ့ linter တွေက တချို့ကို ကူစစ်ပေးပါတယ်)။
+
+#### 7.3 Custom error type နဲ့ errors.As
+
+Error ထဲမှာ data (ဥပမာ ဘယ် field မှားလဲ) ထည့်ချင်ရင် struct တစ်ခု ဖန်တီးပြီး `Error()` method ထည့်ပါတယ်။ ပြီးရင် `errors.As` နဲ့ "ဒီ type ကို ထုတ်ပေးပါ" လို့ တောင်းပါတယ်။
+
+```go
+// e3.go
+package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+type ValidationError struct {
+	Field string
+	Msg   string
+}
+
+// pointer receiver: &ValidationError{...} ကို return လုပ်မှာမို့
+func (e *ValidationError) Error() string { return e.Field + ": " + e.Msg }
+
+func validate(age int) error {
+	if age < 0 {
+		return &ValidationError{Field: "age", Msg: "must be >= 0"}
+	}
+	return nil // တိုက်ရိုက် nil ပြန်: 6.5 ရဲ့ gotcha မဖြစ်စေဖို့
+}
+
+func main() {
+	err := fmt.Errorf("wrapped: %w", validate(-1))
+
+	var ve *ValidationError
+	if errors.As(err, &ve) { // &ve = pointer ရဲ့ pointer
+		fmt.Println("field:", ve.Field, "|", ve)
+	}
+	fmt.Println(validate(5) == nil) // true
+}
+```
+
+```text
+field: age | age: must be >= 0
+true
+```
+
+`errors.Is` က "ဒီ error တန်ဖိုးလား" လို့ စစ်တာဖြစ်ပြီး `errors.As` ကတော့ "ဒီ type လား၊ ဟုတ်ရင် ထုတ်ပေးပါ" လို့ စစ်တာပါ။ `errors.As` ရဲ့ ဒုတိယ argument မှာ `&ve` (pointer ရဲ့ pointer) ပေးရတာကို သတိထားပါ။ `errors.As` က တွေ့ရင် `ve` ထဲကို ထည့်ပေးဖို့ လိပ်စာ လိုလို့ပါ။ ဒီနေရာမှာ `wrapped:` နဲ့ ထုပ်ထားတာတောင် `ValidationError` ကို ထုတ်နိုင်တာ မြင်ရပါလိမ့်မယ်။
+
+Backend မှာ ဒါကို HTTP status ရွေးဖို့ သုံးပါမယ်: `ValidationError` ဆိုရင် 400၊ `ErrNotFound` ဆိုရင် 404၊ ကျန်တာအားလုံး 500 (အခန်း 14)။
+
+#### 7.4 errors.Join နဲ့ standard library error
+
+Error အများကြီးကို တစ်ခါတည်း ပေါင်းပြန်ချင်ရင် (ဥပမာ form validation မှာ မှားတာ ၃ ခု) `errors.Join` ကို သုံးပါတယ်။ Standard library က error တွေကိုလည်း `errors.Is` နဲ့ စစ်နိုင်ပါတယ်။
+
+```go
+// e4.go
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+)
+
+func main() {
+	joined := errors.Join(errors.New("name is empty"), errors.New("age must be >= 0"))
+	fmt.Println(joined) // line ခွဲပြီး ထွက်တယ်
+
+	_, err := os.Open("nope.txt")
+	fmt.Println(err)
+	fmt.Println(errors.Is(err, os.ErrNotExist)) // true
+}
+```
+
+```text
+name is empty
+age must be >= 0
+open nope.txt: no such file or directory
+true
+```
+
+#### 7.5 panic နဲ့ recover
+
+**panic** ဆိုတာ program ကို ချက်ချင်း ရပ်စေတဲ့ "မလွဲမရှောင်သာ ပျက်ကွက်မှု" ပါ (nil pointer ကို ထိတာ၊ index ကျော်တာ၊ 0 နဲ့ စားတာ)။ **recover** ကတော့ `defer` ထဲမှာပဲ အလုပ်လုပ်ပြီး panic ကို ဖမ်းပေးပါတယ်။
+
+```go
+// e5.go
+package main
+
+import "fmt"
+
+func safeDiv(a, b int) (res int, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			// named return err ကို defer ထဲကနေ ပြင်လို့ရတယ် (အခန်း 3)
+			err = fmt.Errorf("recovered: %v", r)
+		}
+	}()
+	return a / b, nil
+}
+
+func main() {
+	fmt.Println(safeDiv(10, 2))
+	fmt.Println(safeDiv(1, 0))
+}
+```
+
+```text
+5 <nil>
+0 recovered: runtime error: integer divide by zero
+```
+
+စည်းကမ်းကတော့ ဒီလိုပါ။ ပုံမှန် ပျက်ကွက်မှု (file မရှိတာ၊ input မှားတာ၊ network ကျတာ) ကို panic မသုံးဘဲ error return ပြန်ပါ။ panic ကို "programmer ရဲ့ bug" အတွက်ပဲ သုံးပါ။ `recover` ကို HTTP server ရဲ့ ထိပ်ဆုံးမှာ middleware အနေနဲ့ အဓိက သုံးပါတယ် (request တစ်ခု panic ဖြစ်လို့ server တစ်ခုလုံး မကျစေဖို့၊ အခန်း 15)။
+
+###### recover ကို အဆင့်ဆင့် ကြည့်ခြင်း
+
+အောက်ကုဒ်က panic ကို `recover` နဲ့ ဖမ်းပြီး ရိုးရိုး error အဖြစ် ပြောင်းပေးပါတယ်။ `recover` မပါရင် ဘာဖြစ်လဲဆိုတာကိုလည်း ဆက်ပြထားပါတယ်။
+
+```go
+// main.go
+package main
+
+import "fmt"
+
+func safeGet(nums []int, i int) (value int, err error) {
+	// recover က defer ထဲမှာပဲ အလုပ်လုပ်တယ်
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("recovered: %v", r)
+		}
+	}()
+	return nums[i], nil // i ကျော်ရင် panic ဖြစ်မယ်
+}
+
+func main() {
+	v, err := safeGet([]int{1}, 5)
+	fmt.Println(v, err)
+	v, err = safeGet([]int{1}, 0)
+	fmt.Println(v, err)
+}
+```
+
+```text
+0 recovered: runtime error: index out of range [5] with length 1
+1 <nil>
+```
+
+1. `nums[5]` မှာ panic ဖြစ်ပါတယ်။ Function ရဲ့ ပုံမှန် လမ်းကြောင်းက ရပ်သွားပေမဲ့ `defer` တွေကတော့ ဆက် run ပါတယ်။
+2. `defer` ထဲက `recover()` က panic တန်ဖိုးကို ယူပြီး `err` ထဲ ထည့်ပါတယ်။ `err` က named result မို့ (အခန်း 3 ရဲ့ defer ကို ပြန်ကြည့်ပါ) caller ဆီ ပြန်ရောက်ပါတယ်။
+3. `recover` မရှိရင်တော့ program တစ်ခုလုံး ရပ်သွားပြီး `panic: runtime error: index out of range [5] with length 1` ဆိုတဲ့ စာနဲ့ `goroutine 1 [running]:` ကနေ stack trace ထွက်ပါတယ်။
+
+ဒီလို recover ကို အသုံးများတဲ့ နေရာက HTTP server ပါ။ Request တစ်ခုမှာ bug ရှိလို့ panic ဖြစ်ရင် အဲဒီ request ကိုပဲ 500 နဲ့ ပိတ်ပြီး server က ဆက်အလုပ်လုပ်ဖို့ပါ။ ပုံမှန် error အတွက်တော့ recover နဲ့ ဖမ်းတာမျိုး မလုပ်ပါနဲ့၊ `error` ပြန်ပါ။
+
+#### 7.6 ကောင်းတဲ့ အကျင့်များ
+
+- **Error ကို တစ်ခါပဲ ကိုင်ပါ။** Log လုပ်ပြီး ထပ် return မလုပ်ပါနဲ့ (log နှစ်ခါ ထွက်သွားပါမယ်)။ အောက်ပိုင်းက return ပြန်ပြီး ထိပ်ဆုံးမှာ log လုပ်ပါ။
+- **Context ထည့်ပါ။** `fmt.Errorf("load config: %w", err)` လို ရေးပါ။ "failed" လို့ ပျင်းပျင်း ရေးမနေပါနဲ့။
+- **Error message ကို စာလုံးသေးနဲ့ စပါ၊ အဆုံးမှာ `.` မထည့်ပါနဲ့။** ဒါက Go community ရဲ့ convention ပါ။ error တွေ ဆက်ထုပ်တဲ့အခါ ဖတ်ရလွယ်ပါတယ်။
+- **Error ကို `_` နဲ့ မလျစ်လျူရှုပါနဲ့။** တကယ် လျစ်လျူရှုလို့ရတဲ့ အခြေအနေဆိုရင်တောင် ဘာကြောင့်ဆိုတာ comment ရေးပါ။
+- **Caller က စစ်စရာ လိုတဲ့အခါမှ `%w` သုံးပါ။** မလိုရင် `%v` နဲ့ ရေးပြီး အတွင်း error ကို ဖုံးထားလို့ရပါတယ်။ `%w` သုံးလိုက်တာနဲ့ အဲဒီ error က သင့် package ရဲ့ API ရဲ့ အစိတ်အပိုင်း ဖြစ်သွားပါတယ်။
+
+#### 7.7 Python နဲ့ နှိုင်းယှဉ်ချက်
+
+
+<table>
+  <thead>
+    <tr><th></th><th>Python</th><th>Go</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Error ပြန်ပုံ</td><td><code>{"raise"}</code></td><td><code>{"(value, error)"}</code> ပြန်ပြီး <code>{"if err != nil"}</code></td></tr>
+    <tr><td>ဖမ်းပုံ</td><td><code>{"try / except"}</code></td><td>return value ကို စစ်ခြင်း</td></tr>
+    <tr><td>Error အမျိုးအစား စစ်ခြင်း</td><td><code>{"except NotFound:"}</code></td><td><code>{"errors.Is"}</code> / <code>{"errors.As"}</code></td></tr>
+    <tr><td>Context ထည့်ခြင်း</td><td><code>{"raise X from e"}</code></td><td><code>{"fmt.Errorf(\"...: %w\", err)"}</code></td></tr>
+    <tr><td>Custom error</td><td><code>{"class MyError(Exception)"}</code></td><td><code>{"Error() string"}</code> ပါတဲ့ struct</td></tr>
+    <tr><td>မမျှော်လင့်တဲ့ ပျက်ကွက်မှု</td><td>exception ပဲ</td><td><code>{"panic"}</code> / <code>{"recover"}</code> (နောက်ဆုံး အခြေအနေမှာပဲ)</td></tr>
+    <tr><td>Error မကိုင်ရင်</td><td>program ရပ်သွား</td><td>ဆက် run သွားနိုင် (မေ့ရင် bug)</td></tr>
+  </tbody>
+</table>
+
+
+#### အခန်း 7 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>မှတ်ရမယ့် အချက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>error</td><td><code>{"Error() string"}</code> ရှိတဲ့ type၊ <code>{"nil"}</code> ဆိုတာ error မရှိဘူး</td></tr>
+    <tr><td>စစ်ပုံ</td><td><code>{"if err != nil"}</code> နဲ့ ဒီနေရာမှာတင် ကိုင်ပါ</td></tr>
+    <tr><td>Wrap</td><td><code>{"fmt.Errorf(\"...: %w\", err)"}</code> နဲ့ context ထည့်ပါ</td></tr>
+    <tr><td>အမျိုးအစား စစ်ခြင်း</td><td>wrap ပြီးရင် <code>{"=="}</code> မသုံးနဲ့၊ တန်ဖိုးကို <code>{"errors.Is"}</code>၊ type ကို <code>{"errors.As"}</code></td></tr>
+    <tr><td>panic / recover</td><td>bug အတွက်ပဲ၊ ပုံမှန် ပျက်ကွက်မှုကို error နဲ့ ပြန်ပါ</td></tr>
+  </tbody>
+</table>
+
+
+**ဝေါဟာရ စာရင်း:** error၊ sentinel error (ကြိုသတ်မှတ်ထားတဲ့ error တန်ဖိုး)၊ wrapping (context ထည့်ပြီး ထုပ်ပိုးခြင်း)၊ custom error type၊ panic၊ recover၊ call chain။
+
+#### 7.8 လေ့ကျင့်ခန်း
+
+1. `parseAge(s string) (int, error)` ရေးပါ။ `strconv.Atoi` ရဲ့ error ကို `%w` နဲ့ wrap လုပ်ပြီး၊ ရလဒ် အနုတ်ဆိုရင် `ValidationError` ပြန်ပါ။
+2. `errors.As` နဲ့ `ValidationError` ကို ထုတ်ပြီး HTTP status (400 / 404 / 500) ပြန်တဲ့ `statusFor(err error) int` ရေးပါ။
+3. Error ကို ၃ ထပ် wrap လုပ်ပြီး `==` နဲ့ `errors.Is` ရလဒ် ကွာတာကို ကိုယ်တိုင် print ထုတ်ကြည့်ပါ။
+4. `errors.Join` နဲ့ validation error ၃ ခု စုပေါင်းပြီး ပြန်တဲ့ `validateUser` function ရေးပါ။
+5. `recover` မပါဘဲ `[]int{1}[5]` ကို run ပါ။ ပြီးရင် `recover` ထည့်ပြီး ကွာခြားချက်ကို ကြည့်ပါ။
+6. 6.5 ရဲ့ nil interface gotcha ကို `ValidationError` နဲ့ ကိုယ်တိုင် ပြန်ဖန်တီးပြီး (`var e *ValidationError; return e`) `err != nil` က `true` ဖြစ်တာ မြင်ပါ။ ပြီးရင် ပြင်ပါ။
+
+**ကိုယ့်ကိုယ်ကို မေးပါ:** Go က exception မသုံးဘဲ error ကို return value အဖြစ် ပြန်စေတာ ဘာကြောင့်လဲ။ Python ရဲ့ try/except နဲ့ နှိုင်းရင် ဘာတွေ ရတယ်၊ ဘာတွေ ဆုံးရှုံးတယ်လို့ ထင်လဲ။ `%w` သုံးရင် ဘာကို package ရဲ့ API ရဲ့ အစိတ်အပိုင်း ဖြစ်စေတာလဲ။

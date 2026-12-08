@@ -1,0 +1,315 @@
+### အခန်း 17: Config, `slog` နဲ့ Graceful Shutdown
+
+Server က ကိုယ့်စက်မှာ run နေရုံနဲ့ မပြီးသေးပါဘူး။ တကယ့် production server တစ်ခုမှာ (၁) environment အလိုက် ပြောင်းလို့ရတဲ့ config၊ (၂) စနစ်တကျ log၊ (၃) ပိတ်တဲ့အခါ လုပ်လက်စ request တွေကို မဖြတ်ဘဲ ပိတ်တာ တို့ လိုပါတယ်။
+
+#### 17.1 Config — env var နဲ့
+
+**12-factor app** (cloud မှာ run မယ့် application တွေ ရေးဖို့ စည်းမျဉ်း ၁၂ ချက်) က config ကို ကုဒ်ထဲမှာ မထားဘဲ environment variable ထဲမှာ ထားဖို့ ပြောပါတယ်။ အကျိုးက binary တစ်ခုတည်းကို dev၊ staging၊ production အားလုံးမှာ ကုဒ်မပြောင်းဘဲ run လို့ရတာပါ။ Password/secret တွေကိုလည်း Git ထဲ မထည့်မိတော့ပါဘူး။
+
+```go
+// internal/config/config.go
+type Config struct {
+	Addr        string        // ဥပမာ ":8080"
+	DatabaseURL string        // မဖြစ်မနေ လိုတယ် — required
+	ReadTimeout time.Duration // 13.4 က timeout
+}
+
+// Load က env var တွေကို ဖတ်တယ်၊ required ဖြစ်တာ မရှိရင် error ပြန်တယ်
+func Load() (Config, error) {
+	cfg := Config{
+		Addr:        getenv("ADDR", ":8080"),
+		DatabaseURL: os.Getenv("DATABASE_URL"),
+		ReadTimeout: 5 * time.Second,
+	}
+	if cfg.DatabaseURL == "" {
+		return Config{}, fmt.Errorf("DATABASE_URL is required")
+	}
+	return cfg, nil
+}
+
+func getenv(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok && v != "" {
+		return v
+	}
+	return fallback
+}
+```
+
+**Fail fast** (မှားနေရင် စောစောကတည်းက ချက်ချင်း ရပ်လိုက်တာ) — `DATABASE_URL` မရှိရင် server က စတင်ချိန်မှာတင် ပိတ်သွားပါတယ်၊ ပထမ request ရောက်မှ ပျက်တာကို မစောင့်ပါဘူး။ အမှန်တကယ် run ထားတဲ့ ရလဒ် (log မှာ time field လည်း ပါပါတယ်၊ ဒီမှာ ဖြတ်ထားပါတယ်):
+
+```
+$ ./api   # DATABASE_URL မထားဘဲ
+{"level":"ERROR","msg":"fatal","err":"DATABASE_URL is required"}
+exit=1
+```
+
+`exit=1` ကို သတိပြုပါ။ Docker/Kubernetes က ဒီ exit code ကိုကြည့်ပြီး "ပျက်သွားပြီ" လို့ သိတာပါ။
+
+> Python နဲ့ နှိုင်းယှဉ်ရင် `pydantic-settings` က ဒီအလုပ်ကို လုပ်ပေးပါတယ် (type convert + validate ပါ)။ Go မှာတော့ ကိုယ်တိုင်ရေးပါတယ်။ Library (`envconfig`၊ `viper`) တွေလည်း ရှိပါတယ်၊ ဒါပေမဲ့ field ၃၀ ခုထက် မပိုရင် standard library နဲ့ပဲ လုံလောက်ပါတယ်။
+
+#### 17.2 `slog` — structured logging
+
+`fmt.Println("user 42 created")` က လူကပဲ ဖတ်လို့ရပါတယ်။ Production မှာ log တွေကို စက်က ရှာပြီး filter လုပ်ရပါတယ် (ဥပမာ "`user_id=42` ပါတဲ့ error အားလုံး")။ ဒါကြောင့် **structured logging** (key=value ပုံစံနဲ့ စီစဉ်ထားတဲ့ log) လိုပါတယ်။ Go 1.21 ကစပြီး standard library မှာ `log/slog` ပါလာပါပြီ။
+
+```go
+// main.go
+j := slog.New(slog.NewJSONHandler(os.Stdout, nil))   // machine က ဖတ်တဲ့ JSON
+t := slog.New(slog.NewTextHandler(os.Stdout, nil))   // လူဖတ်ရလွယ်တဲ့ key=value
+
+j.Info("user created", "id", 42, "name", "Kio")      // message + key/value အတွဲတွေ
+t.Info("user created", "id", 42, "name", "Kio")
+
+j.Error("db failed", "err", os.ErrNotExist, "attempt", 3)
+
+reqLog := j.With("request_id", "abc123")             // နောက် log အားလုံးမှာ အမြဲပါလာ
+reqLog.Info("step 1")
+reqLog.Warn("step 2", slog.Group("user", "id", 1, "role", "admin")) // nested
+```
+
+အမှန်တကယ် ထွက်လာတဲ့ output ပါ (`time` field ကို စာအုပ်မှာ ဖြတ်ထားပါတယ်၊ တကယ်မှာတော့ အမြဲပါလာပါတယ်):
+
+```
+{"level":"INFO","msg":"user created","id":42,"name":"Kio"}
+level=INFO msg="user created" id=42 name=Kio
+{"level":"ERROR","msg":"db failed","err":"file does not exist","attempt":3}
+{"level":"INFO","msg":"step 1","request_id":"abc123"}
+{"level":"WARN","msg":"step 2","request_id":"abc123","user":{"id":1,"role":"admin"}}
+```
+
+သတိပြုစရာ: (၁) `Debug` က default level (Info) မှာ မထွက်ပါဘူး။ Level ကို `slog.LevelVar` နဲ့ runtime မှာ ပြောင်းလို့ရပါတယ် (`lvl.Set(slog.LevelDebug)` လုပ်ပြီးရင် `level=DEBUG msg="now visible"` ထွက်လာပါတယ်)။ (၂) key/value တွေကို အတွဲလိုက် ရေးရပါတယ် — `"id"` ကို ရေးပြီး value မရေးရင် မှားပါတယ် (`go vet` က ဒီအမှားကို ပြပေးပါတယ်)။
+
+### 17.2.1 `slog` အမှားတွေ တကယ်ဘယ်လိုပေါ်သလဲ
+
+အပေါ်က (၂) ကို စမ်းကြည့်ပါ။ Value မပါဘဲ key ပဲ ရေးကြည့်တာပါ:
+
+```go
+// main.go
+j.Info("odd", "id")                  // value မပါ
+j.Info("odd2", "id", 1, "name")      // နောက်ဆုံး key တစ်ခု value မပါ
+```
+
+```text
+{"level":"INFO","msg":"odd","!BADKEY":"id"}
+{"level":"INFO","msg":"odd2","id":1,"!BADKEY":"name"}
+```
+
+`slog` က panic မဖြစ်ပါဘူး၊ ဒါပေမဲ့ `!BADKEY` ဆိုတဲ့ key နဲ့ ကျန်တဲ့ စာသားကို ထုတ်ပေးပါတယ်။ Production log ထဲမှာ `!BADKEY` တွေ့ရင် key/value အတွဲ မကိုက်တာ ရှိတယ်လို့ သိပါ။ `go vet` က run မတိုင်ခင် ဖမ်းပေးပါတယ်:
+
+```text
+$ go vet ./...
+./main.go:24:2: call to slog.Logger.Info missing a final value
+./main.go:25:2: call to slog.Logger.Info missing a final value
+```
+
+အခု `LOG_LEVEL` env var ကို `slog.Level` ပြောင်းတာ (လေ့ကျင့်ခန်း ၁) ကို စမ်းထားတာ ကြည့်ပါ။ `slog.Level` မှာ `UnmarshalText` ပါပြီးသားမို့ ကိုယ်တိုင် `switch` မရေးဘဲ သုံးလို့ရပါတယ်:
+
+```go
+func parseLevel(s string) (slog.Level, error) {
+	var l slog.Level
+	err := l.UnmarshalText([]byte(s)) // "debug"/"info"/"warn"/"error" (အကြီးအသေးမရွေး)
+	return l, err
+}
+```
+
+```text
+"debug" → DEBUG err=<nil>
+"INFO" → INFO err=<nil>
+"warn" → WARN err=<nil>
+"error" → ERROR err=<nil>
+"verbose" → INFO err=slog: level string "verbose": unknown name
+"" → INFO err=slog: level string "": unknown name
+```
+
+အရေးကြီးတာ သတိထားပါ: မှားတဲ့ တန်ဖိုးကို error ပြန်ပေမဲ့ level က `INFO` (zero value) ဖြစ်နေပါတယ်။ ဒါကြောင့် error ကို မစစ်ဘဲ သုံးရင် မှားတဲ့ `LOG_LEVEL=verbose` ကို တိတ်တိတ်ကလေး လက်ခံသလို ဖြစ်သွားပါလိမ့်မယ်။ ဗလာ (`""`) ကိုလည်း error လို့ သတ်မှတ်တာမို့ env var မထားရင် default ပေးမယ့် `getenv` နဲ့ တွဲသုံးပါ။
+
+ဘယ် handler ကို ဘယ်အချိန်သုံးမလဲ: production မှာ JSON (Loki၊ CloudWatch၊ Datadog လို log စနစ်တွေက ဖတ်လို့ရလို့)၊ ကိုယ့် laptop မှာ dev လုပ်ချိန်မှာ text။ ဒီစာအုပ်မှာ JSON ကိုပဲ သုံးထားပါတယ် (`cmd/api/main.go` မှာ `slog.NewJSONHandler(os.Stdout, nil)`)။ `os.Stdout` ကို ရေးတာ မှန်ပါတယ် — Docker က stdout ကို ယူပြီး log driver ကို ပို့ပေးပါတယ်။ File ထဲမရေးဘဲ stdout ကို ရေးတာ 12-factor ရဲ့ အချက်တစ်ခုပါ။
+
+> Python နဲ့ နှိုင်းယှဉ်ရင် `logging` module က စာသား message ကို format လုပ်ပေးပါတယ်၊ `structlog` က `slog` နဲ့ ပိုတူပါတယ်။ Rust မှာ `tracing` crate က ဒီလိုပဲ structured ဖြစ်ပါတယ် (span ပိုပါပါတယ်)၊ `slog` က ပိုရိုးရှင်းပါတယ်။
+
+#### 17.3 Graceful shutdown
+
+`docker stop`၊ Kubernetes deploy၊ Ctrl+C တို့က server ကို SIGTERM/SIGINT **signal** (OS က program ကို "ပိတ်ပေးပါ" လို့ ပို့တဲ့ အချက်ပြ) ပို့ပါတယ်။ မကိုင်ရင် process က ချက်ချင်း ပိတ်သွားပြီး လုပ်နေတဲ့ request တွေ ပြတ်သွားပါတယ်။ **Graceful shutdown** ဆိုတာ "request အသစ်တွေ လက်မခံတော့ဘဲ၊ လုပ်လက်စ request တွေ ပြီးမှ ပိတ်မယ်" ဆိုတဲ့ နည်းလမ်းပါ။
+
+```go
+// cmd/api/main.go
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := run(log); err != nil {
+		log.Error("fatal", "err", err)
+		os.Exit(1) // main ကမှာပဲ Exit — run() ထဲက defer တွေ (pool.Close) အကုန် run ပြီးမှ ထွက်မယ်
+	}
+}
+
+func run(log *slog.Logger) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+
+	// SIGINT (Ctrl+C) / SIGTERM (docker stop) ဆိုရင် ctx က အလိုအလျောက် cancel ဖြစ်မယ်
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// database pool ကို ဖွင့်ပြီး startup မှာတင် Ping နဲ့ စစ်တယ် (16.3)
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		return err
+	}
+
+	// Store ကို handler ထဲ ထည့်ပြီး timeout ပါတဲ့ server ဖန်တီးတယ် (13.4)
+	api := httpapi.New(task.NewPGStore(pool), log)
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           api.Routes(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info("listening", "addr", cfg.Addr)
+		errCh <- srv.ListenAndServe() // ဒီက မပြီးတတ်ဘူး — goroutine ထဲမှာ run
+	}()
+
+	select { // အခန်း 9–10: နှစ်ခုထဲက အရင်ဖြစ်တာကို လုပ်
+	case err := <-errCh: // server ကိုယ်တိုင် ပျက်သွားရင် (ဥပမာ port သုံးပြီးသား)
+		return err
+	case <-ctx.Done(): // signal ရရင်
+		log.Info("shutting down")
+	}
+
+	// signal ရပြီးရင် ctx က cancel ဖြစ်နေပြီ — shutdown အတွက် ctx အသစ် ဖန်တီးရမယ်
+	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutCtx); err != nil { // request အသစ် မလက်ခံဘဲ လုပ်လက်စ request တွေ ပြီးအောင် စောင့်
+		return err
+	}
+	if err := <-errCh; !errors.Is(err, http.ErrServerClosed) { // Shutdown ကနေ ErrServerClosed ပြန်မယ် = ပုံမှန်
+		return err
+	}
+	log.Info("bye")
+	return nil
+}
+```
+
+အမှန်တကယ် စမ်းသပ်ထားတာ — `/slow` (2 စက္ကန့် sleep) ကို request ပို့ထားတုန်းမှာ `kill -TERM` ပို့ပြီး၊ ပြီးတော့ request အသစ်တစ်ခု ထပ်ပို့ကြည့်ပါတယ် (အမှန်တကယ်ရလဒ်):
+
+```
+{"slow":"done"}
+ [status 200]                         ← မပိတ်မီပဲ လုပ်နေတဲ့ request ပြီးအောင်ဆောင်ရွက်ပေးခဲ့တယ်
+new request during shutdown: exit=7   ← curl exit 7 = connection refused (အသစ်မလက်ခံတော့ဘူး)
+
+{"level":"INFO","msg":"listening","addr":":18082"}
+{"level":"INFO","msg":"shutting down"}
+{"level":"INFO","msg":"request","method":"GET","path":"/slow","status":200,"duration_ms":2000,...}
+{"level":"INFO","msg":"bye"}
+```
+
+`shutting down` နောက်မှာ `/slow` request (2000ms) ပြီးသွားတာကို ကြည့်ပါ။ Shutdown ကို မရေးဘဲ server ကို တိုက်ရိုက် kill လုပ်ရင် ဒီ request က ပြတ်သွားပြီး client မှာ error ပေါ်ပါလိမ့်မယ်။
+
+နောက်ထပ်တစ်ခု: port ကို တခြား process က သုံးထားရင် `errCh` က error ပြန်ပါတယ်၊ အမှန်တကယ်ရလဒ်:
+
+```
+{"level":"ERROR","msg":"fatal","err":"listen tcp :18082: bind: address already in use"}
+```
+
+`main` ကို ရိုးရိုးထားပြီး `run()` ကို ဘာကြောင့် ခွဲလဲဆိုတော့ `os.Exit` က `defer` တွေကို run မပေးဘဲ ချက်ချင်း ထွက်သွားလို့ပါ (အခန်း 3 မှာ `defer` ကို ပြောခဲ့ပါတယ်)။ `run()` က error ပြန်ရင် defer အားလုံး (`pool.Close`၊ `stop`) အလိုအလျောက် run ပြီးမှ `main` က exit လုပ်ပါတယ်။ ဒါက Go မှာ အသုံးအများဆုံး ပုံစံပါ။
+
+> Python နဲ့ နှိုင်းယှဉ်ရင် `uvicorn` က graceful shutdown ကို အလိုအလျောက် လုပ်ပေးပါတယ်၊ Go မှာတော့ ကိုယ်တိုင်ရေးရပါတယ်။ ဒါပေမဲ့ ဒီ ၂၅ ကြောင်းလောက်က အမြဲတူတဲ့ ပုံစံမို့ တစ်ခါရေးထားရင် ပြန်သုံးလို့ရပါတယ်။ သတိထားစရာတစ်ခုက `ctx` ကို ဒီနေရာမှာ နှစ်ခါ ဖန်တီးတာပါ (signal ctx + shutdown ctx)။ Signal ctx က signal ရတာနဲ့ cancel ဖြစ်ပြီးသားမို့ shutdown အတွက် ပြန်သုံးမရတော့ပါဘူး၊ ဒါကြောင့် timeout ပါတဲ့ ctx အသစ် ထပ်လုပ်ရပါတယ်။
+
+#### လေ့ကျင့်ခန်း
+
+1. `LOG_LEVEL` env var (debug/info/warn/error) ထည့်ပြီး `slog.LevelVar` နဲ့ ပြောင်းလို့ရအောင် လုပ်ပါ။ မှားတဲ့တန်ဖိုး ပေးလာရင် ဘာလုပ်မလဲ စဉ်းစားပါ။
+2. `config.Load()` ကို table-driven test ရေးပါ (`t.Setenv("DATABASE_URL", "")` သုံး — test ပြီးရင် env အလိုအလျောက် ပြန်ပြောင်းပေးတယ်)။
+3. `ADDR` အစား `PORT` env var ကို ဖတ်ပါ။ ဂဏန်း မဟုတ်ရင် error ပြန်အောင် လုပ်ပါ (`strconv.Atoi`)။
+4. Server ကို run ထားပြီး `/slow` ကို request ပို့ပါ၊ ပြီးတာနဲ့ Ctrl+C နှိပ်ကြည့်ပါ (`/slow` က 2 စက္ကန့် sleep လုပ်တဲ့ handler ပါ၊ ကိုယ်တိုင် ထည့်ပါ)။ 10s timeout ကို 1s ပြောင်းရင် ဘာပြောင်းသွားလဲ စမ်းကြည့်ပါ။
+5. `run()` ထဲမှာ `os.Exit(1)` ကို တိုက်ရိုက်ခေါ်ရင် `defer pool.Close()` ဘာကြောင့် မ run တော့လဲ ရှင်းပြပါ။
+
+လေ့ကျင့်ခန်းတွေရဲ့ မျှော်လင့်ရလဒ် (ကိုယ်တိုင်လုပ်ပြီးမှ ကြည့်ပါ): (၁) `LOG_LEVEL` ကို 17.2.1 က `parseLevel` နဲ့ ပြောင်းပြီး `slog.LevelVar` ထဲ `Set` လုပ်ပါ။ `verbose` လို မှားတဲ့တန်ဖိုးက `slog: level string "verbose": unknown name` error ပေးတာမို့ `Load()` ထဲမှာ ဒီ error ကို ပြန်ပေးပြီး startup မှာတင် ရပ်တာ (fail fast) က အကောင်းဆုံးပါ။ (၂) `Load()` ကို table-driven test ရေးထားတာ ဒီလို ပြီးပါတယ် (case ၄ ခု: default port၊ custom port၊ DATABASE\_URL မရှိ၊ PORT က ဂဏန်းမဟုတ်):
+
+```go
+// config_test.go
+t.Setenv("PORT", tt.port)          // test ပြီးရင် env အလိုအလျောက် ပြန်ပြောင်း
+t.Setenv("DATABASE_URL", tt.db)
+```
+
+```text
+--- PASS: TestLoad (0.00s)
+    --- PASS: TestLoad/ok_default_port (0.00s)
+    --- PASS: TestLoad/ok_custom (0.00s)
+    --- PASS: TestLoad/missing_db (0.00s)
+    --- PASS: TestLoad/bad_port (0.00s)
+```
+
+(၃) `PORT=80a` ဆိုရင် `strconv.Atoi: parsing "80a": invalid syntax` error ပေါ်ပါတယ်။ `Load()` ထဲမှာ `fmt.Errorf("PORT must be a number: %w", err)` နဲ့ ထုပ်ပြန်ပါ (အခန်း 7)။ (၄) `/slow` (2 စက္ကန့် sleep) ကို ပို့ထားတုန်း `SIGTERM` ပို့ပါတယ်။ Shutdown timeout ၅ စက္ကန့်ဆိုရင် request ပြီးအောင် စောင့်ပေးပြီး `done [status 200]`၊ ပြီးရင် `bye` ပေါ်ပါတယ်။ Timeout ကို ၁ စက္ကန့်ပြောင်းရင် စမ်းတဲ့အခါ ဒီလို ထွက်ပါတယ်:
+
+```text
+shutting down
+shutdown error: context deadline exceeded     ← server ဘက်
+ [status 000]                                  ← client ဘက်၊ response မရဘဲ ပြတ်သွား
+curl exit=52                                   ← curl exit 52 = server က ဘာမှ မပြန်ဘဲ connection ပိတ်
+```
+
+အဓိပ္ပာယ်က Shutdown က ၁ စက္ကန့်ပဲ စောင့်ပြီး လုပ်လက်စ request ကို ဆက်မစောင့်တော့ဘဲ `context deadline exceeded` ပြန်ပါတယ်။ Request က ၂ စက္ကန့် လိုနေတာမို့ client က ပြီးအောင် မရပါဘူး၊ ဒါကြောင့် timeout ကို handler အကြာဆုံးထက် ပိုကြီးအောင် ထားရပါတယ်။ (၅) `run()` ထဲက `defer` ကို `os.Exit(1)` က ကျော်သွားတာကို အောက်ပါ စမ်းချက်နဲ့ မြင်ပါတယ်:
+
+```go
+// main.go
+defer fmt.Println("deferred ran")
+if len(os.Args) > 1 {
+	os.Exit(1) // defer မ run ဘဲ ချက်ချင်း ထွက်
+}
+```
+
+```text
+$ ./m          →  ... deferred ran      (ပုံမှန် ပြီးရင် defer run)
+$ ./m x        →  (deferred ran မပေါ်)  exit=1
+```
+
+ဒါကြောင့် `os.Exit` ကို `main` မှာပဲ ခေါ်ပြီး `defer` ပါတဲ့ အလုပ်တွေကို `run()` ထဲထားရတာပါ။
+
+### အခန်း 17 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>မှတ်ထားရမယ့်အချက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Config</td><td>env var နဲ့၊ မရှိရင်ရပ် (fail fast)၊ binary တစ်ခုတည်း environment အားလုံးမှာ</td></tr>
+    <tr><td><code>{"slog"}</code></td><td>JSON (production) / text (dev)၊ key/value အတွဲလိုက်၊ <code>{"With"}</code> နဲ့ field ထပ်ဆောင်း</td></tr>
+    <tr><td><code>{"!BADKEY"}</code></td><td>value မပါတဲ့ key၊ <code>{"go vet"}</code> က ကြိုပြောပေးတယ်</td></tr>
+    <tr><td>Level</td><td><code>{"slog.LevelVar"}</code> နဲ့ runtime မှာ ပြောင်း၊ <code>{"UnmarshalText"}</code> နဲ့ string ကနေ ပြောင်း</td></tr>
+    <tr><td>Signal</td><td><code>{"signal.NotifyContext"}</code> က SIGINT/SIGTERM ရရင် ctx cancel</td></tr>
+    <tr><td><code>{"Shutdown"}</code></td><td>request အသစ်မလက်ခံ၊ လုပ်လက်စ ပြီးအောင်စောင့် (timeout ထက်မကျော်)</td></tr>
+    <tr><td><code>{"os.Exit"}</code></td><td><code>{"defer"}</code> မ run၊ <code>{"main"}</code> မှာပဲ ခေါ်၊ <code>{"run()"}</code> က error ပြန်</td></tr>
+  </tbody>
+</table>
+
+
+### အခန်း 17 စကားလုံးရှင်းလင်းချက်
+
+
+<table>
+  <thead>
+    <tr><th>စကားလုံး</th><th>အဓိပ္ပာယ်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>environment variable</td><td>operating system က program ကို ပေးတဲ့ အမည်တပ် တန်ဖိုး (ဥပမာ <code>{"DATABASE_URL"}</code>)</td></tr>
+    <tr><td>12-factor app</td><td>cloud မှာ run မယ့် application ရေးဖို့ စည်းမျဉ်း ၁၂ ချက်</td></tr>
+    <tr><td>fail fast</td><td>အမှားရှိရင် စတင်ချိန်မှာတင် ချက်ချင်း ရပ်တာ</td></tr>
+    <tr><td>structured logging</td><td>key=value ပုံစံနဲ့ စီစဉ်ထားတဲ့ log (စက်က ရှာလို့ရ)</td></tr>
+    <tr><td>log level</td><td>log ရဲ့ အရေးပါမှုအဆင့် (Debug၊ Info၊ Warn၊ Error)</td></tr>
+    <tr><td>signal</td><td>OS က program ကို ပို့တဲ့ အချက်ပြ (SIGTERM = ပိတ်ပေးပါ)</td></tr>
+    <tr><td>graceful shutdown</td><td>request အသစ်မလက်ခံဘဲ လုပ်လက်စ ပြီးမှ ပိတ်တာ</td></tr>
+    <tr><td>exit code</td><td>program ပြီးတဲ့အခါ OS ကို ပြန်ပေးတဲ့ ဂဏန်း (0 = အောင်မြင်)</td></tr>
+  </tbody>
+</table>
+
+
+ကိုယ့်ကိုယ်ကို မေးပါ: `DATABASE_URL` မရှိရင် server က စတင်ချိန်မှာတင် ရပ်တာ ဘာကြောင့် ပိုကောင်းလဲ။ Graceful shutdown timeout ကို ဘယ်လို တန်ဖိုး ရွေးမလဲ (handler အကြာဆုံးနဲ့ ဘယ်လို ဆိုင်လဲ)။ uvicorn က ဒါကို အလိုအလျောက် လုပ်ပေးတဲ့အတွက် Python မှာ ဘာကို ကိုယ်တိုင် မမြင်ရတော့လဲ။

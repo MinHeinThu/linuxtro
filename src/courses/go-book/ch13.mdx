@@ -1,0 +1,341 @@
+## Part 2: Go နဲ့ Backend (အခန်း 13–18)
+
+Part 1 မှာ ဘာသာစကားကို သင်ခဲ့ပါပြီ။ Part 2 မှာ ဒီအသိတွေကို သုံးပြီး တကယ့် REST API server တစ်ခုကို အစကနေ ဆောက်ပါမယ်။ Framework မသုံးဘဲ Go ရဲ့ standard library (`net/http`) နဲ့ပဲ ရေးပါမယ်။ အောက်ခြေက ဘယ်လိုအလုပ်လုပ်လဲ သိထားရင် FastAPI၊ Gin၊ Echo ဘာပဲသုံးသုံး နားလည်လွယ်လို့ပါ။ ဒါက HTTP ကို အောက်ခြေကနေ လေ့လာတဲ့ ချဉ်းကပ်မှုနဲ့လည်း ကိုက်ညီပါတယ်။
+
+### ဆောက်မယ့် Project — Tasks API
+
+ရိုးရိုး to-do list API တစ်ခုပါ။ အဓိကက feature မဟုတ်ဘူး၊ **production ပုံစံ ဖွဲ့စည်းပုံ** ကို သင်ဖို့ပါ။
+
+
+<table>
+  <thead>
+    <tr><th>Method</th><th>Path</th><th>လုပ်ဆောင်ချက်</th><th>Status</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>GET</td><td><code>{"/health"}</code></td><td>server အသက်ရှင်လား</td><td>200</td></tr>
+    <tr><td>POST</td><td><code>{"/tasks"}</code></td><td>task အသစ်ဖန်တီး</td><td>201 / 400 / 422</td></tr>
+    <tr><td>GET</td><td><code>{"/tasks"}</code></td><td>အားလုံးစာရင်း</td><td>200</td></tr>
+    <tr><td>GET</td><td><code>{"/tasks/{id}"}</code></td><td>တစ်ခုကြည့်</td><td>200 / 404</td></tr>
+    <tr><td>PATCH</td><td><code>{"/tasks/{id}"}</code></td><td>done ပြောင်း</td><td>200 / 404</td></tr>
+    <tr><td>DELETE</td><td><code>{"/tasks/{id}"}</code></td><td>ဖျက်</td><td>204 / 404</td></tr>
+  </tbody>
+</table>
+
+
+### Chapter တစ်ခုချင်း ဘာထပ်ထည့်လဲ
+
+
+<table>
+  <thead>
+    <tr><th>အခန်း</th><th>ထပ်ထည့်တာ</th><th>Python (FastAPI) နဲ့ နှိုင်းယှဉ်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>13</td><td><code>{"net/http"}</code> server, handler, routing</td><td><code>{"@app.get(...)"}</code> အစား <code>{"mux.HandleFunc"}</code></td></tr>
+    <tr><td>14</td><td>JSON, validation, error → status</td><td>Pydantic အစား struct + <code>{"encoding/json"}</code></td></tr>
+    <tr><td>15</td><td>Middleware, <code>{"context"}</code></td><td>FastAPI middleware / dependency</td></tr>
+    <tr><td>16</td><td>PostgreSQL (<code>{"pgx"}</code>)</td><td>SQLAlchemy အစား SQL တိုက်ရိုက်</td></tr>
+    <tr><td>17</td><td>Config, <code>{"slog"}</code>, graceful shutdown</td><td><code>{"pydantic-settings"}</code>, <code>{"logging"}</code>, uvicorn</td></tr>
+    <tr><td>18</td><td>စုစည်း + Docker + test</td><td>Dockerfile, pytest အစား <code>{"go test"}</code></td></tr>
+  </tbody>
+</table>
+
+
+### Project ဖွဲ့စည်းပုံ (အခန်း 8 ကို သုံးမယ်)
+
+```
+tasks/
+├── go.mod                          # module github.com/kio/tasks
+├── cmd/api/main.go                 # ဆောက်ပြီး စတင်တဲ့နေရာ (wiring သာ)
+├── internal/
+│   ├── config/config.go            # env var ဖတ်
+│   ├── task/                       # domain: Task, Store interface, Postgres/Memory
+│   └── httpapi/                    # handlers, JSON helper, middleware
+└── migrations/001_create_tasks.sql
+```
+
+ဘာကြောင့် ဒီလို ခွဲထားလဲဆိုတော့ `task` package က HTTP ကို မသိပါဘူး၊ `httpapi` က Postgres ကို မသိပါဘူး။ နှစ်ခုကြားမှာ `Store` interface (အခန်း 6) တစ်ခုပဲ ရှိပါတယ်။ ဒါကြောင့် test မှာ database မလိုဘဲ `MemStore` နဲ့ စမ်းလို့ရပါတယ်။ ဒါက chat-track project ရဲ့ Clean Architecture ရည်ရွယ်ချက်နဲ့ အတွေးတူပါပဲ။ Go မှာတော့ class ဒါမှမဟုတ် DI container မလိုဘဲ interface တစ်ခုနဲ့ပဲ ရပါတယ်။
+
+### အချိန်ခန့်မှန်းချက် (ရိုးရိုးသားသား)
+
+တစ်နေ့ ၂ နာရီနှုန်းနဲ့ ၃–၄ ပတ် ကြာပါမယ်။ ကုဒ်ကို ကူးမရေးဘဲ ကိုယ်တိုင်ရိုက်ပြီး run တာကို အခြေခံထားတဲ့ ခန့်မှန်းချက်ပါ။
+
+
+<table>
+  <thead>
+    <tr><th>အခန်း</th><th>ခန့်မှန်းရက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>13–14</td><td>၄–၅ ရက်</td></tr>
+    <tr><td>15</td><td>၃ ရက်</td></tr>
+    <tr><td>16</td><td>၅–၆ ရက် (SQL အသစ်ဆိုရင် ပိုကြာ)</td></tr>
+    <tr><td>17</td><td>၃ ရက်</td></tr>
+    <tr><td>18</td><td>၅–၇ ရက် (project ကို ကိုယ်တိုင် ပြန်ဆောက်တာ)</td></tr>
+  </tbody>
+</table>
+
+
+စာမကြည့်ဘဲ အစကနေ ပြန်ဆောက်တဲ့ နည်းလမ်းကို ဒီမှာလည်း သုံးပါ။ အခန်း 18 ပြီးရင် စာအုပ်ကို မကြည့်ဘဲ Tasks API ကို အစကနေ တစ်ကြိမ် ပြန်ရေးကြည့်ပါ။ မရေးနိုင်တဲ့ နေရာတွေက တကယ် မသိသေးတဲ့ နေရာတွေပါ။
+
+### ဒီ Part ရဲ့ ကုဒ်အားလုံး စမ်းထားပြီးသား
+
+ဒီ Part ထဲက ကုဒ်အားလုံးကို compile လုပ်၊ run ပြီး PostgreSQL 16 database အစစ်နဲ့ curl နဲ့ စမ်းထားပါတယ်။ စာထဲက output တွေက အဲဒီလို run ထားတဲ့ ရလဒ်အစစ်တွေပါ။ စမ်းမရခဲ့တာ ၂ ခု ရှိပါတယ်။ ပထမ — Docker daemon မရှိလို့ အခန်း 18 ရဲ့ Dockerfile နဲ့ compose ကို build မလုပ်နိုင်ခဲ့ပါဘူး။ ဒုတိယ — network မရလို့ `go get` ကို တကယ် မစမ်းနိုင်ခဲ့ဘဲ cache ထဲက dependency နဲ့ပဲ build စမ်းထားပါတယ်။ ဒီနှစ်ချက်ကို အခန်း 18 မှာ ထပ်ပြောထားပါတယ်။
+
+### လိုအပ်တာ
+
+- Go 1.22+ (`mux` pattern အသစ်အတွက် — ဒီစာအုပ်က 1.24 နဲ့ စမ်းထား)
+- PostgreSQL (Docker နဲ့ဖြစ်စေ၊ တိုက်ရိုက် install နဲ့ဖြစ်စေ)
+- `curl`
+
+### အခန်း 13: `net/http` နဲ့ ပထမဆုံး HTTP Server
+
+Go ရဲ့ standard library ထဲမှာ HTTP server အပြည့်အစုံ ပါပြီးသားပါ။ Google၊ Cloudflare လို ကုမ္ပဏီတွေလည်း Go ကို production မှာ သုံးကြပါတယ်။ ဒါကြောင့် "framework မပါရင် မလုံလောက်ဘူး" ဆိုတာ မဟုတ်ပါဘူး။
+
+#### 13.1 နောက်ခံ အခြေခံ — HTTP ဆိုတာ
+
+**HTTP** (HyperText Transfer Protocol — client နဲ့ server တို့ စာတွေ ဘယ်လိုပို့၊ ဘယ်လိုပြန်ရမလဲဆိုတဲ့ စည်းမျဉ်း) မှာ request နဲ့ response နှစ်မျိုးပဲ ရှိပါတယ်။ Client က request ပို့ပါတယ်၊ server က response ပြန်ပါတယ်။
+
+```
+GET /hello?name=Kio HTTP/1.1      ← request line: method + path + query
+Host: localhost:18081             ← header
+                                  ← ကြားမှာ blank line
+(body မရှိ)
+
+HTTP/1.1 200 OK                   ← response: status code
+Content-Type: text/plain          ← header
+
+hello, Kio                        ← body
+```
+
+- **Method** — ဘာလုပ်ချင်လဲ: `GET` (ဖတ်), `POST` (ဖန်တီး), `PATCH` (အပိုင်းအစား ပြင်), `DELETE` (ဖျက်)
+- **Status code** — ဘာဖြစ်လဲဆိုတာကို ကိန်းဂဏန်းနဲ့ ပြပါတယ်
+
+
+<table>
+  <thead>
+    <tr><th>Code</th><th>အမည်</th><th>ဘယ်အချိန်သုံး</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>200</td><td>OK</td><td>အောင်မြင်</td></tr>
+    <tr><td>201</td><td>Created</td><td>အသစ်ဖန်တီးပြီး</td></tr>
+    <tr><td>204</td><td>No Content</td><td>ဖျက်ပြီး၊ body မလို</td></tr>
+    <tr><td>400</td><td>Bad Request</td><td>client ပို့တဲ့ request မှား (JSON မမှန်)</td></tr>
+    <tr><td>404</td><td>Not Found</td><td>ရှာမတွေ့</td></tr>
+    <tr><td>405</td><td>Method Not Allowed</td><td>path ရှိတယ်၊ method မဟုတ်</td></tr>
+    <tr><td>422</td><td>Unprocessable Entity</td><td>JSON မှန်ပေမယ့် အကြောင်းအရာ မသင့်လျော် (validation)</td></tr>
+    <tr><td>500</td><td>Internal Server Error</td><td>server က ဘာမှားသွား</td></tr>
+  </tbody>
+</table>
+
+
+#### 13.2 အလွယ်ဆုံး server
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"log"
+	"net/http"
+)
+
+func main() {
+	mux := http.NewServeMux() // path ကို handler နဲ့ တွဲပေးတဲ့ router (ServeMux)
+
+	// "GET /hello" = method + path ကို pattern ထဲမှာ တစ်ခါတည်း ရေးလို့ရတယ် (Go 1.22+)
+	mux.HandleFunc("GET /hello", func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Query().Get("name") // ?name=Kio
+		if name == "" {
+			name = "world"
+		}
+		fmt.Fprintf(w, "hello, %s\n", name) // w က io.Writer (အခန်း 6)
+	})
+
+	mux.HandleFunc("GET /users/{id}", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "user %s\n", r.PathValue("id")) // {id} ကို ထုတ်တာ
+	})
+
+	// ListenAndServe က ပုံမှန်အားဖြင့် မပြီးဘူး (error ဖြစ်မှသာ return ပြန်တယ်)၊ ဒါကြောင့် error ကို log.Fatal နဲ့ ပြပြီး ထွက်တယ်
+	log.Fatal(http.ListenAndServe(":18081", mux))
+}
+```
+
+`go run .` နဲ့ server ကို စတင်ပြီး terminal တစ်ခုထပ်ဖွင့်ကာ curl နဲ့ စမ်းပါမယ်။ အမှန်တကယ် run ထားတဲ့ ရလဒ် (Date၊ Content-Length စတဲ့ header တချို့ကို ဖြတ်ထားပါတယ်):
+
+```
+$ curl -si localhost:18081/hello
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+
+hello, world
+
+$ curl -s "localhost:18081/hello?name=Kio"
+hello, Kio
+
+$ curl -s localhost:18081/users/42
+user 42
+
+$ curl -si -X POST localhost:18081/hello
+HTTP/1.1 405 Method Not Allowed
+Allow: GET, HEAD
+Method Not Allowed
+
+$ curl -si localhost:18081/nope
+HTTP/1.1 404 Not Found
+404 page not found
+```
+
+**အရေးကြီးတဲ့ အချက်တွေ:**
+
+- 405 ကို Go က အလိုအလျောက် ပြန်ပေးပါတယ် (`Allow` header ပါပါတယ်)။ `"GET /hello"` လို့ method ပါအောင် pattern ရေးထားရင် `POST` ပို့လာတဲ့အခါ ကိုယ်တိုင် စစ်စရာ မလိုပါဘူး။
+- `Content-Type` ကို မသတ်မှတ်ထားရင် body ကိုကြည့်ပြီး Go က ခန့်မှန်းထည့်ပေးပါတယ် (ဒီမှာ `text/plain`)။ JSON အတွက်တော့ ကိုယ်တိုင် ထည့်ရပါမယ် (အခန်း 14)။
+- Go 1.22 မတိုင်ခင်က `{id}` လို path parameter pattern မရှိခဲ့လို့ `chi`၊ `gorilla/mux` လို library တွေ ထည့်သုံးခဲ့ရပါတယ်။ Go 1.22 ကစပြီး standard library ထဲမှာ ပါလာလို့ ဒီစာအုပ်မှာ router library မသုံးပါဘူး။
+
+Port ကို တခြား program က သုံးထားပြီးသားဆိုရင် (ဥပမာ server ကို နှစ်ခါ run မိရင်) `ListenAndServe` က error ပြန်ပြီး `log.Fatal` က program ကို ရပ်ပစ်ပါတယ်။
+
+```
+2026/10/30 21:36:34 listen tcp :18081: bind: address already in use
+```
+
+ရှေ့က date/time က run တဲ့အချိန်အလိုက် ကွာပါတယ်။ `address already in use` ဆိုတာ ဒီ port ကို တခြား process က ကိုင်ထားပြီးသား ဆိုတာပါ။ Program က exit code 1 နဲ့ ထွက်ပါတယ်။ ပထမ server ကို `Ctrl+C` နဲ့ ရပ်ပါ၊ ဒါမှမဟုတ် တခြား port သုံးပါ။
+
+#### 13.3 `Handler` ဆိုတာ interface တစ်ခု
+
+အခန်း 6 မှာ interface ကို ဘာကြောင့် စောစောကတည်းက သင်ခဲ့လဲဆိုတာ ဒီနေရာမှာ မြင်ရပါမယ်:
+
+```go
+// net/http ထဲမှာ ပါပြီးသား (ကိုယ်တိုင် မရေးရဘူး)
+type Handler interface {
+	ServeHTTP(w ResponseWriter, r *Request)
+}
+
+// HandlerFunc = function တစ်ခုကို Handler အဖြစ် ပြောင်းတဲ့ adapter type
+type HandlerFunc func(ResponseWriter, *Request)
+
+func (f HandlerFunc) ServeHTTP(w ResponseWriter, r *Request) { f(w, r) }
+```
+
+`ServeHTTP` method ရှိတဲ့ type ဘာမဆို `Handler` ဖြစ်ပါတယ် (implicit satisfaction)။ ဒါကြောင့် struct တစ်ခုကို handler အဖြစ် သုံးလို့ရသလို ရိုးရိုး function ကိုလည်း `HandlerFunc` နဲ့ ပြောင်းလို့ရပါတယ်။ `mux.HandleFunc` က ဒီအလုပ်ကို နောက်ကွယ်က လုပ်ပေးတာပါ။ အခန်း 15 က middleware တွေလည်း ဒီ interface ကို အခြေခံထားပါတယ်။
+
+> Python (FastAPI) နဲ့ နှိုင်းယှဉ်ရင် `@app.get("/users/{id}")` decorator က `mux.HandleFunc("GET /users/{id}", ...)` နဲ့ အဓိပ္ပာယ်တူပါတယ်။ ကွာတာက FastAPI မှာ `id: int` လို့ type hint ရေးရင် အလိုအလျောက် convert နဲ့ validate လုပ်ပေးပါတယ်။ Go မှာတော့ `r.PathValue("id")` က string အမြဲဖြစ်လို့ `strconv` နဲ့ ကိုယ်တိုင် ပြောင်းပြီး စစ်ရပါတယ် (အခန်း 14)။ Rust (Axum) မှာတော့ `Path<u64>` extractor က type အလိုက် convert ပေးပါတယ်၊ Go က အမြဲ manual ပါ။
+
+#### 13.4 Server မှာ timeout သတ်မှတ်ပါ (အရမ်းအရေးကြီး)
+
+`http.ListenAndServe(addr, mux)` က လွယ်ပေမဲ့ timeout မရှိပါဘူး။ Client တစ်ယောက်က connection ကို ဖွင့်ထားပြီး data ကို အရမ်းနှေးနှေး ပို့နေရင် (**Slowloris attack** — byte လေးတွေကို နှေးနှေးချင်း ပို့ပြီး server ရဲ့ connection တွေကို အကုန်စားထားတဲ့ တိုက်ခိုက်မှု) connection တွေ ကုန်သွားနိုင်ပါတယ်။ Production မှာ `http.Server` struct ကို ကိုယ်တိုင် ဖန်တီးပါ:
+
+```go
+// main.go
+srv := &http.Server{
+	Addr:              ":8080",
+	Handler:           mux,
+	ReadHeaderTimeout: 5 * time.Second,  // header ကို ဘယ်ကြာကြာစောင့်မလဲ
+	ReadTimeout:       5 * time.Second,  // request အားလုံး ဖတ်ပြီးအောင်
+	WriteTimeout:      10 * time.Second, // response ရေးပြီးအောင်
+	IdleTimeout:       60 * time.Second, // keep-alive connection ကို ဘယ်အထိထားမလဲ
+}
+log.Fatal(srv.ListenAndServe())
+```
+
+ဒီတန်ဖိုးတွေကို အခန်း 17 မှာ config ထဲကနေ ယူပါမယ်။ အခုတော့ timeout ထည့်ဖို့ မမေ့ပါနဲ့။
+
+#### 13.5 အမြဲမှားတတ်တဲ့ အချက် ၃ ခု
+
+1. **`WriteHeader` ကို body မရေးခင် ခေါ်ပါ။** Body ကို စရေးလိုက်တာနဲ့ status 200 ကို Go က အလိုအလျောက် ပို့ပြီးသား ဖြစ်သွားပါတယ်။ နောက်မှ `WriteHeader(404)` ခေါ်ရင် အလုပ်မလုပ်တော့ပါဘူး၊ header တွေကိုလည်း ပြင်လို့မရတော့ပါဘူး။ ဒါကြောင့် အစီအစဉ်က `w.Header().Set(...)` → `w.WriteHeader(...)` → body ဖြစ်ရပါမယ်။
+2. **Error ပြပြီးရင် `return` လုပ်ပါ။** `http.Error(w, ...)` က function ကို ရပ်မပေးပါဘူး။ ဆက်ရေးမိရင် response နှစ်ခါ ရောပြီး ထွက်သွားပါလိမ့်မယ်။
+3. **Handler တွေက တစ်ပြိုင်နက် run ပါတယ်။** Request တစ်ခုချင်းစီက goroutine တစ်ခုစီမှာ run တာမို့ (အခန်း 9) handler ထဲက shared variable (ဥပမာ global counter၊ map) ကို lock မလုပ်ဘဲ ပြင်ရင် data race ဖြစ်ပါမယ် (အခန်း 10 ရဲ့ `sync.Mutex`)။
+
+အပေါ်က ပထမနှစ်ချက်ကို တကယ် မြင်ရအောင် run ကြည့်ပါ။
+
+```go
+// main.go (handler နှစ်ခု၊ ကျန်တာက 13.2 နဲ့ တူတယ်)
+mux.HandleFunc("GET /late", func(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintln(w, "partial body")
+	w.WriteHeader(http.StatusNotFound) // body ရေးပြီးမှ ခေါ်တာ၊ နောက်ကျသွားပြီ
+})
+
+mux.HandleFunc("GET /noreturn", func(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, "bad input", http.StatusBadRequest)
+	fmt.Fprintln(w, "oops, still running") // return မရေးမိလို့ ဆက် run နေတယ်
+})
+```
+
+`curl -si localhost:18082/late` ရလဒ်:
+
+```
+HTTP/1.1 200 OK
+Content-Length: 13
+Content-Type: text/plain; charset=utf-8
+
+partial body
+```
+
+Status က `404` မဟုတ်ဘဲ `200` ပါ။ Server ရဲ့ log မှာ Go က ဒီသတိပေးချက်ကို ရေးပါတယ်:
+
+```
+http: superfluous response.WriteHeader call from main.main.func1 (main.go:14)
+```
+
+`superfluous` ဆိုတာ "ပိုနေတဲ့" ဆိုတဲ့ အဓိပ္ပာယ်ပါ။ Go က နောက်ကျတဲ့ `WriteHeader` ကို လျစ်လျူရှုလိုက်တာပါ။ (log ရှေ့က date/time ကို ဖြတ်ထားတယ်၊ `main.go:14` က ဖိုင်အပြည့်အစုံထဲက line ပါ။)
+
+`curl -si localhost:18082/noreturn` ရလဒ်:
+
+```
+HTTP/1.1 400 Bad Request
+Content-Type: text/plain; charset=utf-8
+X-Content-Type-Options: nosniff
+Content-Length: 30
+
+bad input
+oops, still running
+```
+
+Status `400` မှန်ပေမဲ့ body ထဲမှာ error စာနဲ့ ဆက်ရေးမိတဲ့ စာ နှစ်ခု ရောနေပါတယ်။ `http.Error` နောက်မှာ `return` ထည့်ရင် ပြင်ပြီးသားပါ။
+
+#### လေ့ကျင့်ခန်း
+
+1. `GET /time` ကိုထည့်ပြီး ယခုအချိန်ကို `time.Now().Format(time.RFC3339)` နဲ့ ပြန်ပါ။
+2. `GET /add?a=2&b=3` ကို ရေးပြီး ရလဒ် 5 ပြန်စေပါ။ `a` ဒါမှမဟုတ် `b` မပါရင် (ဒါမှမဟုတ် ဂဏန်းမဟုတ်ရင်) 400 ပြန်ပါ (`strconv.Atoi` + `http.Error`)။
+3. `GET /visits` ကို ရေးပြီး ရေတွက်ထားတဲ့ အရေအတွက်ကို ပြပါ။ Global `int` ကို `count++` လုပ်ပါ။ `hey` ဒါမှမဟုတ် `ab` နဲ့ request ၁၀၀၀ ပို့ပြီး `go run -race` က ဘာပြလဲ ကြည့်ပါ။ ပြီးရင် `sync/atomic` ဒါမှမဟုတ် Mutex နဲ့ ပြင်ပါ။
+4. `http.Handler` ကို implement လုပ်တဲ့ struct (`type greeter struct{ greeting string }`) တစ်ခုရေးပြီး `mux.Handle("GET /greet", greeter{"မင်္ဂလာပါ"})` နဲ့ ထည့်ပါ။
+5. `ReadTimeout` ကို `1 * time.Millisecond` လို့ ထားပြီး ပုံမှန် curl နဲ့ request ပို့ကြည့်ပါ။ Request က သေးပြီး ချက်ချင်း ရောက်လို့ ပုံမှန်အတိုင်း အလုပ်လုပ်တာ တွေ့ရပါမယ်။ ပြီးရင် request ရဲ့ ပထမစာကြောင်းကို ပို့ပြီး ကျန်တာကို ၁ စက္ကန့်လောက် ကြာမှ ပို့တဲ့ နှေးတဲ့ client (ဥပမာ Python socket) နဲ့ စမ်းကြည့်ပါ။ Server က connection ကို ပိတ်ပစ်လို့ response မရတာ တွေ့ရပါမယ်။
+
+လေ့ကျင့်ခန်းတွေရဲ့ မျှော်လင့်ရလဒ် (ကိုယ်တိုင်လုပ်ပြီးမှ ကြည့်ပါ): (၁) `/time` က `2026-10-30T21:36:47Z` ဆိုတဲ့ ပုံစံနဲ့ ပြန်ပါတယ်။ (၂) `/add?a=2&b=3` က `5`၊ `/add?a=2` က status `400` နဲ့ `a and b must be integers` (ဒီ error စာကို ကိုယ်တိုင် ရွေးရေးထားတာပါ) ပြန်ပါတယ်။ (၃) ကာကွယ်မထားတဲ့ global counter ကို `go build -race` နဲ့ build ပြီး curl ၃၀၀ ခုကို တပြိုင်နက် ၅၀ နဲ့ ပို့တုန်းက server log မှာ `WARNING: DATA RACE`၊ `Read at ... by goroutine ...`၊ `Previous write at ... by goroutine ...` ပေါ်ပါတယ်။ ဒါပေမဲ့ ဒီ run မှာ ဂဏန်းက မမှားဘဲ `301` ထွက်ခဲ့ပါတယ်။ Race ရှိပေမဲ့ တန်ဖိုး မမှားတာ ဖြစ်နိုင်လို့ ဂဏန်းကိုပဲ ကြည့်ပြီး "မှန်တယ်" လို့ မဆုံးဖြတ်ပါနဲ့၊ `-race` ကို သုံးပါ။
+
+### အခန်း 13 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>မှတ်ထားရမယ့်အချက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Server စတင်ပုံ</td><td><code>{"http.NewServeMux()"}</code> နဲ့ route ထည့်ပြီး <code>{"http.ListenAndServe"}</code> (production မှာ <code>{"http.Server"}</code> နဲ့ timeout ထည့်)</td></tr>
+    <tr><td>Routing</td><td><code>{"\"GET /users/{id}\""}</code> လို method နဲ့ path ကို တစ်ခါတည်းရေး၊ <code>{"r.PathValue(\"id\")"}</code> က string အမြဲ</td></tr>
+    <tr><td>Handler</td><td><code>{"ServeHTTP"}</code> method ရှိတဲ့ type ဘာမဆို၊ function ကို <code>{"HandlerFunc"}</code> နဲ့ ပြောင်း</td></tr>
+    <tr><td>Response အစီအစဉ်</td><td>header → <code>{"WriteHeader"}</code> → body၊ body စရေးရင် status 200 ပို့ပြီးသား</td></tr>
+    <tr><td>Error ပြတဲ့အခါ</td><td><code>{"http.Error"}</code> နောက်မှာ <code>{"return"}</code></td></tr>
+    <tr><td>Concurrency</td><td>request တစ်ခုက goroutine တစ်ခု၊ shared data ကို lock/atomic နဲ့ ကာကွယ်</td></tr>
+  </tbody>
+</table>
+
+
+### အခန်း 13 စကားလုံးရှင်းလင်းချက်
+
+
+<table>
+  <thead>
+    <tr><th>စကားလုံး</th><th>အဓိပ္ပာယ်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>HTTP</td><td>client နဲ့ server တို့ စာပို့၊ စာပြန်ပုံ စည်းမျဉ်း</td></tr>
+    <tr><td>status code</td><td>request ရလဒ်ကို ကိန်းဂဏန်းနဲ့ ပြတာ (200၊ 404 ...)</td></tr>
+    <tr><td>ServeMux</td><td>path ကို handler နဲ့ တွဲပေးတဲ့ router</td></tr>
+    <tr><td>handler</td><td>request ကိုင်ပြီး response ရေးတဲ့ function ဒါမှမဟုတ် <code>{"ServeHTTP"}</code> ရှိတဲ့ type</td></tr>
+    <tr><td>path parameter</td><td><code>{"/users/{id}"}</code> ထဲက <code>{"{id}"}</code> လို URL ရဲ့ အပိုင်းတစ်ခု</td></tr>
+    <tr><td>Slowloris</td><td>connection ကို နှေးနှေးချင်း ပို့ပြီး server ကို ကုန်စေတဲ့ တိုက်ခိုက်မှု</td></tr>
+    <tr><td>timeout</td><td>အချိန်ပြည့်ရင် ဆက်မစောင့်ဘဲ ရပ်တဲ့ ကန့်သတ်ချက်</td></tr>
+  </tbody>
+</table>
+
+
+ကိုယ့်ကိုယ်ကို မေးပါ: `http.Error` ကို ခေါ်ပြီး `return` မရေးရင် ဘာဖြစ်လဲဆိုတာ ကိုယ့်စကားနဲ့ ရှင်းပြပါ။ FastAPI မှာ `raise HTTPException` က handler ကို ချက်ချင်း ရပ်ပေးတာနဲ့ Go ရဲ့ ပုံစံက ဘာကွာလဲ၊ Go ပုံစံမှာ `return` မေ့ရင် ဘာအန္တရာယ် ရှိလဲ။

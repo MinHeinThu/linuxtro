@@ -1,5 +1,26 @@
+import { lazy } from "react";
 import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
 import type { CourseTrack } from "./types";
+
+const GoCh00 = lazy(() => import("./go-book/ch00.mdx"));
+const GoCh01 = lazy(() => import("./go-book/ch01.mdx"));
+const GoCh02 = lazy(() => import("./go-book/ch02.mdx"));
+const GoCh03 = lazy(() => import("./go-book/ch03.mdx"));
+const GoCh04 = lazy(() => import("./go-book/ch04.mdx"));
+const GoCh05 = lazy(() => import("./go-book/ch05.mdx"));
+const GoCh06 = lazy(() => import("./go-book/ch06.mdx"));
+const GoCh07 = lazy(() => import("./go-book/ch07.mdx"));
+const GoCh08 = lazy(() => import("./go-book/ch08.mdx"));
+const GoCh09 = lazy(() => import("./go-book/ch09.mdx"));
+const GoCh10 = lazy(() => import("./go-book/ch10.mdx"));
+const GoCh11 = lazy(() => import("./go-book/ch11.mdx"));
+const GoCh12 = lazy(() => import("./go-book/ch12.mdx"));
+const GoCh13 = lazy(() => import("./go-book/ch13.mdx"));
+const GoCh14 = lazy(() => import("./go-book/ch14.mdx"));
+const GoCh15 = lazy(() => import("./go-book/ch15.mdx"));
+const GoCh16 = lazy(() => import("./go-book/ch16.mdx"));
+const GoCh17 = lazy(() => import("./go-book/ch17.mdx"));
+const GoCh18 = lazy(() => import("./go-book/ch18.mdx"));
 
 const GO_CORE_STEPS: DiagramStageStep[] = [
   {
@@ -138,10 +159,24 @@ export const GO_COURSE: CourseTrack = {
   referenceBook: "Go လေ့လာရန် စာအုပ် — အခြေခံမှ Backend အထိ (@kio, Go 1.24 · 18 Chapters)",
   subtitleMy: "Python နှင့် Rust တို့ဖြင့် နှိုင်းယှဉ်ရှင်းပြထားသော Go 1.24 အခြေခံ (Variables, Slices, Structs, Interfaces, Errors, Goroutines, Channels, Context, Generics, Testing) မှ Framework မသုံးဘဲ `net/http` + `pgx` + `slog` + Graceful Shutdown + Multi-Stage Distroless Docker Backend အထိ အခန်း 18 ခန်း အပြည့်အစုံ။",
   modules: [
+    // ── INTRO ──
+    {
+      id: "go-m0",
+      code: "GO.0",
+      level: "Beginner",
+      titleEn: "Intro: ဒီစာအုပ်ကို ဘယ်လို အသုံးပြုမလဲ (Go 1.24 Roadmap)",
+      titleMy: "Part 1 (Go အခြေခံ အခန်း 1–12) နှင့် Part 2 (Backend Tasks API အခန်း 13–18) လမ်းညွှန်",
+      summaryMy: "Go 1.24 ကို အခြေခံမှ Production Backend Tasks API အထိ Python နှင့် Rust နှိုင်းယှဉ်ချက်များ၊ လက်တွေ့ run ပြီးသား code output များ၊ နှင့် လေ့ကျင့်ခန်းများဖြင့် အပြည့်အစုံ လေ့လာရန် စာအုပ်မိတ်ဆက်။",
+      diagram: () => <GoBookRoadmapDiagram />,
+      contentMdx: GoCh00,
+      deepDiveMy: [],
+      keyPointsMy: [],
+    },
     // ── PART 1: Go အခြေခံ (Chapters 1–12) ──
     {
       id: "go-m1",
       code: "GO.1",
+      contentMdx: GoCh01,
       level: "Beginner",
       titleEn: "Ch 1: Go ဆိုတာ ဘာလဲ၊ Setup လုပ်ပြီး ပထမ Program",
       titleMy: "Compiled Single Binary, Static Typing + GC, `go mod init`, `gofmt`/`go vet` နှင့် `cmd/` + `internal/` ဖွဲ့စည်းပုံ",
@@ -166,6 +201,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m2",
       code: "GO.2",
+      contentMdx: GoCh02,
       level: "Beginner",
       titleEn: "Ch 2: Variables, Types, Zero Values & Constants",
       titleMy: "`var` vs `:=` Shadowing, Zero Values, Explicit Conversion, UTF-8 Strings (`[]rune`), `iota` & `fmt.Printf` Verbs",
@@ -187,6 +223,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m3",
       code: "GO.3",
+      contentMdx: GoCh03,
       level: "Beginner",
       titleEn: "Ch 3: Functions, Control Flow & `defer`",
       titleMy: "Multiple Returns `(value, error)`, Variadic `...int`, `if` Init, Single `for` Loop (Go 1.22+), `switch`, `defer` LIFO & Closures",
@@ -206,6 +243,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m4",
       code: "GO.4",
+      contentMdx: GoCh04,
       level: "Beginner",
       titleEn: "Ch 4: Pointers, Arrays, Slices & Maps",
       titleMy: "Pass-by-Value & Escape Analysis, Slice Header `(ptr, len, cap)` Gotchas, `nil` vs `[]`, `slices` Pkg & Maps Comma-Ok",
@@ -227,6 +265,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m5",
       code: "GO.5",
+      contentMdx: GoCh05,
       level: "Intermediate",
       titleEn: "Ch 5: Structs & Methods",
       titleMy: "Value vs Pointer Receivers (`BrokenScale` Gotcha), `NewX()` Constructors, Exported/Unexported, Embedding & `String()`",
@@ -246,6 +285,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m6",
       code: "GO.6",
+      contentMdx: GoCh06,
       level: "Intermediate",
       titleEn: "Ch 6: Interfaces & The Nil Interface Gotcha",
       titleMy: "Implicit Satisfaction, `(dynamic type, value)`, `any`/Type Switch, Pointer Method Set, Nil Interface Bug & `io.Reader`/`io.Writer`",
@@ -266,6 +306,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m7",
       code: "GO.7",
+      contentMdx: GoCh07,
       level: "Intermediate",
       titleEn: "Ch 7: Error Handling (`%w`, `errors.Is`, `errors.As`, `panic`/`recover`)",
       titleMy: "Sentinel Errors, Wrapping with `%w`, Custom Error Types, `errors.Join` & Middleware `recover()`",
@@ -284,6 +325,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m8",
       code: "GO.8",
+      contentMdx: GoCh08,
       level: "Intermediate",
       titleEn: "Ch 8: Packages, Modules & `internal/` Architecture",
       titleMy: "`package` vs `module`, `cmd/` + `internal/`, `init()` Caution, Zero Import Cycles & `go get`/`go.sum`",
@@ -301,6 +343,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m9",
       code: "GO.9",
+      contentMdx: GoCh09,
       level: "Intermediate",
       titleEn: "Ch 9: Goroutines, WaitGroups & Channels",
       titleMy: "~2KB Goroutines, `sync.WaitGroup`, Unbuffered vs Buffered Channels, `close()` Rules, Worker Pool & Deadlocks",
@@ -319,6 +362,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m10",
       code: "GO.10",
+      contentMdx: GoCh10,
       level: "Advanced",
       titleEn: "Ch 10: `sync`, `select` & `context`",
       titleMy: "Data Races (`go test -race`), `sync.Mutex`/`RWMutex`, `sync/atomic`, `select` Timeouts & `context.Context` 4 Rules",
@@ -337,6 +381,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m11",
       code: "GO.11",
+      contentMdx: GoCh11,
       level: "Intermediate",
       titleEn: "Ch 11: Generics (Use Only When Needed)",
       titleMy: "Type Parameters `[T Number]`, `~int` Constraints, `any`/`comparable`/`cmp.Ordered`, Generic `Stack[T]` & Stdlib `slices`/`maps`",
@@ -354,6 +399,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m12",
       code: "GO.12",
+      contentMdx: GoCh12,
       level: "Intermediate",
       titleEn: "Ch 12: Testing, Table-Driven Tests, Benchmarks & Interface Mocks",
       titleMy: "`_test.go`, Table-Driven Tests + `t.Run`, `-race`/`-cover`, Go 1.24 `b.Loop()` Benchmarks, `t.Helper()` & In-Memory Mocks",
@@ -376,6 +422,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m13",
       code: "GO.13",
+      contentMdx: GoCh13,
       level: "Intermediate",
       titleEn: "Ch 13: `net/http` နဲ့ ပထမဆုံး HTTP Server",
       titleMy: "HTTP Status Codes, Go 1.22+ `ServeMux` Method/Path Routing (`{id}`), `http.Handler`, Slowloris Timeouts & 3 Common Mistakes",
@@ -395,6 +442,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m14",
       code: "GO.14",
+      contentMdx: GoCh14,
       level: "Intermediate",
       titleEn: "Ch 14: JSON, Validation & Error → HTTP Status",
       titleMy: "`encoding/json` Struct Tags, Hardened `readJSON` (`MaxBytesReader`, `DisallowUnknownFields`, EOF), `400` vs `422`, `*bool` PATCH & `fail()`",
@@ -414,6 +462,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m15",
       code: "GO.15",
+      contentMdx: GoCh15,
       level: "Advanced",
       titleEn: "Ch 15: Middleware Chain & Request Context",
       titleMy: "`Chain(mux, RequestID, Logging, Recover)`, `statusRecorder` Embedding, `ctxKey struct{}` & Client-Disconnect Cancellation",
@@ -433,6 +482,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m16",
       code: "GO.16",
+      contentMdx: GoCh16,
       level: "Advanced",
       titleEn: "Ch 16: PostgreSQL & `pgx/v5` (Parameterized SQL, Pool & Transactions)",
       titleMy: "Why Raw SQL `pgx`, `CHECK` Constraints, `pgxpool` + Startup `Ping`, `$1` SQL Injection Defense & `defer tx.Rollback(ctx)`",
@@ -453,6 +503,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m17",
       code: "GO.17",
+      contentMdx: GoCh17,
       level: "Advanced",
       titleEn: "Ch 17: 12-Factor Config, `slog` & Graceful Shutdown",
       titleMy: "Fail-Fast Env Config, `log/slog` JSON to `os.Stdout`, `main() → run()` Defer Pattern & `SIGTERM` Shutdown",
@@ -471,6 +522,7 @@ export const GO_COURSE: CourseTrack = {
     {
       id: "go-m18",
       code: "GO.18",
+      contentMdx: GoCh18,
       level: "Advanced",
       titleEn: "Ch 18: Capstone — Tasks API Assembly, `httptest` & Distroless Docker",
       titleMy: "`MemStore` + `httptest.NewServer`, Multi-Stage `CGO_ENABLED=0` Distroless Dockerfile, Compose `service_healthy`, `Makefile` & Interview Defense",

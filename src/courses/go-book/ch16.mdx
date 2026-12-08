@@ -1,0 +1,338 @@
+### အခန်း 16: PostgreSQL နဲ့ `pgx`
+
+ဒီအခန်းမှာ Tasks API ကို in-memory အစား တကယ့် database နဲ့ ချိတ်ပါမယ်။ Go မှာ PostgreSQL driver အနေနဲ့ `pgx` (v5) ကို အများဆုံး သုံးကြပါတယ်။
+
+#### 16.1 ဘာကြောင့် ORM မသုံးတာလဲ (ရှင်းရှင်းပြောမယ်)
+
+Python မှာ SQLAlchemy (ORM) သုံးခဲ့ရင် Go မှာလည်း GORM လို ORM တွေ ရှိပါတယ်။ ဒါပေမဲ့ Go community အများစုက SQL ကို တိုက်ရိုက်ရေးတာ (`pgx`၊ `sqlc`) ကို ပိုနှစ်သက်ပါတယ်။ အကြောင်းရင်းက (၁) ORM က ဘယ် SQL ထုတ်ပေးနေလဲ မျက်စိနဲ့ မမြင်ရပါဘူး၊ (၂) Go ORM တွေက reflection သုံးလို့ နှေးတတ်ပါတယ်၊ (၃) SQL က တစ်သက်လုံး သုံးလို့ရတဲ့ အတတ်ပညာပါ။ ဒါပေမဲ့ trade-off တွေလည်း ရှိပါတယ်။ SQL ကို string အနေနဲ့ ကုဒ်ထဲ ရေးရတာမို့ မှားရင် run မှသာ သိရပြီး (compile မှာ မပေါ်ပါ)၊ boilerplate ပိုရေးရပါတယ်။ ORM က မှားတယ်လို့ ပြောတာ မဟုတ်ပါဘူး၊ SQLAlchemy လိုမျိုး Go မှာလည်း သုံးလို့ရပါတယ်။ ဒါပေမဲ့ SQL ကို အောက်ခြေကနေ နားလည်စေချင်လို့ ဒီစာအုပ်မှာ SQL ကိုပဲ တိုက်ရိုက် သုံးပါမယ်။
+
+> Python နဲ့ နှိုင်းယှဉ်ရင် `pgx` က `asyncpg` နဲ့ အရမ်းတူပါတယ် (SQL string + parameter၊ ORM မရှိ)။ Rust နဲ့ဆိုရင် SQLx က SQL ကို compile time မှာ database နဲ့ တိုက်စစ်ပေးပါတယ်၊ Go ကတော့ run time မှသာ error ပေါ်ပါတယ်။
+
+#### 16.2 Database ကို စတင်ပါ
+
+Postgres ကို Docker နဲ့ စတင်လို့ရတယ်:
+
+```bash
+# Postgres 16 ကို Docker နဲ့ စတင်တယ်၊ password နဲ့ database နာမည်ကို env var နဲ့ ပေးတယ်
+docker run -d --name tasks-db -p 5432:5432 \
+  -e POSTGRES_PASSWORD=dev -e POSTGRES_DB=app postgres:16
+```
+
+ဒီအခန်းထဲက connection string တွေမှာ port 5433 သုံးထားပါတယ်။ အပေါ်က Docker command အတိုင်း run ရင် port က 5432 ဖြစ်မှာမို့ connection string ထဲက port ကို 5432 လို့ ပြောင်းသုံးပါ။
+
+**Migration** (database ပုံစံကို စနစ်တကျ ပြောင်းလဲခြင်း SQL file) ကို `migrations/` ထဲမှာ သိမ်းပါ:
+
+```sql
+-- migrations/001_create_tasks.sql
+CREATE TABLE IF NOT EXISTS tasks (
+    id         BIGSERIAL PRIMARY KEY,         -- auto-increment ID
+    title      TEXT        NOT NULL CHECK (length(title) > 0), -- DB ကလည်း ကာကွယ်ပေးတယ်
+    done       BOOLEAN     NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+```
+
+```bash
+psql "postgres://postgres@localhost:5433/app" -f migrations/001_create_tasks.sql
+```
+
+`CHECK (length(title) > 0)` က နောက်ဆုံးအဆင့် ကာကွယ်မှုပါ။ Go ကုဒ်ရဲ့ validation မှားသွားရင်တောင် database က မှားတဲ့ data ကို လက်မခံအောင် တားပေးပါတယ် (16.6 မှာ စမ်းမြင်ရပါမယ်)။ Production မှာတော့ migration တွေကို tool (`goose`၊ `golang-migrate`) နဲ့ စနစ်တကျ run ကြပါတယ်။ ဒီစာအုပ်မှာတော့ `psql` နဲ့ ရိုးရိုး run ပါမယ်။
+
+#### 16.3 Connection pool
+
+Request တစ်ခုချင်းစီက database connection အသစ်ဖွင့်ရင် အရမ်းနှေးပါတယ်။ ဒါကြောင့် **connection pool** (connection တွေကို ကြိုဖွင့်ထားပြီး request တွေကြား မျှဝေသုံးတဲ့ စနစ်) ကို သုံးပါတယ်။ `pgxpool.Pool` ကို goroutine အားလုံးက တစ်ပြိုင်နက် မျှဝေသုံးလို့ရပါတယ် (data race မဖြစ်ပါဘူး)။ ဒါကြောင့် တစ်ခါပဲ ဖန်တီးပြီး handler အားလုံးက မျှဝေသုံးပါတယ်။
+
+```go
+// cmd/api/main.go
+pool, err := pgxpool.New(ctx, cfg.DatabaseURL) // connection ကို ချက်ချင်း မဖွင့်သေးဘူး (lazy)
+if err != nil {
+	return err
+}
+defer pool.Close()
+
+// New က connection မဖွင့်သေးလို့ ဒီမှာ error မပေါ်ဘူး၊ Ping နဲ့ startup မှာတင် စစ်ပါ
+if err := pool.Ping(ctx); err != nil {
+	return err
+}
+```
+
+အရေးကြီးတဲ့အချက်: `pgxpool.New` က database မရှိရင်လည်း error မပြပါဘူး။ ဒါကြောင့် startup မှာ `Ping` ကို ခေါ်ပါ၊ မခေါ်ရင် ပထမ request ရောက်မှ အမှားပေါ်မှာပါ။ Pool ရဲ့ default အများဆုံး connection အရေအတွက်က `max(4, CPU အရေအတွက်)` ပါ (စမ်းတဲ့ စက်မှာ 4)။ `pgxpool.ParseConfig` နဲ့ `MaxConns` ကို ပြင်လို့ရပါတယ်။
+
+### 16.3.1 Connection error တွေ တကယ်ဘယ်လို ပေါ်သလဲ
+
+အပေါ်က "`New` က error မပြဘူး" ဆိုတာကို တကယ် စမ်းကြည့်ပါ။ Database မရှိတဲ့ port 5999 ကို ညွှန်ပြီး ခေါ်ထားတာပါ (အခန်းထဲက ကုဒ်အားလုံးကို PostgreSQL 16 နဲ့ ကိုယ်တိုင် run ထားပါတယ်):
+
+```go
+// ch16v/main.go
+bad, err := pgxpool.New(ctx, "postgres://postgres:dev@localhost:5999/app16")
+fmt.Println("New:", err)         // connection မဖွင့်သေးလို့ error မရှိ
+fmt.Println("Ping:", bad.Ping(ctx)) // ဒီမှာမှ တကယ်ချိတ်ကြည့်ပြီး ကျတယ်
+```
+
+```text
+New: <nil>
+Ping: failed to connect to `user=postgres database=app16`:
+	127.0.0.1:5999 (localhost): dial error: dial tcp 127.0.0.1:5999: connect: connection refused
+	127.0.0.1:5999 (localhost): dial error: dial tcp 127.0.0.1:5999: connect: connection refused
+```
+
+`connection refused` ဆိုတာ အဲဒီ port မှာ ဘာ server မှ နားထောင်မနေဘူးလို့ ဆိုလိုပါတယ်။ (စမ်းတဲ့ စက်မှာ တူညီတဲ့ စာကြောင်း နှစ်ကြောင်း ပေါ်ပါတယ်။) Password မှားရင်တော့ ဒီလို ပေါ်ပါတယ်:
+
+```text
+wrong pw: failed to connect to `user=postgres database=app16`: 127.0.0.1:5432 (localhost): failed SASL auth: FATAL: password authentication failed for user "postgres" (SQLSTATE 28P01)
+```
+
+စာကြောင်းအဆုံးက `SQLSTATE 28P01` ကို သတိထားပါ။ SQLSTATE ဆိုတာ PostgreSQL ရဲ့ error အမျိုးအစားကို ဖော်ပြတဲ့ စံ ကုဒ် ၅ လုံးပါ။ စာသားကို ဖတ်ပြီး if နဲ့ စစ်မယ့်အစား ဒီကုဒ်နဲ့ စစ်တာက ပိုခိုင်ပါတယ်။ pgx က database ပေးတဲ့ error ကို `*pgconn.PgError` အဖြစ် ပေးတာမို့ `errors.As` (အခန်း 7.3) နဲ့ ယူပါ:
+
+```go
+// table မရှိသေးဘဲ query လုပ်ကြည့်တာ
+_, err = pool.Exec(ctx, "SELECT * FROM tasks")
+var pe *pgconn.PgError // import "github.com/jackc/pgx/v5/pgconn"
+if errors.As(err, &pe) {
+	fmt.Println("missing table:", pe.Code, pe.Message)
+}
+```
+
+```text
+missing table: 42P01 relation "tasks" does not exist
+```
+
+
+<table>
+  <thead>
+    <tr><th>SQLSTATE</th><th>အဓိပ္ပာယ်</th><th>ဒီအခန်းမှာ မြင်ရတဲ့နေရာ</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>{"28P01"}</code></td><td>password မှား</td><td>ပေါ်မှာ ပြထားတဲ့ ရလဒ်</td></tr>
+    <tr><td><code>{"42P01"}</code></td><td>table မရှိ</td><td>အပေါ်က ကုဒ် (table မဆောက်ခင် query လုပ်တုန်းက)</td></tr>
+    <tr><td><code>{"42703"}</code></td><td>column မရှိ</td><td><code>{"SELECT nope FROM tasks"}</code></td></tr>
+    <tr><td><code>{"42P02"}</code></td><td><code>{"$1"}</code> parameter မရှိ</td><td>placeholder demo</td></tr>
+    <tr><td><code>{"23514"}</code></td><td>CHECK constraint ချိုး</td><td>16.6</td></tr>
+  </tbody>
+</table>
+
+
+### 16.3.2 Placeholder နဲ့ `Scan` မှာ ဖြစ်တတ်တဲ့ အမှားတွေ
+
+```go
+_, err = pool.Exec(ctx, "INSERT INTO tasks (title) VALUES ($1)")           // argument မပေး
+_, err = pool.Exec(ctx, "INSERT INTO tasks (title) VALUES ($1)", "a", "b") // ပိုပေး
+err = pool.QueryRow(ctx, "SELECT id, title FROM tasks LIMIT 1").Scan(&id)  // column 2 ခု၊ pointer 1 ခု
+```
+
+```text
+no arg: ERROR: there is no parameter $1 (SQLSTATE 42P02)
+2 args: mismatched param and argument count
+scan mismatch: number of field descriptions must equal number of destinations, got 2 and 1
+```
+
+ဒီအမှားတွေအားလုံးက compile မှာ မပေါ်ပါဘူး၊ run မှသာ ပေါ်ပါတယ် (16.1 မှာ ပြောခဲ့တဲ့ trade-off)။ `QueryRow` ရဲ့ error ကလည်း `Scan` ခေါ်မှသာ ပေါ်ပါတယ်:
+
+```go
+row := pool.QueryRow(ctx, "SELECT nope FROM tasks")
+fmt.Println("QueryRow returned (no error visible yet)") // ဒီအချိန်မှာ error မမြင်ရသေး
+fmt.Println("Scan:", row.Scan(&id))
+```
+
+```text
+QueryRow returned (no error visible yet)
+Scan: ERROR: column "nope" does not exist (SQLSTATE 42703)
+```
+
+တစ်ခု သတိထားပါ: `int8` column ကို `string` ထဲ `Scan` လုပ်ကြည့်တာ ကျွန်တော်စမ်းတဲ့ pgx v5.7.6 မှာ error မပေးဘဲ အောင်မြင်သွားပါတယ် (`<nil>`)။ ဒါကြောင့် type မှားတာကို pgx က အမြဲ ဖမ်းပေးမယ်လို့ မယူဆပါနဲ့၊ field type ကို column type နဲ့ ကိုယ်တိုင် ကိုက်အောင် ရေးပါ။
+
+#### 16.4 `Store` ကို pgx နဲ့ implement လုပ်ပါ
+
+အခန်း 6 က "interface ကို အသုံးပြုတဲ့ဘက်မှာ ကြေညာပါ" ဆိုတာကို ဒီနေရာမှာ လက်တွေ့မြင်ရပါမယ်။ `Store` interface (`internal/task/task.go`) မှာ handler က လိုအပ်တဲ့ method တွေပဲ ပါပါတယ်:
+
+```go
+// internal/task/task.go
+var ErrNotFound = errors.New("task not found")
+
+type Store interface {
+	Create(ctx context.Context, title string) (Task, error)
+	Get(ctx context.Context, id int64) (Task, error)
+	List(ctx context.Context) ([]Task, error)
+	SetDone(ctx context.Context, id int64, done bool) (Task, error)
+	Delete(ctx context.Context, id int64) error
+}
+```
+
+ပြီးရင် Postgres အတွက် implement လုပ်ပါ:
+
+```go
+// internal/task/postgres.go
+type PGStore struct{ pool *pgxpool.Pool }
+
+func NewPGStore(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
+
+const cols = "id, title, done, created_at"
+
+func scan(row pgx.Row) (Task, error) {
+	var t Task
+	err := row.Scan(&t.ID, &t.Title, &t.Done, &t.CreatedAt) // column အစီအစဉ်အတိုင်း field pointer တွေ ပေးတယ်
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Task{}, ErrNotFound // driver error ကို အပြင်က မမြင်ဘဲ ကိုယ်ပိုင် error နဲ့ ပြောင်း
+	}
+	return t, err
+}
+
+func (s *PGStore) Create(ctx context.Context, title string) (Task, error) {
+	// $1 က placeholder — value က SQL စာသားနဲ့ ခွဲပို့တာမို့ SQL injection မရဘူး
+	return scan(s.pool.QueryRow(ctx,
+		"INSERT INTO tasks (title) VALUES ($1) RETURNING "+cols, title))
+}
+
+func (s *PGStore) Get(ctx context.Context, id int64) (Task, error) {
+	return scan(s.pool.QueryRow(ctx, "SELECT "+cols+" FROM tasks WHERE id = $1", id))
+}
+
+func (s *PGStore) List(ctx context.Context) ([]Task, error) {
+	rows, err := s.pool.Query(ctx, "SELECT "+cols+" FROM tasks ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	// CollectRows က rows ကို ပိတ်ပေးတယ်၊ iteration error ကိုလည်း ပြန်ပေးတယ်
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Task, error) { return scan(r) })
+}
+
+func (s *PGStore) SetDone(ctx context.Context, id int64, done bool) (Task, error) {
+	return scan(s.pool.QueryRow(ctx,
+		"UPDATE tasks SET done = $2 WHERE id = $1 RETURNING "+cols, id, done))
+}
+
+func (s *PGStore) Delete(ctx context.Context, id int64) error {
+	tag, err := s.pool.Exec(ctx, "DELETE FROM tasks WHERE id = $1", id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 { // မရှိတဲ့ id ကိုဖျက်ရင် error မပြဘူး — ကိုယ်ပိုင်စစ်ရမယ်
+		return ErrNotFound
+	}
+	return nil
+}
+```
+
+ဘယ် method ကို ဘယ်အချိန်သုံးမလဲ: `QueryRow` (row တစ်ခုပဲ မျှော်လင့်ရင် — error က `.Scan` ခေါ်မှ ပေါ်ပါတယ်)၊ `Query` (row အများကြီး)၊ `Exec` (ပြန်ယူစရာမလိုတဲ့ INSERT/UPDATE/DELETE)။ `INSERT ... RETURNING` က ထည့်လိုက်တဲ့ row ကို တစ်ခါတည်း ပြန်ယူပေးပါတယ် (Python မှာ insert ပြီး refresh လုပ်ရတာနဲ့ မတူပါဘူး)။
+
+SQL ထဲ `"... "+cols` လို string ပေါင်းတာကို ဒီမှာ လုပ်ထားပါတယ်၊ ဒါပေမဲ့ `cols` က ကိုယ်တိုင်သတ်မှတ်ထားတဲ့ constant ဖြစ်ပြီး user input မဟုတ်ပါဘူး။ User ဆီက ရတဲ့ value ကို SQL string ထဲ တိုက်ရိုက်ပေါင်းထည့်တာ (`"... WHERE id = " + idStr`) ကိုတော့ ဘယ်တော့မှ မလုပ်ပါနဲ့ — `$1` placeholder က ဒါကို ကာကွယ်ပေးတာပါ။
+
+#### 16.5 Handler က DB ကို မသိဘဲ `ctx` ပို့တာ
+
+Handler ထဲက `a.store.Create(r.Context(), ...)` ကို ကြည့်ပါ — အခန်း 15 က request context ကို query ထဲ ပေးလိုက်တာပါ။ Client က ပိတ်သွားရင် query ကိုလည်း ရပ်ပေးပါတယ်။ မပေးရင် database က ဆက်လုပ်နေမှာပါ။ အမှန်တကယ် စမ်းထားတာ:
+
+```go
+// 200ms ထက် ကြာရင် cancel ဖြစ်တဲ့ context
+ctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+defer cancel()
+_, err = pool.Exec(ctx, "SELECT pg_sleep(5)") // 5 စက္ကန့် အိပ်တဲ့ query
+fmt.Println(err)
+// timeout: context deadline exceeded    (1 စက္ကန့်အတွင်း ပြီးတယ်)
+```
+
+#### 16.6 Database နဲ့ စမ်းကြည့်တဲ့ ရလဒ်တွေ
+
+```
+get missing: task not found true       ← pgx.ErrNoRows → ErrNotFound (errors.Is နဲ့ စစ်လို့ရ)
+
+created: 3 x'); DROP TABLE tasks;--   ← SQL injection စာသားက စာသားအတိုင်း သိမ်းထားတယ်
+rows still there: true                 ← table မပျက်ဘူး
+
+check violation: ERROR: new row for relation "tasks" violates check constraint "tasks_title_check" (SQLSTATE 23514)
+
+inside tx: 1                           ← transaction အတွင်း row 1 ခု မြင်ရတယ်
+after rollback: 0                      ← rollback ပြီးရင် မရှိတော့ဘူး
+```
+
+**Transaction** (အလုပ်တွေကို အားလုံးအောင်မြင်မှ သိမ်းပြီး တစ်ခုကျရင် အားလုံး rollback ပြန်လုပ်တဲ့ အုပ်စုလိုက်အလုပ်) ပုံစံ:
+
+```go
+tx, err := pool.Begin(ctx)
+if err != nil {
+	return err
+}
+defer tx.Rollback(ctx) // Commit ပြီးတဲ့အခါမှာ Rollback က no-op ဖြစ်လို့ အမြဲ defer ထည့်ပါ
+
+if _, err := tx.Exec(ctx, "INSERT INTO tasks (title) VALUES ($1)", "a"); err != nil {
+	return err // return လုပ်ရင် defer က rollback လုပ်မယ်
+}
+return tx.Commit(ctx)
+```
+
+CHECK constraint က ဘာကြောင့် အရေးကြီးလဲဆိုတော့ validation ကို နှစ်နေရာ (Go + database) လုပ်သင့်တယ်ဆိုတာ ပြလို့ပါ။ Go က user ကို အဓိပ္ပာယ်ရှိတဲ့ error message ပေးပါတယ်။ Database က ကိုယ့်ကုဒ်ရဲ့ bug ကြောင့် မှားတဲ့ data ဝင်လာတာကို ကာကွယ်ပေးပါတယ်။ နှစ်ခုလုံး လိုပါတယ်။
+
+#### 16.7 Database နဲ့ curl စမ်းချက်
+
+```
+$ curl -s -X POST localhost:18080/tasks -d '{"title":"မြန်မာ စာ"}'
+{"id":2,"title":"မြန်မာ စာ","done":false,"created_at":"2026-10-15T14:53:12.392545+07:00"}
+
+$ curl -s -X PATCH localhost:18080/tasks/1 -d '{"done":true}'
+{"id":1,"title":"learn Go","done":true,"created_at":"2026-10-15T14:53:12.383431+07:00"}
+
+$ curl -s -o /dev/null -w "%{http_code}\n" localhost:18080/tasks/99
+404
+
+$ curl -s -o /dev/null -w "%{http_code}\n" -X DELETE localhost:18080/tasks/2
+204
+
+$ curl -s -o /dev/null -w "%{http_code}\n" -X DELETE localhost:18080/tasks/2
+404
+```
+
+မြန်မာစာ (UTF-8) ကို database ထဲ ထည့်ပြီး JSON နဲ့ ပြန်ထုတ်တာလည်း မမှားပါဘူး။ အခန်း 2 မှာ ပြောခဲ့တဲ့ string = UTF-8 bytes ဆိုတာ ဒီနေရာမှာ အဆင်ပြေစေတာပါ။
+
+#### လေ့ကျင့်ခန်း
+
+1. `tasks` table ထဲ `due_date DATE` column ထည့်တဲ့ `002_add_due_date.sql` migration ရေးပြီး `Task` struct + `scan` + `PGStore` ကို ပြင်ပါ (nullable ဖြစ်လို့ `*time.Time` သုံးပါ)။
+2. `List` ကို `?done=true` query parameter နဲ့ filter လုပ်လို့ရအောင် ပြင်ပါ (SQL မှာ `WHERE done = $1`, string ပေါင်းခြင်း မလုပ်ပါနဲ့)။
+3. `Delete` မှာ transaction သုံးပြီး ဖျက်မယ့် row ကို `deleted_tasks` table ထဲ အရင်ကူးထည့်ပါ (နှစ်ခုလုံး အောင်မြင်မှသာ ဖြစ်ရမယ်)။
+4. `SELECT pg_sleep(5)` ကိုသုံးပြီး handler တစ်ခုရေး၊ `curl --max-time 1` နဲ့ ပို့ပြီး `pg_stat_activity` မှာ query က ရပ်သွားလား ကြည့်ပါ (`psql` ထဲမှာ `SELECT query FROM pg_stat_activity WHERE state='active'`)။
+5. `PGStore` အတွက် test ရေးပါ (`TEST_DATABASE_URL` မသတ်မှတ်ထားရင် `t.Skip` လုပ်ပါ)။
+
+လေ့ကျင့်ခန်းတွေရဲ့ မျှော်လင့်ရလဒ် (ကိုယ်တိုင်လုပ်ပြီးမှ ကြည့်ပါ၊ အားလုံး PostgreSQL 16 နဲ့ ကျွန်တော် run ထားတာပါ): (၁) `due_date DATE` ကို `*time.Time` နဲ့ scan လုပ်ရင် NULL ကို JSON မှာ `"due_date":null` လို့ ပြပြီး ရက်စွဲပါရင် `"due_date":"2026-11-01T00:00:00Z"` ပြပါတယ် (DATE ကို နေ့ရဲ့ ညဘက် ၁၂ နာရီ UTC အဖြစ် ပြန်ပေးတာပါ)။ (၂) Row ၃ ခုထဲက `WHERE done = $1` နဲ့ `true` ကို စစ်ရင် ၂ ခု၊ `false` ကို စစ်ရင် ၁ ခု ပြန်ပါတယ်။ (၃) Transaction ထဲမှာ `deleted_tasks` ထဲ ကူးထည့်ပြီး ဖျက်ရင် `tasks` ၃ ခုက ၂ ခု၊ `deleted_tasks` ၁ ခု ဖြစ်ပါတယ်။ ကူးမယ့် table နာမည်ကို တမင်မှား (`no_such_table`) ပေးကြည့်ရင် `ERROR: relation "no_such_table" does not exist (SQLSTATE 42P01)` ပေါ်ပြီး rollback လုပ်လို့ `tasks` ထဲက row မပျောက်ဘဲ ၂ ခုပဲ ရှိနေပါတယ် (ဒီစမ်းချက်မှာ table နာမည်ကို string ပေါင်းထည့်ထားတာ ကိုယ်တိုင် သတ်မှတ်တဲ့ constant မို့သာ ဖြစ်ပါတယ်၊ user input ဆို မလုပ်ရပါ)။ (၄) `pg_sleep(5)` ကို 300ms timeout နဲ့ ခေါ်ရင် `timeout: context deadline exceeded` ပေါ်ပြီး ပြီးတဲ့နောက် `pg_stat_activity` မှာ `pg_sleep` query active အနေနဲ့ ၀ ခု ကျန်ပါတယ်၊ ဒါကြောင့် Postgres ဘက်ကပါ query ရပ်သွားပါတယ်။ ဒီစမ်းချက်ကို context timeout နဲ့ပဲ လုပ်ထားပါတယ် (`curl --max-time` နဲ့ handler ပုံစံကို ဒီအခန်းအတွက် သီးသန့် မစမ်းထားပါ၊ client ပိတ်တာက အခန်း 15 မှာ curl နဲ့ စမ်းပြီးသားပါ)။ (၅) `TEST_DATABASE_URL` မထားဘဲ `go test -v` လုပ်ရင် `--- SKIP: TestPing` ပေါ်ပြီး `PASS` ဖြစ်ပါတယ်။ URL ထည့်ပေးရင် `--- PASS: TestPing` ပေါ်ပါတယ်။
+
+### အခန်း 16 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>မှတ်ထားရမယ့်အချက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>ORM မသုံးခြင်း</td><td>SQL ကို တိုက်ရိုက်ရေးတယ်၊ SQL မှားတာ run မှသာ သိရတယ်</td></tr>
+    <tr><td><code>{"pgxpool.New"}</code></td><td>connection မဖွင့်သေးလို့ error မပြဘူး၊ startup မှာ <code>{"Ping"}</code> ခေါ်ပါ</td></tr>
+    <tr><td>Pool</td><td>goroutine အားလုံး မျှဝေသုံးလို့ရတယ်၊ default <code>{"MaxConns"}</code> က စမ်းတဲ့စက်မှာ 4</td></tr>
+    <tr><td>Placeholder</td><td><code>{"$1"}</code>, <code>{"$2"}</code> နဲ့ value ကို ခွဲပို့တယ်၊ string မပေါင်းနဲ့</td></tr>
+    <tr><td><code>{"QueryRow"}</code></td><td>error က <code>{"Scan"}</code> ခေါ်မှ ပေါ်တယ်၊ <code>{"pgx.ErrNoRows"}</code> ကို <code>{"ErrNotFound"}</code> ပြောင်း</td></tr>
+    <tr><td><code>{"Exec"}</code></td><td><code>{"RowsAffected() == 0"}</code> ဆိုတာကို ကိုယ်တိုင်စစ်ရတယ်</td></tr>
+    <tr><td>Transaction</td><td><code>{"defer tx.Rollback(ctx)"}</code> + <code>{"tx.Commit(ctx)"}</code></td></tr>
+    <tr><td>SQLSTATE</td><td><code>{"*pgconn.PgError"}</code> ကို <code>{"errors.As"}</code> နဲ့ ယူပြီး <code>{"Code"}</code> နဲ့ စစ်</td></tr>
+    <tr><td>Context</td><td><code>{"ctx"}</code> ကို query ထဲ ပေးထားရင် timeout/cancel မှာ query ရပ်တယ်</td></tr>
+  </tbody>
+</table>
+
+
+### အခန်း 16 စကားလုံးရှင်းလင်းချက်
+
+
+<table>
+  <thead>
+    <tr><th>စကားလုံး</th><th>အဓိပ္ပာယ်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>connection pool</td><td>connection တွေကို ကြိုဖွင့်ထားပြီး မျှဝေသုံးတဲ့ စနစ်</td></tr>
+    <tr><td>lazy</td><td>လိုအပ်လာမှ လုပ်တာ (ချက်ချင်း မလုပ်ဘူး)</td></tr>
+    <tr><td>migration</td><td>database ပုံစံကို စနစ်တကျ ပြောင်းတဲ့ SQL file</td></tr>
+    <tr><td>placeholder</td><td>SQL ထဲမှာ value နေရာယူတဲ့ <code>{"$1"}</code> လို အမှတ်အသား</td></tr>
+    <tr><td>SQL injection</td><td>user ရဲ့ စာသားက SQL ကို ပြောင်းသွားအောင် လုပ်တဲ့ တိုက်ခိုက်မှု</td></tr>
+    <tr><td>transaction</td><td>အားလုံးအောင်မှ သိမ်းပြီး တစ်ခုကျရင် အားလုံး ပြန်ဖျက်တဲ့ အုပ်စုလိုက်အလုပ်</td></tr>
+    <tr><td>rollback</td><td>transaction ထဲက လုပ်ထားတာတွေကို ပြန်ဖျက်တာ</td></tr>
+    <tr><td>constraint</td><td>database က data မှားမဝင်အောင် တားတဲ့ စည်းကမ်း (<code>{"CHECK"}</code>, <code>{"NOT NULL"}</code>)</td></tr>
+    <tr><td>nullable</td><td>NULL ဖြစ်နိုင်တဲ့ column (Go မှာ pointer သုံး)</td></tr>
+    <tr><td>SQLSTATE</td><td>PostgreSQL error အမျိုးအစားကို ပြတဲ့ ကုဒ် ၅ လုံး</td></tr>
+  </tbody>
+</table>
+
+
+ကိုယ့်ကိုယ်ကို မေးပါ: Validation ကို Go ကုဒ်ထဲရော database ရဲ့ CHECK constraint မှာပါ ထားတာ ထပ်နေတာလား။ ဘယ်အခြေအနေမှာ တစ်ခု ပျက်ရင် နောက်တစ်ခုက ကယ်လဲ။ SQLAlchemy လို ORM နဲ့ SQL တိုက်ရိုက်ရေးတာကြား ကိုယ့် project အတွက် ဘာကို ရွေးမလဲ၊ ဘာကြောင့်လဲ။

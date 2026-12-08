@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentType, LazyExoticComponent, ReactNode } from "react";
 import type { CommandTrace, Lab, Question } from "../schema";
 import type { MockExam } from "../data/mockExams";
 
@@ -17,6 +17,7 @@ export interface CourseModule {
   warningMy?: string;
   beyondMy?: string;
   diagram?: () => ReactNode;
+  contentMdx?: LazyExoticComponent<ComponentType> | ComponentType;
 }
 
 export interface CourseTrack {

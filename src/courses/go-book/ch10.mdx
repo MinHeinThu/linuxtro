@@ -1,0 +1,582 @@
+### အခန်း 10: sync, select, context
+
+အခန်း 9 မှာ goroutine တွေကို ဘယ်လို စတင်လဲ၊ channel နဲ့ ဘယ်လို ဆက်သွယ်လဲ ဆိုတာ သင်ခဲ့ပါပြီ။ ဒီအခန်းမှာ concurrency နဲ့ ပတ်သက်ပြီး backend မှာ အမြဲ ကြုံရမယ့် အချက် ၃ ခုကို သင်ပါမယ်။ (1) goroutine အများက data တစ်ခုတည်းကို တပြိုင်နက် ပြင်တဲ့အခါ ဘယ်လို ကာကွယ်မလဲ၊ (2) channel အများကို တပြိုင်နက် ဘယ်လို စောင့်မလဲ၊ (3) လုပ်နေတဲ့ အလုပ်ကို ဘယ်လို ရပ်ခိုင်းမလဲ။ ဒီအခန်းပြီးရင် race condition ကို ရှာတွေ့ပြီး ပြင်တတ်ပါမယ်၊ `select` နဲ့ timeout ရေးတတ်ပါမယ်၊ `context` ကို function တွေကြား ပို့တတ်ပါမယ်။
+
+#### 10.1 Race condition
+
+**Race condition** (အပြိုင်အဆိုင် အမှား) ဆိုတာ goroutine နှစ်ခု ဒါမှမဟုတ် ထိုထက်ပိုတဲ့ goroutine တွေက variable တစ်ခုတည်းကို တပြိုင်နက် ဖတ်/ရေး လုပ်တဲ့အခါ ရလဒ်က အချိန်အနေအထား (timing) ပေါ် မူတည်သွားတဲ့ အမှားပါ။ အောက်က code မှာ goroutine ၁၀၀၀ ခုက `n` ကို တစ်ခုစီ ၁ ပေါင်းပါတယ်။ ရလဒ်က 1000 ဖြစ်သင့်ပါတယ်။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+func main() {
+	n := 0 // goroutine အားလုံး မျှဝေသုံးတဲ့ variable
+	var wg sync.WaitGroup
+
+	for i := 0; i < 1000; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			n++ // ဖတ် -> ၁ ပေါင်း -> ရေး ၃ ဆင့်၊ ကာကွယ်မထားဘူး
+		}()
+	}
+
+	wg.Wait()
+	fmt.Println(n) // 1000 ထွက်ချင်မှ ထွက်မယ်
+}
+```
+
+`n++` က တစ်ကြောင်းတည်းလို့ ထင်ရပေမဲ့ တကယ်တော့ ၃ ဆင့်ပါ။ (၁) `n` ရဲ့ တန်ဖိုးကို ဖတ်၊ (၂) ၁ ပေါင်း၊ (၃) ရလဒ်ကို `n` ထဲ ပြန်ရေး။ goroutine နှစ်ခုက တန်ဖိုး 5 ကို တပြိုင်နက် ဖတ်မိရင် နှစ်ခုလုံးက 6 လို့ ပြန်ရေးပါလိမ့်မယ်။ ၂ ကြိမ် တိုးရမယ့်အစား ၁ ကြိမ်ပဲ တိုးသွားပြီး update တစ်ခု ပျောက်သွားပါတယ်။
+
+ဒီ code ကို run ကြည့်ရင် 994၊ 997 လို 1000 ထက် နည်းတဲ့ ကိန်း ထွက်တတ်ပါတယ်၊ တခါတလေတော့ 1000 မှန်နေပါတယ်။ ဒါက race bug ရဲ့ အန္တရာယ်ဆုံး အချက်ပါ။ အမြဲ မှားတာ မဟုတ်ဘဲ၊ test ဖြတ်သွားပြီး load များတဲ့ production မှာမှ တခါတလေ မှားတတ်ပါတယ်။ ဒါကြောင့် Go မှာ **race detector** (race ကို ရှာပေးတဲ့ tool) ပါပါတယ်။ `-race` flag ထည့်ပြီး run ပါ။
+
+ကျွန်တော်ကိုယ်တိုင် ဒီ code ကို ဆက်တိုက် ၆ ကြိမ် run ကြည့်တဲ့အခါ စက်တစ်လုံးမှာ ၅ ကြိမ်က `1000` မှန်သွားပြီး ၁ ကြိမ်မှာပဲ `992` ထွက်ခဲ့ပါတယ်။ ဒါက အမှားကို မမြင်ရဘဲ ကျော်သွားတာမျိုး ဖြစ်နိုင်တာကို ကိုယ်တိုင် မြင်ရတာပါ။ `go run -race` ကတော့ race ရှိရင် ပြောပေးတာမို့၊ ကျွန်တော် run စစ်တဲ့အခါ WARNING: DATA RACE ပေါ်ခဲ့ပါတယ်။
+
+```bash
+# -race: program ကို ပိုနှေးအောင် စောင့်ကြည့်ပြီး data race ရှိရင် ပြောပေးတယ်
+go run -race .
+```
+
+```text
+WARNING: DATA RACE
+Read at 0x00c000112078 by goroutine 13:
+  main.main.func1()
+      main.go:17 +0x84
+
+Previous write at 0x00c000112078 by goroutine 7:
+  main.main.func1()
+      main.go:17 +0x96
+```
+
+အဓိပ္ပာယ်က "main.go ရဲ့ 17 ကြောင်း (`n++`) မှာ goroutine 13 က ဖတ်နေတုန်း goroutine 7 က ရေးထားပြီးသား၊ နှစ်ခုကြား ကာကွယ်မှု မရှိဘူး" ဆိုတာပါ။ Address နဲ့ goroutine နံပါတ်တွေက run တိုင်း ကွဲနိုင်ပါတယ်။ `-race` က program ကို အချိန်ကို ၂ ဆ ကနေ ၂၀ ဆ၊ memory ကို ၅ ဆ ကနေ ၁၀ ဆ လောက် ပိုသုံးစေလို့ test နဲ့ CI မှာ သုံးပါ၊ production မှာ မသုံးပါနဲ့။
+
+အကြံပြုချက်: concurrent code ရေးရင် test တိုင်းကို `go test -race ./...` နဲ့ run ပါ။ Rust မှာ ဒီအမှားကို compiler က compile လုပ်တဲ့အချိန်မှာတင် တားပါတယ် (`Send` / `Sync` trait တွေကြောင့်)။ Go မှာတော့ code ကို တကယ် run မှသာ ဖမ်းမိပါတယ်။ ဒါက Go ရဲ့ trade-off ပါ။
+
+#### 10.2 sync.Mutex
+
+**Mutex** (mutual exclusion၊ တစ်ယောက်ပဲ ဝင်ခွင့်) ဆိုတာ "တစ်ကြိမ်မှာ goroutine တစ်ခုပဲ ဝင်ခွင့်ပေးတဲ့" သော့ပါ။ `Lock()` နဲ့ သော့ခတ်ပြီး `Unlock()` နဲ့ ပြန်ဖွင့်ပါတယ်။ သော့ခတ်ထားတုန်း တခြား goroutine က `Lock()` ခေါ်ရင် သော့ပြန်ဖွင့်တဲ့အထိ စောင့်ရပါတယ်။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+// SafeCounter က counter နဲ့ အဲဒါကို ကာကွယ်တဲ့ သော့ကို တစ်ခုတည်းမှာ ထည့်ထားတယ်
+type SafeCounter struct {
+	mu sync.Mutex // ကာကွယ်မယ့် data နဲ့ မျက်နှာချင်းဆိုင် ထားတာ convention
+	n  int
+}
+
+func (c *SafeCounter) Inc() {
+	c.mu.Lock()
+	defer c.mu.Unlock() // panic ဖြစ်လည်း သော့ပြန်ဖွင့်ဖို့ defer သုံးတယ် (အခန်း 3)
+	c.n++
+}
+
+func (c *SafeCounter) Value() int {
+	c.mu.Lock() // ဖတ်တာကိုလည်း ကာကွယ်ရမယ်၊ မဟုတ်ရင် ရေးနေတုန်း ဖတ်မိနိုင်တယ်
+	defer c.mu.Unlock()
+	return c.n
+}
+
+func main() {
+	var c SafeCounter // method တွေက pointer receiver မို့ copy မဖြစ်ဘူး
+	var wg sync.WaitGroup
+
+	for i := 0; i < 1000; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c.Inc()
+		}()
+	}
+
+	wg.Wait()
+	fmt.Println(c.Value()) // 1000 (အမြဲ မှန်တယ်)
+}
+```
+
+```text
+1000
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `SafeCounter` struct ထဲမှာ ကာကွယ်ချင်တဲ့ `n` နဲ့ သူ့ကို ကာကွယ်မယ့် `mu` ကို အတူတူ ထားပါတယ်။ "ဒီ data ကို ဒီ သော့နဲ့ ကာကွယ်တယ်" ဆိုတာ ကုဒ်ကို ဖတ်တဲ့လူ မြင်သွားစေဖို့ပါ။
+2. `Inc()` က `Lock()` နဲ့ သော့ခတ်ပြီးမှ `n++` လုပ်ပါတယ်။ ဒါကြောင့် goroutine ၁၀၀၀ ခုထဲက တစ်ကြိမ်မှာ တစ်ခုပဲ `n++` ကို လုပ်နိုင်ပါတယ်။
+3. `defer c.mu.Unlock()` က function ပြီးရင် (panic ဖြစ်လည်း) သော့ကို အလိုအလျောက် ပြန်ဖွင့်ပေးပါတယ်။ `Unlock()` ကို မေ့သွားရင် တခြား goroutine အားလုံး ထာဝရ စောင့်နေပြီး deadlock ဖြစ်ပါတယ်။
+4. `Value()` မှာလည်း `Lock()` ထည့်ရပါတယ်။ ရေးတဲ့ဘက်ပဲ ကာကွယ်ပြီး ဖတ်တဲ့ဘက်ကို မကာကွယ်ရင် race ဆက်ရှိနေပါတယ်။
+
+သတိပြုရမယ့် အချက် ၂ ခု ရှိပါတယ်။ ပထမ၊ Mutex ပါတဲ့ struct ကို copy မလုပ်ပါနဲ့ (value receiver မသုံးဘဲ pointer receiver သုံးပါ)။ Copy လုပ်ရင် သော့ကိုပါ copy ကူးသွားလို့ သော့ နှစ်ခု ဖြစ်ပြီး ကာကွယ်မှု မရှိတော့ပါဘူး။ `go vet` က ဒါကို သတိပေးပါတယ်။ ဒုတိယ၊ Go ရဲ့ `map` က concurrent အတွက် ဘေးကင်းတာ မဟုတ်ပါဘူး။ goroutine အများက map တစ်ခုထဲကို တပြိုင်နက် ရေးရင် Go က `fatal error: concurrent map writes` ဆိုပြီး program ကို ချက်ချင်း ရပ်ပစ်ပါတယ် (`recover` နဲ့ ဖမ်းလို့ မရပါဘူး)။ Map ကို မျှဝေသုံးမယ်ဆိုရင် Mutex နဲ့ ပတ်ပေးရပါမယ်။
+
+map ရဲ့ ပြဿနာကို တကယ် မြင်ရအောင် run ကြည့်ပါ။ goroutine ၁၀၀၀ ခုက map တစ်ခုထဲကို တပြိုင်နက် ရေးပါမယ်။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+func main() {
+	m := map[int]int{}
+	var wg sync.WaitGroup
+	for i := 0; i < 1000; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m[i] = i // ကာကွယ်မထားဘဲ ရေးတာ
+		}()
+	}
+	wg.Wait()
+	fmt.Println(len(m))
+}
+```
+
+ဒီ code ကို `go run .` နဲ့ run တဲ့အခါ ရလဒ်:
+
+```
+fatal error: concurrent map writes
+
+goroutine 1017 [running]:
+internal/runtime/maps.fatal(...)
+main.main.func1()
+	.../main.go:16 +0x57
+```
+
+ဖတ်ပုံ: `fatal error` က ရိုးရိုး panic မဟုတ်ပါဘူး (output ကို အကျဉ်းချုပ်ပြထားပါတယ်)။ Go runtime က ဒီအမှားကို တွေ့တာနဲ့ program ကို ချက်ချင်း ရပ်ပစ်ပြီး `recover` နဲ့ မဖမ်းနိုင်ပါဘူး။ `main.go:16` က `m[i] = i` ရေးတဲ့ လိုင်းပါ။ `goroutine 1017` လို နံပါတ်တွေက run တိုင်း ကွာပါတယ်။ ဒီ run မှာတော့ error ထွက်ခဲ့ပါတယ်၊ ဒါပေမဲ့ race က timing ပေါ် မူတည်လို့ run တိုင်း ထွက်မယ်လို့ အာမခံနိုင်ပါဘူး။ ဒါကြောင့် `go run -race .` နဲ့ run ပါ၊ ပထမစာကြောင်းတွေမှာ `WARNING: DATA RACE`၊ `Write at ... by goroutine 8`၊ `Previous write at ... by goroutine 75` လို့ ထွက်ပါတယ်။
+
+Mutex နဲ့ ပတ်ပြီး ပြင်ထားတဲ့ version:
+
+```go
+// main.go
+type SafeMap struct {
+	mu sync.Mutex
+	m  map[int]int
+}
+
+func (s *SafeMap) Set(k, v int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[k] = v
+}
+
+func (s *SafeMap) Get(k int) (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.m[k]
+	return v, ok
+}
+```
+
+`main` ထဲမှာ `s := &SafeMap{m: map[int]int{}}` ကြေညာပြီး goroutine ၁၀၀၀ ခုက `s.Set(i, i)` ခေါ်၊ ပြီးရင် `len(s.m)` နဲ့ `s.Get(999)` ကို print ရင် `1000 999 true` ထွက်ပြီး `go run -race .` မှာ warning မပေါ်ပါဘူး။
+
+#### 10.2.1 အပေါ်က သတိပေးချက် ၂ ခုကို ကိုယ်တိုင် မြင်ကြည့်ပါ
+
+"ပြောထားတာ" နဲ့ "မြင်ဖူးတာ" ကွာပါတယ်။ အမှားနှစ်ခုလုံးကို တကယ် ဖြစ်အောင် လုပ်ပြီး error ကို ဖတ်ကြည့်ပါ။
+
+**(က) map ကို Mutex မပါဘဲ မျှဝေသုံးခြင်း**
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+func main() {
+	m := map[int]int{} // mutex မပါဘဲ မျှဝေသုံးတဲ့ map
+	var wg sync.WaitGroup
+
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 1000; j++ {
+				m[j] = i // goroutine အများက တပြိုင်နက် ရေးတယ်
+			}
+		}()
+	}
+
+	wg.Wait()
+	fmt.Println(len(m))
+}
+```
+
+```text
+fatal error: concurrent map writes
+
+goroutine 105 [running]:
+...
+main.main.func1()
+	.../main.go:18 +0x6c
+created by main.main in goroutine 1
+```
+
+ဖတ်ပုံက 9.6.1 နဲ့ ဆင်တူပါတယ်။ `fatal error` ဆိုတာ Go runtime က ပြောတာမို့ `recover` နဲ့ ဖမ်းလို့ မရပါဘူး။ `main.go:18` က map ကို ရေးတဲ့ စာကြောင်း `m[j] = i` ပါ။ ဒုတိယ run မှာလည်း ထပ်ဖြစ်ပါတယ်၊ ဒါပေမဲ့ goroutine နံပါတ်၊ address တွေက ကွဲနိုင်ပါတယ်။ ဒီအမှားကို Go က map ထဲမှာ ကိုယ်တိုင် စစ်ပြီး တွေ့တာနဲ့ ရပ်တာမို့ `n++` race လို တိတ်တိတ်ဆိတ်ဆိတ် မှားတာထက် ပိုကောင်းပါတယ်၊ ဒါပေမဲ့ ရေးတာ နည်းနည်းပဲ ပြိုင်တဲ့အခါ တခါတလေ မတွေ့ဘဲ ကျော်သွားတာမျိုးလည်း ရှိနိုင်လို့ `-race` နဲ့ စစ်တာကို မမေ့ပါနဲ့။
+
+ပြင်နည်းက map နဲ့ သူ့ကို ကာကွယ်တဲ့ သော့ကို struct တစ်ခုထဲ ထည့်တာပါ (10.2 ရဲ့ SafeCounter နဲ့ အတူတူ ပုံစံ)။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+// SafeMap က map နဲ့ သူ့ကို ကာကွယ်တဲ့ သော့ကို တစ်ခုတည်းမှာ ထည့်ထားတယ်
+type SafeMap struct {
+	mu sync.Mutex
+	m  map[int]int
+}
+
+func (s *SafeMap) Set(k, v int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[k] = v
+}
+
+func (s *SafeMap) Len() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.m)
+}
+
+func main() {
+	s := &SafeMap{m: map[int]int{}} // map ကို အရင် ဖန်တီးရမယ် (nil map ကို ရေးရင် panic)
+	var wg sync.WaitGroup
+
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 1000; j++ {
+				s.Set(j, i)
+			}
+		}()
+	}
+
+	wg.Wait()
+	fmt.Println(s.Len()) // 1000
+}
+```
+
+```text
+1000
+```
+
+ဒီ code ကို `go run -race` နဲ့ run တဲ့အခါလည်း WARNING မပေါ်ပါဘူး။
+
+**(ခ) Mutex ပါတဲ့ struct ကို copy လုပ်ခြင်း**
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+type Counter struct {
+	mu sync.Mutex
+	n  int
+}
+
+// value receiver: c က Counter ရဲ့ copy ဖြစ်သွားတယ်၊ mu ပါ copy ကူးသွားတယ်
+func (c Counter) Inc() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n++
+}
+
+func main() {
+	var c Counter
+	c.Inc()
+	fmt.Println(c.n)
+}
+```
+
+`go vet` က code ကို run မလုပ်ခင် ဒီလို သတိပေးပါတယ် (ဖိုင်လမ်းကြောင်းကို ဖယ်ထားပါတယ်)။
+
+```text
+main.go:15:9: Inc passes lock by value: main.Counter contains sync.Mutex
+```
+
+`15:9` က `Inc` ရဲ့ receiver `c Counter` ကို ညွှန်းပါတယ်။ `passes lock by value` ဆိုတာ "သော့ကို value နဲ့ ပို့နေတယ် (copy ကူးနေတယ်)" လို့ ပြောတာပါ။ ဒီ code မှာ `c.n++` က copy ကို တိုးတာမို့ `main` ထဲက `c.n` ကတော့ 0 ပဲ ကျန်ပါတယ်။ ပြင်ရန် `func (c *Counter) Inc()` လို့ pointer receiver သုံးပါ။ ဒါကြောင့် `go vet ./...` ကို မကြာခဏ run ပါ၊ ဒီလို အမှားကို program မ run ခင်ကတည်းက ဖမ်းပေးပါတယ်။
+
+`sync.RWMutex` ဆိုတာလည်း ရှိပါတယ်။ "ဖတ်သူ အများကြီး တပြိုင်နက် ဝင်လို့ရတယ်၊ ရေးသူက တစ်ယောက်ပဲ၊ ရေးနေတုန်း ဖတ်သူ မဝင်ရဘူး" လို့ ခွဲပေးထားတာပါ။ ဖတ်တာက အများကြီး၊ ရေးတာက နည်းတဲ့ cache လို အခြေအနေမှာ `Mutex` ထက် ပိုမြန်နိုင်ပါတယ်။ ဒါပေမဲ့ ရိုးရိုး `Mutex` နဲ့ အရင်စပါ၊ ပိုမြန်ဖို့ လိုတယ်လို့ တိုင်းထွာပြီးမှ ပြောင်းပါ။
+
+#### 10.3 sync/atomic
+
+ကိန်းဂဏန်းတစ်ခုတည်းကို တိုး/လျှော့ရုံဆိုရင် **atomic** (ခွဲလို့မရတဲ့ လုပ်ဆောင်ချက်) က Mutex ထက် ပေါ့ပါတယ်။ "ဖတ် -> ပေါင်း -> ရေး" ၃ ဆင့်ကို CPU က ကြားဖြတ်လို့ မရတဲ့ တစ်ဆင့်တည်းအဖြစ် လုပ်ပေးလို့ပါ။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"sync"
+	"sync/atomic"
+)
+
+func main() {
+	var a atomic.Int64 // Add/Load တွေက ခွဲမရတဲ့ လုပ်ဆောင်ချက်တွေ
+	var wg sync.WaitGroup
+
+	for range 1000 { // Go 1.22 ကစပြီး integer ကို range လုပ်လို့ရတယ် (အခန်း 3)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a.Add(1)
+		}()
+	}
+
+	wg.Wait()
+	fmt.Println(a.Load()) // 1000
+}
+```
+
+```text
+1000
+```
+
+ဘယ်အချိန် ဘာသုံးမလဲ ဆုံးဖြတ်နည်းက ရိုးရှင်းပါတယ်။ ကိန်းဂဏန်း (counter) တစ်ခုတည်းဆိုရင် `atomic` သုံးပါ။ တန်ဖိုး တစ်ခုထက်ပိုပြီး အတူတူ ကိုက်ညီရမယ် (ဥပမာ map တစ်ခုနဲ့ အဲဒီ map ထဲက အရေအတွက်) ဆိုရင် `Mutex` သုံးပါ။
+
+#### 10.4 select: channel အများကို တပြိုင်နက် စောင့်ခြင်း
+
+`select` က `switch` နဲ့ ဆင်ပါတယ်။ ဒါပေမဲ့ `case` တစ်ခုချင်းစီက channel operation (ပို့တာ ဒါမှမဟုတ် လက်ခံတာ) ဖြစ်ပါတယ်။ `select` က case တွေထဲက **အဆင်သင့် ဖြစ်တဲ့ case တစ်ခု**ကို ရွေးပြီး run ပါတယ်။ ဘယ် case မှ အဆင်သင့်မဖြစ်သေးရင် တစ်ခုခု အဆင်သင့်ဖြစ်တဲ့အထိ စောင့်ပါတယ်။ အဆင်သင့် ဖြစ်တာ တစ်ခုထက်ပိုရင် ကျပန်း ရွေးပါတယ်။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"time"
+)
+
+func main() {
+	// ၁) timeout ပုံစံ
+	slow := make(chan int) // ဘယ်သူမှ မပို့ဘူး
+
+	select {
+	case v := <-slow:
+		fmt.Println("got", v)
+	case <-time.After(50 * time.Millisecond): // 50ms ကြာရင် ဒီ channel မှာ တန်ဖိုး ရောက်လာမယ်
+		fmt.Println("timeout")
+	}
+
+	// ၂) default: စောင့်ခြင်း မလုပ်ဘဲ ကြည့်ရုံ (non-blocking)
+	select {
+	case v := <-slow:
+		fmt.Println("got", v)
+	default:
+		fmt.Println("ဘာမှ အဆင်သင့် မရှိသေးဘူး")
+	}
+
+	// ၃) channel နှစ်ခုထဲက အရင်ရောက်တာကို ယူ
+	fast := make(chan string)
+	late := make(chan string)
+	go func() { time.Sleep(10 * time.Millisecond); fast <- "fast" }()
+	go func() { time.Sleep(200 * time.Millisecond); late <- "late" }()
+
+	select {
+	case msg := <-fast:
+		fmt.Println(msg)
+	case msg := <-late:
+		fmt.Println(msg)
+	}
+}
+```
+
+```text
+timeout
+ဘာမှ အဆင်သင့် မရှိသေးဘူး
+fast
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `time.After(d)` က `d` ကြာပြီးရင် တန်ဖိုးတစ်ခု ရောက်လာမယ့် channel ကို ပြန်ပေးပါတယ်။ `slow` ကို ဘယ်သူမှ မပို့လို့ 50ms အကြာမှာ `time.After` ရဲ့ case က အရင် အဆင်သင့် ဖြစ်ပြီး "timeout" ကို ပြပါတယ်။ ဒါက "ဘယ်လောက်ပဲ စောင့်မယ်" ဆိုတဲ့ timeout ကို ရေးတဲ့ Go ရဲ့ စံပုံစံပါ။
+2. `default` case ပါရင် `select` က ဘယ်တော့မှ မစောင့်ပါဘူး။ ဘယ် channel မှ အဆင်သင့် မဖြစ်သေးရင် `default` ကို ချက်ချင်း run ပါတယ်။ ဒါကို non-blocking (မပိတ်ဆို့တဲ့) ပုံစံလို့ ခေါ်ပါတယ်။
+3. တတိယ ဥပမာမှာ `fast` က 10ms၊ `late` က 200ms မှာ ရောက်ပါတယ်။ `select` က အရင်ရောက်တဲ့ `fast` ကို ယူပြီး ပြီးပါတယ်။ `late` ကို ပို့မယ့် goroutine ကတော့ လက်ခံမယ့်သူ မရှိလို့ ထာဝရ ပိတ်မိနေပါတယ်။ ဒါက goroutine leak ပါ (9.7)။ ဒီ program က main ပြီးတာနဲ့ ရပ်သွားလို့ ပြဿနာ မမြင်ရပေမဲ့ server လို ကြာကြာ run တဲ့ program မှာ ဒီလို goroutine တွေ စုလာပါလိမ့်မယ်။ ဒါကြောင့် တကယ့် code မှာ context နဲ့ ရှင်းထားပါ။
+
+ဒီ program ကို run ရင် `timeout`၊ `ဘာမှ အဆင်သင့် မရှိသေးဘူး`၊ `fast` လို့ တစ်ကြောင်းစီ ထွက်ပါတယ်။ တတိယ ဥပမာမှာ delay ကို 10ms နဲ့ 200ms လို ကွာခြားချက်ကြီးအောင် ပေးထားတာက အချိန်ပေါ် မူတည်တဲ့ demo ရဲ့ ရလဒ်ကို တည်ငြိမ်စေချင်လို့ပါ။
+
+#### 10.5 context: ရပ်ခိုင်းခြင်း၊ deadline၊ request-scoped data
+
+**Context** ဆိုတာ "ဒီအလုပ်ကို ဘယ်အချိန်ထိပဲ လုပ်၊ အပေါ်ကလူက ပယ်ဖျက်ရင် ရပ်" ဆိုတဲ့ ပယ်ဖျက်ရေး signal ကို function တွေကြား ပို့ပေးတဲ့ object ပါ။ Backend မှာ အရမ်း အရေးကြီးပါတယ်။ ဥပမာ client က request ကို ဖျက်သွားရင် (browser ပိတ်လိုက်ရင်) database query ကို ဆက်မလုပ်ဘဲ ရပ်ဖို့ ဒီနည်းနဲ့ လုပ်ပါတယ်။
+
+ပထမ ဥပမာက deadline (အချိန်ကန့်သတ်ချက်) ပါတဲ့ context ပါ။
+
+```go
+// main.go
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+)
+
+func main() {
+	// 50ms ထက် ပိုကြာရင် ရပ်ဖို့ deadline ပါတဲ့ context
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel() // resource ပြန်ပေးဖို့ အမြဲ ခေါ်ရမယ်
+
+	select {
+	case <-time.After(time.Second): // ၁ စက္ကန့် ကြာတဲ့ အလုပ်ကို အတုလုပ်ထားတာ
+		fmt.Println("done")
+	case <-ctx.Done(): // deadline ကျော်ရင် ဒီ channel ပိတ်သွားတယ်
+		fmt.Println("ctx:", ctx.Err(), errors.Is(ctx.Err(), context.DeadlineExceeded))
+	}
+}
+```
+
+```text
+ctx: context deadline exceeded true
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `context.Background()` က ဘာမှ မပါတဲ့ အစပြု context ပါ။ ဒီကနေ ကိုယ့်လိုအပ်ချက်အတိုင်း `WithTimeout`၊ `WithCancel` စတာတွေနဲ့ ထပ်ဆင့် ဖန်တီးပါတယ်။
+2. `context.WithTimeout(parent, 50ms)` က context အသစ်နဲ့ `cancel` function ကို ပြန်ပေးပါတယ်။ 50ms ကျော်ရင် context က အလိုအလျောက် "ပယ်ဖျက်ပြီ" ဖြစ်သွားပါတယ်။
+3. `defer cancel()` ကို အမြဲ ခေါ်ပါ။ အလုပ်စောစောပြီးသွားရင်တောင် context ကို ပြန်ရှင်းပေးမှ ထိန်းထားတဲ့ resource တွေ လွတ်ပါတယ်။ မခေါ်ရင် `go vet` က သတိပေးပါတယ်။
+4. `ctx.Done()` က channel တစ်ခုပါ။ ပယ်ဖျက်ခံရတဲ့အခါ (deadline ကျော်၊ ဒါမှမဟုတ် `cancel()` ခေါ်) ဒီ channel ပိတ်သွားပါတယ်။ ပိတ်ပြီးသား channel က ချက်ချင်း ဖတ်လို့ရတာမို့ (9.4) `select` ရဲ့ `<-ctx.Done()` case က အဆင်သင့် ဖြစ်သွားပါတယ်။
+5. `ctx.Err()` က ဘာကြောင့် ရပ်လဲ ဆိုတာ ပြောပါတယ်။ deadline ကျော်လို့ဆိုရင် `context.DeadlineExceeded`၊ `cancel()` ခေါ်လို့ဆိုရင် `context.Canceled` ပါ။ ဒီ error ကို `errors.Is` နဲ့ စစ်နိုင်ပါတယ် (အခန်း 7)။
+
+ဒီ program ကို run ရင် `ctx: context deadline exceeded true` တစ်ကြောင်းပဲ ထွက်ပါတယ်။ `time.After(time.Second)` မပြီးခင် 50ms မှာ `ctx.Done()` က အရင် အဆင်သင့် ဖြစ်လို့ `done` မထွက်ပါဘူး။
+
+ဒုတိယ ဥပမာက အလုပ်လုပ်နေတဲ့ goroutine ကို `cancel()` နဲ့ ရပ်ခိုင်းတာပါ။ Generator တစ်ခုက ၁ ကနေ အဆုံးမရှိ ထုတ်ပေးနေပါတယ်။ လုံလောက်ပြီဆိုရင် ရပ်ခိုင်းရပါမယ်။
+
+```go
+// main.go
+package main
+
+import (
+	"context"
+	"fmt"
+)
+
+// generate က ctx ကို စောင့်ကြည့်တယ်၊ ပယ်ဖျက်ရင် ထွက်သွားမယ် (goroutine leak မဖြစ်ဘူး)
+func generate(ctx context.Context) <-chan int {
+	out := make(chan int)
+	go func() {
+		defer close(out)
+		for i := 1; ; i++ {
+			select {
+			case out <- i: // လက်ခံမယ့်သူ ရှိရင် ပို့တယ်
+			case <-ctx.Done(): // ပယ်ဖျက်ရင် ထွက်တယ်
+				return
+			}
+		}
+	}()
+	return out
+}
+
+func main() {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	for v := range generate(ctx) {
+		fmt.Println(v)
+		if v == 3 {
+			cancel() // လုံလောက်ပြီ၊ generator ကို ရပ်ခိုင်း
+			break
+		}
+	}
+	fmt.Println("ပြီးပြီ:", ctx.Err())
+}
+```
+
+```text
+1
+2
+3
+ပြီးပြီ: context canceled
+```
+
+ဒီမှာ ပြဿနာက `main` က 3 ရပြီး loop ကနေ ထွက်သွားပေမဲ့ generator goroutine က `out <- 4` မှာ လက်ခံမယ့်သူ မရှိဘဲ ထာဝရ စောင့်နေမှာပါ (goroutine leak)။ `cancel()` ခေါ်လိုက်ရင် generator ရဲ့ `select` ထဲက `<-ctx.Done()` case အဆင်သင့်ဖြစ်ပြီး `return` လုပ်လို့ goroutine ရှင်းသွားပါတယ်။ ဒါကြောင့် "ကိုယ်စတင်တဲ့ goroutine တိုင်းမှာ ထွက်ပေါက် (ရပ်ဖို့ နည်းလမ်း) ပေးထားပါ" ဆိုတာ Go ရဲ့ အရေးကြီးတဲ့ စည်းကမ်းပါ။
+
+ဒီ generator program ကို run ရင် `1`၊ `2`၊ `3`၊ `ပြီးပြီ: context canceled` လို့ ထွက်ပါတယ်။ `cancel()` ခေါ်ပြီးနောက် `ctx.Err()` က `context canceled` ဖြစ်တာ မြင်ရပါတယ်။
+
+Context ကို သုံးတဲ့ Go community ရဲ့ စည်းကမ်း ၄ ချက်:
+
+- `ctx context.Context` ကို function ရဲ့ **ပထမ parameter** အဖြစ် ထားပါ၊ နာမည်ကို `ctx` လို့ပဲ ပေးပါ။
+- Struct ထဲမှာ context ကို မသိမ်းပါနဲ့။ parameter အနေနဲ့ပဲ ပို့ပါ။
+- `cancel()` ကို အမြဲ `defer` နဲ့ ခေါ်ပါ။
+- `context.WithValue` ကို request ID လို သေးသေးလေး (request-scoped) data အတွက်ပဲ သုံးပါ။ function ရဲ့ ပုံမှန် argument တွေကို ဒီထဲ ထည့်ပြီး ဝှက်မပို့ပါနဲ့။
+
+အခန်း 15 မှာ `WithValue` နဲ့ request ID ထည့်ပုံ၊ HTTP request ရဲ့ `r.Context()` ကို အောက်ဆီ ဆက်ပို့ပုံကို တွေ့ရပါမယ်။ အခန်း 16 မှာ ဒီ context ကို database query ဆီ ပို့ပါမယ်။
+
+#### 10.6 Concurrency ကို ဘယ်အချိန် သုံးမလဲ
+
+- **လိုမှ သုံးပါ။** Concurrency က bug အမျိုးအစား အသစ်တွေ (race၊ deadlock၊ leak) ယူလာပါတယ်။ Sequential code (တစ်ခုပြီးမှ တစ်ခု) နဲ့ လုံလောက်ရင် အဲဒီအတိုင်းပဲ ထားပါ။
+- Backend developer အနေနဲ့ HTTP server က request တစ်ခုချင်းစီကို goroutine တစ်ခုစီနဲ့ အလိုလို ကိုင်ပေးတာမို့ ကိုယ်တိုင် goroutine ရေးရတဲ့ အကြိမ် နည်းပါတယ်။ ဒါပေမဲ့ ဒါကြောင့်ပဲ **request အားလုံးက မျှဝေသုံးတဲ့ data** (cache၊ counter၊ map) ကို Mutex ဒါမှမဟုတ် atomic နဲ့ ကာကွယ်ဖို့ မရှောင်လို့ မရပါဘူး။
+- Go role တွေရဲ့ interview မှာ "worker pool ဆောက်ပြပါ"၊ "race condition ဘာကြောင့် ဖြစ်လဲ၊ ဘယ်လို ပြင်လဲ"၊ "context က ဘာအတွက်လဲ" ဆိုတဲ့ မေးခွန်းတွေ မကြာခဏ မေးပါတယ်။
+
+#### 10.7 Python နဲ့ နှိုင်းယှဉ်ချက်
+
+
+<table>
+  <thead>
+    <tr><th>ရည်ရွယ်ချက်</th><th>Python</th><th>Go</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>data ကို တစ်ယောက်ပဲ ပြင်ခွင့်</td><td><code>{"threading.Lock"}</code> / <code>{"asyncio.Lock"}</code></td><td><code>{"sync.Mutex"}</code></td></tr>
+    <tr><td>counter တိုးခြင်း</td><td>lock နဲ့ ပတ်ရတယ်</td><td><code>{"atomic.Int64"}</code></td></tr>
+    <tr><td>race ရှာတဲ့ tool</td><td>standard tool မရှိ</td><td><code>{"go run -race"}</code> / <code>{"go test -race"}</code></td></tr>
+    <tr><td>timeout နဲ့ စောင့်ခြင်း</td><td><code>{"asyncio.wait_for(...)"}</code></td><td><code>{"select"}</code> + <code>{"time.After"}</code> / <code>{"context.WithTimeout"}</code></td></tr>
+    <tr><td>အလုပ်ကို ရပ်ခိုင်းခြင်း</td><td><code>{"task.cancel()"}</code> (<code>{"CancelledError"}</code>)</td><td><code>{"cancel()"}</code> ခေါ်ပြီး <code>{"ctx.Done()"}</code> ကို စောင့်ကြည့်</td></tr>
+  </tbody>
+</table>
+
+
+#### အခန်း 10 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>ဘယ်အချိန် သုံးလဲ</th><th>မမှတ်ရင် ဖြစ်မှာ</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Race condition</td><td>goroutine တစ်ခုထက်ပိုပြီး တူညီတဲ့ data ကို တစ်ပြိုင်နက် ပြင်တဲ့အခါ ဖြစ်တတ်တာ</td><td>ရလဒ် မှန်မှန် မထွက်ဘဲ run တိုင်း ကွဲ၊ <code>{"go run -race"}</code> နဲ့ ရှာ</td></tr>
+    <tr><td><code>{"sync.Mutex"}</code></td><td>data တစ်ခုကို တစ်ယောက်ပဲ ပြင်ခွင့်ပေးချင်တဲ့အခါ (<code>{"Lock"}</code> / <code>{"defer Unlock"}</code>)</td><td><code>{"Unlock"}</code> မေ့ရင် တခြား goroutine တွေ ထာဝရ စောင့်</td></tr>
+    <tr><td><code>{"sync/atomic"}</code></td><td>ကိန်းဂဏန်း တစ်ခုတည်းကို တိုး/လျှော့ရုံပဲ လိုတဲ့အခါ</td><td>ရိုးရိုး <code>{"n++"}</code> နဲ့ race</td></tr>
+    <tr><td><code>{"select"}</code></td><td>channel အများကို တပြိုင်နက် စောင့်ချင်တဲ့အခါ၊ timeout ထည့်ချင်တဲ့အခါ</td><td>channel တစ်ခုမှာပဲ ပိတ်မိနေ</td></tr>
+    <tr><td><code>{"context"}</code></td><td>request တစ်ခုကို ပယ်ဖျက်ဖို့၊ deadline ပေးဖို့</td><td>goroutine တွေ ရပ်ခိုင်းလို့ မရဘဲ leak</td></tr>
+  </tbody>
+</table>
+
+
+**အခန်း 10 စကားလုံး ရှင်းလင်းချက်:** Race condition (data တစ်ခုကို goroutine များစွာ တပြိုင်နက် ပြင်လို့ ရလဒ် မသေချာတဲ့ အခြေအနေ)၊ Mutex (mutual exclusion၊ တစ်ကြိမ်မှာ တစ်ယောက်ပဲ ဝင်ခွင့်ပေးတဲ့ သော့)၊ Atomic (ခွဲမရတဲ့ တစ်ဆင့်တည်း လုပ်ဆောင်ချက်)၊ Select (channel များစွာထဲက အဆင်သင့်ဖြစ်တာကို ရွေးတဲ့ ထုံးစံ)၊ Context (ပယ်ဖျက်ခြင်း၊ deadline တွေကို goroutine တွေဆီ လက်ဆင့်ကမ်းပေးတဲ့ တန်ဖိုး)၊ Deadline (ဒီအချိန်ထက် မကြာစေရ ဆိုတဲ့ ကန့်သတ်ချိန်)။
+
+#### 10.8 လေ့ကျင့်ခန်း
+
+1. 10.1 ရဲ့ race code ကို `go run -race .` နဲ့ run ပြီး warning ကို ဖတ်ကြည့်ပါ။ ပြီးရင် Mutex နဲ့ ပြင်ပြီး warning ပျောက်တာ အတည်ပြုပါ။
+2. `map[string]int` ကို goroutine အများက တပြိုင်နက် ရေးကြည့်ပါ (`concurrent map writes` ဖြစ်တာ မြင်ရပါမယ်)။ ပြီးရင် `sync.Mutex` နဲ့ ပတ်ထားတဲ့ `SafeMap` struct ရေးပါ။ `Set` နဲ့ `Get` method နှစ်ခု ပါရပါမယ်။
+3. `select` နဲ့ channel နှစ်ခုကို စောင့်ပြီး အရင်ရောက်တာကို ရွေးတဲ့ program ရေးပါ။ `time.After` နဲ့ delay ကွဲပြားအောင် ပေးပါ။
+4. `context.WithCancel` သုံးပြီး ထာဝရ ပို့နေတဲ့ generator goroutine ကို `cancel()` နဲ့ ရပ်ခိုင်းပါ။ `cancel()` မခေါ်ဘဲ run ရင် ဘာကွာလဲ စဉ်းစားပါ။
+5. `context.WithTimeout` ကို 2 စက္ကန့် ထားပြီး `time.Sleep(3 * time.Second)` လုပ်တဲ့ function ကို ခေါ်ကြည့်ပါ။ `ctx.Err()` ကို print ထုတ်ပါ။
+
+လေ့ကျင့်ခန်းတွေရဲ့ မျှော်လင့်ရလဒ် (ကိုယ်တိုင်လုပ်ပြီးမှ ကြည့်ပါ): (၁) Mutex နဲ့ ပြင်ပြီးနောက် `go run -race .` မှာ warning မပေါ်ဘဲ `1000` ထွက်။ (၂) ကာကွယ်မထားတဲ့ map မှာ `fatal error: concurrent map writes`၊ `SafeMap` နဲ့ `1000 999 true`။ (၃) အရင်ရောက်တဲ့ channel ရဲ့ တန်ဖိုးကို print။ (၄) `1`၊ `2`၊ `3` ပြီးရင် `context canceled`။ (၅) `context deadline exceeded` ကို ၂ စက္ကန့် ကျော်တဲ့အခါ print (စမ်းတုန်းက အချိန်ကို 2s လို့ တိုင်းရတယ်)။
+
+**ကိုယ့်ကိုယ်ကို မေးပါ:** `n++` က ဘာကြောင့် goroutine အများနဲ့ဆို မှားနိုင်သလဲ ၃ ဆင့်နဲ့ ရှင်းပြနိုင်ပါသလား။ Counter တစ်ခုအတွက် `atomic` နဲ့ `Mutex` ဘယ်ဟာကို ရွေးမလဲ၊ ဘာကြောင့်လဲ။ ကိုယ်စတင်တဲ့ goroutine တစ်ခုချင်းစီကို "ဘယ်လို ရပ်မလဲ" ဆိုတာ ဘာကြောင့် စဉ်းစားထားရမလဲ။

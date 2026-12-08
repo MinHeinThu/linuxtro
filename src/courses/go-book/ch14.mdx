@@ -1,0 +1,251 @@
+### အခန်း 14: JSON, Validation နဲ့ Error → Status
+
+API တစ်ခုရဲ့ အလုပ်အများစုက JSON လက်ခံတယ်၊ စစ်ဆေးတယ်၊ ပြန်ပို့တယ်၊ တစ်ခုခုမှားရင် မှန်တဲ့ status code ပေးတယ်ဆိုတဲ့ အလုပ်တွေပါ။ ဒီအခန်းမှာ ဒါတွေကို စနစ်တကျ တည်ဆောက်ပါမယ်။
+
+#### 14.1 `encoding/json` အခြေခံ
+
+`Marshal` (struct → JSON စာသား) နဲ့ `Unmarshal` (JSON → struct) ပါ။ **Struct tag** (field နောက်မှာ ရေးတဲ့ `json:"..."` ဆိုတဲ့ အမှတ်အသား) က JSON ထဲက key နာမည်ကို သတ်မှတ်ပေးပါတယ်။
+
+```go
+// main.go
+type User struct {
+	Name     string   `json:"name"`          // key အမည်ကို lowercase လုပ်
+	Age      int      `json:"age,omitempty"` // 0 ဆိုရင် JSON ထဲမှာ မထည့်ဘူး
+	password string   // lowercase = unexported → JSON က မမြင်ဘူး (အခန်း 5 က အချက်)
+	Tags     []string `json:"tags"`
+	Nick     *string  `json:"nick"`         // pointer: nil ဆို null ဖြစ်မယ်
+}
+
+u := User{Name: "Kio", password: "x"}
+b, _ := json.Marshal(u)
+fmt.Println(string(b))
+```
+
+အမှန်တကယ် run ရလဒ်:
+
+```
+{"name":"Kio","tags":null,"nick":null}
+```
+
+သတိပြုစရာ ၂ ချက်: (၁) `age` (တန်ဖိုး 0 + `omitempty`) နဲ့ `password` (unexported) က JSON ထဲမှာ မပါပါဘူး။ (၂) nil slice က `null` ဖြစ်ပြီး `[]` မဟုတ်ပါဘူး။ Frontend က `.map()` လုပ်ရင် crash ဖြစ်တတ်တဲ့ အမှားပါ။ `Tags: []string{}` လို့ ထားရင်တော့ `"tags": []` ဖြစ်ပါမယ်။
+
+အမှားပါရင် Unmarshal က error ပြတယ်:
+
+```go
+var v User
+err := json.Unmarshal([]byte(`{"name":"A","age":"x"}`), &v)
+fmt.Println(err)
+// json: cannot unmarshal string into Go struct field User.age of type int
+```
+
+`json.Unmarshal` က struct မသတ်မှတ်ဘဲ `any` / `map[string]any` ထဲကို ထည့်လို့ရပါတယ်။ ဒါပေမဲ့ ဂဏန်းတွေက `float64` ဖြစ်သွားပါတယ် (`%T` နဲ့ ကြည့်ရင် `float64` ပြပါတယ်)၊ type ကိုလည်း ကိုယ်တိုင်စစ်ရပါတယ်။ ဒါကြောင့် JSON ပုံစံ သိပြီးသားဆိုရင် struct နဲ့ပဲ သုံးပါ။
+
+> Python (Pydantic) နဲ့ နှိုင်းယှဉ်ရင် Pydantic `BaseModel` က struct၊ tag၊ validation အားလုံးကို တစ်ခါတည်း လုပ်ပေးပါတယ်။ Go မှာတော့ JSON ပြောင်းတာကို struct tag က လုပ်ပြီး validation ကို ကိုယ်တိုင်ရေးရပါတယ် (14.4)။ ကုဒ်ပိုရှည်ပေမဲ့ ဘာတွေဖြစ်နေလဲ မျက်စိနဲ့ ရှင်းရှင်းမြင်ရတာက အကျိုးပါ။ Rust (serde) မှာတော့ `#[derive(Deserialize)]` က struct tag နဲ့ အဓိပ္ပာယ်တူပါတယ်။ ကွာတာက serde က compile time မှာ code generate လုပ်ပြီး Go က runtime မှာ reflection သုံးတာပါ။
+
+#### 14.2 Response ပြန်တဲ့ helper
+
+Handler တိုင်းမှာ `Content-Type` + `WriteHeader` + `Encode` ကို အကြိမ်ကြိမ်မရေးဘဲ helper တစ်ခုထဲ ထည့်ပါ:
+
+```go
+// internal/httpapi/json.go
+type errorBody struct {
+	Error string `json:"error"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status) // header ကို body မရေးမီထိ ပေးရမယ် (13.5)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, errorBody{Error: msg})
+}
+```
+
+Error အမျိုးအစားအားလုံးကို `{"error": "..."}` ပုံစံတူတူ ပြန်တာက client အတွက် လွယ်ပါတယ်။
+
+#### 14.3 Request body ကို ဂရုစိုက်ပြီး ဖတ်ပါ
+
+လူအများက `json.NewDecoder(r.Body).Decode(&x)` လို့ပဲ ရေးကြပါတယ်။ ဒါပေမဲ့ ဒီလိုရေးရင် ပြဿနာ ၃ ခု ရှိပါတယ်။ အောက်က helper က တစ်ခုချင်းစီကို ကာကွယ်ပေးပါတယ်:
+
+```go
+// internal/httpapi/json.go
+func readJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // (1) 1 MiB ထက်ကြီးရင် ပိတ်
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()                   // (2) သိမရတဲ့ field ပါရင် error
+	if err := dec.Decode(dst); err != nil {
+		var syn *json.SyntaxError
+		var typ *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &syn):
+			return fmt.Errorf("malformed JSON at position %d", syn.Offset)
+		case errors.As(err, &typ):
+			return fmt.Errorf("field %q must be %s", typ.Field, typ.Type)
+		default:
+			return fmt.Errorf("invalid request body: %v", err)
+		}
+	}
+	if dec.More() {                               // (3) JSON စာ ၂ ခုပါရင် error
+		return errors.New("body must contain a single JSON object")
+	}
+	return nil
+}
+```
+
+(၁) `MaxBytesReader` က body အကြီးကြီး ပို့လာရင် memory မပြည့်အောင် ကာကွယ်ပါတယ်။ (၂) `DisallowUnknownFields` က `{"title":"x","admin":true}` လို မသိတဲ့ field ပါတဲ့ JSON ကို တိတ်တိတ်လေး လက်ခံမသွားအောင် တားပါတယ်။ (၃) `dec.More()` က `{...} {...}` လို JSON နှစ်ခု ဆက်ပါလာတာကို တားပါတယ်။
+
+အမှန်တကယ် ပို့ကြည့်တဲ့ ရလဒ်တွေ (Postgres server နဲ့ စမ်းထားတာ):
+
+```
+$ curl -s -X POST localhost:18080/tasks -d '{"title":123}'
+{"error":"field \"title\" must be string"}
+
+$ curl -s -X POST localhost:18080/tasks -d '{"title":"x","admin":1}'
+{"error":"invalid request body: json: unknown field \"admin\""}
+
+$ curl -s -X POST localhost:18080/tasks -d '{"title":"a"} {"title":"b"}'
+{"error":"body must contain a single JSON object"}
+
+$ curl -s -X POST localhost:18080/tasks -d '{"title":'
+{"error":"invalid request body: unexpected EOF"}
+```
+
+နောက်ဆုံး curl ရလဒ်ကို သတိထားကြည့်ပါ — body ကို အလယ်မှာ ဖြတ်ပြီး ပို့ရင် `SyntaxError` မဟုတ်ဘဲ `unexpected EOF` ပြပါတယ်။ ဒါက တကယ် ထွက်လာတဲ့ ရလဒ်အတိုင်းပါ။ Client ကို 400 ပြန်တာက မှန်ပါတယ်၊ ဒါပေမဲ့ message ကို ပိုရှင်းအောင် `errors.Is(err, io.ErrUnexpectedEOF)` case ထည့်ပြီး ပြင်လို့ရပါတယ် (လေ့ကျင့်ခန်း 3)။
+
+#### 14.4 Validation — 400 နဲ့ 422 ခွဲပါ
+
+- **400 Bad Request** — JSON ကိုတော့ မဖတ်နိုင်လို့ (ပုံစံ မှား၊ type မှား)
+- **422 Unprocessable Entity** — JSON ကို ဖတ်နိုင်ပေမယ့် **အကြောင်းအရာ မသင့်လျော်** (ဥပမာ title ဗလာ)။ FastAPI ကလည်း ဒီပုံစံပဲ သုံးပါတယ်။
+
+```go
+// internal/httpapi/handlers.go
+type createRequest struct {
+	Title string `json:"title"`
+}
+
+func (c createRequest) validate() string {
+	t := strings.TrimSpace(c.Title)
+	switch {
+	case t == "":
+		return "title is required"
+	case len([]rune(t)) > 200: // rune နဲ့ တွက် — byte မဟုတ် (အခန်း 2: မြန်မာစာက 3 bytes)
+		return "title must be at most 200 characters"
+	}
+	return ""
+}
+
+func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
+	var req createRequest
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if msg := req.validate(); msg != "" {
+		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	t, err := a.store.Create(r.Context(), strings.TrimSpace(req.Title))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Location", "/tasks/"+strconv.FormatInt(t.ID, 10))
+	writeJSON(w, http.StatusCreated, t)
+}
+```
+
+`len([]rune(t))` အစား `len(t)` နဲ့ ရေးရင် မြန်မာစာလုံး ၁၀၀ လုံးကို ၃၀၀ အဖြစ် တွက်မိပါမယ်။ ဒါက အခန်း 2 မှာ မြင်ခဲ့တဲ့ အချက်ပါပဲ။ ဒါကြောင့် မြန်မာစာနဲ့ test စမ်းထားပါတယ် (အခန်း 18)။
+
+PATCH အတွက် pointer field:
+
+```go
+// PATCH body အတွက်
+type updateRequest struct {
+	Done *bool `json:"done"` // *bool: "မပါဘူး" (nil) နဲ့ "false" ကို ခွဲခြားလို့ရတယ်
+}
+```
+
+`Done bool` လို့ ရေးရင် body `{}` နဲ့ `{"done":false}` ကို မခွဲနိုင်တော့ပါဘူး၊ zero value (အခန်း 2) က `false` မို့ပါ။ ဒါကြောင့် `*bool` ကို သုံးပါတယ်၊ `nil` ဆိုရင် 422 `done is required` ပြန်ပါတယ် (အခန်း 18 ရဲ့ updateTask handler မှာ ပါပါတယ်)။
+
+#### 14.5 Path parameter ကို စစ်ပါ
+
+```go
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "id must be a positive integer")
+		return 0, false
+	}
+	return id, true
+}
+```
+
+`(value, ok)` ပုံစံက အခန်း 3 က multiple return ကို ပြန်သုံးတာပါ။ `/tasks/abc` → 400၊ `/tasks/0` → 400 ပါ (အမှန်တကယ် ရလဒ်: `{"error":"id must be a positive integer"}`)။
+
+#### 14.6 Domain error → HTTP status
+
+အခန်း 7 က `errors.Is` ကို ဒီနေရာမှာ အသုံးချပါတယ်။ Handler တွေက error အားလုံးကို ဒီတစ်နေရာတည်းမှာ HTTP status အဖြစ် ခွဲပြောင်းပါမယ်:
+
+```go
+// internal/httpapi/handlers.go
+func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, task.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	// အမှန်တကယ် error ကို log ထဲမှာပဲ မြင်ရမယ်၊ client ကို မပြဘူး (SQL လို အတွင်းသတင်း မပေါက်ကြားစေဖို့)
+	a.log.Error("request failed", "err", err, "path", r.URL.Path)
+	writeError(w, http.StatusInternalServerError, "internal server error")
+}
+```
+
+ဒီနေရာတစ်ခုတည်းမှာ ခွဲတာက `Store` (အခန်း 16) က `pgx.ErrNoRows` ကို `task.ErrNotFound` အဖြစ် ပြောင်းပေးထားလို့ handler က database ကို မသိဘဲ နေနိုင်လို့ပါ။ ဒါက Clean Architecture ရဲ့ အဓိကအချက်ပါ။
+
+#### လေ့ကျင့်ခန်း
+
+1. အခန်း 13 ရဲ့ server ထဲမှာ `POST /echo` ကို ထည့်ပါ။ `{"message":"..."}` ကို POST လုပ်ရင် အဲဒီအတိုင်း ပြန်ပေးရမယ် (`readJSON` နဲ့ `writeJSON` သုံးပါ)။
+2. `message` က 100 လုံးထက် မပိုရအောင် validate ရေးပါ။ မြန်မာစာလုံးအရေအတွက် မှန်အောင် rune နဲ့ တွက်ပါ။
+3. `readJSON` မှာ `io.ErrUnexpectedEOF` case ထည့်ပြီး `"request body ended unexpectedly"` လို့ ပြောင်းပါ၊ curl နဲ့ စမ်းပါ။
+4. `Done bool` အစား `*bool` မသုံးဘဲ `{}` ပို့ရင် ဘာထွက်လဲ စမ်းကြည့်ပြီး ဘာကြောင့် မမှန်တော့လဲ ရှင်းပြပါ။
+5. `Tags []string` ပါတဲ့ struct တစ်ခုရေးပြီး nil slice နဲ့ `[]string{}` ရဲ့ JSON ထုတ်ပုံကို နှိုင်းယှဉ်ပါ။
+
+လေ့ကျင့်ခန်းတွေရဲ့ မျှော်လင့်ရလဒ် (ကိုယ်တိုင်လုပ်ပြီးမှ ကြည့်ပါ): (၁) `POST /echo` ကို `{"message":"hi"}` နဲ့ ပို့ရင် status 200 နဲ့ `{"message":"hi"}` ပြန်ပါတယ်။ (၂) မြန်မာစာလုံး `မ` ကို ၁၀၀ ခါ ထပ်ထားတဲ့ message က 200 ဖြစ်ပြီး ၁၀၁ ခါဆိုရင် 422 `message must be at most 100 characters` ပါ။ Byte နဲ့ တွက်ရင် ၁၀၀ လုံးကတောင် ၃၀၀ ဖြစ်လို့ မှားမှာပါ။ (၃) `{"message":` လို ဖြတ်ပို့ရင် 400 နဲ့ `request body ended unexpectedly` ပါ။ (၄) `Done bool` နဲ့ `{}` ပို့ရင် `{"done":false}` ပြန်ပြီး "done မပါဘူး" ဆိုတာ မသိတော့ပါဘူး။ `*bool` နဲ့ဆိုရင် 422 `done is required` ပါ၊ `{"done":false}` ကတော့ 200 ပါ။ (၅) `Tags` က nil ဆို `{"tags":null}`၊ `[]string{}` ဆို `{"tags":[]}` ပါ။ ဒီရလဒ်တွေကို curl နဲ့ တကယ် ပို့ကြည့်ပြီး ရထားတာပါ။
+
+### အခန်း 14 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>မှတ်ထားရမယ့်အချက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>JSON ပြောင်းခြင်း</td><td><code>{"json.Marshal"}</code> / <code>{"Unmarshal"}</code>၊ struct tag နဲ့ key နာမည်သတ်မှတ်၊ lowercase field က JSON မှာ မပါ</td></tr>
+    <tr><td>nil slice</td><td><code>{"null"}</code> ဖြစ်၊ <code>{"[]string{}"}</code> က <code>{"[]"}</code></td></tr>
+    <tr><td>Request ဖတ်ခြင်း</td><td><code>{"MaxBytesReader"}</code>၊ <code>{"DisallowUnknownFields"}</code>၊ <code>{"dec.More()"}</code> နဲ့ ကာကွယ်</td></tr>
+    <tr><td>400 နဲ့ 422</td><td>400 က JSON ဖတ်မရ၊ 422 က ဖတ်ရပေမဲ့ အကြောင်းအရာ မသင့်</td></tr>
+    <tr><td>PATCH field</td><td><code>{"*bool"}</code> နဲ့ "မပါ" နဲ့ "false" ကို ခွဲ</td></tr>
+    <tr><td>Error → status</td><td><code>{"errors.Is"}</code> နဲ့ domain error ကို status အဖြစ် တစ်နေရာတည်းမှာ ပြောင်း၊ အတွင်း error ကို client မပြ</td></tr>
+  </tbody>
+</table>
+
+
+### အခန်း 14 စကားလုံးရှင်းလင်းချက်
+
+
+<table>
+  <thead>
+    <tr><th>စကားလုံး</th><th>အဓိပ္ပာယ်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>marshal / unmarshal</td><td>struct ကို JSON စာသားအဖြစ် / JSON ကို struct အဖြစ် ပြောင်းတာ</td></tr>
+    <tr><td>struct tag</td><td>field နောက်က <code>{"json:\"...\""}</code> လို အမှတ်အသား</td></tr>
+    <tr><td>validation</td><td>ဝင်လာတဲ့ data က စည်းကမ်းနဲ့ ကိုက်လား စစ်တာ</td></tr>
+    <tr><td>422</td><td>JSON မှန်ပေမဲ့ အကြောင်းအရာ မသင့်လျော်လို့ ငြင်းတဲ့ status</td></tr>
+    <tr><td>Location header</td><td>ဖန်တီးပြီး resource ရဲ့ လိပ်စာကို ပြတဲ့ response header</td></tr>
+  </tbody>
+</table>
+
+
+ကိုယ့်ကိုယ်ကို မေးပါ: JSON body ဖတ်တဲ့အခါ 400 နဲ့ 422 ကို ဘာကြောင့် ခွဲသုံးသင့်လဲ။ `done` ကို `bool` အစား `*bool` လုပ်ရတဲ့ အကြောင်းကို ကိုယ့်စကားနဲ့ ရှင်းပြပါ။ Pydantic က ဒီအလုပ်ကို ဘယ်လို လုပ်ပေးလဲ၊ Go မှာ ကိုယ်တိုင်လုပ်ရတာက ဘာကို ပိုမြင်စေလဲ။

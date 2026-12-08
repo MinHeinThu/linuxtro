@@ -1,0 +1,320 @@
+### အခန်း 12: Testing
+
+Go မှာ test ရေးဖို့ framework အပို မလိုပါဘူး။ `testing` package က standard library ထဲမှာ ပါပြီးသားဖြစ်ပြီး `go test` command ကလည်း Go toolchain ထဲမှာ ပါပြီးသားပါ။ Python မှာ `pytest` ကို သပ်သပ် install လုပ်ရသလို မလုပ်ရပါဘူး။ Backend အလုပ်ရှာတဲ့အခါ test ရေးတတ်တာက interview ရော code review ရောမှာ အရေးကြီးပါတယ်။ ဒီအခန်းပြီးရင် test ရေးတတ်မယ်၊ table-driven test ပုံစံကို သုံးတတ်မယ်၊ interface ကို အတု (fake) နဲ့ အစားထိုးပြီး test လုပ်တတ်မယ်၊ benchmark နဲ့ coverage ကို ဖတ်တတ်ပါမယ်။
+
+#### 12.1 ပထမ test
+
+Test ရေးဖို့ စည်းကမ်း ၃ ချက် ရှိပါတယ်။
+
+- Test file နာမည်က `_test.go` နဲ့ ဆုံးရပါမယ် (ဥပမာ `calc_test.go`)။
+- Test function နာမည်က `Test` နဲ့ စပြီး `func TestXxx(t *testing.T)` ပုံစံ ဖြစ်ရပါမယ်။
+- `t.Errorf` က fail လို့ မှတ်ပြီး ဆက် run ပါတယ်။ `t.Fatalf` က fail လို့ မှတ်ပြီး ဒီ test ကို ချက်ချင်း ရပ်ပါတယ်။
+
+အောက်က `calc` package ကို test လုပ်ကြည့်ပါမယ်။ Folder အသစ်တစ်ခုထဲမှာ `go mod init example.com/calc` ပြီးမှ ဖိုင်တွေ ရေးပါ (အခန်း 1)။
+
+```go
+// calc.go
+package calc
+
+import "errors"
+
+// ErrDivZero ကို package-level error အဖြစ် ကြေညာထားတာမို့ test က errors.Is နဲ့ စစ်လို့ရတယ်
+var ErrDivZero = errors.New("divide by zero")
+
+func Div(a, b int) (int, error) {
+	if b == 0 {
+		return 0, ErrDivZero
+	}
+	return a / b, nil
+}
+
+func Abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+```
+
+#### 12.2 Table-driven test: Go ရဲ့ စံပုံစံ
+
+**Table-driven test** ဆိုတာ test case တွေကို slice of struct တစ်ခုထဲ စုထားပြီး loop နဲ့ တစ်ခုချင်း run တာပါ။ Case အသစ် ထပ်ထည့်ချင်ရင် row တစ်ကြောင်းပဲ ထပ်ရေးရပါတယ်။ `t.Run` က case တစ်ခုချင်းစီကို နာမည်ပေးထားတဲ့ **subtest** အဖြစ် ခွဲပြပါတယ်။
+
+```go
+// calc_test.go
+package calc
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestAbs(t *testing.T) {
+	// test case တွေကို slice of struct တစ်ခုထဲ စုထားတယ်
+	tests := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{"positive", 5, 5},
+		{"negative", -5, 5},
+		{"zero", 0, 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Abs(tt.in); got != tt.want {
+				// input, got, want သုံးမျိုးလုံး ထည့်ရင် fail ဖြစ်တဲ့အခါ ချက်ချင်း နားလည်တယ်
+				t.Errorf("Abs(%d) = %d, want %d", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDiv(t *testing.T) {
+	tests := []struct {
+		name    string
+		a, b    int
+		want    int
+		wantErr error // error မဖြစ်သင့်ရင် nil
+	}{
+		{"normal", 10, 2, 5, nil},
+		{"truncates", 7, 2, 3, nil}, // integer စားခြင်းက ဒသမကို ဖြတ်ပစ်တယ်
+		{"divide by zero", 1, 0, 0, ErrDivZero},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Div(tt.a, tt.b)
+			if !errors.Is(err, tt.wantErr) { // errors.Is(nil, nil) က true ပါ
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("Div(%d, %d) = %d, want %d", tt.a, tt.b, got, tt.want)
+			}
+		})
+	}
+}
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `tests` slice ထဲက struct တစ်ခုချင်းစီက test case တစ်ခုပါ။ `name` က subtest နာမည်၊ `in` က input၊ `want` က မျှော်လင့်တဲ့ ရလဒ်ပါ။
+2. `for _, tt := range tests` နဲ့ case တွေကို တစ်ခုချင်း loop လုပ်ပြီး `t.Run(tt.name, ...)` ထဲမှာ စစ်ပါတယ်။ Go 1.22 ကစပြီး loop variable က အကြိမ်တိုင်း အသစ်ဖြစ်လို့ `tt` ကို closure ထဲ တိုက်ရိုက် သုံးလို့ရပါတယ် (အခန်း 3)။
+3. `TestDiv` မှာ `wantErr` field ပါတာကြောင့် "error မဖြစ်သင့်ရင် nil၊ ဖြစ်သင့်ရင် ဘယ် error" ဆိုတာကို case တစ်ကြောင်းထဲမှာ ပြောနိုင်ပါတယ်။ `errors.Is` က အခန်း 7 မှာ သင်ခဲ့တဲ့ error ကို ရှာပြီး နှိုင်းယှဉ်တဲ့ နည်းပါ။
+4. `t.Fatalf` ကို error စစ်တဲ့နေရာမှာ သုံးထားပါတယ်။ Error မှားနေရင် `got` ကို ဆက်စစ်လို့ အဓိပ္ပာယ် မရှိလို့ ချက်ချင်း ရပ်တာပါ။
+
+`go test -v ./...` နဲ့ run ရင် ဒီလို ထွက်ပါတယ်။
+
+```text
+=== RUN   TestAbs
+=== RUN   TestAbs/positive
+=== RUN   TestAbs/negative
+=== RUN   TestAbs/zero
+--- PASS: TestAbs (0.00s)
+    --- PASS: TestAbs/positive (0.00s)
+    --- PASS: TestAbs/negative (0.00s)
+    --- PASS: TestAbs/zero (0.00s)
+=== RUN   TestDiv
+=== RUN   TestDiv/normal
+=== RUN   TestDiv/truncates
+=== RUN   TestDiv/divide_by_zero
+--- PASS: TestDiv (0.00s)
+    --- PASS: TestDiv/normal (0.00s)
+    --- PASS: TestDiv/truncates (0.00s)
+    --- PASS: TestDiv/divide_by_zero (0.00s)
+PASS
+ok  	example.com/calc	0.003s
+```
+
+Subtest နာမည်ထဲက space ကို `_` နဲ့ အစားထိုးပြီး ပြတာ (`divide_by_zero`) ကို သတိထားပါ။ တမင် မှားအောင် `{"negative", -5, 4}` လို့ ပြောင်းကြည့်ရင် ဒီလို ပြပါတယ်။
+
+```text
+--- FAIL: TestAbs (0.00s)
+    --- FAIL: TestAbs/negative (0.00s)
+        calc_test.go:25: Abs(-5) = 5, want 4
+FAIL
+```
+
+မှားတဲ့ subtest နာမည်၊ ဖိုင်နဲ့ line နံပါတ်၊ ရလာတဲ့တန်ဖိုးနဲ့ မျှော်လင့်တဲ့တန်ဖိုးကို တိတိကျကျ ပြပါတယ်။ ဒါက table-driven နဲ့ `t.Run` ရဲ့ အကျိုးပါ။
+
+Python နဲ့ နှိုင်းယှဉ်ရင် `pytest.mark.parametrize` နဲ့ အတွေးတူပါတယ်။ ဒါပေမဲ့ Go မှာ `assert` keyword မရှိပါဘူး။ `if got != want { t.Errorf(...) }` ကို ကိုယ်တိုင် ရေးရပါတယ်။ စာများတယ်လို့ ထင်ရပေမဲ့ magic မပါလို့ ဖတ်ရလွယ်တယ်ဆိုတာ Go ရဲ့ ရွေးချယ်မှုပါ။
+
+#### 12.3 အသုံးများတဲ့ command များ
+
+
+<table>
+  <thead>
+    <tr><th>Command</th><th>လုပ်တာ</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>{"go test ./..."}</code></td><td>module တစ်ခုလုံးရဲ့ test အားလုံး run</td></tr>
+    <tr><td><code>{"go test -run TestAbs"}</code></td><td>နာမည်ကိုက်တဲ့ test ပဲ run</td></tr>
+    <tr><td><code>{"go test -v"}</code></td><td>အသေးစိတ် output ပြ</td></tr>
+    <tr><td><code>{"go test -cover"}</code></td><td>coverage % ပြ (ဥပမာ <code>{"coverage: 100.0% of statements"}</code>)</td></tr>
+    <tr><td><code>{"go test -race"}</code></td><td>race detector နဲ့ run (အခန်း 10)</td></tr>
+    <tr><td><code>{"go test -bench=. -run='^$'"}</code></td><td>benchmark ပဲ run (ရိုးရိုး test မ run)</td></tr>
+  </tbody>
+</table>
+
+
+**Coverage** ဆိုတာ test က code ရဲ့ statement ဘယ်နှစ်ရာခိုင်နှုန်းကို run မိလဲ ဆိုတဲ့ တိုင်းတာချက်ပါ။ ဥပမာ code သေးသေးလေးမို့ ဒီ module က 100% ရပါတယ်။ ဒါပေမဲ့ တကယ့် project မှာ 100% ကို တမင် လိုက်မရှာပါနဲ့။ ၇၀–၈၀% ရှိပြီး အရေးကြီးတဲ့ logic (error path အပါအဝင်) ကို ဖုံးထားရင် လုံလောက်ပါတယ်။ ကျန် ၂၀% ကို လိုက်တာက ပြန်ရတဲ့တန်ဖိုး နည်းတဲ့ အချိန်သုံးမှု ဖြစ်တတ်ပါတယ်။
+
+#### 12.4 Benchmark
+
+**Benchmark** ဆိုတာ function တစ်ခုကို အကြိမ်များစွာ run ပြီး တစ်ကြိမ်ကို ဘယ်လောက်ကြာလဲ တိုင်းတဲ့ test ပါ။ Go 1.24 မှာ `b.Loop()` ကို သုံးပါတယ် (အရင်ကတော့ `for i := 0; i < b.N; i++` ကို သုံးခဲ့ပါတယ်)။ `calc_test.go` ရဲ့ အောက်ဆုံးမှာ ဒီ function ကို ထပ်ထည့်ပါ။
+
+```go
+// calc_test.go (ဆက်)
+func BenchmarkAbs(b *testing.B) {
+	for b.Loop() { // Go 1.24: benchmark framework က ကြိမ်ရေးကို ကိုယ်တိုင် ချိန်ညှိတယ်
+		Abs(-42)
+	}
+}
+```
+
+```text
+BenchmarkAbs-2   	777355640	         1.529 ns/op
+```
+
+အထက်က ဂဏန်းတွေက စက်တစ်လုံးစီမှာ ကွဲပါလိမ့်မယ်။ `ns/op` ဆိုတာ operation တစ်ခုကို nanosecond ဘယ်လောက် ကြာလဲ ဆိုတာပါ။ Optimization မလုပ်ခင် အရင် benchmark လုပ်ပါ။ ခန့်မှန်းချက်က မကြာခဏ မှားပါတယ်။
+
+#### 12.5 Helper နဲ့ interface အတု (fake)
+
+အခန်း 6 မှာ "interface ကို သုံးမယ့်နေရာမှာ ကြေညာပါ" လို့ ပြောခဲ့ပါတယ်။ ဒီအကြံက test မှာ အကျိုးပေးပါတယ်။ Database ကို တိုက်ရိုက် မသိဘဲ interface တစ်ခုနဲ့ လက်ခံထားရင် test မှာ **fake** (database အစစ်အစား သုံးတဲ့ ရိုးရိုး struct) ကို ထည့်ပေးလို့ရပါတယ်။ Mock library မလိုပါဘူး။
+
+```go
+// greet.go
+package calc
+
+import "fmt"
+
+type User struct {
+	ID   int
+	Name string
+}
+
+// UserStore ကို ဒီ package ထဲမှာ (သုံးမယ့်နေရာမှာ) ကြေညာထားတယ်၊ အခန်း 6
+type UserStore interface {
+	GetUser(id int) (User, error)
+}
+
+// Greeting က database အစစ်ကို မသိဘဲ UserStore ကိုပဲ သိတယ်
+func Greeting(s UserStore, id int) (string, error) {
+	u, err := s.GetUser(id)
+	if err != nil {
+		return "", fmt.Errorf("greeting: %w", err)
+	}
+	return "Hello, " + u.Name, nil
+}
+```
+
+```go
+// greet_test.go
+package calc
+
+import (
+	"errors"
+	"testing"
+)
+
+// fakeStore က database အစစ်အစား map ကို သုံးတဲ့ အတု (fake)
+type fakeStore struct {
+	users map[int]User
+}
+
+var errNotFound = errors.New("not found")
+
+func (f fakeStore) GetUser(id int) (User, error) {
+	u, ok := f.users[id]
+	if !ok {
+		return User{}, errNotFound
+	}
+	return u, nil
+}
+
+// assertEqual က helper: t.Helper() ကြောင့် fail ရင် ခေါ်တဲ့ line ကို ပြတယ်
+func assertEqual(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestGreeting(t *testing.T) {
+	store := fakeStore{users: map[int]User{1: {ID: 1, Name: "Mya"}}}
+
+	got, err := Greeting(store, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, got, "Hello, Mya")
+
+	_, err = Greeting(store, 99)
+	if !errors.Is(err, errNotFound) {
+		t.Fatalf("err = %v, want errNotFound", err)
+	}
+}
+```
+
+အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `Greeting` က `UserStore` interface ကိုပဲ လက်ခံပါတယ်။ ဒါကြောင့် PostgreSQL ကို သုံးတဲ့ အစစ်အမှန်ဖြစ်ဖြစ်၊ test ထဲက `fakeStore` ဖြစ်ဖြစ် ဘာမှ ပြင်စရာ မလိုပါဘူး။
+2. `fakeStore` မှာ `GetUser` method ရှိတာနဲ့ `UserStore` ကို ကိုက်ညီပါတယ် (implicit satisfaction၊ အခန်း 6)။
+3. `assertEqual` ထဲက `t.Helper()` က "ဒီ function က helper ပါ" လို့ Go ကို ပြောတာပါ။ Fail ဖြစ်ရင် error line က helper ထဲက line မဟုတ်ဘဲ helper ကို ခေါ်တဲ့ line ကို ပြပါတယ်။ ဥပမာ `"Hello, Kyaw"` လို့ မှားရေးကြည့်ရင် `greet_test.go:39: got "Hello, Mya", want "Hello, Kyaw"` လို့ ပြပြီး 39 က `assertEqual(...)` ခေါ်တဲ့ line ပါ။
+4. `Greeting` က error ကို `%w` နဲ့ wrap ထားလို့ (အခန်း 7) test က `errors.Is(err, errNotFound)` နဲ့ အတွင်းက error ကို ပြန်ရှာနိုင်ပါတယ်။
+
+အခန်း 18 capstone မှာ ဒီပုံစံအတိုင်း `Store` interface ကို သုံးပြီး handler ကို test လုပ်ပါမယ်။
+
+#### 12.6 Python နဲ့ နှိုင်းယှဉ်ချက်
+
+
+<table>
+  <thead>
+    <tr><th>ရည်ရွယ်ချက်</th><th>Python (<code>{"pytest"}</code>)</th><th>Go (<code>{"testing"}</code>)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Test framework</td><td>install လုပ်ရ</td><td>standard library ထဲမှာ ပါပြီးသား</td></tr>
+    <tr><td>Test ရှာတဲ့ ပုံစံ</td><td><code>{"test_*.py"}</code>၊ <code>{"test_"}</code> နဲ့စတဲ့ function</td><td><code>{"*_test.go"}</code>၊ <code>{"Test"}</code> နဲ့စတဲ့ function</td></tr>
+    <tr><td>Check လုပ်ပုံ</td><td><code>{"assert a == b"}</code></td><td><code>{"if got != want { t.Errorf(...) }"}</code></td></tr>
+    <tr><td>Case များစွာ</td><td><code>{"@pytest.mark.parametrize"}</code></td><td>table-driven + <code>{"t.Run"}</code></td></tr>
+    <tr><td>Mock</td><td><code>{"unittest.mock"}</code></td><td>interface + fake struct</td></tr>
+  </tbody>
+</table>
+
+
+#### အခန်း 12 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>စည်းကမ်း</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Test ဖိုင်</td><td>နာမည်က <code>{"_test.go"}</code> နဲ့ ဆုံး</td></tr>
+    <tr><td>Test function</td><td><code>{"func TestXxx(t *testing.T)"}</code></td></tr>
+    <tr><td>မှားရင်</td><td><code>{"t.Errorf"}</code> (ဆက် run) / <code>{"t.Fatalf"}</code> (ချက်ချင်းရပ်)</td></tr>
+    <tr><td>Table-driven</td><td>case တွေကို slice ထဲ ထည့်ပြီး <code>{"for"}</code> နဲ့ run၊ <code>{"t.Run"}</code> နဲ့ subtest နာမည်ပေး</td></tr>
+    <tr><td>အသုံးများတဲ့ command</td><td><code>{"go test ./..."}</code>၊ <code>{"-v"}</code>၊ <code>{"-run"}</code>၊ <code>{"-cover"}</code>၊ <code>{"-race"}</code></td></tr>
+    <tr><td>Fake</td><td>interface ကို အသုံးပြုမယ့်နေရာမှာ ကြေညာပြီး test ထဲမှာ struct အတုနဲ့ အစားထိုး</td></tr>
+  </tbody>
+</table>
+
+
+**အခန်း 12 စကားလုံး ရှင်းလင်းချက်:** Test (code မှန်လားစစ်တဲ့ code)၊ Table-driven test (case တွေကို ဇယားလို စုပြီး တစ်ခုချင်း စစ်တဲ့ ပုံစံ)၊ Subtest (`t.Run` နဲ့ ခွဲထားတဲ့ test အပိုင်း)၊ Coverage (test က code ကို ဘယ်လောက်ရာခိုင်နှုန်း ထိတာလဲ)၊ Benchmark (code ကို ဘယ်လောက်မြန်လဲ တိုင်းတာတာ)၊ Fake (တကယ့်အစား test အတွက် လုပ်ထားတဲ့ အတု)။
+
+#### 12.7 Part 1 ပြီးပါပြီ၊ ဘယ်ကို ရောက်ပြီလဲ
+
+အခန်း 1–12 ပြီးတဲ့အခါ ဒါတွေကို တတ်ပါပြီ။ Go ရဲ့ syntax၊ struct နဲ့ interface၊ error handling၊ package နဲ့ module၊ goroutine နဲ့ channel နဲ့ context၊ generics ရဲ့ အခြေခံ၊ test ရေးတတ်မှု။ ဒါတွေက backend ရေးဖို့ လိုအပ်တဲ့ အခြေခံ အားလုံးပါ။ Part 2 မှာ ဒါတွေကို တကယ့် server တစ်ခုအဖြစ် ပေါင်းစပ်ပါမယ်။
+
+#### 12.8 လေ့ကျင့်ခန်း
+
+1. `TestDiv` မှာ `{"negative", -10, 2, -5, nil}` နဲ့ `{"zero numerator", 0, 5, 0, nil}` case နှစ်ခု ထပ်ထည့်ပါ။
+2. `Abs` ရဲ့ test ထဲမှာ `math.MinInt` ကို input အဖြစ် ထည့်ကြည့်ပါ (`import "math"` လိုမယ်)။ ဘာထွက်လဲ၊ ဘာကြောင့်လဲ (အခန်း 2 က overflow) ရှင်းပြပါ။ `Abs` ကို ဘယ်လို ပြင်လို့ရမလဲ စဉ်းစားပါ။
+3. အခန်း 10 ရဲ့ `SafeCounter` ကို `go test -race` နဲ့ test ရေးပါ။ goroutine 100 ခုနဲ့ `Inc()` ခေါ်ပြီး `Value()` က 100 ဖြစ်ကြောင်း စစ်ပါ။
+4. `UserStore` ကို implement လုပ်ပြီး အမြဲ error ပြန်တဲ့ `errStore` fake တစ်ခု ရေးပါ။ `Greeting` က အဲဒီ error ကို wrap ထားတာကို `errors.Is` နဲ့ စစ်တဲ့ test ရေးပါ။
+5. `go test -coverprofile=c.out` ပြီးရင် `go tool cover -html=c.out` နဲ့ မဖုံးတဲ့ line တွေကို browser မှာ ကြည့်ပါ။ `Div` ကနေ `if b == 0` ကို စစ်တဲ့ case ကို ဖယ်ကြည့်ရင် coverage ဘယ်လို ကျလဲ စမ်းပါ။
+
+လေ့ကျင့်ခန်းတွေရဲ့ မျှော်လင့်ရလဒ် (ကိုယ်တိုင်လုပ်ပြီးမှ ကြည့်ပါ): (၁) case အသစ်နှစ်ခုက pass ဖြစ်ရပါမယ်။ (၂) `Abs(math.MinInt)` က `-9223372036854775808` ပေးပါတယ်၊ အပေါင်းမဟုတ်ပါဘူး။ `int` မှာ အငယ်ဆုံးတန်ဖိုးရဲ့ အပေါင်းတန်ဖိုး မဆန့်လို့ `-x` လုပ်ရင် အခန်း 2 က wraparound ဖြစ်ပါတယ်။ (၃) `go test -race -v` မှာ `TestSafeCounter` pass ဖြစ်ပြီး race warning မပေါ်ပါဘူး။ (၄) `errStore` နဲ့ ခေါ်ရင် error က `greeting: boom` (အကယ်၍ `errStore` ကို `boom` ဆိုတဲ့ error ပြန်အောင် ရေးရင်) ဖြစ်ပြီး `errors.Is` က `true` ပေးပါတယ်။ (၅) `Div` ကို စစ်တဲ့ "divide by zero" case ကို ဖယ်ရင် coverage က `100.0%` ကနေ `83.3%` ကို ကျပါတယ်။ ဒီစာအုပ်ရဲ့ code နဲ့ run ကြည့်တုန်းက ရတဲ့ ရလဒ်တွေပါ။
+
+**ကိုယ့်ကိုယ်ကို မေးပါ:** Table-driven test ဟာ case တစ်ခုချင်းစီကို `if` တွေနဲ့ သပ်သပ်ရေးတာထက် ဘာကြောင့် ပိုကောင်းလဲ။ `Greeting` က `UserStore` interface ကို လက်ခံတာနဲ့ test လုပ်ရတာ ဘာကြောင့် လွယ်သွားလဲ။ Coverage 100% ရတာနဲ့ test ကောင်းတယ်လို့ ဘာကြောင့် မပြောနိုင်လဲ။

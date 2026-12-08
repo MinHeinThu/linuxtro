@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { BeyondBook, Warning } from "../components";
 import { CourseRichText, CourseTermsBar } from "../components/CourseRichText";
@@ -142,61 +142,69 @@ export function CoursePage() {
               <div style={{ margin: "18px 0" }}>{activeMod.diagram()}</div>
             ) : null}
 
-            <h3>Core Architecture &amp; Mental Model</h3>
-            <ul>
-              {activeMod.deepDiveMy.map((line) => (
-                <li key={line}>
-                  <CourseRichText text={line} />
-                </li>
-              ))}
-            </ul>
-
-            {activeMod.commands && activeMod.commands.length > 0 ? (
+            {activeMod.contentMdx ? (
+              <Suspense fallback={<p style={{ color: "var(--fg-2)" }}>Loading chapter…</p>}>
+                <activeMod.contentMdx />
+              </Suspense>
+            ) : (
               <>
-                <h3>Production Commands</h3>
-                <div style={{ display: "grid", gap: 10 }}>
-                  {activeMod.commands.map((c) => (
-                    <div
-                      key={c.cmd}
-                      style={{
-                        border: "1px solid var(--line)",
-                        borderRadius: "var(--radius-sm)",
-                        padding: "10px 14px",
-                        background: "var(--bg-2)",
-                      }}
-                    >
-                      <pre style={{ margin: "0 0 6px" }}>
-                        <code>{c.cmd}</code>
-                      </pre>
-                      <div style={{ fontSize: "0.9rem", color: "var(--fg-2)" }}>
-                        <CourseRichText text={c.noteMy} />
-                      </div>
-                    </div>
+                <h3>Core Architecture &amp; Mental Model</h3>
+                <ul>
+                  {activeMod.deepDiveMy.map((line) => (
+                    <li key={line}>
+                      <CourseRichText text={line} />
+                    </li>
                   ))}
-                </div>
+                </ul>
+
+                {activeMod.commands && activeMod.commands.length > 0 ? (
+                  <>
+                    <h3>Production Commands</h3>
+                    <div style={{ display: "grid", gap: 10 }}>
+                      {activeMod.commands.map((c) => (
+                        <div
+                          key={c.cmd}
+                          style={{
+                            border: "1px solid var(--line)",
+                            borderRadius: "var(--radius-sm)",
+                            padding: "10px 14px",
+                            background: "var(--bg-2)",
+                          }}
+                        >
+                          <pre style={{ margin: "0 0 6px" }}>
+                            <code>{c.cmd}</code>
+                          </pre>
+                          <div style={{ fontSize: "0.9rem", color: "var(--fg-2)" }}>
+                            <CourseRichText text={c.noteMy} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : null}
+
+                {activeMod.warningMy ? (
+                  <Warning title="Production Pitfall & Safety">
+                    <CourseRichText text={activeMod.warningMy} />
+                  </Warning>
+                ) : null}
+
+                {activeMod.beyondMy ? (
+                  <BeyondBook title="SRE / Cloud Engineer Best Practice">
+                    <CourseRichText text={activeMod.beyondMy} />
+                  </BeyondBook>
+                ) : null}
+
+                <h3>What to Keep ({activeMod.code})</h3>
+                <ul>
+                  {activeMod.keyPointsMy.map((pt) => (
+                    <li key={pt}>
+                      <CourseRichText text={pt} />
+                    </li>
+                  ))}
+                </ul>
               </>
-            ) : null}
-
-            {activeMod.warningMy ? (
-              <Warning title="Production Pitfall & Safety">
-                <CourseRichText text={activeMod.warningMy} />
-              </Warning>
-            ) : null}
-
-            {activeMod.beyondMy ? (
-              <BeyondBook title="SRE / Cloud Engineer Best Practice">
-                <CourseRichText text={activeMod.beyondMy} />
-              </BeyondBook>
-            ) : null}
-
-            <h3>What to Keep ({activeMod.code})</h3>
-            <ul>
-              {activeMod.keyPointsMy.map((pt) => (
-                <li key={pt}>
-                  <CourseRichText text={pt} />
-                </li>
-              ))}
-            </ul>
+            )}
 
             <div className="chapter-switcher-bar chapter-footer-nav">
               <button

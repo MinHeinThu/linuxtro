@@ -1,0 +1,748 @@
+### အခန်း 18: Capstone: Tasks API (Docker နဲ့)
+
+ဒီအခန်းမှာ အခန်း 13–17 က ကုဒ်အားလုံးကို တစ်ခုတည်း ပေါင်းပြီး၊ Docker ထဲ ထည့်ပြီး၊ test ရေးပါမယ်။ စာထဲက ကုဒ်တွေက အစကနေ ပြန်ရေးလို့ရအောင် အပြည့်အစုံ ထည့်ထားပါတယ်။
+
+#### 18.1 စတင်ပါ
+
+```bash
+mkdir tasks && cd tasks
+go mod init github.com/<သင့်ရဲ့ username>/tasks   # ဒီစာအုပ်မှာ github.com/kio/tasks သုံးထားတယ်၊ import path တွေကို ပြောင်းရမယ်
+go get github.com/jackc/pgx/v5@v5.7.6       # ဒီတစ်ခုတည်း dependency
+mkdir -p cmd/api internal/config internal/task internal/httpapi migrations
+```
+
+စမ်းသပ်ထားတာ: Go 1.24 နဲ့ `pgx` v5.7.6 ကို GitHub ကနေ တိုက်ရိုက်ဆွဲပြီး (`go.mod` / `go.sum` ပေါ်လာတာ တွေ့ရပါတယ်) build၊ test လုပ်ပြီး PostgreSQL 16 အစစ်နဲ့ run ထားပါတယ်။ ဒီစာအုပ်ရေးတဲ့ စက်မှာ ပုံမှန် Go module proxy ကို မသုံးနိုင်လို့ ဒီနည်းနဲ့ စမ်းခဲ့တာပါ၊ သင့်စက်မှာတော့ `go get` က ပုံမှန်အတိုင်း အလုပ်လုပ်ပါလိမ့်မယ်။ **သတိပြုရန်:** pgx ရဲ့ နောက်ဆုံး version (v5.11) က Go 1.25 ကို လိုပါတယ်။ Go 1.24 သုံးနေရင် အပေါ်က command လို `@v5.7.6` ကို ထည့်ပြီး version ကို တိတိကျကျ ပေးပါ။ Go 1.25 သုံးမယ်ဆိုရင် `@latest` နဲ့ရပါတယ်၊ ဒါပေမဲ့ Dockerfile ရဲ့ `golang:1.24` ကိုလည်း `golang:1.25` လို့ တူအောင် ပြောင်းပါ။
+
+ပြီးသွားတဲ့အခါ ဖိုင်အားလုံးရဲ့ ဖွဲ့စည်းပုံက ဒီလိုပါ (အခန်း 8 မှာ မြင်ခဲ့တဲ့ ပုံစံအတိုင်းပါ):
+
+```
+tasks/
+├── go.mod, go.sum
+├── Dockerfile, docker-compose.yml, .dockerignore, Makefile
+├── migrations/001_create_tasks.sql
+├── cmd/api/main.go                       (အခန်း 17)
+└── internal/
+    ├── config/config.go                  (အခန်း 17)
+    ├── task/task.go, postgres.go,         (အခန်း 16, memory.go က 18.2)
+    │        memory.go, postgres_test.go
+    └── httpapi/handlers.go, json.go,     (အခန်း 13–15)
+                 middleware.go, api_test.go
+```
+
+#### 18.2 ကျန်တဲ့ ကုဒ်ဖိုင်တွေ — `MemStore` နဲ့ handlers အပြည့်အစုံ
+
+အခန်း 16 မှာ `PGStore` ကို ပြခဲ့ပါပြီ။ Test မှာ database မလိုအောင် `Store` ရဲ့ အခြား implementation တစ်ခု (in-memory) ကို ရေးပါမယ်။ `sync.Mutex` ကို အခန်း 10 ကနေ သုံးပါတယ် (HTTP handler တွေက တစ်ပြိုင်နက် run တယ်ဆိုတာ 13.5 မှာ ပြောခဲ့ပါတယ်):
+
+```go
+// internal/task/memory.go
+type MemStore struct {
+	mu     sync.Mutex
+	nextID int64
+	data   map[int64]Task
+}
+
+func NewMemStore() *MemStore { return &MemStore{data: map[int64]Task{}} }
+
+func (m *MemStore) Create(_ context.Context, title string) (Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextID++
+	t := Task{ID: m.nextID, Title: title, CreatedAt: time.Now()}
+	m.data[t.ID] = t
+	return t, nil
+}
+
+func (m *MemStore) Get(_ context.Context, id int64) (Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.data[id]
+	if !ok {
+		return Task{}, ErrNotFound
+	}
+	return t, nil
+}
+
+func (m *MemStore) List(_ context.Context) ([]Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Task, 0, len(m.data)) // make(...,0,n): မရှိရင် [] ပြန်မယ် (null မဟုတ် — 14.1)
+	for _, t := range m.data {
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID }) // map order က random (အခန်း 4)
+	return out, nil
+}
+
+func (m *MemStore) SetDone(_ context.Context, id int64, done bool) (Task, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.data[id]
+	if !ok {
+		return Task{}, ErrNotFound
+	}
+	t.Done = done // map element struct ကို field တိုက်ရိုက်မပြင်လို့ရဘူး (အခန်း 5) → copy ပြင်ပြီး ပြန်ထည့်
+	m.data[id] = t
+	return t, nil
+}
+
+func (m *MemStore) Delete(_ context.Context, id int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.data[id]; !ok {
+		return ErrNotFound
+	}
+	delete(m.data, id)
+	return nil
+}
+```
+
+`internal/httpapi/handlers.go` အပြည့်အစုံပါ (အခန်း 13–14 က အပိုင်းတွေကို ပေါင်းထားပါတယ်):
+
+```go
+// internal/httpapi/handlers.go
+package httpapi
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/kio/tasks/internal/task"
+)
+
+type API struct {
+	store task.Store // interface — PGStore ဖြစ်ဖြစ် MemStore ဖြစ်ဖြစ် ရတယ်
+	log   *slog.Logger
+}
+
+func New(store task.Store, log *slog.Logger) *API { return &API{store: store, log: log} }
+
+func (a *API) Routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", a.health)
+	mux.HandleFunc("POST /tasks", a.createTask)
+	mux.HandleFunc("GET /tasks", a.listTasks)
+	mux.HandleFunc("GET /tasks/{id}", a.getTask)
+	mux.HandleFunc("PATCH /tasks/{id}", a.updateTask)
+	mux.HandleFunc("DELETE /tasks/{id}", a.deleteTask)
+	// RequestID က အပြင်ဆုံး၊ Recover က mux နဲ့ အနီးဆုံး (15.6)
+	return Chain(mux, RequestID, Logging(a.log), Recover(a.log))
+}
+
+func (a *API) health(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type createRequest struct {
+	Title string `json:"title"`
+}
+
+func (c createRequest) validate() string {
+	t := strings.TrimSpace(c.Title)
+	switch {
+	case t == "":
+		return "title is required"
+	case len([]rune(t)) > 200:
+		return "title must be at most 200 characters"
+	}
+	return ""
+}
+
+func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
+	var req createRequest
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if msg := req.validate(); msg != "" {
+		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	t, err := a.store.Create(r.Context(), strings.TrimSpace(req.Title))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Location", "/tasks/"+strconv.FormatInt(t.ID, 10))
+	writeJSON(w, http.StatusCreated, t)
+}
+
+func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
+	ts, err := a.store.List(r.Context())
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ts)
+}
+
+func (a *API) getTask(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	t, err := a.store.Get(r.Context(), id)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+type updateRequest struct {
+	Done *bool `json:"done"` // pointer: "မပါ" နဲ့ false ခွဲလို့ရ (14.4)
+}
+
+func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req updateRequest
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Done == nil {
+		writeError(w, http.StatusUnprocessableEntity, "done is required")
+		return
+	}
+	t, err := a.store.SetDone(r.Context(), id, *req.Done)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (a *API) deleteTask(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := a.store.Delete(r.Context(), id); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent) // 204: body မရှိ
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "id must be a positive integer")
+		return 0, false
+	}
+	return id, true
+}
+
+func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, task.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	a.log.Error("request failed", "err", err, "path", r.URL.Path, "request_id", RequestIDFrom(r.Context()))
+	writeError(w, http.StatusInternalServerError, "internal server error")
+}
+```
+
+`task.go` (Task struct + `Store` interface), `postgres.go` (အခန်း 16), `json.go` (အခန်း 14), `middleware.go` (အခန်း 15), `config.go` + `main.go` (အခန်း 17) က ကျန်တဲ့ ဖိုင်တွေပါ။ `task.go` က ဒီလို:
+
+```go
+// internal/task/task.go
+package task
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+type Task struct {
+	ID        int64     `json:"id"`
+	Title     string    `json:"title"`
+	Done      bool      `json:"done"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+var ErrNotFound = errors.New("task not found")
+
+type Store interface {
+	Create(ctx context.Context, title string) (Task, error)
+	Get(ctx context.Context, id int64) (Task, error)
+	List(ctx context.Context) ([]Task, error)
+	SetDone(ctx context.Context, id int64, done bool) (Task, error)
+	Delete(ctx context.Context, id int64) error
+}
+```
+
+#### 18.3 Test — database မလိုဘဲ handler အားလုံးကို စမ်းပါ
+
+`net/http/httptest` က `ResponseRecorder` ပေးထားလို့ port မဖွင့်ဘဲ handler ကို တိုက်ရိုက် ခေါ်စမ်းလို့ရပါတယ် (အောက်က TestRecoverMiddleware လို)။ ဒါ့အပြင် httptest.NewServer က စက်ထဲမှာပဲ ယာယီ port တစ်ခု ဖွင့်ပေးလို့ routing၊ middleware၊ JSON အားလုံးကို HTTP request/response အစစ်လိုပဲ စမ်းနိုင်ပါတယ်။ အခန်း 12 က table-driven test ပုံစံပါပဲ:
+
+```go
+// internal/httpapi/api_test.go
+package httpapi
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/kio/tasks/internal/task"
+)
+
+// တကယ့် handler တွေကို MemStore နဲ့ ချိတ်ဆက် — DB မလိုဘူး
+func newTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil)) // test မှာ log မပြဘူး
+	srv := httptest.NewServer(New(task.NewMemStore(), log).Routes())
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func do(t *testing.T, method, url, body string) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res, strings.TrimSpace(string(b))
+}
+
+func TestCreateTask(t *testing.T) {
+	srv := newTestServer(t)
+
+	tests := []struct {
+		name       string
+		body       string
+		wantStatus int
+	}{
+		{"ok", `{"title":"learn Go"}`, http.StatusCreated},
+		{"burmese ok", `{"title":"မြန်မာ"}`, http.StatusCreated},
+		{"empty title", `{"title":"  "}`, http.StatusUnprocessableEntity},
+		{"bad json", `{"title":`, http.StatusBadRequest},
+		{"unknown field", `{"title":"x","admin":true}`, http.StatusBadRequest},
+		{"wrong type", `{"title":123}`, http.StatusBadRequest},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res, body := do(t, "POST", srv.URL+"/tasks", tc.body)
+			if res.StatusCode != tc.wantStatus {
+				t.Fatalf("status = %d, want %d (body %s)", res.StatusCode, tc.wantStatus, body)
+			}
+		})
+	}
+}
+
+func TestGetUpdateDelete(t *testing.T) {
+	srv := newTestServer(t)
+	do(t, "POST", srv.URL+"/tasks", `{"title":"a"}`)
+
+	if res, _ := do(t, "GET", srv.URL+"/tasks/1", ""); res.StatusCode != 200 {
+		t.Fatalf("get = %d", res.StatusCode)
+	}
+	if res, _ := do(t, "GET", srv.URL+"/tasks/99", ""); res.StatusCode != 404 {
+		t.Fatalf("missing = %d", res.StatusCode)
+	}
+	if res, _ := do(t, "GET", srv.URL+"/tasks/abc", ""); res.StatusCode != 400 {
+		t.Fatalf("bad id = %d", res.StatusCode)
+	}
+	if res, body := do(t, "PATCH", srv.URL+"/tasks/1", `{"done":true}`); res.StatusCode != 200 || !strings.Contains(body, `"done":true`) {
+		t.Fatalf("patch = %d %s", res.StatusCode, body)
+	}
+	if res, _ := do(t, "DELETE", srv.URL+"/tasks/1", ""); res.StatusCode != 204 {
+		t.Fatalf("delete = %d", res.StatusCode)
+	}
+	if res, _ := do(t, "DELETE", srv.URL+"/tasks/1", ""); res.StatusCode != 404 {
+		t.Fatalf("delete twice = %d", res.StatusCode)
+	}
+}
+
+func TestMethodNotAllowed(t *testing.T) {
+	srv := newTestServer(t)
+	res, _ := do(t, "PUT", srv.URL+"/tasks", "")
+	if res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d", res.StatusCode)
+	}
+	if res.Header.Get("Allow") == "" {
+		t.Fatal("expected Allow header")
+	}
+}
+
+func TestRecoverMiddleware(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := Chain(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }),
+		RequestID, Recover(log))
+	rec := httptest.NewRecorder() // ResponseWriter အလျှောက် — network မလိုဘူး
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if rec.Code != 500 {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	if rec.Header().Get("X-Request-ID") == "" {
+		t.Fatal("missing request id")
+	}
+}
+```
+
+အမှန်တကယ် run ရလဒ် (`go test -v ./internal/httpapi`):
+
+```
+--- PASS: TestCreateTask (0.00s)
+    --- PASS: TestCreateTask/ok
+    --- PASS: TestCreateTask/burmese_ok
+    --- PASS: TestCreateTask/empty_title
+    --- PASS: TestCreateTask/bad_json
+    --- PASS: TestCreateTask/unknown_field
+    --- PASS: TestCreateTask/wrong_type
+--- PASS: TestGetUpdateDelete (0.00s)
+--- PASS: TestMethodNotAllowed (0.00s)
+--- PASS: TestRecoverMiddleware (0.00s)
+PASS
+```
+
+`PGStore` အတွက် integration test လည်း ရှိပါတယ်။ `TEST_DATABASE_URL` မသတ်မှတ်ထားရင် skip လုပ်သွားပါတယ်။ ဒါက အခန်း 16 လေ့ကျင့်ခန်း ၅ ဖြစ်ပြီး ရေးပြီး run ပြီးသားပါ၊ code အပြည့်အစုံကို အောက်မှာ ပြထားပါတယ်။
+
+```go
+// internal/task/postgres_test.go
+package task
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// DB အစစ်လိုတဲ့ integration test — URL မထားရင် skip
+func newPG(t *testing.T) *PGStore {
+	t.Helper()
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	sql, err := os.ReadFile("../../migrations/001_create_tasks.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, string(sql)); err != nil {
+		t.Fatal(err)
+	}
+	// test တိုင်း ကိုယ့်ဒေတာနဲ့ စအောင် ဖျက်ပြီး id ကို 1 က ပြန်စ
+	if _, err := pool.Exec(ctx, "TRUNCATE tasks RESTART IDENTITY"); err != nil {
+		t.Fatal(err)
+	}
+	return NewPGStore(pool)
+}
+
+func TestPGStore(t *testing.T) {
+	s := newPG(t)
+	ctx := context.Background()
+
+	a, err := s.Create(ctx, "မြန်မာ စာ")
+	if err != nil || a.ID != 1 || a.Title != "မြန်မာ စာ" || a.Done {
+		t.Fatalf("create = %+v, %v", a, err)
+	}
+	if _, err := s.Get(ctx, 99); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("get missing = %v", err)
+	}
+	b, _ := s.SetDone(ctx, 1, true)
+	if !b.Done {
+		t.Fatal("SetDone did not set")
+	}
+	if _, err := s.SetDone(ctx, 99, true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("setdone missing = %v", err)
+	}
+	s.Create(ctx, "second")
+	ts, err := s.List(ctx)
+	if err != nil || len(ts) != 2 || ts[0].ID != 1 {
+		t.Fatalf("list = %+v, %v", ts, err)
+	}
+	if err := s.Delete(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(ctx, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("delete twice = %v", err)
+	}
+	if _, err := s.Create(ctx, ""); err == nil { // DB ရဲ့ CHECK constraint
+		t.Fatal("empty title should violate CHECK")
+	}
+}
+```
+
+```text
+$ TEST_DATABASE_URL=postgres://postgres:dev@localhost:5432/app16 go test -v -run TestPGStore ./internal/task
+--- PASS: TestPGStore (0.01s)
+
+$ go test -v -run TestPGStore ./internal/task        ← URL မထားဘဲ
+    postgres_test.go:40: TEST_DATABASE_URL not set
+--- SKIP: TestPGStore (0.00s)
+```
+
+အပေါ်က coverage ဇယား (`httpapi` 81.9%၊ `task` 32.7%) ကို ဒီ test ထည့်ပြီး `go vet ./...` နဲ့ `go test -race -cover ./internal/...` ကို ပြန် run ပြီး တူညီတဲ့ ဂဏန်းတွေ ထပ်ရပါတယ်။ `task` ရဲ့ 32.7% က နည်းနေတာ `MemStore` ကို ဒီ package ထဲမှာ test မရေးထားလို့ပါ (`MemStore` ကို `httpapi` test က သွယ်ဝိုက်သုံးပေမဲ့ package တစ်ခုချင်းစီရဲ့ coverage က ကိုယ့် package ထဲက test ကိုပဲ ရေတွက်ပါတယ်)။
+
+```
+$ TEST_DATABASE_URL=postgres://postgres@localhost:5433/app_test go test -race -cover ./...
+ok  	github.com/kio/tasks/internal/httpapi	1.032s	coverage: 81.9% of statements
+ok  	github.com/kio/tasks/internal/task	1.034s	coverage: 32.7% of statements
+```
+
+Test ကို `-race` နဲ့ run ထားပါတယ်။ အခန်း 9–10 မှာ ပြောခဲ့တဲ့ data race ကို `MemStore` မှာ Mutex မရှိရင်တောင် ဒီ test တွေက request ကို တစ်ခုပြီးမှ တစ်ခု ပို့တာမို့ race မပေါ်ပါဘူး။ တစ်ပြိုင်နက် request ပို့တဲ့ test ကို ကိုယ်တိုင် ထပ်ရေးကြည့်ရင်တော့ -race က ဖမ်းမိပါလိမ့်မယ်။
+
+#### 18.4 Run ပြီး curl နဲ့ စမ်းပါ
+
+```bash
+curl -s localhost:8080/health                       # {"status":"ok"}
+curl -si -X POST localhost:8080/tasks -d '{"title":"learn Go"}'
+# HTTP/1.1 201 Created
+# Location: /tasks/1
+# X-Request-Id: f83da17cafb76aa8
+# {"id":1,"title":"learn Go","done":false,"created_at":"2026-10-15T14:53:12.383431+07:00"}
+```
+
+အခန်း 16.7 မှာ curl အမျိုးမျိုးကို ကြည့်ပြီးပါပြီ။ ဒီအတိုင်းပဲ Postgres (port 5433) နဲ့ တကယ် စမ်းထားပါတယ်။
+
+### 18.4.1 Error response တွေ တကယ်ဘယ်လိုထွက်သလဲ
+
+Project အပြည့်ကို PostgreSQL 16 နဲ့ run ပြီး (`DATABASE_URL=... ADDR=:18090 ./api`) error အမျိုးမျိုးကို `curl -i` နဲ့ စမ်းထားတာပါ (`Date` header ကို ဖြတ်ထားပါတယ်):
+
+```text
+$ curl -i -X POST localhost:18090/tasks -d '{"title":"   "}'
+HTTP/1.1 422 Unprocessable Entity
+Content-Type: application/json
+X-Request-Id: 7964c6ef9d6fdb27
+
+{"error":"title is required"}
+
+$ curl -i -X POST localhost:18090/tasks -d '{"title":'
+HTTP/1.1 400 Bad Request
+{"error":"invalid request body: unexpected EOF"}
+
+$ curl -i -X POST localhost:18090/tasks -d '{"title":"x","admin":true}'
+HTTP/1.1 400 Bad Request
+{"error":"invalid request body: json: unknown field \"admin\""}
+
+$ curl -i localhost:18090/tasks/abc
+HTTP/1.1 400 Bad Request
+{"error":"id must be a positive integer"}
+
+$ curl -i localhost:18090/tasks/99
+HTTP/1.1 404 Not Found
+{"error":"task not found"}
+
+$ curl -i -X PUT localhost:18090/tasks
+HTTP/1.1 405 Method Not Allowed
+Allow: GET, HEAD, POST
+Content-Type: text/plain; charset=utf-8
+
+Method Not Allowed
+```
+
+နောက်ဆုံး ဥပမာကို သတိထားပါ: 405 response ရဲ့ body က JSON မဟုတ်ဘဲ plain text ပါ။ ဒါက ကိုယ့် handler (`writeError`) က မဟုတ်ဘဲ `ServeMux` ကိုယ်တိုင် ပြန်တာမို့ပါ။ Client က error ကို အမြဲ JSON လို့ မျှော်လင့်ထားရင် ဒီကိစ္စ ပြဿနာဖြစ်နိုင်ပါတယ်၊ ဒီစာအုပ်ကတော့ ဒီအတိုင်း ထားပါတယ် (လိုချင်ရင် mux ကို ကိုယ့် handler နဲ့ ပတ်ပြီး ပြင်လို့ရပါတယ်)။
+
+Header ထဲက `X-Request-Id` က server log ထဲက `request_id` နဲ့ တူပါတယ် — client က ပြဿနာပြောလာရင် ဒီ ID နဲ့ log ကို ရှာလို့ရပါတယ်:
+
+```text
+{"time":"2026-10-31T05:56:14.93...Z","level":"INFO","msg":"request","method":"GET","path":"/tasks/99","status":404,"duration_ms":0,"request_id":"9f61849396bdabd4"}
+```
+
+(ဒီ request ရဲ့ response header မှာလည်း `X-Request-Id: 9f61849396bdabd4` ပေါ်ခဲ့ပါတယ်။) ပထမ POST ရဲ့ `created_at` က ဒီစက်မှာ `...Z` (UTC) နဲ့ ပေါ်တာကို သတိပြုပါ — အပေါ်မှာ မြင်ခဲ့တဲ့ `+07:00` က စမ်းတဲ့စက်ရဲ့ time zone အလိုက် ကွာတာပါ။
+
+#### 18.5 Docker
+
+**Dockerfile** (multi-stage — build stage က Go compiler အပြည့်အစုံ ပါလို့ ကြီးတယ်၊ run stage က binary တစ်ခုတည်း):
+
+```dockerfile
+# Dockerfile
+# ---- stage 1: build ----
+FROM golang:1.24 AS build
+WORKDIR /src
+
+# go.mod/go.sum ကို အရင် copy — Docker က ဒီ layer ကို cache လုပ်တယ်၊
+# ကုဒ်ပြင်တိုင်း dependency ပြန် download မလုပ်တော့ဘူး (go.mod ပြောင်းမှသာ)
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+# CGO_ENABLED=0 → static binary (libc မလိုဘူး)၊ -s -w → debug info ဖျက်
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
+
+# ---- stage 2: run ----
+# distroless: shell မရှိ၊ package manager မရှိ → အရွယ်အစားငယ်၊ လုံခြုံမှုပိုရ
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/api /api
+EXPOSE 8080
+ENTRYPOINT ["/api"]
+```
+
+**docker-compose.yml** (app + database နှစ်ခုလုံးကို command တစ်ခုနဲ့ စတင်မယ်):
+
+```yaml
+# docker-compose.yml
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: dev
+      POSTGRES_DB: app
+    volumes:
+      # ဒီ folder ထဲက *.sql က volume ပထမဆုံးဖန်တီးချိန်မှာ တစ်ကြိမ်ပဲ run မယ်
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  api:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      # "db" = အထက်က service အမည် (compose က service တိုင်းကို DNS အမည်ပေးတယ်)
+      DATABASE_URL: postgres://postgres:dev@db:5432/app
+    depends_on:
+      db:
+        condition: service_healthy # container စတင်တာမဟုတ်၊ pg_isready ပြီးမှ စောင့်
+
+volumes:
+  pgdata:
+```
+
+```bash
+docker compose up --build   # build + run
+curl localhost:8080/health
+docker compose down         # ပိတ် (data က volume ထဲမှာရှိနေမယ်; -v ထည့်ရင် ဖျက်မယ်)
+```
+
+စမ်းသပ်မှု ဘယ်လောက်အထိ ပြည့်စုံလဲဆိုတာကို ရိုးရိုးသားသား ပြောပါမယ်။ Docker daemon မရှိတဲ့ environment မှာ ရေးခဲ့လို့ ဒီ image ကို တကယ် build/run မစမ်းနိုင်ခဲ့ပါဘူး။ စမ်းထားတာက (၁) `docker compose config` နဲ့ compose ဖိုင်ရဲ့ YAML မှန်မမှန် စစ်ပြီး service ၂ ခုနဲ့ `service_healthy` dependency ပါတာကို ကြည့်ထားပါတယ်။ (၂) Dockerfile မှာ သုံးတဲ့အတိုင်း `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"` ကို တကယ် run ပြီး static binary (9.8 MB) ဖြစ်တာကို စစ်ထားပါတယ်။ `env -i` (environment variable အားလုံး ဖယ်ထုတ်ပြီး) နဲ့ run ရင်လည်း `{"status":"ok"}` ပြန်ပါတယ် (libc မလိုကြောင်း ပြတယ်)။ မစမ်းရတာတွေက `docker build` ကိုယ်တိုင်၊ distroless image pull၊ container ထဲမှာ migration အလိုအလျောက် run မလား၊ `depends_on` က စောင့်မလား ဆိုတာတွေပါ။ ဒါတွေက သင့်စက်မှာ အဆင်ပြေဖို့ များပါတယ်၊ ဒါပေမဲ့ မစမ်းရသေးဘူးဆိုတာ မမေ့ပါနဲ့ — မမှန်ရင် error message ကို ကြည့်ပြီး ပြင်ပါ။
+
+နောက်ထပ် စစ်ဆေးချက် (version 2): Docker daemon ကို စက်ထဲမှာ စတင်နိုင်ခဲ့ပေမဲ့ `golang:1.24` နဲ့ distroless image တွေကို registry ကနေ pull ခွင့် မရလို့ Dockerfile ကို အပြည့်အစုံ build မလုပ်နိုင်သေးပါဘူး။ ဒါပေမဲ့ build ထားတဲ့ binary ကို `FROM scratch` image ထဲ ထည့်ပြီး run ကြည့်တဲ့အခါ `DATABASE_URL` မပါရင် fail fast ဖြစ်ပြီး exit 1 ပြန်တာ တွေ့ရပါတယ် (static binary ဆိုတာ ထပ်အတည်ပြုပါတယ်)။ `docker compose config` ကလည်း error မပြပါဘူး။ ကျန်နေတာကို သင့်စက်မှာ `docker compose up --build` တစ်ကြိမ် run ပြီး စစ်ပါ။
+
+Docker မှာ အရေးကြီးတဲ့ အချက် ၃ ခု: (၁) `ReadHeaderTimeout` က server ထဲမှာ ပါပြီးသားပါ။ (၂) log က stdout ကို ရေးထားလို့ `docker compose logs api` နဲ့ မြင်ရပါမယ်။ (၃) `docker compose down` က container ကို SIGTERM ပို့ပါတယ် — အခန်း 17 က graceful shutdown က ဒီအချိန်မှာ အလုပ်လုပ်ပါမယ်။
+
+**Makefile** (အမျိုးမျိုး command တွေကို အမည်တွေနဲ့ မှတ်ထားတာ):
+
+```makefile
+# Makefile  (recipe မျဉ်းတွေက TAB နဲ့ စရမယ်)
+.PHONY: run test vet build up down
+
+run:
+	go run ./cmd/api
+
+test:
+	go test -race -cover ./...
+
+vet:
+	go vet ./...
+
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/api ./cmd/api
+
+up:
+	docker compose up --build
+
+down:
+	docker compose down
+```
+
+#### 18.6 ဒီ Project ကို ဘယ်နေရာမှာ ပြောပြလို့ရလဲ (SWE ပြင်ဆင်မှုအတွက်)
+
+Interview မှာ ဒီ project ကို ပြောရင် ဘာကို ရေးခဲ့လဲဆိုတာထက် ဘာကြောင့် ဒီလို ရွေးခဲ့လဲဆိုတာကို ရှင်းပြနိုင်ရင် ပိုကောင်းပါတယ်။ ဒါတွေက ဘာသာစကား ရေးတတ်တာထက် ပိုအရေးကြီးတဲ့ အချက်တွေပါ:
+
+
+<table>
+  <thead>
+    <tr><th>ရွေးချယ်ချက်</th><th>ဘာကြောင့်</th><th>ဘယ်အချိန်မှာ မသင့်တော်လဲ</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Framework မသုံးဘဲ <code>{"net/http"}</code></td><td>Go 1.22+ routing နဲ့ ဒီ project အတွက် လုံလောက်လို့</td><td>Team ကြီးမှာ chi/gin က ပိုအဆင်ပြေရင်</td></tr>
+    <tr><td>ORM မသုံးဘဲ <code>{"pgx"}</code></td><td>SQL ကို တိုက်ရိုက် ထိန်းချုပ်နိုင်ပြီး query ကို မျက်စိနဲ့ မြင်ရလို့</td><td>table အများကြီး + relation များရင် boilerplate များတယ် (<code>{"sqlc"}</code> က လမ်းကြောင်း)</td></tr>
+    <tr><td><code>{"Store"}</code> interface</td><td>DB မလိုဘဲ test လုပ်လို့ရတယ်</td><td>interface အများကြီး ထုတ်ရင် over-engineering</td></tr>
+    <tr><td><code>{"internal/"}</code> ခွဲ</td><td>Package တစ်ခုချင်းရဲ့ တာဝန်ကို ရှင်းရှင်းလင်းလင်း ခွဲထားနိုင်လို့</td><td>Project အရမ်းသေးရင် package ခွဲတာက လိုတာထက် ပိုရှုပ်နိုင်လို့</td></tr>
+  </tbody>
+</table>
+
+
+ဒီဇယားကို ကိုယ့်စကားလုံးနဲ့ ပြန်ရေးပါ — သင့်ရဲ့ "ဘာကြောင့်" က သင်တကယ် ရွေးချယ်ခဲ့တဲ့ အကြောင်းရင်းမျိုး ဖြစ်မှ interview မှာ ယုံကြည်စိတ်ချရပါလိမ့်မယ်။
+
+#### လေ့ကျင့်ခန်း (Capstone အတွက်)
+
+1. အစကနေ ကိုယ်တိုင် ပြန်ရေးပါ — စာကို မကြည့်ဘဲ folder အလွတ်တစ်ခုထဲမှာ Tasks API ကို ၃–၄ ရက်အတွင်း ပြန်ဆောက်ပါ။ ဘယ်နေရာမှာ ပိတ်မိလဲ မှတ်ထားပါ၊ အဲဒီနေရာတွေမှာမှ စာကို ပြန်ကြည့်ပါ (ဒါက "စာမကြည့်ဘဲ အစကနေ ပြန်ဆောက်" နည်းလမ်းနဲ့ တူပါတယ်)။
+2. `tags` field (`[]string`) ထည့်ပါ — migration (Postgres `TEXT[]`)၊ `Task` struct၊ validation၊ test အားလုံး ပြင်ရပါမယ်။ nil slice က JSON မှာ `null` မဖြစ်အောင် စဉ်းစားပါ။
+3. Pagination ထည့်ပါ — `GET /tasks?limit=20&offset=0`၊ `limit` ကို max 100 ထည့်ကာကွယ်ပါ (SQL `LIMIT $1 OFFSET $2`)။
+4. API key middleware ထည့်ပါ — `/health` မဟုတ်တဲ့ ကျန်တာအားလုံးမှာ `X-API-Key` လိုပါစေ၊ key ကို env var ကနေ ယူပါ (`config.Load()` မှာ မရှိရင် fail fast)။
+5. CI ကို စနစ်တကျ ပြင်ဆင်ပါ — GitHub Actions workflow (`go vet`၊ `go test -race`၊ `docker build`) ရေးပြီး push လုပ်ကာ အောင်မြင်လား ကြည့်ပါ။ DevOps roadmap နဲ့လည်း ချိတ်ဆက်ပါ။
+
+ဒီလေ့ကျင့်ခန်း ၅ ခုက project အသစ်တွေ ဖြစ်လို့ ကျွန်တော် အဖြေကို သီးသန့် မရေးထားပါဘူး၊ ကိုယ်တိုင် လုပ်ကြည့်ပါ။ စစ်ဖို့ အကူအညီအနေနဲ့: (၂) `tags` ကို ထည့်ပြီး tag မရှိတဲ့ task ကို GET လုပ်ရင် `"tags":[]` ပေါ်ရမယ် (`null` မဟုတ်ရ)။ (၃) `limit=1000` ပို့ရင် 100 ထက် မကျော်တာ၊ `limit=abc` ပို့ရင် 400 ပြန်တာကို curl နဲ့ စစ်ပါ။ (၄) `X-API-Key` မပါရင် 401၊ `/health` ကတော့ key မပါလည်း 200 ဖြစ်ရမယ် (အခန်း 15 ရဲ့ လေ့ကျင့်ခန်း ၃ နဲ့ တူပါတယ်)။ (၅) CI က `go vet`၊ `go test -race`၊ `docker build` သုံးခုလုံး အစိမ်းရောင် ဖြစ်မှ အောင်မြင်ပါတယ်၊ `docker build` ကို ကျွန်တော် အပြည့် မစမ်းနိုင်ခဲ့တာ (18.5) သတိရပါ။
+
+### အခန်း 18 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>မှတ်ထားရမယ့်အချက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Project ဖွဲ့စည်းပုံ</td><td><code>{"cmd/"}</code> (main)၊ <code>{"internal/"}</code> (config, task, httpapi)၊ <code>{"migrations/"}</code></td></tr>
+    <tr><td><code>{"Store"}</code> interface</td><td><code>{"PGStore"}</code> (production) နဲ့ <code>{"MemStore"}</code> (test) နှစ်မျိုးလုံး ရတယ်</td></tr>
+    <tr><td>Test</td><td><code>{"httptest.NewServer"}</code> + <code>{"MemStore"}</code> နဲ့ DB မလိုဘဲ၊ <code>{"PGStore"}</code> ကို <code>{"TEST_DATABASE_URL"}</code> နဲ့ သီးခြား</td></tr>
+    <tr><td><code>{"-race -cover"}</code></td><td><code>{"httpapi"}</code> 81.9%၊ <code>{"task"}</code> 32.7% (MemStore မစမ်းထားလို့)</td></tr>
+    <tr><td>Error response</td><td>JSON <code>{"{\"error\":...}"}</code>၊ 405 ကတော့ <code>{"ServeMux"}</code> ရဲ့ plain text</td></tr>
+    <tr><td>Request ID</td><td>header <code>{"X-Request-Id"}</code> နဲ့ log <code>{"request_id"}</code> တူတယ်</td></tr>
+    <tr><td>Docker</td><td>multi-stage၊ distroless၊ <code>{"compose"}</code> မှာ <code>{"service_healthy"}</code>၊ build အပြည့် မစမ်းရသေး</td></tr>
+  </tbody>
+</table>
+
+
+### အခန်း 18 စကားလုံးရှင်းလင်းချက်
+
+
+<table>
+  <thead>
+    <tr><th>စကားလုံး</th><th>အဓိပ္ပာယ်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>capstone</td><td>သင်ခဲ့တာအားလုံးကို ပေါင်းပြီး လုပ်တဲ့ နောက်ဆုံး project</td></tr>
+    <tr><td>integration test</td><td>အစိတ်အပိုင်းတွေကို တကယ့် database လို အစစ်နဲ့ ပေါင်းစမ်းတဲ့ test</td></tr>
+    <tr><td>coverage</td><td>test က ကုဒ် statement ဘယ်ရာခိုင်နှုန်းကို run မိလဲ ဆိုတဲ့ ဂဏန်း</td></tr>
+    <tr><td>multi-stage build</td><td>build ပြုလုပ်တဲ့ image နဲ့ run တဲ့ image ကို ခွဲပြီး image ကို သေးအောင်လုပ်တာ</td></tr>
+    <tr><td>distroless</td><td>shell၊ package manager မပါတဲ့ အသေးဆုံး base image</td></tr>
+    <tr><td>healthcheck</td><td>service အဆင်သင့်ဖြစ်မဖြစ် compose က စစ်တဲ့ command</td></tr>
+    <tr><td>volume</td><td>container ပျက်ပျက် data မပျောက်အောင် သိမ်းတဲ့ နေရာ</td></tr>
+  </tbody>
+</table>
+
+
+ကိုယ့်ကိုယ်ကို မေးပါ: ဒီ project မှာ `Store` interface ကို မခွဲဘဲ handler က `pgxpool` ကို တိုက်ရိုက်သုံးခဲ့ရင် test ရေးတာ ဘာတွေ ပိုခက်လာမလဲ။ ဒီ interface ရဲ့ အကျိုးကို Python (FastAPI dependency injection) နဲ့ နှိုင်းယှဉ်ပြီး ရှင်းပြပါ။ ပြီးတော့ Docker image ထဲမှာ binary ကိုပဲ ထည့်တာ (distroless) ဘာကြောင့် လုံခြုံမှုအတွက် ကောင်းလဲ။
+
+---
+
+## ပြီးဆုံးချိန် — ဘာထွက်လာပြီး နောက်ဆက် ဘာလုပ်လဲ
+
+ဒီစာအုပ်ကို ပြီးအောင် လိုက်လုပ်ရင် Go အခြေခံ (အခန်း 1–12) နဲ့ standard library၊ REST API၊ Postgres၊ Docker (အခန်း 13–18) တို့ကို ကိုယ်တိုင် လုပ်နိုင်ပါပြီ။ နောက်ဆက်တွဲ ဘာတွေ လုပ်သင့်လဲ (အရေးကြီးတဲ့ အစီအစဉ်အတိုင်း):
+
+1. **သင့် FastAPI project နဲ့ နှိုင်းယှဉ်ပါ** — chat-track ကို Go နဲ့ ပြန်ရေးကြည့်ပါ (နောက်တစ်ဆင့်မှာ WebSocket + Redis ပါလာပါမယ်)။ ဘာတွေကို ခွဲလုပ်သင့်တယ်ဆိုတာ နှစ်ခုကြားမှာ ပိုမြင်လာပါလိမ့်မယ်။
+2. **Concurrency pattern တွေကို ပိုလေ့ကျင့်ပါ** — `errgroup`၊ rate limiter၊ background worker တွေကို ရေးကြည့်ပါ၊ အခန်း 9–10 ကို ပြန်လေ့လာပါ။
+3. **Interview အတွက်** — Go က DSA အတွက် Python ထက် ရေးရတာ စာရှည်ပါတယ်။ LeetCode ကို Go နဲ့လည်း ဖြေလို့ရပါတယ်၊ ဒါပေမဲ့ Python နဲ့ မြန်မြန် ဖြေတတ်နေပြီဆိုရင် DSA ကို Python နဲ့ ဆက်လုပ်ပြီး Go ကို backend project ပြသဖို့ သုံးတာ ပိုအကျိုးရှိပါတယ်။
+4. Rust ကို စိတ်ဝင်စားလာရင် (ဥပမာ systems/performance ဘက်ကို ကျွမ်းကျင်ချင်ရင်) နောက်မှ ပြန်လေ့လာပါ။ အခုအချိန်မှာတော့ Go က သင့်လမ်းကြောင်းအတွက် ပိုသင့်တော်ပါတယ်။

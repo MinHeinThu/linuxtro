@@ -1,0 +1,424 @@
+### အခန်း 6: Interfaces
+
+ဒီအခန်းပြီးရင် interface ကို ကိုယ်တိုင် ကြေညာနိုင်ပြီး၊ type တစ်ခုက interface တစ်ခုနဲ့ ကိုက်ညီမကိုက်ညီ compiler က ဘယ်လို စစ်လဲ နားလည်သွားပါမယ်။ Interface ဆိုတာ Go မှာ အရေးအကြီးဆုံး အယူအဆတစ်ခုပါ။ အခန်း 7 (error)၊ အခန်း 13 (`http.Handler`) နဲ့ အခန်း 16 (`Store` interface) အားလုံးက ဒီအခန်းပေါ်မှာ မှီနေပါတယ်။ ဒါကြောင့် အလျင်မလိုဘဲ လေ့ကျင့်ခန်းတွေကို အပြည့်အစုံ လုပ်ပါ။
+
+##### Interface မရှိရင် ဘာပြဿနာ ရှိလဲ
+
+Interface မသင်မီ မရှိရင် ဘာဖြစ်လဲဆိုတာ အရင်ကြည့်ပါ။ Rectangle နဲ့ Circle ရဲ့ ဧရိယာ စုစုပေါင်းကို တွက်တဲ့ ကုဒ်ပါ။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type Rect struct{ W, H float64 }
+type Circle struct{ R float64 }
+
+// interface မရှိရင် type တစ်ခုစီအတွက် function သီးသန့် ရေးရတယ်
+func rectArea(r Rect) float64     { return r.W * r.H }
+func circleArea(c Circle) float64 { return math.Pi * c.R * c.R }
+
+// Type အသစ် (Triangle) ထပ်လာတိုင်း totalArea ကို ပြန်ဖွင့်ပြင်ရမယ်
+func totalArea(rects []Rect, circles []Circle) float64 {
+	sum := 0.0
+	for _, r := range rects {
+		sum += rectArea(r)
+	}
+	for _, c := range circles {
+		sum += circleArea(c)
+	}
+	return sum
+}
+
+func main() {
+	fmt.Printf("%.2f\n", totalArea([]Rect{{2, 3}}, []Circle{{1}}))
+}
+```
+
+```text
+9.14
+```
+
+ရလဒ်က မှန်ပါတယ်၊ ဒါပေမဲ့ ပြဿနာ ၂ ခု ရှိပါတယ်။ (၁) `Triangle` လို type အသစ် ထပ်လာတိုင်း `totalArea` ရဲ့ parameter ကို ထပ်တိုးပြီး loop အသစ်ထပ်ရေးရပါတယ်။ (၂) Type အမျိုးအစားတွေကို slice တစ်ခုထဲမှာ ရောထည့်လို့ မရပါဘူး၊ slice တစ်ခုက type တစ်မျိုးတည်းပဲ ထည့်လို့ရလို့ပါ။
+
+တကယ်လိုချင်တာက "ဧရိယာ ပြန်ပေးနိုင်တဲ့ ဘာမဆို ထည့်လို့ရတယ်" ဆိုတာပါ။ ဒါကို **interface** က ပေးပါတယ်။ အောက်က 6.1 မှာ ဒီကုဒ်ကို interface နဲ့ ပြန်ရေးပြပါမယ်။
+
+#### 6.1 Interface ကြေညာခြင်းနဲ့ implicit satisfaction
+
+**Interface** (type တစ်ခုက ဘာတွေ လုပ်နိုင်ရမလဲဆိုတာကို method စာရင်းနဲ့ ဖော်ပြထားတဲ့ type) ဆိုတာ "ဒီ method တွေ ရှိရင် လက်ခံမယ်" လို့ သတ်မှတ်ထားတဲ့ စည်းကမ်းတစ်ခုပါ။ Function တစ်ခုက "ဘယ် type ပေးပေး ရတယ်၊ ဒီ method တွေပဲ ရှိရင်" လို့ ပြောချင်တဲ့အခါ interface ကို သုံးပါတယ်။
+
+```go
+// main.go
+package main
+
+import (
+	"fmt"
+	"math"
+)
+
+// Shape ဆိုတာ interface: method နှစ်ခု ရှိရင် Shape လို့ သတ်မှတ်မယ်
+type Shape interface {
+	Area() float64
+	Perimeter() float64
+}
+
+type Rect struct{ W, H float64 }
+type Circle struct{ R float64 }
+
+func (r Rect) Area() float64        { return r.W * r.H }
+func (r Rect) Perimeter() float64   { return 2 * (r.W + r.H) }
+func (c Circle) Area() float64      { return math.Pi * c.R * c.R }
+func (c Circle) Perimeter() float64 { return 2 * math.Pi * c.R }
+
+// Shape ကို လက်ခံတဲ့ function: Rect ဖြစ်ဖြစ် Circle ဖြစ်ဖြစ် ရတယ်
+func describe(s Shape) {
+	fmt.Printf("%T area=%.2f perimeter=%.2f\n", s, s.Area(), s.Perimeter())
+}
+
+func main() {
+	shapes := []Shape{Rect{3, 4}, Circle{1}}
+	for _, s := range shapes {
+		describe(s)
+	}
+}
+```
+
+ကုဒ်ကို အဆင့်ဆင့် ကြည့်ပါ။
+
+1. `type Shape interface { ... }` က method နှစ်ခုကို စာရင်းပေးထားတာပါ။ Method တစ်ခုချင်းမှာ body မပါပါဘူး၊ နာမည်နဲ့ signature (parameter နဲ့ return type) ပဲ ပါပါတယ်။
+2. `Rect` နဲ့ `Circle` မှာ `Area()` နဲ့ `Perimeter()` ကို ကိုယ်စီ ရေးထားပါတယ်။ ဘယ်နေရာမှာမှ "Shape ကို implement လုပ်တယ်" လို့ ရေးမထားပါဘူး။
+3. `describe(s Shape)` က `Shape` ကို လက်ခံပါတယ်။ `Rect` ပေးလည်း ရတယ်၊ `Circle` ပေးလည်း ရတယ်။ အကြောင်းက method နှစ်ခုလုံး ရှိနေလို့ပါ။
+
+Output:
+
+```text
+main.Rect area=12.00 perimeter=14.00
+main.Circle area=3.14 perimeter=6.28
+```
+
+အရေးကြီးဆုံး အချက်က `Rect` က `Shape` ကို "implements လုပ်တယ်" လို့ ဘယ်နေရာမှာမှ ရေးစရာ မလိုတာပါ။ Java မှာ `class Rect implements Shape` လို့ ရေးရပါတယ်။ Go မှာတော့ method တွေ ကိုက်ရင် compiler က အလိုအလျောက် ကိုက်ညီတယ်လို့ သတ်မှတ်ပါတယ်။ ဒါကို **implicit satisfaction** (ကြေညာမထားဘဲ အလိုအလျောက် ကိုက်ညီခြင်း) လို့ ခေါ်ပါတယ်။ ဒီအချက်ကြောင့် အကျိုးရှိတာက တခြား package ရေးထားတဲ့ type (ကိုယ်မရေးထားတာ) ကိုတောင် ကိုယ့် interface နဲ့ ကိုက်ညီအောင် သုံးလို့ရပါတယ်။ Interface ကို type ရေးပြီးမှ၊ သုံးမယ့်နေရာမှာ ကြေညာလို့ရတာပါ။
+
+Python နဲ့ နှိုင်းရင် ဒါက duck typing ("ဘဲလို လမ်းလျှောက်ပြီး ဘဲလို အော်ရင် ဘဲပဲ" ဆိုတဲ့ စိတ်ဓာတ်) နဲ့ ဆင်ပါတယ်။ ကွာတာက Go က compile လုပ်တုန်းမှာ method ကိုက်မကိုက် စစ်ပေးပြီး၊ Python က run နေတုန်း မှားမှ error ပေါ်တာပါ။ Rust မှာတော့ `impl Trait for Type` လို့ ထင်ထင်ရှားရှား ရေးရပါတယ်။
+
+#### 6.2 Interface ထဲမှာ တကယ် ဘာရှိလဲ
+
+Interface type ရဲ့ variable တစ်ခုက အတွင်းမှာ အချက်နှစ်ခု သိမ်းထားပါတယ်။ (၁) **dynamic type** (အဲဒီအချိန်မှာ ထည့်ထားတဲ့ တကယ့် type) နဲ့ (၂) **value** (အဲဒီ type ရဲ့ တန်ဖိုး) ပါ။ Interface variable ကို `(type, value)` နှစ်ခုတွဲ တစ်စုံလို့ မြင်ပါ။
+
+```go
+// dyn.go
+package main
+
+import "fmt"
+
+type Speaker interface{ Speak() string }
+
+type Dog struct{ Name string }
+
+func (d Dog) Speak() string { return d.Name + ": woof" }
+
+func main() {
+	var s Speaker               // interface ရဲ့ zero value = nil (type မရှိ၊ value မရှိ)
+	fmt.Println(s == nil)       // true
+	fmt.Printf("%T %v\n", s, s) // <nil> <nil>
+
+	s = Dog{"Kio"}
+	fmt.Printf("%T %v\n", s, s) // main.Dog {Kio}  ← type=Dog, value={Kio}
+	fmt.Println(s == nil)       // false
+	fmt.Println(s.Speak())      // Kio: woof
+}
+```
+
+```text
+true
+<nil> <nil>
+main.Dog {Kio}
+false
+Kio: woof
+```
+
+`%T` က interface ထဲမှာ အခု ဘာ type ရှိလဲ ပြောပြပါတယ်။ Interface က `nil` ဖြစ်တာက type ရော value ရော နှစ်ခုလုံး မရှိတဲ့အခါပဲ ဖြစ်ပါတယ်။ ဒီအချက်ကို မှတ်ထားပါ၊ 6.5 က nil gotcha ကို နားလည်ဖို့ အရေးကြီးပါတယ်။
+
+#### 6.3 Empty interface: any
+
+Method တစ်ခုမှ မလိုတဲ့ interface (`interface{}`) ကို Go 1.18 ကစပြီး `any` လို့ ရေးလို့ရပါတယ်။ Method မလိုတဲ့အတွက် type အားလုံး ကိုက်ညီပါတယ်။ ဒါကြောင့် `any` ကို "ဘာမဆို ထည့်လို့ရတဲ့ box" လို့ မှတ်ပါ။ ဒါပေမဲ့ box ထဲက တန်ဖိုးကို ပြန်ထုတ်သုံးချင်ရင် အထဲမှာ ဘာ type ရှိလဲ ပြန်စစ်ရပါတယ်။ ဒီလို စစ်တာကို **type assertion** (type အတည်ပြုခြင်း) လို့ ခေါ်ပါတယ်။ `v.(T)` ဆိုတာ "box ထဲက တန်ဖိုးက တကယ်တော့ `T` လား" လို့ မေးတာပါ။
+
+```go
+// assert.go
+package main
+
+import "fmt"
+
+func main() {
+	var v any = "hello"
+
+	s, ok := v.(string) // comma-ok ပုံစံ: မှားရင် panic မဖြစ်ဘဲ ok=false ရတယ်
+	fmt.Println(s, ok)  // hello true
+
+	n, ok := v.(int)
+	fmt.Println(n, ok) // 0 false (zero value ပြန်ပေးတယ်)
+
+	defer func() { fmt.Println("recovered:", recover()) }()
+	_ = v.(int) // comma-ok မပါရင် panic ဖြစ်တယ်
+}
+```
+
+```text
+hello true
+0 false
+recovered: interface conversion: interface {} is string, not int
+```
+
+Comma-ok ပုံစံ (`s, ok := v.(string)`) က မှားရင် panic မဖြစ်ဘဲ `ok` ကို `false` ပေးပါတယ်။ Comma-ok မပါတဲ့ `v.(int)` ကတော့ မှားရင် panic ဖြစ်ပါတယ်။ အခန်း 4 မှာ တွေ့ခဲ့တဲ့ `v, ok := m[key]` နဲ့ ပုံစံတူပါတယ်။ တကယ့် program မှာ comma-ok ပုံစံကိုပဲ သုံးပါ။
+
+Type အမျိုးမျိုးကို တစ်ခုချင်း ခွဲကိုင်ချင်ရင် **type switch** ကို သုံးပါတယ်။
+
+```go
+// switch.go
+package main
+
+import "fmt"
+
+func classify(v any) string {
+	switch x := v.(type) { // case တစ်ခုချင်းထဲမှာ x က အဲဒီ type ဖြစ်သွားတယ်
+	case int:
+		return fmt.Sprintf("int %d", x)
+	case string:
+		return "string " + x
+	case []int:
+		return fmt.Sprintf("slice len %d", len(x))
+	case nil:
+		return "nil"
+	default:
+		return fmt.Sprintf("other %T", x)
+	}
+}
+
+func main() {
+	fmt.Println(classify(1), "|", classify("a"), "|", classify([]int{1, 2}), "|", classify(nil), "|", classify(2.5))
+}
+```
+
+```text
+int 1 | string a | slice len 2 | nil | other float64
+```
+
+`any` ကို အလွန်အကျွံ မသုံးပါနဲ့။ သုံးလိုက်တာနဲ့ compiler က type စစ်ပေးတဲ့ အကာအကွယ် ပျောက်သွားပါတယ်။ ဘာ type ပါမလဲဆိုတာ run နေတုန်းမှပဲ သိရပါတော့တယ်။ အခန်း 11 မှာ generics ကို သင်ပြီးရင် `any` သုံးစရာ ပိုလျော့သွားပါလိမ့်မယ်။
+
+#### 6.4 Pointer receiver နဲ့ interface: အမြဲမှားတတ်တဲ့ အချက်
+
+```go
+// ptr.go
+type Counter struct{ n int }
+
+func (c *Counter) Inc() { c.n++ } // pointer receiver
+
+type Incer interface{ Inc() }
+
+var i Incer = &Counter{} // ရတယ်: *Counter မှာ Inc ရှိတယ်
+var j Incer = Counter{}  // compile error
+```
+
+Compile လုပ်ရင် ဒီ error ပေါ်ပါတယ်။
+
+```text
+cannot use Counter{} (value of struct type Counter) as Incer value in variable declaration: Counter does not implement Incer (method Inc has pointer receiver)
+```
+
+အကြောင်းရင်းက **method set** (type တစ်ခုရဲ့ တန်ဖိုးနဲ့ ခေါ်လို့ရတဲ့ method စာရင်း) စည်းမျဉ်းပါ။
+
+- `Counter` (value) ရဲ့ method set မှာ value receiver method တွေပဲ ပါပါတယ်။
+- `*Counter` (pointer) ရဲ့ method set မှာ value receiver နဲ့ pointer receiver နှစ်မျိုးလုံး ပါပါတယ်။
+
+Interface ထဲကို value ထည့်လိုက်ရင် copy တစ်ခု ဖြစ်သွားပါတယ်။ အဲဒီ copy ကို `Inc()` နဲ့ ပြင်ရင် မူရင်းကို မထိဘူး ဖြစ်မှာမို့ အကျိုးမရှိပါဘူး။ ဒီအမှားကို မဖြစ်အောင် Go က compile လုပ်တဲ့အချိန်မှာပဲ ပိတ်ပေးထားတာပါ။ ဖြေရှင်းနည်းက pointer ကို ထည့်တာပါ (`&Counter{}`)။ အခန်း 5 မှာ "type တစ်ခုရဲ့ method တစ်ခုခု pointer receiver ဖြစ်ရင် ကျန်တာအားလုံးကိုလည်း pointer receiver နဲ့ ရေးပါ" လို့ ပြောခဲ့တာ ဒီအကြောင်းကြောင့်ပါ။
+
+#### 6.5 Nil interface gotcha
+
+ဒီအမှားက Go မှာ နာမည်ကြီးတဲ့ bug တစ်ခုပါ။ `error` ပြန်တဲ့ function မှာ nil pointer ကို ပြန်လိုက်ရင် ဘာဖြစ်လဲ ကြည့်ပါ။
+
+```go
+// nilgotcha.go
+package main
+
+import "fmt"
+
+type MyErr struct{}
+
+func (*MyErr) Error() string { return "myerr" }
+
+// မှား: nil *MyErr pointer ကို error interface ထဲ ထည့်ပြန်လိုက်တယ်
+func bad(fail bool) error {
+	var e *MyErr // nil pointer
+	if fail {
+		e = &MyErr{}
+	}
+	return e
+}
+
+// မှန်: မအောင်မြင်မှ error ပြန်၊ ကျန်တာကို nil အတိအကျ ပြန်
+func good(fail bool) error {
+	if fail {
+		return &MyErr{}
+	}
+	return nil
+}
+
+func main() {
+	fmt.Println(bad(false) == nil)  // false !!!
+	fmt.Println(good(false) == nil) // true
+	fmt.Printf("%T\n", bad(false))  // *main.MyErr
+}
+```
+
+```text
+false
+true
+*main.MyErr
+```
+
+`bad(false)` က `err == nil` ကို `false` ပေးပါတယ်၊ ဆိုလိုတာက `err != nil` က `true` ဖြစ်နေတာပါ။ အကြောင်းက 6.2 မှာ ပြောခဲ့တဲ့ `(type, value)` တစ်စုံပါ။ ဒီမှာ `(type=*MyErr, value=nil)` ဖြစ်နေပါတယ်။ Type ပါနေတဲ့ interface က nil မဟုတ်ပါဘူး။ Interface က nil ဖြစ်ဖို့ type ရော value ရော နှစ်ခုလုံး nil ဖြစ်ရပါမယ်။
+
+ဖြေရှင်းနည်းက `error` ပြန်တဲ့ function မှာ concrete pointer variable ကို တိုက်ရိုက် မပြန်ဘဲ၊ အောင်မြင်ရင် `return nil` လို့ ရေးတာပါ (`good` function လို)။ ဒီ bug ကို production မှာ တကယ် တွေ့ရတတ်လို့ မှတ်ထားပါ။
+
+#### 6.6 Standard library က interface များ
+
+Go ရဲ့ အလှဆုံး အပိုင်းက အရွယ်အစား သေးငယ်တဲ့ interface တွေပါ။ Standard library တစ်ခုလုံးကို ဒီ interface တွေနဲ့ ဆက်ထားပါတယ်။
+
+
+<table>
+  <thead>
+    <tr><th>Interface</th><th>Method</th><th>အဓိပ္ပာယ်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>{"fmt.Stringer"}</code></td><td><code>{"String() string"}</code></td><td><code>{"Println"}</code> က ဒီ method ရှိရင် သုံးပြီး print မယ် (အခန်း 5)</td></tr>
+    <tr><td><code>{"error"}</code></td><td><code>{"Error() string"}</code></td><td>error တန်ဖိုး (အခန်း 7)</td></tr>
+    <tr><td><code>{"io.Reader"}</code></td><td><code>{"Read([]byte) (int, error)"}</code></td><td>ဖတ်လို့ရတဲ့ source (file, network, string)</td></tr>
+    <tr><td><code>{"io.Writer"}</code></td><td><code>{"Write([]byte) (int, error)"}</code></td><td>ရေးလို့ရတဲ့ destination</td></tr>
+  </tbody>
+</table>
+
+
+```go
+// reader.go
+r := strings.NewReader("hello reader") // string ကို Reader အဖြစ် ပြောင်း
+io.Copy(os.Stdout, r)                   // Reader ကနေ Writer ဆီ ကူးမယ်
+// output: hello reader
+```
+
+`io.Copy` က ဖတ်တဲ့ဘက်က file လား၊ network လား၊ string လား မသိပါဘူး။ `Reader` နဲ့ `Writer` ဆိုတာပဲ သိပါတယ်။ ဒါကြောင့် `io.Copy` တစ်ခုတည်းနဲ့ file ကနေ network ကို၊ network ကနေ file ကို၊ string ကနေ terminal ကို ကူးလို့ရပါတယ်။ နောက်ပိုင်း HTTP handler မှာ `http.ResponseWriter` က `io.Writer` ဖြစ်တာကို ဒီအတိုင်း ပြန်တွေ့ရပါမယ်။
+
+#### 6.7 Go ရဲ့ interface အကြံပေးချက်များ
+
+- **Interface ကို သေးသေးထားပါ** (method ၁ ကနေ ၃ ခု)။ Go community မှာ "interface ကြီးလေ abstraction အားနည်းလေ" လို့ ပြောကြပါတယ်။ Method များရင် implement လုပ်ဖို့ ခက်ပြီး test မှာ mock လုပ်ဖို့လည်း ပင်ပန်းပါတယ်။
+- **Interface လက်ခံပါ၊ struct ပြန်ပါ။** Function ရဲ့ parameter မှာ interface လက်ခံပြီး return မှာ concrete type (struct) ပြန်ပါ။ သုံးသူက လွတ်လပ်စွာ ရွေးနိုင်ပါတယ်။
+- **သုံးမယ့်နေရာ (consumer) မှာ interface ကို ကြေညာပါ။** Implement လုပ်တဲ့ဘက်မှာ မကြေညာပါနဲ့။ Test မှာ mock လုပ်ဖို့ အရမ်းလွယ်သွားပါတယ်။ အခန်း 16 ရဲ့ `Store` interface ဒီပုံစံပါ။
+- **ကြိုမဆောက်ပါနဲ့။** အမှန်တကယ် implementation နှစ်ခု လိုလာမှ interface ထုတ်ပါ။ ကြိုပြီး interface တွေ ထုတ်ထားတာက over-engineering ပါ။
+
+Rust နဲ့ နှိုင်းရင် Rust trait နဲ့ ရည်ရွယ်ချက်တူပေမဲ့ Rust က `impl` ကို ထင်ရှားစွာ ရေးရပါတယ်။ Generics နဲ့ ဆောက်ရင် compile ချိန်မှာ monomorphization (သုံးတဲ့ type တစ်ခုချင်းအတွက် code သီးသန့် ထုတ်ပေးတာ) လုပ်လို့ run ချိန် ကုန်ကျစရိတ် မရှိပါဘူး။ Go interface ကတော့ run နေတုန်း **dynamic dispatch** (ဘယ် method ကို ခေါ်ရမလဲ ရှာတာ) လုပ်ပါတယ်။ နည်းနည်း နှေးပေမဲ့ ရိုးရှင်းပါတယ်။
+
+###### ဥပမာ: သုံးမယ့်နေရာမှာ interface ကြေညာပြီး test အတွက် အတုလုပ်ခြင်း
+
+"Consumer မှာ ကြေညာပါ" ဆိုတာကို ကုဒ်နဲ့ မြင်ကြည့်ပါ။ `GreetUser` က user တစ်ယောက်ကို ရှာပြီး နှုတ်ဆက်စာ ပြန်ပေးတဲ့ function ပါ။ ဒီ function လိုချင်တာက "user ကို id နဲ့ ရှာနိုင်တာ" တစ်ခုပဲ ဖြစ်လို့ interface မှာ method တစ်ခုပဲ ထည့်ပါတယ်။
+
+```go
+// main.go
+package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+type User struct{ Name string }
+
+// UserFinder က GreetUser လိုချင်တဲ့ ကိစ္စ (method ၁ ခု) ကိုပဲ ဖော်ပြတယ်
+// သုံးမယ့်နေရာ (consumer) မှာ ကြေညာထားတာ
+type UserFinder interface {
+	Find(id int) (User, error)
+}
+
+func GreetUser(f UserFinder, id int) string {
+	u, err := f.Find(id)
+	if err != nil {
+		return "unknown user"
+	}
+	return "Hello, " + u.Name
+}
+
+// fakeFinder က test အတွက် database မလိုဘဲ အတုလုပ်ထားတာ
+type fakeFinder struct{ users map[int]User }
+
+func (f fakeFinder) Find(id int) (User, error) {
+	u, ok := f.users[id]
+	if !ok {
+		return User{}, errors.New("not found")
+	}
+	return u, nil
+}
+
+func main() {
+	f := fakeFinder{users: map[int]User{1: {Name: "Kio"}}}
+	fmt.Println(GreetUser(f, 1))
+	fmt.Println(GreetUser(f, 2))
+}
+```
+
+```text
+Hello, Kio
+unknown user
+```
+
+ဒီမှာ တကယ့် database type ကို `GreetUser` က လုံးဝ မသိပါဘူး၊ `Find` method ရှိရင် ရပါတယ်။ ဒါကြောင့် test မှာ database မဖွင့်ဘဲ `fakeFinder` ကို ပေးပြီး စစ်လို့ရပါတယ်။ ထုတ်လုပ်မှုမှာတော့ PostgreSQL နဲ့ ချိတ်တဲ့ type ကို ပေးရုံပါပဲ၊ `GreetUser` ကို မပြင်ရပါဘူး။ အခန်း 16 မှာ ဒီပုံစံကို `Store` interface နဲ့ တကယ် သုံးပါမယ်။ Python မှာ ABC ကို base class နဲ့ ဆက်ရေးရတာနဲ့ ကွာတာက Go မှာ `fakeFinder` က `UserFinder` ကို ကြိုသိစရာ မလိုဘဲ method ကိုက်ရုံနဲ့ ရတာပါ။
+
+#### 6.8 Python နဲ့ နှိုင်းယှဉ်ချက်
+
+
+<table>
+  <thead>
+    <tr><th></th><th>Python</th><th>Go</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>ရည်ရွယ်ချက်တူ အရာ</td><td>ABC / <code>{"Protocol"}</code> / duck typing</td><td>interface</td></tr>
+    <tr><td>ကိုက်ညီမှု စစ်ချိန်</td><td>run နေတုန်း (မှားမှ error)</td><td>compile time</td></tr>
+    <tr><td>ကြေညာပုံ</td><td><code>{"class B(A)"}</code> ဒါမှမဟုတ် ကြေညာစရာ မလို</td><td>method တွေ ကိုက်ရင် အလိုအလျောက်</td></tr>
+    <tr><td>ဘာမဆို လက်ခံတဲ့ type</td><td><code>{"object"}</code></td><td><code>{"any"}</code></td></tr>
+    <tr><td>Type စစ်ခြင်း</td><td><code>{"isinstance(x, T)"}</code></td><td><code>{"v.(T)"}</code> / type switch</td></tr>
+    <tr><td>Print ပုံစံ</td><td><code>{"__str__"}</code></td><td><code>{"String()"}</code> (<code>{"fmt.Stringer"}</code>)</td></tr>
+    <tr><td>None / nil</td><td><code>{"x is None"}</code></td><td>interface က <code>{"(type, value)"}</code> နှစ်ခုလုံး nil ဖြစ်မှ nil</td></tr>
+  </tbody>
+</table>
+
+
+#### အခန်း 6 အကျဉ်းချုပ်
+
+
+<table>
+  <thead>
+    <tr><th>အကြောင်းအရာ</th><th>မှတ်ရမယ့် အချက်</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Interface</td><td>method စာရင်းနဲ့ ဖော်ပြတဲ့ type၊ method ကိုက်ရင် အလိုအလျောက် ကိုက်ညီတယ် (implicit)</td></tr>
+    <tr><td>အတွင်းပိုင်း</td><td><code>{"(dynamic type, value)"}</code> တစ်စုံ၊ နှစ်ခုလုံး nil ဖြစ်မှ interface က nil</td></tr>
+    <tr><td><code>{"any"}</code></td><td>method မလိုတဲ့ interface၊ ထုတ်သုံးရင် type assertion သို့မဟုတ် type switch လိုတယ်</td></tr>
+    <tr><td>Pointer receiver</td><td><code>{"*T"}</code> ရဲ့ method set ပဲ ပါလို့ value <code>{"T"}</code> ကို interface ထဲ ထည့်လို့မရ</td></tr>
+    <tr><td>Nil gotcha</td><td>nil pointer ကို <code>{"error"}</code> အဖြစ် ပြန်ရင် <code>{"err != nil"}</code> ဖြစ်နေတယ်</td></tr>
+    <tr><td>အကြံ</td><td>interface သေးသေး၊ consumer မှာ ကြေညာ၊ ကြိုမဆောက်နဲ့</td></tr>
+  </tbody>
+</table>
+
+
+**ဝေါဟာရ စာရင်း:** interface၊ implicit satisfaction (ကြေညာမထားဘဲ ကိုက်ညီခြင်း)၊ dynamic type၊ type assertion၊ type switch၊ method set၊ consumer (interface ကို သုံးတဲ့ဘက်)၊ mock / fake (test အတွက် အတုလုပ်ထားတဲ့ type)၊ dynamic dispatch။
+
+#### 6.9 လေ့ကျင့်ခန်း
+
+1. `Shape` interface ကို `Triangle` ထည့်ပြီး `shapes` slice ထဲ ပါအောင်လုပ်ပါ။ `Perimeter` အတွက် အနားသုံးဖက် လိုလို့ `A, B, C float64` field တွေ သုံးပါ။
+2. `[]Shape` ကို `Area` အလိုက် ကြီးစဉ်ငယ်လိုက် စီပါ (`slices.SortFunc` + `cmp.Compare`)။
+3. `classify` ကို `bool` နဲ့ `map[string]int` case ထပ်ထည့်ပါ။
+4. 6.5 ရဲ့ `bad` function ကို ကိုယ်တိုင် ရေးပြီး `err == nil` က `false` ဖြစ်တာ run ပြီး မြင်ပါ။ ပြီးရင် `good` ပုံစံနဲ့ ပြင်ပြီး `true` ဖြစ်တာ ပြပါ။
+5. `io.Writer` တစ်ခု ကိုယ်တိုင်ရေးပါ။ ရေးလိုက်တဲ့ byte အရေအတွက်ကို ရေတွက်တဲ့ `CountWriter` (`fmt.Fprintf(&cw, "hi")` နဲ့ စမ်းပါ)။ `Write` method မှာ pointer receiver သုံးရတဲ့ အကြောင်းကို 6.4 နဲ့ ချိတ်ပြီး ရှင်းပြပါ။
+6. `type Temp float64` ကို `String()` method ထည့်ပါ။ `fmt.Println(Temp(36.5))` က "36.5°C" ထွက်စေပါ။ ပြီးရင် `String()` ထဲမှာ `fmt.Sprintf("%v", t)` ရေးရင် ဘာဖြစ်လဲ ခန့်မှန်းပြီး run ကြည့်ပါ (အခန်း 5 ရဲ့ infinite recursion အကြောင်း ပြန်ကြည့်ပါ)။
+
+**ကိုယ့်ကိုယ်ကို မေးပါ:** Interface ကို "သုံးမယ့်နေရာမှာ ကြေညာပါ" လို့ Go က အကြံပေးတာ ဘာကြောင့်လဲ။ Python မှာ ABC ကို base class နဲ့အတူ ရေးရတာနဲ့ ဘာကွာလဲ။ Test ရေးတဲ့အခါ ဒါက ဘယ်လို အကျိုးရှိမလဲ။
