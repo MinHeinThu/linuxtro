@@ -1,0 +1,448 @@
+import { Warning } from "../../components/Warning";
+import { BeyondBook } from "../../components/BeyondBook";
+import { SectionRef } from "../../components/SectionRef";
+import { TermTooltip } from "../../components/TermTooltip";
+import { Chapter11HeroScenes } from "./scenes";
+import {
+  QuotingPlayground,
+  TestCommandFlow,
+  ScriptStepper,
+  TrapCleanup,
+  PipelineXargs,
+} from "./scenes2d";
+
+## 11.1 Shell Script Basics <SectionRef section="11.1" />
+
+Linux တွင် terminal ၌ သင်ရိုက်လေ့ရှိသော command များကို ဖိုင်တစ်ခုထဲ စုစည်းပြီး အလိုအလျောက် run နိုင်အောင် ရေးထားသည်ကို **shell script** ဟု ခေါ်သည်။ Shell script တိုင်း၏ **ပထမဆုံးလိုင်း (line 1)** တွင် <TermTooltip term="shebang (#!)" meaningMy="Script ဖိုင်ကို ဘယ် interpreter program (/bin/sh, /bin/bash, /usr/bin/python3) ဖြင့် run ရမလဲ kernel ကို ညွှန်ပြသော ပထမဆုံးလိုင်း" sectionRef="11.1" /> ပါရမည်။
+
+```sh
+#!/bin/sh
+# This is a comment — shell ignores everything after #
+echo "Hello from $(hostname)"
+```
+
+- **`#!/bin/sh` နောက်ကွယ်မှ Kernel mechanism:** သင် `./myscript.sh` ဟု run လိုက်သည့်အခါ Linux kernel ၏ `execve()` syscall က ဖိုင်၏ ပထမ byte ၂ လုံးသည် `#!` ဖြစ်နေသည်ကို မြင်သည်နှင့် script ကိုယ်တိုင်ကို machine code အဖြစ် မ run ဘဲ `/bin/sh ./myscript.sh` ဟု interpreter program ကို ဖွင့်၍ script path ကို argument အဖြစ် လွှဲပေးလိုက်သည်။
+- **Executable permission:** Script ကို `./myscript.sh` ဟု တိုက်ရိုက် run နိုင်ရန် `chmod +x myscript.sh` (သို့ `chmod 755 myscript.sh`) ပေးထားရမည်။ `PATH` ထဲရှိ directory (ဥပမာ `~/bin` သို့ `/usr/local/bin`) ထဲ ထည့်ထားပါက `myscript.sh` ဟု နာမည်သက်သက်ဖြင့် run နိုင်သည်။
+- **`/bin/sh` vs `/bin/bash`:** Brian Ward က portable Bourne shell scripts များအတွက် `#!/bin/sh` ကို အဓိက သင်ကြားထားသည်။ Rocky Linux တွင် `/bin/sh` သည် `/bin/bash` သို့ symlink ချိတ်ထားပြီး POSIX mode ဖြင့် run သည်။ Bash-only features (ဥပမာ `[[ ... ]]`, arrays) သုံးမည်ဆိုပါက `#!/usr/bin/env bash` သို့ `#!/bin/bash` ဟု တိတိကျကျ ရေးရမည်။
+
+<Chapter11HeroScenes />
+
+### 11.1.1 Limitations of Shell Scripts <SectionRef section="11.1.1" />
+
+Shell script သည် Unix command များကို တစ်ခုနှင့်တစ်ခု ချိတ်ဆက် (glue) လုပ်ရန် အကောင်းဆုံးဖြစ်သော်လည်း အောက်ပါ ကန့်သတ်ချက်များ ရှိသည်-
+
+- **String manipulation နှင့် Complex math အားနည်းခြင်း:** Floating-point တွက်ချက်မှု၊ complex JSON/XML parsing၊ nested data structures (dictionaries, objects) များအတွက် shell script သည် မသင့်တော်ပါ။
+- **Performance (Process spawn overhead):** Loop တစ်ပတ်တိုင်း external command (`awk`, `sed`, `cut`) ကို ခေါ်ပါက `fork()` + `exec()` overhead များပြီး နှေးသွားတတ်သည်။
+- **Large codebases:** စာကြောင်း ၁၀၀–၂၀၀ ကျော်လာပြီး complex error handling သို့ modularity လိုအပ်လာလျှင် **Python** (သို့ Go/awk) ကို ပြောင်းသုံးခြင်းက ပိုမိုလုံခြုံပြီး ထိန်းသိမ်းရလွယ်သည်။
+
+---
+
+## 11.2 Quoting and Literals <SectionRef section="11.2" />
+
+Shell scripting တွင် beginners များ အမှားအများဆုံး လုပ်မိသည့်နေရာမှာ **quoting** ဖြစ်သည်။ Command တစ်ခုကို မ run မီ shell သည် line ထဲမှ whitespace, `*` (globbing), `$VAR` (variable expansion), `$(...)` (command substitution) များကို အရင် **parse & expand** လုပ်ပြီးမှ command ၏ `argv[]` ထဲသို့ ပို့သည်။
+
+<QuotingPlayground />
+
+### 11.2.1 Literals <SectionRef section="11.2.1" />
+
+**Literal** ဆိုသည်မှာ shell က special character အဖြစ် အဓိပ္ပာယ်မဖွင့်ဘဲ စာလုံးအတိုင်း တိုက်ရိုက်ထားလိုသော text ဖြစ်သည်။ ဥပမာ-
+
+- `echo a b c` — shell က arguments **၃ ခု** (`a`, `b`, `c`) အဖြစ် ခွဲပို့သည်။
+- `echo a "b c"` — shell က arguments **၂ ခု** (`a` နှင့် `b c`) အဖြစ်သာ ပို့သည်။ `b c` ကြားမှ space သည် <TermTooltip term="word splitting" meaningMy="Quote မလုပ်ထားသော whitespace (space, tab, newline) များအတိုင်း shell က စာသားကို arguments အများအပြားအဖြစ် ခွဲထုတ်ခြင်း" sectionRef="11.2.1" /> မဖြစ်တော့ပါ။
+
+### 11.2.2 Single Quotes <SectionRef section="11.2.2" />
+
+**Single quotes (`'...'`)** သည် အပြင်းထန်ဆုံး quoting ဖြစ်ပြီး အတွင်းရှိ မည်သည့်အရာကိုမျှ shell က မချဲ့ပါ (`$VAR`, `*`, `\`, `$(cmd)` အားလုံး literal စာလုံးအတိုင်း ထားသည်)။
+
+```sh
+A="Rocky Linux"
+echo '$A * $(hostname)'
+# Output: $A * $(hostname)
+```
+
+- `grep`, `sed`, `awk` expression များ (`awk '{print $1}'`) ရေးသည့်အခါ shell က `$1` ကို မချဲ့မိစေရန် single quotes ကို အမြဲသုံးရသည်။
+
+### 11.2.3 Double Quotes <SectionRef section="11.2.3" />
+
+**Double quotes (`"..."`)** သည် `$VAR` နှင့် `$(command)` expansion ကို **ခွင့်ပြု** သော်လည်း spaces ကြောင့် **word splitting မဖြစ်အောင်** နှင့် `*` / `?` **globbing မဖြစ်အောင်** ကာကွယ်ပေးသည်။
+
+```sh
+FILE="my report 2026.txt"
+ls -l "$FILE"    # မှန်: argument ၁ ခုတည်း ("my report 2026.txt")
+ls -l $FILE      # မှား: my, report, 2026.txt ဟု ဖိုင် ၃ ခု ရှာ၍ error တက်မည်!
+```
+
+### 11.2.4 Literal Single Quotes <SectionRef section="11.2.4" />
+
+Single quotes (`'...'`) အတွင်းတွင် နောက်ထပ် single quote တစ်လုံးကို တိုက်ရိုက်ထည့်၍ မရပါ (`'don\'t'` သည် invalid ဖြစ်သည်)။ ဖြေရှင်းနည်း ၂ မျိုး ရှိသည်-
+
+1. **Double quotes ထဲ ထည့်ခြင်း (variable မပါလျှင်):** `echo "I don't like unquoted vars"`
+2. **Backslash (`\'`) သို့ Quote Concatenation (`'\''`):** `echo 'I don'\''t like bugs'` — ပထမ single quote ကို ပိတ် → escaped `\'` ထည့် → နောက်ထပ် single quote ပြန်ဖွင့်၍ ဆက်ရေးခြင်းဖြစ်သည်။
+
+---
+
+## 11.3 Special Variables <SectionRef section="11.3" />
+
+Shell script တစ်ခု run နေချိန်တွင် command-line arguments, script အမည်, process ID, နှင့် ရှေ့ command ၏ အောင်မြင်/ကျရှုံးမှုတို့ကို shell က **special variables** များထဲတွင် အလိုအလျောက် ထည့်ပေးထားသည်။
+
+### 11.3.1 Individual Arguments: `$1`, `$2`, and So On <SectionRef section="11.3.1" />
+
+Script နောက်မှ ထည့်ပေးလိုက်သော arguments များကို **positional parameters** (`$1`, `$2`, `$3`, ..., `${10}`) ဖြင့် ဖတ်နိုင်သည်။
+
+- **`shift` command:** Arguments အများအပြားကို အစဉ်လိုက် ဖတ်လိုသည့်အခါ `shift` ကို ခေါ်လိုက်လျှင် `$1` ကို ဖယ်ထုတ်ပြီး `$2` သည် `$1`၊ `$3` သည် `$2` ဖြစ်သွားကာ `$#` လည်း ၁ လျော့သွားသည်။
+
+```sh
+#!/bin/sh
+echo "First: $1, Second: $2"
+shift
+echo "After shift, new First: $1"
+```
+
+### 11.3.2 Number of Arguments: `$#` <SectionRef section="11.3.2" />
+
+`$#` သည် script ထံ ပေးလိုက်သော positional arguments **စုစုပေါင်းအရေအတွက်** ကို သိမ်းထားသည်။ Argument မပြည့်စုံလျှင် script ကို စောစောရပ်ရန် usage check တွင် အမြဲသုံးသည်-
+
+```sh
+if [ "$#" -lt 2 ]; then
+    echo "Usage: $0 <source> <dest>" >&2
+    exit 1
+fi
+```
+
+### 11.3.3 All Arguments: `$@` <SectionRef section="11.3.3" />
+
+<TermTooltip term='"$@"' meaningMy="Script ထံ ပေးလိုက်သော arguments အားလုံးကို တစ်ခုချင်း quote မပျက်စေဘဲ ဆက်လက်ပေးပို့နိုင်သော special variable" sectionRef="11.3.3" /> သည် arguments အားလုံးကို ကိုယ်စားပြုသည်။ **`"$@"` ကို အမြဲ double quotes ဖြင့် ရေးရမည်** — ထိုသို့ရေးမှ `"hello world"` ကဲ့သို့ space ပါသော argument တစ်ခုကို ၂ ခြမ်းမကွဲစေဘဲ wrapper command ထံ အတိအကျ လွှဲပေးနိုင်မည် (`"$*"` သည် အားလုံးကို string တစ်ခုတည်း ပေါင်းပစ်သဖြင့် ကွဲပြားသည်)။
+
+### 11.3.4 Script Name: `$0` <SectionRef section="11.3.4" />
+
+`$0` သည် လက်ရှိ run နေသော script ၏ အမည် (သို့ ခေါ်လိုက်သော path) ဖြစ်သည်။ Error messages နှင့် usage hints (`Usage: $0 ...`) များတွင် script နာမည်ကို hardcode မလုပ်ဘဲ `$0` ကို သုံးသင့်သည်။
+
+### 11.3.5 Process ID: `$$` <SectionRef section="11.3.5" />
+
+`$$` သည် လက်ရှိ shell script ၏ **PID (Process ID)** ဖြစ်သည်။ ရှေး scripts များတွင် temporary file အမည် (`/tmp/myscript.$$`) ပေးရန် သုံးလေ့ရှိသော်လည်း predictable ဖြစ်၍ security risk ရှိသဖြင့် §11.8 ရှိ `mktemp` ကို သုံးခြင်းက ပိုလုံခြုံသည်။
+
+### 11.3.6 Exit Code: `$?` <SectionRef section="11.3.6" />
+
+`$?` သည် **ချက်ချင်းရှေ့က run ခဲ့သော command ၏ exit code** ကို သိမ်းထားသည်။ နောက်ထပ် command တစ်ခု (`echo` အပါအဝင်) run လိုက်သည်နှင့် `$?` တန်ဖိုး ပြောင်းသွားမည်ဖြစ်၍ သိမ်းထားလိုပါက `RC=$?` ဟု ချက်ချင်း variable ထဲ ကူးထားရမည်။
+
+---
+
+## 11.4 Exit Codes <SectionRef section="11.4" />
+
+Unix/Linux တွင် program တိုင်း အလုပ်ပြီး၍ ထွက်သည့်အခါ parent process ထံ **0 မှ 255** အတွင်း integer **exit code** တစ်ခု ပြန်ပို့သည်-
+
+- **`0` = Success (True):** Command သည် အမှားအယွင်းမရှိ အောင်မြင်စွာ ပြီးဆုံးသည်။
+- **Non-zero (`1`..`255`) = Failure (False):** တစ်စုံတစ်ရာ မှားယွင်းသည် သို့မဟုတ် စစ်ဆေးချက် မကိုက်ညီပါ (ဥပမာ `grep` သည် စာသားမတွေ့လျှင် `1`၊ ဖိုင်မရှိလျှင် `2`၊ command not found ဖြစ်လျှင် `127`)။
+- Script ကိုယ်တိုင်မှ exit code သတ်မှတ်၍ ထွက်လိုလျှင် `exit 0` သို့ `exit 1` ဟု ရေးရသည်။
+
+---
+
+## 11.5 Conditionals <SectionRef section="11.5" />
+
+Shell ၏ `if` statement သည် အခြား programming languages များကဲ့သို့ boolean expression ကို စစ်ခြင်းမဟုတ်ဘဲ **command တစ်ခုကို run ပြီး ၎င်း၏ exit code သည် `0` ဟုတ်မဟုတ်** စစ်ဆေးခြင်းဖြစ်သည်။
+
+```sh
+if [ "$1" = "hi" ]; then
+    echo "The first argument was hi"
+else
+    echo "The first argument was NOT hi (it was: $1)"
+fi
+```
+
+- ဤနေရာတွင် **`[` သည် syntax symbol သက်သက်မဟုတ်ဘဲ `test` command ၏ alias** (`/usr/bin/[` သို့ shell builtin) ဖြစ်သည်။ ထို့ကြောင့် `[` နှင့် `]` ဘေးတွင် **spaces မဖြစ်မနေ ထည့်ရမည်** (`["$1"="hi"]` သည် syntax error တက်မည်)။
+
+<TestCommandFlow />
+
+### 11.5.1 A Workaround for Empty Parameter Lists <SectionRef section="11.5.1" />
+
+`if [ $1 = hi ]` ဟု quote မလုပ်ဘဲ ရေးထားချိန်တွင် user က argument မပေးဘဲ script ကို run လိုက်ပါက `$1` သည် ဗလာဖြစ်သွားပြီး shell က `[ = hi ]` ဟု မြင်ကာ **`[: =: unary operator expected`** syntax error တက်မည်။
+
+- **Modern safe fix:** `[ "$1" = "hi" ]` ဟု အမြဲ double-quote လုပ်ပါ (ဗလာဖြစ်လျှင် `[ "" = "hi" ]` ဖြစ်၍ syntax မပျက်တော့ပါ)။
+- **Classic Bourne workaround:** ရှေး POSIX scripts များတွင် `[ "x$1" = "xhi" ]` ဟု ရှေ့မှ `x` တစ်လုံး ထည့်၍လည်း ကာကွယ်လေ့ရှိသည် (`$1` သည် `-f` ကဲ့သို့ flag ဖြစ်နေလျှင်ပင် `x-f` ဖြစ်သွား၍ `test` command မရှုပ်ထွေးတော့ပါ)။
+
+<Warning title="Book Warning (§11.5.1) — Unquoted Variables ၏ အန္တရာယ်">
+Shell scripts များတွင် `$1`, `$FILE`, `$DIR` ကဲ့သို့ variables များကို quote မလုပ်ဘဲ `[ $1 = hi ]` သို့ `rm -rf $DIR/*` ဟု လုံးဝ မရေးပါနှင့်။ `$DIR` ဗလာဖြစ်သွားပါက `rm -rf /*` ဖြစ်သွားနိုင်ပြီး၊ space ပါပါက မရည်ရွယ်သော ဖိုင်များကို ဖျက်မိ/syntax error တက်နိုင်သည်။ Variable 99% ကို `"$VAR"` ဟု အမြဲ quote လုပ်ပါ။
+</Warning>
+
+### 11.5.2 Other Commands for Tests <SectionRef section="11.5.2" />
+
+`if` သည် exit code `0` ကို စစ်ခြင်းဖြစ်သောကြောင့် `[ ... ]` မသုံးဘဲ `grep -q`, `ping -c1`, `systemctl is-active -q` ကဲ့သို့ မည်သည့် command ကိုမဆို `if` နောက်တွင် တိုက်ရိုက်ထည့်စစ်နိုင်သည်-
+
+```sh
+if grep -q "^root:" /etc/passwd; then
+    echo "root account exists"
+fi
+```
+
+### 11.5.3 `elif` <SectionRef section="11.5.3" />
+
+အခြေအနေ ၂ ခုထက်ပို၍ ဆက်တိုက်စစ်လိုပါက `elif` (else-if) ကို သုံးနိုင်သည်-
+
+```sh
+if [ "$1" = "start" ]; then
+    echo "Starting..."
+elif [ "$1" = "stop" ]; then
+    echo "Stopping..."
+else
+    echo "Usage: $0 {start|stop}"
+fi
+```
+
+### 11.5.4 Logical Constructs <SectionRef section="11.5.4" />
+
+Short-circuit logical operators ၂ ခုသည် scripts များတွင် အလွန်အသုံးများသည်-
+
+- **`cmd1 && cmd2` (AND):** `cmd1` သည် exit code `0` (အောင်မြင်) ဖြစ်မှသာ `cmd2` ကို run သည်။ (ဥပမာ `mkdir -p /tmp/work && cd /tmp/work`)
+- **`cmd1 || cmd2` (OR):** `cmd1` သည် non-zero (ကျရှုံး) ဖြစ်မှသာ `cmd2` ကို run သည်။ (ဥပမာ `[ -f "$CFG" ] || { echo "Missing config" >&2; exit 1; }`)
+
+### 11.5.5 Testing Conditions <SectionRef section="11.5.5" />
+
+`test` / `[ ... ]` command တွင် အသုံးအများဆုံး operators များကို အုပ်စု ၄ ခု ခွဲမှတ်ထားရမည်-
+
+| Category | Operator | Meaning |
+|---|---|---|
+| **File Tests** | `-e`, `-f`, `-d`, `-L`, `-s` | Exists (`-e`), regular file (`-f`), directory (`-d`), symlink (`-L`), non-empty size (`-s`) |
+| **Permissions / Age** | `-r`, `-w`, `-x`, `-nt`, `-ot` | Readable/writable/executable; `f1 -nt f2` (newer than), `f1 -ot f2` (older than) |
+| **String Tests** | `=`, `!=`, `-z`, `-n` | Equal (`=`), not equal (`!=`), zero-length/empty (`-z`), non-empty (`-n`) |
+| **Numeric Tests** | `-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge` | Integer နှိုင်းယှဉ်မှု (`==`, `<`, `>` ကို `[ ]` ထဲတွင် ဂဏန်းအတွက် မသုံးရ!) |
+| **Negation / Combine** | `!`, `-a`, `-o` | NOT (`!`), AND (`-a` သို့ `[ c1 ] && [ c2 ]`), OR (`-o` သို့ `[ c1 ] || [ c2 ]`) |
+
+### 11.5.6 `case` <SectionRef section="11.5.6" />
+
+Variable တစ်ခု၏ တန်ဖိုးကို patterns အများအပြားနှင့် တိုက်စစ်လိုပါက `elif` များစွာ ရေးမည့်အစား `case ... esac` ကို သုံးခြင်းက ပိုရှင်းလင်းသည်။ Branch တိုင်းကို **`;;`** ဖြင့် ပိတ်ရပြီး default fallback အတွက် **`*)`** ကို သုံးသည်-
+
+```sh
+case "$1" in
+    start|restart)
+        echo "Launching service..."
+        ;;
+    stop)
+        echo "Halting service..."
+        ;;
+    *.conf)
+        echo "Config file passed: $1"
+        ;;
+    *)
+        echo "Unknown option: $1" >&2
+        exit 1
+        ;;
+esac
+```
+
+---
+
+## 11.6 Loops <SectionRef section="11.6" />
+
+Bourne shell တွင် အဓိက loop ၂ မျိုး ရှိသည် — list တစ်ခုကို တစ်ခုချင်း ပတ်လုပ်သော **`for` loop** နှင့် condition exit code `0` ဖြစ်နေသမျှ ဆက်လုပ်သော **`while` loop** ဖြစ်သည်။
+
+<ScriptStepper />
+
+### 11.6.1 `for` Loops <SectionRef section="11.6.1" />
+
+`for` loop သည် word list (သို့ glob expansion `*.log`) ထဲမှ item တစ်ခုချင်းစီကို variable ထဲထည့်၍ `do ... done` အတွင်းရှိ commands များကို run ပေးသည်-
+
+```sh
+for f in /etc/*.conf; do
+    [ -f "$f" ] || continue
+    echo "Config: $f"
+done
+```
+
+- Argument list (`in ...`) မရေးဘဲ `for arg; do ... done` ဟု ရေးပါက `"$@"` ကို အလိုအလျောက် ပတ်လုပ်ပေးသည်။
+
+### 11.6.2 `while` Loops <SectionRef section="11.6.2" />
+
+`while` loop သည် condition command ၏ exit code `0` ဖြစ်နေသမျှ ထပ်ခါတလဲလဲ run သည်။ **`break`** သည် loop မှ ချက်ချင်းထွက်ပြီး **`continue`** သည် လက်ရှိ iteration ကို ကျော်၍ နောက်တစ်ပတ်သို့ ကူးသည်။
+
+```sh
+while IFS= read -r line; do
+    echo "Line: $line"
+done < /etc/hosts
+```
+
+- `until condition; do ... done` သည် `while` နှင့် ပြောင်းပြန်ဖြစ်ပြီး condition **non-zero** ဖြစ်နေသမျှ ဆက် run သည် (exit code `0` ရမှ ရပ်သည်)။
+
+---
+
+## 11.7 Command Substitution <SectionRef section="11.7" />
+
+<TermTooltip term="command substitution ($(...))" meaningMy="Command တစ်ခုကို run ၍ ၎င်း၏ standard output ကို variable သို့မဟုတ် အခြား command ၏ argument နေရာတွင် တိုက်ရိုက်အစားထိုးထည့်သွင်းခြင်း" sectionRef="11.7" /> ဖြင့် command တစ်ခု၏ stdout ကို variable ထဲ သိမ်းနိုင်သည်-
+
+```sh
+TODAY="$(date +%F)"
+KERNEL="$(uname -r)"
+echo "Rocky Linux kernel $KERNEL on $TODAY"
+```
+
+- **Modern `$(...)` vs Legacy `` `...` ``:** ရှေး scripts များတွင် backticks (`` `date` ``) ကို သုံးကြသော်လည်း nested လုပ်ရခက်ပြီး single quote `'` နှင့် ရောထွေးတတ်သည်။ ခေတ်မီ POSIX syntax ဖြစ်သော **`$(...)`** သည် nested လုပ်ရလွယ်ပြီး ဖတ်ရရှင်းသဖြင့် အမြဲဦးစားပေးသုံးပါ။
+
+---
+
+## 11.8 Temporary File Management <SectionRef section="11.8" />
+
+Script များတွင် intermediate data သိမ်းရန် `/tmp/mytemp` ကဲ့သို့ fixed filename သို့ `/tmp/app.$$` ကဲ့သို့ predictable filename ကို **မသုံးသင့်ပါ** — multi-user system တွင် attacker က symlink ကြိုဖန်တီးထားသည့် **symlink race attack** ဖြစ်နိုင်ပြီး၊ script တစ်ဝက်တစ်ပျက်တွင် `Ctrl+C` (`SIGINT`) နှိပ်၍ ရပ်သွားပါက `/tmp` ထဲတွင် အမှိုက်ဖိုင်များ ကျန်ခဲ့တတ်သည်။
+
+<TrapCleanup />
+
+- **Safe pattern (`mktemp` + `trap`):**
+  1. `mktemp` သည် `O_CREAT | O_EXCL` flags နှင့် permission `0600` (owner-only) ဖြင့် unique temp file (သို့ `mktemp -d` ဖြင့် temp directory) ကို atomic ဖန်တီးပေးသည်။
+  2. <TermTooltip term="trap" meaningMy="Shell script သည် EXIT, INT (Ctrl+C), TERM စသော signals များ လက်ခံရရှိချိန်တွင် cleanup command အလိုအလျောက် run စေသော shell builtin" sectionRef="11.8" /> ဖြင့် script မည်သည့်နည်းနှင့်ထွက်ထွက် temp file ကို အလိုအလျောက် ဖျက်ပေးရမည်-
+
+```sh
+#!/bin/sh
+TMPFILE="$(mktemp /tmp/linuxtro.XXXXXX)" || exit 1
+trap 'rm -f "$TMPFILE"' INT TERM EXIT
+
+echo "working data" > "$TMPFILE"
+cat "$TMPFILE"
+```
+
+---
+
+## 11.9 Here Documents <SectionRef section="11.9" />
+
+Multi-line text block (ဥပမာ config file, email body, SQL/usage message) ကို သီးခြားဖိုင်မဆောက်ဘဲ command တစ်ခု၏ `stdin` ထံ တိုက်ရိုက်ပို့လိုပါက **Here Document (`<<EOF`)** ကို သုံးသည်-
+
+```sh
+HOST="$(hostname)"
+cat <<EOF > /tmp/banner.txt
+Server: $HOST
+Date:   $(date +%F)
+EOF
+```
+
+- **`<<EOF` (Unquoted delimiter):** အတွင်းရှိ `$HOST` နှင့် `$(date)` များကို **expand** လုပ်ပေးသည်။
+- **`<<'EOF'` (Quoted delimiter):** Single quotes ထည့်ထားသည့်အခါ အတွင်းရှိ `$VAR`, `$(cmd)`, `\` အားလုံးကို **လုံးဝ expand မလုပ်ဘဲ literal အတိုင်း** ပို့ပေးသည် (config templates နှင့် nested scripts ရေးရာတွင် အလွန်အသုံးဝင်သည်)။
+- အဆုံးသတ် delimiter `EOF` သည် line ၏ **အစ (column 1)** တွင် တိတိကျကျ ရှိရမည် (leading spaces မပါရ; `<<-EOF` ဆိုလျှင် leading TABs ကိုသာ ဖယ်ပေးသည်)။
+
+---
+
+## 11.10 Important Shell Script Utilities <SectionRef section="11.10" />
+
+Shell scripting ၏ စွမ်းအားအစစ်သည် shell syntax သက်သက်မဟုတ်ဘဲ Linux ၏ small, sharp Unix text & file utilities များကို pipeline ဖြင့် ပေါင်းစပ်အသုံးချခြင်း ဖြစ်သည်။
+
+<PipelineXargs />
+
+### 11.10.1 `basename` <SectionRef section="11.10.1" />
+
+`basename` သည် full file path မှ directory အပိုင်းကို ဖြုတ်၍ filename သက်သက်ကို ထုတ်ပေးပြီး၊ ဒုတိယ argument အဖြစ် suffix (extension) ပေးပါက extension ကိုပါ ဖြုတ်ပေးသည် (`dirname` သည် ပြောင်းပြန်အားဖြင့် directory path ကို ထုတ်ပေးသည်)-
+
+```sh
+basename /var/log/dnf.log          # -> dnf.log
+basename /var/log/dnf.log .log     # -> dnf
+dirname  /var/log/dnf.log          # -> /var/log
+```
+
+### 11.10.2 `awk` <SectionRef section="11.10.2" />
+
+`awk` သည် column/field-based text processing language ဖြစ်ပြီး whitespace (သို့ `-F:` ကဲ့သို့ custom delimiter) ခြားထားသော fields (`$1`, `$2`, ..., `$NF`) များကို ထုတ်ယူရန်၊ စစ်ထုတ်ရန်နှင့် ပေါင်းတွက်ရန် အလွန်မြန်ဆန်သည်-
+
+```sh
+awk -F: '$3 >= 1000 { print $1, $7 }' /etc/passwd
+```
+
+### 11.10.3 `sed` <SectionRef section="11.10.3" />
+
+`sed` (**Stream Editor**) သည် stdin သို့ file မှ စာကြောင်းများကို stream အတိုင်း ဖတ်၍ regex substitution (`s/old/new/g`), line deletion (`/pattern/d`), သို့ range printing (`-n '1,5p'`) လုပ်ပေးသည်-
+
+```sh
+sed 's/^#Port 22/Port 2222/' /etc/ssh/sshd_config | grep -i "^Port"
+```
+
+- Path များတွင် `/` ပါနေပါက delimiter ကို `|` သို့ `#` ပြောင်း၍ `sed 's|/var/www|/srv/www|g'` ဟု ရေးနိုင်သည်။
+
+### 11.10.4 `xargs` <SectionRef section="11.10.4" />
+
+`xargs` သည် `stdin` မှ စာသားများကို ဖတ်၍ command တစ်ခု၏ **arguments** အဖြစ် အစုလိုက် (batch) တည်ဆောက် run ပေးသည် (`ARG_MAX` limit မကျော်အောင်လည်း အလိုအလျောက် ခွဲပေးသည်)။
+
+- **Space-in-filename trap:** ပုံမှန် `find . -name '*.log' | xargs rm` သည် filename ထဲတွင် space (`my app.log`) ပါလာပါက `my` နှင့် `app.log` ဟု ၂ ခု ကွဲသွားမည်။
+- **Null-safe standard:** <TermTooltip term="find -print0 | xargs -0" meaningMy="Filenames များကို whitespace အစား NULL byte (\0) ဖြင့် ခွဲပို့၍ spaces/newlines ပါသော filenames များကို ဘေးကင်းစွာ handle လုပ်သော pattern" sectionRef="11.10.4" /> ကို အမြဲသုံးပါ-
+
+```sh
+find /tmp/logs -type f -name '*.log' -print0 | xargs -0 ls -lh
+```
+
+### 11.10.5 `expr` <SectionRef section="11.10.5" />
+
+ရှေး Bourne shell scripts များတွင် integer math တွက်ရန် `expr 1 + 2` (operators ဘေး spaces လိုပြီး `*` ကို `\*` escape လုပ်ရ) ကို သုံးခဲ့ကြသည်။ ခေတ်မီ POSIX shells များတွင် subshell/external binary မခေါ်ဘဲ built-in **Arithmetic Expansion `$((...))`** ကို သုံးခြင်းက အဆများစွာ ပိုမြန်ပြီး ရှင်းလင်းသည်-
+
+```sh
+COUNT=5
+NEXT=$((COUNT + 1))
+PROD=$((COUNT * 4))
+echo "$NEXT $PROD"   # -> 6 20
+```
+
+### 11.10.6 `exec` <SectionRef section="11.10.6" />
+
+`exec command` သည် child process အသစ် `fork()` မလုပ်ဘဲ **လက်ရှိ shell process ကိုယ်တိုင်၏ PID ကို `command` ဖြင့် အပြီးအစားထိုး** လိုက်သည်။ ထို့ကြောင့် `exec` နောက်ရှိ script lines များ လုံးဝ run တော့မည်မဟုတ်ပါ။ Container entrypoint scripts များနှင့် wrapper scripts များတွင် signal (`SIGTERM`) ကို app process ထံ တိုက်ရိုက်ရောက်စေရန် `exec "$@"` ဟု အမြဲသုံးကြသည်။
+
+---
+
+## 11.11 Subshells <SectionRef section="11.11" />
+
+Commands များကို parentheses **`( ... )`** အတွင်း ထည့်ရေးပါက shell သည် **subshell (child shell process)** တစ်ခု ဖွင့်၍ run ပေးသည်။ Subshell အတွင်း `cd` ပြောင်းခြင်း၊ `export` သို့ variable ပြောင်းလဲခြင်းများသည် **parent shell ၏ working directory နှင့် environment ကို လုံးဝ မထိခိုက်ပါ**။
+
+```sh
+(cd /var/log && ls -1 *.log | head -n 5)
+pwd   # မူလ directory အတိုင်း မပြောင်းလဲဘဲ ရှိနေမည်!
+```
+
+Brian Ward ၏ classic directory-copy pipeline ဥပမာ-
+
+```sh
+tar cf - . | (cd /tmp/dest && tar xf -)
+```
+
+<Warning title="Book Warning (§11.11) — Subshell tar / cd Target Directory စစ်ဆေးပါ">
+`tar cf - . | (cd target && tar xf -)` ကဲ့သို့ subshell pipeline ကို မ run မီ `target` directory သည် အမှန်တကယ် ရှိပြီး source directory နှင့် သီးခြားဖြစ်ကြောင်း (`[ -d "$SRC" ] && [ -d "$DST" ]`) အမြဲစစ်ပါ။ `&&` အစား `;` မှားရေးမိပြီး `cd target` ကျရှုံးပါက လက်ရှိ source directory ထဲသို့ပင် ဖိုင်များ ပြန်ဖြည်ချ၍ data ပျက်စီးနိုင်သည်။
+</Warning>
+
+---
+
+## 11.12 Including Other Files in Scripts <SectionRef section="11.12" />
+
+Config file (`config.sh`) သို့ common helper functions (`lib.sh`) ကို script ထဲသို့ ထည့်သွင်းလိုသည့်အခါ ပုံမှန်အတိုင်း `./config.sh` ဟု run ပါက child process (subshell) ထဲတွင် run သွားသဖြင့် ၎င်းထဲမှ variables များ parent script ထဲသို့ ပြန်မရောက်ပါ။
+
+- **`.` (dot) operator (Bash တွင် `source`):** `. ./config.sh` ဟု ရေးမှသာ subshell မဖွင့်ဘဲ **လက်ရှိ shell environment ထဲတွင် တိုက်ရိုက် run** ၍ variables နှင့် functions များကို ချက်ချင်း အသုံးပြုနိုင်မည်။
+
+```sh
+. /etc/os-release
+echo "Running on: $PRETTY_NAME"
+```
+
+---
+
+## 11.13 Reading User Input <SectionRef section="11.13" />
+
+`read` builtin သည် `stdin` (keyboard သို့ redirected file) မှ စာတစ်ကြောင်း ဖတ်၍ variable ထဲ သိမ်းပေးသည်။ Backslash (`\`) များကို escape အဖြစ် မဖျက်ပစ်စေရန် **`read -r`** ကို အမြဲသုံးသင့်သည်-
+
+```sh
+printf "Enter hostname: "
+read -r HOST_INPUT
+echo "Target host: $HOST_INPUT"
+```
+
+---
+
+## 11.14 When (Not) to Use Shell Scripts <SectionRef section="11.14" />
+
+Brian Ward ၏ အရေးကြီးဆုံး အကြံပြုချက်မှာ — **"Shell scripts များကို တိုတိုရှင်းရှင်းနှင့် ရိုးရှင်းစွာ ထားပါ"** ဖြစ်သည်။
+
+- **Shell script သုံးသင့်သောအခါ:** System commands များ (`dnf`, `systemctl`, `rsync`, `tar`, `find`) ကို အစဉ်လိုက် ချိတ်ဆက် run ရန်၊ simple automation/wrapper scripts များ၊ init/entrypoint tasks များ။
+- **Python (သို့ Go/awk) ပြောင်းသုံးသင့်သောအခါ:** String/JSON/YAML parsing ရှုပ်ထွေးလာလျှင်၊ multi-dimensional arrays/dictionaries လိုလျှင်၊ floating-point math သို့ robust exception handling လိုလျှင်၊ script သည် စာကြောင်း ရာနှင့်ချီ ရှည်လာလျှင်။
+
+<BeyondBook title="Rocky Linux & Modern SRE Best Practices (set -euo pipefail & shellcheck)">
+Production Bash scripts များ (`#!/usr/bin/env bash`) တွင် silent failure များ မဖြစ်စေရန် အပေါ်ဆုံး၌ `set -euo pipefail` (`-e`: command fail လျှင် ချက်ချင်းရပ်, `-u`: undefined variable သုံးလျှင် error တက်, `-o pipefail`: pipeline အလယ် command fail လျှင်လည်း error ပြန်) ကို ထည့်ရေးလေ့ရှိသည်။ ထို့အပြင် Rocky Linux (EPEL) တွင် `sudo dnf install -y ShellCheck` သွင်းပြီး `shellcheck myscript.sh` ဖြင့် unquoted variables နှင့် quoting bugs များကို အလိုအလျောက် စစ်ဆေးနိုင်သည်။
+</BeyondBook>
+
+---
+
+## Chapter 11 Summary (What to keep)
+
+- **Shebang & Permissions (§11.1):** Line 1 `#!/bin/sh` (သို့ `#!/usr/bin/env bash`) ကို kernel `execve()` က ဖတ်၍ interpreter ဖွင့်ပေးပြီး `chmod +x` ဖြင့် executable လုပ်သည်။
+- **Quoting Golden Rule (§11.2):** Single quotes `'...'` = full literal (expansion မရှိ); Double quotes `"..."` = `$VAR`/`$(cmd)` ချဲ့ပြီး word splitting/globbing ကာကွယ်။ Variable 99% ကို `"$VAR"` ဟု quote လုပ်ပါ။
+- **Special Variables & Exit Codes (§11.3–§11.4):** `$1..$9`, `shift`, `$#` (count), `"$@"` (all args preserving spaces), `$0` (script name), `$$` (PID), `$?` (last exit code: `0` = success/true, non-zero = failure/false)။
+- **Conditionals & Loops (§11.5–§11.6):** `if` သည် command exit code `0` ကို စစ်သည် (`[ "$1" = "hi" ]`, `if grep -q ...`, `&&`, `||`, `case ... esac`)။ List အတွက် `for`, condition/line-reading အတွက် `while IFS= read -r line` သုံးပါ။
+- **Safe Temp Files & Here Docs (§11.8–§11.9):** `TMP=$(mktemp)` + `trap 'rm -f "$TMP"' INT TERM EXIT` ဖြင့် race condition နှင့် cleanup ကာကွယ်ပြီး `<<EOF` (expand) vs `<<'EOF'` (literal) ခွဲသုံးပါ။
+- **Unix Glue Tools, Subshells & Sourcing (§11.10–§11.14):** `basename`, `awk`, `sed`, null-safe `find -print0 | xargs -0`, `$((...))`, `exec` (PID replace), `( ... )` subshell isolation, `. file` (`source`), `read -r` တို့ကို ကျွမ်းကျင်စွာ သုံးပြီး logic ရှုပ်ထွေးလာလျှင် Python သို့ ပြောင်းပါ။

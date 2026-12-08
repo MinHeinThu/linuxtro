@@ -1,0 +1,234 @@
+[
+  {
+    "id": "L11.1",
+    "titleMy": "Quoting & Word Splitting Bug Troubleshooting ($A vs \"$A\" vs '$A')",
+    "sectionRefs": ["11.1", "11.2.1", "11.2.2", "11.2.3", "11.2.4"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.1.1",
+        "titleMy": "Space ပါသော Filename ကြောင့် ပျက်နေသော Unquoted Script ကို ပြင်ဆင်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch11_q && touch '/tmp/lt_ch11_q/monthly report.log' && cat <<'EOF' > /tmp/lt_ch11_q/check.sh\n#!/bin/sh\nTARGET=\"/tmp/lt_ch11_q/monthly report.log\"\nls -1 $TARGET\nEOF\nchmod +x /tmp/lt_ch11_q/check.sh",
+        "command": "sed -i 's/ls -1 \\$TARGET/ls -1 \"$TARGET\"/' /tmp/lt_ch11_q/check.sh && /tmp/lt_ch11_q/check.sh && A='Rocky 10' && printf 'SQ=%s DQ=%s\\n' '$A' \"$A\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`/tmp/lt_ch11_q/check.sh` ကို မပြင်မီ run ကြည့်လျှင် ဘာကြောင့် file ၂ ခု မတွေ့ဟု error တက်သနည်း။ Double quotes ထည့်ပြင်ပြီးနောက် single quote `'$A'` နှင့် double quote `\"$A\"` output ကွာခြားချက်ကို ခန့်မှန်းပါ။",
+        "expect": [
+          { "kind": "contains", "value": "monthly report.log", "hintMy": "Quoted \"$TARGET\" ကြောင့် space ပါသော filename ကို single argument အဖြစ် မှန်ကန်စွာ ရှာတွေ့ရမည်။" },
+          { "kind": "contains", "value": "SQ=$A DQ=Rocky 10", "hintMy": "Single quotes က $A ကို literal ထားပြီး double quotes က expand လုပ်ပေးရမည်။" }
+        ],
+        "traceId": "trace.ch11.quoting",
+        "animation": { "scene": "QuotingPlayground", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch11_q"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L11.2",
+    "titleMy": "Special Variables ($0, $1, $#, \"$@\", shift) ဖြင့် Argument Wrapper တည်ဆောက်ခြင်း",
+    "sectionRefs": ["11.3", "11.3.1", "11.3.2", "11.3.3", "11.3.4", "11.3.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.2.1",
+        "titleMy": "Space ပါသော Arguments များကို မကွဲစေဘဲ shift နှင့် \"$@\" ဖြင့် ကိုင်တွယ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch11_args && cat <<'EOF' > /tmp/lt_ch11_args/inspect.sh\n#!/bin/sh\necho \"SCRIPT=$(basename \"$0\") COUNT=$#\"\necho \"FIRST=$1\"\nshift\nfor a in $@; do echo \"ARG=[$a]\"; done\nEOF\nchmod +x /tmp/lt_ch11_args/inspect.sh",
+        "command": "sed -i 's/in \\$@/in \"$@\"/' /tmp/lt_ch11_args/inspect.sh && /tmp/lt_ch11_args/inspect.sh cmd 'hello world' 'rocky linux'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`for a in $@` ကို `\"$@\"` ဟု quote ပြင်လိုက်ပြီး `cmd 'hello world' 'rocky linux'` ပေး run ပါက `COUNT`, `FIRST`, နှင့် `ARG=[...]` လိုင်းမည်မျှ ထွက်မည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "SCRIPT=inspect.sh COUNT=3", "hintMy": "$# သည် 3 ဖြစ်ရမည်။" },
+          { "kind": "contains", "value": "ARG=[hello world]", "hintMy": "\"$@\" ကြောင့် 'hello world' သည် ၂ ခြမ်းမကွဲဘဲ single argument ဖြစ်နေရမည်။" }
+        ],
+        "traceId": "trace.ch11.quoting",
+        "animation": { "scene": "QuotingPlayground", "phases": ["shell-parse", "state-diff"] },
+        "cleanup": ["rm -rf /tmp/lt_ch11_args"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L11.3",
+    "titleMy": "Empty Parameter Guard ([ \"$1\" = \"hi\" ]) & Exit Code (&& / ||) Troubleshooting",
+    "sectionRefs": ["11.3.6", "11.4", "11.5", "11.5.1", "11.5.2", "11.5.4", "11.5.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.3.1",
+        "titleMy": "Argument မပေးဘဲ Run ချိန် Crash ဖြစ်နေသော Conditional Script ကို ပြင်ဆင်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch11_cond && cat <<'EOF' > /tmp/lt_ch11_cond/greet.sh\n#!/bin/sh\nif [ $1 = hi ]; then\n  echo \"MATCH\"\nelse\n  echo \"NO_MATCH\"\nfi\nEOF\nchmod +x /tmp/lt_ch11_cond/greet.sh",
+        "command": "sed -i 's/\\[ \\$1 = hi \\]/[ \"$1\" = \"hi\" ]/' /tmp/lt_ch11_cond/greet.sh && /tmp/lt_ch11_cond/greet.sh && /tmp/lt_ch11_cond/greet.sh hi && test -d /etc && echo 'ETC_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Unquoted `[ $1 = hi ]` ကို argument မပါဘဲ run လျှင် ဘာ error တက်သနည်း။ `[ \"$1\" = \"hi\" ]` ပြင်ပြီးနောက် argument ဗလာနှင့် `hi` နှစ်မျိုးလုံး run ပါက ဘာထွက်မည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "NO_MATCH", "hintMy": "Argument ဗလာဖြစ်ချိန် syntax error မတက်ဘဲ NO_MATCH ထွက်ရမည်။" },
+          { "kind": "contains", "value": "MATCH", "hintMy": "hi ပေးချိန် MATCH ထွက်ရမည်။" },
+          { "kind": "contains", "value": "ETC_OK", "hintMy": "test -d /etc exit 0 ဖြစ်၍ && နောက်က ETC_OK ထွက်ရမည်။" }
+        ],
+        "traceId": "trace.ch11.cond-loop",
+        "animation": { "scene": "TestCommandFlow", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch11_cond"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L11.4",
+    "titleMy": "case ... esac Pattern Dispatch နှင့် for / while IFS= read -r Loop",
+    "sectionRefs": ["11.5.3", "11.5.6", "11.6", "11.6.1", "11.6.2", "11.13"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.4.1",
+        "titleMy": "Log Lines များကို while read -r နှင့် case ဖြင့် အမျိုးအစားခွဲစစ်ဆေးပါ",
+        "setup": "mkdir -p /tmp/lt_ch11_loop && printf 'INFO boot ok\\nERR disk full\\nWARN high load\\n' > /tmp/lt_ch11_loop/events.log",
+        "command": "ERR_CNT=0; while IFS= read -r line; do case \"$line\" in ERR*) ERR_CNT=$((ERR_CNT + 1)); echo \"ALERT:$line\" ;; INFO*) echo \"OK:$line\" ;; *) echo \"OTHER:$line\" ;; esac; done < /tmp/lt_ch11_loop/events.log && echo \"TOTAL_ERR=$ERR_CNT\"",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`events.log` ကို `while IFS= read -r` + `case` ဖြင့် ဖတ်ပြီး `$((ERR_CNT + 1))` တွက်ပါက output ဘယ်လိုထွက်မည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "ALERT:ERR disk full", "hintMy": "ERR* branch ကို ကိုက်ညီရမည်။" },
+          { "kind": "contains", "value": "TOTAL_ERR=1", "hintMy": "Arithmetic expansion $((...)) ဖြင့် TOTAL_ERR=1 ဖြစ်ရမည်။" }
+        ],
+        "traceId": "trace.ch11.cond-loop",
+        "animation": { "scene": "ScriptStepper", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch11_loop"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L11.5",
+    "titleMy": "Safe Temporary File Management (mktemp + trap INT TERM EXIT)",
+    "sectionRefs": ["11.7", "11.8"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.5.1",
+        "titleMy": "Temp File ကျန်ခဲ့သော Script ကို mktemp + trap ဖြင့် Auto-Cleanup ဖြစ်အောင် ပြင်ဆင်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch11_tmp && cat <<'EOF' > /tmp/lt_ch11_tmp/worker.sh\n#!/bin/sh\nTMP=\"$(mktemp /tmp/lt_ch11_tmp/work.XXXXXX)\" || exit 1\ntrap 'rm -f \"$TMP\"' INT TERM EXIT\nprintf 'PAYLOAD=%s\\n' \"$(uname -s)\" > \"$TMP\"\ncat \"$TMP\"\necho \"TMP_PATH=$TMP\"\nEOF\nchmod +x /tmp/lt_ch11_tmp/worker.sh",
+        "command": "OUT=\"$(/tmp/lt_ch11_tmp/worker.sh)\" && printf '%s\\n' \"$OUT\" && P=\"$(printf '%s\\n' \"$OUT\" | awk -F= '/^TMP_PATH=/{print $2}')\" && [ ! -e \"$P\" ] && echo \"CLEANUP_VERIFIED\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`worker.sh` ပြီးဆုံးသွားပြီးနောက် `$TMP` ဖိုင်သည် disk ပေါ်တွင် ဆက်ရှိနေဦးမည်လား။ `trap ... EXIT` ကြောင့် `[ ! -e \"$P\" ]` သည် ဘာပြန်မည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "PAYLOAD=Linux", "hintMy": "Command substitution $(uname -s) က Linux ထုတ်ပေးရမည်။" },
+          { "kind": "contains", "value": "CLEANUP_VERIFIED", "hintMy": "Script exit တွင် trap က temp file ကို အလိုအလျောက် ဖျက်ပြီးသားဖြစ်ရမည်။" }
+        ],
+        "traceId": "trace.ch11.trap-mktemp",
+        "animation": { "scene": "TrapCleanup", "phases": ["syscalls", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch11_tmp"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L11.6",
+    "titleMy": "Here Documents (<<EOF Expanded vs <<'EOF' Literal Config Generator)",
+    "sectionRefs": ["11.9"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.6.1",
+        "titleMy": "Config Template တွင် Variable Expansion ထိန်းချုပ်မှု (<<EOF vs <<'EOF') စမ်းသပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch11_heredoc",
+        "command": "APP_ENV=prod; cat <<EOF > /tmp/lt_ch11_heredoc/expanded.conf\nENV=$APP_ENV\nEOF\ncat <<'EOF' > /tmp/lt_ch11_heredoc/literal.conf\nENV=$APP_ENV\nEOF\necho \"EXP=$(cat /tmp/lt_ch11_heredoc/expanded.conf) LIT=$(cat /tmp/lt_ch11_heredoc/literal.conf)\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`<<EOF` နှင့် `<<'EOF'` ဖိုင် ၂ ခုထဲတွင် `$APP_ENV` သည် မည်သို့ ကွာခြားစွာ ရေးသားသွားမည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "EXP=ENV=prod LIT=ENV=$APP_ENV", "hintMy": "<<EOF က prod ဟု ချဲ့ပြီး <<'EOF' က literal $APP_ENV အတိုင်း ထားရမည်။" }
+        ],
+        "traceId": "trace.ch11.quoting",
+        "animation": { "scene": "QuotingPlayground", "phases": ["shell-parse", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch11_heredoc"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L11.7",
+    "titleMy": "Null-Safe Pipeline (find -print0 | xargs -0) နှင့် basename / awk / sed",
+    "sectionRefs": ["11.10", "11.10.1", "11.10.2", "11.10.3", "11.10.4", "11.10.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.7.1",
+        "titleMy": "Space ပါသော Filenames များကို find -print0 | xargs -0 နှင့် basename/sed/awk ဖြင့် Process လုပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch11_pipe && touch '/tmp/lt_ch11_pipe/app one.log' '/tmp/lt_ch11_pipe/app two.log' && printf 'alice:1001:dev\\nbob:1002:ops\\n' > /tmp/lt_ch11_pipe/users.txt",
+        "command": "find /tmp/lt_ch11_pipe -type f -name '*.log' -print0 | xargs -0 -n1 basename -s .log | sort && awk -F: '$2 >= 1002 {print $1 \"=\" $3}' /tmp/lt_ch11_pipe/users.txt | sed 's/ops/sre/'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`find -print0 | xargs -0 -n1 basename -s .log` သည် space ပါသော `.log` ဖိုင် ၂ ခုကို မကွဲစေဘဲ ဘာထုတ်ပေးမည်နည်း။ `awk` + `sed` output ကိုပါ ခန့်မှန်းပါ။",
+        "expect": [
+          { "kind": "contains", "value": "app one", "hintMy": "basename -s .log သည် space ပါသော filename မှ .log ကို ဖြုတ်ပေးရမည်။" },
+          { "kind": "contains", "value": "bob=sre", "hintMy": "awk က bob=ops ထုတ်ပြီး sed က ops ကို sre ပြောင်းပေးရမည်။" }
+        ],
+        "traceId": "trace.ch11.pipeline-xargs",
+        "animation": { "scene": "PipelineXargs", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch11_pipe"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L11.8",
+    "titleMy": "Subshell (cd ...) Isolation vs . (source) Config Include vs exec PID Replacement",
+    "sectionRefs": ["11.10.6", "11.11", "11.12", "11.14"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.8.1",
+        "titleMy": "Subshell cd Isolation, Dot-Sourcing (. cfg.sh) နှင့် exec PID တူညီမှုကို တိုက်ရိုက်စစ်ဆေးပါ",
+        "setup": "mkdir -p /tmp/lt_ch11_sub/dest && printf 'ROLE=rocky-sre\\n' > /tmp/lt_ch11_sub/cfg.sh",
+        "command": "ORIG=\"$(pwd)\" && (cd /tmp/lt_ch11_sub/dest && pwd) >/dev/null && AFTER=\"$(pwd)\" && [ \"$ORIG\" = \"$AFTER\" ] && . /tmp/lt_ch11_sub/cfg.sh && sh -c 'P=$$; exec sh -c \"echo SAME_PID=$(( P == \\$$ ))\"' && echo \"SOURCED_ROLE=$ROLE\"",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "(1) `(cd ...)` subshell ပြီးနောက် parent shell ၏ `pwd` ပြောင်းသွားမည်လား။ (2) `. cfg.sh` run ပြီးနောက် `$ROLE` ရမည်လား။ (3) `exec` သည် PID အသစ်ဖွင့်မည်လား သို့ PID တူညီ (`SAME_PID=1`) မည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "SAME_PID=1", "hintMy": "exec သည် fork မလုပ်ဘဲ လက်ရှိ PID ကို အစားထိုးသဖြင့် SAME_PID=1 ဖြစ်ရမည်။" },
+          { "kind": "contains", "value": "SOURCED_ROLE=rocky-sre", "hintMy": ". /tmp/lt_ch11_sub/cfg.sh က လက်ရှိ shell ထဲသို့ ROLE variable ထည့်ပေးရမည်။" }
+        ],
+        "traceId": "trace.ch11.cond-loop",
+        "animation": { "scene": "ScriptStepper", "phases": ["shell-parse", "syscalls", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch11_sub"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  }
+]
