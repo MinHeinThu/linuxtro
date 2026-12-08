@@ -107,7 +107,7 @@
 - [x] **T7.11** — **Red Hat 3-Phase Lab Upgrade (`Setup → Solve → Clean`) & Multi-Lab Expansion across Ch 01–10:** Upgrade all existing chapters (Ch 01–10) to first-class `Setup → Solve → Clean` troubleshooting labs with ≥ 6–10 dirty-hands labs per chapter (`feat(labs): upgrade ch01-ch10 to red-hat 3-phase multi-lab standard`)
 - [x] **T8.11** — Chapter 11: Introduction to Shell Scripts (`ch11-shell-scripts`)  
   `feat(ch11): add expansion machine 3d, script stepper, labs, and quizzes`
-- [ ] **T8.12** — Chapter 12: Network File Transfer and Sharing (`ch12-file-transfer`)  
+- [x] **T8.12** — Chapter 12: Network File Transfer and Sharing (`ch12-file-transfer`)  
   `feat(ch12): add rsync/fuse scenes, rocky labs, and quizzes`
 - [ ] **T8.13** — Chapter 13: User Environments (`ch13-user-environments`)  
   `feat(ch13): add startup maze 3d, ps1/umask labs, and quizzes`

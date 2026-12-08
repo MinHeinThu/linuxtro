@@ -1,0 +1,232 @@
+[
+  {
+    "id": "L12.1",
+    "titleMy": "Loopback-Only Python Quick Copy Server (python3 -m http.server --bind 127.0.0.1)",
+    "sectionRefs": ["12.1", "12.3.2"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.1.1",
+        "titleMy": "Loopback ပေါ်တွင် Python HTTP Server ဖွင့်၍ ဖိုင်တစ်ခု Fetch စမ်းသပ်ပြီး ချက်ချင်းပိတ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch12_http && printf 'ROCKY_QUICK_COPY_OK\\n' > /tmp/lt_ch12_http/hello.txt",
+        "command": "python3 -m http.server 18080 --bind 127.0.0.1 --directory /tmp/lt_ch12_http >/dev/null 2>&1 & PID=$!; trap 'kill $PID 2>/dev/null || true' EXIT; sleep 1; curl -fsS http://127.0.0.1:18080/hello.txt; kill $PID 2>/dev/null || true",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`--bind 127.0.0.1` ဖြင့် port `18080` ဖွင့်ပြီး `curl` ဖြင့် `hello.txt` ကို ဆွဲယူပါက ဘာထွက်မည်နည်း။ Public network တွင် `--bind 0.0.0.0` ဘာကြောင့် အန္တရာယ်ရှိသနည်း။",
+        "expect": [
+          { "kind": "contains", "value": "ROCKY_QUICK_COPY_OK", "hintMy": "HTTP server က hello.txt content ကို ပြန်ပေးရမည်။" }
+        ],
+        "traceId": "trace.ch12.http-copy",
+        "animation": { "scene": "LatencyVsThroughput", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch12_http"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L12.2",
+    "titleMy": "rsync Trailing Slash Trap (dir vs dir/) တိုက်ရိုက် နှိုင်းယှဉ်စမ်းသပ်ခြင်း",
+    "sectionRefs": ["12.2", "12.2.1", "12.2.3", "12.2.8"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.2.1",
+        "titleMy": "Trailing Slash မပါသော sync နှင့် ပါသော sync ၏ Destination Tree ကွာခြားချက်ကို စစ်ဆေးပါ",
+        "setup": "mkdir -p /tmp/lt_ch12_slash/src /tmp/lt_ch12_slash/dst_no_slash /tmp/lt_ch12_slash/dst_with_slash && touch /tmp/lt_ch12_slash/src/a /tmp/lt_ch12_slash/src/b",
+        "command": "rsync -a /tmp/lt_ch12_slash/src /tmp/lt_ch12_slash/dst_no_slash && rsync -a /tmp/lt_ch12_slash/src/ /tmp/lt_ch12_slash/dst_with_slash && echo \"NO_SLASH=$(find /tmp/lt_ch12_slash/dst_no_slash -name a)\" && echo \"WITH_SLASH=$(find /tmp/lt_ch12_slash/dst_with_slash -name a)\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`dst_no_slash` နှင့် `dst_with_slash` တို့တွင် ဖိုင် `a` ၏ path ဘယ်လို ကွာခြားသွားမည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "NO_SLASH=/tmp/lt_ch12_slash/dst_no_slash/src/a", "hintMy": "Trailing slash မပါ၍ src/ subdirectory ဖန်တီးပေးရမည်။" },
+          { "kind": "contains", "value": "WITH_SLASH=/tmp/lt_ch12_slash/dst_with_slash/a", "hintMy": "Trailing slash ပါ၍ a ကို dst_with_slash ထဲ တိုက်ရိုက်ထည့်ပေးရမည်။" }
+        ],
+        "traceId": "trace.ch12.rsync-sync",
+        "animation": { "scene": "RsyncTrailingSlash", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch12_slash"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L12.3",
+    "titleMy": "Safe Exact Mirroring: rsync -nva --delete Dry-Run & Cleanup Verification",
+    "sectionRefs": ["12.2.2", "12.2.3"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.3.1",
+        "titleMy": "Destination တွင် အပိုကျန်နေသော Stale File ကို -nv Dry-Run အရင်စစ်ပြီးမှ --delete ဖြင့် Mirror လုပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch12_del/src /tmp/lt_ch12_del/dst && printf 'keep\\n' > /tmp/lt_ch12_del/src/keep.txt && printf 'stale\\n' > /tmp/lt_ch12_del/dst/stale.txt",
+        "command": "rsync -nva --delete /tmp/lt_ch12_del/src/ /tmp/lt_ch12_del/dst/ | grep 'deleting stale.txt' && [ -f /tmp/lt_ch12_del/dst/stale.txt ] && echo 'DRYRUN_SAFE' && rsync -a --delete /tmp/lt_ch12_del/src/ /tmp/lt_ch12_del/dst/ && [ ! -e /tmp/lt_ch12_del/dst/stale.txt ] && echo 'MIRROR_EXACT'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`rsync -nva --delete` ပြီးချိန်တွင် `stale.txt` ရှိနေဦးမည်လား။ အမှန်တကယ် `rsync -a --delete` run ပြီးနောက် ဘာဖြစ်သွားမည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "DRYRUN_SAFE", "hintMy": "-n dry-run သည် ဖိုင်ကို မဖျက်ဘဲ ကြိုပြရုံသာ လုပ်ရမည်။" },
+          { "kind": "contains", "value": "MIRROR_EXACT", "hintMy": "အမှန်တကယ် --delete ပြီးနောက် stale.txt ပျောက်သွားရမည်။" }
+        ],
+        "traceId": "trace.ch12.rsync-sync",
+        "animation": { "scene": "RsyncTrailingSlash", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch12_del"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L12.4",
+    "titleMy": "rsync Exclude Patterns (--exclude, Anchored /, Directory-Only / & --exclude-from)",
+    "sectionRefs": ["12.2.4"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.4.1",
+        "titleMy": ".git နှင့် cache/ များကို Exclude လုပ်၍ Production Artifacts များကိုသာ Sync လုပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch12_ex/src/.git /tmp/lt_ch12_ex/src/cache /tmp/lt_ch12_ex/dst && touch /tmp/lt_ch12_ex/src/.git/HEAD /tmp/lt_ch12_ex/src/cache/tmp.bin /tmp/lt_ch12_ex/src/app.py && printf '.git\\ncache/\\n' > /tmp/lt_ch12_ex/ignore.txt",
+        "command": "rsync -a --exclude-from=/tmp/lt_ch12_ex/ignore.txt /tmp/lt_ch12_ex/src/ /tmp/lt_ch12_ex/dst/ && [ -f /tmp/lt_ch12_ex/dst/app.py ] && [ ! -e /tmp/lt_ch12_ex/dst/.git ] && [ ! -e /tmp/lt_ch12_ex/dst/cache ] && echo 'EXCLUDE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`--exclude-from=ignore.txt` ဖြင့် sync လုပ်ပြီးနောက် `dst/` ထဲတွင် မည်သည့်ဖိုင်များသာ ပါလာမည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "EXCLUDE_OK", "hintMy": "app.py သာ ကူးသွားပြီး .git နှင့် cache/ ချန်ထားခဲ့ရမည်။" }
+        ],
+        "traceId": "trace.ch12.rsync-sync",
+        "animation": { "scene": "RsyncQuickCheck", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch12_ex"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L12.5",
+    "titleMy": "rsync Quick Check vs --checksum (-c), --backup (-b --suffix) & --update (-u)",
+    "sectionRefs": ["12.2.5", "12.2.6", "12.2.7", "12.2.9"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.5.1",
+        "titleMy": "Size နှင့် Timestamp တူနေသော်လည်း Content ပြောင်းနေသော ဖိုင်ကို -c နှင့် -b ဖြင့် ဖမ်းယူ Sync လုပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch12_chk/src /tmp/lt_ch12_chk/dst && printf 'AAAA' > /tmp/lt_ch12_chk/src/data.bin && printf 'BBBB' > /tmp/lt_ch12_chk/dst/data.bin && touch -r /tmp/lt_ch12_chk/src/data.bin /tmp/lt_ch12_chk/dst/data.bin",
+        "command": "rsync -a /tmp/lt_ch12_chk/src/ /tmp/lt_ch12_chk/dst/ && echo \"AFTER_QUICK=$(cat /tmp/lt_ch12_chk/dst/data.bin)\" && rsync -acb --suffix=.bak /tmp/lt_ch12_chk/src/ /tmp/lt_ch12_chk/dst/ && echo \"AFTER_CKSUM=$(cat /tmp/lt_ch12_chk/dst/data.bin) BAK=$(cat /tmp/lt_ch12_chk/dst/data.bin.bak)\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Size (4 bytes) နှင့် mtime အတိအကျတူနေသော `AAAA` နှင့် `BBBB` ကို default `rsync -a` က ကူးပေးမည်လား။ `-acb --suffix=.bak` run ပြီးနောက် `data.bin` နှင့် `data.bin.bak` ဘာဖြစ်သွားမည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "AFTER_QUICK=BBBB", "hintMy": "Default quick check သည် size+mtime တူနေ၍ skip လုပ်သွားမည်။" },
+          { "kind": "contains", "value": "AFTER_CKSUM=AAAA BAK=BBBB", "hintMy": "-c က content ကွဲနေကြောင်း ဖမ်းမိပြီး -b --suffix=.bak က ဖိုင်ဟောင်းကို .bak သိမ်းပေးရမည်။" }
+        ],
+        "traceId": "trace.ch12.rsync-sync",
+        "animation": { "scene": "RsyncQuickCheck", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch12_chk"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L12.6",
+    "titleMy": "Samba smb.conf Security Audit & Hardening (guest ok + writable & unix password sync)",
+    "sectionRefs": ["12.4", "12.4.1", "12.4.2", "12.4.3", "12.4.6", "12.4.7", "12.4.8"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.6.1",
+        "titleMy": "လုံခြုံရေးအားနည်းနေသော smb.conf ကို Hardening ပြင်ဆင်ပြီး Security Rules စစ်ဆေးပါ",
+        "setup": "mkdir -p /tmp/lt_ch12_smb && cat <<'EOF' > /tmp/lt_ch12_smb/smb.conf\n[global]\nworkgroup = MYNETWORK\nsecurity = user\npassdb backend = tdbsam\nunix password sync = yes\n[team]\npath = /srv/samba/team\nguest ok = yes\nwritable = yes\nprintable = no\nEOF",
+        "command": "sed -i -e 's/unix password sync = yes/unix password sync = no/' -e 's/guest ok = yes/guest ok = no/' /tmp/lt_ch12_smb/smb.conf && printf 'valid users = @ops\\nveto files = /*.o/bin/\\n' >> /tmp/lt_ch12_smb/smb.conf && grep -E 'unix password sync|guest ok|valid users|veto files' /tmp/lt_ch12_smb/smb.conf",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "မူလ `smb.conf` ထဲတွင် ဘာ security pitfalls ၂ ခု ပါနေသနည်း (`unix password sync` နှင့် `guest ok + writable`)။ ပြင်ဆင်ပြီးနောက် output ကို ခန့်မှန်းပါ။",
+        "expect": [
+          { "kind": "contains", "value": "unix password sync = no", "hintMy": "Linux login password မထိခိုက်စေရန် unix password sync = no ထားရမည်။" },
+          { "kind": "contains", "value": "guest ok = no", "hintMy": "writable = yes share တွင် guest ok = no ဖြစ်ရမည်။" },
+          { "kind": "contains", "value": "veto files = /*.o/bin/", "hintMy": "veto files pattern သည် /pattern/ ပုံစံ ဖြစ်ရမည်။" }
+        ],
+        "traceId": "trace.ch12.samba-config",
+        "animation": { "scene": "FuseRequestFlow", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch12_smb"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L12.7",
+    "titleMy": "Kernel Filesystem Support Inspection (FUSE, NFS, CIFS နှင့် /dev/fuse)",
+    "sectionRefs": ["12.4.9", "12.5", "12.6", "12.7", "12.8"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.7.1",
+        "titleMy": "Rocky Linux Kernel တွင် FUSE device (/dev/fuse) နှင့် Network Filesystems ပံ့ပိုးမှုကို စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "ls -l /dev/fuse && grep -E 'fuse|nfs|cifs' /proc/filesystems || true; echo \"FUSE_DEV=$( [ -c /dev/fuse ] && echo READY || echo MISSING )\"",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`/dev/fuse` သည် character device (`c`) ဟုတ်မဟုတ်နှင့် `/proc/filesystems` ထဲတွင် `fuse` ပါမပါ ခန့်မှန်းပါ။",
+        "expect": [
+          { "kind": "contains", "value": "FUSE_DEV=READY", "hintMy": "Rocky Linux kernel တွင် /dev/fuse character device အသင့်ရှိရမည်။" }
+        ],
+        "traceId": "trace.ch12.fuse-mount",
+        "animation": { "scene": "FuseRequestFlow", "phases": ["syscalls", "kernel-path", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L12.8",
+    "titleMy": "Sequential vs Random Small-File Latency Benchmark (Local /tmp I/O Mental Model)",
+    "sectionRefs": ["12.3", "12.3.1", "12.4.4", "12.4.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.8.1",
+        "titleMy": "Large Single File vs 500 Small Files Sync Stats (rsync --stats) နှိုင်းယှဉ်စမ်းသပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch12_perf/seq /tmp/lt_ch12_perf/rand /tmp/lt_ch12_perf/dst1 /tmp/lt_ch12_perf/dst2 && dd if=/dev/zero of=/tmp/lt_ch12_perf/seq/big.bin bs=1M count=2 status=none && for i in $(seq 1 500); do printf 'x' > \"/tmp/lt_ch12_perf/rand/f_$i.txt\"; done",
+        "command": "rsync -a --stats /tmp/lt_ch12_perf/seq/ /tmp/lt_ch12_perf/dst1/ | grep 'Number of regular files transferred' && rsync -a --stats /tmp/lt_ch12_perf/rand/ /tmp/lt_ch12_perf/dst2/ | grep 'Number of regular files transferred'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "2 MB ဖိုင် ၁ ဖိုင်နှင့် 1-byte ဖိုင် 500 ဖိုင်တို့တွင် network RTT 10ms ရှိသော share ပေါ်၌ ဘယ်တစ်ခုက latency overhead အဆများစွာ ပိုများမည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "Number of regular files transferred: 1", "hintMy": "Sequential folder တွင် regular file 1 ခုသာ ရှိရမည်။" },
+          { "kind": "contains", "value": "Number of regular files transferred: 500", "hintMy": "Random small-files folder တွင် regular files 500 ခု ရှိရမည်။" }
+        ],
+        "traceId": "trace.ch12.rsync-sync",
+        "animation": { "scene": "LatencyVsThroughput", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch12_perf"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true
+      }
+    ]
+  }
+]
