@@ -1,0 +1,231 @@
+[
+  {
+    "id": "L13.1",
+    "titleMy": "Login Shell (-l) vs Non-Login Shell Startup File Chain စမ်းသပ်ခြင်း",
+    "sectionRefs": ["13.4", "13.4.1"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.1.1",
+        "titleMy": "Isolated HOME Directory ဖြင့် Login vs Non-Login Bash ဖတ်သော Dotfiles ကို တိုက်ရိုက်စစ်ဆေးပါ",
+        "setup": "mkdir -p /tmp/lt_ch13_order && printf 'export SRC_LOGIN=1\\n. \"$HOME/.bashrc\"\\n' > /tmp/lt_ch13_order/.bash_profile && printf 'export SRC_RC=1\\n' > /tmp/lt_ch13_order/.bashrc",
+        "command": "HOME=/tmp/lt_ch13_order bash -l -c 'echo \"LOGIN:L=$SRC_LOGIN R=$SRC_RC\"' && HOME=/tmp/lt_ch13_order bash --rcfile /tmp/lt_ch13_order/.bashrc -i -c 'echo \"NONLOGIN:L=${SRC_LOGIN:-0} R=$SRC_RC\"'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Login shell (`-l`) သည် `.bash_profile` မှတစ်ဆင့် `.bashrc` ကိုပါ ဖတ်သဖြင့် `L` နှင့် `R` ဘာဖြစ်မည်နည်း။ Non-login interactive shell တွင် `L` နှင့် `R` ဘာဖြစ်မည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "LOGIN:L=1 R=1", "hintMy": "Login shell သည် .bash_profile နှင့် sourced .bashrc နှစ်ခုလုံး ဖတ်ရမည်။" },
+          { "kind": "contains", "value": "NONLOGIN:L=0 R=1", "hintMy": "Non-login shell သည် .bashrc ကိုသာ ဖတ်ရမည်။" }
+        ],
+        "traceId": "trace.ch13.startup-order",
+        "animation": { "scene": "StartupDecisionTree", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch13_order"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L13.2",
+    "titleMy": "PATH Security Audit: Dot (.) Trojan Trap ဖယ်ရှားခြင်းနှင့် Precedence စစ်ဆေးခြင်း",
+    "sectionRefs": ["13.3.1"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.2.1",
+        "titleMy": "PATH ထဲမှ အန္တရာယ်ရှိသော Dot (.) ကို ရှာဖွေဖယ်ရှားပြီး Safe PATH ကို Verify လုပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch13_path/bin && printf 'export PATH=\".:/usr/local/bin:/usr/bin:/bin:.\"\\n' > /tmp/lt_ch13_path/bad.env",
+        "command": "sed -i 's|PATH=\"\\.\\:/usr/local/bin:/usr/bin:/bin:\\.\"|PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"|' /tmp/lt_ch13_path/bad.env && sh -c '. /tmp/lt_ch13_path/bad.env; case \":$PATH:\" in *:. :*|*:.:*) echo UNSAFE ;; *) echo \"SAFE_PATH=$PATH\" ;; esac'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`.:` နှင့် `:.` ကို `bad.env` မှ ဖယ်ရှားပြီးနောက် `case \":$PATH:\"` စစ်ဆေးချက်က `SAFE_PATH` ထုတ်ပေးမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "SAFE_PATH=", "hintMy": "PATH ထဲတွင် standalone . မကျန်တော့ဘဲ SAFE_PATH ထွက်ရမည်။" }
+        ],
+        "traceId": "trace.ch13.startup-order",
+        "animation": { "scene": "PathBuilder", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch13_path"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L13.3",
+    "titleMy": "umask 022 vs 077 Permissions Mask လက်တွေ့စမ်းသပ်ခြင်း",
+    "sectionRefs": ["13.3.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.3.1",
+        "titleMy": "Subshell ၂ ခုတွင် umask 022 နှင့် 077 ဖြင့် ဖိုင်/Dir ဖန်တီး၍ Octal Permissions နှိုင်းယှဉ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch13_umask",
+        "command": "(umask 022 && touch /tmp/lt_ch13_umask/f022 && mkdir /tmp/lt_ch13_umask/d022) && (umask 077 && touch /tmp/lt_ch13_umask/f077 && mkdir /tmp/lt_ch13_umask/d077) && stat -c '%n=%a' /tmp/lt_ch13_umask/f022 /tmp/lt_ch13_umask/d022 /tmp/lt_ch13_umask/f077 /tmp/lt_ch13_umask/d077",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`f022`, `d022`, `f077`, နှင့် `d077` တို့၏ octal permissions (`644`, `755`, `600`, `700`) ကို ခန့်မှန်းပါ။",
+        "expect": [
+          { "kind": "contains", "value": "f022=644", "hintMy": "umask 022 တွင် file သည် 644 ဖြစ်ရမည်။" },
+          { "kind": "contains", "value": "f077=600", "hintMy": "umask 077 တွင် file သည် 600 (owner-only) ဖြစ်ရမည်။" },
+          { "kind": "contains", "value": "d077=700", "hintMy": "umask 077 တွင် dir သည် 700 ဖြစ်ရမည်။" }
+        ],
+        "traceId": "trace.ch13.umask-calc",
+        "animation": { "scene": "UmaskCalculator", "phases": ["syscalls", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch13_umask"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L13.4",
+    "titleMy": "Broken Dotfile Troubleshooting: Stdout Output နှင့် LD_LIBRARY_PATH Pitfall ဖယ်ရှားခြင်း",
+    "sectionRefs": ["13.6", "13.3.2"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.4.1",
+        "titleMy": "scp/rsync ပျက်စေသော .bashrc Pitfalls (echo, LD_LIBRARY_PATH, DISPLAY, MANPATH) ကို ပြင်ဆင်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch13_pit && cat <<'EOF' > /tmp/lt_ch13_pit/.bashrc\necho \"Welcome banner!\"\nexport LD_LIBRARY_PATH=/opt/bad/lib\nexport DISPLAY=:0\nexport MANPATH=/tmp/man\nexport EDITOR=vi\nEOF",
+        "command": "grep -Ev '^(echo |export (LD_LIBRARY_PATH|DISPLAY|MANPATH)=)' /tmp/lt_ch13_pit/.bashrc > /tmp/lt_ch13_pit/.bashrc.clean && mv /tmp/lt_ch13_pit/.bashrc.clean /tmp/lt_ch13_pit/.bashrc && OUT=\"$(bash --rcfile /tmp/lt_ch13_pit/.bashrc -i -c 'printf \"EDITOR=%s LD=%s\" \"$EDITOR\" \"${LD_LIBRARY_PATH:-UNSET}\"' 2>/dev/null)\" && echo \"$OUT\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Pitfalls ၄ ကြောင်း ဖယ်ရှားပြီးနောက် `.bashrc` သည် banner stdout မထုတ်တော့ဘဲ `EDITOR=vi LD=UNSET` သာ ထွက်မည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "EDITOR=vi LD=UNSET", "hintMy": "LD_LIBRARY_PATH ဖယ်ရှားပြီး EDITOR=vi ကျန်ရှိရမည်။" }
+        ],
+        "traceId": "trace.ch13.pitfall-check",
+        "animation": { "scene": "StartupDecisionTree", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch13_pit"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L13.5",
+    "titleMy": "Alias Limitation vs Shell Function (Subshell & Arguments Handling)",
+    "sectionRefs": ["13.3.4"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.5.1",
+        "titleMy": "Environment ပြောင်းပေးပြီး Argument လက်ခံနိုင်သော Shell Function ကို Alias အစား ရေးသားစမ်းသပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch13_fn",
+        "command": "mkcd() { mkdir -p \"$1\" && cd \"$1\" && pwd; }; mkcd /tmp/lt_ch13_fn/workspace && echo \"CUR=$(pwd)\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Shell script အစား shell function `mkcd()` ကို သုံးခြင်းဖြင့် current shell ၏ `pwd` ကိုပါ `/tmp/lt_ch13_fn/workspace` သို့ ပြောင်းပေးနိုင်မည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "CUR=/tmp/lt_ch13_fn/workspace", "hintMy": "Shell function သည် current shell ထဲ run သဖြင့် pwd ပြောင်းသွားရမည်။" }
+        ],
+        "traceId": "trace.ch13.startup-order",
+        "animation": { "scene": "StartupDecisionTree", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch13_fn"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L13.6",
+    "titleMy": "PS1 Prompt Escapes နှင့် Interactive Guard (case $- in *i*) စစ်ဆေးခြင်း",
+    "sectionRefs": ["13.3.3", "13.4.1"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.6.1",
+        "titleMy": "Interactive vs Non-Interactive Shell ကို $- ဖြင့် ခွဲခြားပြီး Safe PS1 ကို စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "bash -c 'case $- in *i*) echo INTERACTIVE ;; *) echo NON_INTERACTIVE ;; esac' && bash -i -c 'case $- in *i*) echo INTERACTIVE ;; *) echo NON_INTERACTIVE ;; esac' 2>/dev/null",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`bash -c` နှင့် `bash -i -c` တို့တွင် `$-` variable ထဲ `i` ပါမပါ ခန့်မှန်းပါ။",
+        "expect": [
+          { "kind": "contains", "value": "NON_INTERACTIVE", "hintMy": "bash -c သည် non-interactive ဖြစ်ရမည်။" },
+          { "kind": "contains", "value": "INTERACTIVE", "hintMy": "bash -i -c သည် $- ထဲတွင် i ပါရမည်။" }
+        ],
+        "traceId": "trace.ch13.startup-order",
+        "animation": { "scene": "Ps1Builder", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L13.7",
+    "titleMy": "Rocky Linux /etc/skel & /etc/profile.d Drop-in Inspection",
+    "sectionRefs": ["13.1", "13.2", "13.5", "13.5.1"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.7.1",
+        "titleMy": "New User Default Skeleton (/etc/skel) နှင့် Available Login Shells (/etc/shells) ကို စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "ls -la /etc/skel && grep -E 'bash|sh$' /etc/shells | head -n 5",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`/etc/skel` ထဲတွင် ဘယ် dotfiles များ ရှိပြီး `/etc/shells` ထဲတွင် `/bin/bash` ပါဝင်မည်လား။",
+        "expect": [
+          { "kind": "contains", "value": ".bashrc", "hintMy": "/etc/skel ထဲတွင် .bashrc ပါဝင်ရမည်။" },
+          { "kind": "contains", "value": "bash", "hintMy": "/etc/shells ထဲတွင် bash ပါဝင်ရမည်။" }
+        ],
+        "traceId": "trace.ch13.startup-order",
+        "animation": { "scene": "StartupDecisionTree", "phases": ["shell-parse", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L13.8",
+    "titleMy": "Default EDITOR / VISUAL / PAGER / LESS Export Verification",
+    "sectionRefs": ["13.5.2", "13.5.3", "13.4.2", "13.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.8.1",
+        "titleMy": "Export လုပ်ထားသော EDITOR, PAGER, LESS များ Child Process သို့ ကူးမကူး စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "bash -c 'EDITOR=vi; PAGER=less; LESS=FRX; export EDITOR PAGER LESS; sh -c \"echo E=$EDITOR P=$PAGER L=$LESS\"'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`export` လုပ်ထားသော `EDITOR`, `PAGER`, `LESS` တို့သည် child `sh` process ထဲသို့ ကူးသွားမည်လား။ `export` မလုပ်ဘဲထားလျှင် ဘာဖြစ်မည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "E=vi P=less L=FRX", "hintMy": "export လုပ်ထားမှသာ child shell ထဲသို့ environment variables ကူးသွားမည်။" }
+        ],
+        "traceId": "trace.ch13.startup-order",
+        "animation": { "scene": "Ps1Builder", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  }
+]
