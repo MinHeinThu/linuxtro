@@ -28,7 +28,7 @@ export function ChapterSidebar({
   const headerTitle = activeCourse
     ? `${activeCourse.number} · ${activeCourse.titleEn.split(" ")[0]} (${activeCourse.modules.length})`
     : isExamsPage
-      ? "Blind Mock Exams (7)"
+      ? `Blind Mock Exams (${3 + COURSE_TRACKS.length})`
       : "01 · Linux (00–17)";
 
   return (
