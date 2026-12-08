@@ -1,0 +1,59 @@
+### D.7.1 Mutable Tags vs Immutable `@sha256:` Digest Pinning (*Container Security* Ch 6–7) <SectionRef section="D.7" />
+
+Container registry ထဲရှိ image tag (`nginx:1.27-alpine`, `myapp:1.0.0`) သည် Git branch pointer ကဲ့သို့ **mutable (ပြန် overwrite လုပ်နိုင်)** ဖြစ်သည်။ Compromised CI runner သို့ upstream maintainer က `1.27-alpine` tag အောက်တွင် image အသစ် ထပ် push လိုက်လျှင် staging တွင် စမ်းသပ်ပြီးသား bytes နှင့် production deploy ဖြစ်သော bytes မတူတော့ဘဲ supply-chain attack ဝင်နိုင်သည်။
+
+- **Immutable <TermTooltip term="Image Digest (@sha256:...)" meaningMy="OCI image manifest ၏ cryptographic SHA-256 hash; byte 1 လုံးပြောင်းသည်နှင့် digest ပြောင်း၍ tampering ကို 100% ဖမ်းနိုင်သည်" sectionRef="D.7" />:** Production Kubernetes manifests နှင့် base images များတွင် `@sha256:...` digest ဖြင့် pin လုပ်ပါ။ `docker pull` / `containerd` သည် download ပြီးတိုင်း cryptographic digest ကို အလိုအလျောက် verify လုပ်ပေးသည်။
+- **Private Registry Hygiene (ECR / GHCR / Harbor):** Production registry တွင် **Tag Immutability ON**, **Scan-on-Push ON**, နှင့် untagged old images များ ရှင်းပေးမည့် **Lifecycle Policy** ဖွင့်ထားပါ။
+
+```dockerfile
+# Pin base image by both human-readable tag AND immutable cryptographic digest
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:6b85060f4b82e12689049704b3f77001614c48148935853b2c43a81e2c525f6d
+```
+
+---
+
+### D.7.2 End-to-End Container Supply-Chain Pipeline (*Container Security* Ch 7–8)
+
+Production container image promotion pipeline သည် build ပြီးတန်း push မလုပ်ဘဲ **Defense-in-Depth 5 Gates** ဖြတ်သန်းရမည်-
+
+| Gate | Tool | ဘာကို စစ်ဆေး/အာမခံပေးလဲ? |
+|---|---|---|
+| **1. Lint** | **Hadolint** | Dockerfile anti-patterns (`:latest`, missing `USER`, shellcheck errors) ကို build မစမီ ဖမ်း |
+| **2. Vulnerability Scan** | **Trivy** / Grype | OS packages (`apk`/`rpm`/`dpkg`) **နှင့်** application dependencies (`go.mod`, `package-lock.json`, `pip`) နှစ်မျိုးလုံးရှိ CVEs စစ်၍ HIGH/CRITICAL တွေ့လျှင် `exit 1` ဖြင့် block |
+| **3. SBOM Generation** | **Syft** / Trivy | Image ထဲပါဝင်သမျှ software components + versions စာရင်းအပြည့်အစုံ (**<TermTooltip term="SBOM" meaningMy="Software Bill of Materials — image ထဲပါဝင်သော OS packages နှင့် app libraries အားလုံး၏ SPDX/CycloneDX စာရင်း" sectionRef="D.7" />**) ထုတ်သိမ်း |
+| **4. Signing & Attestation** | **Cosign** (Sigstore) | Image digest ကို keyless OIDC ဖြင့် cryptographically sign လုပ်ပြီး **SLSA Build Provenance** attestation တွဲတင် |
+| **5. Admission Verify** | **Kyverno / OPA** | Kubernetes cluster ထဲ deploy ဝင်ခါနီး unsigned image သို့ unapproved registry မှ image များကို reject လုပ် |
+
+```bash
+# 1. Dockerfile lint စစ်ခြင်း
+hadolint Dockerfile
+
+# 2. HIGH/CRITICAL fixable CVEs တွေ့လျှင် CI fail (exit 1) ဖြစ်စေခြင်း
+trivy image --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 myorg/api:1.2.0
+
+# 3. CycloneDX SBOM ထုတ်ခြင်း (zero-day Log4j/OpenSSL ထွက်လာလျှင် ဘယ် image တွေ ထိလဲ စက္ကန့်ပိုင်းအတွင်း ရှာနိုင်!)
+syft myorg/api:1.2.0 -o cyclonedx-json > sbom.cdx.json
+
+# 4. Cosign keyless signing & verification (digest ဖြင့် sign လုပ်ပါ!)
+cosign sign --yes ghcr.io/myorg/api@sha256:<digest>
+cosign verify ghcr.io/myorg/api@sha256:<digest> \
+  --certificate-identity-regexp="https://github.com/myorg/.*" \
+  --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
+```
+
+---
+
+### D.7.3 Vulnerability Risk Management & Continuous Weekly Rebuilds (*Container Security* Ch 8)
+
+Code တစ်ကြောင်းမှ မပြင်သော်လည်း ယနေ့ `0 CVEs` ဖြစ်နေသော container image သည် မနက်ဖြန် OpenSSL သို့ Go stdlib CVE အသစ်ထွက်လာသည်နှင့် vulnerable ဖြစ်သွားနိုင်သည်-
+- **Minimal Base Images:** `ubuntu` (~80 MB, 100+ packages) အစား `distroless` (~15 MB, package manager မပါ) သို့ `alpine` သုံးခြင်းဖြင့် မလိုအပ်သော CVE alert noise ကို 80–90% လျှော့ချနိုင်သည်။
+- **Continuous Registry Rescan + Scheduled Weekly Rebuilds:** Registry တွင် stored images များကို နေ့စဉ် rescan ဖွင့်ထားပြီး base image patches များ ပါဝင်အောင် scheduled weekly rebuild + test + digest promotion pipeline ထားပါ။
+- **Prioritize Exploitable & Fixable CVEs:** Fix မထွက်သေးသော low-severity CVE များအတွက် deploy freeze မလုပ်ဘဲ internet-facing, fixable `CRITICAL`/`HIGH` CVEs နှင့် runtime-reachable packages များကို ဦးစားပေး patch လုပ်ပါ။
+
+---
+
+### Module D.7 Summary (What to Keep)
+
+- Production deploy နှင့် base images များကို mutable tag (`:latest`) အစား immutable **`@sha256:` digest** ဖြင့် pin လုပ်ပါ။
+- Full supply-chain pipeline: `Hadolint → Build → Trivy CVE Gate → Syft SBOM → Cosign Sign + SLSA Provenance → K8s Admission Verify`။
+- Base image vulnerabilities များ နေ့စဉ်ထွက်နေ၍ minimal images (`distroless`) + scheduled weekly rebuilds + continuous registry rescan ထားရမည်။

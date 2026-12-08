@@ -1,0 +1,82 @@
+### D.6.1 Linux Capabilities & OWASP/CIS Runtime Hardening (*Container Security* Ch 2 & Ch 10) <SectionRef section="D.6" />
+
+Containers များသည် host Linux kernel ကို မျှဝေသုံးနေသဖြင့် **Defense-in-Depth** runtime hardening သည် production job တိုင်းတွင် မဖြစ်မနေ လိုအပ်သည်။ Linux kernel သည် superuser `root` အာဏာကို fine-grained **<TermTooltip term="Linux Capabilities" meaningMy="Full root အာဏာကို CAP_NET_BIND_SERVICE, CAP_SYS_ADMIN, CAP_SYS_PTRACE စသည့် သီးခြား privileges ~40 ခုအဖြစ် ခွဲထုတ်ထားသော kernel ယန္တရား" sectionRef="D.6" />** ~40 ခုခွဲထားသည်။
+
+- **အန္တရာယ်အကြီးဆုံး Capability:** `CAP_SYS_ADMIN` သည် mount, namespace manipulation, cgroup writes အပါအဝင် privileged syscalls များစွာ ခွင့်ပြုထား၍ Liz Rice က ၎င်းကို **"the new root"** ဟု သတိပေးထားသည် (container escape ဖြစ်နိုင်သည်)။
+
+#### Production Hardening Priority Order (OWASP + CIS Docker Benchmark Section 5)
+1. **Non-Root Numeric UID (`USER 10001:10001`):** Container အတွင်း `root` (UID 0) ဖြင့် ဘယ်တော့မှ မrun ပါနှင့်။ Numeric UID ပေးထားမှ Kubernetes `runAsNonRoot: true` က build-time/admission-time တွင် ချက်ချင်း အတည်ပြုနိုင်သည်။
+2. **Drop ALL Capabilities (`--cap-drop=ALL`):** Capabilities အားလုံး အရင်ဖြုတ်ချပြီးမှ မဖြစ်မနေ လိုအပ်မှသာ (ဥပမာ port 80/443 bind ရန်) `--cap-add=NET_BIND_SERVICE` တစ်ခုတည်းသာ ပြန်ထည့်ပါ။
+3. **Block Privilege Escalation (`--security-opt=no-new-privileges:true`):** Container အတွင်း setuid binaries (`sudo`, `passwd`) သို့ file capabilities မှတစ်ဆင့် privilege မြှင့်တင်ခြင်းကို kernel အဆင့်မှ ပိတ်ဆို့သည်။
+4. **Read-Only Root Filesystem (`--read-only`):** Attacker RCE ရသွားလျှင်ပင် malicious binaries/webshells များ disk ပေါ် မရေးနိုင်အောင် rootfs ကို read-only ထားပြီး writable scratch အတွက် `--tmpfs /tmp:rw,noexec,nosuid,size=64m` သာ ဖွင့်ပေးပါ။
+5. **Seccomp + MAC (AppArmor / SELinux):** Default Docker **Seccomp** profile သည် container မလိုအပ်သော dangerous syscalls ~44 ခု (`kexec_load`, `mount`, `ptrace`, `reboot`, `bpf`) ကို block လုပ်ပေးသည်။
+
+```bash
+docker run --rm \
+  --user 10001:10001 \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --memory=256m --cpus=1 --pids-limit=100 \
+  alpine:3.21 id
+```
+
+---
+
+### D.6.2 Breaking Container Isolation — 5 Anti-Patterns to NEVER Allow (*Container Security* Ch 11)
+
+*Container Security* Ch 11 တွင် container isolation ကို လုံးဝ ကျိုးပေါက်စေသော production anti-patterns ၅ ခုကို အထူးသတိပေးထားသည်-
+
+| Anti-Pattern | ဘာကြောင့် Host Root Takeover ဖြစ်နိုင်လဲ? |
+|---|---|
+| **`--privileged`** | Capabilities အားလုံးဖွင့်၊ Seccomp/AppArmor ပိတ်၊ host `/dev` devices အားလုံး access ရ → host disk mount လုပ်ပြီး root takeover 10 seconds! |
+| **Mounting `/var/run/docker.sock`** | Container ထဲကနေ host Docker daemon ဆီ `docker run --privileged -v /:/host` လှမ်း run နိုင် = instant host root! |
+| **`--pid=host` / `--net=host` / `--ipc=host`** | Host processes များကို ကြည့်/signal ပို့နိုင်၊ host loopback admin ports (`127.0.0.1`) ကို ဝင်စီးနိုင် |
+| **Mounting Sensitive Host Paths (`/`, `/etc`, `/proc`)** | Host `/etc/shadow`, SSH keys, kubeconfig များကို တိုက်ရိုက်ဖတ်/ပြင်နိုင် |
+| **Running as Root (`UID 0`) without User Namespace** | Container escape သို့ host bind-mount misconfig ဖြစ်လျှင် host ပေါ်တွင်လည်း UID 0 root ဖြစ်နေ |
+
+<Warning title="Never Mount /var/run/docker.sock into Application Containers">
+CI build သို့ monitoring tool များက `docker.sock` တောင်းလာလျှင် တိုက်ရိုက် mount မလုပ်ဘဲ **rootless BuildKit / Kaniko / Podman** သို့ read-only socket proxy ကိုသာ စဉ်းစားပါ။ `docker.sock` write access သည် host ပေါ် passwordless `sudo` ပေးလိုက်ခြင်းနှင့် အတူတူဖြစ်သည်။
+</Warning>
+
+---
+
+### D.6.3 Sandboxed Runtimes & eBPF Runtime Detection (*Container Security* Ch 10 & Ch 15)
+
+- **Multi-Tenant Untrusted Workloads (Stronger Boundaries):** AI code sandboxes သို့ untrusted third-party code များ run ရမည့်အခါ shared Linux kernel သက်သက် မလုံလောက်ပါ — **gVisor (`runsc`)** (user-space kernel intercepting syscalls) သို့ **Kata Containers / Firecracker MicroVMs** (container တိုင်းအတွက် lightweight hardware VM kernel) ဖြင့် isolation boundary ကို မြှင့်တင်နိုင်သည်။
+- **eBPF Runtime Protection (Ch 15):** Production container တစ်ခုထဲတွင် မမျှော်လင့်ဘဲ `/bin/sh`, `curl`, သို့ `/etc/shadow` ဖတ်ခြင်းကဲ့သို့ anomalous syscalls များ ဖြစ်ပေါ်လာပါက **Falco** သို့ **Cilium Tetragon (eBPF)** ဖြင့် real-time alert / kill enforcement လုပ်နိုင်သည်။
+
+---
+
+### D.6.4 Resource Limits, Exit Code Triage & CIS Daemon Config
+
+- **Resource Quotas (`--memory`, `--cpus`, `--pids-limit`):** Memory leak သို့ fork bomb (`:(){ :|:& };:`) တစ်ခုကြောင့် host Linux server တစ်ခုလုံး freeze မဖြစ်စေရန် Cgroup limits အမြဲထည့်ပါ။
+- **Crash Exit Codes:**
+  - **`Exit 137` (`128 + 9` = `SIGKILL`):** `docker inspect` တွင် `OOMKilled: true` ဖြစ်နေလျှင် memory limit ကျော်၍ kernel OOM killer က သတ်လိုက်ခြင်း (`OOMKilled: false` ဆိုလျှင် `SIGTERM` 10s timeout ကျော်၍ force kill ခံရခြင်း)။
+  - **`Exit 143` (`128 + 15` = `SIGTERM`):** Clean graceful stop။
+  - **`Exit 1` / `126` / `127`:** App crash / permission denied / binary not found။
+
+#### CIS Daemon Hardening (`/etc/docker/daemon.json`)
+Default `json-file` log driver သည် **unlimited size** ဖြစ်၍ verbose app တစ်ခုကြောင့် host `/` disk 100% ပြည့်ပြီး outage ဖြစ်တတ်သည်။ Log rotation ကို အမြဲ configure လုပ်ထားပါ-
+
+```json
+{
+  "icc": false,
+  "no-new-privileges": true,
+  "live-restore": true,
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  }
+}
+```
+
+---
+
+### Module D.6 Summary (What to Keep)
+
+- Runtime hardening checklist: numeric non-root `USER`, `--cap-drop=ALL`, `no-new-privileges:true`, `--read-only` + `tmpfs /tmp:rw,noexec,nosuid`, default Seccomp, နှင့် `--memory`/`--cpus`/`--pids-limit`။
+- `--privileged`, `/var/run/docker.sock` mount, နှင့် `--pid=host`/`--net=host` တို့သည် host root takeover ဖြစ်စေသော anti-patterns များဖြစ်သည်။
+- `Exit 137` တွေ့တိုင်း `docker inspect` ဖြင့် `OOMKilled` ဟုတ်/မဟုတ် စစ်ပြီး `/etc/docker/daemon.json` တွင် log rotation (`max-size`/`max-file`) နှင့် `icc: false` အမြဲဖွင့်ထားပါ။

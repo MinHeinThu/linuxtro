@@ -1,0 +1,74 @@
+### D.4.1 OverlayFS & Why Container Disk Writes Are Ephemeral <SectionRef section="D.4" />
+
+Linux kernel ၏ **<TermTooltip term="OverlayFS (overlay2)" meaningMy="Read-only image layers (lowerdir) အပေါ် writable container layer (upperdir) တင်၍ unified directory (merged) တစ်ခုတည်းလို မြင်ရစေသော union filesystem" sectionRef="D.4" />** သည် read-only image layers (`lowerdir`) အပေါ်တွင် writable layer (`upperdir`) တစ်လွှာတင်၍ container အတွင်း unified filesystem (`merged`) အဖြစ် ပြပေးသည်။
+
+- **Copy-on-Write (CoW):** Container က read-only layer ထဲက ဖိုင်တစ်ခုကို ပြင်လိုက်လျှင် OverlayFS က ထိုဖိုင်ကို `upperdir` ထဲ ကူးယူပြီးမှ ပြင်သည် (အောက်ခံ image layer မပျက်)။
+- **Ephemeral Risk:** Container ကို `docker rm` လုပ်လိုက်သည်နှင့် `upperdir` ပါ ဖျက်ခံရ၍ container writable layer ထဲ ရေးထားသော database files များ **အပြီးပျောက်ဆုံးသွားမည်**။ ထို့အပြင် heavy database I/O ကို OverlayFS ပေါ် run လျှင် performance နှေးသည် — stateful data များအတွက် Volume mounts ကိုသာ အမြဲသုံးရမည်။
+
+---
+
+### D.4.2 The 3 Storage Types — Named Volumes vs Bind Mounts vs `tmpfs`
+
+| Storage Type | သိမ်းဆည်းရာနေရာ | Performance & Portability | အသင့်တော်ဆုံး နေရာ |
+|---|---|---|---|
+| **1. Named Volume** (`-v pgdata:/var/lib/postgresql/data`) | Docker/Podman managed (`/var/lib/docker/volumes/...`) | Native host disk speed; portable across Linux/macOS | **Production Databases** (PostgreSQL, Redis, Prometheus TSDB) |
+| **2. Bind Mount** (`-v ./nginx.conf:/etc/nginx/nginx.conf:ro`) | Exact host directory/file path | Host path & permissions/SELinux နှင့် တိုက်ရိုက်ချိတ် | Local dev hot-reload, **read-only (`:ro`)** config files |
+| **3. `tmpfs` Mount** (`--tmpfs /tmp:rw,noexec,nosuid,size=64m`) | **Host RAM only** (disk ပေါ် ဘယ်တော့မှ မရေး!) | Ultra-fast; container stop သည်နှင့် RAM မှ ပျောက် | Ephemeral cache, sessions, **decrypted secrets**, `--read-only` rootfs `/tmp` |
+
+---
+
+### D.4.3 Volume Lifecycle, Backup & Restore (`tar` Helper Pattern)
+
+Production database volume ကို backup ယူရာတွင် host filesystem ထဲ `/var/lib/docker/volumes/` ကို တိုက်ရိုက် ဝင်မကိုင်ဘဲ **read-only (`:ro`) helper container** ဖြင့် backup/restore လုပ်ခြင်းသည် အလုံခြုံဆုံးနှင့် portable အဖြစ်ဆုံး pattern ဖြစ်သည်-
+
+```bash
+# 1. Named volume ဖန်တီးပြီး metadata/mountpoint စစ်ဆေးခြင်း
+docker volume create pgdata
+docker volume inspect pgdata
+
+# 2. Backup: pgdata volume ကို read-only (:ro) mount ပြီး compressed tar archive ထုတ်ခြင်း
+docker run --rm \
+  -v pgdata:/data:ro \
+  -v "$(pwd)/backups:/backup" \
+  alpine:3.21 \
+  tar czf /backup/pgdata-$(date +%F).tar.gz -C /data .
+
+# 3. Restore: volume အသစ်ထဲသို့ archive ပြန်ဖြည်ထည့်ခြင်း
+docker volume create pgdata_restored
+docker run --rm \
+  -v pgdata_restored:/data \
+  -v "$(pwd)/backups:/backup:ro" \
+  alpine:3.21 \
+  tar xzf /backup/pgdata-2026-12-08.tar.gz -C /data
+```
+
+*(PostgreSQL / MySQL live databases များတွင် filesystem-level `tar` ထက် consistent logical dump `pg_dump` ကို backup ယူခြင်းက crash-consistent corruption ကို ပိုမိုကာကွယ်ပေးသည်။)*
+
+---
+
+### D.4.4 Disk Space Triage & Safe Pruning
+
+Production Docker host များတွင် `/var/lib/docker` disk 100% ပြည့်၍ outages ဖြစ်လေ့ရှိသည်။ `docker system df` ဖြင့် ဘာက disk ယူနေလဲ အရင်စစ်ပြီးမှ သန့်ရှင်းပါ-
+
+```bash
+# Images, containers, volumes, build cache disk usage အသေးစိတ်ကြည့်ခြင်း
+docker system df -v
+
+# Stopped containers, unused networks, dangling images နှင့် build cache ရှင်းခြင်း
+docker system prune
+
+# Dangling (unreferenced) build cache နှင့် 7 ရက်ကျော် unused images ရှင်းခြင်း
+docker builder prune --filter "until=168h"
+```
+
+<Warning title="docker volume prune နှင့် docker system prune --volumes အန္တရာယ်!">
+Database container ကို ခေတ္တ stop/rm လုပ်ထားချိန် `docker volume prune` သို့ `docker system prune --volumes` run လိုက်မိပါက **မည်သည့် container နှင့်မှ မချိတ်ထားသော Named Volume (`pgdata`) ကို "unused" ဟု သတ်မှတ်၍ အပြီးဖျက်ပစ်မည်**။ Production host ပေါ်တွင် `--volumes` flag ကို ဘယ်တော့မှ မသုံးပါနှင့်!
+</Warning>
+
+---
+
+### Module D.4 Summary (What to Keep)
+
+- Container writable OverlayFS layer သည် ephemeral ဖြစ်၍ container ဖျက်သည်နှင့် data ပျောက်သွားမည် — stateful data အားလုံးကို Volume mount ဖြင့်သာ ထားပါ။
+- **Named Volume** = stateful databases; **Bind Mount (`:ro`)** = configs/dev sync; **`tmpfs`** (`noexec,nosuid`) = RAM-only secrets & writable scratch for `--read-only` containers။
+- `docker system df -v` ဖြင့် disk စစ်ဆေးပြီး production တွင် `docker volume prune` / `--volumes` ကို မတော်တဆ DB ဖျက်မိခြင်းမှ ရှောင်ကြဉ်ပါ။

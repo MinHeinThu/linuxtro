@@ -1,0 +1,106 @@
+### D.5.1 Production `compose.yaml` Anatomy & `condition: service_healthy` <SectionRef section="D.5" />
+
+Multi-container stack (API + PostgreSQL + Redis + Reverse Proxy) ကို CLI flag အရှည်ကြီးများဖြင့် တစ်ခုချင်း မrun ဘဲ declarative **`compose.yaml`** ဖြင့် reproducible စီမံနိုင်သည်။
+
+- **Startup Race Condition Trap:** `depends_on: [db]` သက်သက်သည် PostgreSQL container process စတင်ရုံသာ စောင့်ပေးပြီး database socket readiness မစောင့်ပါ — ထို့ကြောင့် API က စတက်ချိန် `connection refused` ဖြင့် crash တတ်သည်။
+- **Solution:** `db` တွင် `healthcheck:` ရေးပြီး `api` တွင် **`condition: service_healthy`** ချိတ်ထားမှ DB ready ဖြစ်မှ API တက်မည်။
+
+```yaml
+services:
+  api:
+    image: myorg/api:1.2.0
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - frontend
+      - data
+    secrets:
+      - db_password
+    environment:
+      DB_HOST: db
+      DB_PASSWORD_FILE: /run/secrets/db_password
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    networks:
+      - data            # Public port မဖွင့်! Internal network တစ်ခုတည်းသာ!
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    secrets:
+      - db_password
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_DB: tasks
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d tasks"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+networks:
+  frontend:
+  data:
+    internal: true
+
+volumes:
+  pgdata:
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt   # .gitignore ထဲ ထည့်ထားပြီး chmod 600!
+```
+
+---
+
+### D.5.2 Exec-Form `CMD` & Graceful `SIGTERM` Shutdown
+
+`docker compose down` သို့ Kubernetes pod rolling update လုပ်သည့်အခါ container engine သည် container ၏ **PID 1** သို့ `SIGTERM` ပို့၍ grace period (default 10s) စောင့်သည်။ 10s အတွင်း မထွက်လျှင် `SIGKILL` (`Exit 137`) ဖြင့် ချက်ချင်း ဖြတ်ချပစ်၍ in-flight HTTP requests နှင့် DB transactions များ ပျက်စီးနိုင်သည်။
+
+- **Shell Form (`CMD /app/server`) Bug:** Docker က `/bin/sh -c "/app/server"` ဖြင့် wrap လုပ်ပစ်သဖြင့် `PID 1` သည် `/bin/sh` ဖြစ်သွားပြီး `/app/server` ထံ `SIGTERM` မရောက်တော့ဘဲ 10s ပြည့်မှ `SIGKILL` ခံရသည်။
+- **Exec Form (`CMD ["/app/server"]`) Fix:** `/app/server` ကိုယ်တိုင် `PID 1` ဖြစ်၍ `SIGTERM` ကို တိုက်ရိုက်လက်ခံပြီး graceful shutdown (`srv.Shutdown(ctx)`) 100% အလုပ်လုပ်သည်။
+
+---
+
+### D.5.3 Why Environment Variables Leak Secrets (*Container Security* Ch 14)
+
+Production တွင် database password ကို `POSTGRES_PASSWORD=supersecret` ဟု plain environment variable မထားရသည့် အကြောင်းရင်း ၃ ချက် (*Container Security* Ch 14)-
+1. **Inherited by Child Processes:** Container အတွင်း run သမျှ child processes နှင့် crash-reporting/debug tools အားလုံးက env vars ကို အလိုအလျောက် ဖတ်နိုင်သည်။
+2. **Visible in Inspect & `/proc`:** `docker inspect <container>` JSON output နှင့် `/proc/<pid>/environ` ထဲတွင် plaintext ပေါ်နေသည်။
+3. **Accidental Log Exposure:** Startup error dumps သို့ `env` debugging output များတွင် central log backend (Loki/CloudWatch) ထဲ ပေါက်ကြားလွယ်သည်။
+
+- **Clean Pattern (`secrets:` + `*_FILE`):** Compose `secrets:` block သည် secret ကို RAM-backed `/run/secrets/<name>` ဖိုင်အဖြစ် read-only mount ပေးပြီး app က `DB_PASSWORD_FILE=/run/secrets/db_password` မှတစ်ဆင့် ဖိုင်ကို ဖတ်ယူသည်။
+
+---
+
+### D.5.4 Dev vs Production Overrides
+
+```bash
+# Base compose.yaml + dev compose.override.yaml (auto-merged in local dev)
+docker compose up -d
+
+# Production deploy (explicit override files — hot-reload မပါ, resource limits + restart policy ပါ!)
+docker compose -f compose.yaml -f compose.prod.yaml config   # Merged YAML စစ်ဆေးခြင်း
+docker compose -f compose.yaml -f compose.prod.yaml up -d
+docker compose ps && docker compose logs --tail 30 api
+```
+
+---
+
+### Module D.5 Summary (What to Keep)
+
+- `depends_on` ကို `healthcheck:` + `condition: service_healthy` နှင့် တွဲသုံးမှ database ready မဖြစ်မီ API crash ဖြစ်ခြင်းကို ကာကွယ်နိုင်သည်။
+- Exec-form `CMD ["/app/server"]` သုံးမှ PID 1 က `SIGTERM` ကို တိုက်ရိုက်လက်ခံ၍ zero-downtime graceful shutdown ရမည်။
+- Plain env vars အစား Compose `secrets:` (`/run/secrets/`) + `*_FILE` pattern ကို သုံးပြီး dev နှင့် prod configs ကို `-f compose.prod.yaml` ဖြင့် ခွဲထားပါ။

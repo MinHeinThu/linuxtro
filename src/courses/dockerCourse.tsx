@@ -1,5 +1,15 @@
+import { lazy } from "react";
 import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
 import type { CourseTrack } from "./types";
+
+const DockerCh01 = lazy(() => import("./docker-book/d01.mdx"));
+const DockerCh02 = lazy(() => import("./docker-book/d02.mdx"));
+const DockerCh03 = lazy(() => import("./docker-book/d03.mdx"));
+const DockerCh04 = lazy(() => import("./docker-book/d04.mdx"));
+const DockerCh05 = lazy(() => import("./docker-book/d05.mdx"));
+const DockerCh06 = lazy(() => import("./docker-book/d06.mdx"));
+const DockerCh07 = lazy(() => import("./docker-book/d07.mdx"));
+const DockerCh08 = lazy(() => import("./docker-book/d08.mdx"));
 
 const MULTISTAGE_STEPS: DiagramStageStep[] = [
   {
@@ -183,6 +193,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m1",
       code: "D.1",
+      contentMdx: DockerCh01,
       level: "Beginner",
       titleEn: "Track A: Docker Fundamentals, Engine Architecture & Lifecycle",
       titleMy: "Container vs VM, `dockerd → containerd → runc`, Core CLI (`run/ps/logs/exec/inspect/stats/top`)",
@@ -206,6 +217,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m2",
       code: "D.2",
+      contentMdx: DockerCh02,
       level: "Beginner",
       titleEn: "Track B: OCI Images, Dockerfiles, Multi-Stage Builds & BuildKit",
       titleMy: "Dockerfile Instructions (`ENTRYPOINT` vs `CMD`, `ARG` vs `ENV`), Layer Caching, `.dockerignore`, `dive` & BuildKit Secret Mounts",
@@ -232,6 +244,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m3",
       code: "D.3",
+      contentMdx: DockerCh03,
       level: "Intermediate",
       titleEn: "Track C: Container Networking, DNS & Tier Segmentation",
       titleMy: "Bridge/Host/None/User-Defined Bridge DNS, `-p` vs `EXPOSE`, `internal: true` & `--icc=false`",
@@ -254,6 +267,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m4",
       code: "D.4",
+      contentMdx: DockerCh04,
       level: "Intermediate",
       titleEn: "Track D: Storage, Persistent Volumes & Backup/Restore",
       titleMy: "Named Volumes vs Bind Mounts vs `tmpfs`, Backup/Restore (`tar`) & Cleanup (`prune`)",
@@ -275,6 +289,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m5",
       code: "D.5",
+      contentMdx: DockerCh05,
       level: "Intermediate",
       titleEn: "Track E: Docker Compose, Healthchecks & File-Based Secrets",
       titleMy: "`compose.yaml` (`services`/`networks`/`volumes`/`secrets`), `condition: service_healthy`, `SIGTERM` & Dev/Prod Overrides",
@@ -298,6 +313,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m6",
       code: "D.6",
+      contentMdx: DockerCh06,
       level: "Advanced",
       titleEn: "Track F: Runtime Isolation, Troubleshooting & CIS Hardening",
       titleMy: "Non-Root Numeric UID, Read-Only RootFS, `--cap-drop=ALL`, Seccomp, Resource Limits, Exit 137 & Docker Bench",
@@ -323,6 +339,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m7",
       code: "D.7",
+      contentMdx: DockerCh07,
       level: "Advanced",
       titleEn: "Track G: Container Supply-Chain Security & Registries",
       titleMy: "Private Registries, `@sha256` Digest Pinning, Hadolint, Trivy CVE Gates, Syft SBOM & Cosign Signing",
@@ -343,6 +360,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "doc-m8",
       code: "D.8",
+      contentMdx: DockerCh08,
       level: "Advanced",
       titleEn: "Track H: Podman & Rootless RHEL/Rocky Linux Workflows",
       titleMy: "Daemonless Podman vs Docker, Rootless Containers, SELinux `:Z` Bind Mounts & RHEL Preference",

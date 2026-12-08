@@ -1,0 +1,92 @@
+### D.8.1 Daemonless & Rootless Podman vs Docker (*Container Security* Ch 4) <SectionRef section="D.8" />
+
+**Rocky Linux 9/10** နှင့် **RHEL** enterprise production servers များတွင် Red Hat ၏ official container engine မှာ **<TermTooltip term="Podman" meaningMy="Root daemon (dockerd) မလိုဘဲ Linux user process အောက်တွင် Rootless + SELinux native ဖြင့် OCI containers run ပေးသော daemonless container engine" sectionRef="D.8" />** ဖြစ်သည်။
+
+| နှိုင်းယှဉ်ချက် | Docker (`dockerd`) | Podman (Rocky Linux / RHEL Default) |
+|---|---|---|
+| **Architecture** | Client-Server (`dockerd` background daemon running as **root**) | **Daemonless** (direct `fork/exec` via `conmon` + `crun`/`runc`) |
+| **Rootless Default** | Requires manual rootless setup | **Rootless by default** (unprivileged user တိုင်း တန်း run နိုင်) |
+| **Systemd Integration** | Separate daemon manages containers | Native **Systemd Quadlet** (`.container` units managed by `systemctl`) |
+| **SELinux Compatibility** | Works, requires manual config care | First-class RHEL/Rocky **SELinux Enforcing** support (`:Z` / `:z`) |
+| **Kubernetes Parity** | Single containers / Compose | Native `podman pod` & `podman kube play` (K8s Pod YAML တန်း run နိုင်) |
+
+#### Rootless User Namespace UID Remapping ဘယ်လို အလုပ်လုပ်သလဲ?
+Rootless Podman container အတွင်း `id` ရိုက်ကြည့်လျှင် `uid=0(root)` ဟု ပြသော်လည်း host Rocky Linux ပေါ်တွင် `ps -ef` စစ်ကြည့်လျှင် သင့် non-root user UID (ဥပမာ `uid=1000`) နှင့် `/etc/subuid` / `/etc/subgid` ထဲမှ unprivileged subordinate UIDs (`100000–165535`) အဖြစ်သာ run နေသည်။ ထို့ကြောင့် attacker က container escape လုပ်နိုင်လျှင်ပင် **host ပေါ်တွင် root privileges လုံးဝမရနိုင်ပါ**!
+
+```bash
+# 1. Podman သည် Rootless + SELinux Enforcing ဖြစ်ကြောင်း စစ်ဆေးခြင်း
+podman info --format 'Rootless={{.Host.Security.Rootless}} SELinux={{.Host.Security.SELinuxEnabled}}'
+
+# 2. သင့် user အတွက် kernel User Namespace UID/GID mapping ranges စစ်ဆေးခြင်း
+cat /etc/subuid /etc/subgid
+
+# 3. Docker CLI parity (podman-docker package ရှိလျှင် docker alias အဖြစ်ပါ သုံးနိုင်)
+podman run --rm alpine:3.21 id
+```
+
+---
+
+### D.8.2 Rocky Linux SELinux Enforcing & Bind Mount Labels (`:Z` vs `:z`)
+
+Rocky Linux တွင် **SELinux** သည် default `Enforcing` mode ဖြစ်ပြီး container တိုင်းကို confined `container_t` security context ဖြင့် isolate လုပ်ထားသည်။ Host directory တစ်ခု (default label `user_home_t` သို့ `var_t`) ကို container ထဲ bind mount လုပ်လိုက်လျှင် SELinux က container ဖတ်/ရေးခွင့်ကို **`Permission denied`** ဖြင့် block လုပ်မည်။
+
+- **❌ ဘယ်တော့မှ `setenforce 0` (SELinux ပိတ်ခြင်း) မလုပ်ပါနှင့်!**
+- **✅ မှန်ကန်သော ဖြေရှင်းနည်း (`:Z` vs `:z`):**
+  - **`:Z` (Private Relabel — Default Choice):** Host directory ကို ဤ container တစ်ခုတည်းသာ ဖတ်/ရေးနိုင်သော unique MCS label (`container_file_t:s0:c123,c456`) ပြောင်းပေး၍ အခြား containers များ ဝင်ဖတ်မရအောင် ကာကွယ်ပေးသည်။
+  - **`:z` (Shared Relabel):** Containers ၂ ခုနှင့်အထက် တူညီသော host directory ကို share ဖတ်/ရေးရမည့်အခါ သုံးသည်။
+
+```bash
+# Private relabel (:Z) + read-only (:ro) ဖြင့် SELinux Enforcing ပေါ်တွင် ဘေးကင်းစွာ mount ခြင်း
+mkdir -p /var/tmp/demo_cfg && echo "APP_ENV=prod" > /var/tmp/demo_cfg/app.env
+podman run --rm -v /var/tmp/demo_cfg:/cfg:ro,Z alpine:3.21 cat /cfg/app.env
+
+# Host ပေါ်တွင် SELinux context (container_file_t) ပြောင်းသွားကြောင်း စစ်ဆေးခြင်း
+ls -ldZ /var/tmp/demo_cfg
+```
+
+<Warning title="NEVER Use :Z on System Directories Like /etc, /usr, or /home">
+`:Z` သည် mount လုပ်လိုက်သော host directory အောက်ရှိ ဖိုင်အားလုံး၏ SELinux label ကို `container_file_t` သို့ recursive relabel လုပ်ပစ်သည်။ `/etc` သို့ `/home/user` တစ်ခုလုံးကို `:Z` ဖြင့် mount လုပ်မိလျှင် SSH login နှင့် host system services များ ပျက်သွားနိုင်၍ **dedicated app subdirectory** (ဥပမာ `/srv/myapp/data:Z`) ကိုသာ အမြဲ mount ပါ!
+</Warning>
+
+---
+
+### D.8.3 Production Rootless Containers on Rocky Linux with Systemd Quadlet
+
+Rocky Linux 9/10 server ပေါ်တွင် Kubernetes မလိုဘဲ container service များကို boot-time auto-start + `systemctl` + `journalctl` ဖြင့် စီမံရန် modern **Systemd Quadlet** (`.container` ဖိုင်) ကို သုံးသည်-
+
+```ini
+# ~/.config/containers/systemd/api.container
+[Unit]
+Description=Production Go API (Rootless Podman Quadlet)
+After=network-online.target
+
+[Container]
+Image=ghcr.io/myorg/api@sha256:<digest>
+PublishPort=127.0.0.1:8080:8080
+ReadOnly=true
+Tmpfs=/tmp:rw,noexec,nosuid,size=64m
+DropCapability=ALL
+NoNewPrivileges=true
+Volume=/srv/api/cfg:/app/cfg:ro,Z
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+# User systemd units reload ပြီး start/enable + reboot ပြီးနောက် user logout ဖြစ်နေလည်း ဆက် run စေရန် linger ဖွင့်ခြင်း
+systemctl --user daemon-reload
+systemctl --user enable --now api.service
+loginctl enable-linger "$USER"
+```
+
+---
+
+### Module D.8 Summary (What to Keep)
+
+- Podman သည် daemonless နှင့် **Rootless by default** ဖြစ်ပြီး `/etc/subuid` User Namespace remapping ကြောင့် container escape ဖြစ်လျှင်ပင် host root မရနိုင်ပါ။
+- Rocky Linux SELinux `Enforcing` ပေါ်တွင် `setenforce 0` မလုပ်ဘဲ dedicated app bind mounts များတွင် **`:Z`** (private) သို့ **`:z`** (shared) suffix ထည့်သုံးပါ (`/etc`, `/home` ကို `:Z` ဘယ်တော့မှ မလုပ်ရ!)။
+- Single-host Rocky Linux production deployments များအတွက် **Systemd Quadlet** + `loginctl enable-linger` ဖြင့် native `systemctl` lifecycle + `journalctl` logging ရယူနိုင်သည်။

@@ -1,0 +1,57 @@
+### D.3.1 Under the Hood — How Container Networking Works (*Container Security* Ch 12) <SectionRef section="D.3" />
+
+Container တစ်ခု စတင်လိုက်သည်နှင့် Linux kernel ၏ Network Namespace အတွင်းသို့ container engine က အောက်ပါ plumbing ၃ ခု ဖန်တီးချိတ်ဆက်ပေးသည်-
+
+1. **<TermTooltip term="veth Pair" meaningMy="Virtual Ethernet cable တစ်ချောင်းကဲ့သို့ အစွန်း ၂ ဖက် တွဲချိတ်ထားသော Linux virtual network interfaces (တစ်ဖက်က container eth0၊ တစ်ဖက်က host bridge)" sectionRef="D.3" />:** Virtual Ethernet cable တစ်ချောင်း၏ တစ်ဖက်စွန်း (`eth0`) ကို container network namespace ထဲ ထည့်ပြီး အခြားတစ်ဖက်စွန်း (`vethXXXX`) ကို host ပေါ်ရှိ Linux software bridge (`docker0` သို့ custom bridge) တွင် ချိတ်ပေးသည်။
+2. **Linux Bridge & Private Subnet:** Bridge သည် virtual Layer-2 switch အဖြစ် အလုပ်လုပ်ပြီး containers များကို private IP (`172.18.0.2`, `172.18.0.3`) များ ချပေးသည်။
+3. **NAT / `iptables` Masquerade:** Container မှ internet သို့ outbound ထွက်လျှင် host kernel က `SNAT/MASQUERADE` လုပ်ပေးပြီး၊ `-p` port publish လုပ်ထားလျှင် `DNAT` rule ဖြင့် host port မှ container IP:port ဆီ forward လုပ်ပေးသည်။
+
+---
+
+### D.3.2 The 4 Docker Network Modes
+
+| Network Driver | DNS by Container Name? | Isolation Level | Production Use Case |
+|---|---|---|---|
+| **Default `bridge` (`docker0`)** | **No!** (IP ဖြင့်သာ ချိတ်ရ) | Low (containers အားလုံး တစ်ခုတည်းပေါ် ရောနေ) | **Avoid in production** |
+| **User-Defined `bridge`** | **Yes (`127.0.0.11` embedded DNS!)** | **High** (network မတူလျှင် ဆက်သွယ်မရ) | **Production default** (API ↔ DB tier isolation) |
+| **`host`** | Host `/etc/hosts` | **None** (shares host network namespace!) | High-throughput network proxies / monitoring agents only |
+| **`none`** | None | **Maximum** (`lo` loopback တစ်ခုတည်းသာ) | Offline batch jobs, crypto signing, untrusted parsers |
+
+```bash
+# 1. User-defined bridge network ဖန်တီးခြင်း (automatic container-name DNS ပါဝင်!)
+docker network create app-net
+docker run -d --name api --network app-net myorg/api:1.2.0
+docker run --rm --network app-net alpine:3.21 wget -qO- http://api:8080/healthz
+
+# 2. Network subnet, gateway နှင့် connected containers IP စစ်ဆေးခြင်း
+docker network inspect app-net
+```
+
+---
+
+### D.3.3 `EXPOSE` vs `-p` Publishing & Zero-Exposure Data Tiers
+
+- **`EXPOSE 8080` (Dockerfile):** Metadata / documentation သက်သက်သာ ဖြစ်ပြီး host port ကို **လုံးဝ မဖွင့်ပေးပါ**။
+- **`-p 127.0.0.1:8080:8080`:** Host ၏ loopback interface တွင်သာ bind ၍ reverse proxy (Nginx/Caddy) မှတစ်ဆင့်သာ ဝင်ခွင့်ပေးသည်။
+- **`-p 8080:8080`:** Host ၏ `0.0.0.0` (interfaces အားလုံး) တွင် publish လုပ်ပစ်သည်။ **Database (`5432`, `3306`, `6379`) များတွင် `-p` လုံးဝမထည့်ပါနှင့်!**
+
+#### Tier Segmentation & `internal: true` (Lateral Movement Defense)
+Production stack တွင် `frontend-net` နှင့် `backend-data-net` ကို ခွဲထားပြီး data network တွင် **`internal: true`** ဖွင့်ထားပါ-
+
+```bash
+# Outbound internet access လုံးဝပိတ်ထားသော internal-only database network
+docker network create --internal data-net
+
+# API သည် frontend-net နှင့် data-net ၂ ခုလုံးချိတ်နိုင်သော်လည်း DB သည် data-net တစ်ခုတည်းသာ!
+# Web/Frontend container compromised ဖြစ်သွားလျှင်ပင် DB ကို တိုက်ရိုက်မမြင်နိုင် (zero lateral movement)
+```
+
+- **CIS Docker Benchmark 2.1 (`--icc=false`):** `/etc/docker/daemon.json` တွင် `"icc": false` (Inter-Container Communication off) ထားခြင်းဖြင့် default `docker0` bridge ပေါ်ရှိ containers များ အချင်းချင်း မလိုအပ်ဘဲ ဆက်သွယ်ခြင်းကို ပိတ်ဆို့နိုင်သည်။
+
+---
+
+### Module D.3 Summary (What to Keep)
+
+- Containers များသည် `veth` pair + Linux bridge + NAT ဖြင့် ဆက်သွယ်ပြီး user-defined bridge တွင် built-in DNS (`127.0.0.11`) ပါဝင်၍ container name ဖြင့် တိုက်ရိုက်ချိတ်နိုင်သည်။
+- `EXPOSE` သည် documentation သက်သက်သာဖြစ်ပြီး `-p` ကသာ host port ဖွင့်သည် — local/proxy-behind services အတွက် `127.0.0.1:` bind ပါ။
+- Frontend, API, နှင့် Data tiers များကို သီးခြား networks ခွဲပြီး database network ကို **`--internal` (`internal: true`)** ထား၍ zero public port + zero outbound internet ဖြစ်အောင် ကာကွယ်ပါ။

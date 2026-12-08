@@ -1,0 +1,102 @@
+### D.2.1 OCI Image Anatomy & Why `RUN rm secret` Still Leaks (*Container Security* Ch 6) <SectionRef section="D.2" />
+
+Container Image တစ်ခုသည် binary ဖိုင်ကြီးတစ်ခုတည်း မဟုတ်ပါ — OCI Image Spec အရ အစိတ်အပိုင်း ၃ ခု ပါဝင်သော content-addressed archive ဖြစ်သည်-
+
+1. **Image Manifest (`manifest.json`):** Platform architecture (`linux/amd64`, `linux/arm64`) အလိုက် Config JSON နှင့် Layer digests (`sha256:...`) စာရင်း။
+2. **Image Config JSON:** `Env`, `Cmd`, `Entrypoint`, `User`, `WorkingDir`, `ExposedPorts`, နှင့် layer `diff_ids` များ။
+3. **Immutable Layer Tarballs:** Dockerfile ၏ `FROM`, `RUN`, `COPY` instruction တိုင်းက ဖန်တီးလိုက်သော compressed tar layers များ။
+
+> **Critical Layer Persistence Trap (*Container Security* Ch 6):** Layer 2 တွင် `COPY .npmrc /root/.npmrc` လုပ်ပြီး Layer 3 တွင် `RUN rm /root/.npmrc` လုပ်လိုက်လျှင် runtime တွင် ဖိုင်မမြင်ရတော့သော်လည်း **Layer 2 ၏ tarball ထဲတွင် `.npmrc` secret သည် အပြည့်အစုံ ကျန်နေဆဲဖြစ်သည်** (`RUN rm` သည် Layer 3 တွင် OverlayFS whiteout marker ထည့်လိုက်ရုံသာ!)။ မည်သူမဆို `docker save` ဖြင့် Layer 2 tar ကို ဖြည်ဖတ်နိုင်သည်။ ထို့ကြောင့် build-time credentials အတွက် **BuildKit Secret Mount** ကိုသာ သုံးရမည်။
+
+---
+
+### D.2.2 Core Dockerfile Instructions — `ENTRYPOINT` vs `CMD`, `ARG` vs `ENV`, `COPY` vs `ADD`
+
+| Pair | ကွာခြားချက် | Production Best Practice |
+|---|---|---|
+| **`ENTRYPOINT` vs `CMD`** | `ENTRYPOINT` = fixed executable; `CMD` = default arguments (CLI မှ override လုပ်နိုင်) | နှစ်ခုလုံးကို **JSON Exec Form** `["/app/server"]` ဖြင့်သာ ရေးပါ (shell form သည် `/bin/sh -c` ကို PID 1 ဖြစ်စေပြီး `SIGTERM` မရောက်!) |
+| **`ARG` vs `ENV`** | `ARG` = build-time variable သာ (`docker history` တွင် မြင်ရ!); `ENV` = runtime env var (`docker inspect` တွင် မြင်ရ!) | **နှစ်ခုလုံးထဲ secrets/passwords ဘယ်တော့မှ မထည့်ပါနှင့်!** |
+| **`COPY` vs `ADD`** | `COPY` = local files ကို ရိုးရိုးရှင်းရှင်း ကူး; `ADD` = tar auto-extract & remote URL fetch magic ပါ | အမြဲ **`COPY`** ကိုသာ သုံးပါ (predictable & transparent) |
+
+---
+
+### D.2.3 Layer Caching Order, `.dockerignore` & Multi-Stage Builds
+
+Docker build cache သည် **instruction တစ်ခုပြောင်းသည်နှင့် ၎င်းအောက်က layers အားလုံး cache invalidate ဖြစ်သွားသည်**။ ထို့ကြောင့် အပြောင်းအလဲအနည်းဆုံး (OS packages, `go.mod`/`package.json`) ကို အပေါ်ဆုံးထားပြီး နေ့တိုင်းပြင်သော application source code (`COPY . .`) ကို အောက်ဆုံးထားပါ။
+
+#### Production Hardened Multi-Stage Dockerfile (Go / Backend Example)
+```dockerfile
+# syntax=docker/dockerfile:1.7
+
+# ── Stage 1: Build Stage (Compiler & toolchain ရှိ, ~800 MB) ──
+FROM golang:1.24-alpine3.21 AS builder
+WORKDIR /src
+
+# 1. Dependency manifest ကို အရင် copy ပြီး download (code ပြင်တိုင်း cache မပျက်!)
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+
+# 2. Source code copy ပြီး static binary compile လုပ်ခြင်း
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
+
+# ── Stage 2: Minimal Runtime Stage (~15 MB, shell/curl/apk မပါ!) ──
+FROM gcr.io/distroless/static-debian12:nonroot
+WORKDIR /app
+COPY --from=builder /out/api /app/api
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/app/api"]
+```
+
+- **Result:** Builder image `~800 MB` (gcc, go toolchain, alpine shell, apk) မှ final runtime image **`~15 MB`** (binary တစ်ခုတည်း — shell မပါ၍ attacker RCE ရလျှင်ပင် `/bin/sh` သို့ `curl` run မရ!) အထိ 98% size & attack surface လျော့ကျသွားသည်။
+
+#### `.dockerignore` (Build Context Hygiene)
+`docker build .` run တိုင်း directory တစ်ခုလုံးကို daemon ဆီ ပို့သဖြင့် `.git/`, `.env`, `node_modules/`, `*.pem` များ မပါဝင်အောင် `.dockerignore` အမြဲထည့်ပါ-
+
+```dockerignore
+.git
+.env
+.env.*
+*.pem
+*.key
+node_modules
+dist
+coverage
+```
+
+---
+
+### D.2.4 BuildKit Secret Mounts & Layer Bloat Inspection (`docker history` / `dive`)
+
+Private npm registry token သို့ private Go module SSH key လိုအပ်ပါက `ARG`/`ENV` မသုံးဘဲ **BuildKit `--mount=type=secret`** သုံးပါ — secret သည် `RUN` step run နေစဉ်အတွင်း `/run/secrets/<id>` (in-memory tmpfs) တွင်သာ ခေတ္တပေါ်ပြီး **ဘယ် image layer ထဲမှာမှ လုံးဝမကျန်ခဲ့ပါ**-
+
+```dockerfile
+# Dockerfile ထဲတွင် (BuildKit syntax)
+RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
+    npm ci --omit=dev
+```
+
+```bash
+# Build command (DOCKER_BUILDKIT=1 သည် Docker 23+ တွင် default)
+docker build --secret id=npmrc,src=.npmrc -t myorg/api:1.2.0 .
+
+# Layer size & history စစ်ဆေးခြင်း (secrets မပါကြောင်းနှင့် bloat ရှာခြင်း)
+docker history --no-trunc myorg/api:1.2.0
+```
+
+<Warning title="NEVER Use :latest in Production Dockerfiles">
+`FROM node:latest` သို့ `FROM alpine:latest` သည် မနက်ဖြန် rebuild လုပ်လိုက်လျှင် major version အသစ် (breaking changes သို့ unreviewed CVEs) ဆွဲတင်သွားနိုင်သည်။ Production တွင် `alpine:3.21` သို့ ပိုလုံခြုံစေရန် immutable `@sha256:...` digest ဖြင့် pin လုပ်ပါ။
+</Warning>
+
+---
+
+### Module D.2 Summary (What to Keep)
+
+- OCI image layers များသည် immutable ဖြစ်၍ အရင် layer တွင် copy မိသော secret ကို နောက် layer တွင် `rm` လုပ်ရုံဖြင့် မပျောက်ပါ — build secrets အတွက် BuildKit `--mount=type=secret` ကိုသာ သုံးပါ။
+- Dependency manifests (`go.mod`/`package.json`) ကို source code ထက် အရင် `COPY` ပြီး layer cache အမြန်ဆုံးဖြစ်အောင် စီပါ။
+- **Multi-Stage Builds** + `distroless`/`alpine` + `.dockerignore` ဖြင့် image size နှင့် CVE attack surface ကို 95%+ လျှော့ချပါ။
+- `COPY` ကိုသာ သုံးပါ၊ `ENTRYPOINT`/`CMD` ကို JSON exec form ဖြင့် ရေးပါ၊ `ARG`/`ENV` ထဲ secrets လုံးဝမထည့်ပါနှင့်။
