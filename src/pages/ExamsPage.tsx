@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { MOCK_EXAMS, type ExamTask } from "../data/mockExams";
 
 function formatTime(seconds: number): string {
@@ -11,13 +11,14 @@ async function copyText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    // Fallback ignored in headless/non-clipboard environments
+    // Ignore clipboard unavailability in restricted/headless contexts
   }
 }
 
 export function ExamsPage() {
   const [selectedExamId, setSelectedExamId] = useState<string>(MOCK_EXAMS[0].id);
-  const [passedTasks, setPassedTasks] = useState<Record<string, boolean>>({});
+  const [examFinished, setExamFinished] = useState<boolean>(false);
+  const [gradeOutput, setGradeOutput] = useState<string>("");
   const [revealedSolutions, setRevealedSolutions] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(120 * 60);
@@ -33,9 +34,50 @@ export function ExamsPage() {
     return () => window.clearInterval(id);
   }, [timerRunning]);
 
+  const fullSetupScript = useMemo(() => {
+    const lines = [
+      `# === ${exam.code}: FULL EXAM SETUP (Run once on Rocky Linux VM) ===`,
+      ...exam.tasks.map((t) => `# --- ${t.id}: ${t.title} ---\n${t.setupCmd}`),
+      `echo "=== ${exam.code} ENVIRONMENT READY ==="`,
+    ];
+    return lines.join("\n\n");
+  }, [exam]);
+
+  const fullGraderScript = useMemo(() => {
+    const lines = [
+      `# === ${exam.code}: FINAL EXAM GRADER (Run ONLY after finishing all tickets) ===`,
+      ...exam.tasks.map((t) => t.gradeCmd),
+    ];
+    return lines.join("\n");
+  }, [exam]);
+
+  const fullCleanScript = useMemo(() => {
+    const lines = [
+      `# === ${exam.code}: FULL EXAM CLEANUP (Reset VM completely) ===`,
+      ...exam.tasks.map((t) => `# --- Clean ${t.id} ---\n${t.cleanCmd}`),
+      `echo "=== ${exam.code} CLEANED ==="`,
+    ];
+    return lines.join("\n\n");
+  }, [exam]);
+
   const totalPoints = exam.tasks.reduce((acc, t) => acc + t.points, 0);
+
+  const parsedResults = useMemo(() => {
+    const map: Record<string, "pass" | "fail" | "pending"> = {};
+    for (const t of exam.tasks) {
+      if (gradeOutput.includes(`PASS: ${t.id}`)) {
+        map[t.id] = "pass";
+      } else if (gradeOutput.includes(`FAIL: ${t.id}`)) {
+        map[t.id] = "fail";
+      } else {
+        map[t.id] = "pending";
+      }
+    }
+    return map;
+  }, [exam.tasks, gradeOutput]);
+
   const earnedPoints = exam.tasks.reduce(
-    (acc, t) => acc + (passedTasks[t.id] ? t.points : 0),
+    (acc, t) => acc + (parsedResults[t.id] === "pass" ? t.points : 0),
     0
   );
   const percent = totalPoints > 0 ? Math.round((earnedPoints / totalPoints) * 100) : 0;
@@ -46,8 +88,18 @@ export function ExamsPage() {
     window.setTimeout(() => setCopiedId((cur) => (cur === key ? null : cur)), 1600);
   };
 
+  const handleSwitchExam = (id: string) => {
+    const next = MOCK_EXAMS.find((e) => e.id === id) ?? MOCK_EXAMS[0];
+    setSelectedExamId(next.id);
+    setExamFinished(false);
+    setGradeOutput("");
+    setRevealedSolutions({});
+    setSecondsLeft(next.durationMinutes * 60);
+    setTimerRunning(false);
+  };
+
   const renderTask = (task: ExamTask, index: number) => {
-    const isPassed = !!passedTasks[task.id];
+    const status = parsedResults[task.id];
     const isRevealed = !!revealedSolutions[task.id];
 
     return (
@@ -73,22 +125,18 @@ export function ExamsPage() {
         >
           <div>
             <div className="section-index">
-              TASK {index + 1} · {task.id} · {task.domain}
+              TICKET {index + 1} · {task.id} · {task.domain}
             </div>
             <h3 style={{ margin: "4px 0 0" }}>{task.title}</h3>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <span className="status-tag">{task.points} pts</span>
             <span className="status-tag">{task.risk}</span>
-            <button
-              type="button"
-              className={`btn ${isPassed ? "" : "btn-ghost"}`}
-              onClick={() =>
-                setPassedTasks((prev) => ({ ...prev, [task.id]: !prev[task.id] }))
-              }
-            >
-              {isPassed ? "✓ Marked PASS" : "Mark PASS"}
-            </button>
+            {examFinished && status !== "pending" ? (
+              <span className={`status-tag ${status === "pass" ? "ok" : "danger"}`}>
+                {status === "pass" ? "PASS" : "FAIL"}
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -100,94 +148,63 @@ export function ExamsPage() {
           ))}
         </ul>
 
-        <div style={{ display: "grid", gap: 10 }}>
-          <div style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-sm)", padding: 12, background: "var(--bg-2)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <strong style={{ fontFamily: "var(--mono)", fontSize: "0.78rem" }}>
-                PHASE 1 · SETUP (Run on Rocky Linux VM to stage/break task)
-              </strong>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => handleCopy(`${task.id}-setup`, task.setupCmd)}
-              >
-                {copiedId === `${task.id}-setup` ? "✓ Copied" : "Copy Setup"}
-              </button>
-            </div>
-            <pre style={{ margin: 0, overflowX: "auto" }}>
-              <code>{task.setupCmd}</code>
-            </pre>
-          </div>
-
-          <div style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-sm)", padding: 12, background: "var(--bg-2)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <strong style={{ fontFamily: "var(--mono)", fontSize: "0.78rem" }}>
-                PHASE 2 · GRADE / VERIFY (Run after you solve the ticket)
-              </strong>
-              <div style={{ display: "flex", gap: 6 }}>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => handleCopy(`${task.id}-grade`, task.gradeCmd)}
-                >
-                  {copiedId === `${task.id}-grade` ? "✓ Copied" : "Copy Grade"}
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() =>
-                    setRevealedSolutions((prev) => ({
-                      ...prev,
-                      [task.id]: !prev[task.id],
-                    }))
-                  }
-                >
-                  {isRevealed ? "Hide Solution" : "Reveal Official Solution"}
-                </button>
-              </div>
-            </div>
-            <pre style={{ margin: 0, overflowX: "auto" }}>
-              <code>{task.gradeCmd}</code>
-            </pre>
-            {isRevealed ? (
-              <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px dashed var(--line)" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <strong style={{ fontFamily: "var(--mono)", fontSize: "0.76rem", color: "var(--accent)" }}>
-                    OFFICIAL REFERENCE SOLUTION
-                  </strong>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => handleCopy(`${task.id}-sol`, task.solutionCmd)}
-                  >
-                    {copiedId === `${task.id}-sol` ? "✓ Copied" : "Copy Solution"}
-                  </button>
-                </div>
-                <pre style={{ margin: 0, overflowX: "auto" }}>
-                  <code>{task.solutionCmd}</code>
-                </pre>
-              </div>
-            ) : null}
-          </div>
-
-          <div style={{ border: "1px solid var(--line)", borderRadius: "var(--radius-sm)", padding: 12, background: "var(--bg-2)" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <strong style={{ fontFamily: "var(--mono)", fontSize: "0.78rem" }}>
-                PHASE 3 · CLEAN (Reset VM completely after grading)
-              </strong>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => handleCopy(`${task.id}-clean`, task.cleanCmd)}
-              >
-                {copiedId === `${task.id}-clean` ? "✓ Copied" : "Copy Clean"}
-              </button>
-            </div>
-            <pre style={{ margin: 0, overflowX: "auto" }}>
-              <code>{task.cleanCmd}</code>
-            </pre>
-          </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => handleCopy(`${task.id}-setup`, task.setupCmd)}
+          >
+            {copiedId === `${task.id}-setup` ? "✓ Setup Copied" : "Copy Ticket Setup"}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => handleCopy(`${task.id}-clean`, task.cleanCmd)}
+          >
+            {copiedId === `${task.id}-clean` ? "✓ Clean Copied" : "Copy Ticket Clean"}
+          </button>
+          {examFinished ? (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() =>
+                setRevealedSolutions((prev) => ({
+                  ...prev,
+                  [task.id]: !prev[task.id],
+                }))
+              }
+            >
+              {isRevealed ? "Hide Reference Solution" : "Reveal Reference Solution"}
+            </button>
+          ) : null}
         </div>
+
+        {examFinished && isRevealed ? (
+          <div
+            style={{
+              border: "1px solid var(--line)",
+              borderRadius: "var(--radius-sm)",
+              padding: 12,
+              background: "var(--bg-2)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+              <strong style={{ fontFamily: "var(--mono)", fontSize: "0.76rem", color: "var(--accent)" }}>
+                OFFICIAL REFERENCE SOLUTION ({task.id})
+              </strong>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => handleCopy(`${task.id}-sol`, task.solutionCmd)}
+              >
+                {copiedId === `${task.id}-sol` ? "✓ Copied" : "Copy Solution"}
+              </button>
+            </div>
+            <pre style={{ margin: 0, overflowX: "auto" }}>
+              <code>{task.solutionCmd}</code>
+            </pre>
+          </div>
+        ) : null}
       </article>
     );
   };
@@ -197,9 +214,9 @@ export function ExamsPage() {
       <div className="section-index">PHASE 10 // ENGLISH CERTIFICATION MOCK EXAMS</div>
       <h1>RHCSA / LFCS Performance-Based Mock Exams (English)</h1>
       <p className="lead">
-        Real Linux certification exams are conducted in English and graded strictly on live system state.
-        Run each ticket&apos;s <strong>Setup</strong> script on your Rocky Linux VM, solve the problem without
-        spoilers, run the <strong>Grade</strong> script, and finish with <strong>Clean</strong>.
+        True certification exam simulation: no per-task grading hints or solution spoilers while you work.
+        Run <strong>Copy Full Exam Setup</strong> on your Rocky Linux VM, solve all 6 tickets independently
+        and verify using standard Linux commands, then click <strong>Finish &amp; Grade Exam</strong> at the end.
       </p>
 
       <div className="chapter-tabs" role="tablist" aria-label="Mock Exam Selector">
@@ -210,11 +227,7 @@ export function ExamsPage() {
             role="tab"
             aria-selected={exam.id === item.id}
             className={`chapter-tab${exam.id === item.id ? " active" : ""}`}
-            onClick={() => {
-              setSelectedExamId(item.id);
-              setSecondsLeft(item.durationMinutes * 60);
-              setTimerRunning(false);
-            }}
+            onClick={() => handleSwitchExam(item.id)}
           >
             {item.code}: {item.title.split("—")[1]?.trim() ?? item.title}
           </button>
@@ -232,19 +245,16 @@ export function ExamsPage() {
           border: "1px solid var(--line)",
           borderRadius: "var(--radius-md)",
           background: "var(--bg-2)",
-          marginBottom: 20,
+          marginBottom: 16,
         }}
       >
         <div>
           <strong>{exam.title}</strong>
           <div style={{ fontFamily: "var(--mono)", fontSize: "0.78rem", color: "var(--fg-2)" }}>
-            Target: {exam.targetDistro} · Passing Score: {exam.passPercent}%
+            Target: {exam.targetDistro} · Passing Score: {exam.passPercent}% · Blind Exam Mode
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <span className={`status-tag ${percent >= exam.passPercent ? "ok" : ""}`}>
-            Score: {earnedPoints}/{totalPoints} ({percent}%)
-          </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <span className="status-tag">⏱ {formatTime(secondsLeft)}</span>
           <button
             type="button"
@@ -261,7 +271,14 @@ export function ExamsPage() {
               setSecondsLeft(exam.durationMinutes * 60);
             }}
           >
-            Reset
+            Reset Timer
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => handleCopy(`${exam.id}-full-setup`, fullSetupScript)}
+          >
+            {copiedId === `${exam.id}-full-setup` ? "✓ Full Setup Copied" : "Copy Full Exam Setup"}
           </button>
         </div>
       </div>
@@ -270,6 +287,109 @@ export function ExamsPage() {
 
       <div style={{ display: "grid", gap: 18 }}>
         {exam.tasks.map((task, idx) => renderTask(task, idx))}
+      </div>
+
+      <div
+        style={{
+          marginTop: 28,
+          padding: "18px 20px",
+          border: "1px solid var(--line)",
+          borderRadius: "var(--radius-md)",
+          background: "var(--bg-2)",
+          display: "grid",
+          gap: 14,
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <div className="section-index">END-OF-EXAM SUBMISSION &amp; AUTO-GRADING</div>
+            <h2 style={{ margin: "4px 0 0" }}>
+              {examFinished
+                ? `Final Score: ${earnedPoints}/${totalPoints} (${percent}%) — ${
+                    gradeOutput.trim()
+                      ? percent >= exam.passPercent
+                        ? "CERTIFICATION PASS"
+                        : "BELOW PASSING THRESHOLD"
+                      : "Awaiting Grader Output"
+                  }`
+                : "Finished all 6 tickets?"}
+            </h2>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setTimerRunning(false);
+                setExamFinished((f) => !f);
+              }}
+            >
+              {examFinished ? "Return to Blind Exam Mode" : "Finish & Grade Exam"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => handleCopy(`${exam.id}-full-clean`, fullCleanScript)}
+            >
+              {copiedId === `${exam.id}-full-clean` ? "✓ Full Clean Copied" : "Copy Full Exam Clean"}
+            </button>
+          </div>
+        </div>
+
+        {examFinished ? (
+          <div style={{ display: "grid", gap: 12 }}>
+            <div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                <strong style={{ fontFamily: "var(--mono)", fontSize: "0.78rem" }}>
+                  1. RUN THIS FINAL GRADER SCRIPT ON YOUR ROCKY LINUX VM:
+                </strong>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => handleCopy(`${exam.id}-full-grader`, fullGraderScript)}
+                >
+                  {copiedId === `${exam.id}-full-grader` ? "✓ Grader Copied" : "Copy Grader Script"}
+                </button>
+              </div>
+              <pre style={{ margin: 0, overflowX: "auto", padding: 12, borderRadius: "var(--radius-sm)", border: "1px solid var(--line)", background: "var(--bg)" }}>
+                <code>{fullGraderScript}</code>
+              </pre>
+            </div>
+
+            <div>
+              <label
+                htmlFor="exam-grade-output"
+                style={{ display: "block", fontFamily: "var(--mono)", fontSize: "0.78rem", fontWeight: 600, marginBottom: 6 }}
+              >
+                2. PASTE GRADER OUTPUT HERE TO AUTO-CALCULATE SCORE (AND REVEAL SOLUTIONS ABOVE):
+              </label>
+              <textarea
+                id="exam-grade-output"
+                rows={5}
+                value={gradeOutput}
+                onChange={(e) => setGradeOutput(e.target.value)}
+                placeholder="Paste the PASS/FAIL output from your Rocky Linux terminal here..."
+                style={{
+                  width: "100%",
+                  fontFamily: "var(--mono)",
+                  fontSize: "0.82rem",
+                  padding: 10,
+                  borderRadius: "var(--radius-sm)",
+                  border: "1px solid var(--line)",
+                  background: "var(--bg)",
+                  color: "var(--fg)",
+                }}
+              />
+            </div>
+          </div>
+        ) : (
+          <p style={{ margin: 0, color: "var(--fg-2)", fontSize: "0.92rem" }}>
+            Just like the real RHCSA/LFCS exam, grading scripts and reference solutions stay locked until you click{" "}
+            <strong>Finish &amp; Grade Exam</strong>. Verify your work manually with <code>lsblk</code>,{" "}
+            <code>findmnt</code>, <code>systemctl</code>, <code>ss</code>, <code>stat</code>, and{" "}
+            <code>getent</code> before submitting.
+          </p>
+        )}
       </div>
     </section>
   );
