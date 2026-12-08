@@ -1,0 +1,137 @@
+### G.1.1 Git ၏ မူရင်း Mental Model — Snapshots, Local Speed & Checksum Integrity <SectionRef section="G.1" />
+
+အစောပိုင်း Version Control Systems (Subversion/CVS) များကို သုံးဖူးသူအများစုက Git သည် ဖိုင်တစ်ခုပြင်လိုက်တိုင်း "ဘယ်စာကြောင်းတွေ ပြောင်းသွားလဲ (line-by-line delta)" ကို သိမ်းထားသည်ဟု ထင်တတ်ကြသည်။ *Pro Git (2nd Ed.)* Ch 1.3 တွင် Scott Chacon ရှင်းပြထားသည့်အတိုင်း **Git သည် delta များကို မသိမ်းဘဲ Commit တိုင်းအတွက် Project တစ်ခုလုံး၏ <TermTooltip term="Snapshot" meaningMy="Commit လုပ်လိုက်သည့် အချိန်တွင် ရှိနေသော project ဖိုင်အားလုံး၏ အခြေအနေအပြည့်အစုံ ဓာတ်ပုံ" sectionRef="G.1" /> ကို သိမ်းဆည်းသည်**။
+
+- **Snapshots, Not Differences:** Commit တစ်ခုလုပ်လိုက်တိုင်း Git သည် ထိုအချိန်၌ ရှိနေသော ဖိုင်အားလုံး၏ ပုံစံအတိအကျကို မှတ်တမ်းတင်သည်။ ထိရောက်မှုရှိစေရန် **မပြောင်းလဲသော ဖိုင်များကို ထပ်မသိမ်းဘဲ** အရင် commit ထဲက သိမ်းပြီးသား ဖိုင်ကို pointer link ပြန်ညွှန်ရုံသာ လုပ်သည်။ ထို့ကြောင့် Git သည် mini-filesystem တစ်ခုကဲ့သို့ အလုပ်လုပ်သည်။
+- **Nearly Every Operation Is Local:** `git log`, `git diff`, `git branch`, `git commit` အားလုံးသည် သင့် laptop / Rocky Linux VM ပေါ်ရှိ local `.git/` database ထဲတွင် တိုက်ရိုက်အလုပ်လုပ်သဖြင့် internet မရှိလည်း millisecond ပိုင်းအတွင်း မြန်ဆန်စွာ run နိုင်သည်။
+- **Cryptographic Integrity (<TermTooltip term="SHA-1 / SHA-256" meaningMy="ဖိုင် content ကိုယ်တိုင်မှ တွက်ထုတ်သော cryptographic hash; 1 bit ပြောင်းသည်နှင့် hash တစ်ခုလုံး ပြောင်းလဲသွားသည်" sectionRef="G.1" />):** Git ထဲသို့ သိမ်းသည့် ဖိုင်နှင့် commit တိုင်းကို မသိမ်းမီ checksum hash တွက်ပြီး ထို hash ဖြင့်သာ ရည်ညွှန်းသည်။ ထို့ကြောင့် disk corruption သို့မဟုတ် တစ်စုံတစ်ဦးက history ကို တိတ်တဆိတ် ပြင်ဆင်ပါက Git က ချက်ချင်း သိရှိနိုင်သည်။
+- **Git Generally Only Adds Data:** Git command အများစုသည် database ထဲသို့ အချက်အလက် အသစ်ထပ်ပေါင်းခြင်းသာဖြစ်သည်။ Commit လုပ်ပြီးသား data တစ်ခုကို ပြန်မရနိုင်အောင် ဖျက်ပစ်မိဖို့ အလွန်ခက်ခဲသည် (`git reflog` ဖြင့် ပြန်ကယ်နိုင်သည်)။
+
+---
+
+### G.1.2 Configuration 3-Level Hierarchy (*Pro Git* Ch 1.6)
+
+Git သည် settings များကို layer ၃ ဆင့်ဖြင့် ဖတ်ပြီး အောက်ဆုံး layer (project-specific) က အပေါ် layers များကို override လုပ်သည်-
+
+| Priority | Scope Flag | File Path (Linux / Rocky) | အသုံးပြုပုံ |
+|---|---|---|---|
+| 1 (Lowest) | `--system` | `/etc/gitconfig` | Machine တစ်ခုလုံးရှိ Linux users အားလုံးအတွက် default settings |
+| 2 (Middle) | `--global` | `~/.gitconfig` (သို့ `~/.config/git/config`) | သင့် user account တစ်ခုလုံး (repos အားလုံး) အတွက် — `user.name`, `user.email`, `init.defaultBranch` |
+| 3 (Highest) | `--local` | `<repo>/.git/config` | ဤ repository တစ်ခုတည်းအတွက်သာ (ဥပမာ work email vs personal email ခွဲသုံးခြင်း) |
+
+```bash
+# First-time setup (Rocky Linux / macOS)
+git config --global user.name "Your Name"
+git config --global user.email "you@company.com"
+git config --global init.defaultBranch main
+git config --global core.editor "vim"
+
+# ဘယ် setting က ဘယ်ဖိုင်ကနေ လာနေလဲ အတိအကျ စစ်ဆေးခြင်း
+git config --list --show-origin
+```
+
+---
+
+### G.1.3 The 3-State Architecture & 4 File Lifecycle States (*Pro Git* Ch 2.2)
+
+Git ကို ကျွမ်းကျင်ဖို့ အရေးအကြီးဆုံး mental model မှာ **Trees / Areas ၃ ခု** နှင့် Working Directory ထဲရှိ ဖိုင်တစ်ခု ဖြတ်သန်းရသော **Lifecycle States ၄ ခု** ဖြစ်သည်-
+
+1. **<TermTooltip term="Working Directory" meaningMy="သင် လက်တွေ့ editor ဖြင့် ဖွင့်ပြင်နေသော project folder ထဲမှ ဖိုင်များ" sectionRef="G.1" /> (Working Tree):** `.git` database ထဲမှ version တစ်ခုကို checkout ဆွဲထုတ်ပြီး သင် လက်ရှိ ပြင်ဆင်နေသော ဖိုင်များ။
+2. **<TermTooltip term="Staging Area (Index)" meaningMy="နောက်တစ်ကြိမ် git commit လုပ်လျှင် ဘာတွေထည့်သိမ်းမလဲ ကြိုတင်စုစည်းထားသော .git/index ဖိုင်" sectionRef="G.1" /> (`.git/index`):** နောက် commit ထဲသို့ ဘယ်ပြင်ဆင်ချက်များ ထည့်မလဲ စိစစ်စုစည်းထားသော ကြားခံဧရိယာ။
+3. **Git Directory (`.git/` Repository):** Committed snapshots များ၊ branches များ၊ tags များ၊ နှင့် object database တစ်ခုလုံး သိမ်းထားရာ နေရာ။
+
+Working Directory ထဲရှိ ဖိုင်တိုင်းသည် အောက်ပါ **4 States** ထဲမှ တစ်ခုတွင် အမြဲရှိနေသည်-
+
+- **Untracked:** အသစ်ဖန်တီးထားပြီး အရင် commit ထဲတွင်လည်း မပါ၊ `git add` လည်း မလုပ်ရသေးသော ဖိုင်။
+- **Unmodified:** နောက်ဆုံး commit နှင့် တစ်ထပ်တည်းတူနေသော tracked ဖိုင်။
+- **Modified:** ပြင်ဆင်ပြီးသော်လည်း Staging Index ထဲ `git add` မထည့်ရသေးသော ဖိုင်။
+- **Staged:** `git add` လုပ်ပြီး နောက် commit snapshot ထဲ ပါဝင်ရန် အသင့်ဖြစ်နေသော ဖိုင်။
+
+> **အရေးကြီးသော Edge Case (*Pro Git* Ch 2.2):** ဖိုင်တစ်ခုကို `git add app.py` လုပ်ပြီးနောက် `app.py` ကို ထပ်ပြင်လိုက်လျှင် ထိုဖိုင်သည် `git status` တွင် **Staged (အစိမ်း)** နှင့် **Modified (အနီ)** နှစ်ခုလုံး တစ်ပြိုင်နက် ပေါ်နေမည်။ `git commit` လုပ်လိုက်ပါက `git add` လုပ်ခဲ့ချိန်က version ကိုသာ သိမ်းသွားမည်ဖြစ်၍ နောက်ဆုံးပြင်ဆင်ချက်ပါ ပါစေချင်လျှင် `git add app.py` ထပ် run ရမည်။
+
+---
+
+### G.1.4 Daily Atomic Workflow: `status -sb`, `diff`, `add -p`, `log` & `blame`
+
+`git add .` ကို အမြဲမသုံးဘဲ **Atomic Commit** (logical change တစ်ခုလျှင် commit တစ်ခု) ဖြစ်အောင် `git add -p` (interactive patch staging) ကို အကျင့်လုပ်ပါ-
+
+```bash
+# 1. Short status (XY columns: X = Index, Y = Working Tree; ?? = Untracked)
+git status -sb
+
+# 2. Working Tree vs Staging Index (မ stage ရသေးသော ပြင်ဆင်ချက်များ)
+git diff
+
+# 3. ဖိုင်တစ်ခုတည်းထဲက သက်ဆိုင်ရာ hunk များကိုသာ ရွေးပြီး stage လုပ်ခြင်း (y/n/s/q)
+git add -p app.sh
+
+# 4. Staging Index vs HEAD (commit လုပ်လိုက်ရင် တကယ်ဝင်သွားမယ့် exact diff)
+git diff --staged
+
+# 5. Clean Conventional Commit
+git commit -m "feat(backup): add disk-space check before tar archive"
+```
+
+History နှင့် audit စစ်ဆေးရန် အသုံးအများဆုံး forensic commands များ-
+
+```bash
+# Branch graph နှင့် commit topology ကို တစ်မျက်နှာတည်း ရှင်းရှင်းမြင်ရန်
+git log --oneline --graph --decorate --all -n 20
+
+# Commit တစ်ခုချင်းစီမှာ ဘယ်ဖိုင်တွေ ဘယ်နှစ်ကြောင်း ပြောင်းသွားလဲ ကြည့်ရန်
+git log --stat -n 5
+
+# ဖိုင်၏ စာကြောင်း 1–25 ကို ဘယ် commit/author က နောက်ဆုံးပြင်ခဲ့လဲ စစ်ရန် (-w ignores whitespace)
+git blame -w -L 1,25 backup.sh
+```
+
+---
+
+### G.1.5 `.gitignore` Rules & Secret Hygiene (Tracks 1 & 9)
+
+Repository တစ်ခုကို `git init` လုပ်ပြီးသည်နှင့် **ပထမဆုံး commit မတင်မီ** `.gitignore` ကို အရင်ဖန်တီးရမည်။ `.gitignore` pattern စည်းမျဉ်းများ (*Pro Git* Ch 2.2)-
+
+- `#` ဖြင့် စလျှင် comment ဖြစ်ပြီး ဗလာကြောင်းများကို ignore လုပ်သည်။
+- `/` ဖြင့် အဆုံးသတ်လျှင် directory ကိုသာ ညွှန်းသည် (ဥပမာ `build/`, `node_modules/`)။
+- `/` ဖြင့် စလျှင် repo root တွင်သာ သက်ရောက်သည် (`/TODO` သည် root ထဲက `TODO` ကိုသာ ပိတ်ပြီး `docs/TODO` ကို မပိတ်)။
+- `!` ဖြင့် စလျှင် negation (ပြန်ဖွင့်ပေး) ဖြစ်သည် — ဥပမာ `*.env` အားလုံးပိတ်ပြီး `!.env.example` ကို ခွင့်ပြုခြင်း။
+- `**` သည် nested directories အားလုံးကို match လုပ်သည် (`**/secrets/*.pem`)။
+
+```gitignore
+# Secrets & local credentials (NEVER commit!)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_ed25519*
+
+# Build artifacts & OS junk
+dist/
+node_modules/
+*.log
+.DS_Store
+```
+
+```bash
+# ဖိုင်တစ်ခုကို ဘယ် .gitignore rule က ဘယ်စာကြောင်းမှာ ignore လုပ်နေလဲ အတိအကျ စစ်ဆေးခြင်း
+git check-ignore -v .env
+git status --ignored -s
+```
+
+<Warning title="Already-Tracked File Trap">
+`.gitignore` သည် **untracked** ဖိုင်များကိုသာ တားဆီးပေးသည်။ ဖိုင်တစ်ခု (ဥပမာ `.env`) ကို အရင်က `git add` + `git commit` လုပ်မိပြီးသား ဖြစ်နေလျှင် `.gitignore` ထဲ ထည့်လိုက်ရုံဖြင့် Git က track လုပ်ခြင်းကို မရပ်ပါ! Disk ပေါ်မှ မဖျက်ဘဲ Git tracking မှ ဖြုတ်ရန် `git rm --cached .env` run ပြီး commit လုပ်ရမည် (push ပြီးသား secret ဖြစ်လျှင် G.8 အတိုင်း ချက်ချင်း revoke/rotate လုပ်ပါ)။
+</Warning>
+
+<BeyondBook title="Linux Admin Scripting Hygiene (Track 9)">
+Rocky Linux server များပေါ်တွင် ရေးထားသော maintenance scripts (`backup.sh`, `healthcheck.sh`, systemd unit overrides) များကို `/root/` ထဲတွင် version control မရှိဘဲ ပစ်မထားပါနှင့်။ Dedicated Git repo တစ်ခုထဲတွင် `.gitignore` + Conventional Commits ဖြင့် ထိန်းသိမ်းထားမှ production server ပျက်စီးလျှင် သို့မဟုတ် script regression ဖြစ်လျှင် `git log` / `git blame` ဖြင့် စက္ကန့်ပိုင်းအတွင်း ပြန်စစ်၊ rollback လုပ်နိုင်မည်။
+</BeyondBook>
+
+---
+
+### Module G.1 Summary (What to Keep)
+
+- Git သည် line diffs မဟုတ်ဘဲ content-addressed **Snapshots** များကို local `.git/` database ထဲတွင် cryptographic hash ဖြင့် သိမ်းသည်။
+- **3-State Model** (`Working Directory` → `Staging Index` → `HEAD Repository`) နှင့် **4 File States** (`Untracked`, `Unmodified`, `Modified`, `Staged`) ကို ရှင်းရှင်းလင်းလင်း ခွဲခြားထားပါ။
+- `git config --list --show-origin` ဖြင့် `--system`/`--global`/`--local` config priority ကို စစ်ဆေးပြီး `git add -p` + `git diff --staged` ဖြင့် atomic commits ရေးပါ။
+- `.gitignore` ကို ပထမဆုံး commit မတိုင်မီ သတ်မှတ်ပြီး `git check-ignore -v` ဖြင့် secrets (`.env`, `*.pem`, `id_ed25519`) လုံးဝမဝင်ကြောင်း verify လုပ်ပါ။

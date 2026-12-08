@@ -1,0 +1,87 @@
+### G.7.1 Plumbing vs Porcelain & The Content-Addressed Object Store (*Pro Git* Ch 10.1–10.2) <SectionRef section="G.7" />
+
+*Pro Git* Ch 10 ၏ အရေးအကြီးဆုံး insight မှာ **Git သည် အခြေခံအားဖြင့် content-addressed key-value filesystem တစ်ခုဖြစ်ပြီး ၎င်းအပေါ်တွင် Version Control UI တင်ထားခြင်း** ဖြစ်သည်။
+
+- **Porcelain Commands:** နေ့စဉ် သုံးနေကျ high-level user-friendly commands (`git add`, `git commit`, `git switch`, `git status`, `git merge`)။
+- **Plumbing Commands:** `.git/objects/` database ကို တိုက်ရိုက် ဖတ်/ရေး/စစ်ဆေးသော low-level commands (`git hash-object`, `git cat-file`, `git update-index`, `git write-tree`, `git commit-tree`, `git rev-parse`)။
+
+#### Object တစ်ခု Disk ပေါ် ဘယ်လို သိမ်းသလဲ?
+Git သည် မည်သည့် object ကိုမဆို သိမ်းသည့်အခါ အောက်ပါ အဆင့် ၃ ဆင့်အတိုင်း လုပ်ဆောင်သည်-
+1. Header တွဲသည်- `<type> <byte-size>\0<raw-content>` (ဥပမာ `"blob 12\0hello world\n"`)
+2. ထို byte stream တစ်ခုလုံးကို **SHA-1** (40 hex chars — သို့မဟုတ် modern repo များတွင် **SHA-256**) hash တွက်သည်
+3. Content ကို **zlib** ဖြင့် compress လုပ်ပြီး ပထမ hex 2 လုံးကို subdirectory၊ ကျန် 38 လုံးကို filename အဖြစ် **`.git/objects/ab/cdef...`** တွင် read-only သိမ်းဆည်းသည် (content တူညီသော ဖိုင် ၂ ခုရှိလျှင် hash တူညီ၍ တစ်ကြိမ်သာ သိမ်း — automatic deduplication!)။
+
+---
+
+### G.7.2 All 4 Git Object Types & Building a Commit Manually with Plumbing
+
+`.git/objects/` ထဲတွင် **Object Type ၄ မျိုး** သာ ရှိသည်-
+
+| Object Type | ဘာတွေ သိမ်းထားလဲ? | File Mode / Pointer |
+|---|---|---|
+| **1. `blob`** | ဖိုင်တစ်ခု၏ raw content သက်သက် (**filename မပါ, timestamp မပါ!**) | Referenced by Tree |
+| **2. `tree`** | Directory listing (Unix mode `100644` file / `100755` exec / `040000` subdir / `120000` symlink / `160000` submodule + object type + SHA + filename) | Points to Blobs & Sub-Trees |
+| **3. `commit`** | Root `tree` SHA + `parent` commit SHA(s) + `author` + `committer` + message (forming an immutable <TermTooltip term="DAG" meaningMy="Directed Acyclic Graph — commit တိုင်းက parent commit hash ကို နောက်ပြန်ညွှန်၍ cycle မရှိသော graph ဖွဲ့စည်းပုံ" sectionRef="G.7" />) | Points to Root Tree & Parent(s) |
+| **4. `tag`** | Annotated/Signed tag object: target `object` SHA + `type` + `tag` name + `tagger` + message + optional signature | Points to Commit (or any object) |
+
+Porcelain commands (`git add` / `git commit`) လုံးဝမသုံးဘဲ plumbing commands သက်သက်ဖြင့် commit တစ်ခု တည်ဆောက်ပြပုံ (*Pro Git* Ch 10.2)-
+
+```bash
+# 1. Blob object ဖန်တီးခြင်း (-w writes to .git/objects/)
+BLOB=$(printf 'hello internals\n' | git hash-object -w --stdin)
+
+# 2. Index ထဲ ထည့်ပြီး Tree object ဖန်တီးခြင်း
+git update-index --add --cacheinfo 100644 "$BLOB" hello.txt
+TREE=$(git write-tree)
+
+# 3. Root Tree မှ Commit object ဖန်တီးပြီး main branch pointer ကို ညွှန်ပေးခြင်း
+COMMIT=$(printf 'manual plumbing commit\n' | git commit-tree "$TREE")
+git update-ref refs/heads/main "$COMMIT"
+
+# 4. Object အားလုံးကို တိုက်ရိုက်ပြန်ဖတ်စစ်ဆေးခြင်း
+git cat-file -t "$COMMIT" && git cat-file -p "$COMMIT"
+git cat-file -p "$TREE"
+git cat-file -p "$BLOB"
+```
+
+---
+
+### G.7.3 References (`refs/*`), `HEAD` & Special Refs (*Pro Git* Ch 10.3)
+
+`.git/refs/` folder ထဲတွင် human-readable နာမည်များမှ commit SHA များဆီ ညွှန်သော 41-byte files များ ရှိသည်-
+
+- **Local Branches:** `.git/refs/heads/<branch>`
+- **Tags:** `.git/refs/tags/<tag>`
+- **Remote-Tracking Branches:** `.git/refs/remotes/origin/<branch>`
+- **Symbolic Ref (`HEAD`):** `.git/HEAD` ထဲတွင် ပုံမှန်အားဖြင့် `ref: refs/heads/main` ဟု ရေးထားသည် (Detached HEAD ဖြစ်မှ 40-char SHA တိုက်ရိုက် ပါသည်)။
+- **Special Refs:**
+  - `ORIG_HEAD` — `reset`/`rebase`/`merge` မလုပ်မီ ယခင် `HEAD`
+  - `MERGE_HEAD` — Merge conflict ဖြစ်နေစဉ် incoming branch ၏ commit SHA
+  - `FETCH_HEAD` — နောက်ဆုံး `git fetch` ဆွဲယူခဲ့သော remote tip
+  - `CHERRY_PICK_HEAD` — Conflict ဖြစ်နေသော cherry-pick commit SHA
+
+---
+
+### G.7.4 Merge Algorithms (`ort` vs `recursive`) & Reverse-Delta Packfiles (*Pro Git* Ch 10.4)
+
+- **`git merge-base A B` & `ort` Algorithm:** 3-way merge လုပ်တိုင်း Git သည် `merge-base` ဖြင့် common ancestor ကို ရှာသည်။ Git 2.33+ တွင် legacy `recursive` algorithm အစား ပိုမြန်ပြီး directory rename detection ပိုတိကျသော **`ort` ("Ostensibly Recursive's Twin")** ကို default merge strategy အဖြစ် သုံးသည်။
+- **Packfiles & Reverse-Delta Compression (*Pro Git* Ch 10.4):** ဖိုင်ကြီးတစ်ခုကို commit 100 ခါ ပြင်တိုင်း full loose blob 100 ခု သိမ်းထားလျှင် disk ပြည့်သွားမည်။ ထို့ကြောင့် `git gc` (သို့ `git push` transfer) run သည့်အခါ loose objects များကို **Packfile (`.git/objects/pack/*.pack` + `*.idx`)** အဖြစ် ချုံ့သိမ်းသည်။
+  - **Counter-Intuitive Design:** Checkout မြန်စေရန် Git သည် **နောက်ဆုံး (newest) version ကို အပြည့်အစုံ (full object) ထားပြီး အဟောင်း (older) versions များကိုသာ newest မှ နောက်ပြန် delta (reverse delta)** အဖြစ် သိမ်းဆည်းသည်!
+
+```bash
+# Packfile index နှင့် delta compression chain ကို တိုက်ရိုက်စစ်ဆေးခြင်း
+git gc
+git verify-pack -v .git/objects/pack/pack-*.idx | head -n 15
+
+# Repository integrity စစ်ခြင်းနှင့် unreachable/dangling commits ရှာဖွေခြင်း
+git fsck --full --lost-found
+```
+
+---
+
+### Module G.7 Summary (What to Keep)
+
+- Git သည် `.git/objects/ab/cdef...` content-addressed object database ဖြစ်ပြီး `<type> <size>\0<content>` header + SHA hash + zlib compression ဖြင့် သိမ်းသည်။
+- Object 4 မျိုး (`blob`, `tree`, `commit`, `tag`) ကို `git cat-file -t / -p` ဖြင့် တိုက်ရိုက်စစ်ဆေးနိုင်သည်။
+- Branches (`refs/heads/*`) နှင့် tags (`refs/tags/*`) သည် 41-byte pointers များဖြစ်ပြီး `HEAD` သည် symbolic ref ဖြစ်သည်။
+- `git gc` သည် loose objects များကို **reverse-delta Packfiles** (newest intact, older as deltas) အဖြစ် ချုံ့ပေးပြီး `git fsck --lost-found` ဖြင့် dangling objects များကို စစ်ဆေးကယ်တင်နိုင်သည်။

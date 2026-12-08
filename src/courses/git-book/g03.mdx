@@ -1,0 +1,121 @@
+### G.3.1 Branch တစ်ခုဆိုတာ တကယ်ဘာလဲ? (*Pro Git* Ch 3.1) <SectionRef section="G.3" />
+
+အခြား VCS အဟောင်းများတွင် branch ဖွင့်ခြင်းသည် directory တစ်ခုလုံးကို disk ပေါ် copy ကူးရသဖြင့် မိနစ်နှင့်ချီ ကြာတတ်သည်။ Git တွင်မူ **<TermTooltip term="Branch" meaningMy=".git/refs/heads/<name> ထဲတွင် 40-char commit SHA + newline (41 bytes) သာ သိမ်းထားသော ရွေ့လျားနိုင်သည့် pointer ဖိုင်" sectionRef="G.3" />** သည် 41-byte text file လေးတစ်ခုမျှသာ ဖြစ်သည်။
+
+- `git branch feat/tls` run လိုက်လျှင် `.git/refs/heads/feat/tls` ဖိုင်ထဲသို့ လက်ရှိ commit SHA ကို ရေးထည့်လိုက်ရုံသာဖြစ်၍ microsecond ပိုင်းအတွင်း ပြီးစီးသည်။
+- `HEAD` (`.git/HEAD`) သည် လက်ရှိ သင်ရပ်နေသော branch (`ref: refs/heads/main`) ကို ညွှန်ပြသည်။ `git switch feat/tls` လုပ်လိုက်လျှင် `HEAD` က `refs/heads/feat/tls` ဆီ ပြောင်းညွှန်ပြီး working directory ကို ထို snapshot အတိုင်း ပြန်ခင်းပေးသည်။
+
+```bash
+# Modern Git (2.23+): switch သည် branch ကူး/ဖွဲ့ရန် သီးသန့်ဖြစ်၍ checkout ထက် ပိုရှင်းသည်
+git switch -c feat/tls          # branch အသစ်ဖွဲ့ပြီး ချက်ချင်းကူးခြင်း
+git switch main                 # main သို့ ပြန်ကူးခြင်း
+git branch -vv                  # local branches, last commit နှင့် tracking remote စစ်ခြင်း
+git branch --merged             # main ထဲ merge ပြီးသားမို့ ဖျက်လို့ရပြီဖြစ်သော branches စစ်ခြင်း
+git branch -d feat/tls          # safe delete (unmerged ဖြစ်နေလျှင် Git က တားပေးသည်)
+```
+
+---
+
+### G.3.2 Fast-Forward vs 3-Way Merge (*Pro Git* Ch 3.2)
+
+Branch ၂ ခု ပေါင်းစပ် (`git merge <branch>`) ရာတွင် Git သည် branch topology ပေါ်မူတည်၍ mechanism ၂ မျိုးထဲမှ တစ်ခုကို ရွေးလုပ်သည်-
+
+1. **<TermTooltip term="Fast-Forward Merge" meaningMy="Target branch (main) တွင် commit အသစ်မရှိသေးပါက merge commit မဖန်တီးဘဲ main pointer ကို feature tip ဆီ ရှေ့တိုးလိုက်ရုံသာ လုပ်ခြင်း" sectionRef="G.3" />:** သင် `feat/tls` ခွဲထွက်သွားပြီးနောက် `main` ပေါ်တွင် မည်သည့် commit အသစ်မှ မဝင်သေးပါက Git သည် merge commit အသစ် မဖန်တီးဘဲ `main` pointer ကို `feat/tls` ၏ နောက်ဆုံး commit ဆီ ရှေ့တိုးရုံသာ လုပ်သည်။
+   - Feature branch ရှိခဲ့ကြောင်း explicit merge commit မှတ်တမ်း ချန်ထားချင်လျှင် `git merge --no-ff feat/tls` သုံးနိုင်သည်။
+2. **<TermTooltip term="3-Way Merge" meaningMy="Branch ၂ ခုလုံး diverge ဖြစ်သွားပါက common ancestor (merge-base) နှင့် branch tips ၂ ခု စုစုပေါင်း snapshot 3 ခုကို နှိုင်းယှဉ်ပေါင်းစပ်၍ parent 2 ခုပါသော Merge Commit အသစ်ဖန်တီးခြင်း" sectionRef="G.3" />:** `main` နှင့် `feat/tls` နှစ်ဖက်လုံးတွင် commit အသစ်များ ကိုယ်စီဝင်ထားပါက Git သည် ၎င်းတို့နှစ်ခု၏ common ancestor (`git merge-base main feat/tls`) ကို ရှာပြီး snapshot ၃ ခု (**Base**, **Ours/HEAD**, **Theirs/Incoming**) ကို နှိုင်းယှဉ်ပေါင်းစပ်ကာ parents ၂ ခုပါသော **Merge Commit** အသစ်တစ်ခု ဖန်တီးသည်။
+
+---
+
+### G.3.3 Merge Conflict Anatomy, `diff3`, `--abort` & `rerere` (*Pro Git* Ch 7.8–7.9)
+
+Branch နှစ်ခုလုံးက **ဖိုင်တစ်ခုတည်း၏ စာကြောင်းတစ်ကြောင်းတည်း** (သို့ ဖိုင်တစ်ခုကို တစ်ဖက်က ပြင်ပြီး တစ်ဖက်က ဖျက်) ပြောင်းလဲထားလျှင် Git သည် အလိုအလျောက် မဆုံးဖြတ်ဘဲ merge ကို pause လုပ်၍ သင့်ကို ဖြေရှင်းခိုင်းသည်။
+
+Default conflict marker တွင် `HEAD` နှင့် `incoming` နှစ်ခုသာ ပြ၍ **မူလ base code မှာ ဘာရှိခဲ့မှန်း မသိရ** ဖြစ်တတ်သည်။ ထို့ကြောင့် `diff3` (သို့ `zdiff3`) ကို global ဖွင့်ထားပါ-
+
+```bash
+git config --global merge.conflictstyle diff3
+```
+
+`diff3` ဖွင့်ထားလျှင် conflict block တွင် common ancestor (`|||||||`) ကိုပါ တိကျစွာ မြင်ရသည်-
+
+```text
+<<<<<<< HEAD
+PORT=8080
+||||||| merged common ancestors
+PORT=80
+=======
+PORT=8443
+>>>>>>> feat/tls
+```
+
+#### Conflict ဖြေရှင်းနည်းနှင့် Emergency Escape Hatches
+```bash
+# 1. Conflict ဖြစ်နေသော ဖိုင်စာရင်း စစ်ခြင်း (UU = both modified)
+git status -sb
+
+# 2. diff3 မဖွင့်ထားမိသေးဘဲ conflict တက်နေလျှင် ထိုဖိုင်ကို diff3 markers ဖြင့် ပြန်ထုတ်ခြင်း
+git checkout --conflict=diff3 server.conf
+
+# 3. ဖိုင်တစ်ခုလုံးကို ကိုယ့်ဘက် (ours) သို့ တစ်ဖက်ဘက် (theirs) အပြည့်ယူလိုလျှင်
+git checkout --ours server.conf    # (သို့) git checkout --theirs server.conf
+
+# 4. Markers (<<<, |||, ===, >>>) အားလုံး ရှင်းပြီးနောက် merge အဆုံးသတ်ခြင်း
+git add server.conf
+git commit --no-edit
+
+# 5. Merge မှားသွား/ရှုပ်သွားလျှင် merge မလုပ်ခင် မူလအခြေအနေသို့ 100% ဘေးကင်းစွာ ပြန်ဆုတ်ခြင်း
+git merge --abort
+```
+
+> **Note (`-X ours` vs `-s ours`):** `git merge -X ours <branch>` သည် conflict ဖြစ်သော hunk များတွင်သာ ကိုယ့်ဘက်ကို ရွေးပေးပြီး ကျန် non-conflicting changes များကို ပုံမှန် merge လုပ်သည်။ `git merge -s ours <branch>` ကမူ တစ်ဖက် branch ၏ code အားလုံးကို လုံးဝပစ်ပယ်၍ fake merge commit ဖန်တီးခြင်းဖြစ်၍ မမှားမိစေရန် ခွဲခြားသိထားပါ။
+
+- **`git rerere` (Reuse Recorded Resolution — *Pro Git* Ch 7.9):** Long-running branch သို့ repeated rebase များတွင် တူညီသော conflict ကို အကြိမ်ကြိမ် ဖြေရှင်းနေရပါက `git config --global rerere.enabled true` ဖွင့်ထားလျှင် Git က သင်ဖြေရှင်းခဲ့သော conflict resolution ကို မှတ်ထားပြီး နောက်တစ်ကြိမ် ထပ်တွေ့ပါက အလိုအလျောက် ပြန် apply ပေးသည်။
+
+---
+
+### G.3.4 Rebase, Interactive Rebase (`-i`), `--onto` & The Golden Rule (*Pro Git* Ch 3.6)
+
+<TermTooltip term="Rebase" meaningMy="Feature branch ၏ commits များကို patch များအဖြစ် ထုတ်ယူပြီး base branch အသစ်၏ ထိပ်ပေါ်တွင် commit SHA အသစ်များဖြင့် အစဉ်လိုက် ပြန် replay လုပ်ခြင်း" sectionRef="G.3" /> သည် branch commits များကို `main` ထိပ်ပေါ် ပြန်တင်ပေးသဖြင့် merge commits များမပါဘဲ သပ်ရပ်သော **linear history** ရစေသည်။
+
+```bash
+# 1. Local feature branch ကို နောက်ဆုံး main ထိပ်ပေါ် replay တင်ခြင်း
+git switch feat/tls
+git rebase main
+# Conflict ဖြစ်လျှင် ပြင် -> git add <file> -> git rebase --continue (သို့ git rebase --abort)
+
+# 2. Interactive Rebase: PR မတင်မီ local WIP commits 4 ခုကို clean commits အဖြစ် ပြန်စီခြင်း
+git rebase -i HEAD~4
+# Editor ထဲတွင်:
+#   pick   -> ဒီအတိုင်းထား
+#   reword -> commit message ပြင်
+#   squash -> အပေါ် commit ထဲ ပေါင်းပြီး message ပြန်ရေး
+#   fixup  -> အပေါ် commit ထဲ ပေါင်းပြီး ဒီ commit message ကို ဖျက်ပစ်
+#   drop   -> ဒီ commit ကို ဖယ်ရှား
+
+# 3. Advanced Transplant (Pro Git Ch 3.6):
+#    server branch ပေါ်ကနေ ခွဲထွက်ထားတဲ့ client branch ကို server မပါဘဲ main ထိပ်ပေါ် တိုက်ရိုက်ရွှေ့ခြင်း
+git rebase --onto main server client
+```
+
+<Warning title="The Golden Rule of Rebase (*Pro Git* Ch 3.6)">
+**Do NOT rebase commits that exist outside your repository and that people may have based work on!** Rebase သည် commit SHA အသစ်များ ဖန်တီးပစ်သဖြင့် အခြားသူများ pull ပြီးသား `main` / `release` / shared team branch ကို rebase + force push လုပ်မိလျှင် teammate များ၏ history နှင့် duplicate commits + nightmare conflicts ဖြစ်ကုန်မည်။ ကိုယ်ပိုင် PR feature branch ကို rebase ပြီး push လုပ်လျှင်လည်း raw `--force` အစား **`git push --force-with-lease`** ကိုသာ အမြဲသုံးပါ။
+</Warning>
+
+---
+
+### G.3.5 Merge vs Rebase vs Squash Merge — ဘယ်အချိန် ဘယ်ဟာသုံးမလဲ?
+
+| Strategy | Commit History ပုံစံ | Hash ပြောင်းလား? | အသင့်တော်ဆုံး နေရာ |
+|---|---|---|---|
+| **3-Way Merge** (`--no-ff`) | Full branch topology + merge commit | မပြောင်း | Audit trail အတိအကျ လိုသော shared branches / release merges |
+| **Rebase** (`rebase -i`) | Clean linear history | **ပြောင်းသည် (SHA အသစ်)** | PR မတင်မီ ကိုယ်ပိုင် local unpushed feature branch ရှင်းလင်းခြင်း |
+| **Squash Merge** (GitHub PR) | PR တစ်ခုလုံးကို `main` ပေါ် 1 clean commit | PR commits စုပေါင်း | Feature branch ထဲ WIP commits များနေပြီး `main` ကို atomic feature-per-commit ထားလိုလျှင် |
+
+---
+
+### Module G.3 Summary (What to Keep)
+
+- Branch သည် 41-byte commit pointer မျှသာဖြစ်၍ cheap ဖြစ်ပြီး instant create/switch လုပ်နိုင်သည်။
+- `merge.conflictstyle diff3` ဖွင့်ထားမှ conflict ဖြစ်တိုင်း common ancestor (`|||||||`) ကို မြင်ရပြီး၊ ရှုပ်သွားလျှင် `git merge --abort` ဖြင့် ဘေးကင်းစွာ ပြန်ဆုတ်နိုင်သည်။
+- `git rebase -i` ဖြင့် local commits များကို squash/fixup/reword လုပ်ပြီး `git rebase --onto` ဖြင့် sub-branch များကို transplant လုပ်နိုင်သည်။
+- **Golden Rule:** Public/shared branch ကို ဘယ်တော့မှ rebase မလုပ်ပါနှင့်; personal PR branch rebase ပြီး push လျှင် `--force-with-lease` သာ သုံးပါ။

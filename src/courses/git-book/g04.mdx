@@ -1,0 +1,119 @@
+### G.4.1 Remote-Tracking Branches & `git fetch` vs `git pull` (*Pro Git* Ch 3.5) <SectionRef section="G.4" />
+
+Remote repository (`origin`) နှင့် ချိတ်ဆက်အလုပ်လုပ်ရာတွင် Git သည် local branch (`main`) နှင့် <TermTooltip term="Remote-Tracking Branch" meaningMy="နောက်ဆုံး network ဆက်သွယ်ခဲ့ချိန်က remote server ပေါ်ရှိ branch tip ကို မှတ်သားထားသော read-only bookmark (ဥပမာ origin/main)" sectionRef="G.4" /> (`origin/main`) ကို ခွဲခြားထားသည်။
+
+- **`git fetch origin` (100% Safe Inspect):** Remote server ပေါ်မှ commit objects အသစ်များကို download ဆွဲပြီး `origin/main` pointer ကိုသာ update လုပ်ပေးသည်။ သင့် local `main` နှင့် working directory ကို **လုံးဝမထိပါ**။ ထို့ကြောင့် `git log main..origin/main` ဖြင့် ဘာတွေဝင်လာလဲ အရင်ကြည့်စစ်နိုင်သည်။
+- **`git pull` = `git fetch` + Integrate:**
+  - `git pull --ff-only origin main` — Fast-forward ရမှသာ update လုပ်ပြီး local/remote diverged ဖြစ်နေလျှင် unexpected merge commit မဖန်တီးဘဲ ရပ်ပေးသည် (**အလုံခြုံဆုံး default**)။
+  - `git pull --rebase origin main` — Local unpushed commits များကို remote `origin/main` ထိပ်ပေါ် clean linear replay တင်ပေးသည်။
+
+```bash
+# Recommended global pull safety setting
+git config --global pull.ff only
+
+# Remote changes ကို အရင် fetch ပြီး diff စစ်ဆေးခြင်း
+git fetch --prune origin
+git log --oneline main..origin/main
+git merge --ff-only origin/main
+```
+
+---
+
+### G.4.2 Refspecs Under the Hood (*Pro Git* Ch 10.5)
+
+`git fetch origin` run လိုက်တိုင်း Git က remote branch များကို local ထဲ ဘယ်လို map လုပ်ရမှန်း `.git/config` ထဲရှိ **<TermTooltip term="Refspec" meaningMy="<src>:<dst> ပုံစံဖြင့် remote references နှင့် local references ကြား mapping သတ်မှတ်ချက်" sectionRef="G.4" />** မှ ဖတ်ယူသည်-
+
+```ini
+[remote "origin"]
+    url = git@github.com:org/linuxtro.git
+    fetch = +refs/heads/*:refs/remotes/origin/*
+```
+
+- `+` (leading plus) = Fast-forward မဖြစ်လျှင်ပင် reference ကို update ခွင့်ပြုသည် (force-updated remote branch ကို fetch ရန်)။
+- `refs/heads/*` (source) = Remote server ပေါ်ရှိ branches အားလုံး။
+- `refs/remotes/origin/*` (destination) = Local repo ထဲတွင် `origin/<branch>` အဖြစ် သိမ်းမည့်နေရာ။
+
+Remote branch တစ်ခုကို ဖျက်လိုလျှင် သို့မဟုတ် personal rebased PR branch ကို safe force-push လုပ်လိုလျှင်-
+
+```bash
+# Remote branch ကို သန့်ရှင်းစွာ ဖျက်ခြင်း
+git push origin --delete feat/old-experiment
+
+# Rebase ပြီးသော personal PR branch ကို optimistic-lock ဖြင့် safe push လုပ်ခြင်း
+# (Teammate က မိမိ fetch ပြီးနောက် commit အသစ် push ထားလျှင် reject လုပ်၍ ကာကွယ်ပေးသည်!)
+git push --force-with-lease origin feat/my-pr
+```
+
+---
+
+### G.4.3 Fork & Upstream Collaboration Workflow (*Pro Git* Ch 5 & Ch 6)
+
+Open-source projects သို့မဟုတ် write access ကန့်သတ်ထားသော enterprise repos များတွင် Fork model ဖြင့် အလုပ်လုပ်သည်-
+
+```bash
+# 1. သင့် GitHub fork ကို clone လုပ်ပြီး မူရင်း repo ကို upstream အဖြစ် ချိတ်ဆက်ခြင်း
+git clone git@github.com:your-user/project.git
+cd project
+git remote add upstream git@github.com:original-org/project.git
+git remote -v
+
+# 2. Upstream main နှင့် သင့် feature branch ကို အမြဲ sync ထားခြင်း
+git fetch upstream
+git switch main && git merge --ff-only upstream/main
+git push origin main
+
+# 3. Clean feature branch ခွဲပြီး PR တင်ခြင်း
+git switch -c fix/timeout-leak
+# ... edit, test, commit ...
+git push -u origin fix/timeout-leak
+```
+
+---
+
+### G.4.4 Conventional Commits & Atomic Scoped Pull Requests
+
+<TermTooltip term="Conventional Commits" meaningMy="<type>(<scope>): <description> ပုံစံဖြင့် လူရော CI automation tool ပါ ဖတ်နားလည်နိုင်အောင် ရေးသားသော commit message စံနှုန်း" sectionRef="G.4" /> သည် git history ကို changelog generation နှင့် Semantic Versioning (`MAJOR.MINOR.PATCH`) automation နှင့် တိုက်ရိုက်ချိတ်ဆက်ပေးသည်-
+
+| Prefix Type | SemVer Effect | အသုံးပြုရမည့် အခြေအနေ |
+|---|---|---|
+| `feat:` | **MINOR** (`1.1.0 → 1.2.0`) | User-facing feature အသစ် ထည့်ခြင်း |
+| `fix:` | **PATCH** (`1.2.0 → 1.2.1`) | Production bug ပြင်ဆင်ခြင်း |
+| `feat!:` / `BREAKING CHANGE:` | **MAJOR** (`1.2.1 → 2.0.0`) | Backward-incompatible API/CLI ပြောင်းလဲခြင်း |
+| `refactor:` | None | Behavior မပြောင်းဘဲ code structure သန့်ရှင်းခြင်း |
+| `test:` / `docs:` / `ci:` / `chore:` | None | Tests, docs, CI workflows, dependency updates |
+
+```text
+fix(auth)!: reject unsigned JWT tokens by default
+
+Previously, tokens with alg=none were accepted when dev mode was unset.
+This change rejects unsigned tokens across all environments.
+
+BREAKING CHANGE: Legacy local test tokens must now use HS256 or RS256.
+```
+
+> **Code Review Discipline (Track 5 & 6):** Pull Request တစ်ခုသည် reviewer ၁၀–၁၅ မိနစ်အတွင်း သေချာစစ်နိုင်သော **small scoped change (< 300 lines)** ဖြစ်ရမည်။ Refactor နှင့် feature အသစ်ကို PR တစ်ခုတည်း ရောမတင်ပါနှင့် — PR review သည် **least-privilege merge control** ဖြစ်ပြီး single-person production mistake/backdoor ကို တားဆီးပေးသည်။
+
+---
+
+### G.4.5 Branching Strategies Comparison (Track 7)
+
+အဖွဲ့အစည်း၏ release model အလိုက် မှန်ကန်သော branching strategy ကို ရွေးချယ်ရမည်-
+
+| Strategy | Branch Structure | Deploy Cadence | ဘယ်အချိန် ရွေးသင့်လဲ? |
+|---|---|---|---|
+| **GitHub Flow** | `main` (always deployable) + short-lived feature branches → PR | Daily / per-PR | Web apps, SaaS APIs, microservices အများစုအတွက် အကောင်းဆုံး default |
+| **Trunk-Based Development** | `main` + tiny branches (< 1 day) + **Feature Flags** | Multiple times/day | Elite DORA CI/CD teams — merge hell လုံးဝမဖြစ်စေ |
+| **GitFlow** | `main` + `develop` + `feature/*` + `release/*` + `hotfix/*` | Weekly / Monthly | Multi-version packaged software (mobile apps, on-prem enterprise binaries v1.x/v2.x) — continuous web delivery တွင် overhead ကြီးသည် |
+
+<BeyondBook title="Security Dimension of Remotes & PRs">
+SSH key (`ed25519`) ဖြင့် remote authentication သုံးပါ (`git@github.com:...`) — plaintext password HTTPS credentials များကို disk ပေါ် `.git-credentials` ထဲ မသိမ်းပါနှင့်။ Pull Request merge မလုပ်မီ required CI checks + CODEOWNERS review ဖြင့် supply-chain integrity ကို enforce လုပ်ပါ။
+</BeyondBook>
+
+---
+
+### Module G.4 Summary (What to Keep)
+
+- `git fetch --prune` သည် working tree ကို မထိဘဲ `origin/*` tracking refs ကိုသာ update လုပ်၍ 100% ဘေးကင်းသည်။ `pull.ff only` သတ်မှတ်ထားပါ။
+- Refspec (`+refs/heads/*:refs/remotes/origin/*`) သည် remote-to-local branch mapping ဖြစ်ပြီး rebase ပြီး PR push လျှင် `--force-with-lease` ကိုသာ သုံးပါ။
+- Conventional Commits (`feat:`, `fix:`, `chore:`, `BREAKING CHANGE:`) နှင့် small scoped PRs (< 300 lines) သည် team review quality နှင့် automated releases ကို မြှင့်တင်ပေးသည်။
+- Web/SaaS အတွက် **GitHub Flow** သို့ **Trunk-Based + Feature Flags** ကို ရွေးပြီး versioned boxed software အတွက်သာ **GitFlow** ကို သုံးပါ။

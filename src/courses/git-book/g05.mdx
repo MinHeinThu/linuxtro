@@ -1,0 +1,129 @@
+### G.5.1 `git stash` & `git clean` (*Pro Git* Ch 7.3) <SectionRef section="G.5" />
+
+Feature တစ်ခု တစ်ဝက်တစ်ပျက် ပြင်နေစဉ် branch ကူးရန် လိုအပ်လာပါက မပြီးသေးသော edits များကို dirty WIP commit မတင်ဘဲ **<TermTooltip term="Stash" meaningMy="Working Directory နှင့် Staging Index ထဲမှ uncommitted changes များကို stack တစ်ခုအဖြစ် ခေတ္တသိမ်းဆည်းထားပေးသော Git ယန္တရား" sectionRef="G.5" />** ထဲ ခေတ္တသိမ်းထားနိုင်သည်-
+
+```bash
+# 1. Tracked + Untracked (-u) changes များကို မှတ်မိလွယ်သော message ဖြင့် stash သိမ်းခြင်း
+git stash push -u -m "wip: tls timeout tuning"
+
+# 2. Stash stack စာရင်းနှင့် အတွင်း diff အပြည့်အစုံ စစ်ဆေးခြင်း
+git stash list
+git stash show -p stash@{0}
+
+# 3. ပြန်ထုတ်သုံးခြင်း:
+#    apply = ပြန်ထည့်ပြီး stash ထဲမှာ ချန်ထား (conflict ဖြစ်လျှင် ဘေးကင်း)
+#    pop   = apply + conflict မရှိမှ stash မှ ဖျက်
+git stash apply stash@{0}
+git stash drop stash@{0}
+
+# 4. Stash ထဲက code ကို မူလ commit မှ branch အသစ်တန်းခွဲထုတ်ခြင်း (conflict ရှောင်ရန် အကောင်းဆုံး!)
+git stash branch feat/tls-tuning stash@{0}
+```
+
+#### Untracked Junk ရှင်းလင်းခြင်း (`git clean` — Dry-Run First!)
+Build artifacts သို့မဟုတ် untracked ဖိုင်အမှိုက်များ ရှင်းလိုလျှင် **`-n` (dry-run)** ဖြင့် ဘာတွေဖျက်မလဲ အရင်ကြည့်ပြီးမှ `-f` run ပါ-
+
+```bash
+git clean -nd     # ဘာဖိုင်/directory တွေ ဖျက်ခံရမလဲ preview ကြည့်ခြင်း (မဖျက်သေး!)
+git clean -fd     # အတည်ပြုပြီးမှ untracked files + directories ရှင်းခြင်း
+```
+
+<Warning title="Stash Secret Hygiene & Destructive git clean">
+1. Stash ထဲတွင် temporary API keys သို့မဟုတ် debug tokens များ မေ့ကျန်နေတတ်၍ `git stash show -p` ဖြင့် အမြဲစစ်ပြီး မလိုတော့သော stash များကို `git stash drop` ရှင်းပါ။
+2. `git clean -fdx` (`-x` သည် `.gitignore` ထဲက `.env` နှင့် local configs များကိုပါ ဖျက်ပစ်သည်!) ကို dry-run (`-ndx`) မစစ်ဘဲ ဘယ်တော့မှ မ run ပါနှင့်။
+</Warning>
+
+---
+
+### G.5.2 `git cherry-pick -x` — Selective Hotfix Transfer
+
+Release branch (`release/v2.1`) ပေါ်သို့ `dev` branch ထဲမှ **hotfix commit တစ်ခုတည်း** (unfinished features များ မပါစေဘဲ) ကူးတင်လိုလျှင် **`git cherry-pick`** သုံးသည်-
+
+```bash
+# 1. Single hotfix commit ကို audit trail (-x) ပါဝင်အောင် ကူးတင်ခြင်း
+git switch release/v2.1
+git cherry-pick -x <hotfix-sha>
+# Commit message အောက်ဆုံးတွင် "(cherry picked from commit <hotfix-sha>)" အလိုအလျောက် ထည့်ပေးသည်!
+
+# 2. Commit range (A မပါဘဲ A နောက်မှ B အထိ) နှင့် commit မလုပ်မီ အရင်စစ်ခြင်း (--no-commit)
+git cherry-pick --no-commit A..B
+git diff --staged
+git commit -m "fix(release): backport TLS & header fixes"
+```
+
+> **Mental Model:** Cherry-pick သည် commit object ကို တိုက်ရိုက် move လုပ်ခြင်းမဟုတ်ဘဲ patch diff ကို apply ၍ **commit SHA အသစ်** ဖန်တီးခြင်းဖြစ်သည်။ ထို့ကြောင့် `-x` flag ထည့်ထားမှ audit/compliance အတွက် မူလ source commit ကို ပြန်ခြေရာခံနိုင်သည်။
+
+---
+
+### G.5.3 `git reflog` Forensic Recovery (*Pro Git* Ch 10.7)
+
+`git reset --hard`, branch မှားဖျက်မိခြင်း (`git branch -D`), သို့မဟုတ် rebase မှားသွားခြင်း ဖြစ်သည့်အခါ repo ကို re-clone မလုပ်ပါနှင့်! Git သည် သင့် local machine ပေါ်တွင် `HEAD` နှင့် branch tips များ ရွေ့လျားသမျှကို **<TermTooltip term="Reflog" meaningMy=".git/logs/HEAD ထဲတွင် local HEAD pointer ရွေ့လျားမှုတိုင်းကို ရက် ၃၀–၉၀ ကြာ မှတ်တမ်းတင်ထားသော safety net" sectionRef="G.5" />** ထဲတွင် အလိုအလျောက် မှတ်ထားပေးသည်။
+
+```bash
+# 1. Local HEAD ရွေ့လျားခဲ့သော သမိုင်းကြောင်း အားလုံးကြည့်ခြင်း
+git reflog -n 15
+# Output ဥပမာ:
+#   a1b2c3d HEAD@{0}: reset: moving to HEAD~2
+#   9f8e7d6 HEAD@{1}: commit: feat(payments): critical fix   <-- ပျောက်သွားသော commit!
+
+# 2. ပျောက်သွားသော commit ကို ဘေးကင်းစွာ branch အသစ်ဖြင့် ပြန်ကယ်ခြင်း
+git switch -c rescued-fix 9f8e7d6
+# (သို့ လက်ရှိ branch ကို ထိုနေရာသို့ ပြန်ရွှေ့ခြင်း: git reset --hard HEAD@{1})
+```
+
+- **`ORIG_HEAD`:** `reset`, `merge`, `rebase` ကဲ့သို့ dangerous operation မလုပ်မီ `HEAD` ရှိခဲ့သော နေရာကို Git က `.git/ORIG_HEAD` တွင် အမြဲသိမ်းပေးထား၍ ချက်ချင်းပြန်ဆုတ်ရန် `git reset --hard ORIG_HEAD` သုံးနိုင်သည်။
+- **Retention Limit:** Unreachable reflog entries များသည် default အားဖြင့် ရက် ၃၀ (`gc.reflogExpireUnreachable`)၊ reachable entries များသည် ရက် ၉၀ (`gc.reflogExpire`) ကြာမှ `git gc` က ရှင်းထုတ်သည်။ **မှတ်ချက်:** Reflog သည် **local only** ဖြစ်ပြီး remote server ပေါ်သို့ push မပါပါ။
+
+---
+
+### G.5.4 `git bisect` & Automated `git bisect run` (*Pro Git* Ch 7.10)
+
+လွန်ခဲ့သော ၂ ပတ်အတွင်း commits 1,000 ကျော် တက်သွားပြီးမှ production bug တစ်ခု ပေါ်လာလျှင် တစ်ခုချင်း လိုက်စစ်နေရန် မလိုပါ — **`git bisect`** သည် <TermTooltip term="Binary Search" meaningMy="Good နှင့် Bad commit ကြား အလယ်မှ ထက်ဝက်ခွဲစစ်သွားသဖြင့် N commits အတွက် log2(N) steps သာ လိုသော ရှာဖွေနည်း" sectionRef="G.5" /> ဖြင့် commit 1,000 ကို **~10 steps** ဖြင့် exact culprit commit ကို ရှာပေးသည်။
+
+```bash
+# 1. Manual bisect workflow
+git bisect start
+git bisect bad HEAD          # လက်ရှိ HEAD မှာ bug ရှိနေ
+git bisect good v1.4.0       # v1.4.0 tag မှာ အကောင်းကြီး ရှိခဲ့
+# Git က အလယ် commit ကို checkout လုပ်ပေးမည် -> test run -> git bisect good သို့ git bisect bad
+git bisect reset             # ရှာပြီးလျှင် မူလ HEAD သို့ မဖြစ်မနေ ပြန်ထွက်ရမည်!
+
+# 2. Fully Automated Bisect (test script ရှိလျှင် အလိုအလျောက် ရှာပေး!)
+git bisect start HEAD v1.4.0
+git bisect run ./scripts/repro-bug.sh
+git bisect reset
+```
+
+> **Pro Git Ch 7.10 Exit Code Contract for `git bisect run`:**
+> - Exit `0` → **Good commit** (bug မရှိ)
+> - Exit `1`–`127` (125 မှလွဲ၍) → **Bad commit** (bug ရှိ)
+> - Exit **`125`** → **Skip commit** (ထို commit တွင် compile error ရှိနေ၍ test run မရလျှင် skip ခိုင်းသော အထူး code!)
+
+---
+
+### G.5.5 Code Forensics: `git grep`, Pickaxe (`-S` / `-G`) & Line Log (`-L`) (*Pro Git* Ch 7.5)
+
+Bug ရှာရာတွင် `git blame` အပြင် *Pro Git* Ch 7.5 ၏ forensic search tools ၃ ခုက အချိန်များစွာ သက်သာစေသည်-
+
+```bash
+# 1. git grep: .gitignored/build junk များ မပါဘဲ tracked codebase ထဲ အမြန်ရှာ (-n line no, -p function name)
+git grep -n -p "VerifyToken"
+
+# 2. Pickaxe Search (-S): သီးခြား function/string တစ်ခု ဘယ် commit မှာ စထည့်/ဖျက်သွားလဲ ရှာခြင်း
+git log -S "LegacyAuthMode" --oneline
+
+# 3. Regex Diff Search (-G): Regex pattern ပါသော diff lines များ ပြောင်းလဲခဲ့သည့် commits ရှာခြင်း
+git log -G "timeout\s*=\s*[0-9]+" --patch
+
+# 4. Line-Range / Function Evolution (-L): Function တစ်ခုတည်း၏ ဘဝတစ်လျှောက် ပြောင်းလဲမှုအားလုံး ကြည့်ခြင်း
+git log -L :HandleLogin:internal/auth/handler.go
+```
+
+---
+
+### Module G.5 Summary (What to Keep)
+
+- `git stash push -u -m "..."` ဖြင့် WIP ကို သိမ်းပြီး `stash show -p` စစ်ကာ conflict ရှောင်ရန် `git stash branch` သုံးပါ; `git clean` မလုပ်မီ `-nd` dry-run အမြဲစစ်ပါ။
+- `git cherry-pick -x <sha>` ဖြင့် hotfix တစ်ခုတည်းကို audit trail ပါဝင်အောင် release branch ပေါ် ကူးတင်ပါ။
+- Committed local work ပျောက်သွားလျှင် `git reflog` နှင့် `ORIG_HEAD` ဖြင့် zero data loss ပြန်ကယ်နိုင်သည်။
+- `git bisect run ./test.sh` (exit `0` good, `1` bad, `125` skip) နှင့် `git log -S` / `-L` ဖြင့် regression commits များကို မိနစ်ပိုင်းအတွင်း ရှာဖွေပါ။

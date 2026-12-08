@@ -1,0 +1,98 @@
+### G.8.1 Cryptographic Commit & Tag Signing — GPG vs SSH (*Pro Git* Ch 7.4) <SectionRef section="G.8" />
+
+Git commit metadata ထဲမှ `user.name` နှင့် `user.email` ကို မည်သူမဆို `git config` ဖြင့် အတုပြုလုပ် (`spoof`) နိုင်သည်။ ထို့ကြောင့် production software supply chain တွင် commit နှင့် release tag များကို တကယ့် author က ရေးကြောင်း သက်သေပြရန် **<TermTooltip term="Commit Signing" meaningMy="Commit သို့ Tag object ကို author ၏ private GPG/SSH key ဖြင့် cryptographic signature ထိုး၍ tamper-proof authenticity သက်သေပြခြင်း" sectionRef="G.8" />** ကို ဖွင့်ထားရမည်။
+
+Modern Git (2.34+) တွင် ရှုပ်ထွေးသော GPG keyrings အစား သင့်ရှိပြီးသား **`ed25519` SSH key** ဖြင့် တိုက်ရိုက် sign လုပ်နိုင်၍ DevOps teams များတွင် အသုံးအများဆုံး ဖြစ်လာသည်-
+
+```bash
+# 1. SSH Signing ဖွင့်ပြီး commits နှင့် tags အားလုံး auto-sign လုပ်ခြင်း
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+git config --global commit.gpgsign true
+git config --global tag.gpgsign true
+
+# 2. Local signature verification အတွက် allowed_signers ဖိုင် ချိတ်ဆက်ခြင်း
+echo "$(git config user.email) $(cat ~/.ssh/id_ed25519.pub)" >> ~/.ssh/allowed_signers
+git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers
+
+# 3. Signed commit / tag ကို စစ်ဆေးအတည်ပြုခြင်း
+git verify-commit HEAD
+git verify-tag v2.1.0
+git log --show-signature -n 3
+```
+
+*(GitHub → Settings → SSH and GPG keys တွင် ထို public key ကို **Signing Key** အဖြစ် ထည့်ထားပါက PR နှင့် commits များတွင် အစိမ်းရောင် **Verified** badge ပေါ်မည်။)*
+
+---
+
+### G.8.2 Branch Protection Rulesets & `CODEOWNERS` (Track 8)
+
+Repository တစ်ခု၏ `main` branch ကို single-person mistake သို့ compromised developer laptop မှ တိုက်ရိုက် overwrite မလုပ်နိုင်အောင် GitHub **Branch Protection / Rulesets** တွင် အောက်ပါ controls များ enforce လုပ်ထားပါ-
+
+1. **Block direct pushes to `main`:** Changes အားလုံး Pull Request မှတစ်ဆင့်သာ ဝင်ရမည်။
+2. **Require ≥ 1 approving review** + *Dismiss stale reviews on new commits* (review ပြီးမှ malicious code ထပ် push ခြင်းကို တားဆီး)။
+3. **Require status checks to pass** (`lint`, `unit tests`, `gitleaks`, `Trivy`) + *Require branches to be up to date*။
+4. **Block force pushes & branch deletion** + **Require signed commits**။
+5. **`.github/CODEOWNERS`:** Security-sensitive directories များကို dedicated reviewers approval မပါဘဲ merge မရအောင် ကန့်သတ်ပါ-
+
+```text
+# .github/CODEOWNERS
+/.github/workflows/   @org/security-platform
+/terraform/           @org/cloud-infra
+/k8s/                 @org/sre-team
+```
+
+---
+
+### G.8.3 Client-Side vs Server-Side Hooks (*Pro Git* Ch 8.3–8.4)
+
+Git Hooks များသည် lifecycle events များတွင် အလိုအလျောက် run သော executable scripts များဖြစ်ပြီး **Client-Side** နှင့် **Server-Side** ဟူ၍ trust boundary လုံးဝကွာခြားသည်-
+
+| Layer | Hook Names | ဘယ်အချိန် Run လဲ? | Security Boundary ဖြစ်သလား? |
+|---|---|---|---|
+| **Client-Side** (`.git/hooks/`) | `pre-commit`, `commit-msg`, `pre-push` | Developer ၏ local laptop ပေါ်တွင် | **No!** (`--no-verify` ဖြင့် ကျော်နိုင်ပြီး `git clone` တွင် auto-install မဖြစ်!) |
+| **Server-Side** (Git Server) | `pre-receive` | Push တစ်ခုလုံးအတွက် ၁ ကြိမ် (non-zero exit ဖြစ်လျှင် push တစ်ခုလုံး reject) | **Yes (Hard Policy Gate)** |
+| **Server-Side** (Git Server) | `update` | Push ထဲပါသော **branch တစ်ခုချင်းစီ** အတွက် ၁ ကြိမ် (branch အလိုက် policy ခွဲစစ်နိုင်) | **Yes (Per-Branch Gate)** |
+| **Server-Side** (Git Server) | `post-receive` | Push အောင်မြင်ပြီးနောက် (CI trigger, Slack/PagerDuty notify — reject မလုပ်နိုင်) | Audit / Notification |
+
+```sh
+# Local developer fast-feedback hook (.git/hooks/pre-commit)
+#!/bin/sh
+if git diff --cached | grep -qE 'AKIA[0-9A-Z]{16}|-----BEGIN (RSA|OPENSSH|EC) PRIVATE KEY-----'; then
+  echo "ERROR: Secret pattern detected in staged diff! Commit blocked."
+  exit 1
+fi
+```
+
+<Warning title="Untrusted Repository Hook & core.hooksPath RCE Risk">
+Git hooks များသည် သင့် user privileges အပြည့်ဖြင့် run သော arbitrary shell scripts များဖြစ်သည်။ Untrusted third-party repository တစ်ခု၏ `.git/hooks/`, `.husky/`, သို့မဟုတ် `.pre-commit-config.yaml` ကို code မဖတ်စစ်ဘဲ ဘယ်တော့မှ install / execute မလုပ်ပါနှင့်!
+</Warning>
+
+---
+
+### G.8.4 Secret Leak Incident Response Playbook (4 Mandatory Steps)
+
+AWS Access Key, Database Password, သို့မဟုတ် Private Key တစ်ခု `git push` ပါသွားသည်ကို သိလိုက်သည့်အခါ **အစီအစဉ် မမှားစေရန်** ဤ ၄ ဆင့်အတိုင်း လုပ်ဆောင်ပါ-
+
+1. **Step 1 — REVOKE & ROTATE IMMEDIATELY (First Priority!):** Public/internal repo ထဲ ဝင်သွားပြီးသား credential ကို bots များက စက္ကန့်ပိုင်းအတွင်း scan ဖမ်းနိုင်၍ **compromised ဖြစ်သွားပြီဟု သတ်မှတ်ပါ**။ Git history မရှင်းမီ AWS IAM / DB / API provider တွင် ထို key ကို ချက်ချင်း disable/revoke ပြီး key အသစ် rotate လုပ်ပါ။
+2. **Step 2 — Scrub Git History with `git filter-repo`:** ဖိုင်ကို ဖျက်ပြီး commit အသစ်တင်ရုံဖြင့် အရင် commit ၏ blob object ထဲတွင် secret ကျန်နေဦးမည်။ Official modern tool **`git filter-repo`** (deprecated `git filter-branch` အစား) ဖြင့် history တစ်လျှောက်လုံးမှ အပြီးဖယ်ရှားပါ-
+   ```bash
+   # Mirror clone ပေါ်တွင် leaked ဖိုင်ကို history တစ်ခုလုံးမှ ဖယ်ရှားခြင်း
+   git filter-repo --invert-paths --path secrets/prod.env
+   ```
+3. **Step 3 — Force Push & Team Re-Clone:** Scrubbed history ကို remote သို့ push ပြီး cached PR refs/forks များ ရှင်းရန် GitHub support / admin contact လုပ်ကာ teammate အားလုံးကို fresh clone ပြန်ယူခိုင်းပါ။
+4. **Step 4 — Prevent Recurrence:** Repo တွင် **GitHub Secret Scanning + Push Protection** ဖွင့်ပြီး CI workflow တွင် **`gitleaks`** scan gate ထည့်ထားပါ။
+
+<BeyondBook title="Zero-Trust Secret Prevention Checklist">
+- Local developer machine: `.gitignore` + `pre-commit` hook (`gitleaks protect --staged`) — fast feedback။
+- Git server / GitHub: Push Protection + Branch Protection + `CODEOWNERS` + Signed Commits — **real enforcement boundary**။
+- CI/CD & Cloud: Static cloud keys (`AKIA...`) လုံးဝမသုံးဘဲ OIDC temporary credentials (Course 04 CI/CD & Course 05 AWS) ကိုသာ သုံးခြင်းဖြင့် leak ဖြစ်စရာ static secret ကိုယ်တိုင် မရှိအောင် ဖယ်ရှားပါ။
+</BeyondBook>
+
+---
+
+### Module G.8 Summary (What to Keep)
+
+- `gpg.format ssh` + `commit.gpgsign true` + `tag.gpgsign true` ဖြင့် commits နှင့် release tags များကို cryptographically sign လုပ်ပြီး `git verify-commit` ဖြင့် စစ်ဆေးပါ။
+- Client-side hooks (`.git/hooks/pre-commit`) သည် `--no-verify` ဖြင့် ကျော်နိုင်၍ **Branch Protection + `CODEOWNERS` + CI/Server-side hooks (`pre-receive`/`update`)** ဖြင့်သာ security policy ကို enforce လုပ်ပါ။
+- Secret တစ်ခု Git ထဲ leak ဖြစ်လျှင် **Step 1: ချက်ချင်း revoke/rotate လုပ်ပါ** — ထို့နောက်မှ `git filter-repo` ဖြင့် history scrub လုပ်ပြီး `gitleaks` + Push Protection ဖွင့်ပါ။

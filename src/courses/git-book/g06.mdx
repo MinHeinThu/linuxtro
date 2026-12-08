@@ -1,0 +1,103 @@
+### G.6.1 Lightweight vs Annotated vs Signed Tags (*Pro Git* Ch 2.6) <SectionRef section="G.6" />
+
+Production release တစ်ခု (`v1.2.0`) ကို သမိုင်းမှတ်တိုင်အဖြစ် သတ်မှတ်ရာတွင် Git ၌ **Tag အမျိုးအစား ၂ မျိုး** ရှိပြီး production တွင် **Annotated / Signed Tag** ကိုသာ အမြဲသုံးရမည်-
+
+| Tag Type | Command | `.git` ထဲ သိမ်းပုံ | Production Release မှာ သုံးသင့်လား? |
+|---|---|---|---|
+| **Lightweight Tag** | `git tag v1.2.0` | Commit SHA 41-byte pointer သက်သက် (မရွေ့သော branch လိုသာ) | **No** (private temp bookmark အတွက်သာ) |
+| **Annotated Tag** | `git tag -a v1.2.0 -m "..."` | Full Git Tag object (tagger name, email, date, message, checksum) | **Yes** |
+| **Signed Tag** | `git tag -s v1.2.0 -m "..."` | Annotated Tag object + **GPG/SSH cryptographic signature** | **Best (Production Standard)** |
+
+```bash
+# 1. Annotated သို့ Signed release tag ဖန်တီးခြင်း
+git tag -s v2.1.0 -m "Release v2.1.0: add OIDC auth & TLS 1.3"
+
+# 2. Tag signature နှင့် metadata စစ်ဆေးခြင်း
+git tag -v v2.1.0
+git show v2.1.0
+
+# 3. အရေးကြီး: git push သည် tags များကို အလိုအလျောက် push မလုပ်ပါ! Explicit push လုပ်ရသည်
+git push origin v2.1.0
+
+# 4. လက်ရှိ commit ကို နီးစပ်ရာ annotated tag မှ offset ဖြင့် build version string ထုတ်ခြင်း
+git describe --tags --always    # ဥပမာ: v2.1.0-4-g9a1b2c3 (v2.1.0 နောက် commits 4 ခု)
+```
+
+---
+
+### G.6.2 `git worktree` — Multi-Branch Parallel Work (Zero Stash!)
+
+ကြီးမားသော refactor တစ်ခု လုပ်နေစဉ် (`node_modules` / Go build cache များ ရှိနေပြီး uncommitted files 15 ခု ဖွင့်ထားစဉ်) production `main` တွင် urgent hotfix ပြင်ရန် ပေါ်လာပါက `git stash` + branch switch လုပ်လျှင် IDE/build caches အားလုံး ပျက်တတ်သည်။ **`git worktree`** သည် repo ကို ထပ် clone မလုပ်ဘဲ **တူညီသော `.git` object store ကို မျှဝေသုံးသည့် သီးခြား working directory အသစ်** တစ်ခု ဖွင့်ပေးသည်-
+
+```bash
+# 1. လက်ရှိ feature directory ကို မထိဘဲ adjacent folder တွင် main မှ hotfix branch ဖွင့်ခြင်း
+git worktree add ../linuxtro-hotfix -b hotfix/tls-expiry main
+
+# 2. Hotfix directory ထဲ ဝင်ပြင်၊ test run၊ commit & push လုပ်ခြင်း
+cd ../linuxtro-hotfix
+# ... fix & commit ...
+git push -u origin hotfix/tls-expiry
+
+# 3. Worktrees အားလုံး စစ်ဆေးပြီး ပြီးလျှင် သန့်ရှင်းစွာ ပြန်ဖြုတ်ခြင်း
+cd ../linuxtro
+git worktree list
+git worktree remove ../linuxtro-hotfix
+```
+
+> **Under the Hood:** Linked worktree အသစ်၏ `.git` သည် directory မဟုတ်ဘဲ မူလ repo ၏ `.git/worktrees/<name>` ကို ညွှန်သော text file တစ်ခုသာ ဖြစ်သည်။ Git သည် တူညီသော branch တစ်ခုတည်းကို worktree ၂ ခုတွင် တစ်ပြိုင်နက် checkout လုပ်ခွင့်မပေးဘဲ data corruption ကို တားဆီးပေးသည်။
+
+---
+
+### G.6.3 Git Submodules (*Pro Git* Ch 7.11) — Mechanics & Security
+
+Project တစ်ခုထဲတွင် အခြား Git repository တစ်ခု (ဥပမာ shared protobuf schemas သို့ Terraform modules) ကို သီးခြား history အတိုင်း ထည့်သုံးလိုလျှင် **<TermTooltip term="Submodule" meaningMy="Parent repo ထဲတွင် child repo ၏ exact commit SHA (gitlink mode 160000) နှင့် .gitmodules URL mapping ကို သိမ်းထားသော ယန္တရား" sectionRef="G.6" />** သုံးနိုင်သည်-
+
+```bash
+# 1. Submodule ထည့်သွင်းခြင်း (.gitmodules + gitlink entry ဖန်တီးပေးသည်)
+git submodule add https://github.com/org/shared-proto.git proto
+
+# 2. Submodules ပါသော repo ကို clone လုပ်လျှင် --recurse-submodules မေ့မကျန်စေရန်!
+git clone --recurse-submodules git@github.com:org/app.git
+
+# 3. Clone ပြီးသား repo တွင် submodule folders များ ဗလာဖြစ်နေလျှင် init + update လုပ်ခြင်း
+git submodule update --init --recursive
+```
+
+<Warning title="Submodule Gotchas & Supply-Chain Security">
+1. **Detached HEAD by Default:** Submodule directory ထဲဝင်လိုက်လျှင် parent repo က pin ထားသော exact commit SHA တွင် detached `HEAD` ဖြစ်နေသည်။ Submodule ထဲ commit တင်လျှင် branch အရင် switch ပြီးမှ commit + push လုပ်၍ parent repo တွင် gitlink SHA ကို ထပ် commit လုပ်ရမည်။
+2. **Security Audit:** Parent repo သည် submodule ကို **exact immutable commit SHA** ဖြင့် pin ထားသော်လည်း untrusted third-party submodule URL များကို `--remote` ဖြင့် မစစ်ဘဲ auto-update မလုပ်ပါနှင့်။
+</Warning>
+
+---
+
+### G.6.4 `.gitattributes` & Git LFS (*Pro Git* Ch 8.2)
+
+Cross-platform team (Windows `CRLF` + macOS/Linux `LF`) များတွင် ဖိုင်တစ်ခုလုံး line endings ပြောင်းပြီး fake 500-line diffs များ မဖြစ်စေရန် repo root တွင် **`.gitattributes`** ထည့်ထားပါ-
+
+```gitattributes
+# Text ဖိုင်အားလုံး repo ထဲတွင် LF line endings ဖြင့် normalize သိမ်းခြင်း
+* text=auto
+
+# Shell scripts နှင့် Dockerfiles များ Windows ပေါ် checkout လုပ်လျှင်ပင် LF သာ ထားရမည်!
+*.sh text eol=lf
+Dockerfile text eol=lf
+
+# Binary ဖိုင်များကို text merge မလုပ်စေရန်
+*.png binary
+*.pdf binary
+
+# Git LFS: 50MB+ ML weights / media files များကို .git object store ထဲ မဖောင်းပွစေဘဲ pointer ဖြင့်သာ သိမ်းခြင်း
+*.tar.gz filter=lfs diff=lfs merge=lfs -text
+```
+
+- **Why `*.sh text eol=lf` Matters on Rocky Linux:** Windows developer က `deploy.sh` ကို `CRLF` (`\r\n`) ဖြင့် commit တင်မိလျှင် Rocky Linux VM ပေါ်တွင် run သည့်အခါ `/bin/bash^M: bad interpreter` error တက်မည်။ `.gitattributes` တွင် `*.sh text eol=lf` ထည့်ထားခြင်းဖြင့် ထို bug ကို အပြီးတိုင် တားဆီးနိုင်သည်။
+- **Git LFS (Large File Storage):** 100MB binary ဖိုင်တစ်ခုကို ရိုးရိုး Git ထဲ commit ၁၀ ခါ ပြင်တင်လိုက်လျှင် repo clone size 1GB ဖြစ်သွားမည်။ **Git LFS** သည် Git repo ထဲတွင် ~130-byte SHA-256 text pointer ဖိုင်သာ သိမ်းပြီး binary အစစ်ကို LFS storage server တွင် ခွဲသိမ်းပေးသည်။
+
+---
+
+### Module G.6 Summary (What to Keep)
+
+- Production releases များအတွက် lightweight tag မသုံးဘဲ **Annotated (`-a`) သို့ Signed (`-s`) tag** ကိုသာ သုံးပြီး `git push origin <tag>` ဖြင့် explicit push လုပ်ပါ။
+- `git worktree add` ဖြင့် WIP feature branch နှင့် build caches များကို မထိခိုက်စေဘဲ urgent hotfix ကို parallel directory တွင် ရှင်းလင်းစွာ ပြင်နိုင်သည်။
+- Submodules များကို `--recurse-submodules` ဖြင့် clone လုပ်ပြီး exact commit SHA pinning နှင့် detached HEAD behavior ကို သတိထားပါ။
+- Repo တိုင်းတွင် `.gitattributes` (`* text=auto`, `*.sh text eol=lf`) ထည့်၍ cross-platform `CRLF`/`LF` bugs များကို တားဆီးပြီး large binaries အတွက် Git LFS သုံးပါ။

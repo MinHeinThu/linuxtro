@@ -1,0 +1,128 @@
+### G.2.1 Undo Decision Matrix — Local vs Shared History <SectionRef section="G.2" />
+
+Git တွင် အမှားပြင်သည့် commands များစွာ ရှိနေ၍ beginner များ အရှုပ်ထွေးဆုံး ဖြစ်တတ်သည်။ အခြေခံ စည်းမျဉ်းတစ်ခုတည်းကို အရင်စွဲမှတ်ထားပါ- **သင့် commit ကို အခြားသူများ pull နိုင်သည့် shared remote branch (`main`, `develop`, `release`) ပေါ် push ပြီးပြီလား?**
+
+| အခြေအနေ | မှန်ကန်သော Command | History ပြောင်းလား? | Shared Branch မှာ ဘေးကင်းလား? |
+|---|---|---|---|
+| Working tree edit ကို ဖျက်ချင် | `git restore <file>` | မပြောင်း | N/A (Local only) |
+| Staged ဖိုင်ကို unstage ပြန်ချချင် | `git restore --staged <file>` | မပြောင်း | N/A (Local only) |
+| နောက်ဆုံး unpushed commit message/file ပြင်ချင် | `git commit --amend` | SHA အသစ်ဖြစ် | **No** (Local only!) |
+| Local commits များကို နောက်ပြန်ဆုတ်ချင် | `git reset --soft / --mixed / --hard` | Pointer ရွေ့ | **No** (Local only!) |
+| **Push ပြီးသား bad commit ကို undo လုပ်ချင်** | **`git revert <sha>`** | **မဖျက် (commit အသစ်တင်)** | **Yes (100% Safe)** |
+
+---
+
+### G.2.2 `git restore` & `git commit --amend` (*Pro Git* Ch 2.4)
+
+Modern Git (2.23+) တွင် ရှုပ်ထွေးသော legacy `git checkout -- <file>` နှင့် `git reset HEAD <file>` အစား ရည်ရွယ်ချက်ရှင်းလင်းသော **`git restore`** ကို အသုံးပြုသည်-
+
+```bash
+# 1. Staging Index မှ ပြန်ချခြင်း (working directory ထဲက code ကို မဖျက်!)
+git restore --staged app.go
+
+# 2. Working Directory ထဲမှ uncommitted edit များကို နောက်ဆုံး Index state သို့ ပြန်ချခြင်း
+# (သတိ: uncommitted edits များ ပြန်မရနိုင်အောင် ပျက်သွားမည်!)
+git restore app.go
+
+# 3. ဖိုင်တစ်ခုကို အရင် commit (HEAD~2) ထဲက version အတိုင်း ပြန်ယူခြင်း
+git restore --source=HEAD~2 config.yaml
+```
+
+နောက်ဆုံး commit တင်လိုက်ပြီးမှ စာလုံးပေါင်းမှားသွားခြင်း သို့မဟုတ် ဖိုင်တစ်ခု မေ့ကျန်ခဲ့ခြင်း ဖြစ်ပါက **`git commit --amend`** သုံးနိုင်သည်-
+
+```bash
+# မေ့ကျန်ခဲ့သော ဖိုင်ကို ထပ် stage ပြီး နောက်ဆုံး commit ထဲ ပေါင်းထည့်ခြင်း
+git add missed_file.go
+git commit --amend --no-edit
+
+# Commit message ကိုသာ ပြင်ခြင်း
+git commit --amend -m "fix(auth): enforce constant-time token compare"
+```
+
+> **Under the Hood:** `--amend` သည် commit ဟောင်းကို in-place edit လုပ်ခြင်းမဟုတ်ဘဲ **commit object အသစ် (SHA အသစ်)** ဖန်တီး၍ လက်ရှိ branch pointer ကို ထို commit အသစ်ဆီ ရွှေ့လိုက်ခြင်းဖြစ်သည်။ ထို့ကြောင့် remote သို့ push ပြီးသား commit ကို amend မလုပ်ရ။
+
+---
+
+### G.2.3 `git reset` Demystified — The 3-Step Machine (*Pro Git* Ch 7.7)
+
+*Pro Git* Ch 7.7 တွင် `git reset` ကို **Three Trees** (`HEAD`, `Index`, `Working Directory`) ပေါ်တွင် အဆင့် ၃ ဆင့် အစဉ်လိုက် အလုပ်လုပ်သော စက်တစ်ခုအဖြစ် ရှင်းပြထားသည်။ Mode တစ်ခုချင်းစီသည် ဘယ်အဆင့်တွင် ရပ်မလဲကိုသာ ဆုံးဖြတ်သည်-
+
+1. **Step 1 (`--soft` — ဒီမှာရပ်):** `HEAD` ညွှန်နေသော **Branch Pointer** ကို target commit ဆီ ရွှေ့လိုက်သည်။ `Index` နှင့် `Working Directory` ကို လုံးဝမထိပါ။
+   - *Use case:* Local commits ၃ ခု (`wip1`, `wip2`, `wip3`) ကို `git reset --soft HEAD~3` လုပ်ပြီး clean single commit တစ်ခုတည်းအဖြစ် ပြန် squash လုပ်ခြင်း။
+2. **Step 2 (`--mixed` — Default, ဒီမှာရပ်):** Step 1 လုပ်ပြီးနောက် **Staging Index** ကိုပါ target commit ၏ snapshot အတိုင်း overwrite လုပ်သည်။ `Working Directory` ထဲက code များ မပျက်ဘဲ unstaged (modified) အဖြစ် ကျန်နေမည်။
+   - *Use case:* Commit ခွဲထုတ်ပုံ မှားသွား၍ changes များကို `git add -p` ဖြင့် ပြန်စီ commit လုပ်လိုခြင်း။
+3. **Step 3 (`--hard` — အဆုံးထိလုပ်):** Step 1 + Step 2 အပြင် **Working Directory** ကိုပါ target commit အတိုင်း overwrite လုပ်ပစ်သည်။
+
+```bash
+# Local commits 3 ခုကို staged changes အဖြစ် ပြန်စုပြီး 1 commit တည်း တင်ခြင်း
+git reset --soft HEAD~3
+git commit -m "feat(api): implement healthz endpoint and tests"
+
+# Reset with a path (Step 1 ကျော်ပြီး Index ထဲက ဖိုင်တစ်ခုတည်းကိုသာ reset လုပ်ခြင်း)
+git reset HEAD -- app.go   # (= git restore --staged app.go)
+```
+
+<Warning title="git reset --hard သည် Uncommitted Work ကို အပြီးဖျက်သည်">
+`git reset --hard` သည် Git တွင် **တကယ် data ပျောက်စေနိုင်သော (destructive)** command အနည်းငယ်ထဲမှ တစ်ခုဖြစ်သည်။ **Committed** လုပ်ပြီးသား commits များကို `git reflog` ဖြင့် ပြန်ကယ်နိုင်သော်လည်း၊ **တစ်ခါမှ `git commit` (သို့ `git add`) မလုပ်ရသေးသော uncommitted edits များ** သည် `--hard` run လိုက်သည်နှင့် disk ပေါ်မှ အပြီးအပိုင် ပျက်သွားမည်။
+</Warning>
+
+---
+
+### G.2.4 `git revert` & Reverting a Merge Commit (*Pro Git* Ch 7.8)
+
+Shared `main` branch ပေါ်တွင် bug ပါသော commit တစ်ခု push ပြီးသွားလျှင် history ကို မဖျက်ဘဲ **`git revert <sha>`** ကိုသာ သုံးပါ။ ၎င်းသည် bad commit ၏ ပြောင်းပြန် diff ကို commit အသစ်အဖြစ် ထပ်တင်ပေး၍ teammate အားလုံး `git pull` လုပ်လျှင် conflict/divergence မဖြစ်ဘဲ clean audit trail ကျန်ခဲ့သည်။
+
+#### Merge Commit ကို Revert လုပ်ခြင်း (`-m 1` & Re-Merge Trap!)
+Merge commit တစ်ခုတွင် **parents ၂ ခု** (`Parent 1 = main`, `Parent 2 = feature branch`) ရှိသဖြင့် ရိုးရိုး `git revert <merge-sha>` run လျှင် Git က ဘယ်ဘက်ကို ပြန်သွားရမှန်းမသိ၍ error ပြမည်။
+
+```bash
+# Parent 1 (mainline) ကို ထိန်းထားပြီး merge ဝင်လာသော feature changes များကို ပြန်ဖြုတ်ခြင်း
+git revert -m 1 <merge-commit-sha>
+```
+
+> **Pro Git Ch 7.8 Critical Pitfall (Re-merging after reverting a merge):** `git revert -m 1` သည် feature branch ၏ code changes များကို ဖယ်ရှားလိုက်သော်လည်း **commit history ထဲတွင် ထို feature commits များ merge ပြီးသားဟု မှတ်တမ်းကျန်နေသည်**။ ထို့ကြောင့် နောက်ပိုင်း bug ပြင်ပြီး ထို feature branch ကို `main` ထဲ ပြန် merge လုပ်လျှင် အရင် commits များ ပြန်ပါမလာတော့ပါ! မှန်ကန်သော ဖြေရှင်းနည်းမှာ **revert commit ကိုယ်တိုင်ကို `git revert <revert-sha>` ဖြင့် အရင် undo ပြန်လုပ်ပြီးမှ** bugfix commits များကို merge လုပ်ခြင်းဖြစ်သည်။
+
+---
+
+### G.2.5 Revision Selection: `~` vs `^` & Commit Ranges (*Pro Git* Ch 7.1)
+
+Git commands (`log`, `diff`, `reset`, `revert`) များကို တိကျစွာ သုံးနိုင်ရန် ancestry syntax ကို မဖြစ်မနေ သိထားရမည်-
+
+- **Tilde (`~`):** **First-parent** လမ်းကြောင်းအတိုင်း အပေါ်သို့ ဆက်တိုက် ဆုတ်သွားခြင်း။ `HEAD~1` = parent, `HEAD~3` = 3 generations back along first parents (`HEAD~~~`)။
+- **Caret (`^`):** Parent နံပါတ် ရွေးခြင်း (Merge commits များတွင် အလွန်အရေးကြီး!)။
+  - `M^1` (သို့ `M^`) = Merge commit `M` ၏ **ပထမ parent** (`main` ဘက်)
+  - `M^2` = Merge commit `M` ၏ **ဒုတိယ parent** (merge ဝင်လာသော `feature` ဘက်)
+  - `M^2~1` = Merge ဝင်လာသော feature branch ၏ parent တစ်ဆင့်နောက် commit!
+- **Double Dot (`main..feat`):** `feat` မှ ရောက်နိုင်သော်လည်း `main` မှ မရောက်နိုင်သော commits များ (PR တစ်ခုထဲမှာ ဘာ commits အသစ်တွေ ပါလဲ စစ်ရာတွင် အသုံးအများဆုံး)။
+- **Triple Dot (`main...feat`):** Common ancestor ကို ဖယ်ပြီး `main` သို့မဟုတ် `feat` တစ်ဖက်ဖက်မှာသာ ရှိသော commits များ (symmetric difference; `--left-right` တွဲသုံးလျှင် `<` နှင့် `>` ဖြင့် ဘယ်ဘက်ကလဲ ခွဲပြသည်)။
+
+```bash
+# Feature branch ထဲမှာ main ထက် ပိုနေတဲ့ commits များကိုသာ ကြည့်ခြင်း
+git log --oneline main..feat/tls
+
+# နှစ်ဖက်လုံး diverge ဖြစ်နေတဲ့ commits များကို ဘယ်/ညာ ခွဲကြည့်ခြင်း
+git log --oneline --left-right main...feat/tls
+```
+
+---
+
+### G.2.6 Detached `HEAD` State — ဘာဖြစ်နေတာလဲ၊ ဘယ်လို ကယ်မလဲ
+
+ပုံမှန်အချိန်တွင် <TermTooltip term="HEAD" meaningMy="လက်ရှိ active branch (သို့ detached commit) ကို ညွှန်ပြနေသော .git/HEAD symbolic reference" sectionRef="G.2" /> သည် branch name တစ်ခု (`ref: refs/heads/main`) ကို ညွှန်နေသည်။ သို့သော် `git checkout v1.0.0` သို့ `git checkout <commit-sha>` run လိုက်လျှင် `HEAD` သည် branch အစား **commit SHA တစ်ခုကို တိုက်ရိုက်ညွှန်နေသော Detached `HEAD` state** ဖြစ်သွားသည်။
+
+- Code ဖတ်ရုံ၊ test run ကြည့်ရုံဆိုလျှင် လုံးဝ ပြဿနာမရှိပါ — ပြီးလျှင် `git switch main` ဖြင့် ပြန်ထွက်ရုံသာ။
+- **အကယ်၍ Detached `HEAD` ပေါ်တွင် commits အသစ်များ တင်မိသွားလျှင်:** `git switch main` တန်းလုပ်လိုက်ပါက ထို commits များကို ညွှန်မည့် branch မရှိဘဲ orphaned ဖြစ်ကျန်ခဲ့မည်။ မပျောက်စေရန် **ချက်ချင်း branch အသစ် ဖွဲ့သိမ်းပါ**-
+
+```bash
+# Detached HEAD ပေါ်မှ လက်ရှိ commits များကို branch အသစ်အဖြစ် သိမ်းဆည်းခြင်း
+git switch -c rescue/detached-work
+```
+
+---
+
+### Module G.2 Summary (What to Keep)
+
+- **Shared/pushed history → `git revert <sha>`** (merge commit ဆိုလျှင် `-m 1`); **Local unpushed work → `git restore`, `git commit --amend`, သို့ `git reset`**။
+- `git reset` 3 modes: `--soft` (HEAD pointer only), `--mixed` (default: HEAD + Index), `--hard` (HEAD + Index + Working Tree — destroys uncommitted edits!)။
+- `HEAD~2` သည် first-parent ၂ ဆင့်နောက်ဖြစ်ပြီး `HEAD^2` သည် merge commit ၏ ဒုတိယ parent ဖြစ်သည်။ `main..feat` ဖြင့် PR commits များကို စစ်ဆေးပါ။
+- Detached `HEAD` သည် repo ပျက်ခြင်းမဟုတ် — ထိုနေရာမှ commits များ သိမ်းလိုလျှင် `git switch -c <branch>` run ပါ။

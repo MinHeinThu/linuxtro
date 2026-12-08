@@ -1,5 +1,15 @@
+import { lazy } from "react";
 import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
 import type { CourseTrack } from "./types";
+
+const GitCh01 = lazy(() => import("./git-book/g01.mdx"));
+const GitCh02 = lazy(() => import("./git-book/g02.mdx"));
+const GitCh03 = lazy(() => import("./git-book/g03.mdx"));
+const GitCh04 = lazy(() => import("./git-book/g04.mdx"));
+const GitCh05 = lazy(() => import("./git-book/g05.mdx"));
+const GitCh06 = lazy(() => import("./git-book/g06.mdx"));
+const GitCh07 = lazy(() => import("./git-book/g07.mdx"));
+const GitCh08 = lazy(() => import("./git-book/g08.mdx"));
 
 const GIT_OBJ_STEPS: DiagramStageStep[] = [
   {
@@ -194,6 +204,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m1",
       code: "G.1",
+      contentMdx: GitCh01,
       level: "Beginner",
       titleEn: "Git Core, 3-State Model & Scripting Hygiene (Tracks 1 & 9)",
       titleMy: "Working Directory, Staging Index, Repository, `.gitignore` Secret Hygiene, `git diff`, `git log` & `git blame`",
@@ -220,6 +231,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m2",
       code: "G.2",
+      contentMdx: GitCh02,
       level: "Beginner",
       titleEn: "The Undo Toolbox: Restore, Revert, Reset, Amend & Detached HEAD (Track 2)",
       titleMy: "`git restore`, `git revert` (Safe Shared Undo), `git reset` (soft/mixed/hard), `--amend` & Detached HEAD",
@@ -247,6 +259,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m3",
       code: "G.3",
+      contentMdx: GitCh03,
       level: "Intermediate",
       titleEn: "Branching, Merging, Conflict Resolution & Rebase vs Squash (Tracks 3, 4 & 18)",
       titleMy: "Fast-Forward vs 3-Way Merge, Conflict Resolution (`diff3`, `--ours`/`--theirs`, `rerere`) & Merge vs Rebase vs Squash",
@@ -271,6 +284,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m4",
       code: "G.4",
+      contentMdx: GitCh04,
       level: "Intermediate",
       titleEn: "Remotes, GitHub Flow, Conventional Commits & Branching Strategies (Tracks 5, 6 & 7)",
       titleMy: "`fetch` vs `pull`, Forks/Upstream, Pull Request Reviews, Conventional Commits & GitHub Flow vs GitFlow vs Trunk-Based",
@@ -295,6 +309,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m5",
       code: "G.5",
+      contentMdx: GitCh05,
       level: "Intermediate",
       titleEn: "Power Recovery & Debugging: Stash, Cherry-Pick, Reflog & Bisect (Tracks 10–13)",
       titleMy: "`git stash`, `git cherry-pick -x`, `git reflog` Forensic Recovery & `git bisect run`",
@@ -321,6 +336,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m6",
       code: "G.6",
+      contentMdx: GitCh06,
       level: "Advanced",
       titleEn: "Tagging, Worktrees, Submodules & .gitattributes / LFS (Tracks 15, 16, 17 & 20)",
       titleMy: "Annotated & Signed Tags (`git tag -s`, `git describe`), `git worktree`, Submodules & `.gitattributes` / Git LFS",
@@ -344,6 +360,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m7",
       code: "G.7",
+      contentMdx: GitCh07,
       level: "Advanced",
       titleEn: "Git Internals: Object Store, Plumbing, Packfiles & Merge Algorithms (Track 21)",
       titleMy: "`.git/objects` (Blob, Tree, Commit, Tag), Plumbing Commands, `merge-base`, `ort` vs `recursive` & Packfiles/GC",
@@ -368,6 +385,7 @@ export const GIT_COURSE: CourseTrack = {
     {
       id: "git-m8",
       code: "G.8",
+      contentMdx: GitCh08,
       level: "Advanced",
       titleEn: "Git Security Hardening: Signing, Branch Protection, Hooks & Secret Scrubbing (Tracks 8, 14 & 19)",
       titleMy: "GPG/SSH Commit & Tag Signing, Branch Protection, `CODEOWNERS`, Client/Server Hooks & Secret Leak Response",
