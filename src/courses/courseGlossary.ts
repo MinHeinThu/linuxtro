@@ -360,7 +360,88 @@ export const COURSE_GLOSSARY: GlossaryEntry[] = [
   {
     term: "GuardDuty",
     meaningMy: "CloudTrail, VPC Flow Logs, နှင့် DNS logs များကို ML ဖြင့် စစ်ဆေး၍ compromised keys/crypto-mining များကို အလိုအလျောက် ဖမ်းပေးသော AWS threat detection service။",
-    sectionRef: "A.6",
+    sectionRef: "A.10",
+  },
+  // ── Extended 2026 Curriculum Terms ──
+  {
+    term: "Conventional Commits",
+    meaningMy: "`feat:`, `fix:`, `chore:`, `docs:`, `refactor:` prefix များဖြင့် commit messages များကို machine-readable ဖြစ်အောင် စနစ်တကျ ရေးသားသော specification။",
+    sectionRef: "G.4",
+  },
+  {
+    term: "Packfile",
+    meaningMy: "`git gc` က loose `.git/objects` များကို delta-compression ဖြင့် `.pack` + `.idx` ဖိုင်များအဖြစ် ချုံ့သိမ်းထားသော Git storage format။",
+    sectionRef: "G.7",
+  },
+  {
+    term: "Git LFS",
+    meaningMy: "Large File Storage — Binary/media ဖိုင်ကြီးများကို Git repo ထဲ တိုက်ရိုက်မသိမ်းဘဲ pointer file သာ သိမ်း၍ repo size ပေါ့ပါးစေသော extension။",
+    sectionRef: "G.6",
+  },
+  {
+    term: "BuildKit",
+    meaningMy: "Modern Docker build engine — parallel stage builds, cache mounts (`--mount=type=cache`), နှင့် layer ထဲ မကျန်သော secret mounts (`--mount=type=secret`) ပေးသည်။",
+    sectionRef: "D.2",
+  },
+  {
+    term: "containerd",
+    meaningMy: "Docker daemon (`dockerd`) အောက်တွင် image pull/push နှင့် container lifecycle ကို စီမံပြီး `runc` ကို ခေါ်ပေးသော CNCF graduated container runtime daemon။",
+    sectionRef: "D.1",
+  },
+  {
+    term: "runc",
+    meaningMy: "Linux kernel Namespaces နှင့် Cgroups များကို တိုက်ရိုက်ဖန်တီး၍ container process ကို spawn လုပ်ပေးသော low-level OCI runtime binary။",
+    sectionRef: "D.1",
+  },
+  {
+    term: "Hadolint",
+    meaningMy: "Dockerfile best practices (pinned base tags, non-root USER, ShellCheck on RUN commands) ကို CI တွင် အလိုအလျောက် စစ်ပေးသော linter။",
+    sectionRef: "D.7",
+  },
+  {
+    term: "DORA",
+    meaningMy: "DevOps Research & Assessment — Deployment Frequency, Lead Time for Changes, Change Failure Rate (CFR), နှင့် MTTR ဟူသော Engineering performance metrics ၄ ခု။",
+    sectionRef: "CI.1",
+  },
+  {
+    term: "Feature Flag",
+    meaningMy: "Code ကို production သို့ deploy လုပ်ပြီးသားဖြစ်သော်လည်း config toggle ဖြင့် users များထံ ဖွင့်/ပိတ် (release) ကို ခွဲထုတ်ထိန်းချုပ်နိုင်သော technique။",
+    sectionRef: "CI.5",
+  },
+  {
+    term: "OpenTelemetry",
+    meaningMy: "Traces, Metrics, နှင့် Logs တို့ကို vendor-neutral standard တစ်ခုတည်းဖြင့် စုဆောင်းပို့ဆောင်ပေးသော CNCF observability framework (OTel)။",
+    sectionRef: "CI.6",
+  },
+  {
+    term: "ECR",
+    meaningMy: "Amazon Elastic Container Registry — IAM integration, image push scanning, immutable tags, နှင့် lifecycle policies ပါသော AWS managed OCI registry။",
+    sectionRef: "A.7",
+  },
+  {
+    term: "Route 53",
+    meaningMy: "AWS managed authoritative DNS service — Public/Private Hosted Zones, Health Checks, Failover/Weighted/Latency routing, နှင့် DNSSEC ပံ့ပိုးသည်။",
+    sectionRef: "A.7",
+  },
+  {
+    term: "IRSA",
+    meaningMy: "IAM Roles for Service Accounts — EKS Kubernetes pods တစ်ခုချင်းစီကို node-wide permissions မပေးဘဲ pod-level least-privilege AWS IAM Role ပေးနည်း။",
+    sectionRef: "A.7",
+  },
+  {
+    term: "Permission Boundary",
+    meaningMy: "IAM user သို့ role တစ်ခု ရရှိနိုင်သည့် **အမြင့်ဆုံး** permissions မျက်နှာကြက် (ceiling) ကို ကန့်သတ်၍ privilege escalation ကာကွယ်သော AWS guardrail။",
+    sectionRef: "A.8",
+  },
+  {
+    term: "ACM",
+    meaningMy: "AWS Certificate Manager — ALB နှင့် CloudFront အတွက် public/private TLS/SSL certificates များကို အခမဲ့ ထုတ်ပေးပြီး auto-renew လုပ်ပေးသော service။",
+    sectionRef: "A.9",
+  },
+  {
+    term: "DynamoDB",
+    meaningMy: "Single-digit millisecond latency ရှိသော AWS serverless NoSQL key-value/document database (Partition Key + Optional Sort Key)။",
+    sectionRef: "A.5",
   },
 ];
 

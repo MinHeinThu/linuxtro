@@ -105,38 +105,6 @@ export function CoursePage() {
 
       {tab === "read" ? (
         <div>
-          <div
-            style={{
-              display: "flex",
-              gap: 8,
-              flexWrap: "wrap",
-              marginBottom: 20,
-              paddingBottom: 12,
-              borderBottom: "1px solid var(--line)",
-            }}
-          >
-            {course.modules.map((mod, idx) => (
-              <button
-                key={mod.id}
-                type="button"
-                className="icon-btn"
-                style={
-                  idx === safeModIdx
-                    ? {
-                        borderColor: "var(--accent)",
-                        background: "var(--accent-soft)",
-                        color: "var(--accent)",
-                        fontWeight: 600,
-                      }
-                    : undefined
-                }
-                onClick={() => navigate(`/course/${course.slug}/${mod.id}`)}
-              >
-                {mod.code} · {mod.titleEn}
-              </button>
-            ))}
-          </div>
-
           <article className="chapter-prose">
             <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 4 }}>
               <h2 style={{ margin: 0 }}>
