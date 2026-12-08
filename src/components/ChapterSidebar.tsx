@@ -1,4 +1,5 @@
 import { NavLink } from "react-router-dom";
+import { COURSE_TRACKS } from "../courses";
 import { CHAPTERS_INDEX } from "../data/chaptersIndex";
 
 interface ChapterSidebarProps {
@@ -52,6 +53,25 @@ export function ChapterSidebar({
             </li>
           );
         })}
+        <li style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+          <div className="sidebar-title" style={{ padding: "4px 10px 6px" }}>
+            DevOps &amp; Cloud (02–05)
+          </div>
+        </li>
+        {COURSE_TRACKS.map((track) => (
+          <li key={track.slug}>
+            <NavLink
+              to={`/course/${track.slug}`}
+              onClick={onSelectChapter}
+              className={({ isActive }) =>
+                `sidebar-item${isActive ? " active" : ""}`
+              }
+            >
+              <span className="sidebar-code">c{track.number}</span>
+              <span>{track.titleEn}</span>
+            </NavLink>
+          </li>
+        ))}
         <li style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--line)" }}>
           <NavLink
             to="/exams"
@@ -61,7 +81,7 @@ export function ChapterSidebar({
             }
           >
             <span className="sidebar-code">exam</span>
-            <span>Cert Mock Exams (EN · 3)</span>
+            <span>Blind Mock Exams (EN · 7)</span>
           </NavLink>
         </li>
       </ul>

@@ -1,0 +1,32 @@
+import type { ReactNode } from "react";
+import type { CommandTrace, Lab, Question } from "../schema";
+import type { MockExam } from "../data/mockExams";
+
+export interface CourseModule {
+  id: string;
+  code: string;
+  titleEn: string;
+  titleMy: string;
+  summaryMy: string;
+  keyPointsMy: string[];
+  deepDiveMy: string[];
+  commands?: { cmd: string; noteMy: string }[];
+  warningMy?: string;
+  beyondMy?: string;
+  diagram?: () => ReactNode;
+}
+
+export interface CourseTrack {
+  id: "git" | "docker" | "cicd" | "aws";
+  number: string;
+  slug: string;
+  titleEn: string;
+  titleMy: string;
+  referenceBook: string;
+  subtitleMy: string;
+  modules: CourseModule[];
+  labs: Lab[];
+  traces: CommandTrace[];
+  quizzes: Question[];
+  mockExam: MockExam;
+}

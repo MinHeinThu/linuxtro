@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { COURSE_MOCK_EXAMS } from "../courses";
 import { MOCK_EXAMS, type ExamTask } from "../data/mockExams";
+
+const ALL_EXAMS = [...MOCK_EXAMS, ...COURSE_MOCK_EXAMS];
 
 function formatTime(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -16,7 +20,9 @@ async function copyText(text: string): Promise<void> {
 }
 
 export function ExamsPage() {
-  const [selectedExamId, setSelectedExamId] = useState<string>(MOCK_EXAMS[0].id);
+  const [searchParams] = useSearchParams();
+  const initialExamId = searchParams.get("exam") ?? ALL_EXAMS[0].id;
+  const [selectedExamId, setSelectedExamId] = useState<string>(initialExamId);
   const [examFinished, setExamFinished] = useState<boolean>(false);
   const [gradeOutput, setGradeOutput] = useState<string>("");
   const [revealedSolutions, setRevealedSolutions] = useState<Record<string, boolean>>({});
@@ -24,7 +30,20 @@ export function ExamsPage() {
   const [secondsLeft, setSecondsLeft] = useState<number>(120 * 60);
   const [timerRunning, setTimerRunning] = useState<boolean>(false);
 
-  const exam = MOCK_EXAMS.find((e) => e.id === selectedExamId) ?? MOCK_EXAMS[0];
+  const exam = ALL_EXAMS.find((e) => e.id === selectedExamId) ?? ALL_EXAMS[0];
+
+  useEffect(() => {
+    const q = searchParams.get("exam");
+    if (q && ALL_EXAMS.some((e) => e.id === q)) {
+      const target = ALL_EXAMS.find((e) => e.id === q)!;
+      setSelectedExamId(target.id);
+      setExamFinished(false);
+      setGradeOutput("");
+      setRevealedSolutions({});
+      setSecondsLeft(target.durationMinutes * 60);
+      setTimerRunning(false);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -89,7 +108,7 @@ export function ExamsPage() {
   };
 
   const handleSwitchExam = (id: string) => {
-    const next = MOCK_EXAMS.find((e) => e.id === id) ?? MOCK_EXAMS[0];
+    const next = ALL_EXAMS.find((e) => e.id === id) ?? ALL_EXAMS[0];
     setSelectedExamId(next.id);
     setExamFinished(false);
     setGradeOutput("");
@@ -220,7 +239,7 @@ export function ExamsPage() {
       </p>
 
       <div className="chapter-tabs" role="tablist" aria-label="Mock Exam Selector">
-        {MOCK_EXAMS.map((item) => (
+        {ALL_EXAMS.map((item) => (
           <button
             key={item.id}
             type="button"

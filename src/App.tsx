@@ -10,6 +10,7 @@ import {
   Warning,
 } from "./components";
 import { ChapterPage } from "./pages/ChapterPage";
+import { CoursePage } from "./pages/CoursePage";
 import { ExamsPage } from "./pages/ExamsPage";
 import { HomePage } from "./pages/HomePage";
 
@@ -126,6 +127,7 @@ export function App() {
               <Routes>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/chapter/:slug" element={<ChapterPage />} />
+                <Route path="/course/:courseId" element={<CoursePage />} />
                 <Route path="/exams" element={<ExamsPage />} />
               </Routes>
             </main>
