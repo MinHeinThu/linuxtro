@@ -22,10 +22,11 @@ const MDX_COMPONENTS = {
 const SIDEBAR_STORAGE_KEY = "linuxtro-sidebar";
 
 function resolveInitialCollapsed(): boolean {
+  if (window.innerWidth <= 680) return true;
   const saved = localStorage.getItem(SIDEBAR_STORAGE_KEY);
   if (saved === "collapsed") return true;
   if (saved === "open") return false;
-  return window.innerWidth <= 900;
+  return false;
 }
 
 export function App() {
@@ -43,16 +44,26 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && window.innerWidth <= 900) {
+      if (e.key === "Escape" && window.innerWidth <= 680) {
+        setSidebarCollapsed(true);
+      }
+    };
+    const mq = window.matchMedia("(max-width: 680px)");
+    const onMediaChange = (e: MediaQueryListEvent) => {
+      if (e.matches) {
         setSidebarCollapsed(true);
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    mq.addEventListener("change", onMediaChange);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      mq.removeEventListener("change", onMediaChange);
+    };
   }, []);
 
   const handleSelectChapter = () => {
-    if (window.innerWidth <= 900) {
+    if (window.innerWidth <= 680) {
       setSidebarCollapsed(true);
     }
   };
