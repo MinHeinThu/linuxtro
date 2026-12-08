@@ -107,16 +107,6 @@ export function ExamsPage() {
     window.setTimeout(() => setCopiedId((cur) => (cur === key ? null : cur)), 1600);
   };
 
-  const handleSwitchExam = (id: string) => {
-    const next = ALL_EXAMS.find((e) => e.id === id) ?? ALL_EXAMS[0];
-    setSelectedExamId(next.id);
-    setExamFinished(false);
-    setGradeOutput("");
-    setRevealedSolutions({});
-    setSecondsLeft(next.durationMinutes * 60);
-    setTimerRunning(false);
-  };
-
   const renderTask = (task: ExamTask, index: number) => {
     const status = parsedResults[task.id];
     const isRevealed = !!revealedSolutions[task.id];
@@ -230,28 +220,13 @@ export function ExamsPage() {
 
   return (
     <section className="section">
-      <div className="section-index">PHASE 10 // ENGLISH CERTIFICATION MOCK EXAMS</div>
-      <h1>RHCSA / LFCS Performance-Based Mock Exams (English)</h1>
+      <div className="section-index">BLIND CERTIFICATION MOCK EXAMS // {exam.code}</div>
+      <h1>Performance-Based Mock Exam (English)</h1>
       <p className="lead">
         True certification exam simulation: no per-task grading hints or solution spoilers while you work.
-        Run <strong>Copy Full Exam Setup</strong> on your Rocky Linux VM, solve all 6 tickets independently
-        and verify using standard Linux commands, then click <strong>Finish &amp; Grade Exam</strong> at the end.
+        Run <strong>Copy Full Exam Setup</strong> on your Rocky Linux VM, solve all {exam.tasks.length} tickets independently,
+        then click <strong>Finish &amp; Grade Exam</strong> at the end. Use the left sidebar to switch exams.
       </p>
-
-      <div className="chapter-tabs" role="tablist" aria-label="Mock Exam Selector">
-        {ALL_EXAMS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={exam.id === item.id}
-            className={`chapter-tab${exam.id === item.id ? " active" : ""}`}
-            onClick={() => handleSwitchExam(item.id)}
-          >
-            {item.code}: {item.title.split("—")[1]?.trim() ?? item.title}
-          </button>
-        ))}
-      </div>
 
       <div
         style={{
