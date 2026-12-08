@@ -172,6 +172,54 @@ function DeployStrategyDiagram() {
   );
 }
 
+const CI_HARDEN_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. Hardened Runner & Pinning",
+    tag: "SUPPLY CHAIN",
+    tagTone: "danger",
+    heading: "Zero Static Keys (OIDC) + 40-char Commit SHA Pinning + Protected Prod Environments",
+    bodyMy: "Third-party Action များကို `@v4` (mutable tag) အစား 40-character full commit SHA (`@b4ffde65...`) ဖြင့် pin လုပ်ပါ။ `pull_request_target` ဖြင့် fork PR code ကို checkout လုပ် run ခြင်းကို လုံးဝရှောင်ပါ။",
+    kpis: [{ label: "Actions", value: "Pin 40-char SHA", tone: "danger" }, { label: "Prod Gate", value: "Required Reviewers" }],
+    diffs: [{ kind: "err", symbol: "!", text: "pull_request_target + checkout(pr.head.sha) သည် repository secrets အားလုံးကို fork attacker ထံ ပေါက်ကြားစေသည်!" }],
+  },
+  {
+    shortLabel: "2. Automated Security Gates",
+    tag: "DEVSECOPS",
+    tagTone: "ok",
+    heading: "Secret Scan (Gitleaks) → SAST (Semgrep/CodeQL) → SCA/Trivy → SLSA Provenance Attestation",
+    bodyMy: "Pipeline တိုင်းတွင် leaked secrets, vulnerable dependencies (CVE), နှင့် container misconfigurations များကို merge မဖြစ်မီ block လုပ်ပြီး production artifact ကို SLSA provenance signature ဖြင့် sign လုပ်သည်။",
+    kpis: [{ label: "Scanners", value: "Gitleaks + CodeQL + Trivy", tone: "ok" }, { label: "Integrity", value: "SLSA / Cosign" }],
+    diffs: [{ kind: "add", symbol: "+", text: "GitHub Environments တွင် production deploy မတိုင်မီ 2 reviewers + branch policy (`main` only) ကန့်သတ်ထားပါ" }],
+  },
+];
+
+function CicdHardeningDiagram() {
+  return (
+    <DiagramStage
+      title="CicdHardeningDiagram — End-to-End CI/CD Supply-Chain Security Hardening"
+      sectionRef="CI.6"
+      steps={CI_HARDEN_STEPS}
+      renderDiagram={(step) => (
+        <svg viewBox="0 0 760 195" role="img" aria-label="CI/CD supply chain security hardening gates">
+          {[
+            { t: "1. Pin & Isolate", s: "40-char SHA · OIDC", x: 20, hi: step === 0 },
+            { t: "2. Secret & SAST", s: "Gitleaks + CodeQL", x: 205, hi: step === 1 },
+            { t: "3. Image & SBOM", s: "Trivy + Cosign", x: 390, hi: step === 1 },
+            { t: "4. Prod Gate", s: "Env Approval + main", x: 575, hi: step === 0 },
+          ].map((b, i) => (
+            <g key={b.t} transform={`translate(${b.x}, 48)`}>
+              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              {i < 3 ? <line x1="165" y1="46" x2="185" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
 export const CICD_COURSE: CourseTrack = {
   id: "cicd",
   number: "04",
@@ -246,6 +294,43 @@ export const CICD_COURSE: CourseTrack = {
       keyPointsMy: [
         "Canary minimizes blast radius; Blue-Green gives instant LB cutover and rollback.",
         "Always make DB schema changes backward-compatible (expand-and-contract) so rollback works.",
+      ],
+    },
+    {
+      id: "ci-m5",
+      code: "CI.5",
+      titleEn: "Artifact Registries, Semantic Versioning & Rollback Drills",
+      titleMy: "Immutable Artifacts (GHCR/ECR), SemVer Tagging & Automated Rollback Verification",
+      summaryMy: "Production release တိုင်းသည် ဘယ် Git commit SHA မှ ထွက်လာသလဲ 100% trace လိုက်နိုင်ရမည်ဖြစ်ပြီး၊ rollback procedure ကို incident မဖြစ်ခင်ကတည်းက ပုံမှန် drill စမ်းသပ်ထားရမည်။",
+      deepDiveMy: [
+        "**Semantic Versioning (`vMAJOR.MINOR.PATCH`):** Breaking API change = MAJOR, backward-compatible feature = MINOR, bugfix = PATCH။ Container image များကို `v1.4.2` + `sha-a1b2c3d` နှစ်မျိုးလုံး tag တွဲတင်ပြီး immutable tag retention ဖွင့်ပါ။",
+        "**Artifact Promotion:** Dev/Staging တွင် စမ်းပြီးသော exact `@sha256:...` digest ကိုသာ Production deploy manifest ထဲ ထည့်ပါ (rebuilding from source during prod deploy သည် dependency drift ဖြစ်စေသည်)။",
+        "**Rollback Drill:** Rollback ကို စာရွက်ပေါ်မှာသာ မထားဘဲ staging တွင် `v2 -> v1` rollback + database backward-compatibility ကို ပုံမှန် စမ်းသပ်ပါ။",
+      ],
+      keyPointsMy: [
+        "Tag immutable releases with both SemVer (`v1.4.2`) and exact Git commit SHA.",
+        "Promote the tested artifact digest across environments instead of rebuilding for production.",
+        "Test rollback paths regularly; an untested rollback plan fails during outages.",
+      ],
+    },
+    {
+      id: "ci-m6",
+      code: "CI.6",
+      titleEn: "CI/CD Supply-Chain Security Hardening (DevSecOps)",
+      titleMy: "SHA Action Pinning, pull_request_target Trap, SAST/DAST/Secret Gates, SLSA & Protected Envs",
+      summaryMy: "Modern supply-chain attacks (SolarWinds, Codecov, tj-actions) များသည် CI/CD pipelines များကို တိုက်ရိုက်ပစ်မှတ်ထားသည်။ Production pipelines တိုင်းတွင် အောက်ပါ hardening controls များ မဖြစ်မနေ ပါဝင်ရမည်။",
+      diagram: () => <CicdHardeningDiagram />,
+      deepDiveMy: [
+        "**40-Char Commit SHA Pinning:** Third-party GitHub Actions များကို `@v4` (tag ကို attacker က ပြန်ရွှေ့နိုင်) အစား `uses: actions/checkout@<40-char-sha> # v4.2.2` ဖြင့် pin လုပ်ပြီး Dependabot/Renovate ဖြင့် auto-update လုပ်ပါ။",
+        "**`pull_request_target` Pwn Request Trap:** `pull_request_target` သည် base repo ၏ write token နှင့် secrets များကို ရရှိသဖြင့် fork PR code ကို checkout လုပ်၍ `npm install` / `make` run မိပါက secrets အားလုံး ခိုးယူခံရမည် — untrusted PRs အတွက် `pull_request` (read-only, no secrets) ကိုသာ သုံးပါ။",
+        "**Layered Security Gates:** (1) Secret Scanning (`gitleaks`/`trufflehog`), (2) SAST (`CodeQL`/`Semgrep`), (3) SCA & Container CVE Scan (`Trivy` with `--exit-code 1 --severity CRITICAL,HIGH`), (4) SLSA Provenance / Cosign image signing။",
+        "**Protected Environments & Ephemeral Runners:** GitHub `production` environment တွင် `Required reviewers`, `Deployment branches: main only`, နှင့် self-hosted runners သုံးပါက ephemeral (single-job auto-destroy) + egress firewall ခံထားပါ။",
+      ],
+      warningMy: "Never combine `on: pull_request_target` with checking out and executing untrusted PR head code (`github.event.pull_request.head.sha`) — this is the #1 CI/CD secret exfiltration vulnerability!",
+      keyPointsMy: [
+        "Pin third-party actions to full 40-char commit SHAs, not mutable version tags.",
+        "Never execute untrusted fork code under `pull_request_target` with access to repo secrets.",
+        "Enforce Gitleaks + SAST + Trivy CVE gates, SLSA provenance, and Protected Production Environments.",
       ],
     },
   ],
@@ -386,6 +471,48 @@ export const CICD_COURSE: CourseTrack = {
         "Recreate (Downtime) Deployment": "Old version အားလုံးပိတ်ပြီးမှ new version ဖွင့်၍ downtime ဖြစ်သည်။",
         "Manual FTP Upload": "Unautomated, error-prone deploy နည်းဟောင်းဖြစ်သည်။",
         "Single-Stage Build": "Container build technique ဖြစ်ပြီး deployment strategy မဟုတ်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QCI.4",
+      type: "spot-the-bug",
+      conceptIds: ["ch11.basics"],
+      sectionRef: "CI.6",
+      promptMy: "Public repository ၏ workflow တစ်ခုတွင် `on: pull_request_target` ဖြင့် `actions/checkout` ကို `ref: ${{ github.event.pull_request.head.sha }}` ဟု ချိန်၍ `npm test` run ထားသည်။ ၎င်းသည် အဘယ်ကြောင့် critical security vulnerability ဖြစ်သနည်း။",
+      options: [
+        "pull_request_target သည် repo secrets နှင့် write token ပါရှိနေသဖြင့် fork attacker က PR ထဲ malicious test script ထည့်၍ secrets ခိုးယူနိုင်သည်",
+        "npm test သည် Linux runner ပေါ်တွင် မ run နိုင်သောကြောင့်",
+        "YAML syntax error ဖြစ်သောကြောင့်",
+        "GitHub Actions cache မအလုပ်လုပ်တော့သောကြောင့်"
+      ],
+      answer: "pull_request_target သည် repo secrets နှင့် write token ပါရှိနေသဖြင့် fork attacker က PR ထဲ malicious test script ထည့်၍ secrets ခိုးယူနိုင်သည်",
+      explainMy: "Untrusted fork code ကို run ရန် secrets မပါသော `on: pull_request` (read-only token) ကိုသာ အမြဲသုံးရမည်။",
+      distractorWhyMy: {
+        "npm test သည် Linux runner ပေါ်တွင် မ run နိုင်သောကြောင့်": "Runner capability ပြဿနာမဟုတ်ဘဲ privilege escalation / secret exfiltration bug ဖြစ်သည်။",
+        "YAML syntax error ဖြစ်သောကြောင့်": "Valid YAML ဖြစ်သော်လည်း အလွန်အန္တရာယ်များသော security flaw ဖြစ်သည်။",
+        "GitHub Actions cache မအလုပ်လုပ်တော့သောကြောင့်": "Cache နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QCI.5",
+      type: "mcq",
+      conceptIds: ["ch11.basics"],
+      sectionRef: "CI.6",
+      promptMy: "Third-party GitHub Action တစ်ခုကို supply-chain tag-hijacking attack မှ ကာကွယ်ရန် အလုံခြုံဆုံး pin လုပ်နည်းမှာ အဘယ်နည်း။",
+      options: [
+        "uses: org/action@<full-40-char-commit-sha> (immutable commit SHA ဖြင့် pin လုပ်ခြင်း)",
+        "uses: org/action@main",
+        "uses: org/action@v1 (mutable major tag)",
+        "uses: org/action@latest"
+      ],
+      answer: "uses: org/action@<full-40-char-commit-sha> (immutable commit SHA ဖြင့် pin လုပ်ခြင်း)",
+      explainMy: "Git tags (`@v1`) နှင့် branches (`@main`) များကို maintainer account compromised ဖြစ်လျှင် force-push ပြောင်းနိုင်သော်လည်း 40-char Git commit SHA သည် immutable ဖြစ်သည်။",
+      distractorWhyMy: {
+        "uses: org/action@main": "Branch tip သည် အချိန်မရွေး ပြောင်းနိုင်၍ အန္တရာယ်အများဆုံးဖြစ်သည်။",
+        "uses: org/action@v1 (mutable major tag)": "Tag hijacking (e.g. tj-actions incident) တွင် mutable tags များကို attacker က ပြန်ရွှေ့ခဲ့သည်။",
+        "uses: org/action@latest": "Unpinned mutable reference ဖြစ်သည်။"
       },
       difficulty: "core",
     },

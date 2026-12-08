@@ -163,6 +163,54 @@ function AwsFinOpsDiagram() {
   );
 }
 
+const AWS_HARDEN_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. Perimeter & Identity",
+    tag: "GUARDRAILS",
+    tagTone: "danger",
+    heading: "Root Hardware MFA + Org SCPs + S3 Block Public Access + TLS-Only Explicit Deny",
+    bodyMy: "AWS Organization SCP ဖြင့် account အားလုံးတွင် CloudTrail ပိတ်ခွင့်မပြုခြင်း၊ region ကန့်သတ်ခြင်းတို့ လုပ်ထားပြီး S3 Account-Level Block Public Access နှင့် `aws:SecureTransport=false` Explicit Deny ကို အမြဲဖွင့်ထားပါ။",
+    kpis: [{ label: "Org Guardrail", value: "SCP Explicit Deny", tone: "danger" }, { label: "S3 Default", value: "Block Public + TLS Only" }],
+    diffs: [{ kind: "err", symbol: "!", text: "EC2 IMDSv1 ကို ပိတ်၍ IMDSv2 (`HttpTokens=required`, `HopLimit=1`) ကို enforce လုပ်မှ SSRF credential theft မှ ကာကွယ်နိုင်မည်" }],
+  },
+  {
+    shortLabel: "2. Encryption & Detection",
+    tag: "DEFENSE IN DEPTH",
+    tagTone: "ok",
+    heading: "KMS Envelope Encryption + Secrets Manager Auto-Rotation + GuardDuty + Security Hub",
+    bodyMy: "EBS, RDS, S3 အားလုံးတွင် KMS encryption at rest ဖွင့်ပြီး DB passwords များကို Secrets Manager ဖြင့် auto-rotate လုပ်ပါ။ GuardDuty (threat detection) နှင့် Security Hub (CIS AWS Benchmark) ဖြင့် continuous audit လုပ်သည်။",
+    kpis: [{ label: "Data", value: "KMS + Auto-Rotate", tone: "ok" }, { label: "Threat Intel", value: "GuardDuty + SecHub" }],
+    diffs: [{ kind: "add", symbol: "+", text: "SSH Port 22 (0.0.0.0/0) ကို လုံးဝမဖွင့်ဘဲ AWS Systems Manager (SSM Session Manager) ဖြင့် keyless private access သုံးပါ" }],
+  },
+];
+
+function AwsHardeningDiagram() {
+  return (
+    <DiagramStage
+      title="AwsHardeningDiagram — AWS Cloud Security Hardening Baseline (CIS Benchmark)"
+      sectionRef="A.6"
+      steps={AWS_HARDEN_STEPS}
+      renderDiagram={(step) => (
+        <svg viewBox="0 0 760 195" role="img" aria-label="AWS cloud security hardening layers">
+          {[
+            { t: "1. Org & IAM", s: "Root MFA · SCPs · STS", x: 20, hi: step === 0 },
+            { t: "2. Compute/Net", s: "IMDSv2 · SSM (No :22)", x: 205, hi: step === 0 },
+            { t: "3. Data Protect", s: "KMS · S3 TLS · Secrets", x: 390, hi: step === 1 },
+            { t: "4. Detect/Audit", s: "CloudTrail · GuardDuty", x: 575, hi: step === 1 },
+          ].map((b, i) => (
+            <g key={b.t} transform={`translate(${b.x}, 48)`}>
+              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              {i < 3 ? <line x1="165" y1="46" x2="185" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
 export const AWS_COURSE: CourseTrack = {
   id: "aws",
   number: "05",
@@ -240,6 +288,43 @@ export const AWS_COURSE: CourseTrack = {
       keyPointsMy: [
         "CloudTrail = API audit ('who did what'); CloudWatch = metrics, logs, and alarms.",
         "Always enable S3 Block Public Access, KMS encryption at rest, and AWS Billing Budgets.",
+      ],
+    },
+    {
+      id: "aws-m5",
+      code: "A.5",
+      titleEn: "Backup, Disaster Recovery (RTO/RPO) & Route 53 Routing",
+      titleMy: "RTO vs RPO, DR Strategies (Backup/Pilot Light/Warm Standby/Active-Active) & Route 53",
+      summaryMy: "Region outage သို့ ransomware incident ဖြစ်ချိန် business continuity ထိန်းနိုင်ရန် RTO/RPO targets များနှင့် ကိုက်ညီသော AWS Backup နှင့် Route 53 failover architecture ဒီဇိုင်းဆွဲနည်း။",
+      deepDiveMy: [
+        "**RPO (Recovery Point Objective):** Data ဘယ်လောက်အချိန်စာ အများဆုံး ဆုံးရှုံးခံနိုင်သလဲ (backup frequency)။ **RTO (Recovery Time Objective):** System ဘယ်လောက်မြန်မြန် ပြန်တက်ရမလဲ (downtime budget)။",
+        "**4 AWS DR Patterns (Cost & Speed Tradeoff):** (1) Backup & Restore (hours, cheapest), (2) Pilot Light (core DB replicated, compute off), (3) Warm Standby (scaled-down live stack), (4) Multi-Site Active-Active (near-zero RTO/RPO, highest cost)။",
+        "**Route 53 Routing Policies:** `Failover` (Primary/Secondary health-check), `Weighted` (Canary DNS split), `Latency` (lowest-latency region), `Geolocation` (compliance routing)။",
+      ],
+      keyPointsMy: [
+        "RPO measures acceptable data loss window; RTO measures acceptable recovery time.",
+        "Choose DR tier (Backup -> Pilot Light -> Warm Standby -> Active-Active) based on business RTO/RPO budget.",
+        "Use AWS Backup Vault Lock (WORM) so even compromised admin creds cannot delete backups.",
+      ],
+    },
+    {
+      id: "aws-m6",
+      code: "A.6",
+      titleEn: "AWS Cloud Security Hardening (CIS Benchmark Baseline)",
+      titleMy: "Root MFA + Org SCPs, IMDSv2 (SSRF Defense), SSM No-SSH, S3 TLS-Only, KMS & GuardDuty",
+      summaryMy: "Cloud security breaches 90% ကျော်သည် misconfigurations (public S3, open port 22, leaked IAM keys, IMDSv1 SSRF) ကြောင့် ဖြစ်သည်။ AWS Production account တိုင်းတွင် မဖြစ်မနေ ချမှတ်ရမည့် hardening baseline ဖြစ်သည်။",
+      diagram: () => <AwsHardeningDiagram />,
+      deepDiveMy: [
+        "**Account & Identity Guardrails:** Root user တွင် Hardware MFA ဖွင့်၍ access keys 0 ထားပါ; AWS Organizations **SCP (Service Control Policies)** ဖြင့် CloudTrail ပိတ်ခွင့်မပြုခြင်းနှင့် ခွင့်မပြုသော AWS Regions များကို Explicit Deny လုပ်ပါ။",
+        "**EC2 IMDSv2 & Zero-SSH (SSM):** Instance Metadata Service တွင် **IMDSv2 (`HttpTokens=required`, `HopLimit=1`)** ကို enforce လုပ်ခြင်းဖြင့် web app SSRF vulnerability မှတစ်ဆင့် IAM role credentials ခိုးယူခံရခြင်းကို ကာကွယ်ပါ။ SSH Port 22 (`0.0.0.0/0`) မဖွင့်ဘဲ **AWS Systems Manager (SSM Session Manager)** ဖြင့် IAM-audited private access သုံးပါ။",
+        "**Data Protection:** Account-level S3 Block Public Access ON, S3 Bucket Policy တွင် `aws:SecureTransport: false` Explicit Deny, EBS/RDS/S3 default KMS encryption at rest, နှင့် DB credentials အတွက် **Secrets Manager Auto-Rotation** ဖွင့်ပါ။",
+        "**Continuous Detection:** Multi-Region **CloudTrail** (log file validation ON), **Amazon GuardDuty** (ML threat detection for anomalous IAM/DNS/crypto-mining), နှင့် **AWS Security Hub** (CIS AWS Foundations Benchmark automated checks) ဖွင့်ထားပါ။",
+      ],
+      warningMy: "Never leave Security Group port 22/3389 open to `0.0.0.0/0`, and always enforce EC2 IMDSv2 (`HttpTokens=required`) to block SSRF IAM credential theft!",
+      keyPointsMy: [
+        "Enforce EC2 IMDSv2 (HopLimit=1) to prevent SSRF metadata credential theft, and use SSM instead of public SSH.",
+        "Lock down S3 with Account Block Public Access + Explicit Deny on `aws:SecureTransport=false`.",
+        "Enable Multi-Region CloudTrail, GuardDuty, Security Hub, and KMS + Secrets Manager auto-rotation.",
       ],
     },
   ],
@@ -395,6 +480,48 @@ export const AWS_COURSE: CourseTrack = {
         "Amazon S3 Glacier": "Cold archive object storage ဖြစ်သည်။",
         "AWS Auto Scaling": "Compute capacity scaling service ဖြစ်သည်။",
         "Amazon Route 53": "Managed DNS service ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QA.5",
+      type: "mcq",
+      conceptIds: ["ch09.routing"],
+      sectionRef: "A.6",
+      promptMy: "EC2 instance ပေါ်ရှိ web application တွင် SSRF vulnerability ရှိနေပါက attacker က `http://169.254.169.254/latest/meta-data/iam/security-credentials/` မှ IAM Role credentials ခိုးယူခြင်းကို ကာကွယ်ရန် အထိရောက်ဆုံး AWS hardening setting မှာ အဘယ်နည်း။",
+      options: [
+        "EC2 Instance Metadata Service တွင် IMDSv2 ကို enforce လုပ်ခြင်း (HttpTokens=required, HttpPutResponseHopLimit=1)",
+        "EC2 instance ကို Public IP ပေးခြင်း",
+        "S3 Lifecycle rule ထည့်ခြင်း",
+        "CloudWatch dashboard ဆောက်ခြင်း"
+      ],
+      answer: "EC2 Instance Metadata Service တွင် IMDSv2 ကို enforce လုပ်ခြင်း (HttpTokens=required, HttpPutResponseHopLimit=1)",
+      explainMy: "IMDSv2 သည် session-oriented PUT request (`X-aws-ec2-metadata-token-ttl-seconds` header) နှင့် token လိုအပ်သဖြင့် simple GET-based SSRF နှင့် misconfigured reverse-proxy forwarding တို့ဖြင့် metadata credentials ခိုးမရတော့ပါ။",
+      distractorWhyMy: {
+        "EC2 instance ကို Public IP ပေးခြင်း": "Attack surface ကိုသာ ပိုကြီးစေသည်။",
+        "S3 Lifecycle rule ထည့်ခြင်း": "Storage cost optimization သာဖြစ်သည်။",
+        "CloudWatch dashboard ဆောက်ခြင်း": "Monitoring UI ဖြစ်ပြီး SSRF ကို မတားဆီးနိုင်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QA.6",
+      type: "mcq",
+      conceptIds: ["ch09.routing"],
+      sectionRef: "A.6",
+      promptMy: "Private Subnet ထဲရှိ Rocky Linux EC2 instances များသို့ public IP မပေးဘဲ၊ Bastion host မလိုဘဲ၊ SSH Port 22 လုံးဝမဖွင့်ဘဲ IAM-audited shell access ဝင်ရောက်ရန် AWS recommended နည်းလမ်းမှာ အဘယ်နည်း။",
+      options: [
+        "AWS Systems Manager (SSM Session Manager) နှင့် IAM Role + VPC Interface Endpoints သုံးခြင်း",
+        "Security Group တွင် Port 22 ကို 0.0.0.0/0 ဖွင့်ပေးခြင်း",
+        "Private key (.pem) ကို S3 public bucket ထဲ တင်ထားခြင်း",
+        "NACL rules အားလုံး ဖျက်ပစ်ခြင်း"
+      ],
+      answer: "AWS Systems Manager (SSM Session Manager) နှင့် IAM Role + VPC Interface Endpoints သုံးခြင်း",
+      explainMy: "SSM Session Manager သည် inbound port 22 လုံးဝမလိုဘဲ TLS outbound connection မှတစ်ဆင့် IAM-controlled, CloudTrail/CloudWatch-logged shell access ပေးသည်။",
+      distractorWhyMy: {
+        "Security Group တွင် Port 22 ကို 0.0.0.0/0 ဖွင့်ပေးခြင်း": "CIS AWS Benchmark violation ဖြစ်ပြီး brute-force bots များ၏ ပစ်မှတ်ဖြစ်သည်။",
+        "Private key (.pem) ကို S3 public bucket ထဲ တင်ထားခြင်း": "Critical credential exposure ဖြစ်သည်။",
+        "NACL rules အားလုံး ဖျက်ပစ်ခြင်း": "Subnet level တွင် default deny ဖြစ်သွား၍ traffic အားလုံး ပြတ်တောက်မည်။"
       },
       difficulty: "core",
     },

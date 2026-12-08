@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { BeyondBook, Warning } from "../components";
 import { LabRunner } from "../engine/lab";
 import { QuizEngine } from "../engine/quiz";
@@ -9,10 +9,21 @@ import { COURSE_TRACKS } from "../courses";
 type CourseTab = "read" | "labs" | "quiz" | "exam";
 
 export function CoursePage() {
-  const { courseId } = useParams<{ courseId: string }>();
+  const { courseId, moduleId } = useParams<{ courseId: string; moduleId?: string }>();
+  const navigate = useNavigate();
   const course = COURSE_TRACKS.find((c) => c.slug === courseId);
   const [tab, setTab] = useState<CourseTab>("read");
-  const [activeModIdx, setActiveModIdx] = useState<number>(0);
+
+  useEffect(() => {
+    setTab("read");
+  }, [courseId, moduleId]);
+
+  const activeModIdx = useMemo(() => {
+    if (!course) return 0;
+    if (!moduleId) return 0;
+    const found = course.modules.findIndex((m) => m.id === moduleId);
+    return found >= 0 ? found : 0;
+  }, [course, moduleId]);
 
   const tracesById = useMemo(() => {
     const map = new Map<string, CommandTrace>();
@@ -85,7 +96,7 @@ export function CoursePage() {
               <button
                 key={mod.id}
                 type="button"
-                className={`icon-btn`}
+                className="icon-btn"
                 style={
                   idx === safeModIdx
                     ? {
@@ -96,7 +107,7 @@ export function CoursePage() {
                       }
                     : undefined
                 }
-                onClick={() => setActiveModIdx(idx)}
+                onClick={() => navigate(`/course/${course.slug}/${mod.id}`)}
               >
                 {mod.code} · {mod.titleEn}
               </button>
@@ -169,19 +180,23 @@ export function CoursePage() {
                 type="button"
                 className="btn btn-ghost"
                 disabled={safeModIdx === 0}
-                onClick={() => setActiveModIdx((i) => Math.max(0, i - 1))}
+                onClick={() => {
+                  const prev = course.modules[safeModIdx - 1];
+                  if (prev) navigate(`/course/${course.slug}/${prev.id}`);
+                }}
               >
-                ← Previous Module
+                ← Previous Chapter
               </button>
               <button
                 type="button"
                 className="btn btn-ghost"
                 disabled={safeModIdx === course.modules.length - 1}
-                onClick={() =>
-                  setActiveModIdx((i) => Math.min(course.modules.length - 1, i + 1))
-                }
+                onClick={() => {
+                  const next = course.modules[safeModIdx + 1];
+                  if (next) navigate(`/course/${course.slug}/${next.id}`);
+                }}
               >
-                Next Module →
+                Next Chapter →
               </button>
             </div>
           </article>

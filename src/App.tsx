@@ -1,6 +1,6 @@
 import { MDXProvider } from "@mdx-js/react";
 import { useEffect, useState } from "react";
-import { HashRouter, Link, Route, Routes } from "react-router-dom";
+import { HashRouter, Link, NavLink, Route, Routes } from "react-router-dom";
 import {
   BeyondBook,
   ChapterSidebar,
@@ -91,18 +91,68 @@ export function App() {
               </Link>
             </div>
             <div className="nav-cluster">
-              <nav aria-label="Primary navigation">
+              <nav aria-label="Course tracks navigation">
                 <ul className="nav-links">
                   <li>
-                    <Link to="/">01.chapters</Link>
+                    <NavLink
+                      to="/"
+                      end
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      01.Linux
+                    </NavLink>
                   </li>
                   <li>
-                    <Link to="/chapter/ch04-disks-and-filesystems">
-                      02.ch04-gold
-                    </Link>
+                    <NavLink
+                      to="/course/git/git-m1"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      02.Git
+                    </NavLink>
                   </li>
                   <li>
-                    <Link to="/exams">03.cert-exams</Link>
+                    <NavLink
+                      to="/course/docker/doc-m1"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      03.Docker
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink
+                      to="/course/cicd/ci-m1"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      04.CI/CD
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink
+                      to="/course/aws/aws-m1"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      05.AWS
+                    </NavLink>
+                  </li>
+                  <li>
+                    <NavLink
+                      to="/exams"
+                      style={({ isActive }) =>
+                        isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
+                      }
+                    >
+                      Exams
+                    </NavLink>
                   </li>
                 </ul>
               </nav>
@@ -128,6 +178,7 @@ export function App() {
                 <Route path="/" element={<HomePage />} />
                 <Route path="/chapter/:slug" element={<ChapterPage />} />
                 <Route path="/course/:courseId" element={<CoursePage />} />
+                <Route path="/course/:courseId/:moduleId" element={<CoursePage />} />
                 <Route path="/exams" element={<ExamsPage />} />
               </Routes>
             </main>

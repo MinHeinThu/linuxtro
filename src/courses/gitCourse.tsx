@@ -281,6 +281,48 @@ export const GIT_COURSE: CourseTrack = {
         "Never commit secrets — once pushed to Git history, rotate the credential immediately.",
       ],
     },
+    {
+      id: "git-m5",
+      code: "G.5",
+      titleEn: "Worktrees, Submodules, Stash & Release Tagging",
+      titleMy: "git worktree, Submodules, Annotated Tags နှင့် Multi-Branch Context Switching",
+      summaryMy: "Production hotfix လုပ်နေစဉ် feature branch အလုပ်မပျက်စေရန် `git worktree` နှင့် semantic release versioning (`v1.2.0` annotated tags) ကို စနစ်တကျ သုံးနည်း။",
+      deepDiveMy: [
+        "**`git worktree add ../hotfix-dir main`:** Repo ကို ထပ် clone မလုပ်ဘဲ branch ၂ ခုကို directory ၂ ခုတွင် တစ်ပြိုင်နက် ဖွင့်အလုပ်လုပ်နိုင်သည် (`git stash` ထက် ပိုသန့်ရှင်းသည်)။",
+        "**Annotated vs Lightweight Tags:** Production release များအတွက် author/date/message/signature ပါသော annotated tag (`git tag -a v1.2.0 -m 'Release 1.2.0'`) ကိုသာ သုံးပါ။",
+        "**Submodules (`git submodule update --init --recursive`):** အခြား repo ၏ exact commit SHA ကို ချိတ်သုံးနိုင်သော်လည်း CI clone တွင် `--recursive` မေ့တတ်၍ သတိထားရမည်။",
+      ],
+      commands: [
+        { cmd: "git worktree add ../repo-hotfix main && git worktree list", noteMy: "Main branch ကို သီးခြား working directory တွင် ဖွင့်၍ hotfix လုပ်ခြင်း" },
+        { cmd: "git tag -a v1.0.0 -m 'Production release 1.0.0' && git push origin v1.0.0", noteMy: "Annotated release tag ဖန်တီးပြီး remote သို့ push လုပ်ခြင်း" },
+      ],
+      keyPointsMy: [
+        "Use `git worktree` for parallel branch work without stashing.",
+        "Always use annotated (`-a`) or signed (`-s`) tags for production releases.",
+      ],
+    },
+    {
+      id: "git-m6",
+      code: "G.6",
+      titleEn: "Git Security Hardening (Signing, Branch Protection & Secret Scrubbing)",
+      titleMy: "SSH/GPG Commit Signing, Branch Protection Rules နှင့် Secret Leak Prevention/Rotation",
+      summaryMy: "Git သည် supply-chain security ၏ ပထမဆုံးခံတပ်ဖြစ်သည်။ Unsigned commits, unreviewed pushes to `main`, နှင့် leaked API keys များကို စနစ်တကျ ပိတ်ဆို့ကာကွယ်ရမည်။",
+      deepDiveMy: [
+        "**SSH Commit & Tag Signing:** `git config --global gpg.format ssh`, `user.signingkey ~/.ssh/id_ed25519.pub`, `commit.gpgsign true` ဖွင့်ထားခြင်းဖြင့် commit author spoofing ကို ကာကွယ်နိုင်သည်။",
+        "**Branch Protection Rules (`main`):** Direct push ပိတ်, PR approval ≥ 1, CI status checks pass, force-push & deletion block, နှင့် signed commits require ဖွင့်ထားရမည်။",
+        "**Secret Leak Response:** Secret တစ်ခု `git push` ပါသွားပါက (1) **ချက်ချင်း credential revoke/rotate လုပ်ပါ** (history ဖျက်ရုံဖြင့် မလုံခြုံ!), (2) ထို့နောက် `git filter-repo --invert-paths` ဖြင့် history သန့်ရှင်းပြီး `gitleaks` pre-commit hook တပ်ဆင်ပါ။",
+      ],
+      commands: [
+        { cmd: "git config --global gpg.format ssh && git config --global commit.gpgsign true", noteMy: "SSH key ဖြင့် commit တိုင်းကို အလိုအလျောက် cryptographic sign လုပ်ခြင်း" },
+        { cmd: "git log --show-signature -n 5", noteMy: "Commits များ၏ cryptographic signature မှန်ကန်မှု စစ်ဆေးခြင်း" },
+      ],
+      warningMy: "Deleting a leaked AWS key or password in a new commit does NOT remove it from Git history — attackers scan public/private git blobs continuously. ALWAYS revoke/rotate the leaked credential FIRST!",
+      beyondMy: "Enterprise SRE teams enforce `CODEOWNERS` on `.github/workflows/`, `terraform/`, and `k8s/` directories so security-critical infrastructure changes require senior platform review.",
+      keyPointsMy: [
+        "Enable SSH/GPG commit signing and enforce branch protection + CODEOWNERS on `main`.",
+        "If a secret is pushed to Git, consider it permanently compromised: revoke & rotate immediately.",
+      ],
+    },
   ],
   traces: [
     {

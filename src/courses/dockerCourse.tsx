@@ -263,6 +263,46 @@ export const DOCKER_COURSE: CourseTrack = {
         "Use `healthcheck` + `condition: service_healthy` for reliable startup ordering.",
       ],
     },
+    {
+      id: "doc-m5",
+      code: "D.5",
+      titleEn: "Registries, Digest Pinning & Production Troubleshooting",
+      titleMy: "OCI Registries, Immutable @sha256 Digest Pinning နှင့် Container Debugging",
+      summaryMy: "Running container crash ဖြစ်ခြင်း၊ OOMKilled (Exit 137) ဖြစ်ခြင်း၊ နှင့် network connectivity ပြဿနာများကို production တွင် စနစ်တကျ debug လုပ်နည်း။",
+      deepDiveMy: [
+        "**Exit Code Triage:** `Exit 0` = clean exit; `Exit 1` = app error; `Exit 137` (`128 + 9 SIGKILL`) = OOMKilled (memory limit ကျော်) သို့ `docker kill`; `Exit 143` (`128 + 15 SIGTERM`) = graceful stop။",
+        "**Immutable Digest Pinning:** Tag (`alpine:3.20`) သည် mutable ဖြစ်နိုင်သော်လည်း `alpine:3.20@sha256:...` digest သည် cryptographic content hash ဖြစ်၍ supply-chain tampering မဖြစ်နိုင်ပါ။",
+        "**Live Debugging:** `podman logs --tail 100 -f <id>`, `podman inspect <id>` (OOMKilled/IP/Mounts စစ်), `podman stats` (CPU/RAM live), `podman exec -it <id> sh`။",
+      ],
+      commands: [
+        { cmd: "podman inspect --format '{{.State.ExitCode}} OOM={{.State.OOMKilled}}' <container>", noteMy: "Container ရပ်သွားရခြင်းမှာ OOMKill ဟုတ်မဟုတ် တိုက်ရိုက်စစ်ဆေးခြင်း" },
+      ],
+      keyPointsMy: [
+        "Exit 137 usually means OOMKilled (`128 + SIGKILL`); check `inspect` and cgroup memory limits.",
+        "Pin base images by `@sha256:...` digest for reproducible, tamper-proof builds.",
+      ],
+    },
+    {
+      id: "doc-m6",
+      code: "D.6",
+      titleEn: "Container Security Hardening (Rootless, Seccomp, SBOM & Cosign)",
+      titleMy: "Defense-in-Depth Hardening: Rootless Podman, Seccomp, SELinux, Trivy CVE & Image Signing",
+      summaryMy: "Container security သည် Dockerfile တစ်ခုတည်းမဟုတ်ဘဲ Host OS + Build + Registry + Runtime အလွှာ ၄ ခုလုံးကို ကာကွယ်ရသော defense-in-depth စနစ်ဖြစ်သည်။",
+      deepDiveMy: [
+        "**Runtime Isolation:** Rootless Podman + `USER 10001` + `--read-only` + `--cap-drop=ALL` + `--security-opt=no-new-privileges:true` + default Seccomp profile (blocks ~44 dangerous syscalls like `kexec_load`, `mount`, `ptrace`)။",
+        "**Resource Quotas (DoS Prevention):** `--memory=512m --cpus=1 --pids-limit=100` သတ်မှတ်ထားခြင်းဖြင့် fork-bomb သို့ memory leak ကြောင့် host node တစ်ခုလုံး crash မဖြစ်အောင် ကာကွယ်ပေးသည်။",
+        "**Supply-Chain Verification:** Build ပြီးတိုင်း `trivy image --severity HIGH,CRITICAL --exit-code 1` ဖြင့် CVE gate စစ်ပြီး **SBOM** (Syft/SPDX) ထုတ်ကာ **Cosign (Sigstore)** ဖြင့် image ကို sign လုပ်ပါ။",
+      ],
+      commands: [
+        { cmd: "podman run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --pids-limit=100 --memory=256m alpine:3.20 id", noteMy: "Production hardened runtime flags အပြည့်အစုံဖြင့် container run ခြင်း" },
+      ],
+      warningMy: "Never pass secrets via `ARG` or `ENV` in a Dockerfile (visible in `docker history` and `inspect`). Use BuildKit `--mount=type=secret` at build time and runtime secret managers/tmpfs mounts.",
+      beyondMy: "On Rocky Linux, keep SELinux in `Enforcing` mode (`container_t` MCS labels) — it prevents a compromised container from reading other containers' volumes even if a UID mapping bug occurs.",
+      keyPointsMy: [
+        "Combine non-root USER, `--cap-drop=ALL`, `--read-only`, `--pids-limit`, and SELinux enforcing.",
+        "Scan images with Trivy, generate SBOMs, and sign images with Cosign before production.",
+      ],
+    },
   ],
   traces: [
     {
