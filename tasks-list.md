@@ -117,7 +117,7 @@
   `feat(ch15): add build factory 3d, make/ldd labs, and quizzes`
 - [x] **T9.16** — Chapter 16: Compiling Software from C Source (`ch16-compiling-c`)  
   `feat(ch16): add configure/patch scenes, build labs, and quizzes`
-- [ ] **T9.17** — Chapter 17: Virtualization (`ch17-virtualization`)  
+- [x] **T9.17** — Chapter 17: Virtualization (`ch17-virtualization`)  
   `feat(ch17): add vm vs container 3d, overlay layers 3d, labs, and quizzes`
 
 ---

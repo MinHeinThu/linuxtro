@@ -1,0 +1,132 @@
+import { Warning } from "../../components/Warning";
+import { BeyondBook } from "../../components/BeyondBook";
+import { SectionRef } from "../../components/SectionRef";
+import { TermTooltip } from "../../components/TermTooltip";
+import {
+  Chapter17VmHeroScene,
+  Chapter17OverlayHeroScene,
+} from "./scenes";
+import {
+  TrapAndEmulate,
+  DockerBuildSteps,
+  BridgeNetwork,
+  PidNamespace,
+} from "./scenes2d";
+
+## 17.1 Virtual Machines <SectionRef section="17.1" />
+
+Virtualization ၏ အဓိကရည်ရွယ်ချက်မှာ system များစွာကို တစ်ခုနှင့်တစ်ခု မတိုက်ခိုက်စေဘဲ **isolated environments** များအဖြစ် run နိုင်ရန်ဖြစ်သည်။ Virtual memory က memory ကို isolate လုပ်သကဲ့သို့ **System Virtual Machine (VM)** သည် CPU, RAM, disk, NIC ဟူသော machine hardware တစ်ခုလုံးကို software ဖြင့် virtualize လုပ်ပြီး ကိုယ်ပိုင် **Guest OS + Guest Kernel** အပြည့်အစုံ run ပေးသည် (pure software **emulator** ထက် hardware-assisted VM က အဆများစွာ ပိုမြန်သည်)။
+
+<Chapter17VmHeroScene />
+
+### 17.1.1 Hypervisors <SectionRef section="17.1.1" />
+
+VMs များကို စီမံခန့်ခွဲသော software ကို <TermTooltip term="hypervisor (VMM)" meaningMy="Host hardware ပေါ်တွင် Guest VMs များစွာကို ခွဲဝေ run ပေးသော Virtual Machine Monitor (Type 1 bare-metal vs Type 2 hosted)" sectionRef="17.1.1" /> ဟု ခေါ်ပြီး ၂ မျိုးရှိသည်-
+
+- **Type 1 Hypervisor (Bare-Metal):** Hardware ပေါ်တွင် OS တစ်ခုကဲ့သို့ တိုက်ရိုက် run သည် (ဥပမာ **Xen**, KVM/Cloud platforms — AWS/GCP/Azure instances အားလုံး Type 1 hypervisor ပေါ်တွင် run နေသည်)။
+- **Type 2 Hypervisor (Hosted):** ပုံမှန် host OS (Linux/macOS/Windows) ပေါ်တွင် application တစ်ခုအဖြစ် run သည် (ဥပမာ **VirtualBox**, CLI tool `VBoxManage`)။
+- Hypervisor ကို run ထားသောစက်ကို **Host** ဟုခေါ်ပြီး အတွင်းမှ VM ကို **Guest** ဟု ခေါ်သည်။
+
+### 17.1.2 Hardware in a Virtual Machine <SectionRef section="17.1.2" />
+
+- **Paravirtualization:** Strict device I/O emulation သည် နှေးကွေးသဖြင့် guest kernel driver က hypervisor နှင့် တိုက်ရိုက်စကားပြောသော **paravirtualization** (ဥပမာ cloud Xen virtual disk `/dev/xvd*`, KVM `virtio` `/dev/vd*`) ကို သုံးကြသည်။
+- **CPU Modes (`Trap-and-Emulate` vs `VT-x`/`AMD-V`):** ရှေး x86 VMs များတွင် guest kernel သည် user mode (privilege ring) တွင် run ၍ restricted instruction ခေါ်တိုင်း hypervisor က **trap** ဖမ်းပြီး emulate လုပ်ပေးရသည်။ ခေတ်မီ CPUs များတွင် **Intel VT-x** နှင့် **AMD-V** hardware extensions များ ပါဝင်၍ trap-and-emulate overhead ကို ဖယ်ရှားပေးသည်။
+
+<TrapAndEmulate />
+
+### 17.1.3 Common Uses of Virtual Machines <SectionRef section="17.1.3" />
+
+VMs များကို အဓိကအားဖြင့် (1) **Testing & Trials** (disposable sandbox တွင် distro/code အသစ် စမ်းရန်), (2) **Application Compatibility** (မတူသော OS တစ်ခု run ရန်), နှင့် (3) **Servers & Cloud Services** (AWS/GCP instances) များတွင် အသုံးပြုကြသည်။
+
+### 17.1.4 Drawbacks of Virtual Machines <SectionRef section="17.1.4" />
+
+VMs များသည် strong isolation ပေးသော်လည်း (1) OS + app provisioning ကြာခြင်း (Ansible သုံးလျှင်ပင်), (2) Full Linux kernel/systemd boot နှေးခြင်း, (3) VM တိုင်းတွင် OS security updates (`systemd`, `sshd`) ထိန်းသိမ်းရခြင်း, (4) App library dependency conflicts, နှင့် (5) 1-service-per-VM cloud cost များခြင်းတို့ကြောင့် lightweight **containers** များ ပေါ်ထွက်လာခြင်းဖြစ်သည်။
+
+---
+
+## 17.2 Containers <SectionRef section="17.2" />
+
+Containers များသည် ရှေး Unix isolation features များဖြစ်သော **`chroot()` jail** (process ၏ root directory `/` ကို ပြောင်းပိတ်ခြင်း) နှင့် **`rlimit`** (resource limits) တို့မှ ဆင့်ကဲတိုးတက်လာသော **OS-level virtualization** ဖြစ်သည်။
+
+Container တစ်ခုသည် Linux kernel ၏ features ၄ ခုကို ပေါင်းစပ်၍ process အစုတစ်ခုကို isolate လုပ်သည်-
+1. ကိုယ်ပိုင် **cgroups** (CPU/RAM/I/O limits — Chapter 8)။
+2. ကိုယ်ပိုင် **mount namespace & OverlayFS** (devices နှင့် filesystem isolation)။
+3. ကိုယ်ပိုင် **PID namespace** (host processes များကို မမြင်ရ)။
+4. ကိုယ်ပိုင် **network namespace (`netns`)** (ကိုယ်ပိုင် network interfaces — Chapter 9)။
+
+<Warning title="Book Warning (§17.2) — Containers များသည် Host Linux Kernel တစ်ခုတည်းကို မျှဝေသုံးသည်">
+VM နှင့်မတူဘဲ containers အားလုံးသည် **host ၏ Linux kernel တစ်ခုတည်း (single shared kernel)** ပေါ်တွင် run နေကြသည်။ ထို့ကြောင့် container အတွင်း user-space distro (ဥပမာ Alpine) မတူနိုင်သော်လည်း kernel bug သို့ privileged container misconfiguration သည် host တစ်ခုလုံးကို ထိခိုက်စေနိုင်သည်။
+</Warning>
+
+### 17.2.1 Docker, Podman, and Privileges <SectionRef section="17.2.1" />
+
+- **Docker:** Root privileges ဖြင့် run သော central **`dockerd`** daemon ပေါ် မှီခိုသည် (ခေတ်မီ Docker တွင် rootless mode လည်း ရှိလာသည်)။
+- **Podman (Rocky Linux / RHEL Standard):** Daemon (`dockerd`) လုံးဝမလိုဘဲ normal user ဖြင့် **rootless operation** run နိုင်ပြီး Docker CLI (`podman build`, `podman run`, `podman ps`, `podman images`) နှင့် 100% ကိုက်ညီသည်။
+
+### 17.2.2 A Docker Example <SectionRef section="17.2.2" />
+
+**Image vs Container:** **Image** သည် read-only filesystem layers + metadata template ဖြစ်ပြီး processes များ run နေသော live instance ကို **Container** ဟု ခေါ်သည်။
+
+```dockerfile
+FROM alpine:latest
+RUN apk add bash
+CMD ["/bin/bash"]
+```
+
+- **Build (`docker build -t hlw_test .`):** `RUN` instruction တိုင်းသည် **build time** တွင် temporary **intermediate container** ဖွင့်၍ command run ပြီး filesystem diff ကို **intermediate image layer** အဖြစ် သိမ်းကာ temp container ကို ဖျက်ပစ်သည်။ **`CMD`** သည် runtime (`docker run -it hlw_test`) မှသာ run သည်။
+
+<DockerBuildSteps />
+
+- **PID Namespace:** Container အတွင်း `ps aux` ကြည့်လျှင် `/bin/bash` သည် **PID 1** ဖြစ်နေသော်လည်း host ဘက်မှ ကြည့်လျှင် ပုံမှန် host process (ဥပမာ PID `20189`) တစ်ခုသာ ဖြစ်သည်။
+
+<PidNamespace />
+
+- **OverlayFS (`lowerdir`, `upperdir`, `workdir`):** Container root filesystem သည် read-only `lowerdir` image layers (ညာမှ ဘယ်သို့ ထပ်) ပေါ်တွင် writable **`upperdir`** ကို ထပ်၍ mount ချိတ်ထားသည် (`workdir` သည် driver scratch space ဖြစ်ပြီး mount ချိန် empty ဖြစ်ရမည်; rootless Podman တွင် **`fuse-overlayfs`** သုံးသည်)။
+
+<Chapter17OverlayHeroScene />
+
+- **Container Networking:** Root Docker/Podman သည် host ပေါ်တွင် `docker0` bridge (`172.17.0.0/16`) + **`veth` pair** + **NAT** သုံးပြီး၊ rootless Podman သည် user-space **`tap0`** + **`slirp4netns`** (သို့ `pasta`) forwarding daemon ကို သုံးသည်။
+
+<BridgeNetwork />
+
+- **Operations & Lifecycle (`--rm`, `ps -a`, `--init`):** Process ထွက်သွားသော exited containers များသည် `--rm` မထည့်ပါက disk space ယူကျန်ခဲ့တတ်သဖြင့် `ps -a`, `rm`, `rmi` ဖြင့် သန့်ရှင်းရမည်။ Multi-level child processes များမှ zombie processes မကျန်ခဲ့စေရန် **`--init`** (tiny PID 1 reaper) သို့ multi-service အတွက် `supervisord` သုံးနိုင်သည်။
+
+### 17.2.3 LXC <SectionRef section="17.2.3" />
+
+**LXC (Linux Containers)** သည် Docker ၏ မူလအခြေခံဖြစ်ပြီး app-centric Docker ထက် full-Linux `init` ပါသော **system container** model နှင့် C API flexibility ကို ပေးသည် (default OverlayFS မသုံးဘဲ manual setup ပိုလိုသည်)။ **LXD** သည် LXC အပေါ်တွင် image/network management နှင့် REST API ထပ်ပေါင်းပေးသော manager ဖြစ်သည်။
+
+### 17.2.4 Kubernetes <SectionRef section="17.2.4" />
+
+Machine များစွာပေါ်တွင် containers ရာ/ထောင်ချီကို scheduling, auto-restart, networking, နှင့် graceful rolling updates စီမံပေးသော industry-standard container orchestrator မှာ **Kubernetes** ဖြစ်ပြီး local စမ်းသပ်ရန် **Minikube** ကို သုံးနိုင်သည်။
+
+### 17.2.5 Pitfalls of Containers <SectionRef section="17.2.5" />
+
+Containers များသည် silver bullet မဟုတ်ပါ — (1) Underlying Linux host OS maintenance/cost ရှိနေဆဲဖြစ်ခြင်း, (2) Base images & `upperdir` storage bloat, (3) Shared host CPU/disk bottleneck, (4) **Ephemeral filesystem** (runtime writes ပျောက်သွား၍ persistent DB နှင့် centralized log service သီးခြားလိုခြင်း), (5) Web-server-centric bias, (6) **`:latest` tag** မသုံးဘဲ specific version tag pin လုပ်သင့်ခြင်း, နှင့် (7) Public image registry trust risk တို့ကို သတိပြုရမည်။
+
+---
+
+## 17.3 Runtime-Based Virtualization <SectionRef section="17.3" />
+
+VM သို့ container အပြည့်အစုံ မလိုဘဲ programming language library version conflicts များကို ဖြေရှင်းရန် **runtime-based virtualization** (ဥပမာ <TermTooltip term="Python venv" meaningMy="System Python libraries များနှင့် မငြိစေဘဲ project တစ်ခုချင်းစီအတွက် isolated bin/ နှင့် lib/site-packages ဖန်တီးပေးသော Python virtual environment" sectionRef="17.3" />) ကို သုံးနိုင်သည်-
+
+```sh
+python3 -m venv test-venv
+. test-venv/bin/activate     # source (.) လုပ်မှ $PATH နှင့် $VIRTUAL_ENV ပြောင်းမည်!
+# ... pip install packages into test-venv/lib ...
+deactivate
+```
+
+`activate` ကို `./activate` ဟု မ run ဘဲ **`.` (source)** လုပ်ရခြင်းမှာ current shell ၏ `$PATH` နှင့် `$VIRTUAL_ENV` environment variables များကို ပြောင်းလဲပေးရန် ဖြစ်သည်။
+
+<BeyondBook title="Rocky Linux Podman & Namespace Inspection Tools">
+Rocky Linux 9/10 တွင် `podman` ကို `sudo dnf install -y podman` ဖြင့် သွင်းပြီး daemon မလိုဘဲ normal user (rootless) ဖြင့် `podman run --rm -it registry.access.redhat.com/ubi9/ubi-minimal` သို့ `alpine` စမ်းသပ်နိုင်သည်။ ထို့အပြင် `lsns` (active namespaces), `unshare` (create namespaces), နှင့် `systemd-detect-virt` (VM/container detection) တို့သည် Rocky Linux တွင် built-in ပါဝင်ပြီးသားဖြစ်သည်။
+</BeyondBook>
+
+---
+
+## Chapter 17 Summary (What to keep)
+
+- **VMs & Hypervisors (§17.1):** System VM = full Guest OS + Guest Kernel; Type 1 bare-metal (Xen/KVM/Cloud) vs Type 2 hosted (VirtualBox); paravirtualization (`/dev/xvd`, `virtio`) + CPU VT-x/AMD-V hardware assist။
+- **Containers (§17.2):** OS-level virtualization — **single shared host Linux kernel** + cgroups + namespaces (PID, mount, netns, user) + OverlayFS (`lowerdir`/`upperdir`/`workdir`)။ Docker (`dockerd`) vs Rocky Linux rootless/daemonless **Podman** (`slirp4netns`/`fuse-overlayfs`)။
+- **Lifecycle, Orchestration & Pitfalls (§17.2.2–§17.2.5):** `FROM`/`RUN` (build) vs `CMD` (runtime); `ps -a`/`rm`/`rmi`/`--rm`; `--init` for zombie reaping; LXC/LXD (system containers); Kubernetes (multi-node orchestration); ephemeral storage (external DB & logs), pin version tags (avoid `:latest`)။
+- **Runtime Virtualization (§17.3):** `python3 -m venv dir` → `. dir/bin/activate` (must source!) → `deactivate` ဖြင့် language dependency isolation လုပ်နိုင်သည်။

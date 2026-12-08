@@ -1,0 +1,201 @@
+[
+  {
+    "id": "L17.1",
+    "titleMy": "Virtualization Environment Detection (systemd-detect-virt & CPU VT-x/AMD-V)",
+    "sectionRefs": ["17.1", "17.1.1", "17.1.2"],
+    "tier": "A",
+    "requires": ["systemd"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L17.1.1",
+        "titleMy": "လက်ရှိ Rocky Linux စက်သည် VM/Hypervisor ပေါ် Run နေခြင်း ဟုတ်မဟုတ် စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "echo \"VIRT=$(systemd-detect-virt || true)\" && lscpu | grep -iE 'Architecture|Hypervisor|Virtualization' | head -n 5",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`systemd-detect-virt` သည် သင့် Rocky Linux VM ၏ hypervisor (ဥပမာ `kvm`, `vmware`, `oracle`, `apple`, `qemu`, သို့ `none`) ကို ပြပေးမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "VIRT=", "hintMy": "systemd-detect-virt output ကို VIRT= ဖြင့် တွေ့ရမည်။" }
+        ],
+        "traceId": "trace.ch17.namespaces",
+        "animation": { "scene": "TrapAndEmulate", "phases": ["shell-parse", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L17.2",
+    "titleMy": "DIY Container PID 1 Isolation: unshare PID + User Namespace (Root မလိုဘဲ!)",
+    "sectionRefs": ["17.2", "17.2.2"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L17.2.1",
+        "titleMy": "Docker/Podman မပါဘဲ Kernel unshare ဖြင့် ကိုယ်ပိုင် PID 1 Namespace ဖန်တီးစမ်းသပ်ပါ",
+        "setup": "true",
+        "command": "unshare --user --map-root-user --pid --fork sh -c 'echo \"INSIDE_PID=$$ INSIDE_UID=$(id -u)\"' && echo \"HOST_PID=$$ HOST_UID=$(id -u)\"",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Rootless `unshare --user --map-root-user --pid --fork` အတွင်း `$$` နှင့် `id -u` သည် `1` နှင့် `0` ဖြစ်နေပြီး host ဘက်တွင် မူလ user PID/UID ဖြစ်နေမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "INSIDE_PID=1 INSIDE_UID=0", "hintMy": "User + PID namespace အတွင်း PID=1 နှင့် mapped root UID=0 ဖြစ်ရမည်။" }
+        ],
+        "traceId": "trace.ch17.namespaces",
+        "animation": { "scene": "PidNamespace", "phases": ["syscalls", "state-diff", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L17.3",
+    "titleMy": "Real Kernel OverlayFS Mount Lab (lowerdir + upperdir + workdir -> merged Copy-Up)",
+    "sectionRefs": ["17.2.2"],
+    "tier": "B",
+    "requires": ["root"],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L17.3.1",
+        "titleMy": "Read-Only lowerdir ပေါ် OverlayFS Mount ချိတ်၍ Copy-Up ကို upperdir တွင် တိုက်ရိုက်စစ်ဆေးပါ",
+        "setup": "mkdir -p /tmp/lt_ch17_ovl/lower /tmp/lt_ch17_ovl/upper /tmp/lt_ch17_ovl/work /tmp/lt_ch17_ovl/merged && printf 'BASE_ONLY\\n' > /tmp/lt_ch17_ovl/lower/base.txt",
+        "command": "sudo mount -t overlay overlay -o lowerdir=/tmp/lt_ch17_ovl/lower,upperdir=/tmp/lt_ch17_ovl/upper,workdir=/tmp/lt_ch17_ovl/work /tmp/lt_ch17_ovl/merged && printf 'MODIFIED\\n' > /tmp/lt_ch17_ovl/merged/base.txt && echo \"LOWER=$(cat /tmp/lt_ch17_ovl/lower/base.txt) UPPER=$(cat /tmp/lt_ch17_ovl/upper/base.txt)\" && sudo umount /tmp/lt_ch17_ovl/merged",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "`merged/base.txt` ကို `MODIFIED` ဟု ပြင်ရေးလိုက်သောအခါ read-only `lower/base.txt` ပြောင်းသွားမည်လား သို့မဟုတ် `upper/base.txt` ထဲတွင်သာ copy-up ဖြစ်သွားမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "LOWER=BASE_ONLY UPPER=MODIFIED", "hintMy": "lowerdir မပြောင်းဘဲ upperdir ထဲတွင်သာ MODIFIED copy-up ဖြစ်ရမည်။" }
+        ],
+        "traceId": "trace.ch17.overlayfs",
+        "animation": { "scene": "DockerBuildSteps", "phases": ["syscalls", "state-diff", "evidence"] },
+        "cleanup": ["sudo umount /tmp/lt_ch17_ovl/merged 2>/dev/null || true", "rm -rf /tmp/lt_ch17_ovl"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L17.4",
+    "titleMy": "Runtime-Based Virtualization: Python venv Create, Source Activate & $VIRTUAL_ENV",
+    "sectionRefs": ["17.3"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L17.4.1",
+        "titleMy": "Python venv တည်ဆောက်၍ source (.) ဖြင့် Activate လုပ်ပြီး Isolated sys.prefix ကို Verify လုပ်ပါ",
+        "setup": "rm -rf /tmp/lt_ch17_venv",
+        "command": "python3 -m venv /tmp/lt_ch17_venv && bash -c '. /tmp/lt_ch17_venv/bin/activate && echo \"VENV=$VIRTUAL_ENV\" && python -c \"import sys; print(\\\"PREFIX=\\\" + sys.prefix)\" && deactivate && echo \"AFTER=${VIRTUAL_ENV:-DEACTIVATED}\"'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`. /tmp/lt_ch17_venv/bin/activate` run ပြီးနောက် `VIRTUAL_ENV` နှင့် Python `sys.prefix` သည် `/tmp/lt_ch17_venv` ဖြစ်သွားပြီး `deactivate` ပြီးနောက် unset ဖြစ်သွားမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "VENV=/tmp/lt_ch17_venv", "hintMy": "Sourced activate script သည် VIRTUAL_ENV ကို သတ်မှတ်ပေးရမည်။" },
+          { "kind": "contains", "value": "AFTER=DEACTIVATED", "hintMy": "deactivate ပြီးနောက် VIRTUAL_ENV unset ဖြစ်ရမည်။" }
+        ],
+        "traceId": "trace.ch17.venv",
+        "animation": { "scene": "DockerBuildSteps", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch17_venv"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L17.5",
+    "titleMy": "Linux Kernel Namespaces (lsns) & Process rlimits (ulimit -a) Inspection",
+    "sectionRefs": ["17.2", "17.2.3"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L17.5.1",
+        "titleMy": "လက်ရှိ Shell ၏ Namespaces (mnt, pid, net, user, cgroup) နှင့် Resource Limits ကို စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "lsns -p $$ && ulimit -n",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`lsns -p $$` သည် လက်ရှိ shell ၏ `mnt`, `pid`, `net`, `cgroup`, `uts`, `ipc` namespaces များကို ပြပေးမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "pid", "hintMy": "PID namespace entry ပါဝင်ရမည်။" },
+          { "kind": "contains", "value": "net", "hintMy": "Network namespace entry ပါဝင်ရမည်။" }
+        ],
+        "traceId": "trace.ch17.namespaces",
+        "animation": { "scene": "PidNamespace", "phases": ["shell-parse", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L17.6",
+    "titleMy": "Rocky Linux Rootless Podman Readiness & Info Check",
+    "sectionRefs": ["17.2.1", "17.2.2", "17.2.4"],
+    "tier": "A",
+    "requires": ["podman"],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L17.6.1",
+        "titleMy": "Rootless Podman ၏ Storage Driver (overlay/fuse-overlayfs) နှင့် Network Backend ကို စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "if command -v podman >/dev/null 2>&1; then podman info --format 'ROOTLESS={{.Host.Security.Rootless}} STORAGE={{.Store.GraphDriverName}}'; else echo 'PODMAN_NOT_INSTALLED: sudo dnf install -y podman'; fi",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Normal user ဖြင့် `podman info` run ပါက `ROOTLESS=true` နှင့် `STORAGE=overlay` ကို ပြပေးမည်လား။",
+        "expect": [
+          { "kind": "regex", "value": "(ROOTLESS=true|PODMAN_NOT_INSTALLED)", "hintMy": "Podman ရှိလျှင် ROOTLESS=true ထွက်ရမည်။" }
+        ],
+        "traceId": "trace.ch17.overlayfs",
+        "animation": { "scene": "BridgeNetwork", "phases": ["shell-parse", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L17.7",
+    "titleMy": "Containerfile / Dockerfile Pitfall Hardening (:latest Tag Pin & Layer Consolidation)",
+    "sectionRefs": ["17.1.4", "17.2.2", "17.2.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L17.7.1",
+        "titleMy": ":latest Tag နှင့် Extra Layers များနေသော Dockerfile ကို Production Best Practice သို့ ပြင်ဆင်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch17_df && cat <<'EOF' > /tmp/lt_ch17_df/Dockerfile\nFROM alpine:latest\nRUN apk update\nRUN apk add bash\nRUN apk add curl\nCMD [\"/bin/bash\"]\nEOF",
+        "command": "cat <<'EOF' > /tmp/lt_ch17_df/Dockerfile\nFROM alpine:3.20\nRUN apk add --no-cache bash curl\nCMD [\"/bin/bash\"]\nEOF\ngrep -E '^(FROM|RUN|CMD)' /tmp/lt_ch17_df/Dockerfile",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`alpine:latest` ကို pinned version `alpine:3.20` ပြောင်းပြီး `RUN` ၃ ကြောင်းကို ၁ ကြောင်းတည်း ပေါင်းလိုက်ခြင်းဖြင့် image layers နှင့် unpredictable breakage ကို ဘယ်လို လျှော့ချပေးသနည်း။",
+        "expect": [
+          { "kind": "contains", "value": "FROM alpine:3.20", "hintMy": "Specific pinned version tag သုံးထားရမည်။" },
+          { "kind": "contains", "value": "RUN apk add --no-cache bash curl", "hintMy": "RUN commands များကို single layer အဖြစ် ပေါင်းထားရမည်။" }
+        ],
+        "traceId": "trace.ch17.overlayfs",
+        "animation": { "scene": "DockerBuildSteps", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch17_df"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  }
+]
