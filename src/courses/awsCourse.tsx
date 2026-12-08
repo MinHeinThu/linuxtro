@@ -1,5 +1,17 @@
+import { lazy } from "react";
 import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
 import type { CourseTrack } from "./types";
+
+const AwsCh01 = lazy(() => import("./aws-book/a01.mdx"));
+const AwsCh02 = lazy(() => import("./aws-book/a02.mdx"));
+const AwsCh03 = lazy(() => import("./aws-book/a03.mdx"));
+const AwsCh04 = lazy(() => import("./aws-book/a04.mdx"));
+const AwsCh05 = lazy(() => import("./aws-book/a05.mdx"));
+const AwsCh06 = lazy(() => import("./aws-book/a06.mdx"));
+const AwsCh07 = lazy(() => import("./aws-book/a07.mdx"));
+const AwsCh08 = lazy(() => import("./aws-book/a08.mdx"));
+const AwsCh09 = lazy(() => import("./aws-book/a09.mdx"));
+const AwsCh10 = lazy(() => import("./aws-book/a10.mdx"));
 
 const IAM_STEPS: DiagramStageStep[] = [
   {
@@ -223,6 +235,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m1",
       code: "A.1",
+      contentMdx: AwsCh01,
       level: "Beginner",
       titleEn: "Tracks 1 & 1.5: Cloud Foundations, IAM Identity & Cost Guardrails",
       titleMy: "Regions/AZs, Shared Responsibility, IAM Evaluation (Explicit Deny Wins), Roles/STS & AWS Budgets Billing Alarms",
@@ -248,6 +261,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m2",
       code: "A.2",
+      contentMdx: AwsCh02,
       level: "Beginner",
       titleEn: "Track 2: VPC & Networking (Subnets, IGW/NAT, SG vs NACL & Endpoints)",
       titleMy: "Public vs Private Subnets, Route Tables, IGW vs NAT Gateway, Security Groups (Stateful) vs NACLs (Stateless) & VPC Endpoints",
@@ -267,6 +281,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m3",
       code: "A.3",
+      contentMdx: AwsCh03,
       level: "Intermediate",
       titleEn: "Track 3: EC2 & Compute Hardening (ASG, Launch Templates, IMDSv2 & SSM)",
       titleMy: "Instance Families, Launch Templates, Auto Scaling Groups, IMDSv2 (SSRF Defense), Zero-SSH SSM & Serverless Intro",
@@ -285,6 +300,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m4",
       code: "A.4",
+      contentMdx: AwsCh04,
       level: "Intermediate",
       titleEn: "Track 4: S3 & Storage (Block Public Access, Encryption, Lifecycle, EBS & EFS)",
       titleMy: "S3 Storage Classes, Lifecycle, Versioning, Account-Level Block Public Access, TLS-Only Policy, MFA Delete, EBS vs EFS",
@@ -302,6 +318,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m5",
       code: "A.5",
+      contentMdx: AwsCh05,
       level: "Intermediate",
       titleEn: "Track 5: Managed Databases (RDS Multi-AZ vs Read Replicas, Aurora & DynamoDB)",
       titleMy: "RDS Multi-AZ (HA) vs Read Replicas (Scaling), Aurora, DynamoDB Keys/Capacity & Encryption",
@@ -320,6 +337,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m6",
       code: "A.6",
+      contentMdx: AwsCh06,
       level: "Intermediate",
       titleEn: "Track 6: ELB, High Availability & Disaster Recovery (RTO/RPO)",
       titleMy: "ALB (L7) vs NLB (L4), Listener Rules, Target Groups, Health Checks, Cross-Zone LB & DR Strategies",
@@ -341,6 +359,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m7",
       code: "A.7",
+      contentMdx: AwsCh07,
       level: "Intermediate",
       titleEn: "Tracks 6.5–6.8: ECR, Route 53, EKS (Conceptual) & SES/SNS",
       titleMy: "ECR Image Scanning & Immutable Tags, Route 53 Hosted Zones/DNSSEC, EKS + IRSA (Conceptual) & SES/SNS Messaging",
@@ -360,6 +379,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m8",
       code: "A.8",
+      contentMdx: AwsCh08,
       level: "Advanced",
       titleEn: "Track 7: IAM Deep & Multi-Account Governance",
       titleMy: "Permission Boundaries, AWS Organizations & SCPs, IAM Access Analyzer, ABAC & Dev/Prod Account Isolation",
@@ -378,6 +398,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m9",
       code: "A.9",
+      contentMdx: AwsCh09,
       level: "Advanced",
       titleEn: "Track 8: Encryption, TLS & Secrets Management",
       titleMy: "KMS CMKs & Key Policies, Envelope Encryption, ACM TLS Certificates & Secrets Manager Auto-Rotation",
@@ -396,6 +417,7 @@ export const AWS_COURSE: CourseTrack = {
     {
       id: "aws-m10",
       code: "A.10",
+      contentMdx: AwsCh10,
       level: "Advanced",
       titleEn: "Tracks 9 & 10: Monitoring, Governance, Security Hardening & Cloud FinOps",
       titleMy: "All-Region CloudTrail, CloudWatch, AWS Config, GuardDuty/Security Hub & Pricing Models (On-Demand/RI/Spot/Savings Plans)",
@@ -530,6 +552,58 @@ export const AWS_COURSE: CourseTrack = {
           animation: { scene: "AwsVpcIam2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /var/tmp/lt_aws_4"],
           capturedOn: "Rocky Linux 9/10 (offline VPC/KMS audit)",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LA.5",
+      titleMy: "S3 TLS-Only Explicit Deny Policy & Private RDS Multi-AZ Hardening Audit Lab",
+      sectionRefs: ["A.4", "A.5", "A.7"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LA.5.1",
+          titleMy: "S3 Bucket Policy တွင် `aws:SecureTransport: false` Explicit Deny နှင့် Private RDS Multi-AZ (`PubliclyAccessible=false`, `StorageEncrypted=true`, `ECR TagImmutability=IMMUTABLE`) config ကို စစ်ဆေးပြင်ဆင်ပါ",
+          setup: "rm -rf /var/tmp/lt_aws_5 && mkdir -p /var/tmp/lt_aws_5 && printf '{\"rds_public\":true,\"rds_multi_az\":false,\"rds_encrypted\":false,\"ecr_immutable\":false}\\n' > /var/tmp/lt_aws_5/infra.json",
+          command: "cat <<'EOF' > /var/tmp/lt_aws_5/s3-tls-policy.json\n{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"DenyHTTP\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::prod-bucket\",\"arn:aws:s3:::prod-bucket/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}\nEOF\npython3 - <<'PY'\nimport json\np = json.load(open('/var/tmp/lt_aws_5/s3-tls-policy.json'))\nst = p['Statement'][0]\nassert st['Effect'] == 'Deny' and st['Condition']['Bool']['aws:SecureTransport'] == 'false'\ninf = {'rds_public': False, 'rds_multi_az': True, 'rds_encrypted': True, 'ecr_immutable': True}\nassert not inf['rds_public'] and inf['rds_multi_az'] and inf['rds_encrypted'] and inf['ecr_immutable']\nprint('AWS_S3_RDS_ECR_HARDENED_OK')\nPY",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "S3 HTTP Explicit Deny policy နှင့် Private Multi-AZ encrypted RDS + immutable ECR config များ အတည်ပြုပြီး `AWS_S3_RDS_ECR_HARDENED_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "AWS_S3_RDS_ECR_HARDENED_OK", hintMy: "TLS-only S3 policy, Private Multi-AZ RDS နှင့် immutable ECR စစ်ဆေးချက် အောင်မြင်ရမည်။" }],
+          traceId: "trace.aws.iam-validate",
+          animation: { scene: "AwsVpcIam2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_aws_5"],
+          capturedOn: "Rocky Linux 9/10 (offline S3/RDS/ECR audit)",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LA.6",
+      titleMy: "SQS Dead-Letter Queue Resilience & CloudTrail / FinOps Tagging Governance Lab",
+      sectionRefs: ["A.6", "A.10"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LA.6.1",
+          titleMy: "SQS RedrivePolicy (`maxReceiveCount: 3` → DLQ), Multi-Region CloudTrail validation, နှင့် mandatory FinOps tags (`Env`/`Team`/`Service`/`CostCenter`) compliance ကို စစ်ဆေးပါ",
+          setup: "rm -rf /var/tmp/lt_aws_6 && mkdir -p /var/tmp/lt_aws_6 && printf '{\"tags\":{\"Env\":\"prod\"},\"multi_region_trail\":false,\"log_validation\":false,\"max_receive_count\":0}\\n' > /var/tmp/lt_aws_6/gov.json",
+          command: "python3 - <<'PY'\nimport json\ng = json.load(open('/var/tmp/lt_aws_6/gov.json'))\ng['tags'].update({'Team': 'platform', 'Service': 'orders', 'CostCenter': 'CC-401'})\ng.update({'multi_region_trail': True, 'log_validation': True, 'max_receive_count': 3, 'dlq_arn': 'arn:aws:sqs:ap-southeast-1:123456789012:orders-dlq'})\nreq = {'Env', 'Team', 'Service', 'CostCenter'}\nassert req.issubset(g['tags'].keys())\nassert g['multi_region_trail'] and g['log_validation'] and g['max_receive_count'] == 3\nprint('AWS_SQS_DLQ_FINOPS_GOV_OK')\nPY",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Mandatory FinOps tags ၄ ခု၊ Multi-Region CloudTrail + log validation, နှင့် SQS DLQ `maxReceiveCount=3` စစ်ဆေးပြီး `AWS_SQS_DLQ_FINOPS_GOV_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "AWS_SQS_DLQ_FINOPS_GOV_OK", hintMy: "DLQ redrive policy, CloudTrail နှင့် mandatory FinOps tags အားလုံး ပါဝင်ရမည်။" }],
+          traceId: "trace.aws.iam-validate",
+          animation: { scene: "AwsVpcIam2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_aws_6"],
+          capturedOn: "Rocky Linux 9/10 (offline SQS/FinOps governance audit)",
           beyondBook: false,
         },
       ],

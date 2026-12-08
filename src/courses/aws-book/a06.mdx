@@ -1,0 +1,43 @@
+### A.6.1 Elastic Load Balancing — ALB (L7) vs NLB (L4) (*SAA-C03* Ch 7 & 11) <SectionRef section="A.6" />
+
+| Feature | **Application Load Balancer (ALB)** | **Network Load Balancer (NLB)** |
+|---|---|---|
+| **OSI Layer** | **Layer 7** (HTTP / HTTPS / gRPC / WebSockets) | **Layer 4** (TCP / UDP / TLS pass-through) |
+| **Routing Intelligence** | Host (`api.example.com`), Path (`/v1/*`), HTTP Headers, Query strings | Port & IP only (ultra-low latency, millions req/sec) |
+| **Static IP?** | Dynamic DNS name (use Route 53 Alias) | **Yes** — 1 Static Elastic IP per AZ (firewall allowlisting အတွက်!) |
+| **Security Integration** | Native **ACM TLS termination** + **AWS WAF** + Cognito/OIDC | Preserves client source IP; Security Groups supported |
+
+- **Health Checks & Connection Draining:** Target Group health check (`/healthz`) fail ဖြစ်သော instance ကို ALB က traffic ချက်ချင်း ဖြတ်တောက်ပေးသည်။ **Deregistration Delay (Connection Draining)** သည် rolling deploy/scale-in ချိန် in-flight HTTP requests များ ပြီးအောင် စောင့်ပေးပြီးမှ instance ကို ဖြုတ်သည်။ **Internal `/admin` သို့ `/metrics` endpoints များကို public ALB listener rules တွင် ဘယ်တော့မှ expose မလုပ်ပါနှင့်!**
+
+---
+
+### A.6.2 Decoupling for Resilience — SQS, DLQ & EventBridge (*SAA-C03* Ch 6)
+
+Microservices များကို synchronous HTTP call များဖြင့် တိုက်ရိုက်ချိတ်ထားလျှင် downstream billing service ခေတ္တကျသွားရုံဖြင့် checkout API တစ်ခုလုံး 500 error တက်ကာ orders များ ပျောက်ဆုံးသွားမည်။ Resilient architectures များတွင် **<TermTooltip term="Amazon SQS" meaningMy="Producers နှင့် Consumers ကြား traffic spikes များကို buffer လုပ်ပေးပြီး downstream failure တွင် messages မပျောက်အောင် ထိန်းပေးသော fully managed message queue" sectionRef="A.6" />** ဖြင့် decouple လုပ်သည်-
+
+- **SQS Standard Queue:** Nearly unlimited throughput, **at-least-once delivery** (consumer code သည် **idempotent** ဖြစ်ရမည်!), best-effort ordering။
+- **SQS FIFO Queue (`*.fifo`):** Strict first-in-first-out ordering + **exactly-once processing** (5-minute deduplication window) — financial ledger/payment workflows အတွက်။
+- **Visibility Timeout & Dead-Letter Queue (DLQ):** Consumer က message တစ်ခုကို ဖတ်နေစဉ် အခြား worker မဖတ်မိအောင် `VisibilityTimeout` ဖြင့် ခေတ္တဖုံးထားသည်။ Processing fail ဖြစ်ပြီး `maxReceiveCount` (ဥပမာ 3 ကြိမ်) ပြည့်သွားသော poison message များကို queue ပိတ်မနေစေရန် **Dead-Letter Queue (DLQ)** သို့ အလိုအလျောက် ခွဲပို့ပြီး CloudWatch alarm ပို့၍ inspect/replay လုပ်နိုင်သည်။
+- **SNS Fan-Out & EventBridge:** Order event တစ်ခုကို Billing Queue + Email Queue + Analytics Queue ၃ ခုလုံးဆီ တစ်ပြိုင်နက် ပို့ရန် **SNS → multiple SQS queues (Fan-Out Pattern)** သို့ content-based routing အတွက် **Amazon EventBridge** သုံးပါ။
+
+---
+
+### A.6.3 Disaster Recovery Strategies — Matching RTO & RPO (*SAA-C03* Ch 7)
+
+- **<TermTooltip term="RPO (Recovery Point Objective)" meaningMy="Disaster ဖြစ်လျှင် လက်ခံနိုင်သော အများဆုံး data ဆုံးရှုံးမှု အချိန်ပမာဏ (ဥပမာ RPO 15 min = နောက်ဆုံး 15 မိနစ်အတွင်း data ထက် ပိုမပျောက်ရ)" sectionRef="A.6" />** = Acceptable **Data Loss** (backup/replication frequency ဖြင့် ထိန်း)။
+- **<TermTooltip term="RTO (Recovery Time Objective)" meaningMy="Disaster ဖြစ်ပြီးနောက် service ပြန်လည်အလုပ်လုပ်ရမည့် အများဆုံး downtime အချိန်ပမာဏ" sectionRef="A.6" />** = Acceptable **Downtime** (recovery automation/pre-provisioned standby ဖြင့် ထိန်း)။
+
+| DR Strategy | RTO / RPO | Cost | Architecture |
+|---|---|---|---|
+| **1. Backup & Restore** | Hours / Hours | `$` | S3 cross-region backups + Terraform rebuild on disaster |
+| **2. Pilot Light** | Tens of minutes / Minutes | `$$` | Core DB continuously replicated in DR Region; compute OFF until disaster |
+| **3. Warm Standby** | Minutes / Seconds–Minutes | `$$$` | Scaled-down live stack running in DR Region; scale up on failover |
+| **4. Multi-Site Active-Active** | **Near-Zero / Near-Zero** | `$$$$` | Full production traffic served live from 2+ Regions via Route 53 |
+
+---
+
+### Module A.6 Summary (What to Keep)
+
+- **ALB** (L7 HTTP/S + WAF + ACM) vs **NLB** (L4 TCP/UDP + Static EIP); Target Tracking ASG + Connection Draining ဖြင့် zero-downtime scaling ရယူပါ။
+- **SQS** (Standard idempotent vs FIFO) + **Dead-Letter Queue (`maxReceiveCount`)** + **SNS Fan-Out** ဖြင့် microservices များကို resilient decouple လုပ်ပါ။
+- Business **RTO** (downtime) နှင့် **RPO** (data loss) budget အလိုက် Backup & Restore → Pilot Light → Warm Standby → Active-Active DR tier ကို ရွေးချယ်ပါ။

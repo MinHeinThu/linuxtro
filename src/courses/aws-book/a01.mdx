@@ -1,0 +1,67 @@
+### A.1.1 Regions, Availability Zones & Shared Responsibility (*SAA-C03* Ch 1–2) <SectionRef section="A.1" />
+
+AWS global infrastructure သည် fault isolation နှင့် low latency အတွက် အလွှာ ၃ ဆင့် ဖွဲ့စည်းထားသည်-
+- **Region (`ap-southeast-1` Singapore, `us-east-1` N. Virginia):** သီးခြား geographical area ဖြစ်ပြီး data sovereignty နှင့် user latency အပေါ် မူတည်၍ ရွေးချယ်ရသည် (AWS services များသည် Region တစ်ခုနှင့်တစ်ခု အလိုအလျောက် data မကူးပါ)။
+- **<TermTooltip term="Availability Zone (AZ)" meaningMy="Region တစ်ခုအတွင်း သီးခြား power, cooling, networking နှင့် physical distance ရှိသော်လည်း ultra-low-latency fiber ဖြင့် ချိတ်ဆက်ထားသော discrete data centers များ" sectionRef="A.1" />:** Region တိုင်းတွင် AZ 3+ ခု ရှိပြီး production workloads များကို အနည်းဆုံး AZ 2 ခု (Multi-AZ) ခွဲတင်မှ data center ၁ ခု မီး/network ပြတ်လျှင် outage မဖြစ်မည်။
+- **Shared Responsibility Model:** AWS သည် **Security OF the Cloud** (physical hardware, hypervisor, global network) ကို တာဝန်ယူပြီး သင် (Customer) သည် **Security IN the Cloud** (IAM, VPC/SG, OS patching, S3 public access, KMS encryption, app security) ကို အပြည့်အဝ တာဝန်ယူရသည်။
+
+---
+
+### A.1.2 AWS Well-Architected 6 Pillars & Security Design Principles
+
+*AWS Well-Architected Framework* PDF အရ cloud architecture တိုင်းကို Pillars ၆ ခုဖြင့် စိစစ်သည်-
+1. **Operational Excellence** (IaC, automated runbooks, small reversible changes)
+2. **Security** — Design Principles ၇ ချက်: Strong identity foundation · Enable traceability · Apply security at all layers · Automate security best practices · Protect data in transit & at rest · Keep people away from data · Prepare for security events
+3. **Reliability** (auto-recovery, horizontal scaling, Multi-AZ, tested DR)
+4. **Performance Efficiency** (right-sizing, serverless/managed services, edge caching)
+5. **Cost Optimization** (FinOps visibility, consumption model, lifecycle tiering)
+6. **Sustainability** (minimizing idle compute and unnecessary data transfer)
+
+---
+
+### A.1.3 IAM Policy Evaluation Logic & Roles/STS (*SAA-C03* Ch 3)
+
+AWS API call တိုင်း (`s3:GetObject`, `ec2:RunInstances`) ကို **<TermTooltip term="IAM Policy Evaluation" meaningMy="Default Implicit Deny မှစ၍ Explicit Deny ပါမပါ အရင်စစ်ပြီးမှ Identity/Resource/Boundary/SCP Allow အားလုံး ကိုက်ညီမှ ခွင့်ပြုသော deterministic logic" sectionRef="A.1" />** ဖြင့် စစ်ဆေးသည်-
+
+1. **Default = Implicit Deny** (ဘာ policy မှ မပါလျှင် ငြင်းပယ်)
+2. **Explicit Deny = ALWAYS WINS!** (Identity Policy တွင် `Allow` ပေးထားလျှင်ပင် SCP, Resource Policy, သို့ Permission Boundary တစ်ခုခုတွင် `Deny` ပါနေပါက ချက်ချင်း DENY!)
+3. **Explicit Allow** (Explicit Deny မရှိဘဲ လိုအပ်သော policy layers အားလုံးက Allow ပေးမှသာ ခွင့်ပြု)
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReadOnlySpecificPrefix",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::acme-prod-reports",
+        "arn:aws:s3:::acme-prod-reports/2026/*"
+      ]
+    }
+  ]
+}
+```
+
+- **Roles + STS over IAM Users:** EC2, Lambda, EKS, နှင့် GitHub Actions CI/CD များတွင် static `AKIA...` access keys လုံးဝမသုံးဘဲ **IAM Role** မှ **AWS STS** temporary credentials ကိုသာ assume လုပ်သုံးပါ။
+- **Root Account Hygiene:** Root user တွင် hardware/TOTP **MFA** ဖွင့်ပြီး **Access Keys = 0** ထားကာ နေ့စဉ်အလုပ်အတွက် လုံးဝမသုံးပါနှင့်။
+
+---
+
+### A.1.4 Day-1 Cost Guardrails (Track 1.5)
+
+AWS account အသစ်ဖွင့်ပြီး resource တစ်ခုမှ မစမီ **AWS Budgets** monthly alert ($5/$20 threshold + email/SNS alert) နှင့် **CloudWatch Billing Alarm** ကို ပထမဆုံး ဖွင့်ထားပါ — NAT Gateway (~$32/mo), forgot-to-stop RDS, သို့ idle Elastic IP များကြောင့် surprise bill မဖြစ်စေရန် ကာကွယ်ပေးသည်။
+
+```bash
+# လက်ရှိ CLI session သည် မည်သည့် Account / IAM Role ဖြစ်ကြောင်း အမြဲအရင်စစ်ပါ!
+aws sts get-caller-identity
+```
+
+---
+
+### Module A.1 Summary (What to Keep)
+
+- Multi-AZ deployment ဖြင့် single data-center failure ကို ကာကွယ်ပြီး Customer တာဝန် (IAM, VPC, S3, Encryption) ကို Well-Architected Security principles ဖြင့် ထိန်းသိမ်းပါ။
+- IAM evaluation: **Default Implicit Deny → Explicit Deny ALWAYS wins**; workloads အားလုံးအတွက် IAM Roles + STS temporary tokens ကိုသာ သုံးပါ။
+- Day 1 တွင် Root MFA (0 access keys) နှင့် **AWS Budgets** billing alarm ကို မဖြစ်မနေ ဖွင့်ထားပါ။

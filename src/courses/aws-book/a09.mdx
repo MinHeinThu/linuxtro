@@ -1,0 +1,34 @@
+### A.9.1 AWS KMS & Envelope Encryption Under the Hood (*SAA-C03* Ch 5) <SectionRef section="A.9" />
+
+**AWS KMS (Key Management Service)** သည် S3, EBS, RDS, Secrets Manager, နှင့် SQS အားလုံးအတွက် central cryptographic key management + CloudTrail audit trail ပေးသည်။
+
+- **AWS Managed Keys (`aws/s3`) vs Customer Managed Keys (CMKs):** Production sensitive data နှင့် cross-account sharing များအတွက် **CMK** ကိုသာ သုံးပါ — custom **Key Policy** (resource-based policy — KMS တွင် Key Policy မှ ခွင့်မပြုလျှင် IAM policy တစ်ခုတည်းဖြင့် decrypt မရ!), **Automatic Annual Key Rotation**, နှင့် manual key disable/schedule-deletion control ရသည်။
+- **How <TermTooltip term="Envelope Encryption" meaningMy="Data ကို မြန်ဆန်သော Plaintext Data Key ဖြင့် local encrypt လုပ်ပြီး ထို Data Key ကိုသာ KMS Master Key (CMK) ဖြင့် wrap (encrypt) ၍ data နှင့်အတူ သိမ်းဆည်းသော စနစ်" sectionRef="A.9" /> Works:** KMS Master Key (CMK) သည် KMS HSM အတွင်းမှ ဘယ်တော့မှ အပြင်မထွက်ပါ (4 KB ထက်ကြီးသော data ကို တိုက်ရိုက် encrypt မလုပ်)။
+  1. App/S3 က KMS ထံ `GenerateDataKey` တောင်းသည် → KMS က **Plaintext Data Key** + **Encrypted Data Key** ၂ ခု ပြန်ပေးသည်။
+  2. Plaintext Data Key ဖြင့် 10 GB ဖိုင်ကို အမြန် encrypt လုပ်ပြီး Plaintext Data Key ကို RAM မှ ချက်ချင်း ဖျက်ပစ်သည်။
+  3. Encrypted Data + Encrypted Data Key ကို တွဲသိမ်းထားသည်။ Decrypt လုပ်ချိန် KMS `Decrypt` ခေါ်၍ Data Key ပြန်ဖြည်ပြီး data ဖတ်သည်။
+
+---
+
+### A.9.2 AWS Certificate Manager (ACM) — Zero-Expiry TLS
+
+Manual SSL certificates များ သက်တမ်းကုန်၍ production outages ဖြစ်ခြင်းကို **AWS ACM** ဖြင့် အပြီးတိုင် ဖယ်ရှားနိုင်သည်-
+- **ALB**, **CloudFront**, နှင့် **API Gateway** အတွက် public TLS certificates များကို **အခမဲ့** ထုတ်ပေးသည်။
+- Route 53 **DNS Validation** (`CNAME` record) ချိတ်ထားပါက သက်တမ်းမကုန်မီ အလိုအလျောက် renew လုပ်ပေးသည်။ *(မှတ်ချက်: CloudFront certificates များကို **`us-east-1`** region တွင်သာ ဖန်တီးရပြီး ACM public cert private key ကို EC2 ပေါ် export ဆွဲချမရပါ — ALB/CloudFront တွင် TLS terminate လုပ်ပါ။)*
+
+---
+
+### A.9.3 AWS Secrets Manager vs SSM Parameter Store
+
+| Feature | **AWS Secrets Manager** | **SSM Parameter Store (`SecureString`)** |
+|---|---|---|
+| **Cost** | `$0.40` / secret / month + API calls | Standard tier = **Free** (KMS calls only) |
+| **Native Auto-Rotation** | **Yes!** (Built-in RDS/Aurora/Redshift Lambda rotation every 30–90 days) | No built-in rotation (manual Lambda needed) |
+| **Best For** | **Database passwords, API keys, OAuth client secrets** | Non-secret app config (`LOG_LEVEL`, feature flags, low-cost dev secrets) |
+
+---
+
+### Module A.9 Summary (What to Keep)
+
+- **KMS CMKs** + **Envelope Encryption** + automatic key rotation ဖြင့် S3 (Bucket Key ON), EBS, RDS, နှင့် Secrets Manager အားလုံးကို encrypt လုပ်ပါ။
+- Public TLS အတွက် **ACM** (DNS validation auto-renew) ကို သုံးပြီး DB credentials အတွက် **Secrets Manager** auto-rotation ကို သုံးပါ။

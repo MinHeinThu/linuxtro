@@ -1,0 +1,45 @@
+### A.2.1 VPC CIDR, 5 Reserved IPs & Public vs Private Subnets (*SAA-C03* Ch 4) <SectionRef section="A.2" />
+
+**VPC (Virtual Private Cloud)** သည် AWS Region တစ်ခုအတွင်း သင့်ကိုယ်ပိုင် isolated private network (ဥပမာ `10.0.0.0/16` — 65,536 IPs) ဖြစ်သည်။ Subnet တစ်ခုသည် **AZ တစ်ခုတည်း** တွင်သာ တည်ရှိသည်။
+
+- **5 Reserved IP Addresses per Subnet (Classic SAA-C03 Fact):** AWS သည် subnet တိုင်းမှ IP ၅ လုံးကို ကြိုတင်သိမ်းထားသည် (ဥပမာ `10.0.1.0/24` တွင်)-
+  - `.0` — Network address
+  - `.1` — VPC Router
+  - `.2` — Amazon-provided DNS server (`VPC+2`)
+  - `.3` — Reserved by AWS for future use
+  - `.255` — Broadcast address
+  - ထို့ကြောင့် `/24` (`256` IPs) တွင် **usable IPs = `251`** လုံးသာ ရှိသည် (`254` မဟုတ်ပါ!)။
+- **Public vs Private Subnet ဘာက ဆုံးဖြတ်သလဲ?**
+  - **Public Subnet:** Route Table တွင် `0.0.0.0/0 → igw-xxxx` (**Internet Gateway**) ပါရှိသည်။ ALB နှင့် **NAT Gateway** ကိုသာ Public Subnet တွင် ထားပါ။
+  - **Private Subnet:** Route Table တွင် `igw` မပါဘဲ `0.0.0.0/0 → nat-xxxx` (**NAT Gateway**) သာ ပါရှိသည်။ App servers နှင့် Databases အားလုံးကို Private Subnet ထဲ ထားပါ (outbound OS patches/APIs ထွက်နိုင်သော်လည်း internet မှ inbound တိုက်ရိုက်ဝင်၍ မရ!)။
+
+---
+
+### A.2.2 Security Groups (Stateful) vs Network ACLs (Stateless)
+
+| နှိုင်းယှဉ်ချက် | <TermTooltip term="Security Group (SG)" meaningMy="Instance/ENI level တွင် အလုပ်လုပ်သော Stateful virtual firewall (Allow rules သာ ရေးနိုင်ပြီး return traffic အလိုအလျောက် ခွင့်ပြု)" sectionRef="A.2" /> | <TermTooltip term="Network ACL (NACL)" meaningMy="Subnet boundary တွင် အလုပ်လုပ်သော Stateless packet filter (Allow + Explicit Deny နှစ်မျိုးလုံး ရေးနိုင်ပြီး outbound/inbound နှစ်ဖက်လုံး rule လို)" sectionRef="A.2" /> |
+|---|---|---|
+| **Scope** | Instance / ENI level (per workload) | Subnet level (subnet ထဲက instances အားလုံး) |
+| **Statefulness** | **Stateful** (Inbound 443 allow လျှင် return traffic auto-allowed!) | **Stateless** (Return traffic အတွက် ephemeral ports **`1024-65535`** explicit allow လို!) |
+| **Rules** | **Allow-only** (SG-to-SG chaining ရ: DB SG allows App SG ID) | **Allow + Explicit Deny** (rule number အငယ်ဆုံးမှ စဉ်စစ် — first match wins!) |
+| **Use Case** | Primary workload firewall (`ALB-SG → App-SG → DB-SG`) | Subnet-level emergency IP block (`DENY` malicious CIDR) |
+
+---
+
+### A.2.3 VPC Endpoints, Peering, Transit Gateway, CloudFront & Data Transfer FinOps (*SAA-C03* Ch 11 & 15)
+
+- **Gateway VPC Endpoints (S3 & DynamoDB — FREE!):** Private Subnet မှ S3/DynamoDB သို့ traffic ကို NAT Gateway မဖြတ်စေဘဲ AWS private backbone မှတစ်ဆင့် တိုက်ရိုက်ပို့ပေးသည်။ **NAT Gateway per-GB data processing bill ($0.045/GB) ကို $0 ဖြစ်အောင် ဖြတ်တောက်ပေးသည်!**
+- **Interface VPC Endpoints (AWS PrivateLink):** ECR, Secrets Manager, SSM, KMS တို့ကို private ENI IP ဖြင့် ချိတ်သုံးနိုင်သည်။
+- **VPC Peering vs Transit Gateway:** VPC Peering သည် **non-transitive** (A↔B နှင့် B↔C ချိတ်ထားရုံဖြင့် A↔C မရောက်!) ဖြစ်၍ VPC 2–3 ခုအတွက်သာ သင့်တော်သည်။ VPC များစွာ + On-Premises VPN/Direct Connect ချိတ်ရန် hub-and-spoke **AWS Transit Gateway** သုံးပါ။
+- **CloudFront vs Global Accelerator (Ch 11):**
+  - **CloudFront:** Global Edge CDN caching + S3 private **OAC (Origin Access Control)** + AWS WAF/Shield (HTTP/HTTPS static + dynamic acceleration)။
+  - **AWS Global Accelerator:** Static Anycast IP ၂ ခုဖြင့် AWS global private backbone ပေါ်မှ route ပေးသည် (non-HTTP TCP/UDP, gaming, VoIP, instant regional failover)။
+- **Data Transfer Cost Awareness (Ch 15):** Internet မှ AWS သို့ inbound = **Free**; Internet သို့ outbound နှင့် **Cross-AZ** traffic သည် per-GB charge ရှိ၍ chatty microservices/NAT GW များကို Multi-AZ architecture တွင် သတိထား ဒီဇိုင်းဆွဲပါ။
+
+---
+
+### Module A.2 Summary (What to Keep)
+
+- AWS subnet တိုင်းတွင် IP 5 လုံး reserved ဖြစ်၍ `/24` = 251 usable IPs; Public Subnet (`→ IGW`) တွင် ALB/NAT GW သာ ထားပြီး App/DB ကို Private Subnet ထဲ ထားပါ။
+- **Security Groups** သည် Stateful + Allow-only (`SG chaining`); **NACLs** သည် Stateless + Allow/Deny (ephemeral `1024-65535` return traffic မမေ့ရ!)။
+- Private Subnet → S3/DynamoDB အတွက် **Free Gateway VPC Endpoint** ကို အမြဲဖွင့်၍ NAT Gateway data charges ကို ဖယ်ရှားပါ။

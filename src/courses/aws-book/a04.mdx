@@ -1,0 +1,51 @@
+### A.4.1 S3 Security Non-Negotiables, Presigned URLs & Object Lock (*SAA-C03* Ch 5) <SectionRef section="A.4" />
+
+**Amazon S3** သည် regional object storage ဖြစ်ပြီး **99.999999999% (11 nines)** durability ပေးသော်လည်း misconfigured S3 buckets များသည် cloud data leaks များ၏ #1 အကြောင်းရင်းဖြစ်သည်။ Production S3 bucket တိုင်းတွင် အောက်ပါ 5 controls ကို enforce လုပ်ပါ-
+
+1. **Account-Level Block Public Access ON:** Developer တစ်ဦးက bucket policy/ACL မှားဖွင့်မိလျှင်ပင် public access မဖြစ်အောင် account level မှ ပိတ်ထားပါ။
+2. **TLS-Only Explicit Deny Bucket Policy:** `aws:SecureTransport == false` ဖြစ်သော plaintext HTTP requests အားလုံးကို Explicit Deny ဖြင့် ပိတ်ဆို့ပါ။
+3. **Default Encryption (`SSE-KMS` + S3 Bucket Key):** Server-side KMS encryption ဖွင့်ပြီး **S3 Bucket Key** enable လုပ်ခြင်းဖြင့် KMS API request costs ကို **~99%** လျှော့ချနိုင်သည်။
+4. **Versioning + MFA Delete / S3 Object Lock (WORM):** Accidental delete နှင့် ransomware encryption attacks များမှ ကာကွယ်ရန် Versioning ဖွင့်ပြီး compliance/backup buckets များတွင် **S3 Object Lock** (Write-Once-Read-Many — `Governance` vs un-deletable `Compliance` mode) သုံးပါ။
+5. **Presigned URLs (Zero Public Buckets):** Private S3 object တစ်ခုကို user ထံ ခေတ္တ download/upload ခွင့်ပေးလိုလျှင် bucket public မဖွင့်ဘဲ 5–15 မိနစ် သက်တမ်းရှိ **Presigned URL** ထုတ်ပေးပါ။
+
+```json
+{
+  "Sid": "DenyInsecureTransport",
+  "Effect": "Deny",
+  "Principal": "*",
+  "Action": "s3:*",
+  "Resource": ["arn:aws:s3:::acme-prod-data", "arn:aws:s3:::acme-prod-data/*"],
+  "Condition": { "Bool": { "aws:SecureTransport": "false" } }
+}
+```
+
+---
+
+### A.4.2 S3 Storage Classes & Lifecycle FinOps (*SAA-C03* Ch 12)
+
+| Storage Class | Access Pattern | Min Duration / Retrieval | Cost Profile |
+|---|---|---|---|
+| **S3 Standard** | Frequently accessed active data | None / Instant | Baseline |
+| **S3 Intelligent-Tiering** | Unknown or unpredictable access patterns | Auto-moves tiers (small monitoring fee) | Best automatic FinOps default |
+| **S3 Standard-IA / One Zone-IA** | Infrequent access (< 1/mo) | 30 days min + retrieval fee | ~45% cheaper than Standard |
+| **Glacier Instant Retrieval** | Archives needing millisecond reads | 90 days min | ~68% cheaper |
+| **Glacier Flexible / Deep Archive** | Compliance/cold backups (mins–12h restore) | 90–180 days min | Up to 95% cheaper |
+
+---
+
+### A.4.3 EBS vs EFS vs S3 — Choosing the Right Storage (*SAA-C03* Ch 5 & Ch 8)
+
+| Feature | **Amazon EBS** | **Amazon EFS** | **Amazon S3** |
+|---|---|---|---|
+| **Type** | Block Storage (like `/dev/nvme1n1` disk) | Managed Linux **NFSv4** Filesystem | Regional **Object Storage** (HTTP API) |
+| **Scope** | **Single AZ** (attach to 1 EC2 at a time — except Multi-Attach io2) | **Multi-AZ** (hundreds of EC2s/EKS pods mount concurrently) | **Regional** (unlimited scale, 11-nines durability) |
+| **Best For** | OS root disk, self-hosted DBs (`gp3` default, `io2` high IOPS) | Shared POSIX files across web/worker nodes (RWX) | Static assets, backups, data lakes, Terraform state, logs |
+
+- **EBS Default Encryption & Snapshot Rule (SAA-C03 Ch 5):** AWS Region တိုင်းတွင် **EBS Encryption by Default** ဖွင့်ထားပါ — volume အသစ်နှင့် snapshot အသစ်တိုင်း အလိုအလျောက် KMS encrypt ဖြစ်သွားမည်။ Unencrypted EBS volume အဟောင်းတစ်ခုကို encrypt ပြောင်းလိုလျှင် direct toggle မရပါ → **`Create Snapshot → Copy Snapshot (with Encryption ON) → Create New Encrypted Volume from Copy`** ဟူသော 3-step workflow ဖြင့် ပြောင်းရသည်။
+
+---
+
+### Module A.4 Summary (What to Keep)
+
+- S3 hardening: Account-level Block Public Access + TLS-only Explicit Deny (`aws:SecureTransport: false`) + SSE-KMS with S3 Bucket Key + Versioning/Object Lock + Presigned URLs for temporary sharing။
+- **EBS** (`gp3`, Single-AZ block), **EFS** (Multi-AZ shared NFS), **S3** (Regional object + Lifecycle tiering) ကို workload access pattern အလိုက် ရွေးချယ်ပါ။
