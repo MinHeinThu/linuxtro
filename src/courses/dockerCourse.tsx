@@ -188,10 +188,10 @@ export const DOCKER_COURSE: CourseTrack = {
       titleMy: "Container vs VM, `dockerd → containerd → runc`, Core CLI (`run/ps/logs/exec/inspect/stats/top`)",
       summaryMy: "**Container** သည် host Linux kernel ကို မျှဝေသုံးပြီး Namespaces (isolation) + Cgroups (resource limits) + OverlayFS ဖြင့် run သော lightweight process ဖြစ်သည်။ VM ကဲ့သို့ guest OS အပြည့်မလို၍ milliseconds အတွင်း တက်သည်။",
       deepDiveMy: [
-        "**Docker Engine Architecture:** `docker` CLI (Client) → `dockerd` (REST API daemon) → **containerd** (image pull/push & lifecycle manager) → **runc** (Linux Namespaces & Cgroups ဖန်တီး၍ container process ကို spawn လုပ်သော OCI runtime)။",
-        "**Image vs Container:** Image သည် read-only OCI template ဖြစ်ပြီး Container သည် ထို image အပေါ် thin writable layer တစ်လွှာတင်၍ run နေသော live instance ဖြစ်သည်။",
-        "**Core Lifecycle Flags:** `-d` (detached background), `-p 127.0.0.1:8080:80` (publish port), `-it` (interactive TTY), `--rm` (auto-remove on exit), `--name web`။",
-        "**Live Troubleshooting CLI:** `docker ps -a` (status), `docker logs -f --tail 50` (stdout/stderr), `docker exec -it <id> sh` (shell ဝင်စစ်), `docker inspect <id>` (JSON config/IP/OOMKilled), `docker stats` (live CPU/RAM), `docker top <id>` (processes)။",
+        "**Docker Engine & OCI Bundle (`oci-runtime-spec`):** `docker` CLI (Client) → `dockerd` (REST API daemon) → **containerd** (image pull/push & lifecycle manager) → **runc** (OCI bundle `config.json` + `rootfs/` ကို ဖတ်၍ Linux Namespaces, Cgroups, Seccomp, Capabilities ချိတ်ပြီး `pivot_root` ဖြင့် container process spawn လုပ်သော OCI runtime)။",
+        "**8 Linux Namespaces & Cgroups (*Container Security* Ch 3–4):** Container isolation သည် kernel namespaces ၈ မျိုး (`PID`, `Mount/mnt`, `Network/net`, `UTS`, `IPC`, `User`, `Cgroup`, `Time`) နှင့် resource/fork-bomb ကာကွယ်သော **Cgroups** (`memory`, `cpu`, `pids`) အပေါ် အခြေခံသည်။ Container အတွင်း PID 1 သည် host ပေါ်တွင် ပုံမှန် process တစ်ခုသာ ဖြစ်သည်။",
+        "**Image vs Container:** Image သည် read-only OCI template (manifest + JSON config + layer tarballs) ဖြစ်ပြီး Container သည် ထို image အပေါ် thin writable layer တစ်လွှာတင်၍ run နေသော live instance ဖြစ်သည်။",
+        "**Core Lifecycle & Troubleshooting CLI:** `-d`, `-p 127.0.0.1:8080:80`, `-it`, `--rm`, `--name web` နှင့် `docker ps -a`, `docker logs -f --tail 50`, `docker exec -it <id> sh`, `docker inspect <id>` (JSON config/IP/OOMKilled), `docker stats`, `docker top <id>`။",
       ],
       commands: [
         { cmd: "docker version && docker info", noteMy: "Docker client/server version, storage driver (overlay2), cgroup v2 နှင့် security options စစ်ဆေးခြင်း" },
@@ -215,6 +215,7 @@ export const DOCKER_COURSE: CourseTrack = {
         "**`ENTRYPOINT` vs `CMD` & `ARG` vs `ENV`:** `ENTRYPOINT` သည် container ၏ fixed executable ဖြစ်ပြီး `CMD` သည် override လုပ်နိုင်သော default arguments ဖြစ်သည်။ `ARG` သည် build-time variable သာဖြစ်ပြီး `ENV` သည် runtime environment variable အဖြစ် container ထဲ ကျန်နေမည် (နှစ်ခုလုံးထဲ secrets ဘယ်တော့မှ မထည့်ရ!)။",
         "**`COPY` vs `ADD` & `.dockerignore`:** Local ဖိုင်ကူးရန် transparent ဖြစ်သော `COPY` ကိုသာ အမြဲသုံးပါ (`ADD` သည် auto-extract tar/URL behavior ရှိ)။ `.dockerignore` ထဲ `.git`, `.env`, `node_modules`, `*.pem` ထည့်ပါ။",
         "**Layer Caching & Multi-Stage Builds:** Dependency manifest (`package.json`/`go.mod`) ကို အရင် `COPY` + `RUN install` လုပ်ပြီးမှ `COPY . .` လုပ်ပါ။ `FROM golang:1.23 AS builder` တွင် compile လုပ်ပြီး `FROM distroless` သို့ compiled binary တစ်ခုတည်းသာ `COPY --from=builder` လုပ်ပါ။",
+        "**OCI Image Anatomy & Layer Immutability (*Container Security* Ch 6):** OCI image တစ်ခုတွင် **Image Manifest**, **Config JSON** (`Env`, `Cmd`, `User`, `diff_ids`), နှင့် immutable **layer tarballs** များ ပါဝင်သည်။ အရင် `RUN` layer တွင် secret ဖိုင်ကူးပြီး နောက် layer တွင် `RUN rm` လုပ်ရုံဖြင့် အရင် layer tarball ထဲမှ secret မပျောက်သွားပါ — ထို့ကြောင့် BuildKit secret mount ကိုသာ သုံးရမည်။",
         "**`docker history`, `dive` & BuildKit:** `docker history` နှင့် `dive <image>` ဖြင့် bloated layers များကို ရှာဖွေပါ။ **BuildKit** cache mount (`--mount=type=cache`) ဖြင့် build မြန်စေပြီး `--mount=type=secret,id=npmrc` ဖြင့် build-time credentials များ image layer ထဲ မကျန်စေဘဲ သုံးပါ။",
       ],
       commands: [
@@ -282,7 +283,7 @@ export const DOCKER_COURSE: CourseTrack = {
       deepDiveMy: [
         "**`depends_on` + `healthcheck`:** `depends_on` သက်သက်သည် container စတင်ရုံသာ စောင့်၍ DB ready မဖြစ်သေးခင် API crash တတ်သည်။ `healthcheck:` + `condition: service_healthy` တွဲသုံးမှ reliable startup order ရမည်။",
         "**Exec-Form `CMD` & `SIGTERM`:** `CMD [\"/app/server\"]` ကိုသာ သုံးပါ — shell form (`CMD /app/server`) သည် `/bin/sh -c` ကို PID 1 ဖြစ်စေပြီး `SIGTERM` မရောက်ဘဲ 10s ကြာမှ `SIGKILL` (Exit 137) ခံရတတ်သည်။",
-        "**Compose File-Based Secrets (No Env Vars!):** Environment variables များသည် `docker inspect` နှင့် `/proc/*/environ` တွင် ပေါ်နေသည်။ `secrets:` block ဖြင့် `/run/secrets/db_password` ကို mount ပြီး `POSTGRES_PASSWORD_FILE=/run/secrets/db_password` ဖြင့် ဖတ်ပါ။",
+        "**Compose File-Based Secrets (*Container Security* Ch 14):** Environment variables များသည် child processes အားလုံးဆီ inherit ဖြစ်ပြီး crash dumps, `docker inspect`, နှင့် `/proc/<pid>/environ` တို့မှတစ်ဆင့် ပေါက်ကြားနိုင်သည်။ `secrets:` block ဖြင့် memory-backed (`tmpfs`) `/run/secrets/db_password` ကို mount ပြီး `POSTGRES_PASSWORD_FILE=/run/secrets/db_password` ဖြင့် ဖတ်ပါ။",
         "**Dev vs Prod Overrides:** Base `compose.yaml` + `compose.override.yaml` (dev hot-reload) နှင့် `docker compose -f compose.yaml -f compose.prod.yaml up -d` (production resource limits & restart policies) ခွဲထားပါ။",
       ],
       commands: [
@@ -303,9 +304,10 @@ export const DOCKER_COURSE: CourseTrack = {
       summaryMy: "Containers များသည် host Linux kernel ကို မျှဝေသုံး၍ runtime hardening (OWASP Priority 1–5 + CIS Docker Benchmark Section 2–5) သည် production SRE/DevOps အတွက် non-negotiable ဖြစ်သည်။",
       diagram: () => <DockerSecDiagram />,
       deepDiveMy: [
-        "**OWASP Hardening Priority Order:** (1) Non-root numeric `USER 10001:10001`, (2) `--cap-drop=ALL` (လိုမှသာ `--cap-add=NET_BIND_SERVICE`), (3) `--security-opt=no-new-privileges:true`, (4) `--read-only --tmpfs /tmp:rw,noexec,nosuid`, (5) Default **Seccomp** profile (~44 dangerous syscalls like `kexec_load`, `mount`, `ptrace` ပိတ်)။",
-        "**Resource Quotas & Exit Code Triage:** `--memory=512m --cpus=1 --pids-limit=100` ဖြင့် fork-bomb/memory-leak DoS ကာကွယ်ပါ။ `Exit 137` (`128+9`) = **OOMKilled** (memory limit ကျော်) သို့ `SIGKILL`; `Exit 143` (`128+15`) = clean `SIGTERM` stop။",
-        "**Daemon Hardening & Log Rotation (CIS Section 2–3):** `/etc/docker/daemon.json` တွင် `log-driver: json-file` + `max-size: 10m`, `max-file: 3` (disk full မဖြစ်စေရန်), `icc: false`, `no-new-privileges: true` သတ်မှတ်ပြီး `docker-bench-security` ဖြင့် CIS score ≥ 85% စစ်ဆေးပါ။",
+        "**Capabilities, Seccomp & OWASP Hardening (*Container Security* Ch 2 & 10):** Linux သည် `root` အာဏာကို capabilities ~40 ခုခွဲထားသည် (`CAP_SYS_ADMIN` သည် container escape ဖြစ်နိုင်သော 'new root' ဖြစ်သည်)။ Priority order: (1) Non-root numeric `USER 10001:10001`, (2) `--cap-drop=ALL` (လိုမှသာ `--cap-add=NET_BIND_SERVICE`), (3) `--security-opt=no-new-privileges:true`, (4) `--read-only --tmpfs /tmp:rw,noexec,nosuid`, (5) Default **Seccomp** (~44 dangerous syscalls like `kexec_load`, `mount`, `ptrace` ပိတ်) + **AppArmor/SELinux**။",
+        "**Breaking Isolation Anti-Patterns (*Container Security* Ch 11):** `--privileged`, `/var/run/docker.sock` mount, sensitive host mounts (`/etc`, `/proc`, `/`), နှင့် host namespace sharing (`--pid=host`, `--net=host`, `--ipc=host`) တို့သည် container isolation boundary ကို ချိုးဖျက်ပြီး host root takeover ဖြစ်စေသည်။",
+        "**Sandboxed Runtimes & eBPF Runtime Detection (*Container Security* Ch 10 & 15):** Untrusted multi-tenant workloads များအတွက် shared kernel မသုံးဘဲ **gVisor** (user-space syscall interceptor) သို့ **Kata Containers / Firecracker MicroVMs** ဖြင့် isolation တိုးမြှင့်နိုင်ပြီး၊ runtime အတွင်း unexpected `sh`/`curl` execution များကို **Falco / Tetragon (eBPF)** ဖြင့် စောင့်ကြည့်နိုင်သည်။",
+        "**Resource Quotas, Exit Code Triage & CIS Daemon Config:** `--memory=512m --cpus=1 --pids-limit=100` ဖြင့် fork-bomb/memory-leak DoS ကာကွယ်ပါ (`Exit 137` = **OOMKilled**/`SIGKILL`, `Exit 143` = clean `SIGTERM`)။ `/etc/docker/daemon.json` တွင် `max-size: 10m`, `max-file: 3`, `icc: false`, `no-new-privileges: true` သတ်မှတ်ပြီး `docker-bench-security` ဖြင့် CIS score ≥ 85% စစ်ပါ။",
       ],
       commands: [
         { cmd: "docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=100 --memory=256m alpine:3.20 id", noteMy: "CIS/OWASP runtime hardening flags အပြည့်အစုံဖြင့် container run စမ်းသပ်ခြင်း" },
@@ -327,7 +329,7 @@ export const DOCKER_COURSE: CourseTrack = {
       summaryMy: "Image promotion pipeline သည် `Build → Lint (Hadolint) → Scan (Trivy) → SBOM (Syft) → Sign (Cosign) → Promote by @sha256 digest` ဖြစ်ရမည်။",
       deepDiveMy: [
         "**Immutable `@sha256` Digest Pinning:** Tag (`alpine:3.20`) သည် mutable ဖြစ်၍ registry တွင် overwrite လုပ်နိုင်သည်။ Production deploy နှင့် base images များကို cryptographic `@sha256:...` digest ဖြင့် pin လုပ်ပြီး registry တွင် tag immutability ဖွင့်ပါ။",
-        "**Supply-Chain Triad (`Trivy` + `Syft SBOM` + `Cosign`):** **Hadolint** ဖြင့် Dockerfile lint စစ်၊ **Trivy** (`trivy image --severity HIGH,CRITICAL --exit-code 1`) ဖြင့် CVE block လုပ်၊ **Syft** ဖြင့် SPDX/CycloneDX **SBOM** ထုတ်၊ **Cosign** (Sigstore keyless) ဖြင့် image ကို sign လုပ်၍ Kubernetes admission (Kyverno/OPA) တွင် verify လုပ်ပါ။",
+        "**Supply-Chain Triad & Build Attestations (*Container Security* Ch 7–8):** **Hadolint** ဖြင့် Dockerfile lint စစ်၊ **Trivy** (`trivy image --severity HIGH,CRITICAL --exit-code 1`) ဖြင့် OS + application package CVEs နှစ်မျိုးလုံး block လုပ်၊ **Syft** ဖြင့် SPDX/CycloneDX **SBOM** ထုတ်၊ **Cosign** (Sigstore keyless + SLSA provenance build attestation) ဖြင့် image ကို sign လုပ်၍ admission controller (Kyverno/OPA) တွင် verify လုပ်ပါ။",
         "**Continuous Rescan & Weekly Rebuilds:** Code မပြောင်းသော်လည်း OS CVEs နေ့စဉ်ထွက်နေ၍ scheduled weekly base-image rebuilds + continuous registry rescan ထားရမည်။",
       ],
       commands: [
@@ -346,7 +348,7 @@ export const DOCKER_COURSE: CourseTrack = {
       titleMy: "Daemonless Podman vs Docker, Rootless Containers, SELinux `:Z` Bind Mounts & RHEL Preference",
       summaryMy: "Rocky Linux 9/10 နှင့် RHEL enterprise environments များတွင် Docker daemon မလိုဘဲ **Rootless** နှင့် **SELinux** native integration ပါဝင်သော **Podman** သည် standard container engine ဖြစ်သည်။",
       deepDiveMy: [
-        "**Daemonless & Rootless Architecture:** Docker သည် root-privileged `dockerd` daemon တစ်ခုအောက်တွင် run သော်လည်း Podman သည် daemon မရှိဘဲ container တိုင်းကို user process အောက်တွင် fork/exec လုပ်၍ **Rootless** by default ဖြစ်သည်။",
+        "**Daemonless & User-Namespace Rootless Architecture (*Container Security* Ch 4):** Docker သည် root-privileged `dockerd` daemon တစ်ခုအောက်တွင် run သော်လည်း Podman သည် daemon မရှိဘဲ user process အောက်တွင် fork/exec လုပ်ကာ **User Namespace** (`/etc/subuid`, `/etc/subgid`) ဖြင့် container အတွင်း `uid=0` ကို host ပေါ်တွင် unprivileged UID (ဥပမာ `100000+`) အဖြစ် remap လုပ်၍ container escape ဖြစ်လျှင်ပင် host root မရနိုင်ပါ။",
         "**CLI Parity:** `podman pull`, `podman run`, `podman ps`, `podman build`, `podman logs`, `podman inspect` တို့သည် Docker CLI နှင့် 100% နီးပါးတူညီပြီး `podman-docker` package ဖြင့် `docker` alias သုံးနိုင်သည်။",
         "**Rocky Linux SELinux `:Z` Label:** SELinux `Enforcing` mode တွင် host directory ကို container ထဲ bind mount လုပ်လျှင် `-v ./data:/app/data:Z` (private MCS label) သို့ `:z` (shared across containers) ထည့်မှ `Permission denied` မဖြစ်ဘဲ container-to-container isolation ကို kernel အဆင့်မှ ထိန်းပေးမည်။",
         "**When Podman Is Preferred:** RHEL/Rocky production hosts, strict Rootless security compliance, နှင့် `systemd` Quadlet integration (containers ကို native systemd units အဖြစ် boot-time စီမံခြင်း)။",
@@ -383,7 +385,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "LD.1",
       titleMy: "Convert Bloated Root Dockerfile to Hardened Multi-Stage Build + .dockerignore",
-      sectionRefs: ["D.1", "D.3"],
+      sectionRefs: ["D.2", "D.6"],
       tier: "A",
       requires: [],
       simulatedFallback: false,
@@ -412,7 +414,7 @@ export const DOCKER_COURSE: CourseTrack = {
     {
       id: "LD.2",
       titleMy: "Audit compose.yaml for Hardcoded Secrets, Missing Healthcheck & 0.0.0.0 DB Exposure",
-      sectionRefs: ["D.2", "D.4"],
+      sectionRefs: ["D.3", "D.4", "D.5"],
       tier: "A",
       requires: [],
       simulatedFallback: false,

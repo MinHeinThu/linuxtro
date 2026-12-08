@@ -137,7 +137,7 @@ export const IAC_COURSE: CourseTrack = {
       summaryMy: "**HCL** တွင် `resource`, `data`, `variable`, `locals`, နှင့် `output` blocks များကို စနစ်တကျ ဖွဲ့စည်းပြီး plaintext credentials များ `.tf` ဖိုင်နှင့် logs ထဲ လုံးဝမပါဝင်အောင် ထိန်းသိမ်းရမည်။",
       deepDiveMy: [
         "**`resource` vs `data`:** `resource` သည် Terraform က အသစ်ဖန်တီး/စီမံသော infra ဖြစ်ပြီး `data` source သည် ရှိပြီးသား AWS AMI ID သို့ VPC ID ကို read-only လှမ်းဖတ်ခြင်းဖြစ်သည်။",
-        "**Variables, Validation & Locals:** Input variables များတွင် `type` + `validation` block ထည့်၍ invalid CIDR/env names များကို plan မဆွဲမီ တားဆီးပြီး၊ `locals` ဖြင့် standard naming/tagging expressions များ DRY ဖြစ်အောင် စုစည်းပါ။",
+        "**Variables, Validation, Locals & `for_each` vs `count` (*Terraform: Up & Running* Ch 5):** Input variables များတွင် `type` + `validation` block ထည့်၍ invalid CIDR/env names များကို တားဆီးပြီး `locals` ဖြင့် tags များ DRY ထားပါ။ Resource list များအတွက် **`count` အစား `for_each`** ကို ဦးစားပေးသုံးပါ — `count` index (`[0]`, `[1]`, `[2]`) တွင် အလယ် element ဖျက်လိုက်လျှင် နောက် resources များအားလုံး index ရွေ့ပြီး **destroy & recreate** ဖြစ်သွားတတ်သည်။",
         "**Secret Hygiene (Load-Bearing Security Item #2):** `sensitive = true` သည် CLI plan/output တွင် value ကို `(sensitive value)` ဟု ဖုံးပေးသော်လည်း **state ဖိုင်ထဲတွင် plaintext ကျန်နေနိုင်သည်!** ထို့ကြောင့် `.tf` ဖိုင်ထဲ secrets လုံးဝမရေးဘဲ AWS Secrets Manager / ephemeral values ကိုသာ သုံးပါ။",
       ],
       warningMy: "`sensitive = true` hides values from terminal output ONLY — it does NOT encrypt them inside `terraform.tfstate`. Never hardcode passwords in `.tf` or `terraform.tfvars`!",
@@ -156,7 +156,7 @@ export const IAC_COURSE: CourseTrack = {
       deepDiveMy: [
         "**Why Remote State Is Mandatory:** Local state သည် team collaboration မရဘဲ Git ထဲ commit မိပါက sensitive attributes အားလုံး leak ဖြစ်မည်။",
         "**Hardened S3 Backend Architecture:** (1) `encrypt = true` + SSE-KMS encryption at rest, (2) **State Locking** (DynamoDB table သို့ S3 native `use_lockfile = true`) ဖြင့် concurrent `apply` corruption ကာကွယ်, (3) S3 Bucket **Versioning** + Object Lock + IAM deny `s3:DeleteObject` (state recovery အတွက်), (4) CloudTrail audit logging။",
-        "**Per-Environment State Isolation:** `dev`, `staging`, နှင့် `prod` ကို state key/bucket သီးခြားခွဲထားမှ dev experiment ကြောင့် prod blast radius မထိခိုက်မည်။",
+        "**Per-Environment State Isolation: Folder Layout vs Workspaces (*Terraform: Up & Running* Ch 3):** `terraform workspace` သည် backend တစ်ခုတည်း + IAM credentials တစ်ခုတည်း မျှဝေသုံး၍ dev/prod မှား apply မိနိုင်ခြေ ရှိသည်။ Production တွင် `envs/dev/`, `envs/prod/` ဟူ၍ **separate directory + separate S3 backend/AWS account** ခွဲထားပြီး stack များကြား read-only outputs မျှဝေရန် `terraform_remote_state` (သို့ SSM Parameter Store) သုံးပါ။ (`backend \"s3\" {}` block ထဲတွင် variables/locals သုံးမရ၍ `-backend-config` ဖြင့် ခွဲထည့်နိုင်သည်။)",
       ],
       commands: [
         { cmd: "terraform state list && terraform state show aws_s3_bucket.app", noteMy: "Remote state ထဲရှိ tracked resources စာရင်းနှင့် attributes များ စစ်ဆေးခြင်း" },
@@ -175,6 +175,7 @@ export const IAC_COURSE: CourseTrack = {
       summaryMy: "Reusable Terraform modules များဖြင့် VPC, EKS, RDS standards များကို အဖွဲ့လိုက် မျှဝေသုံးနိုင်သော်လည်း third-party modules များကို unpinned မသုံးဘဲ code audit + version pin လုပ်ရမည်။",
       deepDiveMy: [
         "**Standard Module Layout:** `main.tf` (resources), `variables.tf` (inputs + validation), `outputs.tf` (exported IDs/ARNs), `versions.tf` (provider constraints)။",
+        "**Module Gotchas (*Terraform: Up & Running* Ch 4):** Reusable module ထဲတွင် `aws_security_group` inline `ingress {}` block နှင့် သီးခြား `aws_security_group_rule` resource ကို **မရောသုံးပါနှင့်** (apply လုပ်တိုင်း တစ်ခုနှင့်တစ်ခု overwrite ဖြစ်သည် — သီးခြား rule resources သာ သုံးပါ)။ Module အတွင်း ဖိုင်လမ်းကြောင်းများကို bare path အစား `${path.module}/...` ဖြင့်သာ ညွှန်းပါ။",
         "**Supply-Chain Pinning:** Registry modules ကို exact `version = \"5.13.0\"` ဖြင့် pin လုပ်ပြီး Git modules ကို mutable `?ref=main` အစား immutable 40-char commit SHA (`?ref=<sha>`) ဖြင့် pin လုပ်ပါ။",
         "**Security Review:** Third-party module မသုံးမီ ၎င်းဖန်တီးမည့် IAM roles, Security Groups, နှင့် public exposure defaults များကို source code ဖတ်စစ်ပြီးမှ သုံးပါ။",
       ],
@@ -194,6 +195,7 @@ export const IAC_COURSE: CourseTrack = {
       deepDiveMy: [
         "**`terraform import` / `import {}` block:** Console မှ လက်ဖြင့် ဖန်တီးထားပြီးသား resource ကို recreate မလုပ်ဘဲ Terraform state အောက်သို့ သွင်းယူနိုင်သည်။",
         "**State Operations (`state list/show/mv/rm`):** Resource rename/module refactor လုပ်ချိန် `moved {}` block သို့ `terraform state mv` သုံးမှ live resource destroy & recreate မဖြစ်မည်။ State edit မလုပ်မီ အမြဲ `terraform state pull > backup.tfstate` ယူပါ။",
+        "**Zero-Downtime `lifecycle` & Multi-Provider Aliases (*Terraform: Up & Running* Ch 5 & 7):** ASG/Launch Template replacement တွင် downtime မဖြစ်စေရန် `lifecycle { create_before_destroy = true }` + `name_prefix` သုံးပြီး၊ production RDS/S3 မတော်တဆ မဖျက်မိစေရန် `prevent_destroy = true` ထည့်ပါ။ Multi-region/multi-account deployments တွင် `provider \"aws\" { alias = \"dr\" }` ဖြင့် modules ဆီ `providers = { aws = aws.dr }` ပေးပို့နိုင်သည်။",
         "**Workspaces & Console (Track F.5):** `terraform workspace new/select/list` ဖြင့် dev/staging state isolation လုပ်နိုင်ပြီး (prod တွင် separate backend/folder ပိုလုံခြုံသည်) `terraform console` ဖြင့် HCL expressions (`cidrsubnet(...)`) ကို interactive စမ်းသပ်နိုင်သည်။ `TF_LOG=DEBUG` ဖွင့် debug လုပ်လျှင် logs ထဲ sensitive tokens ပါနိုင်၍ redact/delete လုပ်ပါ။",
       ],
       commands: [
@@ -213,7 +215,7 @@ export const IAC_COURSE: CourseTrack = {
       summaryMy: "Production IaC ကို CI/CD pipeline ထဲ ထည့်၍ **Checkov** security scanning, `terraform test`, နှင့် scheduled **Drift** detection ဖြင့် continuous compliance ထိန်းသိမ်းရမည်။",
       deepDiveMy: [
         "**Static IaC Security Scanning:** PR တိုင်းတွင် `terraform fmt -check`, `terraform validate`, နှင့် **Checkov** / `trivy config .` run ၍ unencrypted S3, public RDS, သို့ open SG `0.0.0.0/0` များကို apply မဖြစ်မီ block လုပ်ပါ။",
-        "**Native Testing & Drift Detection:** Terraform 1.6+ ၏ `terraform test` ဖြင့် automated integration assertions ရေးနိုင်ပြီး၊ scheduled CI job (`terraform plan -detailed-exitcode`) ဖြင့် manual AWS Console changes (**Drift**) ဖြစ်တိုင်း alert ပို့နိုင်သည်။",
+        "**IaC Testing Pyramid & Drift Detection (*Terraform: Up & Running* Ch 9):** Static checks (`fmt`, `validate`, Checkov) → Terraform 1.6+ native `terraform test` (unit/mock assertions) → **Terratest** (ephemeral sandbox တွင် `apply` → HTTP/AWS assert → `defer terraform.Destroy()`), နှင့် scheduled CI job (`terraform plan -detailed-exitcode`) ဖြင့် manual AWS Console **Drift** ဖြစ်တိုင်း alert ပို့ပါ။",
         "**Ecosystem (Track H — Conceptual):** **Terragrunt** သည် multi-env repos တွင် backend/provider config DRY ဖြစ်စေပြီး **Atlantis / HCP Terraform** သည် GitHub PR comments မှတစ်ဆင့် auditable plan/apply workflow ပေးသည်။ Small teams အတွက် raw Terraform + GitHub Actions OIDC သည် လုံလောက်ပြီး ရိုးရှင်းသည်။",
       ],
       keyPointsMy: [

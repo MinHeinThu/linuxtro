@@ -95,6 +95,9 @@ type TaskReader interface {
 func NewPGStore(pool *pgxpool.Pool) *PGStore {
 	return &PGStore{pool: pool}
 }
+
+// ✅ Compile-time interface check (Uber Go Guide) — zero runtime cost!
+var _ TaskReader = (*PGStore)(nil)
 ```
 
 ---
@@ -124,9 +127,12 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 2. **Function Length Heuristic (Line Count ထက် Cohesion ကို ဦးစားပေးပါ):**
    - Function တစ်ခုကို 40–60 lines အတွင်း ထိန်းတာက complexity စစ်ဖို့ အသုံးဝင်တဲ့ signal တစ်ခုသာ ဖြစ်ပြီး **rigid limit မဟုတ်ပါ**။
    - ရှင်းလင်းတဲ့ linear parser, switch statement, သို့ table-driven test 80–100 lines ကို line-count ကြောင့်ချည်း မလိုအပ်ဘဲ တစ်ခါပဲသုံးမယ့် helper 5 ခုခွဲထုတ်ရင် ပိုဖတ်ရခက်သွားတတ်ပါတယ်။
-3. **Zero-Value ကို အသုံးဝင်အောင် ဒီဇိုင်းဆွဲပါ:**
-   - `var mu sync.Mutex`, `var buf bytes.Buffer` တို့လို constructor မခေါ်ဘဲ အန္တရာယ်ကင်းစွာ သုံးနိုင်အောင် struct zero-value ကို စဉ်းစားပါ။
-4. **Optional config များရင် Functional Options Pattern သုံးပါ:**
+3. **Zero-Value Mutex & `time.Duration` (*Uber Go Style Guide*):**
+   - `var mu sync.Mutex`, `var buf bytes.Buffer` တို့လို zero-value ကို အန္တရာယ်ကင်းစွာ သုံးပါ။ Exported struct ထဲမှာ `sync.Mutex` ကို **embed မလုပ်ဘဲ** unexported field (`mu sync.Mutex`) အဖြစ်သာ ထားပါ (embed လုပ်ရင် `.Lock()`/`.Unlock()` ဟာ public API ဖြစ်သွားမယ်)။
+   - Timeout/interval တွေအတွက် unit မရှင်းတဲ့ `timeout int` အစား `time.Duration` (`3 * time.Second`) ကိုသာ သုံးပါ။
+4. **Copy Slices & Maps at Boundaries (*Uber Go Style Guide*):**
+   - Slice နဲ့ Map တွေဟာ underlying backing data ဆီ pointer ပါနေလို့ external caller ဆီက လက်ခံသိမ်းတဲ့အခါ (`slices.Clone` / `copy`) နဲ့ mutex-protected internal map/slice ကို return ပြန်တဲ့အခါ (`maps.Clone`) clone လုပ်ပေးမှ silent mutation နဲ့ data race ကို ကာကွယ်နိုင်ပါတယ်။
+5. **Optional config များရင် Functional Options Pattern သုံးပါ:**
    - Boolean parameter တွေ (`NewClient(url, true, false, 5)`) များလာရင် ဖတ်ရခက်ပါတယ်။ Config struct တစ်ခု (`ClientConfig{...}`) သို့ Functional Options ကို project complexity အလိုက် ရွေးချယ်ပါ။
 
 ```go
@@ -170,8 +176,9 @@ defer f.Close()
 2. **Goroutine တိုင်းမှာ ရှင်းလင်းသော Owner နှင့် Deterministic Exit Path ရှိပါစေ:**
    - *"Goroutine တိုင်း `context.Context` ကို မဖြစ်မနေ သုံးရမည်"* ဆိုတာထက် ပိုတိကျတဲ့ engineering rule က **"Never start a goroutine without knowing when and how it will stop"** ဖြစ်ပါတယ်။
    - Exit mechanism ဟာ use case အလိုက် ကွဲနိုင်ပါတယ် — `<-ctx.Done()` (request/shutdown cancellation), `for job := range jobs` (input channel close), dedicated `done chan struct{}`, သို့ finite bounded work + `sync.WaitGroup` စသည်ဖြင့် သင့်တော်ရာကို သုံးပါ။
-3. **Unbounded Goroutine ရှောင်ပါ:**
+3. **Unbounded Goroutine နှင့် Arbitrary Channel Buffer Sizes ရှောင်ပါ (*Uber Go Style Guide*):**
    - Request / item 10,000 ခုအတွက် goroutine 10,000 မဖွင့်ဘဲ worker pool (`errgroup.SetLimit(n)` သို့ semaphore channel) သုံးပါ။
+   - Channel buffer size ကို unbuffered (`0`) သို့ `1` ဦးစားပေးပါ — တိကျတဲ့ backpressure/benchmark အကြောင်းပြချက်မရှိဘဲ magic buffer (`make(chan Job, 100)`) ထားခြင်းက load မြင့်လာချိန် deadlock ကို ခဏဖုံးထားရုံသာ ဖြစ်စေပါတယ်။
 
 ---
 

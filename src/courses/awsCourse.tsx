@@ -229,6 +229,7 @@ export const AWS_COURSE: CourseTrack = {
       summaryMy: "AWS တွင် မည်သည့် resource မျှ မဖွင့်မီ **Shared Responsibility**, **IAM** least privilege (Root MFA + temporary **STS** roles), နှင့် **AWS Budgets** billing alarm တို့ကို ပထမဆုံး ချမှတ်ရမည်။",
       diagram: () => <AwsIamDiagram />,
       deepDiveMy: [
+        "**Well-Architected 6 Pillars & Security Design Principles (*AWS Well-Architected* & SAA-C03 Ch 2):** Operational Excellence, **Security** (strong identity, traceability, security at all layers, protect data at rest & in transit, keep people away from data, prepare for security events), Reliability, Performance Efficiency, Cost Optimization, နှင့် Sustainability။",
         "**Regions & Availability Zones:** **Region** (`ap-southeast-1` Singapore) သည် geographical area ဖြစ်ပြီး Region တစ်ခုထဲတွင် သီးခြား power/network ရှိသော data centers (**Availability Zone** 3+ ခု) ပါဝင်သည်။ **Shared Responsibility:** AWS က physical cloud ကို လုံခြုံအောင် ထိန်းပြီး သင်က IAM, VPC, OS, S3, encryption ကို တာဝန်ယူရသည်။",
         "**IAM Policy Evaluation:** Default = **Implicit Deny** → Explicit Allow → **Explicit Deny (Always Wins!)**။ Wildcard `\"Action\": \"*\"` / `\"Resource\": \"*\"` ကို ရှောင်ပြီး exact **ARN** (`arn:aws:s3:::bucket/*`) ကိုသာ ခွင့်ပြုကာ deploy မလုပ်မီ **IAM Policy Simulator** ဖြင့် စမ်းသပ်ပါ။",
         "**Roles over Users:** Root user တွင် MFA ဖွင့်၍ access keys 0 ထားပါ။ EC2, Lambda, EKS, CI/CD workloads အားလုံးအတွက် long-lived IAM user keys အစား temporary **STS** credentials ပေးသော **IAM Roles** ကိုသာ သုံးပါ။",
@@ -253,9 +254,9 @@ export const AWS_COURSE: CourseTrack = {
       summaryMy: "Linux networking (Ch 09) ၏ **CIDR**, routing tables, နှင့် stateful firewall concepts များကို **VPC** တွင် အသုံးချ၍ app/DB servers များကို Private Subnets ထဲ လုံခြုံစွာ ဖွက်ထားရမည်။",
       diagram: () => <AwsVpcDiagram />,
       deepDiveMy: [
-        "**Public vs Private Subnets:** Route Table တွင် `0.0.0.0/0 → igw-xxx` (Internet Gateway) ပါမှ Public Subnet ဖြစ်သည်။ ALB နှင့် **NAT Gateway** ကိုသာ Public Subnet တွင် ထားပြီး App servers နှင့် Databases ကို Private Subnet (`0.0.0.0/0 → nat-xxx` outbound only) ထဲ ထားပါ။",
+        "**Public vs Private Subnets & 5 Reserved IPs (SAA-C03 Ch 4):** AWS subnet တိုင်းတွင် IP ၅ လုံး (`.0` network, `.1` VPC router, `.2` AWS DNS, `.3` future use, `.255` broadcast) ကို AWS က ကြိုသိမ်းထား၍ `/24` တွင် usable IP `251` လုံးသာ ရှိသည်။ Route Table တွင် `0.0.0.0/0 → igw-xxx` ပါမှ Public Subnet ဖြစ်ပြီး App/DB servers များကို Private Subnet (`0.0.0.0/0 → nat-xxx`) ထဲ ထားပါ။",
         "**Security Group vs NACL:** **Security Group** = Stateful, ENI/Instance level, Allow-only (DB SG inbound 5432 ကို App SG ID ဖြင့် chain လုပ်ပါ)။ **NACL** = Stateless, Subnet level, Allow + Explicit Deny (outbound ephemeral ports `1024-65535` လို)။",
-        "**VPC Endpoints (Private & Cost-Saving):** Private Subnet မှ **S3** / **DynamoDB** သို့ traffic ကို public internet နှင့် NAT Gateway မဖြတ်စေဘဲ **Gateway VPC Endpoint (Free!)** သုံးပါ။ ECR, Secrets Manager, SSM အတွက် Interface VPC Endpoints (PrivateLink) သုံးနိုင်သည်။",
+        "**VPC Peering, Transit Gateway, CloudFront & Endpoints (SAA-C03 Ch 11 & 15):** VPC Peering သည် non-transitive (1:1) ဖြစ်ပြီး VPC များစွာချိတ်ရန် **Transit Gateway** (hub-and-spoke) သုံးပါ။ Private Subnet မှ **S3/DynamoDB** အတွက် **Gateway VPC Endpoint (Free!)** ဖြင့် NAT GW per-GB နှင့် cross-AZ data transfer costs များ လျှော့ချပါ။ Static web/edge caching အတွက် **CloudFront (+ OAC)** နှင့် non-HTTP global TCP/UDP low-latency အတွက် **AWS Global Accelerator** ခွဲသုံးပါ။",
       ],
       keyPointsMy: [
         "Put ALB/NAT GW in Public Subnets; keep App servers and Databases strictly in Private Subnets.",
@@ -289,9 +290,9 @@ export const AWS_COURSE: CourseTrack = {
       titleMy: "S3 Storage Classes, Lifecycle, Versioning, Account-Level Block Public Access, TLS-Only Policy, MFA Delete, EBS vs EFS",
       summaryMy: "**S3** misconfiguration သည် cloud data breaches များ၏ နံပါတ် ၁ အကြောင်းရင်းဖြစ်သည်။ Account-level Block Public Access, **KMS** encryption, နှင့် workload အလိုက် S3/EBS/EFS ရွေးချယ်နည်း။",
       deepDiveMy: [
-        "**S3 Security Non-Negotiables:** (1) Account-level **Block Public Access** ON, (2) Restrictive Bucket Policy + Explicit Deny on `aws:SecureTransport: false` (TLS-only), (3) Default **SSE-KMS** encryption at rest, (4) **Versioning** + **MFA Delete** (ransomware/accidental delete ကာကွယ်ရန်)။",
+        "**S3 Security, Presigned URLs & Object Lock (SAA-C03 Ch 5):** (1) Account-level **Block Public Access** ON, (2) Restrictive Bucket Policy + Explicit Deny on `aws:SecureTransport: false` (TLS-only), (3) Default **SSE-KMS + S3 Bucket Key** (KMS API cost ~99% သက်သာ), (4) **Versioning** + **MFA Delete** / **S3 Object Lock (WORM Compliance/Governance)** (ransomware ကာကွယ်ရန်)။ Private object ကို temporary share လိုလျှင် bucket public မဖွင့်ဘဲ **Presigned URL** သုံးပါ။",
         "**S3 Classes & Lifecycle FinOps:** `Standard` (frequent) → 30d `Standard-IA` / `Intelligent-Tiering` → 90d `Glacier Instant/Flexible` → 365d Expiration rules ဖြင့် storage cost 70%+ လျှော့ချနိုင်သည်။",
-        "**EBS vs EFS vs S3:** **EBS** (`gp3` default, `io2` high-IOPS) = Single-AZ block disk for EC2 + incremental snapshots to S3; **EFS** = Multi-AZ managed Linux NFS shared across many EC2s; **S3** = Regional object storage (99.999999999% 11-nines durability)။",
+        "**EBS (Default Encryption) vs EFS vs S3 (SAA-C03 Ch 5 & 8):** **EBS** (`gp3` default, `io2` high-IOPS) = Single-AZ block disk (Region-level EBS Encryption by Default ဖွင့်ထားပါ — unencrypted volume ကို encrypt ပြောင်းလိုလျှင် snapshot → encrypted copy → new volume); **EFS** = Multi-AZ managed Linux NFS; **S3** = Regional object storage (11-nines durability)။",
       ],
       keyPointsMy: [
         "Enable Account-Level S3 Block Public Access, SSE-KMS, Versioning, and TLS-only Explicit Deny.",
@@ -328,6 +329,7 @@ export const AWS_COURSE: CourseTrack = {
         "**ALB (L7) vs NLB (L4):** **ALB** = HTTP/HTTPS host-based & path-based routing, TLS termination (**ACM**), WAF integration; **NLB** = TCP/UDP ultra-low latency, static IP/Elastic IP, millions req/sec။ Target group types: `instance`, `ip` (EKS/Fargate), `lambda`။",
         "**Health Checks, Cross-Zone LB & Connection Draining:** Internal `/health` / `/admin` paths များကို public internet သို့ expose မလုပ်ပါနှင့်။ Cross-zone load balancing သည် AZ များကြား traffic ညီမျှစေပြီး Connection Draining (deregistration delay) သည် in-flight requests များ မပြတ်တောက်ဘဲ instance ကို ဖြုတ်ပေးသည်။",
         "**ASG Scaling Policies:** Target Tracking (e.g. keep CPU ~60% — အသုံးအများဆုံး), Step Scaling, Simple Scaling။",
+        "**Decoupling for Resilience — SQS, DLQ & EventBridge (SAA-C03 Ch 6):** Microservices များကို tight synchronous calls အစား **Amazon SQS** (Standard = high throughput at-least-once vs FIFO = strict ordering exactly-once) ဖြင့် decouple လုပ်ပြီး retry fail ဖြစ်သော poison messages များကို **Dead-Letter Queue (DLQ)** သို့ ခွဲပို့၍ backend outages တွင် data မပျောက်စေရန် ကာကွယ်ပါ။",
         "**DR Patterns (RTO vs RPO):** **RPO** = acceptable data loss window; **RTO** = acceptable downtime window။ 4 Patterns: (1) Backup & Restore (cheapest, hours), (2) Pilot Light (DB replicated, compute off), (3) Warm Standby (scaled-down live stack), (4) Multi-Site Active-Active (near-zero RTO/RPO)။",
       ],
       keyPointsMy: [

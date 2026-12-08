@@ -238,6 +238,7 @@ export const CICD_COURSE: CourseTrack = {
       summaryMy: "Code ကို manual SSH ဝင် deploy လုပ်ခြင်း၏ human errors များကို **Pipeline-as-Code** (`.github/workflows/*.yml` ကို repo ထဲတွင် code ကဲ့သို့ PR review လုပ်၍ ထိန်းသိမ်းခြင်း) ဖြင့် ဖယ်ရှားပြီး **DORA** metrics ဖြင့် pipeline ထိရောက်မှုကို တိုင်းတာသည်။",
       diagram: () => <CicdPipelineDiagram />,
       deepDiveMy: [
+        "**Deployment Pipeline as Falsification (*Continuous Delivery Pipelines* Ch 2–3):** Deployment pipeline ၏ ရည်ရွယ်ချက်မှာ Release Candidate တစ်ခု production အတွက် မသင့်တော်ကြောင်း အမြန်ဆုံး/အသက်သာဆုံး သက်သေပြ (fail fast) ရန်ဖြစ်သည်။ Stage အားလုံး pass ဖြစ်သွားသော artifact သည် releasable ဖြစ်ကြောင်း သက်သေရသည်။",
         "**CI vs Continuous Delivery vs Continuous Deployment:** **Continuous Integration** = push/PR တိုင်းတွင် automated lint + test + build; **Continuous Delivery** = staging အထိ auto-deploy ပြီး human approval တစ်ချက်ဖြင့် prod တင်နိုင်; **Continuous Deployment** = gates အားလုံး pass လျှင် auto prod deploy။",
         "**Pipeline-as-Code Trust Boundary:** Workflow YAML သည် application code ကဲ့သို့ Git repo ထဲတွင် ရှိပြီး Branch Protection + PR Review ဖြင့်သာ ပြင်ခွင့်ပေးရမည် (unreviewed workflow edit သည် arbitrary code execution on CI runner ဖြစ်စေသည်)။",
         "**Exit Codes Drive Pipelines:** Step command က exit code `0` ပြန်လျှင် PASS ဖြစ်ပြီး non-zero (`1`) ပြန်လျှင် pipeline ချက်ချင်း ရပ်တန့်၍ merge ကို ပိတ်ဆို့သည်။",
@@ -260,8 +261,8 @@ export const CICD_COURSE: CourseTrack = {
       summaryMy: "Fast feedback ရစေရန် **Test Pyramid** (Unit → Integration → E2E) ကို parallel/cache ဖြင့် စီထားပြီး **Build-Once Immutable Artifact** ကို SAST + Trivy + SBOM gates အားလုံး pass မှသာ promote လုပ်ရမည်။",
       diagram: () => <GhaWorkflowDiagram />,
       deepDiveMy: [
-        "**Test Pyramid & Speed:** Fast Unit Tests (seconds, 70%) → Integration Tests (minutes, 20%) → E2E Smoke Tests (10%)။ `actions/cache` နှင့် `matrix:` parallel jobs ဖြင့် feedback time ကို 5 မိနစ်အောက် ထိန်းပါ။",
-        "**Build Once, Promote Many (12-Factor V):** Dev/Staging တွင် test ပြီးသော exact immutable **Artifact** / OCI image digest (`@sha256:...`) ကိုသာ Production သို့ promote လုပ်ပါ (environment တိုင်းအတွက် source မှ ပြန် rebuild မလုပ်ရ!)။",
+        "**Commit Stage → Artifact Repository → Acceptance Stage (*Continuous Delivery Pipelines* Ch 8–10 & 13):** Fast **Commit Stage** (< 5 min) အဆုံးတွင် production တင်မည့် exact bytes (**Release Candidate** / `@sha256:` image) ကို တစ်ကြိမ်တည်း build ၍ **Artifact Repository** တွင် သိမ်းပါ။ **Acceptance Stage** သည် commit တိုင်းအတွက် queue စုမနေဘဲ နောက်ဆုံး passing Release Candidate ကို production-like env တွင် functional + **NFR** (performance, scalability, resilience, security) tests စစ်ဆေးသည်။",
+        "**Test Pyramid & Speed:** Fast Unit Tests (seconds, 70%) → Integration/Acceptance Tests (minutes, 20%) → E2E Smoke Tests (10%)။ `actions/cache` နှင့် `matrix:` parallel jobs ဖြင့် feedback time ကို 5 မိနစ်အောက် ထိန်းပါ။",
         "**Automated Security Gates (SAST + Trivy + SBOM):** **SAST** (CodeQL/Semgrep) ဖြင့် source code flaws စစ်၊ **Trivy** (`--severity HIGH,CRITICAL --exit-code 1`) ဖြင့် container/dependency CVEs ပိတ်ဆို့၊ **Syft/Trivy** ဖြင့် **SBOM** (SPDX/CycloneDX) ထုတ်၍ artifact နှင့် တွဲသိမ်းပါ။",
         "**GitHub Actions Concurrency & GitLab CI Translation:** GitHub Actions တွင် `concurrency: { group: ..., cancel-in-progress: true }` ဖြင့် stale PR runs များ cancel လုပ်နိုင်သည်။ GitLab CI (`.gitlab-ci.yml`) တွင် `stages:`, `script:`, `needs:`, `artifacts:`, နှင့် `rules:` ဖြင့် တူညီသော DAG pipeline တည်ဆောက်နိုင်သည်။",
       ],
@@ -283,7 +284,7 @@ export const CICD_COURSE: CourseTrack = {
         "**Least-Privilege Tokens:** Workflow top-level တွင် `permissions: {}` (zero default access) ထားပြီး job တစ်ခုချင်းစီတွင်သာ လိုအပ်သော minimum scope (`contents: read`, `packages: write`) ကို ဖွင့်ပေးပါ။",
         "**40-Char Commit SHA Pinning:** Third-party Actions များကို mutable tag (`@v4` — maintainer account hack ခံရလျှင် hijack လုပ်နိုင်) အစား immutable 40-char commit SHA (`uses: actions/checkout@b4ffde65...`) ဖြင့် pin လုပ်ပြီး Dependabot ဖြင့် auto-update လုပ်ပါ။",
         "**Script Injection & `pull_request_target` Defense:** `run: echo \"${{ github.event.pull_request.title }}\"` ဟု တိုက်ရိုက်မရေးရ (RCE command injection!) — `env: PR_TITLE: ${{ ... }}` မှတစ်ဆင့် `\"$PR_TITLE\"` ဟု ဖတ်ပါ။ `pull_request_target` ဖြင့် fork PR code ကို checkout လုပ် run ခြင်း လုံးဝရှောင်ပါ။",
-        "**Secret Scanning, Cosign & SLSA v1.2 (Conceptual):** `gitleaks`/`trufflehog` ဖြင့် repo scan စစ်ပြီး၊ **Cosign** (Sigstore keyless signing) နှင့် **SLSA** Build L1–L3 provenance attestations များဖြင့် artifact integrity သက်သေပြနိုင်သည် (hands-on signing in Capstone)။",
+        "**Secret Scanning, Cosign & SLSA v1.2 Tracks (`source/slsa/spec/`):** `gitleaks`/`trufflehog` ဖြင့် repo scan စစ်ပြီး **Cosign** (Sigstore keyless signing) ဖြင့် artifact sign လုပ်ပါ။ **SLSA v1.2** တွင် **Build Track** (build platform + inputs + process ကို tamper-resistant provenance attestations ဖြင့် သက်သေပြခြင်း, L1–L3) အပြင် **Source Track** (source revision ကို reviewed & controlled process ဖြင့် ဖန်တီးကြောင်း attest လုပ်ခြင်း) နှင့် **Verified Properties** တို့ ပါဝင်လာသည်။",
       ],
       warningMy: "NEVER interpolate untrusted `${{ github.event.* }}` strings inside `run:` blocks, and NEVER combine `pull_request_target` with checking out untrusted PR head code!",
       keyPointsMy: [
@@ -302,7 +303,7 @@ export const CICD_COURSE: CourseTrack = {
       deepDiveMy: [
         "**Rolling vs Blue-Green vs Canary:** **Rolling** = cost သက်သာသော်လည်း v1/v2 ခေတ္တရော run; **Blue-Green** = Green v2 test ပြီးမှ LB 100% switch (instant rollback, 2x compute); **Canary** = traffic 5% → 25% → 100% ဖြည်းဖြည်းလွှဲ၍ 5xx/p99 latency စောင့်ကြည့် (blast radius အနည်းဆုံး)။",
         "**Feature Flags (Decouple Deploy from Release):** Code ကို production သို့ dark-launched deploy တင်ထားပြီး config flag ဖြင့် internal staff 1% → beta 10% → all users 100% ဖွင့်ပေးနိုင်သည် (bug တွေ့လျှင် re-deploy မလုပ်ဘဲ စက္ကန့်ပိုင်းအတွင်း flag ပိတ်ရုံသာ)။",
-        "**Protected Environment Promotion & Rollback:** `dev → staging → prod` promotion တွင် `production` environment ၌ Required Reviewers + `main`-only branch rule ခံထားပြီး immutable `@sha256:` digest ဖြင့် deploy လုပ်ပါ။ DB schema changes များသည် expand-and-contract (backward-compatible) ဖြစ်မှ rollback အလုပ်လုပ်မည်။",
+        "**Protected Environment Promotion & Expand-and-Contract Data Migrations (*Continuous Delivery Pipelines* Ch 14):** `dev → staging → prod` promotion တွင် `production` environment ၌ Required Reviewers + `main`-only branch rule ခံထားပြီး immutable `@sha256:` digest ဖြင့် deploy လုပ်ပါ။ Database schema changes များကို pipeline ထဲတွင် ကြိုတင်စမ်းသပ်ပြီး **Expand-and-Contract** (backward-compatible schema so N & N+1 both run cleanly) ဖြစ်မှ zero-downtime rollback အလုပ်လုပ်မည်။",
         "**Push vs Pull (GitOps) Delivery:** Push CI/CD (GitHub Actions pushing to cloud) သည် CI runner ထံ prod write creds လိုအပ်ပြီး၊ Pull GitOps (ArgoCD inside Kubernetes — P7 Track I) သည် cluster အတွင်းမှ Git state ကို ဆွဲယူ reconcile လုပ်သည်။",
       ],
       keyPointsMy: [

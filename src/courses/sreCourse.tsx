@@ -103,7 +103,7 @@ export const SRE_COURSE: CourseTrack = {
   slug: "sre",
   titleEn: "Observability & SRE (Beginner to Advanced)",
   titleMy: "Observability & SRE (Tracks 1–13): Four Golden Signals, Prometheus/PromQL, Structured Logs, OpenTelemetry, Tracing, Grafana, Burn-Rate Alerts, SLOs & Blameless Postmortems",
-  referenceBook: "Google SRE Book & Workbook · Prometheus · OpenTelemetry · Grafana · DORA · 2026 Curriculum (Tracks 1–13)",
+  referenceBook: "Google SRE Book & Workbook · Becoming SRE (O'Reilly) · Prometheus · OpenTelemetry · Grafana · DORA · 2026 Curriculum (Tracks 1–13)",
   subtitleMy: "Four Golden Signals နှင့် Prometheus/PromQL မှစ၍ JSON Logs + PII Redaction, OpenTelemetry Collector, Jaeger/Tempo Distributed Tracing, Multi-Window Burn-Rate Alerting, SLI/SLO/Error Budgets နှင့် Blameless Postmortems အထိ Tracks 1–13 အပြည့်အစုံ။",
   modules: [
     {
@@ -115,6 +115,7 @@ export const SRE_COURSE: CourseTrack = {
       summaryMy: "Dashboard များစွာ ဆွဲထားရုံဖြင့် system မလုံခြုံပါ — **Four Golden Signals** နှင့် user-facing symptom-based alerting ကသာ alert fatigue မရှိဘဲ outage အစစ်ကို ဖမ်းပေးသည်။",
       diagram: () => <SreObservabilityDiagram />,
       deepDiveMy: [
+        "**Dickerson Hierarchy of Reliability (*Becoming SRE* Ch 14):** Reliability ကို အောက်ခြေမှ အပေါ်သို့ အဆင့်လိုက် တည်ဆောက်ရသည် — `Monitoring` (အခြေခံအုတ်မြစ်) → `Incident Response` → `Postmortem / RCA` → `Testing & Release` → `Capacity Planning` → `Development` → `Product`။ Monitoring မခိုင်မာဘဲ advanced resilience ကို ခုန်ကျော်မရပါ။",
         "**Four Golden Signals (SRE Book Ch.6):** (1) **Latency** (request ကြာချိန် — p95/p99 ကြည့်, average မကြည့်ရ!), (2) **Traffic** (req/sec), (3) **Errors** (5xx rate %), (4) **Saturation** (CPU/RAM/disk queue ဘယ်လောက်ပြည့်နေပြီလဲ)။",
         "**White-Box vs Black-Box:** White-box = app internal metrics/logs (`/metrics`); Black-box = external user perspective (synthetic HTTP probe)။",
         "**Symptom vs Cause Alerting:** CPU 85% တက်ရုံဖြင့် ည ၃ နာရီ page မလုပ်ဘဲ (cause) user 5xx error rate သို့ p99 latency ကျော်မှ (symptom) page လုပ်ပါ။",
@@ -133,7 +134,7 @@ export const SRE_COURSE: CourseTrack = {
       summaryMy: "**Prometheus** သည် `/metrics` endpoints များမှ time-series metrics များကို pull-scrape လုပ်၍ **PromQL** ဖြင့် query/alert လုပ်ပေးသည်။",
       deepDiveMy: [
         "**Prometheus Data Model & Scraping:** `metric_name{label=\"value\"} timestamp value`။ `scrape_configs` ဖြင့် app နှင့် Linux `node_exporter` ကို scrape လုပ်ပြီး **TLS + Auth** ဖြင့် metric endpoints ကို ကာကွယ်ပါ (never plaintext scrape in prod)။",
-        "**Essential PromQL:** Instant vs Range vectors (`[5m]`), Counters အတွက် `rate(http_requests_total[5m])` / `increase()`, Latency histograms အတွက် `histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))`။",
+        "**4 Prometheus Metric Types & Essential PromQL:** **Counter** (အတက်သာရှိ — `rate()`/`increase()` အမြဲသုံး), **Gauge** (တက်/ဆင်း — RAM/queue depth), **Histogram** (`_bucket{le=...}` — pods အားလုံးပေါင်း၍ `histogram_quantile(0.99, sum by (le) (rate(...[5m])))` တွက်နိုင်), **Summary** (client-side quantiles — pods များကြား aggregate လုပ်မရ)။",
         "**High-Cardinality Danger & Recording Rules:** `user_id` သို့ raw URL path ကဲ့သို့ unbounded values များကို label မထည့်ရ (TSDB OOM ဖြစ်မည်!)။ Heavy dashboard queries များကို **Recording Rules** ဖြင့် pre-compute လုပ်ထားပါ။",
       ],
       commands: [
@@ -205,6 +206,7 @@ export const SRE_COURSE: CourseTrack = {
       summaryMy: "**100% reliability သည် target မဟုတ်ပါ** — **Error Budget** သည် product velocity နှင့် system stability ကို objective data ဖြင့် ညှိပေးသော SRE ၏ core science ဖြစ်သည်။",
       deepDiveMy: [
         "**SLI / SLO / Error Budget (SRE Book Ch.4):** **SLI** = `(good requests / total valid requests) * 100%`; **SLO** = `99.9%` over 30d; **Error Budget** = `0.1%` (~43.2 minutes downtime/month)။ Budget ကျန်နေလျှင် feature releases ဆက်တင်ပြီး budget ကုန်သွားလျှင် reliability/bugfix work ကိုသာ ဦးစားပေး (feature freeze)။",
+        "**Managing Toil (*Becoming SRE* Ch 9 & SRE Book Ch 5):** **Toil** ဆိုသည်မှာ *manual, repetitive, automatable, tactical, enduring value မရှိ, နှင့် service growth အလိုက် linearly တိုးလာသော* အလုပ်များဖြစ်သည်။ SRE သည် toil ကို အလုပ်ချိန် `< 50%` အောက် ထိန်းထားမှ ကျန်အချိန်တွင် automation နှင့် reliability engineering လုပ်နိုင်မည်။",
         "**Sustainable On-Call (SRE Book Ch.11):** Escalation tiers (Primary → Secondary → Manager), handoff notes, နှင့် shift တစ်ခုလျှင် actionable pages နည်းအောင် toil/noisy alerts များ ဖယ်ရှားခြင်း။",
         "**Incident Management (SRE Book Ch.14):** Roles ခွဲထားပါ — **Incident Commander (IC)** (coordinates, does NOT SSH debug), **Operations Lead** (mitigates/rollbacks), **Communications Lead** (status page updates every 15–30m)။ Mitigate first (rollback/failover), deep root-cause later!",
       ],
@@ -221,7 +223,7 @@ export const SRE_COURSE: CourseTrack = {
       titleMy: "Blameless RCA Structure, Concrete Action Items (Owner + Deadline) & DORA Elite Benchmarks",
       summaryMy: "Incident တိုင်းသည် system ကို ပိုခိုင်မာစေမည့် သင်ခန်းစာဖြစ်သည်။ လူကို အပြစ်မတင်ဘဲ **Blameless Postmortem** ဖြင့် systemic weakness ကို အပြီးတိုင် ပြင်ဆင်ရမည်။",
       deepDiveMy: [
-        "**Blameless Culture (SRE Book Ch.15):** Engineer တစ်ဦး မှား run မိလျှင် \"ဘယ်သူမှားလဲ\" မမေးဘဲ \"ဘာကြောင့် system/guardrail က ဒီအမှားကို ခွင့်ပြုခဲ့တာလဲ\" ဟု မေး၍ guardrails (CI gate, confirmation, canary) ထည့်ပါ။",
+        "**Blameless Culture & Psychological Safety (*Becoming SRE* Ch 3 & 10, SRE Book Ch 15):** Engineer တစ်ဦး မှား run မိလျှင် \"ဘယ်သူမှားလဲ\" မမေးဘဲ \"ဘာကြောင့် system/guardrail က ဒီအမှားကို ခွင့်ပြုခဲ့တာလဲ\" ဟု မေး၍ guardrails (CI gate, confirmation, canary) ထည့်ပါ။ **Psychological safety** ရှိမှသာ အဖွဲ့သားများက near-misses နှင့် အမှားများကို မဖုံးကွယ်ဘဲ ပွင့်ပွင့်လင်းလင်း မျှဝေ၍ system တစ်ခုလုံး ပိုခိုင်မာလာမည်။",
         "**Postmortem Sections:** Impact summary, Root Cause Analysis (5 Whys), exact UTC Timeline, What went well / What went poorly, နှင့် **Priority Action Items (every item MUST have a single owner + due date + tracking ticket)**။",
         "**DORA Metrics Feedback Loop (Track 13):** Deploy on demand, Lead Time < 1 day, CFR < 5%, MTTR < 1 hour ဖြစ်/မဖြစ် postmortems နှင့် pipeline metrics များဖြင့် စဉ်ဆက်မပြတ် တိုင်းတာပါ။",
       ],

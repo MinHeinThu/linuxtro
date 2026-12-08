@@ -200,8 +200,8 @@ export const GIT_COURSE: CourseTrack = {
       summaryMy: "Git ၏ နေ့စဉ် workflow တစ်ခုလုံးသည် **Working Directory**, **Staging Index** (`.git/index`), နှင့် **Repository** (`HEAD`) ဟူသော 3-state model အပေါ် အခြေခံသည်။ ပထမဆုံး commit မလုပ်မီ `.gitignore` ဖြင့် `.env` နှင့် private keys များ မဝင်အောင် ပိတ်ဆို့ရမည်။",
       diagram: () => <GitThreeTreesDiagram />,
       deepDiveMy: [
-        "**First-Time Identity & Init:** `git config --global user.name`, `user.email`, `init.defaultBranch main` သတ်မှတ်ပြီး `git init` ဖြင့် Repository အသစ်ဖန်တီးပါ။",
-        "**3-State Daily Loop:** ဖိုင်ပြင် (Working Directory) → `git status -sb` စစ် → `git diff` ကြည့် → `git add -p` (atomic patch staging) ဖြင့် Staging Index ထဲထည့် → `git diff --staged` ပြန်စစ် → `git commit -m 'feat: ...'` ဖြင့် snapshot သိမ်းပါ။",
+        "**First-Time Identity & 3 Config Scopes (*Pro Git* Ch 1.6):** `git config --list --show-origin` ဖြင့် config 3 ဆင့် (`--system` `/etc/gitconfig` → `--global` `~/.gitconfig` → `--local` `.git/config`) ကို စစ်ဆေးနိုင်ပြီး `user.name`, `user.email`, `init.defaultBranch main` သတ်မှတ်၍ `git init` ဖြင့် Repository အသစ်ဖန်တီးပါ။",
+        "**4 File States & 3-State Daily Loop (*Pro Git* Ch 2.2):** Working directory ဖိုင်များသည် `Untracked → Unmodified → Modified → Staged` ဟူသော lifecycle ၄ ဆင့်ဖြတ်သန်းသည်။ ဖိုင်ပြင် → `git status -sb` စစ် → `git diff` ကြည့် → `git add -p` (atomic patch staging) ဖြင့် Staging Index ထဲထည့် → `git diff --staged` ပြန်စစ် → `git commit -m 'feat: ...'` ဖြင့် snapshot သိမ်းပါ။",
         "**History & Forensics:** `git log --oneline --graph --decorate` ဖြင့် branch topology ကို မြင်ကွင်းရှင်းရှင်း ကြည့်ပြီး၊ `git blame <file>` ဖြင့် ဖိုင်၏ စာကြောင်းတိုင်းကို ဘယ် commit/author က ဘယ်အချိန် ပြင်ခဲ့သလဲ ချက်ချင်း ခြေရာခံနိုင်သည်။",
         "**Bash / Scripting Hygiene (Track 9):** သင့် Linux admin scripts များ (`backup.sh`, `check.sh`) ကို server ပေါ်မှာ ဒီအတိုင်း မထားဘဲ Git Repository အောက်တွင် **Conventional Commits** ဖြင့် version control လုပ်ထားပါ။",
       ],
@@ -226,8 +226,9 @@ export const GIT_COURSE: CourseTrack = {
       summaryMy: "Git တွင် အမှားပြင်နည်း ၅ မျိုးရှိပြီး **local unpushed work** အတွက် `restore`/`reset`/`amend` သုံးကာ **shared/pushed history** အတွက် `git revert` ကိုသာ အမြဲသုံးရမည်။",
       deepDiveMy: [
         "**`git restore <file>` & `--staged`:** Working Directory ထဲမှ မသိမ်းချင်သော ပြင်ဆင်ချက်ကို ဖျက်ရန် `git restore <file>`, Staging Index မှ ပြန်ချရန် `git restore --staged <file>` သုံးပါ (legacy `git checkout` ထက် ပိုရှင်းသည်)။",
-        "**`git revert <sha>` (Auditable Shared Undo):** History ကို မဖျက်ဘဲ bad commit ၏ ပြောင်းပြန်ပြင်ဆင်ချက်ကို commit အသစ်အဖြစ် ထပ်တင်ပေးသဖြင့် `main` ပေါ်တွင် 100% ဘေးကင်းပြီး audit trail ကျန်ခဲ့သည်။",
-        "**`git reset` 3 Modes (Local Only!):** `--soft` (HEAD pointer သာ ရွှေ့, staged ကျန်), `--mixed` (default: HEAD + Index ပြန်ချ, working tree ကျန်), `--hard` (HEAD + Index + Working Tree အားလုံး ဖျက်ချ!)။",
+        "**`git revert <sha>` & Reverting a Merge Commit (*Pro Git* Ch 7.8):** History ကို မဖျက်ဘဲ bad commit ၏ ပြောင်းပြန်ပြင်ဆင်ချက်ကို commit အသစ်အဖြစ် ထပ်တင်ပေးသဖြင့် `main` ပေါ်တွင် 100% ဘေးကင်းသည်။ Merge commit ကို revert လုပ်လျှင် `git revert -m 1 <merge-sha>` ဖြင့် mainline parent (`1`) ကို သတ်မှတ်ပေးရပြီး၊ နောက်ပိုင်း ထို feature branch ကို ပြန် merge လိုပါက revert commit ကို အရင် revert ပြန်လုပ်ရမည်။",
+        "**`git reset` 3 Modes (Local Only! — *Pro Git* Ch 7.7):** `--soft` (Step 1: HEAD pointer သာ ရွှေ့, staged ကျန်), `--mixed` (Step 1+2 default: HEAD + Index ပြန်ချ, working tree ကျန်), `--hard` (Step 1+2+3: HEAD + Index + Working Tree အားလုံး ဖျက်ချ!)။",
+        "**Revision Selection (`~` vs `^` & Ranges — *Pro Git* Ch 7.1):** `HEAD~2` သည် first-parent အတိုင်း ၂ ဆင့်နောက်ဆုတ်ခြင်းဖြစ်ပြီး `HEAD^2` သည် merge commit ၏ **ဒုတိယ parent** ကို ညွှန်သည်။ `main..feat` သည် `feat` ထဲမှာသာ ရှိသော commits များကို ပြပြီး `main...feat` သည် နှစ်ဖက်လုံး၏ symmetric difference ကို ပြသည်။",
         "**`git commit --amend`:** နောက်ဆုံး unpushed commit ၏ message သို့ မေ့ကျန်ခဲ့သော ဖိုင်ကို ပြင်ထည့်နိုင်သည် (commit SHA အသစ်ဖြစ်သွား၍ pushed commit ကို မသုံးရ)။",
         "**Detached `HEAD`:** `git checkout <commit-sha>` လုပ်လိုက်လျှင် `HEAD` သည် branch အစား commit တစ်ခုကို တိုက်ရိုက်ညွှန်နေသည်။ ထိုနေရာမှ commits အသစ်များ မပျောက်စေရန် `git switch -c rescue-branch` ဖြင့် branch အသစ် ချက်ချင်းဖွဲ့ပါ။",
       ],
@@ -253,9 +254,9 @@ export const GIT_COURSE: CourseTrack = {
       diagram: () => <GitRebaseVsMergeDiagram />,
       deepDiveMy: [
         "**Fast-Forward vs 3-Way Merge:** Base branch (`main`) တွင် commit အသစ်မရှိလျှင် Git က pointer ကို ရှေ့တိုးရုံ (Fast-Forward) လုပ်သည်။ နှစ်ဖက်လုံး commit အသစ်ရှိလျှင် common ancestor (`merge-base`) ကို ရှာ၍ 3-way merge commit ဖန်တီးသည်။",
-        "**Merge Conflict Resolution & `diff3`:** Conflict တွင် `<<<<<<< HEAD`, `=======`, `>>>>>>> branch` markers များကို ရှင်းပြီး `git add <file> && git commit` လုပ်ရသည်။ `git config --global merge.conflictstyle diff3` ဖွင့်ထားလျှင် `||||||| base` (မူလ common ancestor) ကိုပါ ပြပေး၍ ဘာပြောင်းသွားမှန်း အလွယ်တကူ သိနိုင်သည်။",
-        "**`--ours` / `--theirs` & `rerere`:** Conflict ဖိုင်တစ်ခုလုံးကို ကိုယ့်ဘက် သို့ တစ်ဖက်ဘက် ယူလိုလျှင် `git checkout --ours <file>` / `--theirs <file>` သုံးနိုင်သည်။ `rerere` (Reuse Recorded Resolution) သည် ထပ်တူ conflict များ၏ အဖြေကို မှတ်ထားပေးသည် (conceptual)။",
-        "**Merge vs Rebase vs Squash:** **Merge** = full branch topology ထိန်းသိမ်း; **Rebase** (`git rebase -i main`) = personal feature branch ကို linear history ဖြစ်အောင် ရှင်းလင်း (Golden Rule: **never rebase shared/pushed branches!**); **Squash Merge** = PR တစ်ခုလုံးကို `main` ပေါ်တွင် clean single commit တစ်ခုတည်းအဖြစ် ပေါင်းထည့်သည်။",
+        "**Merge Conflict Resolution, `diff3` & `--abort` (*Pro Git* Ch 7.8):** Conflict တွင် `<<<<<<< HEAD`, `=======`, `>>>>>>> branch` markers များကို ရှင်းပြီး `git add <file> && git commit` လုပ်ရသည်။ `git config --global merge.conflictstyle diff3` (သို့ conflict ဖြစ်နေစဉ် `git checkout --conflict=diff3 <file>`) ဖြင့် `||||||| base` (common ancestor) ကို မြင်နိုင်ပြီး၊ merge မှားသွားပါက `git merge --abort` ဖြင့် ဘေးကင်းစွာ နောက်ပြန်ဆုတ်နိုင်သည်။",
+        "**`--ours` / `--theirs` & `rerere`:** Conflict ဖိုင်တစ်ခုလုံးကို ကိုယ့်ဘက် သို့ တစ်ဖက်ဘက် ယူလိုလျှင် `git checkout --ours <file>` / `--theirs <file>` သုံးနိုင်သည်။ `rerere` (Reuse Recorded Resolution) သည် ထပ်တူ conflict များ၏ အဖြေကို မှတ်ထားပေးသည်။",
+        "**Merge vs Rebase (`--onto`) vs Squash (*Pro Git* Ch 3.6):** **Merge** = full branch topology ထိန်းသိမ်း; **Rebase** (`git rebase -i main`, branch တစ်ခုအောက်မှ နောက်တစ်ခုသို့ ရွှေ့ရန် `git rebase --onto main old-base feat`) = personal feature branch ကို linear history ဖြစ်အောင် ရှင်းလင်း (Golden Rule: **never rebase shared/pushed branches!**); **Squash Merge** = PR တစ်ခုလုံးကို `main` ပေါ်တွင် clean single commit တစ်ခုတည်းအဖြစ် ပေါင်းထည့်သည်။",
       ],
       commands: [
         { cmd: "git config --global merge.conflictstyle diff3", noteMy: "Merge conflict များတွင် common ancestor (base) ကိုပါ မြင်ရအောင် diff3 ဖွင့်ခြင်း" },
@@ -275,7 +276,7 @@ export const GIT_COURSE: CourseTrack = {
       titleMy: "`fetch` vs `pull`, Forks/Upstream, Pull Request Reviews, Conventional Commits & GitHub Flow vs GitFlow vs Trunk-Based",
       summaryMy: "Team environment တွင် Git ကို ကျွမ်းကျင်စွာ သုံးခြင်းဆိုသည်မှာ clean **Conventional Commits**, small scoped **Pull Request** များ, နှင့် team scale အလိုက် မှန်ကန်သော branching strategy ရွေးချယ်ခြင်းဖြစ်သည်။",
       deepDiveMy: [
-        "**`git fetch` vs `git pull`:** `git fetch origin` သည် remote commits များကို `origin/main` သို့ download ယူရုံသာဖြစ်ပြီး local working tree ကို မထိပါ။ `git pull` = `fetch` + `merge` (သို့ `pull --ff-only` / `pull --rebase`)။",
+        "**`git fetch` vs `git pull` & Refspecs (*Pro Git* Ch 10.5):** `git fetch origin` သည် `.git/config` ထဲရှိ refspec (`+refs/heads/*:refs/remotes/origin/*` — `+` သည် non-fast-forward update ခွင့်ပြု) အတိုင်း remote commits များကို download ယူရုံသာဖြစ်ပြီး working tree ကို မထိပါ။ `git pull` = `fetch` + `merge` (သို့ `pull --ff-only` / `pull --rebase`)။ Remote branch ဖျက်ရန် `git push origin --delete <branch>` သုံးပါ။",
         "**Forks & Upstream Remotes:** Open-source / restricted repo တွင် Fork လုပ်ပြီး `git remote add upstream <original-url>` ချိတ်၍ `git fetch upstream && git rebase upstream/main` ဖြင့် sync ထားပါ။",
         "**Conventional Commits & Atomic PRs (Track 6):** `feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:` prefixes သုံး၍ logical change တစ်ခုလျှင် commit တစ်ခု (atomic) နှင့် reviewer 10 မိနစ်အတွင်း ဖတ်နိုင်သော small scoped PRs (< 300 lines) တင်ပါ။",
         "**Branching Strategies (Track 7):** **GitHub Flow** (short-lived feature branches → PR → `main` deploy, web/SaaS teams အတွက် အကောင်းဆုံး), **Trunk-Based Development** (tiny PRs + Feature Flags, elite DORA CI/CD teams), **GitFlow** (`main`/`develop`/`release`/`hotfix`, versioned packaged software များအတွက်သာ — web apps တွင် heavy ဖြစ်သည်)။",
@@ -303,7 +304,7 @@ export const GIT_COURSE: CourseTrack = {
         "**`git stash` (Track 10):** မပြီးသေးသော edits များကို ခေတ္တသိမ်းရန် `git stash push -m 'wip'`, စစ်ရန် `git stash list` & `git stash show -p`, ပြန်ထုတ်ရန် `git stash pop` (သို့ `apply` + `drop`), သီးခြား branch ခွဲထုတ်ရန် `git stash branch <name>`။ **Security:** Stash ထဲတွင် temporary credentials/secrets မေ့ကျန်မနေစေရန် အမြဲ `stash show -p` စစ်ပါ။",
         "**`git cherry-pick -x <sha>` (Track 11):** Hotfix commit တစ်ခု (သို့ range `A..B`) ကို အခြား branch ပေါ် ကူးတင်ပေးသည်။ `-x` flag သည် `(cherry picked from commit <sha>)` audit trail ကို commit message ထဲ ထည့်ပေးပြီး `--no-commit` ဖြင့် commit မလုပ်မီ ပြန်စစ်နိုင်သည်။",
         "**`git reflog` Forensic Recovery (Track 12):** Local `HEAD` ရွေ့လျားမှုတိုင်းကို `.git/logs/HEAD` တွင် ရက် ၃၀–၉၀ (`reflog expire` မဖြစ်မချင်း) သိမ်းထားသည်။ `reset --hard` သို့ branch ဖျက်မိလျှင် `git reflog` မှ hash ရှာ၍ `git switch -c rescued <sha>` (သို့ `ORIG_HEAD`) ဖြင့် ပြန်ကယ်နိုင်သည်။",
-        "**`git bisect run <script>` (Track 13):** Good commit နှင့် Bad commit ကြား commit 1,000 ရှိလျှင်ပင် O(log N) (~10 steps) ဖြင့် exit code `0` (good) vs `1` (bad) စစ်၍ regression commit အတိအကျကို အလိုအလျောက် ရှာပေးသည်။",
+        "**`git bisect run <script>` & Code Forensics (*Pro Git* Ch 7.5 & 7.3):** Good commit နှင့် Bad commit ကြား commit 1,000 ရှိလျှင်ပင် O(log N) (~10 steps) ဖြင့် exit code `0` (good) vs `1` (bad) စစ်၍ regression commit ကို ရှာပေးသည်။ သီးခြား string/regex တစ်ခု ဘယ် commit မှာ ထည့်/ဖျက်သွားလဲ ရှာရန် **Pickaxe** `git log -S '<string>'` (သို့ `-G '<regex>'`) နှင့် line-range history `git log -L 10,25:app.go` ကို သုံးပါ။ Untracked ဖိုင်များ ရှင်းလျှင် `git clean -nd` (dry-run) အရင်စစ်ပြီးမှ `-fd` run ပါ။",
       ],
       commands: [
         { cmd: "git stash push -m 'wip-auth' && git stash show -p stash@{0}", noteMy: "Uncommitted work ကို message ဖြင့် stash လုပ်ပြီး contents စစ်ဆေးခြင်း" },
@@ -349,10 +350,10 @@ export const GIT_COURSE: CourseTrack = {
       summaryMy: "Git သည် line diffs များကို သိမ်းသော VCS မဟုတ်ဘဲ content-addressed key-value database (`.git/objects`) ဖြစ်သည်။ Internals ကို နားလည်ခြင်းဖြင့် corrupted/broken repo ကို repair လုပ်နိုင်သည်။",
       diagram: () => <GitObjectsDiagram />,
       deepDiveMy: [
-        "**4 Object Types (`.git/objects/`):** **Blob** (zlib-compressed file content only — no filename), **Tree** (directory listing: mode `100644`/`100755`, type, SHA, filename), **Commit** (root tree + parent(s) + author/committer + message forming an immutable **DAG**), **Tag** (annotated tag object)။",
+        "**4 Object Types & Storage Header (*Pro Git* Ch 10.2):** Object တိုင်းကို `<type> <byte-size>\\0<content>` ဟူသော header ဖြင့် SHA hash တွက်ပြီး ပထမ hex 2 လုံးကို subdirectory၊ ကျန် 38 လုံးကို filename (`.git/objects/ab/cdef...`) အဖြစ် zlib compress လုပ်သိမ်းသည်။ **Blob** (content only — no filename), **Tree** (mode `100644`/`100755`, type, SHA, filename), **Commit** (root tree + parent(s) + author/committer + message → immutable **DAG**), **Tag** (annotated tag object)။",
         "**Plumbing vs Porcelain:** နေ့စဉ် commands (`add`, `commit`, `status`) သည် *porcelain* ဖြစ်ပြီး အောက်ခြေ object store ကို တိုက်ရိုက်ကိုင်တွယ်သော `git cat-file`, `git hash-object`, `git mktree`, `git write-tree`, `git commit-tree` တို့သည် *plumbing* ဖြစ်သည်။",
         "**Refs & Special Refs:** Branches = `refs/heads/*` (41-byte SHA file), Tags = `refs/tags/*`, `HEAD` = symref (`ref: refs/heads/main`), special refs = `ORIG_HEAD`, `FETCH_HEAD`, `MERGE_HEAD`။",
-        "**Merge Algorithms & Packfiles:** `git merge-base A B` သည် 3-way merge ၏ common ancestor ကို ရှာပေးသည်။ Git 2.33+ တွင် ပိုမြန်ပြီး rename detection ပိုကောင်းသော **`ort`** algorithm သည် legacy `recursive` နေရာတွင် default ဖြစ်လာသည်။ `git gc` သည် loose objects များကို delta-compressed **Packfile** (`.pack` + `.idx`) များအဖြစ် ချုံ့သိမ်းပြီး `git fsck --lost-found` ဖြင့် dangling commits များကို ရှာနိုင်သည်။",
+        "**Merge Algorithms & Reverse-Delta Packfiles (*Pro Git* Ch 10.4):** `git merge-base A B` သည် 3-way merge ၏ common ancestor ကို ရှာပေးသည်။ Git 2.33+ တွင် **`ort`** algorithm သည် legacy `recursive` နေရာတွင် default ဖြစ်လာသည်။ `git gc` သည် loose objects များကို **Packfile** (`.pack` + `.idx`) အဖြစ် ချုံ့သိမ်းရာတွင် checkout မြန်စေရန် **newest version ကို အပြည့်ထားပြီး older versions များကို reverse delta** အဖြစ် သိမ်းသည်။ `git fsck --lost-found` ဖြင့် dangling commits များကို ရှာနိုင်သည်။",
       ],
       commands: [
         { cmd: "git cat-file -t HEAD && git cat-file -p HEAD", noteMy: "HEAD commit object ၏ type နှင့် raw tree/parent/author content ကို ဖတ်ခြင်း" },
@@ -374,7 +375,7 @@ export const GIT_COURSE: CourseTrack = {
       deepDiveMy: [
         "**GPG & SSH Commit/Tag Signing (Track 14):** `git commit -S` / `git tag -s` ဖြင့် commits နှင့် release tags များကို cryptographically sign လုပ်ပြီး `git verify-commit HEAD`, `git log --show-signature` ဖြင့် authenticity စစ်ဆေးပါ (GPG သို့ `gpg.format ssh` ဖြင့် ed25519 key သုံးနိုင်သည်)။",
         "**Branch Protection & `CODEOWNERS` (Track 8):** `main` branch တွင် direct push ပိတ်, PR review ≥ 1, required CI status checks, force-push & delete block, signed commits require ဖွင့်ပြီး `.github/workflows/`, `terraform/`, `k8s/` အတွက် `CODEOWNERS` သတ်မှတ်ပါ။",
-        "**Client vs Server Hooks & Pre-Commit (Tracks 8 & 19):** Client hooks (`.git/hooks/pre-commit`, `pre-commit` framework, Husky) သည် AWS keys (`AKIA...`) တွေ့လျှင် `exit 1` ဖြင့် local commit ကို ချက်ချင်း block ပေးသည်။ သို့သော် client hooks ကို `--no-verify` ဖြင့် ကျော်နိုင်၍ **CI + server-side hooks** တွင် အမြဲ ထပ်မံ enforce လုပ်ရမည်။ **Security:** Untrusted repo ၏ `.git/hooks/` သို့ `pre-commit` config ကို မစစ်ဘဲ ဘယ်တော့မှ မ run ပါနှင့်!",
+        "**Client vs Server-Side Hooks (*Pro Git* Ch 8.3):** Client hooks (`.git/hooks/pre-commit`, `pre-commit` framework) သည် AWS keys (`AKIA...`) တွေ့လျှင် `exit 1` ဖြင့် local commit ကို block ပေးသော်လည်း `--no-verify` ဖြင့် ကျော်နိုင်သည်။ ထို့ကြောင့် server-side hooks ၃ မျိုး (**`pre-receive`** = push တစ်ခုလုံးကို reject နိုင်, **`update`** = branch တစ်ခုချင်းစီ policy စစ်နိုင်, **`post-receive`** = push ပြီးနောက် CI/alert trigger) သို့ CI/Branch Protection ဖြင့် အမြဲ enforce လုပ်ပါ။ **Security:** Untrusted repo ၏ `.git/hooks/` သို့ `pre-commit` config ကို မစစ်ဘဲ ဘယ်တော့မှ မ run ပါနှင့်!",
         "**Secret Leak Incident Response:** Secret တစ်ခု `git push` ပါသွားပါက (1) **ချက်ချင်း credential revoke/rotate လုပ်ပါ** (history ဖျက်ရုံဖြင့် မလုံခြုံ!), (2) ထို့နောက် `git filter-repo --invert-paths` ဖြင့် history သန့်ရှင်းပြီး `gitleaks` / GitHub Secret Scanning ဖွင့်ပါ။",
       ],
       commands: [
@@ -811,7 +812,7 @@ export const GIT_COURSE: CourseTrack = {
         id: "EG-T1",
         title: "Rescue Lost Production Commit via git reflog",
         points: 25,
-        domain: "Git Recovery (G.3)",
+        domain: "Git Recovery (G.5)",
         risk: "modifies-files",
         ticketPromptEn:
           "In /var/tmp/git_exam_1, a developer accidentally ran `git reset --hard HEAD~1` wiping out the commit containing 'PROD_CONFIG_V2' in app.cfg. Recover that exact commit back onto the 'main' branch.",
@@ -852,7 +853,7 @@ export const GIT_COURSE: CourseTrack = {
         id: "EG-T3",
         title: "Cherry-Pick Single Security Hotfix onto release Branch",
         points: 25,
-        domain: "History Manipulation (G.3)",
+        domain: "History Manipulation (G.5)",
         risk: "modifies-files",
         ticketPromptEn:
           "In /var/tmp/git_exam_3, branch 'dev' has two commits: 'wip-unstable' and 'sec-hotfix'. Apply ONLY 'sec-hotfix' onto branch 'release' without bringing in 'wip-unstable'.",
@@ -872,7 +873,7 @@ export const GIT_COURSE: CourseTrack = {
         id: "EG-T4",
         title: "Find Regression Commit with git bisect & Record Hash",
         points: 25,
-        domain: "Debugging & Bisect (G.4)",
+        domain: "Debugging & Bisect (G.5)",
         risk: "modifies-files",
         ticketPromptEn:
           "In /var/tmp/git_exam_4, tag 'v1.0' passes `grep -qx GOOD status.txt`, while HEAD fails. Use git bisect to find the exact first bad commit, write its short hash (7 chars) to /var/tmp/git_exam_4_culprit.txt, and ensure the repo is reset back to HEAD.",

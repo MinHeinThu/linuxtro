@@ -115,8 +115,8 @@ export const K8S_COURSE: CourseTrack = {
       summaryMy: "Kubernetes သည် containers များကို multi-node cluster ပေါ်တွင် self-healing, scaling, နှင့် declarative rollout လုပ်ပေးသော platform ဖြစ်သည်။",
       diagram: () => <K8sArchDiagram />,
       deepDiveMy: [
-        "**Control Plane vs Worker Nodes:** Control Plane (`kube-apiserver`, **etcd**, `kube-scheduler`, `kube-controller-manager`) က cluster brain ဖြစ်ပြီး Worker Nodes (`kubelet`, `kube-proxy`, **containerd**) က **Pod** များကို run ပေးသည်။",
-        "**Core Objects:** **Pod** (smallest deployable unit) ← **ReplicaSet** (keeps N pods alive) ← **Deployment** (declarative rolling updates & rollback) + **Service** (stable IP/DNS) + **Namespace** (logical boundary)။",
+        "**Control Plane, mTLS & Reconciliation Loop (*K8s Hard Way* Ch 4–8):** Control Plane (`kube-apiserver`, **etcd**, `kube-scheduler`, `kube-controller-manager`) နှင့် Worker Nodes (`kubelet`, `kube-proxy`, **containerd**) တို့သည် CA-signed mTLS ဖြင့် ဆက်သွယ်ပြီး **`kube-apiserver` တစ်ခုတည်းသာ `etcd` ကို တိုက်ရိုက်ဖတ်/ရေးသည်**။ Controller တိုင်းသည် `Observed State → Desired State` reconciliation loop ဖြင့် self-healing လုပ်သည်။",
+        "**All Core Workload Controllers (*K8s Up & Running* Ch 4, 8–11):** **Pod** (shared `localhost` netns + volumes; `initContainers` သည် app container မတက်မီ အရင် run) ← **ReplicaSet** ← **Deployment** (stateless rolling update/rollback), **StatefulSet** (stable DNS `db-0`, `db-1` + per-pod PVC), **DaemonSet** (node တိုင်းတွင် 1 pod — log/metric agents), **Job / CronJob** (run-to-completion batch tasks)။",
         "**Local Practice & Essential CLI:** Local lab အတွက် `k3d`/`k3s` သို့ `minikube` သုံးပြီး `kubectl get`, `describe`, `logs`, `exec -it`, `delete` တို့ကို ကျွမ်းကျင်အောင် လေ့ကျင့်ပါ။",
       ],
       commands: [
@@ -135,8 +135,8 @@ export const K8S_COURSE: CourseTrack = {
       titleMy: "ConfigMaps vs Secrets, Labels/Selectors, CPU/Memory Requests & Limits, Liveness/Readiness/Startup Probes",
       summaryMy: "App config ကို image မှ ခွဲထုတ်ခြင်း (**ConfigMap**), noisy-neighbor OOM ကာကွယ်ရန် `requests`/`limits` သတ်မှတ်ခြင်း, နှင့် zero-downtime probes ချိတ်ဆက်ခြင်း။",
       deepDiveMy: [
-        "**ConfigMaps vs Secrets:** Non-sensitive config အတွက် **ConfigMap** သုံးပါ။ K8s `Secret` သည် **base64-encoded သာဖြစ်၍ encryption မဟုတ်ပါ** — etcd encryption at rest + external secret manager (AWS Secrets Manager / ESO / Vault) တွဲသုံးရမည်။",
-        "**Requests vs Limits:** `requests` = scheduler က node ရွေးရန် guarantee လုပ်သော CPU/RAM; `limits` = cgroup hard ceiling (memory limit ကျော်လျှင် **OOMKilled** Exit 137; CPU limit ကျော်လျှင် throttled)။",
+        "**Labels vs Annotations & ConfigMaps/Secrets (*K8s Up & Running* Ch 5 & *Hard Way* Ch 6):** **Labels** သည် Services, Deployments, နှင့် NetworkPolicies များက select လုပ်သော indexed key-values ဖြစ်ပြီး **Annotations** သည် non-queryable metadata (ingress rules, build SHA) ဖြစ်သည်။ K8s `Secret` သည် **base64-encoded သာဖြစ်၍ encryption မဟုတ်ပါ** — `kube-apiserver` တွင် `EncryptionConfiguration` (etcd encryption at rest) + external vault (ESO / AWS Secrets Manager) တွဲသုံးပါ။",
+        "**Requests, Limits & QoS Classes:** `requests` = scheduler က node ရွေးရန် guarantee လုပ်သော CPU/RAM; `limits` = cgroup hard ceiling (memory ကျော်လျှင် **OOMKilled** Exit 137; CPU ကျော်လျှင် throttled)။ `requests == limits` ဖြစ်လျှင် **Guaranteed** QoS (memory pressure တွင် နောက်ဆုံးမှ evict), `requests < limits` = **Burstable**, မသတ်မှတ်လျှင် **BestEffort** (ပထမဆုံး evict ခံရ)။",
         "**3 Health Probes:** `readinessProbe` (traffic လက်ခံနိုင်ပြီလား — fail လျှင် Service endpoints မှ ဖြုတ်), `livenessProbe` (deadlock ဖြစ်နေလား — fail လျှင် container restart), `startupProbe` (slow-starting apps အတွက် liveness ကို ခေတ္တစောင့်ပေး)။",
       ],
       warningMy: "Kubernetes Secrets are ONLY base64-encoded by default, NOT encrypted — never commit plain Secret YAML to Git!",
@@ -153,7 +153,7 @@ export const K8S_COURSE: CourseTrack = {
       titleMy: "ClusterIP/NodePort/LoadBalancer/Ingress, CoreDNS Service Discovery & Default-Deny NetworkPolicies",
       summaryMy: "Default Kubernetes cluster တွင် Pod တိုင်းက အခြား Pod တိုင်းကို လှမ်းဆက်သွယ်နိုင် (flat network) ၍ **NetworkPolicy** default-deny ဖြင့် lateral movement ကို ပိတ်ဆို့ရမည်။",
       deepDiveMy: [
-        "**Service Types & Ingress:** `ClusterIP` (internal-only default), `NodePort` (30000–32767 on every node), `LoadBalancer` (cloud ALB/NLB), **Ingress** (L7 HTTP/HTTPS host/path routing + TLS termination)။",
+        "**Service Types, EndpointSlice, Ingress & Gateway API (*K8s Up & Running* Ch 6–7):** Service သည် Label selector ဖြင့် ready Pods များကို **`EndpointSlice`** ထဲ စုထားပြီး `kube-proxy` (iptables/IPVS) သို့ eBPF CNI (Cilium) က traffic route ပေးသည်။ `ClusterIP` (internal-only default), `NodePort` (30000–32767), `LoadBalancer` (cloud ALB/NLB), **Ingress / Gateway API** (L7 HTTP/HTTPS routing + TLS termination)။",
         "**CoreDNS Service Discovery:** Pod များသည် `<service>.<namespace>.svc.cluster.local` DNS ဖြင့် အချင်းချင်း ရှာတွေ့နိုင်သည်။",
         "**Default-Deny NetworkPolicy (Security):** Namespace တိုင်းတွင် `podSelector: {}` + `policyTypes: [Ingress, Egress]` default-deny policy ချထားပြီးမှ API → DB port `5432` နှင့် DNS UDP `53` ကိုသာ explicit allow ဖွင့်ပေးပါ။",
       ],
@@ -170,7 +170,7 @@ export const K8S_COURSE: CourseTrack = {
       titleMy: "PersistentVolumes, PersistentVolumeClaims, Dynamic StorageClasses & Access Modes (RWO/RWX)",
       summaryMy: "Stateful workloads များအတွက် Pod restart/reschedule ဖြစ်လျှင်ပင် data မပျောက်စေရန် PV/PVC နှင့် dynamic **StorageClass** provisioning ကို စနစ်တကျ သုံးရမည်။",
       deepDiveMy: [
-        "**PV vs PVC vs StorageClass:** `PVC` သည် app က တောင်းဆိုသော storage claim ဖြစ်ပြီး `StorageClass` (ဥပမာ AWS EBS `gp3` CSI driver) က `PV` ကို dynamic ဖန်တီးချိတ်ဆက်ပေးသည်။",
+        "**PV vs PVC vs StorageClass & StatefulSet (*K8s Up & Running* Ch 12):** `PVC` သည် app က တောင်းဆိုသော storage claim ဖြစ်ပြီး `StorageClass` (AWS EBS `gp3` CSI driver) က `PV` ကို dynamic ဖန်တီးချိတ်ဆက်ပေးသည်။ Deployment သည် PVC တစ်ခုတည်းကို replica အားလုံး share သုံးသော်လည်း **StatefulSet `volumeClaimTemplates`** သည် replica တစ်ခုချင်းစီ (`db-0`, `db-1`) အတွက် သီးခြား PVC ဖန်တီးပေးသည်။",
         "**Access Modes & Reclaim Policy:** `ReadWriteOnce (RWO)` = single node block disk (EBS); `ReadWriteMany (RWX)` = multi-node shared NFS (EFS)။ Production DB volumes တွင် `reclaimPolicy: Retain` ထားမှ PVC မှားဖျက်မိလျှင် data မပျောက်မည်။",
       ],
       keyPointsMy: [
@@ -187,7 +187,7 @@ export const K8S_COURSE: CourseTrack = {
       summaryMy: "NSA/CISA နှင့် CIS Kubernetes Benchmark အရ workload တိုင်းတွင် **Pod Security Standards** (`Restricted`) security context နှင့် dedicated **ServiceAccount** သတ်မှတ်ရမည်။",
       deepDiveMy: [
         "**Restricted `securityContext`:** `runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities: { drop: [\"ALL\"] }`, နှင့် `seccompProfile: { type: RuntimeDefault }`။",
-        "**Pod Security Standards (PSS):** `Privileged` (unrestricted — avoid!), `Baseline` (blocks hostPath/privileged), `Restricted` (production target — enforces non-root, drop ALL, seccomp)။ Namespace label `pod-security.kubernetes.io/enforce: restricted` ဖြင့် enforce လုပ်ပါ။",
+        "**Admission Control Pipeline & Policy Engines (*K8s Up & Running* Ch 14–15):** API request တိုင်းသည် `AuthN → AuthZ (RBAC) → Mutating Admission → Validating Admission (PSS / Kyverno / OPA Gatekeeper) → etcd` အဆင့်ဆင့် ဖြတ်သန်းသည်။ **Pod Security Standards (PSS):** `Privileged` (avoid!), `Baseline` (blocks hostPath/privileged), `Restricted` (production target — `pod-security.kubernetes.io/enforce: restricted`)။",
         "**ServiceAccounts & Availability:** Default `ServiceAccount` မသုံးဘဲ workload တိုင်းအတွက် dedicated SA ဖန်တီး၍ API access မလိုလျှင် `automountServiceAccountToken: false` ပိတ်ထားပါ။ `PodDisruptionBudget (PDB)` နှင့် `podAntiAffinity` ဖြင့် node maintenance ချိန် downtime မဖြစ်အောင် ထိန်းပါ။",
       ],
       warningMy: "Never deploy `:latest` images or `privileged: true` pods — enforce `Pod Security Standards: restricted` at the namespace level!",
