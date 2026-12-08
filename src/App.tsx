@@ -10,6 +10,7 @@ import {
   Warning,
 } from "./components";
 import { ChapterPage } from "./pages/ChapterPage";
+import { ExamsPage } from "./pages/ExamsPage";
 import { HomePage } from "./pages/HomePage";
 
 const MDX_COMPONENTS = {
@@ -99,6 +100,9 @@ export function App() {
                       02.ch04-gold
                     </Link>
                   </li>
+                  <li>
+                    <Link to="/exams">03.cert-exams</Link>
+                  </li>
                 </ul>
               </nav>
               <ThemeToggle />
@@ -122,6 +126,7 @@ export function App() {
               <Routes>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/chapter/:slug" element={<ChapterPage />} />
+                <Route path="/exams" element={<ExamsPage />} />
               </Routes>
             </main>
 

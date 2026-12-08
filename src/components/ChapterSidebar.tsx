@@ -52,6 +52,18 @@ export function ChapterSidebar({
             </li>
           );
         })}
+        <li style={{ marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--line)" }}>
+          <NavLink
+            to="/exams"
+            onClick={onSelectChapter}
+            className={({ isActive }) =>
+              `sidebar-item${isActive ? " active" : ""}`
+            }
+          >
+            <span className="sidebar-code">exam</span>
+            <span>Cert Mock Exams (EN · 3)</span>
+          </NavLink>
+        </li>
       </ul>
     </aside>
   );

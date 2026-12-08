@@ -126,9 +126,9 @@
 
 > **Lab Architect Standard (applied from Ch 10 onward & in Exams):** Every troubleshooting lab follows **Setup** (breaks/configures VM state) → **Solve** (problem prompt with no spoilers in Exam Mode + root-cause solution & verification) → **Clean** (complete reset).
 
-- [ ] **T10.1** — **Mock Exam 1 (English — Core Admin, Storage, LVM & Boot Recovery):** Full RHCSA/LFCS-style performance-based lab exam with Setup/Grade/Clean scripts (`feat(exam): add english mock exam 1 storage boot systemd`)
-- [ ] **T10.2** — **Mock Exam 2 (English — Networking, Firewall, SSH, SELinux & Services Troubleshooting):** Real-world incident tickets in English with Setup/Grade/Clean scripts (`feat(exam): add english mock exam 2 networking services`)
-- [ ] **T10.3** — **Mock Exam 3 (English — Comprehensive Full-Stack Linux SRE Final Exam):** Timed end-to-end English certification simulation covering processes, cgroups, scheduling, scripting, and containers (`feat(exam): add english mock exam 3 full-stack sre`)
+- [x] **T10.1** — **Mock Exam 1 (English — Core Admin, Storage, LVM & Boot Recovery):** Full RHCSA/LFCS-style performance-based lab exam with Setup/Grade/Clean scripts (`feat(exam): add english mock exam 1 storage boot systemd`)
+- [x] **T10.2** — **Mock Exam 2 (English — Networking, Firewall, SSH, SELinux & Services Troubleshooting):** Real-world incident tickets in English with Setup/Grade/Clean scripts (`feat(exam): add english mock exam 2 networking services`)
+- [x] **T10.3** — **Mock Exam 3 (English — Comprehensive Full-Stack Linux SRE Final Exam):** Timed end-to-end English certification simulation covering processes, cgroups, scheduling, scripting, and containers (`feat(exam): add english mock exam 3 full-stack sre`)
 
 ---
 
