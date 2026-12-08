@@ -113,7 +113,7 @@
   `feat(ch13): add startup maze 3d, ps1/umask labs, and quizzes`
 - [x] **T9.14** — Chapter 14: Linux Desktop and Printing (`ch14-desktop-printing`)  
   `feat(ch14): add compositor layers 3d, xvfb/cups labs, and quizzes`
-- [ ] **T9.15** — Chapter 15: Development Tools (`ch15-dev-tools`)  
+- [x] **T9.15** — Chapter 15: Development Tools (`ch15-dev-tools`)  
   `feat(ch15): add build factory 3d, make/ldd labs, and quizzes`
 - [ ] **T9.16** — Chapter 16: Compiling Software from C Source (`ch16-compiling-c`)  
   `feat(ch16): add configure/patch scenes, build labs, and quizzes`

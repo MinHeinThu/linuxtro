@@ -1,0 +1,197 @@
+import { Warning } from "../../components/Warning";
+import { BeyondBook } from "../../components/BeyondBook";
+import { SectionRef } from "../../components/SectionRef";
+import { TermTooltip } from "../../components/TermTooltip";
+import { Chapter15HeroScenes } from "./scenes";
+import {
+  MakeDependencyGraph,
+  LdSoSearchOrder,
+  StaticVsSharedMemory,
+  LinkerErrorDecode,
+} from "./scenes2d";
+
+## 15.1 The C Compiler <SectionRef section="15.1" />
+
+Linux ၏ core utilities နှင့် system daemons အများစုကို C (သို့ C++) ဖြင့် ရေးသားထားသည်။ Programmer မဟုတ်သည့် sysadmin တစ်ဦးအနေဖြင့်လည်း C compiler, object files, shared libraries, နှင့် `make` အလုပ်လုပ်ပုံကို နားလည်ထားမှသာ missing library errors နှင့် source builds များကို ဖြေရှင်းနိုင်မည်။
+
+Linux တွင် standard C compiler မှာ **GNU C Compiler (`gcc`, traditional alias `cc`)** ဖြစ်ပြီး LLVM ၏ **`clang`** လည်း လူသုံးများလာသည်။
+
+```sh
+cc -o hello hello.c   # -o မထည့်လျှင် default executable အမည် a.out ဖြစ်မည်
+```
+
+<Chapter15HeroScenes />
+
+### 15.1.1 Compiling Multiple Source Files <SectionRef section="15.1.1" />
+
+Large C programs များကို `.c` ဖိုင်များစွာ (`main.c`, `aux.c`) ခွဲရေးကြသည်။ တစ်ဖိုင်ချင်းစီကို executable တန်းမထုတ်ဘဲ `-c` flag ဖြင့် <TermTooltip term="object file (.o)" meaningMy="Compiler က .c source file တစ်ခုမှ ထုတ်ပေးသော binary machine code ဖြစ်ပြီး linker (ld) ဖြင့် ပေါင်းစပ်မှသာ executable ဖြစ်လာသည်" sectionRef="15.1.1" /> များ အရင်ထုတ်ပြီးမှ linker (`ld`, `cc` မှတစ်ဆင့် ခေါ်သည်) ဖြင့် ပေါင်းစပ်ရသည်-
+
+```sh
+cc -c main.c                # -> main.o
+cc -c aux.c                 # -> aux.o
+cc -o myprog main.o aux.o   # Linker (ld) က .o များနှင့် libc ကို ချိတ်ဆက်ပေးသည်
+```
+
+### 15.1.2 Linking with Libraries <SectionRef section="15.1.2" />
+
+C library ဆိုသည်မှာ precompiled object files များ စုစည်းထားခြင်းဖြစ်ပြီး **link time** (`ld`) တွင် ချိတ်ဆက်သည်။ Library တစ်ခု မေ့ကျန်ခဲ့ပါက **`undefined reference to 'initscr'`** ကဲ့သို့ linker error တက်မည် (သို့မဟုတ် ကိုယ်ပိုင် `.o` ဖိုင်တစ်ခု link command ထဲ ကျန်နေ၍လည်း ဖြစ်နိုင်သည်)။
+
+- **`-l<name>`:** System default `/usr/lib` (သို့ `/usr/lib64`) ထဲမှ `libcurses.a`/`.so` ကို ချိတ်ရန် `-lcurses` (math အတွက် `-lm`) ထည့်ရသည်။
+- **`-L<dir>`:** Nonstandard directory မှ library ကို ရှာရန် `-L/usr/junk/lib -lcrud` ဟု တွဲသုံးရသည်။
+- **`nm --defined-only libfoo.a`:** Library ထဲတွင် မည်သည့် function symbols များ ပါဝင်ကြောင်း ရှာဖွေနိုင်သည်။ C standard library (`libc`) ကိုမူ compiler က အလိုအလျောက် link လုပ်ပေးသည်။
+
+<LinkerErrorDecode />
+
+### 15.1.3 Working with Shared Libraries <SectionRef section="15.1.3" />
+
+- **Static libraries (`.a`):** Link time တွင် machine code ကို executable ထဲ ကူးထည့်လိုက်သည်။ Self-contained ဖြစ်သော်လည်း disk/RAM ပိုစားပြီး security bug တွေ့လျှင် binary အားလုံးကို ပြန် compile လုပ်ရသည်။
+- **Shared libraries (`.so`):** Executable ထဲတွင် library name reference သာ ပါဝင်ပြီး runtime တွင် processes များစွာက RAM ထဲရှိ shared library code တစ်ခုတည်းကို မျှဝေသုံးကြသည်။ Distro security update ပြီးနောက် reboot တောင်းခြင်းမှာ running processes များ library version အသစ် သုံးစေရန်ဖြစ်သည်။
+
+<StaticVsSharedMemory />
+
+- **Dependencies စစ်ခြင်း (`ldd`):** `ldd /bin/bash` သည် binary လိုအပ်သော `.so` names (`=>` ဘယ်ဘက်) နှင့် runtime dynamic loader <TermTooltip term="ld.so" meaningMy="Executable run ချိန်တွင် လိုအပ်သော .so shared libraries များကို ရှာဖွေ၍ process memory ထဲ map လုပ်ပေးသော runtime dynamic linker/loader" sectionRef="15.1.3" /> (`/lib64/ld-linux-*.so.*`) ရှာတွေ့သော paths (`=>` ညာဘက်) ကို ပြပေးသည်။
+- **`ld.so` Search Order:** (1) Executable embedded **`rpath`** (`cc -o myprog myprog.o -Wl,-rpath=/opt/obscure/lib -L/opt/obscure/lib -lweird`, သို့ existing ELF binary အတွက် `patchelf`) → (2) **`/etc/ld.so.cache`** (`/etc/ld.so.conf` + `/etc/ld.so.conf.d/*` ကို ပြင်ပြီးတိုင်း **`sudo ldconfig -v`** ဖြင့် cache ပြန်တည်ဆောက်ရ) → (3) Implicit standard dirs `/lib`, `/usr/lib` (`/lib64`, `/usr/lib64`)။
+
+<LdSoSearchOrder />
+
+<Warning title="Book Warning (§15.1.3) — LD_LIBRARY_PATH ကို Startup Files သို့ Builds တွင် လုံးဝ မသတ်မှတ်ပါနှင့်">
+Shared library ပြဿနာများ၏ နံပါတ် ၁ တရားခံမှာ `LD_LIBRARY_PATH` ဖြစ်သည်။ ၎င်းကို global သတ်မှတ်ထားပါက `ld.so` သည် program တိုင်းအတွက် search order ရှေ့ဆုံးမှ directory အားလုံးကို ထပ်ခါတလဲလဲ ရှာရ၍ နှေးကွေးပြီး library version conflicts ဖြစ်စေသည်။ Source မရှိသော proprietary app အတွက် မဖြစ်မနေလိုပါက `LD_LIBRARY_PATH=/opt/app/lib exec /opt/app/bin/app.bin "$@"` ဟု **wrapper script** ထဲတွင်သာ ကန့်သတ်သုံးပါ။
+</Warning>
+
+### 15.1.4 Working with Header (Include) Files and Directories <SectionRef section="15.1.4" />
+
+Header files (`.h`) များကို **C Preprocessor (`cpp` / `gcc -E`)** က compile မလုပ်မီ ဖတ်၍ expand လုပ်ပေးသည်။ Preprocessor directives ၃ မျိုး-
+
+1. **`#include`:** `#include <stdio.h>` (angle brackets = `/usr/include` နှင့် **`-I/custom/include`** paths ထဲ ရှာ) vs `#include "myheader.h"` (double quotes = source directory ထဲ အရင်ရှာ)။ Header ရှာမတွေ့လျှင် `fatal error: notfound.h: No such file or directory` တက်ပြီး `-I/dir` ဖြင့် ဖြေရှင်းရသည်။
+2. **`#define` Macros:** `#define DEBUG 1` သို့ compiler flag `-DDEBUG=1` ဖြင့် text substitution လုပ်ခြင်း။
+3. **Conditionals (`#ifdef`, `#if`, `#endif`):** Condition မှန်မှသာ code block ကို compiler ထံ ပို့ပေးခြင်း။
+
+---
+
+## 15.2 `make` <SectionRef section="15.2" />
+
+Source ဖိုင်များစွာနှင့် flags များကို လက်ဖြင့် တစ်ခုချင်း compile မလုပ်ဘဲ **`Makefile`** (targets, dependencies, rules) ဖြင့် အလိုအလျောက် တည်ဆောက်ပေးသော Unix standard build utility မှာ **`make`** ဖြစ်သည်။
+
+### 15.2.1 A Sample `Makefile` <SectionRef section="15.2.1" />
+
+```makefile
+OBJS=aux.o main.o
+all: myprog
+myprog: $(OBJS)
+	$(CC) -o myprog $(OBJS)
+```
+
+`Makefile` ၏ **ပထမဆုံး target** (`all:`) သည် argument မပါဘဲ `make` ရိုက်လိုက်ချိန် တည်ဆောက်မည့် default target ဖြစ်သည်။
+
+### 15.2.2 Built-in Rules <SectionRef section="15.2.2" />
+
+`Makefile` ထဲတွင် `aux.c -> aux.o` rule မရေးထားသော်လည်း `make` တွင် `.c` မှ `.o` သို့ `cc -c` ဖြင့် အလိုအလျောက် compile လုပ်ပေးသော **built-in rules** များ အသင့်ပါဝင်သည်။
+
+### 15.2.3 Final Program Build <SectionRef section="15.2.3" />
+
+`Makefile` ထဲရှိ command recipe လိုင်းတိုင်း၏ အစတွင် spaces မဟုတ်ဘဲ **literal TAB character** မဖြစ်မနေ ပါရမည်။
+
+<Warning title="Book Warning (§15.2.3) — Makefile Strict TAB Separator Rule">
+Command recipe လိုင်းရှေ့တွင် TAB အစား spaces ထည့်မိပါက **`Makefile:N: *** missing separator. Stop.`** error တက်ပြီး build ချက်ချင်း ရပ်သွားမည်။ Editor တွင် Makefile အတွက် real TABs ကို အမြဲသုံးပါ။
+</Warning>
+
+### 15.2.4 Dependency Updates <SectionRef section="15.2.4" />
+
+`make` သည် file modification timestamps ကို စစ်၍ dependency က target ထက် ပိုသစ်မှသာ ပြန် build သည်။ `touch aux.c` လုပ်ပြီး `make` ထပ် run ပါက `aux.o` နှင့် `myprog` ကိုသာ ပြန် build ပြီး မပြောင်းသော `main.o` ကို ကျော်သွားမည် (ဘာမှမပြောင်းလျှင် `make: Nothing to be done for 'all'.`)။
+
+<MakeDependencyGraph />
+
+### 15.2.5 Command-Line Arguments and Options <SectionRef section="15.2.5" />
+
+- `make aux.o` — သတ်မှတ်ထားသော target တစ်ခုတည်းသာ build ခြင်း။
+- `make CC=clang` — Command line မှ macro override လုပ်ခြင်း။
+- `make blah` — ရိုးရှင်းသော `blah.c` အတွက် `Makefile` မရှိဘဲ built-in rule ဖြင့် build ခြင်း။
+- **`-n` (dry-run):** Commands များကို တကယ်မ run ဘဲ ဘာလုပ်မလဲ ကြိုပြခြင်း; **`-f file`:** အခြား Makefile အမည် ရွေးဖတ်ခြင်း။
+
+### 15.2.6 Standard Macros and Variables <SectionRef section="15.2.6" />
+
+- **Standard Macros:** `CC` (C compiler), `CFLAGS` (C compiler flags), `CPPFLAGS` (preprocessor `-I`/`-D`), `CXXFLAGS` (C++ flags), `LDFLAGS` (linker `-L`/`-Wl`), `LDLIBS` (`-l` library names)။
+- **Automatic Variables (inside rules):** **`$@`** (current target), **`$<`** (first dependency), **`$*`** (target basename stem)။
+
+### 15.2.7 Conventional Targets <SectionRef section="15.2.7" />
+
+- **`all`:** Default build target။
+- **`clean`:** `.o` နှင့် compiled binaries များကို ဖျက်၍ သန့်ရှင်းခြင်း။
+- **`distclean`:** GNU autotools `Makefile` အပါအဝင် original source tarball ထဲမပါသော generated files အားလုံး ဖျက်ခြင်း။
+- **`install`:** Compiled binaries/files များကို system directories ထဲ ကူးထည့်ခြင်း။
+- **`test` / `check`:** Build ပြီးနောက် automated test suite run ခြင်း။
+- **`depend`:** Compiler `-M` ဖြင့် header dependencies ထုတ်ခြင်း (legacy)။
+
+<Warning title="Book Warning (§15.2.7) — make install မ run မီ make -n install အမြဲစစ်ပါ">
+`make install` သည် `/usr/local/bin` သို့ `/usr` စသော system directories များထဲ ဖိုင်များ overwrite လုပ်နိုင်သဖြင့် မ run မီ **`make -n install`** ဖြင့် ဘယ်ဖိုင်တွေ ဘယ်နေရာကူးမလဲ အမြဲ ကြိုစစ်ပါ။
+</Warning>
+
+### 15.2.8 Makefile Organization <SectionRef section="15.2.8" />
+
+Package အလိုက် `*_INCLUDES` / `*_LIB` macros များ စုစည်းပြီး executable တစ်ခုချင်းစီ (`boring`, `trite`) အတွက် rule သီးခြားခွဲထားခြင်းဖြင့် source တစ်ဖိုင်ပြင်တိုင်း မဆိုင်သော binary ပါ မလိုအပ်ဘဲ rebuild မဖြစ်အောင် ကာကွယ်နိုင်သည်။
+
+---
+
+## 15.3 Lex and Yacc <SectionRef section="15.3" />
+
+Config files သို့ programming languages များ parse လုပ်သော C programs များတွင် တွေ့ရတတ်သော parser generators ၂ ခု-
+
+- **Lex (GNU `flex`):** စာသားကို numbered tokens များအဖြစ် ခွဲပေးသော tokenizer (`-ll` သို့ `-lfl` linker flag လိုတတ်သည်)။
+- **Yacc (GNU `bison -y`):** Tokens များကို grammar rules အတိုင်း parse လုပ်ပေးသော parser generator (`-ly` linker flag လိုတတ်သည်)။
+
+---
+
+## 15.4 Scripting Languages <SectionRef section="15.4" />
+
+Compiled C နှင့်မတူဘဲ scripting languages များသည် Line 1 shebang (`#!/usr/bin/python3` သို့ PATH မှ ရှာပေးသော portable **`#!/usr/bin/env python3`**) ဖြင့် interpreter ကို တိုက်ရိုက်ခေါ် run သည်။ Interpreter path မှားနေလျှင် **`bad interpreter: No such file or directory`** error တက်မည်။ ထို့အပြင် shebang line တွင် **argument ၁ ခုထက်ပို၍ မထည့်သင့်ပါ** (Linux kernel က ကျန်တာအားလုံးကို argument တစ်ခုတည်း ပေါင်းယူသွားတတ်သည်)။
+
+### 15.4.1 Python <SectionRef section="15.4.1" />
+
+Clean object model, text processing, database, networking, နှင့် multithreading ပံ့ပိုးမှုကြောင့် Linux systems automation, DevOps, data analysis, နှင့် web apps များတွင် အသုံးအများဆုံး language ဖြစ်သည် (`/usr/bin/python3`)။
+
+### 15.4.2 Perl <SectionRef section="15.4.2" />
+
+Unix ၏ original "Swiss army chainsaw" ဖြစ်ပြီး text processing, regex conversion, နှင့် file manipulation အားကောင်းကာ legacy Linux admin scripts များစွာတွင် တွေ့ရဆဲဖြစ်သည်။
+
+### 15.4.3 Other Scripting Languages <SectionRef section="15.4.3" />
+
+Linux စနစ်များတွင် အောက်ပါ domain-specific scripting languages များကိုလည်း တွေ့ရတတ်သည်-
+
+- **PHP:** Dynamic web server scripting (standalone CLI scripts အဖြစ်လည်း သုံးနိုင်)။
+- **Ruby:** Pure object-oriented scripting language (web & automation tools)။
+- **JavaScript / Node.js (`node`):** Browser dynamic content နှင့် server-side JS runtime။
+- **Emacs Lisp:** Emacs text editor ၏ extension/configuration language။
+- **MATLAB / Octave:** Matrix နှင့် mathematical computation (Octave သည် free open-source equivalent)။
+- **R:** Statistical analysis နှင့် data visualization language။
+- **Mathematica:** Commercial symbolic & mathematical computing language။
+- **`m4`:** Macro-processing language (GNU autotools / `autoconf` အတွင်း အဓိက တွေ့ရသည်)။
+- **Tcl (Tool Command Language):** Tk GUI toolkit နှင့် interactive CLI automation tool **Expect** တို့နှင့် တွဲသုံးသော embedded-friendly scripting language။
+
+---
+
+## 15.5 Java <SectionRef section="15.5" />
+
+Java သည် Linux တွင် bytecode model ကို အဓိက သုံးသည်-
+
+- **JDK (Java Development Kit):** `javac file.java` ဖြင့် `.class` bytecode compile လုပ်ပြီး `jar` (`tar` နှင့် ဆင်တူ) ဖြင့် `.jar` archive ဖန်တီး/ဖြည်နိုင်သည်။
+- **JRE (Java Runtime Environment):** `java file.class` သို့ **`java -jar app.jar`** ဖြင့် JVM bytecode interpreter ပေါ်တွင် run သည်။
+- **Environment variables:** **`JAVA_HOME`** (Java install prefix) နှင့် **`CLASSPATH`** (colon-delimited class search directories)။
+
+---
+
+## 15.6 Looking Forward: Compiling Packages <SectionRef section="15.6" />
+
+ခေတ်မီ systems programming တွင် **Go (golang)**, **Rust**, နှင့် **LLVM** (`clang`) compiler infrastructure တို့သည် အလျင်အမြန် ကြီးထွားလာနေသည်။ ဤအခန်းမှ C compiler, linker, shared libraries, နှင့် `make` အခြေခံများကို နားလည်ပြီးနောက် Chapter 16 တွင် real-world C source packages များကို ကိုယ်တိုင် compile & install လုပ်နည်းကို လေ့လာမည်။
+
+<BeyondBook title="Rocky Linux Development Tools & Toolchain Check">
+Rocky Linux 9/10 တွင် C compiler, `make`, နှင့် build essentials များ သွင်းရန် `sudo dnf groupinstall -y "Development Tools"` (သို့ minimal `sudo dnf install -y gcc make binutils`) ကို သုံးနိုင်သည်။ Shared library cache ကို `ldconfig -p` ဖြင့် စစ်နိုင်ပြီး ELF binary header/rpath ကို `readelf -d /bin/bash` ဖြင့် တိုက်ရိုက်ကြည့်နိုင်သည်။
+</BeyondBook>
+
+---
+
+## Chapter 15 Summary (What to keep)
+
+- **C Build Pipeline (§15.1):** `.c` + `#include` (`-I`, `cpp`) → `cc -c` → `.o` object files → `ld` (`-L`, `-l`, `libc`) → ELF executable။ Missing header = `-I`; `undefined reference` = `-L` / `-l` (သို့ missing `.o`)။
+- **Shared Libraries & `ld.so` (§15.1.3):** Static `.a` vs Shared `.so` (shared RAM, patch once); `ldd prog` ဖြင့် စစ်; `ld.so` order = `rpath` (`-Wl,-rpath`) → `/etc/ld.so.cache` (`sudo ldconfig -v`) → `/lib`/`/usr/lib`။ **`LD_LIBRARY_PATH` ကို global မသတ်မှတ်ပါနှင့် (wrapper script တွင်သာ သုံးပါ)**။
+- **`make` (§15.2):** First target = default (`all:`); built-in `.c -> .o` rules; **strict TAB separator** (`*** missing separator`); incremental timestamp rebuild; `CFLAGS`/`LDFLAGS`/`$@`/`$<`/`$*`; **always run `make -n install` first**။
+- **Parsers, Scripting & Java (§15.3–§15.6):** `flex` (Lex) / `bison` (Yacc); `#!/usr/bin/env python3` (1-arg limit); Python/Perl/m4/Tcl/Node.js/R; Java JDK (`javac`/`jar`) vs JRE (`java -jar`), `JAVA_HOME`, `CLASSPATH`; modern Go/Rust/LLVM။

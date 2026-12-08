@@ -1,0 +1,201 @@
+[
+  {
+    "id": "L15.1",
+    "titleMy": "Shared Library Dependencies (ldd) နှင့် Dynamic Linker Cache (ldconfig -p) စစ်ဆေးခြင်း",
+    "sectionRefs": ["15.1.3"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L15.1.1",
+        "titleMy": "/bin/bash ၏ Shared Libraries (.so) နှင့် Dynamic Loader (ld-linux) ကို ldd ဖြင့် စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "ldd /bin/bash && ldconfig -p | grep 'libc.so.6' | head -n 2",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`ldd /bin/bash` output တွင် `libc.so.6` နှင့် dynamic loader `ld-linux` path တို့ ပေါ်လာမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "libc.so.6", "hintMy": "C standard shared library (libc.so.6) ကို တွေ့ရမည်။" },
+          { "kind": "contains", "value": "ld-linux", "hintMy": "Runtime dynamic loader (ld.so / ld-linux) ကို တွေ့ရမည်။" }
+        ],
+        "traceId": "trace.ch15.ld-so",
+        "animation": { "scene": "LdSoSearchOrder", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L15.2",
+    "titleMy": "LD_LIBRARY_PATH Safe Wrapper Script Pattern (Global Pollution မဖြစ်စေရန်)",
+    "sectionRefs": ["15.1.3"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L15.2.1",
+        "titleMy": "Obscure App အတွက် Dedicated Wrapper Script (LD_LIBRARY_PATH + exec \"$@\") တည်ဆောက်စမ်းသပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch15_wrap/lib /tmp/lt_ch15_wrap/bin && cat <<'EOF' > /tmp/lt_ch15_wrap/bin/app.bin\n#!/bin/sh\necho \"APP_LD=$LD_LIBRARY_PATH ARGS=$*\"\nEOF\nchmod +x /tmp/lt_ch15_wrap/bin/app.bin",
+        "command": "cat <<'EOF' > /tmp/lt_ch15_wrap/app\n#!/bin/sh\nLD_LIBRARY_PATH=/tmp/lt_ch15_wrap/lib\nexport LD_LIBRARY_PATH\nexec /tmp/lt_ch15_wrap/bin/app.bin \"$@\"\nEOF\nchmod +x /tmp/lt_ch15_wrap/app && /tmp/lt_ch15_wrap/app arg1 && echo \"PARENT_LD=${LD_LIBRARY_PATH:-CLEAN}\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Wrapper script သည် `app.bin` အတွက်သာ `LD_LIBRARY_PATH` ပေးပြီး parent shell တွင် `PARENT_LD=CLEAN` ဖြစ်နေမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "APP_LD=/tmp/lt_ch15_wrap/lib ARGS=arg1", "hintMy": "app.bin သည် wrapper ပေးသော LD_LIBRARY_PATH ကို ရရှိရမည်။" },
+          { "kind": "contains", "value": "PARENT_LD=CLEAN", "hintMy": "Parent shell တွင် LD_LIBRARY_PATH မညစ်ပတ်ဘဲ CLEAN ဖြစ်နေရမည်။" }
+        ],
+        "traceId": "trace.ch15.ld-so",
+        "animation": { "scene": "LdSoSearchOrder", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch15_wrap"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L15.3",
+    "titleMy": "Multi-File C Compile (-c -> .o) & Math Library Link (-lm) (gcc ရှိလျှင်)",
+    "sectionRefs": ["15.1", "15.1.1", "15.1.2"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L15.3.1",
+        "titleMy": "main.c နှင့် aux.c ကို Object Files (.o) ခွဲထုတ်ပြီး Link & Run လုပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch15_c && printf 'void hi(void); int main(void){ hi(); return 0; }\\n' > /tmp/lt_ch15_c/main.c && printf '#include <stdio.h>\\nvoid hi(void){ puts(\"MULTI_OBJ_OK\"); }\\n' > /tmp/lt_ch15_c/aux.c",
+        "command": "if command -v cc >/dev/null 2>&1; then cd /tmp/lt_ch15_c && cc -c main.c && cc -c aux.c && cc -o myprog main.o aux.o && ./myprog; else echo 'GCC_NOT_INSTALLED: sudo dnf install -y gcc make'; fi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`cc -c` ဖြင့် `main.o` နှင့် `aux.o` ဖန်တီးပြီး `cc -o myprog main.o aux.o` link လုပ် run ပါက ဘာထွက်မည်နည်း (`gcc` မရှိသေးပါက ဘယ် package သွင်းရမလဲ)။",
+        "expect": [
+          { "kind": "regex", "value": "(MULTI_OBJ_OK|GCC_NOT_INSTALLED)", "hintMy": "gcc ရှိလျှင် MULTI_OBJ_OK ထွက်ပြီး မရှိလျှင် dnf install hint ပြရမည်။" }
+        ],
+        "traceId": "trace.ch15.gcc-build",
+        "animation": { "scene": "LinkerErrorDecode", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch15_c"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L15.4",
+    "titleMy": "Broken Makefile Troubleshooting: Spaces vs TAB (*** missing separator) & Incremental Rebuild",
+    "sectionRefs": ["15.2", "15.2.1", "15.2.3", "15.2.4", "15.2.5", "15.2.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L15.4.1",
+        "titleMy": "Spaces ကြောင့် ပျက်နေသော Makefile ကို TAB ပြင်၍ make -n (dry-run) နှင့် make စမ်းသပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch15_make && printf 'all: report.txt\\nreport.txt: src.txt\\n    cp src.txt report.txt\\nclean:\\n    rm -f report.txt\\n' > /tmp/lt_ch15_make/Makefile && printf 'MAKE_OK\\n' > /tmp/lt_ch15_make/src.txt",
+        "command": "if command -v make >/dev/null 2>&1; then sed -i 's/^    /\\t/' /tmp/lt_ch15_make/Makefile && make -C /tmp/lt_ch15_make -n && make -C /tmp/lt_ch15_make && cat /tmp/lt_ch15_make/report.txt; else echo 'MAKE_NOT_INSTALLED: sudo dnf install -y make'; fi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "4 spaces ကို literal TAB (`\\t`) ပြောင်းပြင်ပြီး `make -n` နှင့် `make` run ပါက `report.txt` တည်ဆောက်ပြီး `MAKE_OK` ထွက်မည်လား။",
+        "expect": [
+          { "kind": "regex", "value": "(MAKE_OK|MAKE_NOT_INSTALLED)", "hintMy": "make ရှိလျှင် TAB fix ပြီးနောက် MAKE_OK ထွက်ရမည်။" }
+        ],
+        "traceId": "trace.ch15.make-run",
+        "animation": { "scene": "MakeDependencyGraph", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch15_make"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L15.5",
+    "titleMy": "C Preprocessor (-I Include Path & -D Macro Definition) Troubleshooting",
+    "sectionRefs": ["15.1.4"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L15.5.1",
+        "titleMy": "Custom Header Directory (-I) နှင့် -DDEBUG Macro ဖြင့် Compile & Run လုပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch15_inc/myinc && printf '#define GREETING \"INC_MACRO_OK\"\\n' > /tmp/lt_ch15_inc/myinc/custom.h && printf '#include <stdio.h>\\n#include <custom.h>\\nint main(void){ puts(GREETING); return 0; }\\n' > /tmp/lt_ch15_inc/app.c",
+        "command": "if command -v cc >/dev/null 2>&1; then cc -I/tmp/lt_ch15_inc/myinc -o /tmp/lt_ch15_inc/app /tmp/lt_ch15_inc/app.c && /tmp/lt_ch15_inc/app; else echo 'GCC_NOT_INSTALLED'; fi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`-I/tmp/lt_ch15_inc/myinc` မထည့်ဘဲ compile လုပ်လျှင် ဘာ error တက်မည်နည်း။ `-I` ထည့်လိုက်ပါက ဘာထွက်မည်နည်း။",
+        "expect": [
+          { "kind": "regex", "value": "(INC_MACRO_OK|GCC_NOT_INSTALLED)", "hintMy": "-I ဖြင့် custom.h ရှာတွေ့ပြီး INC_MACRO_OK ထွက်ရမည်။" }
+        ],
+        "traceId": "trace.ch15.gcc-build",
+        "animation": { "scene": "LinkerErrorDecode", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch15_inc"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L15.6",
+    "titleMy": "Bad Interpreter Shebang Troubleshooting (#!/usr/bin/env python3)",
+    "sectionRefs": ["15.4", "15.4.1"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L15.6.1",
+        "titleMy": "မှားယွင်းသော Shebang Path ကြောင့် 'bad interpreter' ဖြစ်နေသော Python Script ကို ပြင်ဆင်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch15_py && printf '#!/nonexistent/python99\\nprint(\"ENV_SHEBANG_OK\")\\n' > /tmp/lt_ch15_py/tool.py && chmod +x /tmp/lt_ch15_py/tool.py",
+        "command": "sed -i '1s|.*|#!/usr/bin/env python3|' /tmp/lt_ch15_py/tool.py && /tmp/lt_ch15_py/tool.py",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Line 1 ကို `#!/usr/bin/env python3` ပြင်လိုက်ပြီး run ပါက `ENV_SHEBANG_OK` ထွက်မည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "ENV_SHEBANG_OK", "hintMy": "/usr/bin/env python3 ဖြင့် Python 3 interpreter ကို PATH ထဲမှ ရှာ run နိုင်ရမည်။" }
+        ],
+        "traceId": "trace.ch15.make-run",
+        "animation": { "scene": "MakeDependencyGraph", "phases": ["shell-parse", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch15_py"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L15.7",
+    "titleMy": "/etc/ld.so.conf.d/ & System Library Directories Inspection",
+    "sectionRefs": ["15.1.3", "15.5", "15.6"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L15.7.1",
+        "titleMy": "Rocky Linux ၏ /etc/ld.so.conf, /etc/ld.so.conf.d/ နှင့် Dynamic Linker Cache ကို စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "cat /etc/ld.so.conf && ls -la /etc/ld.so.conf.d/ /etc/ld.so.cache",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`/etc/ld.so.conf` သည် `include ld.so.conf.d/*.conf` ပါဝင်ပြီး `/etc/ld.so.cache` binary cache ရှိနေမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "ld.so.conf.d", "hintMy": "/etc/ld.so.conf သည် ld.so.conf.d/*.conf ကို include လုပ်ထားရမည်။" },
+          { "kind": "contains", "value": "/etc/ld.so.cache", "hintMy": "ldconfig cache ဖိုင် /etc/ld.so.cache ရှိနေရမည်။" }
+        ],
+        "traceId": "trace.ch15.ld-so",
+        "animation": { "scene": "LdSoSearchOrder", "phases": ["shell-parse", "evidence"] },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  }
+]
