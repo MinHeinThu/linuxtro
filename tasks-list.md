@@ -104,7 +104,7 @@
   `feat(ch09): add networking stack 3d, netns labs, and quizzes`
 - [x] **T7.10** — Chapter 10: Network Applications and Services (`ch10-network-apps`)  
   `feat(ch10): add socket gateway 3d, http/ssh/tcpdump labs, and quizzes`
-- [ ] **T7.11** — **Red Hat 3-Phase Lab Upgrade (`Setup → Solve → Clean`) & Multi-Lab Expansion across Ch 01–10:** Upgrade all existing chapters (Ch 01–10) to first-class `Setup → Solve → Clean` troubleshooting labs with ≥ 6–10 dirty-hands labs per chapter (`feat(labs): upgrade ch01-ch10 to red-hat 3-phase multi-lab standard`)
+- [x] **T7.11** — **Red Hat 3-Phase Lab Upgrade (`Setup → Solve → Clean`) & Multi-Lab Expansion across Ch 01–10:** Upgrade all existing chapters (Ch 01–10) to first-class `Setup → Solve → Clean` troubleshooting labs with ≥ 6–10 dirty-hands labs per chapter (`feat(labs): upgrade ch01-ch10 to red-hat 3-phase multi-lab standard`)
 - [ ] **T8.11** — Chapter 11: Introduction to Shell Scripts (`ch11-shell-scripts`)  
   `feat(ch11): add expansion machine 3d, script stepper, labs, and quizzes`
 - [ ] **T8.12** — Chapter 12: Network File Transfer and Sharing (`ch12-file-transfer`)  
