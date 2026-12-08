@@ -1,0 +1,162 @@
+import { Warning } from "../../components/Warning";
+import { BeyondBook } from "../../components/BeyondBook";
+import { SectionRef } from "../../components/SectionRef";
+import { TermTooltip } from "../../components/TermTooltip";
+import { Chapter16HeroScenes } from "./scenes";
+import {
+  ConfigureProbes,
+  PatchApply,
+  PkgConfigLookup,
+  MakeErrorTriage,
+  ConfigLogSearch,
+} from "./scenes2d";
+
+## 16.1 Software Build Systems <SectionRef section="16.1" />
+
+Linux distributions များသည် core packages များကို `dnf`/`apt` မှတစ်ဆင့် လျင်မြန်စွာ security patch ပေးသော်လည်း custom compile options ထိန်းချုပ်လိုချိန်၊ version အများအပြား ယှဉ်တွဲ install လုပ်လိုချိန်၊ သို့ distro repo တွင် မရှိသေးသော latest release လိုချိန်များတွင် C source code မှ ကိုယ်တိုင် build & install လုပ်ရသည်။
+
+C source code မှ install လုပ်ခြင်း၏ စံအဆင့် **၄ ဆင့်**-
+1. Source archive ကို **Unpack** လုပ်ခြင်း။
+2. Package ကို **Configure** (`./configure`) လုပ်ခြင်း။
+3. `make` ဖြင့် **Build** လုပ်ခြင်း။
+4. `make -n install` ကြိုစစ်ပြီး `make install` (သို့ RPM/DEB packaging tool) ဖြင့် **Install** လုပ်ခြင်း။
+
+<Chapter16HeroScenes />
+
+---
+
+## 16.2 Unpacking C Source Packages <SectionRef section="16.2" />
+
+Source packages များသည် `.tar.gz`, `.tar.bz2`, `.tar.xz` archives များအဖြစ် လာလေ့ရှိသည်။ မဖြည်မီ **`tar tvf`** (သို့ `tar ztvf`) ဖြင့် archive အတွင်းပိုင်းကို အမြဲစစ်ဆေးရမည်-
+
+- **Clean archive:** `package-1.23/Makefile.in`, `package-1.23/README` ဟု common subdirectory တစ်ခုအောက်တွင် စုနေသည်။
+- **Tar-bomb archive:** Top-level folder မပါဘဲ `Makefile`, `main.c` များ တန်းထွက်နေပါက directory အသစ်ဆောက်၍ `cd` ဝင်ပြီးမှ ဖြည်ရမည်။
+- **Unpack ပြီးနောက် စစ်ရမည့် ဖိုင် ၃ မျိုး:** `README` / `INSTALL` ကို အမြဲအရင်ဖတ်ပါ; Build files (`configure`, `Makefile.in`, `CMakeLists.txt`); Source files (`.c`, `.h`, `.cc`/`.cxx`); မတော်တဆ ပါလာသော stale `.o` files ရှိပါက `make clean` run ပါ။
+
+<Warning title="Book Warning (§16.2) — tar tvf ဖြင့် Absolute-Path Trojan ရှိမရှိ အမြဲစစ်ပါ">
+Archive ထဲတွင် `/etc/passwd` သို့ `/etc/inetd.conf` ကဲ့သို့ `/` ဖြင့် စသော absolute paths များ တွေ့ရှိပါက Trojan horse သို့ malicious archive ဖြစ်နိုင်သဖြင့် မဖြည်ဘဲ ချက်ချင်းဖျက်ပစ်ပါ။
+</Warning>
+
+---
+
+## 16.3 GNU Autoconf <SectionRef section="16.3" />
+
+Platform တစ်ခုနှင့်တစ်ခု headers, libraries, နှင့် compiler flags မတူညီသောကြောင့် <TermTooltip term="GNU autoconf" meaningMy="System characteristics များကို ./configure script ဖြင့် စစ်ဆေးပြီး Makefile.in နှင့် config.h.in templates များမှ platform-specific Makefile နှင့် config.h ထုတ်ပေးသော build system" sectionRef="16.3" /> သည် `./configure` script ဖြင့် system ကို probe လုပ်၍ `Makefile.in` နှင့် `config.h.in` templates များမှ `Makefile`, `config.h`, နှင့် `config.cache` တို့ကို အလိုအလျောက် ဖန်တီးပေးသည်။
+
+<ConfigureProbes />
+
+### 16.3.1 An Autoconf Example <SectionRef section="16.3.1" />
+
+System directories များကို မထိခိုက်စေဘဲ ကိုယ်ပိုင် home directory ထဲ စမ်း build ကြည့်နည်း (ဥပမာ GNU `coreutils`)-
+
+```sh
+./configure --prefix=$HOME/mycoreutils
+make
+make check          # optional automated test suite
+make -n install     # dry-run: ဘယ်နေရာ install လုပ်မလဲ အရင်စစ်!
+make install
+```
+
+### 16.3.2 Installation Using a Packaging Tool <SectionRef section="16.3.2" />
+
+Plain `make install` အစား distro package manager ဖြင့် track/uninstall လုပ်နိုင်ရန်-
+- **Rocky Linux / RHEL (RPM):** `rpmdev-setuptree` ဖြင့် RPM build tree ဖန်တီးပြီး **`rpmbuild`** ဖြင့် `.rpm` package တည်ဆောက်နိုင်သည်။
+- **Debian / Ubuntu (DEB):** `sudo checkinstall make install` ဖြင့် `.deb` package အလိုအလျောက် ဖန်တီး၍ `dpkg` ဖြင့် manage လုပ်နိုင်သည်။
+
+### 16.3.3 `configure` Script Options <SectionRef section="16.3.3" />
+
+`./configure --help` တွင် options ရာနှင့်ချီ ပါသော်လည်း အရေးအကြီးဆုံးများမှာ-
+- **`--prefix=dir`:** Install root directory (default မှာ `/usr/local`)။
+- **`--bindir=dir` / `--sbindir=dir` / `--libdir=dir`:** Executables နှင့် libraries ထားမည့် paths။
+- **`--disable-shared`:** Shared libraries (`.so`) မထုတ်ဘဲ static build လုပ်ခြင်း။
+- **`--with-package=dir`:** Nonstandard location ရှိ dependency library ကို ညွှန်ပြခြင်း။
+- **Separate Build Directories (Out-of-Tree Build):** Directory အသစ်ဆောက်၍ `../pkg-1.0/configure` ဟု run ခြင်းဖြင့် original source tree ကို မပြင်ဘဲ config အမျိုးမျိုး build နိုင်သည်။
+
+### 16.3.4 Environment Variables <SectionRef section="16.3.4" />
+
+`./configure` ရှေ့တွင် (သို့ argument အဖြစ်) environment variables ထည့်ပေးနိုင်သည်-
+
+```sh
+CPPFLAGS="-I/opt/custom/include -DDEBUG" LDFLAGS="-L/opt/custom/lib -Wl,-rpath=/opt/custom/lib" ./configure
+```
+
+- **အရေးကြီးချက်:** Header search paths (`-I`) ကို `CFLAGS` အစား **`CPPFLAGS`** ထဲ ထည့်ပေးရမည် (`configure` က preprocessor ကို compiler နှင့် သီးခြား run စစ်တတ်သောကြောင့်)။ `-I` တွင် `-` မေ့ကျန်ခဲ့ပါက `C compiler cannot create executables` ဟု error တက်မည်။
+
+### 16.3.5 Autoconf Targets <SectionRef section="16.3.5" />
+
+- `make clean`: `.o`, binaries, libraries များ ဖျက်ခြင်း။
+- `make distclean`: `Makefile`, `config.h`, `config.log` အပါအဝင် generated files အားလုံး ဖျက်၍ fresh unpacked tree ပြန်ဖြစ်စေခြင်း။
+- `make check`: Built-in tests run ခြင်း။
+- `make install-strip`: Debug symbols/symbol table ဖြုတ်၍ disk space သက်သာစွာ install လုပ်ခြင်း။
+
+### 16.3.6 Autoconf Logfiles <SectionRef section="16.3.6" />
+
+`./configure` ကျရှုံးပါက `config.log` ထဲတွင် အသေးစိတ် မှတ်တမ်းရှိသည်။ `config.log` သည် အလွန်ရှည်ပြီး အဆုံးတွင် variable dump များ ပြည့်နေသဖြင့် `less config.log` ဖွင့် → **`G`** နှိပ်၍ အဆုံးသို့သွား → **`?for more details`** ဟု အပေါ်သို့ reverse search လုပ်၍ failed `gcc conftest.c` command ကို ချက်ချင်းရှာနိုင်သည်။
+
+<ConfigLogSearch />
+
+### 16.3.7 `pkg-config` <SectionRef section="16.3.7" />
+
+<TermTooltip term="pkg-config" meaningMy=".pc metadata files များမှ third-party libraries များအတွက် လိုအပ်သော compiler (-I) နှင့် linker (-L/-l) flags များကို အလိုအလျောက် ထုတ်ပေးသော utility" sectionRef="16.3.7" /> သည် `.pc` files (ဥပမာ `openssl.pc`, `zlib.pc`) များကို ဖတ်၍ flags ထုတ်ပေးသည် (`pkg-config --libs zlib` → `-lz`, `pkg-config --list-all`)။
+
+- `.pc` ဖိုင်များ ရရန် Rocky Linux တွင် **`-devel`** package (ဥပမာ `openssl-devel`, `zlib-devel`; Ubuntu တွင် `-dev`) သွင်းထားရမည်။
+- Nonstandard path (ဥပမာ `/opt/openssl/lib/pkgconfig`) ရှိ `.pc` ဖိုင်များအတွက် central `pkgconfig` directory ထဲ symlink ချိတ်ခြင်း သို့ **`PKG_CONFIG_PATH`** environment variable သတ်မှတ်ခြင်း ပြုလုပ်နိုင်သည်။
+
+<PkgConfigLookup />
+
+---
+
+## 16.4 Installation Practice <SectionRef section="16.4" />
+
+Source မှ ကိုယ်တိုင် install လုပ်ခြင်းသည် customization နှင့် version control ပေးနိုင်သော်လည်း **auto security updates မရခြင်း** (network-facing services များအတွက် အထူးအရေးကြီး), အချိန်ကုန်ခြင်း, နှင့် distro files overwrite မိနိုင်ခြင်းတို့ကို အမြဲချိန်ဆရမည်။
+
+### 16.4.1 Where to Install <SectionRef section="16.4.1" />
+
+Local source installs များအတွက် traditional default prefix မှာ **`/usr/local`** ဖြစ်ပြီး OS upgrades များက `/usr/local` ကို မထိခိုက်ပါ။ Custom packages များလာပြီး `/usr/local` ရှုပ်ထွေးလာပါက RPM/DEB packages များအဖြစ် တည်ဆောက်ထိန်းသိမ်းသင့်သည်။
+
+---
+
+## 16.5 Applying a Patch <SectionRef section="16.5" />
+
+`diff -u` ဖြင့် ထုတ်ထားသော patch ဖိုင်ကို source tree ပေါ် apply လုပ်ရန် **`patch`** ကို သုံးသည်။ Patch အစရှိ `---` header ကို ကြည့်၍ working directory နှင့် `-p` strip level ကို ရွေးရသည်-
+
+- `--- src/file.c` → `src` ပါသော parent directory မှ **`patch -p0 < patch_file`**
+- `--- package-3.42/src/file.c` → leading `package-3.42/` (1 component) ဖြုတ်ရန် **`patch -p1 < patch_file`**
+- `File to patch:` မေးလာပါက working directory သို့ `-p` level မှားနေခြင်း သို့ source version မကိုက်ညီခြင်း ဖြစ်သည်။
+
+<PatchApply />
+
+---
+
+## 16.6 Troubleshooting Compiles and Installations <SectionRef section="16.6" />
+
+- **`Error 1` vs `Error 1 (ignored)`:** `(ignored)` ပါလျှင် harmless error ဖြစ်၍ ကျော်နိုင်သည်။
+- **Recursive `make[N]` Stack:** `make[3]`, `make[2]`, `make[1]` cascading messages များထဲတွင် အောက်ဆုံး `make[1]` ကို မကြည့်ဘဲ **ပထမဆုံး compiler error နှင့် ၎င်းနောက်က `make[N]: Leaving directory '...'`** ကိုသာ ဖတ်၍ root cause ရှာရသည်။
+
+<MakeErrorTriage />
+
+### 16.6.1 Specific Errors <SectionRef section="16.6.1" />
+
+1. **`conflicting types for 'item'`:** Source code ထဲမှ မှားယွင်း redeclaration line ကို ဖယ်ရှား/comment လုပ်ပါ။
+2. **`'time_t' undeclared`:** Function call (`time(NULL)`) ကို ရှာ၍ `man 2 time` သို့ `man 3 ...` ဖြင့် လိုအပ်သော header (`#include <time.h>`) ကို ထည့်ပါ။
+3. **`pkg.h: No such file or directory`:** Rocky Linux တွင် **`dnf provides '*/pkg.h'`** (Ubuntu တွင် `apt-file search pkg.h`) ဖြင့် လိုအပ်သော `-devel` package ရှာသွင်းပါ သို့ `CPPFLAGS=-I/custom/include` ထည့်ပါ။
+4. **`make: prog: Command not found`:** `gcc`/`ld` မရှိလျှင် Development Tools သွင်းပါ; build လုပ်ပြီးသား local binary ကို `.` မပါသော `PATH` ကြောင့် ရှာမတွေ့ခြင်းဆိုလျှင် Makefile တွင် `./prog` ဟု ပြင်ပါ။
+
+---
+
+## 16.7 Looking Forward <SectionRef section="16.7" />
+
+GNU autoconf အခြေခံကို နားလည်ပြီးပါက **CMake**, **SCons**, **Linux kernel ကိုယ်တိုင် compile လုပ်ခြင်း** (old kernel ကို boot menu တွင် အမြဲချန်ထားရန်!), နှင့် distro source packaging systems (**RPM `mock`**, **Debian `debuild`**) များကို လွယ်ကူစွာ ဆက်လေ့လာနိုင်ပြီဖြစ်သည်။
+
+<BeyondBook title="Rocky Linux Source Build & Header Search Commands">
+Rocky Linux 9/10 တွင် missing header ရှာရန် `dnf provides '*/openssl/ssl.h'`၊ RPM build environment ဆောက်ရန် `sudo dnf install -y rpmdevtools rpm-build && rpmdev-setuptree`၊ နှင့် `pkg-config` ဖိုင်များ စစ်ရန် `pkg-config --list-all` (သို့ `ls /usr/lib64/pkgconfig`) ကို အသုံးပြုနိုင်သည်။
+</BeyondBook>
+
+---
+
+## Chapter 16 Summary (What to keep)
+
+- **Safe Unpack (§16.2):** `tar tvf` ဖြင့် tar-bomb နှင့် `/` absolute-path Trojan ရှိမရှိ အမြဲအရင်စစ်ပြီး `README`/`INSTALL` ဖတ်ပါ။
+- **GNU Autoconf (§16.3):** `./configure --prefix=$HOME/app` → `make` → `make check` → `make -n install` → `make install`။ Header paths အတွက် **`CPPFLAGS=-I...`**၊ shared libs အတွက် **`LDFLAGS="-L... -Wl,-rpath=..."`**၊ error debug အတွက် **`config.log`** (`G` → `?`) သုံးပါ။
+- **`pkg-config` & Packaging (§16.3.2, §16.3.7, §16.4):** `.pc` files (`-devel` packages, `PKG_CONFIG_PATH`); `/usr/local` default prefix; Rocky RPM အတွက် `rpmdev-setuptree` + `rpmbuild`။
+- **`patch` & Error Triage (§16.5–§16.6):** `patch -p0` vs `-p1`; recursive `make[N]` တွင် ပထမဆုံး compiler error ကိုသာ ဖတ်; missing header အတွက် `dnf provides '*/pkg.h'` နှင့် undeclared type အတွက် `man 2/3` သုံးပါ။

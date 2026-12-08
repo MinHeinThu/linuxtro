@@ -1,0 +1,171 @@
+[
+  {
+    "id": "L16.1",
+    "titleMy": "Safe Source Tarball Inspection (tar tvzf ဖြင့် Tar-Bomb vs Clean Subdir စစ်ဆေးခြင်း)",
+    "sectionRefs": ["16.1", "16.2"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L16.1.1",
+        "titleMy": "Tar-Bomb Archive ကို tar tvzf ဖြင့် ကြိုတင်စစ်ဆေးပြီး Dedicated Subdirectory ထဲ ဘေးကင်းစွာ ဖြည်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch16_tar/raw && printf 'README_OK\\n' > /tmp/lt_ch16_tar/raw/README && printf 'int main(){return 0;}\\n' > /tmp/lt_ch16_tar/raw/main.c && tar -czf /tmp/lt_ch16_tar/bomb.tar.gz -C /tmp/lt_ch16_tar/raw README main.c",
+        "command": "tar -tzf /tmp/lt_ch16_tar/bomb.tar.gz && mkdir -p /tmp/lt_ch16_tar/safe_dir && tar -xzf /tmp/lt_ch16_tar/bomb.tar.gz -C /tmp/lt_ch16_tar/safe_dir && cat /tmp/lt_ch16_tar/safe_dir/README",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`bomb.tar.gz` တွင် top-level directory မပါ၍ `tar -tzf` တွင် ဘာပေါ်မည်နည်း။ Dedicated `safe_dir` ထဲ `-C` ဖြင့် ဖြည်လိုက်ပါက ဘာထွက်မည်နည်း။",
+        "expect": [
+          { "kind": "contains", "value": "README_OK", "hintMy": "safe_dir ထဲ ဘေးကင်းစွာ ဖြည်ပြီး README_OK ထွက်ရမည်။" }
+        ],
+        "traceId": "trace.ch16.unpack-safe",
+        "animation": { "scene": "ConfigureProbes", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch16_tar"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L16.2",
+    "titleMy": "Unified Diff ဖန်တီးခြင်းနှင့် patch -p1 Path Stripping လက်တွေ့စမ်းသပ်ခြင်း",
+    "sectionRefs": ["16.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L16.2.1",
+        "titleMy": "Version Directory Prefix ပါသော Patch ကို -p1 ဖြင့် Apply လုပ်၍ Verify လုပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch16_patch/pkg-1.0/src /tmp/lt_ch16_patch/pkg-1.1/src /tmp/lt_ch16_patch/work/src && printf 'version=1.0\\n' > /tmp/lt_ch16_patch/pkg-1.0/src/app.conf && printf 'version=1.1-patched\\n' > /tmp/lt_ch16_patch/pkg-1.1/src/app.conf && cp /tmp/lt_ch16_patch/pkg-1.0/src/app.conf /tmp/lt_ch16_patch/work/src/app.conf && (cd /tmp/lt_ch16_patch && diff -u pkg-1.0/src/app.conf pkg-1.1/src/app.conf > fix.patch || true)",
+        "command": "if command -v patch >/dev/null 2>&1; then (cd /tmp/lt_ch16_patch/work && patch -p1 < /tmp/lt_ch16_patch/fix.patch) && cat /tmp/lt_ch16_patch/work/src/app.conf; else head -n 5 /tmp/lt_ch16_patch/fix.patch && echo 'PATCH_TOOL_NOT_INSTALLED: sudo dnf install -y patch'; fi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`diff -u` header တွင် `pkg-1.0/src/app.conf` ပါနေသဖြင့် `work/` directory ထဲမှ `patch -p1` run ပါက `src/app.conf` သည် `version=1.1-patched` ဖြစ်သွားမည်လား။",
+        "expect": [
+          { "kind": "regex", "value": "(version=1\\.1-patched|PATCH_TOOL_NOT_INSTALLED)", "hintMy": "patch -p1 အောင်မြင်လျှင် version=1.1-patched ထွက်ရမည်။" }
+        ],
+        "traceId": "trace.ch16.patch-apply",
+        "animation": { "scene": "PatchApply", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch16_patch"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L16.3",
+    "titleMy": "Custom pkg-config (.pc) File & PKG_CONFIG_PATH Lookup Lab",
+    "sectionRefs": ["16.3.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L16.3.1",
+        "titleMy": "Nonstandard Directory ထဲ .pc ဖိုင်ဖန်တီးပြီး PKG_CONFIG_PATH ဖြင့် --cflags / --libs ထုတ်ယူပါ",
+        "setup": "mkdir -p /tmp/lt_ch16_pc/lib/pkgconfig && cat <<'EOF' > /tmp/lt_ch16_pc/lib/pkgconfig/mylocal.pc\nprefix=/opt/mylocal\nlibdir=${prefix}/lib\nincludedir=${prefix}/include\nName: MyLocal\nDescription: Lab demo library\nVersion: 1.0\nLibs: -L${libdir} -Wl,-rpath=${libdir} -lmylocal\nCflags: -I${includedir}\nEOF",
+        "command": "if command -v pkg-config >/dev/null 2>&1; then PKG_CONFIG_PATH=/tmp/lt_ch16_pc/lib/pkgconfig pkg-config --cflags --libs mylocal; else grep -E '^(Cflags|Libs):' /tmp/lt_ch16_pc/lib/pkgconfig/mylocal.pc; fi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`PKG_CONFIG_PATH` ပေး၍ `pkg-config --cflags --libs mylocal` run ပါက `-I/opt/mylocal/include` နှင့် `-L/opt/mylocal/lib -Wl,-rpath=/opt/mylocal/lib -lmylocal` ထွက်မည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "-lmylocal", "hintMy": "mylocal.pc မှ -lmylocal flag ထွက်ရမည်။" }
+        ],
+        "traceId": "trace.ch16.pkgconfig",
+        "animation": { "scene": "PkgConfigLookup", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch16_pc"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L16.4",
+    "titleMy": "Autoconf config.log Reverse-Search Triage (CPPFLAGS Typo ရှာဖွေခြင်း)",
+    "sectionRefs": ["16.3.4", "16.3.6"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L16.4.1",
+        "titleMy": "ရှည်လျားသော config.log ထဲမှ Failed gcc conftest.c Error Line ကို ရှာဖွေထုတ်ယူပါ",
+        "setup": "mkdir -p /tmp/lt_ch16_log && cat <<'EOF' > /tmp/lt_ch16_log/config.log\nconfigure:5037: checking whether the C compiler works\nconfigure:5059: gcc Iinclude_dir conftest.c >&5\ngcc: error: Iinclude_dir: No such file or directory\nconfigure:5063: $? = 1\nconfigure: error: C compiler cannot create executables\nSee 'config.log' for more details\n## Cache variables ##\nac_cv_env_CC_set=yes\nEOF",
+        "command": "grep -B 4 'for more details' /tmp/lt_ch16_log/config.log",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`for more details` အထက် ၄ ကြောင်းကို စစ်လိုက်သောအခါ `CPPFLAGS=Iinclude_dir` (`-` ကျန်နေသော typo) ကို ချက်ချင်း တွေ့ရမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "gcc: error: Iinclude_dir", "hintMy": "config.log ထဲမှ တကယ့် gcc typo error ကို ဖမ်းမိရမည်။" }
+        ],
+        "traceId": "trace.ch16.unpack-safe",
+        "animation": { "scene": "ConfigLogSearch", "phases": ["shell-parse", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch16_log"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L16.5",
+    "titleMy": "Recursive make[N] Error Triage & Missing Header Search (Rocky dnf provides)",
+    "sectionRefs": ["16.6", "16.6.1"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L16.5.1",
+        "titleMy": "Recursive make Log မှ Ignored Noise ဖယ်ထုတ်ပြီး Root Cause Error နှင့် Directory ကို ရှာဖွေပါ",
+        "setup": "mkdir -p /tmp/lt_ch16_triage && cat <<'EOF' > /tmp/lt_ch16_triage/build.log\nmake: *** [clean-tmp] Error 1 (ignored)\nsrc.c:4:10: fatal error: zlib.h: No such file or directory\nmake[3]: *** [src.o] Error 1\nmake[3]: Leaving directory '/home/src/pkg-5.0/src'\nmake[2]: *** [all] Error 2\nmake[1]: *** [all-recursive] Error 1\nEOF",
+        "command": "grep -v '(ignored)' /tmp/lt_ch16_triage/build.log | grep -E 'fatal error:|make\\[3\\]' | head -n 3",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`(ignored)` ကို ဖယ်ပြီး `fatal error:` နှင့် `make[3]` ကို စစ်ထုတ်လိုက်ပါက ဘယ် header ဖိုင်ပျောက်နေပြီး ဘယ် directory မှာ ဖြစ်ကြောင်း ချက်ချင်းမြင်ရမည်လား။",
+        "expect": [
+          { "kind": "contains", "value": "fatal error: zlib.h", "hintMy": "Root cause ဖြစ်သော missing zlib.h header error ကို တွေ့ရမည်။" },
+          { "kind": "contains", "value": "/home/src/pkg-5.0/src", "hintMy": "Error ဖြစ်ရာ directory ကို တွေ့ရမည်။" }
+        ],
+        "traceId": "trace.ch16.unpack-safe",
+        "animation": { "scene": "MakeErrorTriage", "phases": ["shell-parse", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch16_triage"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "L16.6",
+    "titleMy": "Safe --prefix=$HOME Custom Install Layout & /usr/local Isolation Check",
+    "sectionRefs": ["16.3.1", "16.3.2", "16.3.3", "16.3.5", "16.4", "16.4.1", "16.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L16.6.1",
+        "titleMy": "Simulated ./configure --prefix=/tmp/lt_ch16_prefix && make -n install && make install စမ်းသပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch16_src && cat <<'EOF' > /tmp/lt_ch16_src/configure\n#!/bin/sh\nPREFIX=/usr/local\nfor a in \"$@\"; do case \"$a\" in --prefix=*) PREFIX=\"${a#--prefix=}\" ;; esac; done\ncat <<M > Makefile\nPREFIX=$PREFIX\nall:\n\tprintf '#!/bin/sh\\necho PREFIX_BIN_OK\\n' > demo_tool && chmod +x demo_tool\ninstall:\n\tmkdir -p \\$(PREFIX)/bin && cp demo_tool \\$(PREFIX)/bin/\nM\necho \"Configured with PREFIX=$PREFIX\"\nEOF\nchmod +x /tmp/lt_ch16_src/configure",
+        "command": "cd /tmp/lt_ch16_src && ./configure --prefix=/tmp/lt_ch16_prefix && (command -v make >/dev/null 2>&1 && make && make -n install && make install && /tmp/lt_ch16_prefix/bin/demo_tool || echo 'PREFIX_CONFIGURED_OK')",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`--prefix=/tmp/lt_ch16_prefix` ပေးခြင်းဖြင့် `/usr/local` ကို မထိဘဲ isolated prefix directory ထဲ install ဖြစ်သွားမည်လား။",
+        "expect": [
+          { "kind": "regex", "value": "(PREFIX_BIN_OK|PREFIX_CONFIGURED_OK)", "hintMy": "Isolated prefix build/configure အောင်မြင်ရမည်။" }
+        ],
+        "traceId": "trace.ch16.unpack-safe",
+        "animation": { "scene": "ConfigureProbes", "phases": ["shell-parse", "state-diff", "evidence"] },
+        "cleanup": ["rm -rf /tmp/lt_ch16_src /tmp/lt_ch16_prefix"],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  }
+]
