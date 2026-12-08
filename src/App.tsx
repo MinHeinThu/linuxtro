@@ -1,6 +1,6 @@
 import { MDXProvider } from "@mdx-js/react";
 import { useEffect, useState } from "react";
-import { HashRouter, Link, NavLink, Route, Routes } from "react-router-dom";
+import { HashRouter, Link, Navigate, NavLink, Route, Routes } from "react-router-dom";
 import {
   BeyondBook,
   ChapterSidebar,
@@ -9,6 +9,7 @@ import {
   ThemeToggle,
   Warning,
 } from "./components";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ChapterPage } from "./pages/ChapterPage";
 import { CoursePage } from "./pages/CoursePage";
 import { ExamsPage } from "./pages/ExamsPage";
@@ -224,13 +225,16 @@ export function App() {
 
           <div className="main-area">
             <main className="container">
-              <Routes>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/chapter/:slug" element={<ChapterPage />} />
-                <Route path="/course/:courseId" element={<CoursePage />} />
-                <Route path="/course/:courseId/:moduleId" element={<CoursePage />} />
-                <Route path="/exams" element={<ExamsPage />} />
-              </Routes>
+              <ErrorBoundary>
+                <Routes>
+                  <Route path="/" element={<HomePage />} />
+                  <Route path="/chapter/:slug" element={<ChapterPage />} />
+                  <Route path="/course/:courseId" element={<CoursePage />} />
+                  <Route path="/course/:courseId/:moduleId" element={<CoursePage />} />
+                  <Route path="/exams" element={<ExamsPage />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </ErrorBoundary>
             </main>
 
             <footer className="site-footer">

@@ -1,23 +1,27 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { BeyondBook, Warning } from "../components";
-import { CourseRichText, CourseTermsBar } from "../components/CourseRichText";
-import { extractModuleTerms } from "../courses/courseGlossary";
+import { CourseRichText } from "../components/CourseRichText";
 import { LabRunner } from "../engine/lab";
 import { QuizEngine } from "../engine/quiz";
 import type { CommandTrace } from "../schema";
 import { COURSE_TRACKS } from "../courses";
 
 type CourseTab = "read" | "labs" | "quiz" | "exam";
+type ScopeMode = "chapter" | "all";
 
 export function CoursePage() {
   const { courseId, moduleId } = useParams<{ courseId: string; moduleId?: string }>();
   const navigate = useNavigate();
   const course = COURSE_TRACKS.find((c) => c.slug === courseId);
   const [tab, setTab] = useState<CourseTab>("read");
+  const [labScope, setLabScope] = useState<ScopeMode>("chapter");
+  const [quizScope, setQuizScope] = useState<ScopeMode>("chapter");
 
   useEffect(() => {
     setTab("read");
+    setLabScope("chapter");
+    setQuizScope("chapter");
   }, [courseId, moduleId]);
 
   const activeModIdx = useMemo(() => {
@@ -50,44 +54,67 @@ export function CoursePage() {
 
   const safeModIdx = Math.min(activeModIdx, course.modules.length - 1);
   const activeMod = course.modules[safeModIdx];
-  const moduleTerms = useMemo(
-    () =>
-      extractModuleTerms([
-        activeMod.titleEn,
-        activeMod.titleMy,
-        activeMod.summaryMy,
-        ...activeMod.deepDiveMy,
-        ...(activeMod.commands?.map((c) => c.noteMy) ?? []),
-        activeMod.warningMy ?? "",
-        activeMod.beyondMy ?? "",
-        ...activeMod.keyPointsMy,
-      ]),
-    [activeMod]
+  const prevMod = safeModIdx > 0 ? course.modules[safeModIdx - 1] : undefined;
+  const nextMod =
+    safeModIdx < course.modules.length - 1 ? course.modules[safeModIdx + 1] : undefined;
+
+  const chapterLabs = useMemo(
+    () => course.labs.filter((lab) => lab.sectionRefs.includes(activeMod.code)),
+    [course.labs, activeMod.code]
   );
 
-  const levelColor =
-    activeMod.level === "Beginner"
-      ? "var(--ok)"
-      : activeMod.level === "Advanced"
-        ? "#dc2626"
-        : "var(--accent)";
+  const chapterQuizzes = useMemo(
+    () => course.quizzes.filter((q) => q.sectionRef === activeMod.code),
+    [course.quizzes, activeMod.code]
+  );
+
+  const effectiveLabScope: ScopeMode =
+    labScope === "chapter" && chapterLabs.length > 0 ? "chapter" : "all";
+  const visibleLabs = effectiveLabScope === "chapter" ? chapterLabs : course.labs;
+
+  const effectiveQuizScope: ScopeMode =
+    quizScope === "chapter" && chapterQuizzes.length > 0 ? "chapter" : "all";
+  const visibleQuizzes =
+    effectiveQuizScope === "chapter" ? chapterQuizzes : course.quizzes;
+
+  const labsTabCount = chapterLabs.length > 0 ? chapterLabs.length : course.labs.length;
+  const quizTabCount =
+    chapterQuizzes.length > 0 ? chapterQuizzes.length : course.quizzes.length;
 
   return (
     <section className="section">
       <div className="section-index">
-        COURSE {course.number} // {course.referenceBook}
+        COURSE {course.number} · {activeMod.code} //{" "}
+        {activeMod.level ? activeMod.level.toUpperCase() : "STUDY MODULE"}
       </div>
-      <h1>{course.titleEn}</h1>
-      <p className="lead">{course.titleMy}</p>
-      <p style={{ color: "var(--fg-2)", marginTop: -6 }}>{course.subtitleMy}</p>
+      <h1>{activeMod.titleEn}</h1>
+      <p className="lead" style={{ marginBottom: "0.75rem" }}>
+        <CourseRichText text={activeMod.titleMy} />
+      </p>
 
-      <div className="chapter-tabs" role="tablist" aria-label={`${course.titleEn} sections`}>
+      <div className="meta-strip">
+        <span>
+          <strong>Course:</strong> {course.titleEn}
+        </span>
+        <span>
+          <strong>Source:</strong> {course.referenceBook}
+        </span>
+        <span>
+          <strong>Chapter:</strong> {safeModIdx + 1} / {course.modules.length}
+        </span>
+      </div>
+
+      <div
+        className="chapter-tabs"
+        role="tablist"
+        aria-label={`${activeMod.code} sections`}
+      >
         {(
           [
-            ["read", `Read & Visuals (${course.modules.length})`],
-            ["labs", `Hands-On Labs (${course.labs.length})`],
-            ["quiz", `Diagnostic Quiz (${course.quizzes.length})`],
-            ["exam", `Blind Mock Exam (EN · ${course.mockExam.tasks.length} Tasks)`],
+            ["read", "Read & Visuals"],
+            ["labs", `Rocky Labs (${labsTabCount})`],
+            ["quiz", `Quiz (${quizTabCount})`],
+            ["exam", `Mock Exam (EN · ${course.mockExam.tasks.length})`],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -104,150 +131,144 @@ export function CoursePage() {
       </div>
 
       {tab === "read" ? (
-        <div>
-          <article className="chapter-prose">
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 4 }}>
-              <h2 style={{ margin: 0 }}>
-                {activeMod.code} {activeMod.titleEn}
-              </h2>
-              {activeMod.level ? (
-                <span
-                  style={{
-                    fontFamily: "var(--mono)",
-                    fontSize: "0.72rem",
-                    fontWeight: 700,
-                    letterSpacing: "0.06em",
-                    textTransform: "uppercase",
-                    padding: "2px 8px",
-                    borderRadius: 999,
-                    border: `1px solid ${levelColor}`,
-                    color: levelColor,
-                    background: "var(--bg-2)",
-                  }}
-                >
-                  {activeMod.level}
-                </span>
-              ) : null}
-            </div>
-            <p style={{ color: "var(--fg-2)", marginTop: 4 }}>
-              <CourseRichText text={activeMod.titleMy} />
-            </p>
+        <article className="chapter-prose">
+          {activeMod.summaryMy ? (
             <p>
               <CourseRichText text={activeMod.summaryMy} />
             </p>
+          ) : null}
 
-            <CourseTermsBar terms={moduleTerms} />
+          {activeMod.diagram ? (
+            <div style={{ margin: "20px 0" }}>{activeMod.diagram()}</div>
+          ) : null}
 
-            {activeMod.diagram ? (
-              <div style={{ margin: "18px 0" }}>{activeMod.diagram()}</div>
-            ) : null}
+          {activeMod.contentMdx ? (
+            <Suspense
+              fallback={
+                <div className="scene-loading">Loading {activeMod.code}...</div>
+              }
+            >
+              <activeMod.contentMdx />
+            </Suspense>
+          ) : (
+            <>
+              <h2>Core Architecture &amp; Mental Model</h2>
+              <ul>
+                {activeMod.deepDiveMy.map((line) => (
+                  <li key={line}>
+                    <CourseRichText text={line} />
+                  </li>
+                ))}
+              </ul>
 
-            {activeMod.contentMdx ? (
-              <Suspense fallback={<p style={{ color: "var(--fg-2)" }}>Loading chapter…</p>}>
-                <activeMod.contentMdx />
-              </Suspense>
-            ) : (
-              <>
-                <h3>Core Architecture &amp; Mental Model</h3>
-                <ul>
-                  {activeMod.deepDiveMy.map((line) => (
-                    <li key={line}>
-                      <CourseRichText text={line} />
-                    </li>
-                  ))}
-                </ul>
-
-                {activeMod.commands && activeMod.commands.length > 0 ? (
-                  <>
-                    <h3>Production Commands</h3>
-                    <div style={{ display: "grid", gap: 10 }}>
-                      {activeMod.commands.map((c) => (
-                        <div
-                          key={c.cmd}
-                          style={{
-                            border: "1px solid var(--line)",
-                            borderRadius: "var(--radius-sm)",
-                            padding: "10px 14px",
-                            background: "var(--bg-2)",
-                          }}
-                        >
-                          <pre style={{ margin: "0 0 6px" }}>
-                            <code>{c.cmd}</code>
-                          </pre>
-                          <div style={{ fontSize: "0.9rem", color: "var(--fg-2)" }}>
-                            <CourseRichText text={c.noteMy} />
-                          </div>
+              {activeMod.commands && activeMod.commands.length > 0 ? (
+                <>
+                  <h2>Production Commands</h2>
+                  <div style={{ display: "grid", gap: 10 }}>
+                    {activeMod.commands.map((c) => (
+                      <div
+                        key={c.cmd}
+                        style={{
+                          border: "1px solid var(--line)",
+                          borderRadius: "var(--radius-sm)",
+                          padding: "10px 14px",
+                          background: "var(--bg-2)",
+                        }}
+                      >
+                        <pre style={{ margin: "0 0 6px" }}>
+                          <code>{c.cmd}</code>
+                        </pre>
+                        <div style={{ fontSize: "0.9rem", color: "var(--fg-2)" }}>
+                          <CourseRichText text={c.noteMy} />
                         </div>
-                      ))}
-                    </div>
-                  </>
-                ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : null}
 
-                {activeMod.warningMy ? (
-                  <Warning title="Production Pitfall & Safety">
-                    <CourseRichText text={activeMod.warningMy} />
-                  </Warning>
-                ) : null}
+              {activeMod.warningMy ? (
+                <Warning title="Production Pitfall & Safety">
+                  <CourseRichText text={activeMod.warningMy} />
+                </Warning>
+              ) : null}
 
-                {activeMod.beyondMy ? (
-                  <BeyondBook title="SRE / Cloud Engineer Best Practice">
-                    <CourseRichText text={activeMod.beyondMy} />
-                  </BeyondBook>
-                ) : null}
+              {activeMod.beyondMy ? (
+                <BeyondBook title="SRE / Cloud Engineer Best Practice">
+                  <CourseRichText text={activeMod.beyondMy} />
+                </BeyondBook>
+              ) : null}
 
-                <h3>What to Keep ({activeMod.code})</h3>
-                <ul>
-                  {activeMod.keyPointsMy.map((pt) => (
-                    <li key={pt}>
-                      <CourseRichText text={pt} />
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-
-            <div className="chapter-switcher-bar chapter-footer-nav">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={safeModIdx === 0}
-                onClick={() => {
-                  const prev = course.modules[safeModIdx - 1];
-                  if (prev) navigate(`/course/${course.slug}/${prev.id}`);
-                }}
-              >
-                ← Previous Chapter
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={safeModIdx === course.modules.length - 1}
-                onClick={() => {
-                  const next = course.modules[safeModIdx + 1];
-                  if (next) navigate(`/course/${course.slug}/${next.id}`);
-                }}
-              >
-                Next Chapter →
-              </button>
-            </div>
-          </article>
-        </div>
+              <h2>What to Keep ({activeMod.code})</h2>
+              <ul>
+                {activeMod.keyPointsMy.map((pt) => (
+                  <li key={pt}>
+                    <CourseRichText text={pt} />
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </article>
       ) : null}
 
       {tab === "labs" ? (
-        <div style={{ display: "grid", gap: 20 }}>
-          {course.labs.map((lab) => (
+        <div style={{ display: "grid", gap: 18 }}>
+          {chapterLabs.length > 0 && chapterLabs.length < course.labs.length ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={`btn btn-sm${effectiveLabScope === "chapter" ? "" : " btn-ghost"}`}
+                onClick={() => setLabScope("chapter")}
+              >
+                {activeMod.code} Labs ({chapterLabs.length})
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm${effectiveLabScope === "all" ? "" : " btn-ghost"}`}
+                onClick={() => setLabScope("all")}
+              >
+                All {course.titleEn.split(" (")[0]} Labs ({course.labs.length})
+              </button>
+            </div>
+          ) : null}
+          {visibleLabs.map((lab) => (
             <LabRunner key={lab.id} lab={lab} tracesById={tracesById} />
           ))}
         </div>
       ) : null}
 
       {tab === "quiz" ? (
-        <QuizEngine
-          questions={course.quizzes}
-          courseId={course.id}
-          title={`${course.titleEn} Diagnostic Quiz (${course.quizzes.length} Questions)`}
-        />
+        <div style={{ display: "grid", gap: 16 }}>
+          {chapterQuizzes.length > 0 && chapterQuizzes.length < course.quizzes.length ? (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className={`btn btn-sm${effectiveQuizScope === "chapter" ? "" : " btn-ghost"}`}
+                onClick={() => setQuizScope("chapter")}
+              >
+                {activeMod.code} Quiz ({chapterQuizzes.length})
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm${effectiveQuizScope === "all" ? "" : " btn-ghost"}`}
+                onClick={() => setQuizScope("all")}
+              >
+                Full Course Quiz ({course.quizzes.length})
+              </button>
+            </div>
+          ) : null}
+          <QuizEngine
+            key={`${course.id}-${effectiveQuizScope}-${activeMod.code}`}
+            questions={visibleQuizzes}
+            courseId={course.id}
+            title={
+              effectiveQuizScope === "chapter"
+                ? `${activeMod.code} Diagnostic Quiz (${visibleQuizzes.length} Questions)`
+                : `${course.titleEn} Diagnostic Quiz (${visibleQuizzes.length} Questions)`
+            }
+          />
+        </div>
       ) : null}
 
       {tab === "exam" ? (
@@ -271,15 +292,44 @@ export function CoursePage() {
             {course.mockExam.passPercent}% · Tasks: {course.mockExam.tasks.length} · English Blind Mode
           </div>
           <div>
-            <Link
-              to={`/exams?exam=${course.mockExam.id}`}
-              className="btn"
-            >
+            <Link to={`/exams?exam=${course.mockExam.id}`} className="btn">
               Launch {course.mockExam.code} in Blind Exam Mode →
             </Link>
           </div>
         </div>
       ) : null}
+
+      <nav
+        className="chapter-switcher-bar chapter-footer-nav"
+        aria-label="Chapter pagination"
+      >
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={!prevMod}
+          onClick={() => {
+            if (prevMod) {
+              navigate(`/course/${course.slug}/${prevMod.id}`);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }
+          }}
+        >
+          {prevMod ? `← ${prevMod.code} ${prevMod.titleEn}` : "← Prev Chapter"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={!nextMod}
+          onClick={() => {
+            if (nextMod) {
+              navigate(`/course/${course.slug}/${nextMod.id}`);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }
+          }}
+        >
+          {nextMod ? `${nextMod.code} ${nextMod.titleEn} →` : "Next Chapter →"}
+        </button>
+      </nav>
     </section>
   );
 }
