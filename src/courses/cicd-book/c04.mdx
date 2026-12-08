@@ -1,0 +1,45 @@
+### CI.4.1 Deployment Strategies — Rolling vs Blue-Green vs Canary <SectionRef section="CI.4" />
+
+Production deployment တိုင်းသည် zero-downtime ဖြစ်ရမည်ဖြစ်ပြီး bug တွေ့လျှင် စက္ကန့်ပိုင်းအတွင်း ပြန်ဆုတ်နိုင်ရမည်-
+
+| Strategy | အလုပ်လုပ်ပုံ | Compute Cost | Rollback Speed | Blast Radius |
+|---|---|---|---|---|
+| **Rolling Update** | Old pods/instances များကို တစ်ခုချင်း new version ဖြင့် အစားထိုး | `1x` (အသက်သာဆုံး) | Medium (reverse rollout) | Medium (v1 နှင့် v2 ခေတ္တရော run) |
+| **Blue-Green** | Green (`v2`) full stack တင် + smoke test ပြီးမှ LB 100% switch | `2x` during deploy | **Instant** (LB switch back to Blue) | 100% at switch moment |
+| **Canary** | Traffic `5% → 25% → 100%` ဖြည်းဖြည်းလွှဲ၍ 5xx/p99 latency စောင့်ကြည့် | `~1.1x` | **Instant** (drain 5% back to `v1`) | **Smallest (5% users only!)** |
+
+---
+
+### CI.4.2 Feature Flags — Decoupling Deploy from Release
+
+Dave Farley ၏ *Continuous Delivery Pipelines* တွင် **Deploy** (code ကို production servers ပေါ် တင်ခြင်း — technical event) နှင့် **Release** (users များကို feature အသစ် ဖွင့်ပြခြင်း — business event) ကို **<TermTooltip term="Feature Flag" meaningMy="Code ကို re-deploy မလုပ်ဘဲ runtime configuration ဖြင့် feature တစ်ခုကို user percentage အလိုက် အဖွင့်/အပိတ် ထိန်းချုပ်နိုင်သော toggle" sectionRef="CI.4" />** ဖြင့် ခွဲထုတ်ရန် အလေးထားသည်။
+
+- Unfinished feature ကို dark-launched (flag OFF) ဖြင့် `main` သို့ နေ့စဉ် merge/deploy လုပ်နိုင်၍ long-lived branch merge hell မဖြစ်တော့ပါ။
+- Rollout: Internal staff `1%` → Beta users `10%` → General Availability `100%`။ Production bug တွေ့လျှင် re-deploy 10 မိနစ် မစောင့်ဘဲ **1 second အတွင်း flag OFF kill-switch** ဖြင့် ချက်ချင်း ပိတ်နိုင်သည်။ *(Stale feature flags များကို rollout ပြီးနောက် code မှ ပြန်ရှင်းထုတ်ရန် မမေ့ပါနှင့်။)*
+
+---
+
+### CI.4.3 Expand-and-Contract Database Migrations (*Continuous Delivery Pipelines* Ch 14)
+
+Rollback များ fail ဖြစ်ရခြင်း၏ #1 အကြောင်းရင်းမှာ **destructive database schema changes** ဖြစ်သည်။ Version `v2` deploy တွင် `ALTER TABLE users DROP COLUMN full_name;` run လိုက်ပြီးနောက် `v2` bug တက်၍ `v1` ပြန် rollback လုပ်လျှင် `v1` က `full_name` column မရှိတော့ဘဲ ချက်ချင်း crash မည်!
+
+- **Zero-Downtime Expand-and-Contract Pattern (3 Safe Deploys):**
+  1. **Expand (v2):** Column အသစ် (`display_name`) ထည့်ပြီး app `v2` က column ဟောင်းရော အသစ်ပါ dual-write လုပ်သည် (`v1` နှင့် `v2` နှစ်ခုလုံး DB schema နှင့် 100% compatible!)။
+  2. **Backfill & Migrate (v3):** Data ဟောင်းများကို background job ဖြင့် backfill ပြီး app `v3` က column အသစ်မှ ဖတ်သည် (`v2` သို့ အချိန်မရွေး rollback နိုင်)။
+  3. **Contract (v4):** `v3` တည်ငြိမ်ပြီးမှသာ column ဟောင်း (`full_name`) ကို ဖယ်ရှားသည်။
+- Database migration scripts များကို production မတိုင်မီ deployment pipeline ၏ staging/acceptance stage ထဲတွင် real DB snapshot/testcontainer ဖြင့် အမြဲ run စမ်းသပ်ပါ။
+
+---
+
+### CI.4.4 Protected Environments & Push CI/CD vs Pull GitOps
+
+- **Protected Environments (`dev → staging → production`):** GitHub `production` environment တွင် **Required Reviewers** + **`main`-only deployment branch policy** + immutable `@sha256:` image digest ခံထားပါ။
+- **Push vs Pull (GitOps):** Push CI/CD (GitHub Actions က `kubectl apply` / AWS CLI ဖြင့် cluster ထဲ လှမ်း push) သည် CI runner ထံ production write credentials ပေးရသည်။ **Pull GitOps** (ArgoCD inside Kubernetes — Course 07) တွင် cluster အတွင်းမှ controller က Git repo ကို read-only pull ယူ၍ reconcile လုပ်သဖြင့် cluster admin credentials အပြင်မထွက်တော့ပါ။
+
+---
+
+### Module CI.4 Summary (What to Keep)
+
+- **Canary** သည် blast radius အနည်းဆုံး (`5%`), **Blue-Green** သည် instant switchback, **Feature Flags** သည် deploy နှင့် release ကို ခွဲထုတ်ပေးသည်။
+- Rollback အလုပ်လုပ်စေရန် DB schema changes များကို **Expand-and-Contract** pattern ဖြင့်သာ deploy လုပ်ပါ။
+- Production deploy ကို Protected Environment approval + immutable `@sha256:` digest + automated metric rollback ဖြင့် ထိန်းချုပ်ပါ။

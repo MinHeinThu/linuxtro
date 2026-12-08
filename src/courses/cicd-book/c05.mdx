@@ -1,0 +1,51 @@
+### CI.5.1 12-Factor XI: Logs as Event Streams <SectionRef section="CI.5" />
+
+Deployment သည် CI green checkmark ပေါ်ရုံနှင့် မပြီးသေးပါ — *Continuous Delivery Pipelines* Ch 15 အရ production ထဲ ရောက်ပြီးနောက် rapid, quantifiable feedback ရမှသာ deployment ပြီးမြောက်သည်။
+
+- **12-Factor XI (Logs as Event Streams):** Application သည် `/var/log/app.log` ဖိုင်များကို ကိုယ်တိုင် ဖွင့်ရေး/rotate မလုပ်ဘဲ **structured JSON logs** များကို `stdout` / `stderr` သို့သာ ထုတ်ပေးရမည်။ Platform/Collector (Fluent Bit / OpenTelemetry Collector / systemd journald) က ထို stream ကို ဖမ်းယူ၍ central log store (Loki / CloudWatch / OpenSearch) သို့ ပို့ပေးသည်။
+
+```json
+{
+  "ts": "2026-12-08T13:10:05.120Z",
+  "level": "info",
+  "service": "orders-api",
+  "version": "sha256:a1b2c3d4",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "method": "POST",
+  "path": "/v1/orders",
+  "status": 201,
+  "latency_ms": 18
+}
+```
+
+---
+
+### CI.5.2 Post-Deploy Verification — Smoke Tests, Synthetics & Auto-Rollback
+
+Deploy ပြီးသည်နှင့် စက္ကန့်ပိုင်းအတွင်း automated verification ၃ ဆင့် run ပါ-
+
+1. **Smoke Tests (`curl -fsS`):** Critical endpoints (`/healthz`, `/readyz`, version header) များ `200 OK` ပြန်ကြောင်း ချက်ချင်းစစ်ဆေးခြင်း။
+2. **Synthetic User Journeys:** External vantage point မှနေ၍ login → core API read/write → cleanup ကို 1–5 မိနစ်တိုင်း စမ်းသပ်စောင့်ကြည့်ခြင်း (black-box monitoring)။
+3. **Automated Metric Gate (Canary / Post-Deploy):** Deploy ပြီး 5–15 မိနစ်အတွင်း 5xx error rate (`> 1%`) သို့ p99 latency SLO threshold ကျော်လျှင် CI/CD (သို့ Argo Rollouts) က human intervention မစောင့်ဘဲ **auto-rollback** trigger လုပ်ခြင်း။
+
+---
+
+### CI.5.3 Telemetry Security — Zero Secrets & PII in Logs/Traces
+
+Centralized logging နှင့် **OpenTelemetry** tracing များတွင် developer များက HTTP request headers တစ်ခုလုံးကို log ရိုက်မိတတ်၍ **production logs သည် data breach source ကြီးတစ်ခု** ဖြစ်လာတတ်သည်။
+
+- **Never Log These Fields:** `Authorization` (`Bearer <jwt>`), `Cookie`, `Set-Cookie`, `X-API-Key`, passwords, credit card numbers, national IDs, နှင့် raw customer PII (`email`, `phone`)။
+- **Defense in Depth (2 Layers):**
+  1. **At Source (App Logger):** Allowlist fields များကိုသာ log ရိုက်ပြီး sensitive keys များကို `slog` / logger middleware တွင် `[REDACTED]` ပြောင်းပါ။
+  2. **At Ingest (OTel Collector `attributes` / `transform` processor):** Central collector တွင် regex/field scrub ထပ်ခံထားပြီး CI test suite ထဲတွင် **seeded fake secret (`Bearer FAKE_TOKEN_123`) negative test** ထည့်၍ logs ထဲ လုံးဝမပါကြောင်း automated verify လုပ်ပါ။
+
+<Warning title="Logs & Traces Often Have Lower Access Controls Than Production Databases">
+Support/analytics/engineering teams များစွာက Grafana/Loki logs ကို ဖတ်ခွင့်ရှိတတ်သည်။ ထို့ကြောင့် JWT token သို့ customer password တစ်ကြောင်း logs ထဲ ဝင်သွားလျှင် DB encryption လုပ်ထားသမျှ အချည်းနှီး ဖြစ်သွားနိုင်သည် — PII/secret redaction ကို unit test + collector gate ဖြင့် enforce လုပ်ပါ။
+</Warning>
+
+---
+
+### Module CI.5 Summary (What to Keep)
+
+- 12-Factor XI အတိုင်း structured JSON logs (`service`, `version`, `trace_id`, `status`, `latency_ms`) ကို `stdout` သို့ ထုတ်ပြီး deploy တိုင်းကို smoke tests + error-rate auto-rollback ဖြင့် verify လုပ်ပါ။
+- `Authorization`, `Cookie`, API keys, နှင့် PII များကို app logger နှင့် OTel Collector နှစ်နေရာလုံးတွင် redact လုပ်ပြီး negative unit test ဖြင့် အတည်ပြုပါ။

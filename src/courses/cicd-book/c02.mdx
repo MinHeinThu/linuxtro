@@ -1,0 +1,51 @@
+### CI.2.1 Commit Stage → Artifact Repository → Acceptance Stage (*Continuous Delivery Pipelines* Ch 8–10 & 13) <SectionRef section="CI.2" />
+
+Dave Farley ၏ Deployment Pipeline Anatomy တွင် stage ၂ ခုနှင့် ကြားခံ store ၁ ခုကို ရှင်းလင်းစွာ ခွဲခြားထားသည်-
+
+1. **Commit Stage (Target `< 5 minutes`):** Push တိုင်းတွင် compile + lint + fast unit tests run ပြီး အောင်မြင်သည်နှင့် production တင်မည့် **exact deployable bytes** (**<TermTooltip term="Release Candidate" meaningMy="Commit stage အဆုံးတွင် တစ်ကြိမ်တည်း build ထုတ်ပြီး staging နှင့် production သို့ ပြန်မ build ဘဲ promote လုပ်မည့် immutable artifact / OCI image digest" sectionRef="CI.2" />**) ကို တစ်ကြိမ်တည်း build ထုတ်သည်။
+2. **Artifact Repository (OCI Registry / Package Store — Ch 9):** ထို immutable artifact (`@sha256:...`) နှင့် SBOM/checksums များကို သိမ်းဆည်းသည်။ **12-Factor V (Build Once, Promote Many):** Dev/Staging တွင် test ပြီးသော exact bytes ကိုသာ Production သို့ promote လုပ်ပါ — environment တိုင်းအတွက် source မှ ပြန် rebuild လုပ်လျှင် dependency drift ကြောင့် staging နှင့် prod မတူတော့ဘဲ outage ဖြစ်တတ်သည်။
+3. **Acceptance & NFR Stage (Ch 10 & 13):** Commit stage pass ပြီးသော Release Candidate ကို production-like environment တွင် deploy တင်၍ functional integration tests နှင့် **Non-Functional Requirements (NFR)** — performance, scalability, resilience, security, disaster recovery — များကို စစ်ဆေးသည်။ *(Commit တိုင်းအတွက် slow acceptance runs များ တန်းစီ backlog မစုစေရန် နောက်ဆုံး passing candidate ကိုသာ run သည် — Ch 3။)*
+
+---
+
+### CI.2.2 Test Pyramid, Caching & Parallelization
+
+| Layer | Share | ကြာချိန် | ဘာကို စမ်းသပ်သလဲ? |
+|---|---|---|---|
+| **Unit Tests (Base)** | ~70% | Milliseconds–Seconds | Pure business logic, edge cases, mocks/stubs — PR တိုင်း ချက်ချင်း feedback |
+| **Integration / Contract Tests** | ~20% | Seconds–Minutes | Real Postgres/Redis (Testcontainers), HTTP API contracts, migrations |
+| **E2E / Smoke Tests (Top)** | ~10% | Minutes | Critical user journeys (login → checkout) — brittle UI selectors နည်းအောင် ထား |
+
+- **Speed Optimization:** `actions/cache` (Go module cache, npm cache, Docker BuildKit layer cache) + `strategy.matrix:` parallel jobs + `concurrency: { cancel-in-progress: true }` တို့ဖြင့် developer feedback time ကို 5 မိနစ်အောက် ထိန်းပါ။
+
+---
+
+### CI.2.3 Automated Security Gates: SAST + Trivy + SBOM
+
+Security ကို release မတိုင်ခင် manual pentest တစ်ခုတည်း အားမကိုးဘဲ Commit/PR pipeline ထဲတွင် **fail-closed automated gates** အဖြစ် ထည့်သွင်းရမည်-
+
+1. **<TermTooltip term="SAST" meaningMy="Static Application Security Testing — code ကို run စရာမလိုဘဲ source code ထဲမှ SQL injection, XSS, hardcoded secrets စသည့် flaws များ ရှာဖွေခြင်း" sectionRef="CI.2" /> (CodeQL / Semgrep / `gosec`):** SQL injection, command injection, weak crypto များကို PR review မတိုင်မီ ဖမ်းပေးသည်။
+2. **SCA & Container Scan (**Trivy**):** `trivy fs .` (dependencies) နှင့် `trivy image --severity HIGH,CRITICAL --exit-code 1` (OS + app packages) ဖြင့် critical CVEs ကို merge/promote မဖြစ်အောင် block လုပ်သည်။
+3. **SBOM Generation (**Syft / Trivy**):** Build artifact တိုင်းနှင့်အတူ SPDX/CycloneDX SBOM JSON ကို generate ပြီး attach သိမ်းထားပါ။
+
+---
+
+### CI.2.4 GitHub Actions ↔ GitLab CI Translation Reference
+
+Production job များတွင် GitHub Actions နှင့် GitLab CI နှစ်ခုလုံး တွေ့ရတတ်ပြီး core concepts များ 1-to-1 တူညီသည်-
+
+| Concept | GitHub Actions (`.github/workflows/*.yml`) | GitLab CI (`.gitlab-ci.yml`) |
+|---|---|---|
+| **Stage / Job Graph** | `jobs:` + `needs: [build]` | `stages:` + `needs: [build]` (DAG) |
+| **Commands** | `steps: - run: ...` | `script: [...]` |
+| **Artifact Passing** | `actions/upload-artifact` / `download-artifact` | `artifacts: { paths: [...] }` |
+| **Conditional Run** | `if: github.ref == 'refs/heads/main'` | `rules: - if: '$CI_COMMIT_BRANCH == "main"'` |
+| **Cancel Stale PR Runs** | `concurrency: { group: ..., cancel-in-progress: true }` | `interruptible: true` |
+
+---
+
+### Module CI.2 Summary (What to Keep)
+
+- **Build Once, Promote Many:** Commit Stage (< 5 min) တွင် immutable Release Candidate (`@sha256:`) ကို တစ်ကြိမ်တည်း build ပြီး exact bytes ကိုပင် Staging → Prod promote လုပ်ပါ။
+- Test Pyramid (70% Unit / 20% Integration / 10% E2E) + caching + parallel matrix ဖြင့် fast developer feedback ထိန်းပါ။
+- Pipeline တိုင်းတွင် **SAST + Trivy (`--exit-code 1`) + SBOM** automated security gates များ ထည့်သွင်းပါ။

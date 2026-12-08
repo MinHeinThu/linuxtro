@@ -1,0 +1,44 @@
+### CI.6.1 Anatomy of Real-World CI/CD Supply-Chain Attacks <SectionRef section="CI.6" />
+
+Modern DevSecOps တွင် CI/CD pipeline ကိုယ်တိုင်သည် attacker များ၏ #1 target ဖြစ်သည် (SolarWinds, Codecov, `tj-actions`) — အဘယ်ကြောင့်ဆိုသော် CI runner သည် **source code, build artifacts, container registry write access, နှင့် production cloud deploy permissions** အားလုံး ဆုံရာနေရာ ဖြစ်နေသောကြောင့် ဖြစ်သည်။
+
+| Attack Vector | ဘယ်လို ဝင်သလဲ? | Defense-in-Depth Control |
+|---|---|---|
+| **Compromised Third-Party Action** | `@v3` mutable tag hijack → runner memory မှ secrets ခိုး | Full **40-char commit SHA pinning** + Dependabot |
+| **Leaked Static Cloud Keys** | `AWS_ACCESS_KEY_ID` Git/log leak | **OIDC (`id-token: write`)** + zero static cloud keys |
+| **PR Script Injection / Fork Exec** | `${{ github.event.pull_request.title }}` in `run:` သို့ `pull_request_target` + checkout | Pass via `env:` + never run fork code in `pull_request_target` |
+| **Poisoned Self-Hosted Runner** | Persistent corporate VPC runner ပေါ် public fork PR run မိ → internal VPC pivot! | **Ephemeral single-job runners** + never run public fork PRs on self-hosted |
+| **Mutable Image Tag Swap** | Staging test ပြီးမှ `:latest` tag overwrite ခံရ | Promote & deploy strictly by **`@sha256:` digest** + Cosign verify |
+
+---
+
+### CI.6.2 Complete 6-Point Production Pipeline Security Checklist
+
+Production CI/CD workflow PR တစ်ခုကို review လုပ်တိုင်း (AI generate ပေးလိုက်တဲ့ workflow YAML ကို review လုပ်တဲ့အခါ အပါအဝင်!) အောက်ပါ ၆ ချက်ကို မဖြစ်မနေ စစ်ဆေးပါ-
+
+1. **Zero Static Cloud Secrets:** Repo နှင့် GitHub Secrets တွင် static `AKIA...` keys မရှိ (`gitleaks` verified) — OIDC role assumption ကိုသာ သုံးသည်။
+2. **Least-Privilege Permissions:** Workflow top-level တွင် `permissions: {}` ပါပြီး job တစ်ခုချင်းစီတွင်သာ minimum scope (`contents: read`, `id-token: write`) ဖွင့်ထားသည်။
+3. **Immutable Action Pinning:** Third-party `uses:` အားလုံးကို 40-char commit SHA ဖြင့် pin ထားသည်။
+4. **Zero Script Injection:** `run:` blocks ထဲတွင် untrusted `${{ github.event.* }}` interpolation လုံးဝမပါဘဲ `env:` မှတစ်ဆင့် quoted `"$VAR"` ဖြင့်သာ ဖတ်သည်။
+5. **Fail-Closed Quality & CVE Gates:** `set -euo pipefail`, SAST, Trivy (`--severity HIGH,CRITICAL --exit-code 1`), နှင့် SBOM generation ပါဝင်သည်။
+6. **Protected Production Promotion:** `environment: production` Required Reviewers + `main`-only branch rule + immutable `@sha256:` digest deploy + post-deploy smoke/rollback gate ပါဝင်သည်။
+
+---
+
+### CI.6.3 Ephemeral Self-Hosted Runner Hardening
+
+Private corporate network (VPC) အတွင်း build/deploy လုပ်ရန် self-hosted runners သုံးရပါက-
+- **Ephemeral Only (`--ephemeral`):** Job ၁ ခု run ပြီးသည်နှင့် runner VM/pod ကို ချက်ချင်း destroy လုပ်ပြီး clean image မှ အသစ်ဖန်တီးပါ (persistent runner တွင် အရင် job မှ malicious binary သို့ cached credentials ကျန်နေနိုင်သည်)။
+- **Zero Public Fork PRs:** Public repositories များတွင် self-hosted runners ကို ဘယ်တော့မှ မချိတ်ပါနှင့် — GitHub-hosted ephemeral runners ကိုသာ သုံးပါ။
+- **Egress Filtering:** Runner subnet မှ မလိုအပ်သော outbound internet hosts များကို firewall/proxy allowlist ဖြင့် ကန့်သတ်ထားပါ။
+
+<Warning title="AI-Generated CI/CD Workflows Must Always Pass This 6-Point Audit">
+AI coding assistants များသည် GitHub Actions YAML ရေးပေးသည့်အခါ default အားဖြင့် `@v4` mutable tags, missing `permissions: {}`, သို့ static `AWS_ACCESS_KEY_ID` များ ထည့်ပေးလေ့ရှိသည်။ Production repo ထဲ မထည့်မီ ဤ CI.6 checklist ၆ ချက်ဖြင့် အမြဲ verify လုပ်ပါ။
+</Warning>
+
+---
+
+### Module CI.6 Summary (What to Keep)
+
+- CI/CD pipeline သည် production supply chain ၏ အဓိက target ဖြစ်၍ Defense-in-Depth 6 gates (Zero static keys/OIDC, `permissions: {}`, 40-char SHA pins, zero script injection, fail-closed Trivy/SBOM, Protected Env + `@sha256:` digest) ကို PR review တိုင်းတွင် စစ်ဆေးပါ။
+- Self-hosted runners များကို ephemeral (single-job auto-destroy) ထားပြီး untrusted public fork PRs များကို ဘယ်တော့မှ run ခွင့်မပေးပါနှင့်။

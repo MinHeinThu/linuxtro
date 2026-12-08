@@ -1,0 +1,73 @@
+### CI.1.1 Deployment Pipeline as a Falsification Mechanism (*Continuous Delivery Pipelines* Ch 1–3) <SectionRef section="CI.1" />
+
+Dave Farley ၏ *Continuous Delivery Pipelines* စာအုပ်တွင် **<TermTooltip term="Deployment Pipeline" meaningMy="Code commit တစ်ခုမှ production release အထိ build, test, security scan နှင့် deploy အဆင့်အားလုံးကို အလိုအလျောက် စစ်ဆေးပေးသော version-controlled လမ်းကြောင်း" sectionRef="CI.1" />** ၏ အနှစ်သာရကို သိပ္ပံနည်းကျ ရှင်းပြထားသည် — Pipeline သည် release candidate တစ်ခု မှန်ကြောင်း မျက်စိမှိတ် ထောက်ခံပေးရန် မဟုတ်ဘဲ **"ဤ Release Candidate သည် production အတွက် မသင့်တော်ကြောင်း အမြန်ဆုံး၊ အသက်သာဆုံး သက်သေပြ (fail fast / falsification)"** ရန် ဖြစ်သည်။
+
+- Stage အစောပိုင်း (lint, unit tests — seconds) တွင် အမှားဖမ်းမိလေ ပြင်ရသက်သာလေ ဖြစ်သည်။
+- Pipeline stages အားလုံး ကျော်ဖြတ်အောင်မြင်သွားသော artifact သည် production တင်ရန် **demonstrably releasable** ဖြစ်ကြောင်း သက်သေရသည်။
+
+#### CI vs Continuous Delivery vs Continuous Deployment
+| အဆင့် | အလိုအလျောက် လုပ်ဆောင်ချက် | Production Deploy Trigger |
+|---|---|---|
+| **Continuous Integration (CI)** | Push / PR တိုင်းတွင် lint + unit tests + build + security scan | Manual (release branch / tag) |
+| **Continuous Delivery (CD)** | CI + Staging auto-deploy + acceptance/NFR tests pass → deployable artifact ready | **1-click Human Approval** (business decision) |
+| **Continuous Deployment** | Gates အားလုံး 100% pass ဖြစ်လျှင် production သို့ အလိုအလျောက် deploy | **Fully Automated** (zero manual gate) |
+
+---
+
+### CI.1.2 Pipeline-as-Code Trust Boundary & Exit Codes
+
+Manual SSH ဝင်၍ `git pull && systemctl restart` လုပ်ခြင်းသည် human error များပြီး audit trail မရှိပါ။ **Pipeline-as-Code** (`.github/workflows/*.yml`, `.gitlab-ci.yml`) သည် build/deploy logic ကို Git repo ထဲတွင် code ကဲ့သို့ version control လုပ်ထားခြင်းဖြစ်သည်။
+
+- **Trust Boundary:** Workflow YAML ဖိုင်သည် CI runner ပေါ်တွင် arbitrary shell commands run ခွင့်ရှိသဖြင့် **application source code ထက်ပင် ပိုအန္တရာယ်များသည်** — `.github/workflows/` ကို Branch Protection + `CODEOWNERS` review ဖြင့် အမြဲကာကွယ်ထားရမည်။
+- **Exit Codes Drive Pipelines:** Linux process exit code `0` = **PASS**၊ non-zero (`1`–`255`) = **FAIL** (pipeline ချက်ချင်း ရပ်ပြီး PR merge ပိတ်ဆို့)။ Bash scripts များတွင် silent failure မဖြစ်စေရန် **`set -euo pipefail`** ကို အမြဲထည့်ရေးပါ (pipe ထဲမှ command တစ်ခု fail ဖြစ်လျှင် pipeline ပါ ချက်ချင်း fail စေရန်)။
+
+```yaml
+# .github/workflows/ci.yml — Least-privilege production starter template
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}   # Top-level zero default access (MANDATORY security baseline!)
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read   # ဤ job အတွက် လိုအပ်သလောက်သာ ဖွင့်ပေး
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Run unit tests & lint
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -race ./...
+```
+
+---
+
+### CI.1.3 DORA 4 Elite Metrics — Delivery Performance Scoreboard
+
+CI/CD pipeline တစ်ခု တကယ်ထိရောက်မှု ရှိ/မရှိ ခံစားချက်ဖြင့် မတိုင်းဘဲ **<TermTooltip term="DORA Metrics" meaningMy="DevOps Research and Assessment မှ သုတေသနပြု သတ်မှတ်ထားသော software delivery speed နှင့် stability တိုင်းတာမှု ၄ ချက်" sectionRef="CI.1" />** ၄ ခုဖြင့် တိုင်းတာသည်-
+
+| Metric | အမျိုးအစား | Elite Benchmark | ဘာကို တိုင်းတာသလဲ? |
+|---|---|---|---|
+| **1. Deployment Frequency** | Speed (Throughput) | On-demand (multiple/day) | Production သို့ ဘယ်လောက်မကြာခဏ deploy နိုင်လဲ |
+| **2. Lead Time for Changes** | Speed (Throughput) | `< 1 day` | Code commit မှ production ရောက်သည်အထိ ကြာချိန် |
+| **3. Change Failure Rate (CFR)** | Stability | `< 5%` | Production deploys များအနက် rollback/hotfix လိုသော ရာခိုင်နှုန်း |
+| **4. Failed Deployment Recovery Time (MTTR)** | Stability | `< 1 hour` | Outage ဖြစ်လျှင် service ပြန်ကောင်းအောင် ကြာချိန် |
+
+> **Key DORA Insight:** Speed (Frequency/Lead Time) နှင့် Stability (CFR/MTTR) သည် ဆန့်ကျင်ဘက် မဟုတ်ပါ — သေးငယ်သော PRs များကို automated gates + canary/rollback ဖြင့် မကြာခဏ deploy နိုင်သော teams များသည် speed ရော stability ပါ နှစ်ခုလုံး ပိုမြင့်မားကြသည်။
+
+---
+
+### Module CI.1 Summary (What to Keep)
+
+- Deployment pipeline သည် bad release candidate ကို အမြန်ဆုံး fail-fast ဖမ်းထုတ်ပေးသော falsification စနစ်ဖြစ်သည်။
+- Workflow YAML ကို `.github/workflows/` + `CODEOWNERS` + top-level `permissions: {}` ဖြင့် ကာကွယ်ပြီး scripts များတွင် `set -euo pipefail` အမြဲသုံးပါ။
+- Pipeline ကျန်းမာရေးကို **DORA 4 Metrics** (Deployment Frequency, Lead Time, CFR, MTTR) ဖြင့် စဉ်ဆက်မပြတ် တိုင်းတာပါ။

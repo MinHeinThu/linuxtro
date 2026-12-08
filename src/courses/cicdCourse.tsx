@@ -1,5 +1,13 @@
+import { lazy } from "react";
 import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
 import type { CourseTrack } from "./types";
+
+const CicdCh01 = lazy(() => import("./cicd-book/c01.mdx"));
+const CicdCh02 = lazy(() => import("./cicd-book/c02.mdx"));
+const CicdCh03 = lazy(() => import("./cicd-book/c03.mdx"));
+const CicdCh04 = lazy(() => import("./cicd-book/c04.mdx"));
+const CicdCh05 = lazy(() => import("./cicd-book/c05.mdx"));
+const CicdCh06 = lazy(() => import("./cicd-book/c06.mdx"));
 
 const PIPE_STEPS: DiagramStageStep[] = [
   {
@@ -232,6 +240,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m1",
       code: "CI.1",
+      contentMdx: CicdCh01,
       level: "Beginner",
       titleEn: "Track A: CI/CD Foundations, Pipeline-as-Code & DORA Metrics",
       titleMy: "CI vs Delivery vs Deployment, Pipeline-as-Code, First GitHub Action & DORA 4 Elite Metrics",
@@ -255,6 +264,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m2",
       code: "CI.2",
+      contentMdx: CicdCh02,
       level: "Intermediate",
       titleEn: "Track B: Test Pyramid, Caching, Immutable Artifacts, SAST, Trivy & SBOM",
       titleMy: "Test Pyramid, Parallelization/Caching, Build-Once Artifacts, SAST, Trivy CVE Gates & SBOM Generation",
@@ -274,6 +284,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m3",
       code: "CI.3",
+      contentMdx: CicdCh03,
       level: "Advanced",
       titleEn: "Track C: Secrets & Supply-Chain Security (OIDC, SHA Pinning & Injection Defense)",
       titleMy: "OIDC Zero-Static-Key Auth, `permissions: {}`, 40-Char Action SHA Pinning, Script Injection & SLSA v1.2",
@@ -295,6 +306,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m4",
       code: "CI.4",
+      contentMdx: CicdCh04,
       level: "Advanced",
       titleEn: "Track D: Deployment Strategies, Feature Flags, Approvals & Rollbacks",
       titleMy: "Rolling vs Blue-Green vs Canary, Feature Flags, Protected Environments & Automated Rollback",
@@ -314,6 +326,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m5",
       code: "CI.5",
+      contentMdx: CicdCh05,
       level: "Advanced",
       titleEn: "Track E: Post-Deploy Observability, 12-Factor Logs & Telemetry Security",
       titleMy: "12-Factor XI Event-Stream Logs, OpenTelemetry, Smoke Tests, Synthetic Monitors & PII Redaction",
@@ -331,6 +344,7 @@ export const CICD_COURSE: CourseTrack = {
     {
       id: "ci-m6",
       code: "CI.6",
+      contentMdx: CicdCh06,
       level: "Advanced",
       titleEn: "DevSecOps Supply-Chain Hardening Checklist & Cold Gate Prep",
       titleMy: "End-to-End CI/CD Security Evidence Contract: Gitleaks, Trivy, OIDC, SHA Pinning & Protected Envs",
@@ -434,7 +448,7 @@ export const CICD_COURSE: CourseTrack = {
           id: "LC.3.1",
           titleMy: "SBOM artifact + Trivy CRITICAL fail-closed gate + OIDC `id-token: write` least-privilege workflow ကို ရေးသားစစ်ဆေးပါ",
           setup: "rm -rf /var/tmp/lt_ci_3 && mkdir -p /var/tmp/lt_ci_3 && printf '{\"critical\":1,\"high\":0}\\n' > /var/tmp/lt_ci_3/trivy-report.json",
-          command: "cat <<'EOF' > /var/tmp/lt_ci_3/release.yml\npermissions:\n  contents: read\n  id-token: write\njobs:\n  supply_chain:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Generate SBOM & Verify Digest\n        run: echo \"syft packages dir:. -o cyclonedx-json > sbom.json\"\n      - name: Trivy Gate\n        run: echo \"trivy image --exit-code 1 --severity CRITICAL $IMAGE_DIGEST\"\nEOF\npython3 -c \"import json; r=json.load(open('/var/tmp/lt_ci_3/trivy-report.json')); print('TRIVY_GATE_BLOCKED' if r['critical']>0 else 'TRIVY_PASS')\" && grep -q 'id-token: write' /var/tmp/lt_ci_3/release.yml && grep -qE '@[0-9a-f]{40}' /var/tmp/lt_ci_3/release.yml && echo 'CICD_SUPPLY_CHAIN_OK'",
+          command: "cat <<'EOF' > /var/tmp/lt_ci_3/release.yml\npermissions: {}\njobs:\n  supply_chain:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Generate SBOM & Verify Digest\n        run: echo \"syft packages dir:. -o cyclonedx-json > sbom.json\"\n      - name: Trivy Gate\n        run: echo \"trivy image --exit-code 1 --severity CRITICAL $IMAGE_DIGEST\"\nEOF\npython3 -c \"import json; r=json.load(open('/var/tmp/lt_ci_3/trivy-report.json')); print('TRIVY_GATE_BLOCKED' if r['critical']>0 else 'TRIVY_PASS')\" && grep -q '^permissions: {}' /var/tmp/lt_ci_3/release.yml && grep -q 'id-token: write' /var/tmp/lt_ci_3/release.yml && grep -qE '@[0-9a-f]{40}' /var/tmp/lt_ci_3/release.yml && echo 'CICD_SUPPLY_CHAIN_OK'",
           runAs: "user",
           risk: "modifies-files",
           needsNetwork: false,
@@ -473,6 +487,34 @@ export const CICD_COURSE: CourseTrack = {
           animation: { scene: "CicdPipelineGate2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /var/tmp/lt_ci_4"],
           capturedOn: "Rocky Linux 9/10 (canary rollback simulation)",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LC.5",
+      titleMy: "Post-Deploy Telemetry PII Redaction & Immutable `@sha256:` Promotion Gate Lab",
+      sectionRefs: ["CI.5", "CI.6"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LC.5.1",
+          titleMy: "Structured JSON log မှ Bearer token နှင့် email PII ကို redact စစ်ဆေးပြီး mutable `:latest` deploy ကို reject ၍ `@sha256:` digest ကိုသာ လက်ခံသော promotion gate စမ်းသပ်ပါ",
+          setup: "rm -rf /var/tmp/lt_ci_5 && mkdir -p /var/tmp/lt_ci_5 && printf '{\"service\":\"api\",\"auth\":\"Bearer SECRET_JWT_99\",\"email\":\"user@example.com\",\"status\":200}\\n' > /var/tmp/lt_ci_5/raw-log.json",
+          command: "python3 - <<'PY'\nimport json, re\nlog = json.load(open('/var/tmp/lt_ci_5/raw-log.json'))\nfor k in ('auth', 'email'):\n    if k in log: log[k] = '[REDACTED]'\nout = json.dumps(log)\nassert 'SECRET_JWT_99' not in out and 'user@example.com' not in out\nbad_img = 'ghcr.io/myorg/api:latest'\ngood_img = 'ghcr.io/myorg/api@sha256:' + 'a'*64\npat = re.compile(r'@sha256:[0-9a-f]{64}$')\nassert not pat.search(bad_img) and pat.search(good_img)\nprint('TELEMETRY_REDACTED_AND_DIGEST_ENFORCED')\nPY",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "JWT/email များ `[REDACTED]` ဖြစ်သွားပြီး `:latest` ကို reject ကာ 64-hex `@sha256:` digest ကိုသာ လက်ခံ၍ `TELEMETRY_REDACTED_AND_DIGEST_ENFORCED` ထွက်မည်လား။",
+          expect: [
+            { kind: "contains", value: "TELEMETRY_REDACTED_AND_DIGEST_ENFORCED", hintMy: "Telemetry PII redaction နှင့် immutable digest gate နှစ်ခုလုံး အောင်မြင်ရမည်။" },
+          ],
+          traceId: "trace.cicd.audit",
+          animation: { scene: "CicdPipelineGate2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_ci_5"],
+          capturedOn: "Rocky Linux 9/10 (offline telemetry & digest gate)",
           beyondBook: false,
         },
       ],
