@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type RefObject } from "react";
 
 export function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState<boolean>(() => {
@@ -28,6 +28,7 @@ export interface UseStepPlayerOptions {
   onStepChange?: (nextIndex: number) => void;
   baseIntervalMs?: number;
   enableKeyboard?: boolean;
+  containerRef?: RefObject<HTMLElement | null>;
 }
 
 export interface StepPlayerControls {
@@ -65,6 +66,7 @@ export function useStepPlayer({
   onStepChange,
   baseIntervalMs = 1500,
   enableKeyboard = true,
+  containerRef,
 }: UseStepPlayerOptions): StepPlayerControls {
   const [uncontrolledStep, setUncontrolledStep] = useState(() =>
     clampStep(initialStep, totalSteps)
@@ -160,14 +162,21 @@ export function useStepPlayer({
   useEffect(() => {
     if (!enableKeyboard) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          target.closest?.(".dts-block"))
       ) {
+        return;
+      }
+
+      const activePlayer = document.activeElement?.closest?.(".step-player");
+      if (activePlayer && containerRef?.current && activePlayer !== containerRef.current) {
         return;
       }
 
@@ -190,7 +199,7 @@ export function useStepPlayer({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enableKeyboard, goTo, next, prev, reset, totalSteps]);
+  }, [containerRef, enableKeyboard, goTo, next, prev, reset, totalSteps]);
 
   return {
     currentStep,

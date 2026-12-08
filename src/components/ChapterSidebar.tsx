@@ -50,6 +50,62 @@ export function ChapterSidebar({
         </button>
       </div>
 
+      <nav className="sidebar-courses-nav" aria-label="Courses switcher">
+        <div className="sidebar-courses-label">All Courses</div>
+        <div className="sidebar-courses-grid">
+          <NavLink
+            to="/"
+            end
+            onClick={onSelectChapter}
+            className={({ isActive }) =>
+              `sidebar-course-pill${isActive || path.startsWith("/chapter/") ? " active" : ""}`
+            }
+          >
+            01.Linux
+          </NavLink>
+          {COURSE_TRACKS.map((c) => {
+            const firstId = c.modules[0]?.id ?? "";
+            const shortName =
+              c.slug === "cicd"
+                ? "CI/CD"
+                : c.slug === "aws"
+                  ? "AWS"
+                  : c.slug === "iac"
+                    ? "IaC"
+                    : c.slug === "k8s"
+                      ? "K8s"
+                      : c.slug === "sre"
+                        ? "SRE"
+                        : c.slug === "go"
+                          ? "Go"
+                          : c.slug === "capstone"
+                            ? "Capstone"
+                            : c.titleEn.split(" ")[0];
+            return (
+              <NavLink
+                key={c.id}
+                to={`/course/${c.slug}/${firstId}`}
+                onClick={onSelectChapter}
+                className={({ isActive }) =>
+                  `sidebar-course-pill${isActive || path.startsWith(`/course/${c.slug}`) ? " active" : ""}`
+                }
+              >
+                {c.number}.{shortName}
+              </NavLink>
+            );
+          })}
+          <NavLink
+            to="/exams"
+            onClick={onSelectChapter}
+            className={({ isActive }) =>
+              `sidebar-course-pill${isActive ? " active" : ""}`
+            }
+          >
+            Exams
+          </NavLink>
+        </div>
+      </nav>
+
       <ul className="sidebar-list">
         {activeCourse ? (
           <>

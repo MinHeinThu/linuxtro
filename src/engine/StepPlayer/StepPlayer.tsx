@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { useStepPlayer, type StepPlayerControls } from "./useStepPlayer";
 
 export interface StepPlayerProps {
@@ -26,6 +26,7 @@ export function StepPlayer({
   label = "Step player",
   children,
 }: StepPlayerProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const controls = useStepPlayer({
     totalSteps,
     initialStep,
@@ -33,10 +34,11 @@ export function StepPlayer({
     onStepChange,
     baseIntervalMs,
     enableKeyboard,
+    containerRef,
   });
 
   return (
-    <div className="step-player" role="region" aria-label={label}>
+    <div ref={containerRef} className="step-player" role="region" aria-label={label}>
       {children ? <div className="step-player-stage">{children(controls)}</div> : null}
 
       <div className="player-bar">

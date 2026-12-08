@@ -1,0 +1,181 @@
+### အခန်း 19: Clean Code & Idiomatic Go Best Practices
+
+Go မှာ code ကို "အလုပ်လုပ်ရုံ" မဟုတ်ဘဲ production ထဲမှာ လူတိုင်းဖတ်ရလွယ်၊ ပြင်ရလွယ်၊ bug မဖြစ်အောင် **Idiomatic Go** (Go စတိုင်အတိုင်း သန့်ရှင်းသော code) ရေးနည်းအခြေခံမူတွေကို ဒီအခန်းမှာ စုစည်းပေးထားပါတယ်။
+
+> **Go Proverb:** *"Clear is better than clever."* — Clever ဖြစ်ပြီး ဖတ်ရခက်တဲ့ abstraction ထက် ရိုးရှင်းပြီး ချက်ချင်းနားလည်တဲ့ code က Go မှာ အကောင်းဆုံးဖြစ်ပါတယ်။
+
+---
+
+#### 19.1 Naming Conventions & Package Stuttering ရှောင်ခြင်း
+
+Go ရဲ့ naming စည်းမျဉ်းတွေဟာ *Effective Go* နဲ့ *Go Code Review Comments* ပေါ် အခြေခံပါတယ်။
+
+1. **MixedCaps / camelCase ပဲသုံးပါ (`snake_case` မသုံးပါ):**
+   - Exported (public): `UserService`, `MaxRetries`, `ParseToken`
+   - Unexported (private): `userRepo`, `maxRetries`, `parseToken`
+2. **Getter နာမည်မှာ `Get` မထည့်ပါနဲ့:**
+   - Python/Java မှာ `user.GetName()` လို့ရေးပေမယ့် Go မှာ `user.Name()` လို့ပဲ ရေးပါတယ် (Setter ဆိုမှ `SetName(...)`)။
+3. **1-Method Interface ကို `-er` နဲ့ ပေးပါ:**
+   - `io.Reader` (`Read`), `io.Writer` (`Write`), `fmt.Stringer` (`String`), `TaskSaver` (`Save`)။
+4. **Package Stuttering (နာမည်ထပ်နေခြင်း) ရှောင်ပါ:**
+   - `package user` ထဲမှာ `user.UserService` လို့ မပေးဘဲ `user.Service` လို့ပဲ ပေးပါ — ခေါ်သုံးတဲ့အခါ `user.Service` ဖြစ်လို့ ဖတ်ရအရမ်းရှင်းပါတယ်။
+5. **`util`, `common`, `helper` package တွေ မဆောက်ပါနဲ့:**
+   - ဘာတာဝန်ယူမှန်းမသိတဲ့ catch-all package အစား `httputil`, `clock`, `auth` လို တိကျတဲ့ package နာမည်ပေးပါ။
+6. **Variable နာမည်အရှည်ကို Scope နဲ့ ချိန်ပါ:**
+   - Loop / short block (5 ကြောင်းအတွင်း) → `i`, `v`, `r`, `w`, `ctx`, `err`
+   - Package-level / function parameters / struct fields → `requestTimeout`, `maxOpenConns`
+
+---
+
+#### 19.2 Early Return & Guard Clauses (Happy Path ကို ဘယ်ဘက်ကပ်ထားပါ)
+
+Nested `if ... else ...` တွေ အထပ်ထပ်ရေးရင် code ဖတ်ရတာ အရမ်းပင်ပန်းပါတယ်။ Go မှာ error / invalid case ကို **အရင် return ထွက်** ပြီး အဓိက logic (happy path) ကို indentation မရှိဘဲ ဘယ်ဘက်ကပ်ထားပါ။
+
+```go
+// ❌ မကောင်းတဲ့ပုံစံ (Deep nesting)
+func processOrder(o *Order) error {
+	if o != nil {
+		if o.Valid() {
+			if err := charge(o); err == nil {
+				return save(o)
+			} else {
+				return err
+			}
+		} else {
+			return ErrInvalidOrder
+		}
+	}
+	return ErrNilOrder
+}
+
+// ✅ Clean Go (Early Return + Guard Clauses)
+func processOrder(o *Order) error {
+	if o == nil {
+		return ErrNilOrder
+	}
+	if !o.Valid() {
+		return ErrInvalidOrder
+	}
+	if err := charge(o); err != nil {
+		return fmt.Errorf("charge order %s: %w", o.ID, err)
+	}
+	return save(o)
+}
+```
+
+---
+
+#### 19.3 Accept Interfaces, Return Structs
+
+Clean Architecture နဲ့ unit test ရေးရလွယ်စေဖို့ Go ရဲ့ အရေးကြီးဆုံး rule တစ်ခုပါ။
+
+- **Consumer (သုံးတဲ့သူ) ဘက်မှာပဲ interface ကြေညာပါ** — implement လုပ်တဲ့ package ဘက်မှာ မဟုတ်ပါဘူး။
+- Interface ထဲမှာ method **1 ခုကနေ 3 ခုအတွင်း** ပဲထားပါ (Interface Segregation)။
+- Constructor (`NewStore(...)`) က interface ကို return မပြန်ဘဲ **concrete struct (`*PGStore`)** ကိုပဲ return ပြန်ပါ — caller က လိုအပ်တဲ့ method ကို interface အဖြစ် ကိုယ်တိုင်သတ်မှတ်နိုင်ပါတယ်။
+
+```go
+// ✅ Consumer (httpapi package) ထဲမှာ ကိုယ်လိုသလောက်ပဲ interface တောင်းပါ
+type TaskReader interface {
+	Get(ctx context.Context, id int64) (Task, error)
+}
+
+// ✅ Producer (pgstore package) က concrete struct ကို return ပြန်ပါ
+func NewPGStore(pool *pgxpool.Pool) *PGStore {
+	return &PGStore{pool: pool}
+}
+```
+
+---
+
+#### 19.4 Clean Error Handling Rules
+
+<table>
+  <thead>
+    <tr><th>Rule</th><th>Bad Practice</th><th>Clean Go Practice</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Error မစွန့်ပစ်ပါနဲ့</td><td><code>_ = file.Close()</code></td><td>စစ်ပါ (သို့) deferred close မှာ explicit log/handle လုပ်ပါ</td></tr>
+    <tr><td>Context ထည့် wrap လုပ်ပါ</td><td><code>return err</code> (ဘယ်နေရာကမှန်းမသိ)</td><td><code>fmt.Errorf("load user %d: %w", id, err)</code></td></tr>
+    <tr><td>တစ်ခါပဲ Handle လုပ်ပါ</td><td><code>slog.Error(...)</code> ပြီး <code>return err</code> ထပ်လုပ်</td><td>Log လုပ်ပြီး ပြန်မပို့ပါနဲ့ (သို့) wrap ပြီး top caller မှာ တစ်ခါပဲ log လုပ်ပါ</td></tr>
+    <tr><td>Error message format</td><td><code>"Failed to open file."</code> (စာလုံးကြီး + အစက်)</td><td><code>"open config file: %w"</code> (lowercase, no trailing punctuation)</td></tr>
+    <tr><td>Error စစ်ဆေးခြင်း</td><td><code>err == ErrNotFound</code></td><td><code>errors.Is(err, ErrNotFound)</code> / <code>errors.As(err, &amp;target)</code></td></tr>
+  </tbody>
+</table>
+
+---
+
+#### 19.5 Function Design, `context.Context` & Functional Options
+
+1. **`ctx context.Context` ကို အမြဲ ပထမ parameter ထားပါ** — struct field ထဲမှာ context ကို သိမ်းမထားပါနဲ့ (`func (s *Store) Create(ctx context.Context, ...)`).
+2. **Zero-Value ကို အသုံးဝင်အောင် ဒီဇိုင်းဆွဲပါ:**
+   - ဥပမာ `var mu sync.Mutex`, `var buf bytes.Buffer` တို့ဟာ constructor မခေါ်ဘဲ တန်းသုံးလို့ရသလို ကိုယ့် struct တွေကိုလည်း zero-value safe ဖြစ်အောင် စဉ်းစားပါ။
+3. **Optional config များရင် Functional Options Pattern သုံးပါ:**
+   - Boolean parameter တွေ (`NewClient(url, true, false, 5)`) များလာရင် ဖတ်ရခက်ပါတယ်။
+
+```go
+type Option func(*Client)
+
+func WithTimeout(d time.Duration) Option {
+	return func(c *Client) { c.timeout = d }
+}
+
+func NewClient(baseURL string, opts ...Option) *Client {
+	c := &Client{baseURL: baseURL, timeout: 10 * time.Second} // sensible default
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
+}
+
+// ခေါ်သုံးပုံ — self-documenting!
+cli := NewClient("https://api.example.com", WithTimeout(3*time.Second))
+```
+
+---
+
+#### 19.6 Global Mutable State နဲ့ `init()` Magic ရှောင်ပါ
+
+- Package-level global variables (`var db *pgxpool.Pool`) နဲ့ `func init()` ထဲမှာ DB ချိတ်တာ၊ config ဖတ်တာတွေက hidden dependency ဖြစ်စေပြီး test ရေးရခက်သလို `-race` data race ဖြစ်နိုင်ခြေ များစေပါတယ်။
+- အစား `cmd/api/main.go` (သို့ `run()`) ထဲမှာ explicit dependency injection (`NewServer(cfg, store, logger)`) လုပ်ပါ။
+
+---
+
+#### 19.7 Resource Cleanup (`defer`) & Concurrency Hygiene
+
+1. **`defer` ကို error check ပြီးပြီးချင်း ရေးပါ:**
+```go
+f, err := os.Open(path)
+if err != nil {
+	return err
+}
+defer f.Close()
+```
+2. **Goroutine တိုင်းမှာ ထွက်ပေါက် (Exit Path) ရှိပါစေ:**
+   - `ctx.Done()` သို့မဟုတ် channel close ကို မစစ်ဘဲ goroutine မလွှတ်ပါနဲ့ — production server မှာ memory leak (goroutine leak) ဖြစ်ပါလိမ့်မယ်။
+3. **Unbounded Goroutine ရှောင်ပါ:**
+   - Request / item 10,000 ခုအတွက် goroutine 10,000 မဖွင့်ဘဲ worker pool (`errgroup.SetLimit(n)` သို့ semaphore channel) သုံးပါ။
+
+---
+
+#### 19.8 Clean Go Review Checklist & Tools
+
+Code commit မတင်ခင် ဒီ command ၃ ခုနဲ့ checklist ကို အမြဲစစ်ပါ —
+
+```bash
+gofmt -s -w .          # Format & simplify code
+go vet ./...           # Catch suspicious constructs
+go test -race ./...    # Verify tests + data race detector
+```
+
+<table>
+  <thead>
+    <tr><th>Check</th><th>မေးရမယ့် မေးခွန်း</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Readability</td><td>Function တစ်ခုက screen တစ်မျက်နှာစာ (~40-60 lines) ထက် ကျော်နေပြီလား?</td></tr>
+    <tr><td>Errors</td><td>Error တွေကို <code>%w</code> နဲ့ wrap လုပ်ထားလား? Log နှစ်ခါထပ်မဖြစ်အောင် ရှောင်ထားလား?</td></tr>
+    <tr><td>Interfaces</td><td>Interface တွေကို caller (consumer) ဘက်မှာ သေးသေးလေးတွေပဲ ထားထားလား?</td></tr>
+    <tr><td>Slices/Maps</td><td>Slice return ပြန်ရင် `nil` vs empty slice (`[]`) JSON ဖြစ်ပုံ စစ်ပြီးပြီလား?</td></tr>
+    <tr><td>Concurrency</td><td>Goroutine တိုင်း `ctx.Done()` / shutdown နဲ့ သေချာရပ်နိုင်လား?</td></tr>
+  </tbody>
+</table>

@@ -59,17 +59,15 @@ export function DiagramStage({
 
   useEffect(() => {
     if (!playing || steps.length <= 1) return;
+    if (idx >= steps.length - 1) {
+      setPlaying(false);
+      return;
+    }
     const id = window.setInterval(() => {
-      setIdx((prev) => {
-        if (prev >= steps.length - 1) {
-          setPlaying(false);
-          return prev;
-        }
-        return prev + 1;
-      });
+      setIdx((prev) => Math.min(steps.length - 1, prev + 1));
     }, reducedMotion ? intervalMs * 1.4 : intervalMs);
     return () => window.clearInterval(id);
-  }, [intervalMs, playing, reducedMotion, steps.length]);
+  }, [idx, intervalMs, playing, reducedMotion, steps.length]);
 
   const step = steps[idx] ?? steps[0];
   if (!step) return null;
@@ -98,18 +96,32 @@ export function DiagramStage({
       aria-label={title}
       tabIndex={0}
       onKeyDown={(e) => {
+        const target = e.target as HTMLElement | null;
+        const isInteractiveEl =
+          target &&
+          (target.tagName === "BUTTON" ||
+            target.tagName === "A" ||
+            target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT");
+
         if (e.key === "ArrowRight" && idx < steps.length - 1) {
           e.preventDefault();
+          e.stopPropagation();
           stopPlay();
-          setIdx((p) => p + 1);
+          setIdx((p) => Math.min(steps.length - 1, p + 1));
         } else if (e.key === "ArrowLeft" && idx > 0) {
           e.preventDefault();
+          e.stopPropagation();
           stopPlay();
-          setIdx((p) => p - 1);
+          setIdx((p) => Math.max(0, p - 1));
         } else if (e.key === "r" || e.key === "R") {
-          handleReplay();
-        } else if (e.key === " ") {
           e.preventDefault();
+          e.stopPropagation();
+          handleReplay();
+        } else if (e.key === " " && !isInteractiveEl) {
+          e.preventDefault();
+          e.stopPropagation();
           handleTogglePlay();
         }
       }}

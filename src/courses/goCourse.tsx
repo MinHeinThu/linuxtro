@@ -21,6 +21,7 @@ const GoCh15 = lazy(() => import("./go-book/ch15.mdx"));
 const GoCh16 = lazy(() => import("./go-book/ch16.mdx"));
 const GoCh17 = lazy(() => import("./go-book/ch17.mdx"));
 const GoCh18 = lazy(() => import("./go-book/ch18.mdx"));
+const GoCh19 = lazy(() => import("./go-book/ch19.mdx"));
 
 const GO_CORE_STEPS: DiagramStageStep[] = [
   {
@@ -541,6 +542,17 @@ export const GO_COURSE: CourseTrack = {
         "Ship Go services as static `CGO_ENABLED=0` binaries inside `gcr.io/distroless/static-debian12:nonroot`.",
         "Be ready in interviews to explain the trade-offs of `net/http`, `pgx`, `Store` interface, and `internal/`.",
       ],
+    },
+    {
+      id: "go-m19",
+      code: "GO.19",
+      contentMdx: GoCh19,
+      level: "Advanced",
+      titleEn: "Ch 19: Clean Code & Idiomatic Go Best Practices",
+      titleMy: "Naming & Stuttering, Early Return, Accept Interfaces/Return Structs, Clean Error Handling, Functional Options & Concurrency Hygiene",
+      summaryMy: "Go တွင် production code ကို ဖတ်ရလွယ်၊ ပြင်ရလွယ်၊ bug မဖြစ်အောင် Idiomatic Go / Clean Code ရေးနည်းမူများနှင့် review checklist။",
+      deepDiveMy: [],
+      keyPointsMy: [],
     },
   ],
   traces: [
