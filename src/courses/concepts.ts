@@ -271,6 +271,20 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     titleEn: "Configuration Drift Detection & Reconciliation",
     summaryMy: "Console မှ manual ပြင်ဆင်မှုကြောင့် IaC state နှင့် real infra ကွဲလွဲခြင်း (drift) ကို `terraform plan` ဖြင့် စစ်ဆေးညှိနှိုင်းခြင်း။",
   },
+  {
+    id: "iac.workflow.saved-plan",
+    courseId: "iac",
+    moduleCode: "TF.1",
+    titleEn: "Immutable Plan Artifact (terraform plan -out=tfplan)",
+    summaryMy: "CI/CD review ပြီးမှ apply လုပ်ချိန် plan-to-apply drift မဖြစ်စေရန် `terraform plan -out=tfplan` ဖြင့် saved plan file ကိုသာ apply လုပ်ခြင်း။",
+  },
+  {
+    id: "iac.modules.version-pinning",
+    courseId: "iac",
+    moduleCode: "TF.4",
+    titleEn: "Supply-Chain Module Version & SHA Pinning",
+    summaryMy: "Third-party Terraform module များကို mutable branch (`?ref=main`) အစား exact semantic version သို့ commit SHA ဖြင့် pin လုပ်ခြင်း။",
+  },
 
   // ── 07. Kubernetes ──
   {
@@ -301,6 +315,20 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     titleEn: "Pull-Based GitOps (ArgoCD) Security Model",
     summaryMy: "External CI သို့ cluster-admin credentials မပေးဘဲ cluster အတွင်းရှိ controller က Git state ကို pull-reconcile လုပ်ခြင်း။",
   },
+  {
+    id: "k8s.network.default-deny",
+    courseId: "k8s",
+    moduleCode: "K.3",
+    titleEn: "Default-Deny NetworkPolicy East-West Segmentation",
+    summaryMy: "Kubernetes default တွင် pods အားလုံး အချင်းချင်း ချိတ်ဆက်ခွင့်ရှိနေ၍ default-deny NetworkPolicy ဖြင့် lateral movement ကို ပိတ်ဆို့ခြင်း။",
+  },
+  {
+    id: "k8s.ops.etcd-backup",
+    courseId: "k8s",
+    moduleCode: "K.7",
+    titleEn: "etcd Snapshot Backup & Cluster Recovery",
+    summaryMy: "Cluster object state အားလုံး သိမ်းဆည်းရာ etcd ကို `etcdctl snapshot save` ဖြင့် backup ယူပြီး disaster recovery ပြန်တင်ခြင်း။",
+  },
 
   // ── 08. SRE & Observability ──
   {
@@ -323,6 +351,20 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     moduleCode: "S.7",
     titleEn: "Blameless Postmortems & Systemic Fixes",
     summaryMy: "လူကို အပြစ်တင်ခြင်းထက် system/process/guardrail အားနည်းချက်ကို ရှာဖွေပြင်ဆင်ပြီး ထပ်မဖြစ်အောင် ကာကွယ်ခြင်း။",
+  },
+  {
+    id: "sre.monitoring.golden-signals",
+    courseId: "sre",
+    moduleCode: "S.1",
+    titleEn: "Four Golden Signals (Latency, Traffic, Errors, Saturation)",
+    summaryMy: "User-facing system health ကို အခြေခံတိုင်းတာသော Google SRE Golden Signals 4 ခုနှင့် tail latency (p95/p99) ၏ အရေးပါမှု။",
+  },
+  {
+    id: "sre.alerting.burn-rate",
+    courseId: "sre",
+    moduleCode: "S.5",
+    titleEn: "Multi-Window SLO Burn-Rate Alerting",
+    summaryMy: "Noisy CPU spike alert အစား error budget ကုန်ဆုံးနှုန်း (burn rate) ပေါ်အခြေခံပြီး user impact တကယ်ရှိမှ page လုပ်ခြင်း။",
   },
 
   // ── 09. Go ──
@@ -368,6 +410,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     titleEn: "main() vs run() Pattern for defer Cleanup",
     summaryMy: "`os.Exit(1)` သည် `defer` များကို မ run ပေး၍ `run() error` ထဲတွင် `defer` cleanup များထားပြီး return ပြီးမှ `main()` က exit လုပ်ခြင်း။",
   },
+  {
+    id: "go.cleancode.race-detector-scope",
+    courseId: "go",
+    moduleCode: "GO.19",
+    titleEn: "Dynamic Scope & Limitations of go test -race",
+    summaryMy: "`go test -race` သည် runtime dynamic detector ဖြစ်၍ test အတွင်း တကယ် execute ဖြစ်သော concurrent paths များတွင်သာ data race ကို ဖမ်းနိုင်ခြင်း။",
+  },
+  {
+    id: "go.cleancode.interfaces-tradeoffs",
+    courseId: "go",
+    moduleCode: "GO.19",
+    titleEn: "Contextual Trade-offs: Accept Interfaces, Return Structs",
+    summaryMy: "Consumer-side interface ဖြင့် decoupling/testing လွယ်ကူစေခြင်းနှင့် `error`/`io.ReadCloser`/`http.Handler` ကဲ့သို့ interface return ပြန်သင့်သော valid exceptions များ။",
+  },
+  {
+    id: "go.cleancode.goroutine-ownership",
+    courseId: "go",
+    moduleCode: "GO.19",
+    titleEn: "Goroutine Ownership, Deterministic Exit & Handle-Once Errors",
+    summaryMy: "Goroutine တိုင်းတွင် deterministic stop path (`ctx.Done()`, channel close, `WaitGroup`) သတ်မှတ်ခြင်းနှင့် error ကို log+return နှစ်ခါမလုပ်ဘဲ handle-once လိုက်နာခြင်း။",
+  },
 
   // ── 10. Capstone ──
   {
@@ -383,6 +446,13 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     moduleCode: "CAP.5",
     titleEn: "DR Failover Drill & RTO/RPO Verification",
     summaryMy: "Production DR failover စမ်းသပ်ပြီး တကယ်တိုင်းတာရရှိသော RTO/RPO ကို target နှင့် နှိုင်းယှဉ်ကာ postmortem မှတ်တမ်းတင်ခြင်း။",
+  },
+  {
+    id: "capstone.supplychain.digest-promotion",
+    courseId: "capstone",
+    moduleCode: "CAP.3",
+    titleEn: "Immutable Image Digest Promotion & Cosign Verification",
+    summaryMy: "Mutable tag (`:latest`) အစား build-once immutable digest (`@sha256:...`) နှင့် Cosign signature စစ်ဆေးပြီး staging → prod promote လုပ်ခြင်း။",
   },
 ];
 

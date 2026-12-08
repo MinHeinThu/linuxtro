@@ -182,7 +182,7 @@ export const CAPSTONE_COURSE: CourseTrack = {
           predictPromptMy: "Capstone required deliverables ၄ ဖိုင်လုံး ရှိကြောင်း `CAPSTONE_DELIVERABLES_OK` ထွက်မည်လား။",
           expect: [{ kind: "contains", value: "CAPSTONE_DELIVERABLES_OK", hintMy: "Required deliverables ဖိုင်အားလုံး ရှိရမည်။" }],
           traceId: "trace.cap.verify",
-          animation: { scene: "PathLookup", phases: ["shell-parse", "state-diff", "evidence"] },
+          animation: { scene: "CapstoneDeliveryFlow2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_cap_1"],
           capturedOn: "Rocky Linux 9/10",
           beyondBook: false,
@@ -230,6 +230,27 @@ export const CAPSTONE_COURSE: CourseTrack = {
         "Screenshot of `kubectl apply` only": "Apply ဖြစ်ရုံဖြင့် policy enforcement မှန်ကန်ကြောင်း မသေချာပါ။",
         "Disabling all firewalls so curl works": "Security boundary ကို ဖျက်ဆီးခြင်းဖြစ်သည်။",
         "Running containers as root UID 0": "Restricted PSS violation ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QCAP.3",
+      type: "mcq",
+      conceptIds: ["capstone.supplychain.digest-promotion"],
+      sectionRef: "CAP.3",
+      promptMy: "Capstone Milestone C3 တွင် staging မှ production သို့ container image promote လုပ်ရာတွင် `:v1.2` သို့ `:latest` tag အစား `image@sha256:...` immutable digest + Cosign signature verification ကို ဘာကြောင့် မဖြစ်မနေ သုံးရသနည်း။",
+      options: [
+        "Tag သည် mutable pointer ဖြစ်၍ registry ပေါ်တွင် မသိလိုက်ဘဲ image အစားထိုးခံရနိုင်သည် — `@sha256` digest + Cosign verify ဖြင့် staging တွင် test အောင်ခဲ့သော exact artifact bytes ကိုသာ prod တွင် deploy ကြောင်း သေချာစေသည်",
+        "Kubernetes သည် tag ပါသော image names များကို pull မလုပ်နိုင်သောကြောင့်",
+        "Digest သုံးလိုက်လျှင် image size 90% သေးသွားသောကြောင့်",
+        "Cosign သည် Dockerfile ထဲက syntax error များကို အလိုအလျောက် ပြင်ပေးသောကြောင့်"
+      ],
+      answer: "Tag သည် mutable pointer ဖြစ်၍ registry ပေါ်တွင် မသိလိုက်ဘဲ image အစားထိုးခံရနိုင်သည် — `@sha256` digest + Cosign verify ဖြင့် staging တွင် test အောင်ခဲ့သော exact artifact bytes ကိုသာ prod တွင် deploy ကြောင်း သေချာစေသည်",
+      explainMy: "Build-once, promote-by-digest + cryptographic signature verification (Cosign/SLSA) သည် artifact tampering နှင့် environment drift နှစ်ခုလုံးကို တားဆီးပေးသည်။",
+      distractorWhyMy: {
+        "Kubernetes သည် tag ပါသော image names များကို pull မလုပ်နိုင်သောကြောင့်": "K8s က tags ကို pull လုပ်နိုင်သော်လည်း mutable tag သည် supply-chain risk ရှိသည်။",
+        "Digest သုံးလိုက်လျှင် image size 90% သေးသွားသောကြောင့်": "Digest သည် content hash reference သာဖြစ်ပြီး size မပြောင်းပါ။",
+        "Cosign သည် Dockerfile ထဲက syntax error များကို အလိုအလျောက် ပြင်ပေးသောကြောင့်": "Cosign သည် artifact signing/verification tool ဖြစ်သည်။"
       },
       difficulty: "core",
     },

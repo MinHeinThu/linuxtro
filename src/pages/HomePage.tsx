@@ -5,7 +5,7 @@ export function HomePage() {
   return (
     <>
       <section className="section">
-        <div className="section-index">00 // SYSTEMS MONOGRAPH · PHASE 0 SKELETON</div>
+        <div className="section-index">00 // SYSTEMS MONOGRAPH · LINUXTRO STUDY PLATFORM</div>
         <h1>How Linux Works — Interactive Study</h1>
         <p className="lead">
           Brian Ward ၏ <em>How Linux Works (3rd Edition)</em> စာအုပ်ကို
@@ -33,11 +33,11 @@ export function HomePage() {
           </div>
           <div className="meta-cell">
             <div className="meta-label">Gold Standard</div>
-            <div className="meta-value">Chapter 4 Template Next</div>
+            <div className="meta-value">Chapter 4 Benchmark</div>
           </div>
           <div className="meta-cell">
             <div className="meta-label">Deploy Target</div>
-            <div className="meta-value">GitHub Pages (Static)</div>
+            <div className="meta-value">Cloudflare Pages (Static)</div>
           </div>
         </div>
       </section>

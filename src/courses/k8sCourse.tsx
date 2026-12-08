@@ -255,7 +255,7 @@ export const K8S_COURSE: CourseTrack = {
           predictPromptMy: "Deployment YAML သည် Restricted PSS (`runAsNonRoot`, `readOnlyRootFilesystem`, `drop: [ALL]`) နှင့် pinned tag ဖြစ်ကြောင်း `K8S_RESTRICTED_OK` ထွက်မည်လား။",
           expect: [{ kind: "contains", value: "K8S_RESTRICTED_OK", hintMy: "Restricted securityContext နှင့် pinned image ဖြစ်ရမည်။" }],
           traceId: "trace.k8s.audit",
-          animation: { scene: "PathLookup", phases: ["shell-parse", "state-diff", "evidence"] },
+          animation: { scene: "K8sReconcileLoop2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_k8s_1"],
           capturedOn: "Rocky Linux 9/10",
           beyondBook: false,
@@ -347,6 +347,48 @@ export const K8S_COURSE: CourseTrack = {
         "ArgoCD သည် etcd ကို ဖျက်ပစ်သောကြောင့်": "Kubernetes API/etcd အပေါ်တွင် အလုပ်လုပ်သည်။"
       },
       difficulty: "core",
+    },
+    {
+      id: "QK.5",
+      type: "mcq",
+      conceptIds: ["k8s.network.default-deny"],
+      sectionRef: "K.3",
+      promptMy: "Kubernetes namespace တစ်ခုတွင် `NetworkPolicy` တစ်ခုမှ မသတ်မှတ်ထားပါက Pod-to-Pod traffic ၏ default behavior မှာ အဘယ်နည်း၊ နှင့် Zero-Trust east-west segmentation အတွက် ဘာအရင်ထည့်ရမည်နည်း။",
+      options: [
+        "Default တွင် Pods အားလုံး အချင်းချင်း ingress/egress ချိတ်ဆက်ခွင့် (allow-all) ရှိသည် — ထို့ကြောင့် `podSelector: {}` ဖြင့် Default-Deny policy အရင်ချပြီးမှ လိုအပ်သော flows ကိုသာ explicit allow လုပ်ရသည်",
+        "Default တွင် traffic အားလုံး ပိတ်ထားပြီး CNI မပါဘဲ ပိတ်ဆို့ပေးသည်",
+        "ServiceAccount ဖန်တီးလိုက်ရုံဖြင့် Pod networking အလိုအလျောက် isolate ဖြစ်သွားသည်",
+        "Ingress Controller ထည့်လိုက်လျှင် east-west Pod traffic အားလုံး ပိတ်သွားသည်"
+      ],
+      answer: "Default တွင် Pods အားလုံး အချင်းချင်း ingress/egress ချိတ်ဆက်ခွင့် (allow-all) ရှိသည် — ထို့ကြောင့် `podSelector: {}` ဖြင့် Default-Deny policy အရင်ချပြီးမှ လိုအပ်သော flows ကိုသာ explicit allow လုပ်ရသည်",
+      explainMy: "Compromised frontend pod မှ database pod သို့ lateral movement မလုပ်နိုင်စေရန် NetworkPolicy-capable CNI (Calico/Cilium) ပေါ်တွင် default-deny ingress/egress baseline အရင်ချပြီး DNS + required tier ports ကိုသာ explicit allow လုပ်ရသည်။",
+      distractorWhyMy: {
+        "Default တွင် traffic အားလုံး ပိတ်ထားပြီး CNI မပါဘဲ ပိတ်ဆို့ပေးသည်": "Kubernetes default သည် allow-all ဖြစ်ပြီး NetworkPolicy enforce လုပ်ရန် CNI plugin လိုအပ်သည်။",
+        "ServiceAccount ဖန်တီးလိုက်ရုံဖြင့် Pod networking အလိုအလျောက် isolate ဖြစ်သွားသည်": "ServiceAccount သည် API RBAC identity အတွက်ဖြစ်ပြီး L3/L4 packet filtering မလုပ်ပါ။",
+        "Ingress Controller ထည့်လိုက်လျှင် east-west Pod traffic အားလုံး ပိတ်သွားသည်": "Ingress သည် north-south HTTP routing အတွက်သာ ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QK.6",
+      type: "mcq",
+      conceptIds: ["k8s.ops.etcd-backup"],
+      sectionRef: "K.7",
+      promptMy: "Self-managed Kubernetes cluster တစ်ခု၏ control plane တွင် object definitions, RBAC, နှင့် cluster state အားလုံးကို Disaster Recovery အတွက် မည်သည့် component မှ backup ယူရမည်နည်း။",
+      options: [
+        "`etcd` — `ETCDCTL_API=3 etcdctl snapshot save` ဖြင့် TLS certs/keys ပေး၍ snapshot ယူပြီး off-cluster encrypted storage တွင် သိမ်းရသည်",
+        "Worker node ပေါ်ရှိ `kube-proxy` logs များကို backup ယူရသည်",
+        "Pod stdout logs များကိုသာ backup ယူလျှင် cluster state အားလုံး ပြန်ရသည်",
+        "`kube-scheduler` binary ကို copy ကူးထားရသည်"
+      ],
+      answer: "`etcd` — `ETCDCTL_API=3 etcdctl snapshot save` ဖြင့် TLS certs/keys ပေး၍ snapshot ယူပြီး off-cluster encrypted storage တွင် သိမ်းရသည်",
+      explainMy: "Kubernetes API object state အားလုံး၏ single source of truth သည် `etcd` ဖြစ်၍ 정기 etcd snapshot + restore drill သည် cluster DR အတွက် မဖြစ်မနေ လိုအပ်သည်။",
+      distractorWhyMy: {
+        "Worker node ပေါ်ရှိ `kube-proxy` logs များကို backup ယူရသည်": "`kube-proxy` သည် iptables/IPVS rules ကို API state မှ sync လုပ်ရုံသာ ဖြစ်သည်။",
+        "Pod stdout logs များကိုသာ backup ယူလျှင် cluster state အားလုံး ပြန်ရသည်": "Container logs ထဲတွင် K8s Secrets/Deployments/RBAC state မပါဝင်ပါ။",
+        "`kube-scheduler` binary ကို copy ကူးထားရသည်": "Scheduler သည် stateless binary ဖြစ်သည်။"
+      },
+      difficulty: "deep",
     },
   ],
   mockExam: {

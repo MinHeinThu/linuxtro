@@ -501,6 +501,21 @@ export async function runValidateCli(
         items.push({ id: m[1], conceptIds: cids });
       }
       const courseErrors = validateCourseQuizzes(courseId, items);
+      // Validate course lab animation scenes against SCENE_REGISTRY (§5.3)
+      const sceneRe = /animation:\s*\{\s*scene:\s*"([^"]+)"/g;
+      let sm: RegExpExecArray | null;
+      while ((sm = sceneRe.exec(src)) !== null) {
+        const sid = sm[1];
+        if (!sceneRegistry.has(sid)) {
+          courseErrors.push(
+            `[course:${courseId}] Lab references unregistered animation scene "${sid}"`
+          );
+        } else if (sid === "PathLookup") {
+          courseErrors.push(
+            `[course:${courseId}] Lab uses unrelated Linux scene "PathLookup"; attach a domain-appropriate scene`
+          );
+        }
+      }
       if (courseErrors.length > 0) {
         hasErrors = true;
         for (const err of courseErrors) {
@@ -508,7 +523,7 @@ export async function runValidateCli(
         }
       } else {
         console.log(
-          `OK   [course:${courseId}]: ${items.length} quizzes mapped to valid course concepts`
+          `OK   [course:${courseId}]: ${items.length} quizzes & lab scenes valid`
         );
       }
     }

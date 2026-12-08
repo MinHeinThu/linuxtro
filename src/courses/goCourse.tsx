@@ -42,27 +42,37 @@ const GO_CORE_STEPS: DiagramStageStep[] = [
     kpis: [{ label: "Part 2", value: "Ch 13–18 (Backend)", tone: "ok" }, { label: "Binary", value: "CGO_ENABLED=0 Static" }],
     diffs: [{ kind: "mod", symbol: "~", text: "`RequestID → Logging → Recover → mux` middleware chain နှင့် `SIGTERM` Graceful Shutdown ပါဝင်သည်" }],
   },
+  {
+    shortLabel: "3. Supplementary: Ch 19 Clean Go",
+    tag: "SUPPLEMENTARY",
+    tagTone: "accent",
+    heading: "Idiomatic Naming · Early Returns · Contextual Interfaces · Goroutine Ownership · Refactoring Lab",
+    bodyMy: "မူရင်း Go 1.24 manuscript (Ch 1–18) အပေါ် ထပ်ဆောင်းဖြည့်စွက်ထားသော Supplementary Chapter 19 တွင် Clean Code trade-offs, `-race` detector scope နှင့် behavior-preserving refactoring ကို လက်တွေ့လေ့ကျင့်မည်။",
+    kpis: [{ label: "Supplementary", value: "Ch 19 (Clean Go)", tone: "accent" }, { label: "Verify", value: "gofmt · vet · -race" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Rules များကို dogmatism အဖြစ်မဟုတ်ဘဲ production trade-off + refactoring test suite ဖြင့် စစ်ဆေးသည်" }],
+  },
 ];
 
 function GoBookRoadmapDiagram() {
   return (
     <DiagramStage
-      title="GoBookRoadmapDiagram — Go အခြေခံ (Ch 1–12) မှ Production Tasks API Backend (Ch 13–18)"
-      sectionRef="GO.1"
+      title="GoBookRoadmapDiagram — Core Go (Ch 1–18) နှင့် Supplementary Clean Go (Ch 19)"
+      sectionRef="GO.0"
       steps={GO_CORE_STEPS}
       renderDiagram={(step) => (
-        <svg viewBox="0 0 760 195" role="img" aria-label="Go book Part 1 core and Part 2 Tasks API backend architecture">
+        <svg viewBox="0 0 760 195" role="img" aria-label="Go course Core Ch 1-18 and Supplementary Ch 19 roadmap">
           {[
-            { t: "1. Core & Types", s: "Ch 1–5 · Slice/Struct", x: 20, hi: step === 0 },
-            { t: "2. Interface & Err", s: "Ch 6–8 · %w · internal/", x: 205, hi: step === 0 },
-            { t: "3. Concurrency/Test", s: "Ch 9–12 · -race · b.Loop", x: 390, hi: step === 0 },
-            { t: "4. Tasks Backend", s: "Ch 13–18 · pgx · Docker", x: 575, hi: step === 1 },
+            { t: "1. Core & Types", s: "Ch 1–5 · Slice/Struct", x: 10, hi: step === 0 },
+            { t: "2. Interface/Err", s: "Ch 6–8 · %w · internal/", x: 160, hi: step === 0 },
+            { t: "3. Concur/Test", s: "Ch 9–12 · -race · b.Loop", x: 310, hi: step === 0 },
+            { t: "4. Tasks API", s: "Ch 13–18 · pgx · Docker", x: 460, hi: step === 1 },
+            { t: "5. Clean Go", s: "Ch 19 · Supplementary", x: 610, hi: step === 2 },
           ].map((b, i) => (
             <g key={b.t} transform={`translate(${b.x}, 48)`}>
-              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
-              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
-              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
-              {i < 3 ? <line x1="165" y1="46" x2="185" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
+              <rect width="138" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <text x="69" y="34" textAnchor="middle" fontSize="11" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="69" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="9.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              {i < 4 ? <line x1="138" y1="46" x2="150" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
             </g>
           ))}
         </svg>
@@ -548,11 +558,15 @@ export const GO_COURSE: CourseTrack = {
       code: "GO.19",
       contentMdx: GoCh19,
       level: "Advanced",
-      titleEn: "Ch 19: Clean Code & Idiomatic Go Best Practices",
-      titleMy: "Naming & Stuttering, Early Return, Accept Interfaces/Return Structs, Clean Error Handling, Functional Options & Concurrency Hygiene",
-      summaryMy: "Go တွင် production code ကို ဖတ်ရလွယ်၊ ပြင်ရလွယ်၊ bug မဖြစ်အောင် Idiomatic Go / Clean Code ရေးနည်းမူများနှင့် review checklist။",
+      titleEn: "Ch 19 (Supplementary): Clean Code & Idiomatic Go Best Practices",
+      titleMy: "[Supplementary · Beyond Original Manuscript] Naming, Early Returns, Contextual Interface Trade-offs, Error Handling, DI, Goroutine Ownership & -race Scope",
+      summaryMy: "မူရင်း 18-chapter Go 1.24 စာအုပ်အပေါ် ထပ်ဆောင်းဖြည့်စွက်ထားသော Supplementary Chapter 19: Go production code ကို ဖတ်ရလွယ်၊ ပြင်ရလွယ်၊ bug ကင်းစေရန် contextual clean-code guidelines နှင့် refactoring lab။",
       deepDiveMy: [],
-      keyPointsMy: [],
+      keyPointsMy: [
+        "Apply Go naming, early returns, and consumer-side interfaces as contextual engineering trade-offs rather than rigid universal laws.",
+        "Ensure every goroutine has a clear owner and deterministic exit path (ctx.Done(), closed channel, or WaitGroup).",
+        "Remember that `go test -race` is a dynamic detector — it only catches races in code paths executed concurrently during tests.",
+      ],
     },
   ],
   traces: [
@@ -567,6 +581,20 @@ export const GO_COURSE: CourseTrack = {
           whyMy: "Tasks API backend တွင် race conditions နှင့် resource leaks မပါဝင်စေရန်။",
           verifyWith: "go vet ./... && go test -race -cover ./...",
           beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "trace.go.refactor",
+      command: "gofmt -l . && go vet ./... && go test -race -v ./...",
+      sectionRef: "GO.19",
+      steps: [
+        {
+          layer: "user",
+          whatMy: "Baseline test suite ကို အရင် run ပြီးနောက် legacy Go code ကို idiomatic naming, early return, `%w` error wrapping, consumer-side interface DI, `defer` cleanup, နှင့် bounded goroutine shutdown တို့ဖြင့် refactor လုပ်သည်။",
+          whyMy: "Behavior မပြောင်းဘဲ readability, testability, နှင့် concurrency safety တိုးတက်ကြောင်း automated tests ဖြင့် သက်သေပြရန်။",
+          verifyWith: "gofmt -l . && go vet ./... && go test -race -v ./...",
+          beyondBook: true,
         },
       ],
     },
@@ -591,7 +619,7 @@ export const GO_COURSE: CourseTrack = {
           predictPromptMy: "Go HTTP server တွင် `ReadHeaderTimeout`, `MaxBytesReader`, နှင့် `DisallowUnknownFields` အားလုံး ပါဝင်ကြောင်း `GO_API_HARDENED_OK` ထွက်မည်လား။",
           expect: [{ kind: "contains", value: "GO_API_HARDENED_OK", hintMy: "Slowloris timeout နှင့် strict JSON limits ပါဝင်ရမည်။" }],
           traceId: "trace.go.verify",
-          animation: { scene: "PathLookup", phases: ["shell-parse", "state-diff", "evidence"] },
+          animation: { scene: "GoHttpMiddleware2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_go_1"],
           capturedOn: "Rocky Linux 9/10",
           beyondBook: false,
@@ -621,6 +649,32 @@ export const GO_COURSE: CourseTrack = {
           cleanup: ["rm -rf /tmp/lt_go_2"],
           capturedOn: "Rocky Linux 9/10",
           beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LGO.3",
+      titleMy: "Ch 19 Clean Go Refactoring Lab: Naming, Early Returns, %w, Consumer Interface, DI & Goroutine Exit",
+      sectionRefs: ["GO.19"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LGO.3.1",
+          titleMy: "Baseline tests pass ဖြစ်နေသော intentionally poor Go service ကို Clean Go patterns ဖြင့် refactor လုပ်ပြီး `gofmt`, `go vet`, `go test -race` ဖြင့် behavior မပျက်ကြောင်း သက်သေပြပါ",
+          setup: "rm -rf /var/tmp/lt_go_ch19 && mkdir -p /var/tmp/lt_go_ch19 && cd /var/tmp/lt_go_ch19 && go mod init example.com/cleanlab && cat <<'EOF' > service.go\npackage cleanlab\nimport (\"errors\"; \"os\")\nvar GlobalStore = map[string]string{\"t1\": \"ship release\"}\nfunc GetData(id string, auditPath string) (string, error) {\n\tif id != \"\" {\n\t\tf, err := os.OpenFile(auditPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)\n\t\tif err == nil {\n\t\t\tf.WriteString(id + \"\\n\")\n\t\t\tv, ok := GlobalStore[id]\n\t\t\tif ok {\n\t\t\t\tgo func() { select {} }() // leaked goroutine!\n\t\t\t\tf.Close()\n\t\t\t\treturn v, nil\n\t\t\t} else {\n\t\t\t\tf.Close()\n\t\t\t\treturn \"\", errors.New(\"not found\")\n\t\t\t}\n\t\t} else {\n\t\t\treturn \"\", err\n\t\t}\n\t}\n\treturn \"\", errors.New(\"empty\")\n}\nEOF\ncat <<'EOF' > service_test.go\npackage cleanlab\nimport (\"context\"; \"errors\"; \"path/filepath\"; \"testing\")\nfunc TestServiceBehavior(t *testing.T) {\n\tp := filepath.Join(t.TempDir(), \"audit.log\")\n\tsvc := NewService(MapStore{\"t1\": \"ship release\"}, p)\n\tctx, cancel := context.WithCancel(context.Background())\n\tdefer cancel()\n\tgot, err := svc.TaskTitle(ctx, \"t1\")\n\tif err != nil || got != \"ship release\" { t.Fatalf(\"got (%q, %v), want ship release\", got, err) }\n\tif _, err := svc.TaskTitle(ctx, \"missing\"); !errors.Is(err, ErrNotFound) { t.Fatalf(\"want ErrNotFound, got %v\", err) }\n}\nEOF",
+          command: "cd /var/tmp/lt_go_ch19 && cat <<'EOF' > service.go\npackage cleanlab\nimport (\"context\"; \"errors\"; \"fmt\"; \"os\"; \"sync\")\nvar (ErrEmptyID = errors.New(\"empty task id\"); ErrNotFound = errors.New(\"task not found\"))\ntype TaskReader interface { Get(ctx context.Context, id string) (string, bool) }\ntype MapStore map[string]string\nfunc (m MapStore) Get(_ context.Context, id string) (string, bool) { v, ok := m[id]; return v, ok }\ntype Service struct { store TaskReader; auditPath string; wg sync.WaitGroup }\nfunc NewService(store TaskReader, auditPath string) *Service { return &Service{store: store, auditPath: auditPath} }\nfunc (s *Service) TaskTitle(ctx context.Context, id string) (string, error) {\n\tif id == \"\" { return \"\", ErrEmptyID }\n\tif err := ctx.Err(); err != nil { return \"\", fmt.Errorf(\"lookup %s: %w\", id, err) }\n\tf, err := os.OpenFile(s.auditPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)\n\tif err != nil { return \"\", fmt.Errorf(\"open audit %s: %w\", s.auditPath, err) }\n\tdefer f.Close()\n\tif _, err := f.WriteString(id + \"\\n\"); err != nil { return \"\", fmt.Errorf(\"write audit: %w\", err) }\n\tv, ok := s.store.Get(ctx, id)\n\tif !ok { return \"\", fmt.Errorf(\"task %s: %w\", id, ErrNotFound) }\n\tdone := make(chan struct{})\n\ts.wg.Add(1)\n\tgo func() { defer s.wg.Done(); select { case <-ctx.Done(): case <-done: } }()\n\tclose(done)\n\ts.wg.Wait()\n\treturn v, nil\n}\nEOF\ngofmt -s -w . && test -z \"$(gofmt -l .)\" && go vet ./... && go test -race -v ./... && echo 'GO_CH19_REFACTOR_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Refactor လုပ်ပြီး `gofmt`, `go vet`, နှင့် `go test -race -v ./...` run လျှင် behavior မပျက်ဘဲ `GO_CH19_REFACTOR_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "GO_CH19_REFACTOR_OK", hintMy: "gofmt clean, go vet clean, နှင့် go test -race PASS ဖြစ်ရမည်။" }],
+          traceId: "trace.go.refactor",
+          animation: { scene: "GoRefactorLifecycle2D", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /var/tmp/lt_go_ch19"],
+          capturedOn: "Rocky Linux 9/10 (Go 1.24)",
+          beyondBook: true,
         },
       ],
     },
@@ -749,6 +803,69 @@ export const GO_COURSE: CourseTrack = {
         "`main()` ထဲတွင် `if` statement မရေးနိုင်သောကြောင့်": "ရေးနိုင်သည်။",
         "`pgxpool` သည် `main()` ထဲတွင် compile မဖြစ်သောကြောင့်": "Compile ဖြစ်သော်လည်း `os.Exit` က deferred `pool.Close()` ကို ကျော်သွားမည်။",
         "`slog` သည် `run()` ထဲတွင်သာ အလုပ်လုပ်သောကြောင့်": "မည်သည့် function တွင်မဆို သုံးနိုင်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QGO.7",
+      type: "mcq",
+      conceptIds: ["go.cleancode.race-detector-scope"],
+      sectionRef: "GO.19",
+      promptMy: "CI pipeline တွင် `go test -race ./...` အားလုံး PASS ဖြစ်သွားပြီဆိုလျှင် production Go application သည် data race လုံးဝကင်းစင်ကြောင်း သက်သေပြနိုင်ပါသလား။",
+      options: [
+        "မပြနိုင်ပါ — Go race detector သည် dynamic runtime detector ဖြစ်၍ test အတွင်း တကယ် execute ဖြစ်သွားသော concurrent code paths များတွင်သာ race ကို ဖမ်းနိုင်သည်",
+        "ပြနိုင်သည် — compiler က source code တစ်ခုလုံးကို static proof ဖြင့် race-free အတည်ပြုပေးသည်",
+        "ပြနိုင်သည် — `-race` ဖွင့်လိုက်လျှင် mutex အလိုအလျောက် ထည့်ပေးသောကြောင့်",
+        "မပြနိုင်ပါ — `-race` သည် Windows တွင်သာ အလုပ်လုပ်သောကြောင့်"
+      ],
+      answer: "မပြနိုင်ပါ — Go race detector သည် dynamic runtime detector ဖြစ်၍ test အတွင်း တကယ် execute ဖြစ်သွားသော concurrent code paths များတွင်သာ race ကို ဖမ်းနိုင်သည်",
+      explainMy: "`go test -race` သည် execution-time memory access များကို စောင့်ကြည့်သော dynamic tool ဖြစ်၍ test coverage မရောက်သော branches သို့ concurrent interleaving မစမ်းထားသော paths များမှ race ကို မဖမ်းနိုင်ပါ။",
+      distractorWhyMy: {
+        "ပြနိုင်သည် — compiler က source code တစ်ခုလုံးကို static proof ဖြင့် race-free အတည်ပြုပေးသည်": "Static formal verifier မဟုတ်ပါ; runtime dynamic instrumentation ဖြစ်သည်။",
+        "ပြနိုင်သည် — `-race` ဖွင့်လိုက်လျှင် mutex အလိုအလျောက် ထည့်ပေးသောကြောင့်": "Mutex အလိုအလျောက် မထည့်ပေးပါ — race တွေ့လျှင် report ထုတ်၍ fail လုပ်ရုံသာ ဖြစ်သည်။",
+        "မပြနိုင်ပါ — `-race` သည် Windows တွင်သာ အလုပ်လုပ်သောကြောင့်": "Linux/macOS/Windows (amd64/arm64) အားလုံးတွင် အလုပ်လုပ်သည်။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QGO.8",
+      type: "mcq",
+      conceptIds: ["go.cleancode.interfaces-tradeoffs"],
+      sectionRef: "GO.19",
+      promptMy: "Go တွင် \"Accept interfaces, return structs\" guideline ကို ဘယ်အခြေအနေတွင် ချွင်းချက်အဖြစ် interface return ပြန်ခြင်းက မှန်ကန်သနည်း။",
+      options: [
+        "`error`, `io.ReadCloser`, `fs.FS`, သို့ `http.Handler` middleware ကဲ့သို့ unexported/multiple implementations များကို caller ထံမှ ဖုံးကွယ်ထားရန် လိုအပ်သည့် boundary များတွင်",
+        "Go တွင် struct ကို function မှ return ပြန်ခွင့် လုံးဝမရှိသောကြောင့်",
+        "Constructor တိုင်းသည် `any` (`interface{}`) ကိုသာ return ပြန်ရမည်ဖြစ်သောကြောင့်",
+        "Interface return ပြန်လျှင် memory allocation 0 ဖြစ်သွားသောကြောင့်"
+      ],
+      answer: "`error`, `io.ReadCloser`, `fs.FS`, သို့ `http.Handler` middleware ကဲ့သို့ unexported/multiple implementations များကို caller ထံမှ ဖုံးကွယ်ထားရန် လိုအပ်သည့် boundary များတွင်",
+      explainMy: "Guideline သည် decoupling နှင့် flexibility အတွက် ကောင်းသော်လည်း standard library (`error`, `context.Context`, `http.Handler`, `fs.FS`) ကဲ့သို့ polymorphic boundary များတွင် interface return ပြန်ခြင်းသည် idiomatic ဖြစ်သည်။",
+      distractorWhyMy: {
+        "Go တွင် struct ကို function မှ return ပြန်ခွင့် လုံးဝမရှိသောကြောင့်": "Concrete struct/pointer return ပြန်ခြင်းသည် Go တွင် အသုံးအများဆုံး ဖြစ်သည်။",
+        "Constructor တိုင်းသည် `any` (`interface{}`) ကိုသာ return ပြန်ရမည်ဖြစ်သောကြောင့်": "`any` သည် type safety ပျောက်စေ၍ ရှောင်ရသည်။",
+        "Interface return ပြန်လျှင် memory allocation 0 ဖြစ်သွားသောကြောင့်": "Interface boxing သည် heap escape/allocation ပိုဖြစ်စေတတ်သည်။"
+      },
+      difficulty: "deep",
+    },
+    {
+      id: "QGO.9",
+      type: "mcq",
+      conceptIds: ["go.cleancode.goroutine-ownership"],
+      sectionRef: "GO.19",
+      promptMy: "Clean Go concurrency & error handling တွင် အောက်ပါ practice နှစ်ခုအနက် မှန်ကန်သော တွဲစပ်မှုမှာ အဘယ်နည်း။",
+      options: [
+        "Goroutine တိုင်းတွင် deterministic exit path (`ctx.Done()`, channel close, သို့ `WaitGroup`) ရှိရမည် + Error ကို layer တိုင်း log+return နှစ်ခါမလုပ်ဘဲ wrap ပြီး boundary တွင် တစ်ခါသာ log/handle လုပ်ရမည်",
+        "Goroutine တိုင်းသည် `context.Context` မပါလျှင် compile error တက်သည် + Layer တိုင်းတွင် `slog.Error` ရိုက်ပြီး `return err` ထပ်လုပ်ရမည်",
+        "Goroutine များကို OS kernel က အလိုအလျောက် GC လုပ်ဖျက်ပေးသည် + Error ကို `_ = err` ဖြင့် စွန့်ပစ်ရမည်",
+        "Function တိုင်းကို line 40 အောက် အတင်းဖြတ်ပြီး `init()` ထဲတွင် global DB ချိတ်ထားရမည်"
+      ],
+      answer: "Goroutine တိုင်းတွင် deterministic exit path (`ctx.Done()`, channel close, သို့ `WaitGroup`) ရှိရမည် + Error ကို layer တိုင်း log+return နှစ်ခါမလုပ်ဘဲ wrap ပြီး boundary တွင် တစ်ခါသာ log/handle လုပ်ရမည်",
+      explainMy: "Goroutine leak မဖြစ်စေရန် clear ownership/exit mechanism လိုအပ်ပြီး (context တစ်ခုတည်းသာမက channel close/WaitGroup လည်း မှန်ကန်သည်)၊ duplicate log noise မဖြစ်စေရန် error ကို `%w` wrap ပြီး top boundary တွင် တစ်ခါသာ log လုပ်ရသည်။",
+      distractorWhyMy: {
+        "Goroutine တိုင်းသည် `context.Context` မပါလျှင် compile error တက်သည် + Layer တိုင်းတွင် `slog.Error` ရိုက်ပြီး `return err` ထပ်လုပ်ရမည်": "Compile error မတက်ပါ; layer တိုင်း log+return လုပ်လျှင် error တစ်ခုအတွက် log 4-5 ကြောင်း ထပ်ထွက်သည်။",
+        "Goroutine များကို OS kernel က အလိုအလျောက် GC လုပ်ဖျက်ပေးသည် + Error ကို `_ = err` ဖြင့် စွန့်ပစ်ရမည်": "Blocked goroutine များကို Go GC က မဖျက်ပေးပါ (memory leak ဖြစ်သည်)။",
+        "Function တိုင်းကို line 40 အောက် အတင်းဖြတ်ပြီး `init()` ထဲတွင် global DB ချိတ်ထားရမည်": "Rigid line limits နှင့် global `init()` side effects နှစ်ခုလုံးကို Clean Go တွင် ရှောင်ကြဉ်သည်။"
       },
       difficulty: "core",
     },

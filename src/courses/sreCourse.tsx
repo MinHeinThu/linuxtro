@@ -218,7 +218,7 @@ export const SRE_COURSE: CourseTrack = {
           predictPromptMy: "Cleaned JSON log ထဲတွင် `SECRET_JWT_999` လုံးဝမကျန်ဘဲ `[REDACTED]` ဖြစ်သွားကြောင်း `TELEMETRY_REDACTED_OK` ထွက်မည်လား။",
           expect: [{ kind: "contains", value: "TELEMETRY_REDACTED_OK", hintMy: "Seeded secret token ကို redact လုပ်ပြီးဖြစ်ရမည်။" }],
           traceId: "trace.sre.slo",
-          animation: { scene: "PathLookup", phases: ["shell-parse", "state-diff", "evidence"] },
+          animation: { scene: "SreTelemetrySlo2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_sre_1"],
           capturedOn: "Rocky Linux 9/10",
           beyondBook: false,
@@ -289,6 +289,48 @@ export const SRE_COURSE: CourseTrack = {
         "Monitoring alerts အားလုံး ပိတ်ပစ်ရန်": "Outages ကို မမြင်ရတော့ဘဲ ပိုဆိုးစေမည်။"
       },
       difficulty: "core",
+    },
+    {
+      id: "QS.4",
+      type: "mcq",
+      conceptIds: ["sre.monitoring.golden-signals"],
+      sectionRef: "S.1",
+      promptMy: "Google SRE **Four Golden Signals** တွင် ပါဝင်သော signals ၄ ခုနှင့် average latency ထက် p95/p99 tail latency ကို ဘာကြောင့် ဦးစားပေးကြည့်ရသနည်း။",
+      options: [
+        "Latency, Traffic, Errors, Saturation — average latency သည် slow outlier requests (1–5% users ခံစားနေရသော 3s timeout) ကို ဖုံးကွယ်ထားတတ်၍ p95/p99 percentiles ဖြင့်သာ မြင်နိုင်သည်",
+        "CPU, RAM, Disk, Uptime — average latency သည် အမြဲတမ်း အတိကျဆုံးဖြစ်သည်",
+        "Git commits, PR size, Lines of code, Build time",
+        "Firewall rules, SSH keys, TLS certs, DNS TTL"
+      ],
+      answer: "Latency, Traffic, Errors, Saturation — average latency သည် slow outlier requests (1–5% users ခံစားနေရသော 3s timeout) ကို ဖုံးကွယ်ထားတတ်၍ p95/p99 percentiles ဖြင့်သာ မြင်နိုင်သည်",
+      explainMy: "Requests 99% က 20ms ဖြစ်ပြီး 1% က 5,000ms ကြာနေလျှင် average သည် ~70ms သာ ပြနေမည်ဖြစ်သော်လည်း p99 latency က 5,000ms user pain ကို ချက်ချင်း ဖော်ထုတ်ပေးသည်။",
+      distractorWhyMy: {
+        "CPU, RAM, Disk, Uptime — average latency သည် အမြဲတမ်း အတိကျဆုံးဖြစ်သည်": "Host resource utilization သည် cause-based metric ဖြစ်ပြီး Golden Signals (user-facing symptoms) မဟုတ်ပါ။",
+        "Git commits, PR size, Lines of code, Build time": "Development activity metrics များသာ ဖြစ်သည်။",
+        "Firewall rules, SSH keys, TLS certs, DNS TTL": "Security/network configuration items များ ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QS.5",
+      type: "mcq",
+      conceptIds: ["sre.alerting.burn-rate"],
+      sectionRef: "S.5",
+      promptMy: "On-call engineer များ alert fatigue မဖြစ်စေရန် `CPU > 80% for 1m` paging alert အစား **Multi-Window SLO Burn-Rate Alerting** ကို ဘာကြောင့် သုံးသင့်သနည်း။",
+      options: [
+        "CPU မြင့်သော်လည်း user latency/error မထိခိုက်လျှင် ညဘက် page မလုပ်ဘဲ၊ error budget ကို မြန်မြန်ကုန်စေသည့် တကယ့် user-impacting outage (short + long window နှစ်ခုလုံး burn rate မြင့်မှ) တွင်သာ page လုပ်သောကြောင့်",
+        "Burn-rate alerts များသည် Prometheus မလိုဘဲ အလုပ်လုပ်သောကြောင့်",
+        "CPU > 80% သည် Linux server များတွင် ဘယ်တော့မှ မဖြစ်နိုင်သောကြောင့်",
+        "Error budget ကို အမြဲ 100% ဖြစ်အောင် အလိုအလျောက် ပြင်ပေးသောကြောင့်"
+      ],
+      answer: "CPU မြင့်သော်လည်း user latency/error မထိခိုက်လျှင် ညဘက် page မလုပ်ဘဲ၊ error budget ကို မြန်မြန်ကုန်စေသည့် တကယ့် user-impacting outage (short + long window နှစ်ခုလုံး burn rate မြင့်မှ) တွင်သာ page လုပ်သောကြောင့်",
+      explainMy: "Symptom-based multi-window burn-rate alerts (e.g., 5m & 1h burn rate > 14.4x) သည် fast detection နှင့် low false-positive rate နှစ်ခုလုံးကို တစ်ပြိုင်နက် ပေးစွမ်းသည်။",
+      distractorWhyMy: {
+        "Burn-rate alerts များသည် Prometheus မလိုဘဲ အလုပ်လုပ်သောကြောင့်": "Prometheus recording/alerting rules ဖြင့် တွက်ချက်လေ့ရှိသည်။",
+        "CPU > 80% သည် Linux server များတွင် ဘယ်တော့မှ မဖြစ်နိုင်သောကြောင့်": "Batch jobs/GC spikes များတွင် ခဏတာ မြင့်တတ်ပြီး user impact မရှိဘဲ noisy page ဖြစ်စေတတ်သည်။",
+        "Error budget ကို အမြဲ 100% ဖြစ်အောင် အလိုအလျောက် ပြင်ပေးသောကြောင့်": "Alerting သည် outage ကို ဖော်ထုတ်ပေးရုံသာဖြစ်ပြီး auto-fix မဟုတ်ပါ။"
+      },
+      difficulty: "deep",
     },
   ],
   mockExam: {

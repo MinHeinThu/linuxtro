@@ -1,128 +1,94 @@
-# Linuxtro — *How Linux Works* Interactive Study Site
+# Linuxtro — Interactive Linux, DevOps, Cloud, SRE & Go Study Platform
 
-*How Linux Works* (3rd Edition — Brian Ward, No Starch Press 2021) စာအုပ်ကို Chapter 0 (Preface) မှ Chapter 17 (Virtualization) အထိ အစအဆုံး မကျန်ဘဲ လက်တွေ့ကျကျ သင်ယူနိုင်ရန် တည်ဆောက်ထားသော **Static Interactive Study Website** ဖြစ်ပါသည်။
+Static interactive study platform built for deep, hands-on engineering mastery in **Burmese (Noto Sans Myanmar Unicode)** with **English technical terminology** and **English Blind Mock Exams**.
 
-- **Owner:** Kio (`MinHeinThu/linuxtro`)
-- **Host:** GitHub Pages (`https://minheinthu.github.io/linuxtro/` — static only, no backend)
-- **Lab Target Distro:** **Rocky Linux** (RHEL family — `dnf`, `systemd`, loop devices, SELinux/firewalld awareness)
-- **Authoritative Content Source:** Local `dokumen 1.pdf` (*How Linux Works*, 3rd Edition) — **gitignored, never committed**
-
----
-
-## Core Philosophy & Golden Rules
-
-1. **Book Fidelity (`checklist.json` + `dokumen 1.pdf`):**
-   - အခန်းတိုင်း၏ `checklist.json` ထဲရှိ section/concept တိုင်းကို ဖုံးလွှမ်းရမည် (`scripts/check-coverage.ts` fail ဖြစ်လျှင် build မတက်စေရ)။
-   - မသေချာသည့် အချက်အလက်တိုင်းကို `dokumen 1.pdf` မှ တိုက်ရိုက်စစ်ဆေးမည်။
-2. **Preserve Author Core Values (Don't Over-Compact Burmese):**
-   - ရှင်းလင်းချက်များကို **မြန်မာဘာသာ (Noto Sans Myanmar Unicode)** ဖြင့် ရေးသားပြီး Technical Term များ (`kernel`, `process`, `inode`, `mount`, `syscall`, `daemon`, `UUID`, `cgroup` စသည်) ကို English အတိုင်း ထားမည်။
-   - မြန်မာလို ရေးသားရာတွင် မလိုအပ်ဘဲ အတိုချုံး (compact) မပစ်ဘဲ Brian Ward ၏ မူရင်း mental model၊ အကြောင်းရင်း ("why")၊ nuance နှင့် architecture philosophy များ မပျောက်ပျက်အောင် ပြည့်ပြည့်စုံစုံ ရေးသားမည်။
-3. **Copyright & Clean Repo:**
-   - စာအုပ်စာသားနှင့် Figure များကို တိုက်ရိုက်မကူးဘဲ ကိုယ်ပိုင်စကားဖြင့် ပြန်ရေး၍ diagram များကို ကိုယ်ပိုင်ဒီဇိုင်းဖြင့် ဆွဲမည်။
-   - စာအုပ် PDF (`dokumen 1.pdf`, `source/`, `*.pdf`) ကို `.gitignore` ဖြင့် ကာကွယ်ထားပြီး GitHub သို့ မည်သည့်အခါမျှ commit မလုပ်ရ။
-4. **`[Beyond book]` Separation:**
-   - စာအုပ်တွင် မပါဝင်ဘဲ ဖြည့်စွက်သည့် အကြောင်းအရာများ (ဥပမာ Rocky Linux package hints, modern alternatives, safe loop-device steps) ကို `beyondBook: true` + UI badge ဖြင့် ရှင်းရှင်းလင်းလင်း ခွဲပြမည်။
-5. **Lab Safety & Real VM Outputs (Rocky Linux):**
-   - Disk/Partition/LVM lab များကို **loop device (`/dev/loop*`)** ပေါ်တွင်သာ run ရမည် (`/dev/sd*` သို့မဟုတ် `/dev/nvme*` ကို ထိခွင့်မပြု)။
-   - `/etc/fstab` ကဲ့သို့ system file ပြင်သည့် lab တိုင်းတွင် backup + restore/cleanup ပါရမည်။
-   - Expected output များကို Rocky Linux VM တွင် တကယ် run ၍ `capturedOn` မှတ်တမ်းတင်မည် (Tier C သို့မဟုတ် environment မထောက်ပံ့လျှင် `simulated-only` အဖြစ် ပြသမည်)။
-6. **6 Pillars per Chapter:**
-   1. **Explanation** (Burmese + English technical terms + `<Warning>`)
-   2. **3D Visualization** (`react-three-fiber`, mobile auto-downgrade + 2D fallback)
-   3. **2D Step-by-Step Animation** (SVG + Framer Motion)
-   4. **Rocky Linux Lab** (8-step interactive flow: Brief → Predict → Run → Paste → Validate → Animate → Break it → Reflect)
-   5. **Lab Animation** (`TraceReplay` + `StepPlayer` + Level 2 `StraceImporter`)
-   6. **Quiz** (`core`/`deep`, `distractorWhyMy` feedback, Spaced Repetition)
+- **Owner & Repo:** Kio (`MinHeinThu/linuxtro`)
+- **Production Host:** Cloudflare Pages (`https://linuxtro.pages.dev/` — static only, `base: "/"`, `public/_headers` security headers, no backend)
+- **Lab Target Distro:** **Rocky Linux 9/10** (RHEL family — `dnf`, `systemd`, loop devices, SELinux, `firewalld`, `podman`)
+- **Local Reference Sources (Gitignored, never committed):**
+  - `dokumen 1.pdf` — *How Linux Works* (3rd Edition, Brian Ward)
+  - `Go လေ့လာရန် စာအုပ် — အခြေခံမှ Backend အထိ.md` — Go 1.24 Core Book (Chapters 1–18; Chapter 19 Clean Code is supplementary)
 
 ---
 
-## Tech Stack & Design System
+## Single Source of Truth — Tech Stack & Architecture
 
-- **Frontend:** Vite + React 19 + TypeScript (strict) + MDX (`HashRouter` for GitHub Pages)
-- **2D / 3D:** Designed-to-Scale `DiagramStage` (architectural block SVGs), `three` + `@react-three/fiber` + `@react-three/drei` (lazy-loaded + 2D fallback + mobile auto-downgrade)
-- **State & Validation:** Zustand (`localStorage` + Zod-validated JSON export/import), Zod schemas, `tsx`
-- **Tests & CI:** Vitest + `@testing-library/react` + GitHub Actions → GitHub Pages
-- **UI/UX Source of Truth ([preview.html](./preview.html)):** Flat Systems Monograph light/dark palette (`#faf8f4` / `#111214`), zero box-shadow on page UI, zero thick left border on callouts, collapsible left chapter sidebar with full-width mode when hidden, unboxed reading prose, and minimal visual controls (`Replay`, `Play/Pause`, `Back`/`Next`, horizontal step rail).
+Aligned with [AGENTS.md](./AGENTS.md), [package.json](./package.json), [preview.html](./preview.html), and [src/styles/tokens.css](./src/styles/tokens.css):
 
----
-
-## Project Structure
-
-```text
-linuxtro/
-├── .gitignore                        # Excludes dokumen 1.pdf, source/, *.pdf, node_modules/, dist/
-├── AGENTS.md                         # Authoritative architecture, rules & chapter specs
-├── README.md                         # Project overview, structure, rules & workflow
-├── tasks-list.md                     # Task-by-task roadmap with Conventional Commit messages
-├── preview.html                      # Authoritative UI/UX design source of truth (Light/Dark + collapsible sidebar)
-├── package.json                      # Scripts & dependencies (Phase 0)
-├── tsconfig.json                     # TypeScript strict configuration
-├── vite.config.ts                    # Vite + MDX + React (`base: "/linuxtro/"`)
-├── .github/
-│   └── workflows/
-│       └── deploy.yml                # CI: test:content → build → deploy GitHub Pages
-├── scripts/
-│   ├── check-coverage.ts             # Verifies every checklist.json section has ≥1 concept
-│   ├── validate-content.ts           # Zod parse + cross-ref + safety checks (/dev/loop*, warnings)
-│   └── lab-preflight/
-│       └── check.sh                  # Rocky Linux VM capability check (losetup, strace, systemd, netns, podman/docker)
-└── src/
-    ├── styles/
-    │   └── tokens.css                # Light & Dark mode design tokens (Systems Monograph palette)
-    ├── schema/                       # Strict Zod contracts (§5)
-    │   ├── concept.ts
-    │   ├── trace.ts
-    │   ├── lab.ts
-    │   ├── quiz.ts
-    │   ├── chapter.ts
-    │   └── scene.ts
-    ├── components/                   # Shared UI primitives (Warning, BeyondBook, SectionRef, TermTooltip, ThemeToggle)
-    ├── engine/
-    │   ├── StepPlayer/               # Play/Pause/Step/Speed + keyboard shortcuts + reduced-motion
-    │   ├── registry/                 # SceneMeta registry & phase compatibility checker
-    │   ├── scenes2d/                 # Shared 2D animated diagrams (SVG + Framer Motion)
-    │   ├── scenes3d/                 # KernelStackScene, LayerHighlight, 2D fallback wrapper
-    │   ├── lab/                      # LabRunner, OutputValidator, TraceReplay, StraceImporter
-    │   ├── quiz/                     # QuizEngine, SpacedRepetition
-    │   └── store/                    # ProgressStore (Zustand + localStorage + JSON export/import)
-    └── chapters/
-        ├── ch00-preface/
-        ├── ch01-big-picture/
-        ├── ...
-        ├── ch04-disks-and-filesystems/  # Gold Standard template chapter
-        │   ├── chapter.meta.json
-        │   ├── checklist.json
-        │   ├── content.mdx
-        │   ├── concepts.json
-        │   ├── traces.json
-        │   ├── labs.json
-        │   ├── quiz.json
-        │   └── scenes.tsx
-        └── ch17-virtualization/
-```
+- **Runtime & Build:** Node `>=22` (`.nvmrc` = `22`), Vite 6, React 19, TypeScript (strict), MDX (`@mdx-js/rollup`, `@mdx-js/react`), `react-router-dom` (`HashRouter`)
+- **2D Visualizations & Animations:** Custom Designed-to-Scale `DiagramStage` (architectural block SVGs + `StepPlayer` keyboard/reduced-motion playback). **No `framer-motion` dependency.**
+- **3D Visualizations:** `three` + `@react-three/fiber` + `@react-three/drei` (lazy-loaded with 2D fallback and mobile auto-downgrade)
+- **State & Progress:** `zustand` persisted in `localStorage` with Zod-validated JSON export/import and **course-isolated** concept/quiz tracking (`src/courses/concepts.ts`)
+- **Design System ([preview.html](./preview.html) & `src/styles/tokens.css`):** Flat Systems Monograph palette (Light `#faf8f4` / Dark `#111214`), zero box-shadow on page UI, collapsible left sidebar (auto-hides horizontal course links into the sidebar at `<=1080px`), `prefers-reduced-motion` support
+- **Testing & Validation:** `vitest` + `@testing-library/react` + `tsx` (`scripts/check-coverage.ts`, `scripts/validate-content.ts`)
 
 ---
 
-## Planned Scripts (Phase 0–1)
+## Curriculum Overview (10 Courses · 12 English Mock Exams)
+
+1. **01. Linux** (`ch00`–`ch17`, 417 concepts, 139 labs, 342 quizzes, 3 Mock Exams)
+2. **02. Git** (`gitCourse.tsx` + 1 Mock Exam)
+3. **03. Docker & Podman** (`dockerCourse.tsx` + 1 Mock Exam)
+4. **04. CI/CD & Supply-Chain Security** (`cicdCourse.tsx` + 1 Mock Exam)
+5. **05. AWS Cloud Architecture & Security** (`awsCourse.tsx` + 1 Mock Exam)
+6. **06. Infrastructure as Code (Terraform)** (`iacCourse.tsx` + 1 Mock Exam)
+7. **07. Kubernetes & GitOps** (`k8sCourse.tsx` + 1 Mock Exam)
+8. **08. SRE & Observability** (`sreCourse.tsx` + 1 Mock Exam)
+9. **09. Go** (Core Chapters 1–18 from Go 1.24 book + Supplementary Chapter 19 Clean Code & Refactoring Lab + 1 Mock Exam)
+10. **10. Capstone** (Milestones C1–C6 + 1 Cold-Fix Mock Exam)
+
+---
+
+## Development & Verification Workflow
 
 ```bash
-npm run dev            # Start local Vite dev server
-npm run test:content   # Run check-coverage + validate-content (Zod & safety checks)
-npm run build          # Typecheck + content validation + Vite production build
-npm run test:e2e       # Playwright smoke & accessibility tests
+# Requires Node 22+ (see .nvmrc)
+npm ci
+npm run dev            # Local Vite dev server
+npm run typecheck      # TypeScript strict check
+npm run test:content   # Linux checklist coverage + Zod/safety/course-concept/scene validation
+npm test               # Vitest unit & integration suite
+npm run build          # Production build into dist/ (base: "/")
 ```
 
 ---
 
-## Git Commit Convention
+## Cloudflare Pages Deployment Strategy
 
-Every task in [tasks-list.md](./tasks-list.md) maps to a **Conventional Commit** message so repository history stays structured and auditable:
+Responsibility is split cleanly to avoid duplicate production deployments:
 
-- `chore(repo): ...` — Gitignore, tooling, dependencies, CI setup
-- `docs(project): ...` — README, task lists, documentation
-- `feat(ui): ...` — UI/UX design tokens, layout shell, theme toggle, components
-- `feat(schema): ...` — Zod schemas and content validation scripts
-- `feat(engine): ...` — StepPlayer, LabRunner, TraceReplay, QuizEngine, 3D/2D scenes
-- `feat(ch04): ...` — Chapter-specific content, checklist, labs, traces, scenes, and quizzes
-- `test(e2e): ...` — Unit, content, and Playwright tests
-- `fix(...): ...` — Bug fixes or schema/content corrections
+1. **Cloudflare Pages Git Integration (Production & PR Previews):**
+   - Production branch: `main`
+   - Root directory: `/`
+   - Build command: `npm run build`
+   - Build output directory: `dist`
+   - Environment variable: `NODE_VERSION=22`
+   - Security headers served automatically from `public/_headers`.
+2. **GitHub Actions (`.github/workflows/deploy.yml` — CI Only):**
+   - Runs on push/PR to `main` on Node 22: `npm ci`, `npm run typecheck`, `npm run test:content`, `npm test`, `npm run build`.
+   - Does **not** deploy to GitHub Pages.
+3. **Wrangler CLI (Local Dev, Preview Branches, or Manual Fallback):**
+   ```bash
+   # Local preview with Cloudflare Pages _headers
+   npx wrangler pages dev dist
+
+   # Safe preview branch deployment (never collides with production)
+   npx wrangler pages deploy dist --project-name=linuxtro --branch=preview-check
+
+   # Manual production deploy ONLY when Cloudflare Git auto-deploy is disabled
+   npx wrangler pages deploy dist --project-name=linuxtro --branch=main
+   ```
+
+---
+
+## Repeatable Rocky Linux 9.x Lab Verification Procedure
+
+Labs labeled `pending owner VM verification` or `Simulated (pending real Rocky Linux 9.x VM capture)` must keep that status until real VM evidence is collected:
+
+1. Provision a **disposable Rocky Linux 9.x VM** (never run `needs-root` or `loop-device-only` labs on a production host).
+2. Run the read-only capability check:
+   ```bash
+   bash scripts/lab-preflight/check.sh
+   ```
+3. Execute each lab's `setup` → `command` → `cleanup` in order, verifying expected output and confirming zero leftover loop devices (`losetup -a`), mounts (`findmnt`), temporary systemd units (`/run/systemd/system/lt-*`), or backing files (`/var/tmp/lt_*`).
+4. Record the tested OS and kernel version (`cat /etc/os-release && uname -r`) in `capturedOn` only after actual execution succeeds. Do not fabricate outputs.

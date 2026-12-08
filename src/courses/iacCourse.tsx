@@ -209,7 +209,7 @@ export const IAC_COURSE: CourseTrack = {
           predictPromptMy: "S3 remote backend တွင် `encrypt = true`, `use_lockfile = true` ပါပြီး `0.0.0.0/0` SSH exposure မရှိတော့ကြောင်း `TF_HARDENED_OK` ထွက်မည်လား။",
           expect: [{ kind: "contains", value: "TF_HARDENED_OK", hintMy: "Encrypted S3 backend နှင့် scoped ingress ဖြစ်ရမည်။" }],
           traceId: "trace.iac.audit",
-          animation: { scene: "PathLookup", phases: ["shell-parse", "state-diff", "evidence"] },
+          animation: { scene: "TerraformStateFlow2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_tf_1"],
           capturedOn: "Rocky Linux 9/10",
           beyondBook: false,
@@ -301,6 +301,48 @@ export const IAC_COURSE: CourseTrack = {
         "DNS Spoofing — `dig` ဖြင့် ဖမ်းယူသည်": "DNS attack နှင့် မဆိုင်ပါ။"
       },
       difficulty: "core",
+    },
+    {
+      id: "QTF.5",
+      type: "mcq",
+      conceptIds: ["iac.workflow.saved-plan"],
+      sectionRef: "TF.1",
+      promptMy: "Production CI/CD pipeline တွင် `terraform apply -auto-approve` တိုက်ရိုက်မrun ဘဲ `terraform plan -out=tfplan` ဖြင့် saved plan ကို review ပြီးမှ `terraform apply tfplan` run ရခြင်း၏ အဓိကအကြောင်းရင်းမှာ အဘယ်နည်း။",
+      options: [
+        "Reviewer ခွင့်ပြုထားသော အတိအကျ changes များကိုသာ apply လုပ်စေရန်နှင့် plan နှင့် apply ကြား unexpected infra/state ပြောင်းလဲမှုကြောင့် မရည်ရွယ်သော destroy မဖြစ်စေရန်",
+        "`terraform apply` သည် `-out` file မပါလျှင် လုံးဝ အလုပ်မလုပ်သောကြောင့်",
+        "Saved plan ဖိုင်သည် AWS costs ကို 50% လျှော့ချပေးသောကြောင့်",
+        "State file ကို ဖျက်ပစ်နိုင်ရန်"
+      ],
+      answer: "Reviewer ခွင့်ပြုထားသော အတိအကျ changes များကိုသာ apply လုပ်စေရန်နှင့် plan နှင့် apply ကြား unexpected infra/state ပြောင်းလဲမှုကြောင့် မရည်ရွယ်သော destroy မဖြစ်စေရန်",
+      explainMy: "Saved plan binary သည် review ပြီးသား exact action graph ကို lock လုပ်ထားသဖြင့် plan နှင့် apply ကြား live drift သို့ concurrent PR ကြောင့် မမျှော်လင့်သော resource replacement ဖြစ်ခြင်းကို ကာကွယ်သည်။",
+      distractorWhyMy: {
+        "`terraform apply` သည် `-out` file မပါလျှင် လုံးဝ အလုပ်မလုပ်သောကြောင့်": "Interactive apply လုပ်နိုင်သော်လည်း CI တွင် plan-to-apply mismatch ဖြစ်နိုင်သည်။",
+        "Saved plan ဖိုင်သည် AWS costs ကို 50% လျှော့ချပေးသောကြောင့်": "Cloud pricing နှင့် မဆိုင်ပါ။",
+        "State file ကို ဖျက်ပစ်နိုင်ရန်": "State file ကို မဖျက်ပါ။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QTF.6",
+      type: "mcq",
+      conceptIds: ["iac.modules.version-pinning"],
+      sectionRef: "TF.4",
+      promptMy: "Third-party Terraform module တစ်ခုကို `source = \"git::https://github.com/org/vpc.git?ref=main\"` ဟု ရေးထားခြင်းသည် production supply-chain အတွက် ဘာကြောင့် အန္တရာယ်ရှိပြီး မည်သို့ ပြင်ဆင်သင့်သနည်း။",
+      options: [
+        "`main` branch သည် mutable ဖြစ်၍ upstream breaking change သို့ malicious commit ဝင်လျှင် နောက် `terraform init -upgrade` တွင် အလိုအလျောက် ပါလာနိုင်သည် — immutable commit SHA သို့ registry exact version (`version = \"5.8.1\"`) ဖြင့် pin ရမည်",
+        "Git HTTPS URL များကို Terraform က မပံ့ပိုးသောကြောင့်",
+        "Module တိုင်းကို local folder ထဲ copy-paste လုပ်မှသာ compile ဖြစ်သောကြောင့်",
+        "`?ref=main` သည် state locking ကို ပိတ်ပစ်သောကြောင့်"
+      ],
+      answer: "`main` branch သည် mutable ဖြစ်၍ upstream breaking change သို့ malicious commit ဝင်လျှင် နောက် `terraform init -upgrade` တွင် အလိုအလျောက် ပါလာနိုင်သည် — immutable commit SHA သို့ registry exact version (`version = \"5.8.1\"`) ဖြင့် pin ရမည်",
+      explainMy: "Mutable branch/tag refs များသည် supply-chain tamper သို့ breaking release risk ရှိ၍ immutable commit SHA သို့ exact registry version + `.terraform.lock.hcl` ဖြင့် ထိန်းချုပ်ရသည်။",
+      distractorWhyMy: {
+        "Git HTTPS URL များကို Terraform က မပံ့ပိုးသောကြောင့်": "Terraform သည် Git HTTPS/SSH module sources ကို ပံ့ပိုးသည်။",
+        "Module တိုင်းကို local folder ထဲ copy-paste လုပ်မှသာ compile ဖြစ်သောကြောင့်": "Remote registry/Git modules ကို version-pinned ဖြင့် သုံးနိုင်သည်။",
+        "`?ref=main` သည် state locking ကို ပိတ်ပစ်သောကြောင့်": "State locking နှင့် မဆိုင်ပါ။"
+      },
+      difficulty: "deep",
     },
   ],
   mockExam: {

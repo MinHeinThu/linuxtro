@@ -4,7 +4,7 @@
 
 - **Reference Book & Content Source of Truth:** *How Linux Works*, 3rd Edition — Brian Ward (No Starch Press, 2021). Local `dokumen 1.pdf` (**gitignored, never commit**). TOC, section depth, warnings, and author mental models မသေချာတိုင်း `dokumen 1.pdf` ကို တိုက်ရိုက်စစ်ပြီးမှ ရေးပါ။
 - **UI/UX Source of Truth:** [preview.html](./preview.html) — Systems Monograph light/dark palette (`#faf8f4` / `#111214`), flat UI (zero box-shadow on cards/buttons/sidebar, zero thick left border on callouts), collapsible left chapter sidebar with full-width reading mode when hidden, unboxed reading prose, and Designed-to-Scale split visual stages (`https://designed-to-scale.vercel.app/#/latency-throughput/1`) using **architectural block-like nodes inside SVG diagrams**.
-- **Owner & Repo:** Kio — `MinHeinThu/linuxtro` (GitHub Pages static site, `base: "/linuxtro/"`, no backend).
+- **Owner & Repo:** Kio — `MinHeinThu/linuxtro` (Cloudflare Pages static site at `https://linuxtro.pages.dev/`, `base: "/"`, no backend).
 - **Lab Target Distro:** **Rocky Linux** (RHEL family — `dnf`, `systemd`, loop devices, SELinux/firewalld awareness). Website ထဲတွင် Linux မ run ပါ; Owner ၏ Rocky Linux VM တွင် run ပါမည်။
 
 ---
@@ -82,7 +82,7 @@ Chapter 0 (Preface) မှ Chapter 17 (Virtualization) အထိ မကျန်
 
 ## 4. Tech Stack & Repo Layout
 
-- **Stack:** Vite + React 19 + TypeScript (strict) + MDX (`@mdx-js/rollup`), `react-router-dom` (`HashRouter`), `zustand`, `zod`, `three` + `@react-three/fiber` + `@react-three/drei`, `vitest` + `@testing-library/react`, `tsx`, GitHub Actions → GitHub Pages. *(No `xterm.js`, no `framer-motion` bloat.)*
+- **Stack:** Vite 6 + React 19 + TypeScript (strict) + MDX (`@mdx-js/rollup`), `react-router-dom` (`HashRouter`), `zustand`, `zod`, `three` + `@react-three/fiber` + `@react-three/drei`, `vitest` + `@testing-library/react`, `tsx`, Node 22+, GitHub Actions (CI only) + Cloudflare Pages (production hosting with `public/_headers` security headers). *(No `xterm.js`, no `framer-motion`.)*
 
 ```text
 linuxtro/
@@ -173,7 +173,9 @@ Authoritative TypeScript/Zod schemas live in `src/schema/` (`concept.ts`, `trace
 
 ---
 
-## 9. CI/CD Deployment
+## 9. CI/CD & Cloudflare Pages Deployment
 
-`.github/workflows/deploy.yml` runs on push to `main`:
-`npm ci` → `npm run typecheck` → `npm run test:content` → `npm test` → `npm run build` → deploy `dist/` to GitHub Pages (`base: "/linuxtro/"`).
+- **Production Host:** Cloudflare Pages (`https://linuxtro.pages.dev/`, `base: "/"`, build output `dist/`, Node `22`, security headers in `public/_headers`).
+- **Cloudflare Git Integration:** Handles automatic production deployments from `main` (Root directory: `/`, Build command: `npm run build`, Output directory: `dist`, Environment variable: `NODE_VERSION=22`) and branch preview deployments.
+- **GitHub Actions (`.github/workflows/deploy.yml`):** **CI only** on push/PR to `main` (Node 22): `npm ci` → `npm run typecheck` → `npm run test:content` → `npm test` → `npm run build`. No competing GitHub Pages deployment.
+- **Wrangler CLI:** Used for local Pages testing (`npx wrangler pages dev dist`), preview branch deployments (`npx wrangler pages deploy dist --project-name=linuxtro --branch=preview-<name>`), or manual production deployment (`--branch=main`) **only when** Cloudflare automatic Git production deployment is disabled (to avoid duplicate production deploys).

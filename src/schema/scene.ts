@@ -9,6 +9,7 @@ export const SceneMeta = z
     id: z.string().min(1),
     kind: z.enum(["2d", "3d"]),
     chapter: z.number().int().min(0).max(17),
+    courseId: z.string().min(1).optional(),
     layers: z.array(Layer).default([]),
     supportsPhases: z.array(Phase).min(1),
     descriptionMy: z.string().min(1), // R9 — text description
