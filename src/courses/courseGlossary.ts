@@ -614,7 +614,62 @@ export const COURSE_GLOSSARY: GlossaryEntry[] = [
   {
     term: "Reconcile Loop",
     meaningMy: "Kubernetes controllers များက desired state (spec) နှင့် actual cluster state ကို အဆက်မပြတ် နှိုင်းယှဉ်ပြုပြင်ပေးသော Go control loop။",
+    sectionRef: "GO.18",
+  },
+  {
+    term: "Zero Value",
+    meaningMy: "Go တွင် variable ကို တန်ဖိုးမထည့်ဘဲ ကြေညာလျှင် compiler က အလိုအလျောက် ပေးသော default တန်ဖိုး (`0`, `false`, `\"\"`, `nil`)။",
+    sectionRef: "GO.2",
+  },
+  {
+    term: "Slice",
+    meaningMy: "Go ၏ dynamic view type — အတွင်း၌ `(ptr, len, cap)` header ၃ ခုသာ ပါဝင်ပြီး underlying array ကို ညွှန်ပြသည်။",
+    sectionRef: "GO.4",
+  },
+  {
+    term: "Escape Analysis",
+    meaningMy: "Local variable pointer ကို function ပြင်ပသို့ return ပြန်လျှင် Go compiler က stack အစား heap ပေါ် အလိုအလျောက် ထားပေးသော နည်းစနစ်။",
+    sectionRef: "GO.4",
+  },
+  {
+    term: "Implicit Satisfaction",
+    meaningMy: "Go တွင် `implements` keyword မရေးရဘဲ type တစ်ခု၌ interface ၏ methods အားလုံး ရှိရုံဖြင့် အလိုအလျောက် interface ကိုက်ညီသွားခြင်း။",
+    sectionRef: "GO.6",
+  },
+  {
+    term: "Sentinel Error",
+    meaningMy: "`var ErrNotFound = errors.New(...)` ကဲ့သို့ package level တွင် ကြိုတင်ကြေညာထားပြီး `errors.Is` ဖြင့် စစ်ဆေးသော error တန်ဖိုး။",
     sectionRef: "GO.7",
+  },
+  {
+    term: "WaitGroup",
+    meaningMy: "`sync.WaitGroup` — goroutines များ အားလုံး ပြီးဆုံးသည်အထိ `Add(1)` / `Done()` / `Wait()` ဖြင့် စောင့်ဆိုင်းပေးသော counter။",
+    sectionRef: "GO.9",
+  },
+  {
+    term: "Mutex",
+    meaningMy: "`sync.Mutex` (Mutual Exclusion) — goroutines များ shared data ကို တစ်ပြိုင်နက် မပြင်နိုင်အောင် `Lock()` / `defer Unlock()` ဖြင့် ကာကွယ်သော သော့။",
+    sectionRef: "GO.10",
+  },
+  {
+    term: "Slowloris",
+    meaningMy: "Client က HTTP request headers/bytes များကို အလွန်နှေးနှေး ပို့၍ server connections အားလုံး ပြည့်သွားအောင် တိုက်ခိုက်သော DoS attack (`ReadHeaderTimeout` ဖြင့် ကာကွယ်ရသည်)။",
+    sectionRef: "GO.13",
+  },
+  {
+    term: "slog",
+    meaningMy: "Go 1.21+ standard library (`log/slog`) ၏ structured JSON/Text logging package — production တွင် `NewJSONHandler(os.Stdout, nil)` ဖြင့် သုံးသည်။",
+    sectionRef: "GO.17",
+  },
+  {
+    term: "Graceful Shutdown",
+    meaningMy: "`SIGTERM`/`SIGINT` ရချိန် request အသစ်များ လက်မခံတော့ဘဲ လုပ်လက်စ requests များ ပြီးဆုံးမှ `srv.Shutdown(shutCtx)` ဖြင့် server ကို စနစ်တကျ ပိတ်ခြင်း။",
+    sectionRef: "GO.17",
+  },
+  {
+    term: "Distroless",
+    meaningMy: "Shell (`/bin/sh`) နှင့် package manager လုံးဝမပါဘဲ static compiled Go binary တစ်ခုတည်းသာ run သော အလွန်သေးငယ်ပြီး လုံခြုံသော container base image။",
+    sectionRef: "GO.18",
   },
 
   // ── 10. Capstone ──

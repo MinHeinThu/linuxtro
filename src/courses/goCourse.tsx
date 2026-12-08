@@ -1,40 +1,40 @@
 import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
 import type { CourseTrack } from "./types";
 
-const GO_STEPS: DiagramStageStep[] = [
+const GO_CORE_STEPS: DiagramStageStep[] = [
   {
-    shortLabel: "1. TCP → HTTP/1.1",
-    tag: "PROTOCOL UP",
+    shortLabel: "1. Part 1: Go Core (Ch 1–12)",
+    tag: "GO 1.24",
     tagTone: "accent",
-    heading: "TCP Byte Stream (Partial Reads + Deadlines) → net/http Server (Timeouts + Bounded JSON)",
-    bodyMy: "TCP သည် message boundary မရှိသော byte stream ဖြစ်သည်။ Go `net/http` server တွင် `ReadTimeout`, `WriteTimeout`, `http.MaxBytesReader`, နှင့် `DisallowUnknownFields()` ဖြင့် untrusted input ကို ကာကွယ်သည်။",
-    kpis: [{ label: "Stdlib", value: "net + net/http" }, { label: "Safety", value: "Bounded + Timeouts", tone: "accent" }],
-    diffs: [{ kind: "add", symbol: "+", text: "Framework မလိုဘဲ Go standard library ဖြင့် production-grade sidecar & HTTP API ရေးနိုင်သည်" }],
+    heading: "Single Binary · Zero Values · Slices/Maps · Interfaces · Errors · Goroutines · Testing",
+    bodyMy: "Go သည် ရိုးရှင်းမှု (Simplicity), ထင်ရှားစွာ error ကိုင်တွယ်မှု (`if err != nil`), နှင့် language-level Concurrency (**Goroutine** + **Channel**) ဟူသော မူ ၃ ချက်ပေါ် တည်ဆောက်ထားသည်။",
+    kpis: [{ label: "Part 1", value: "Ch 1–12 (Core)" }, { label: "Toolchain", value: "go fmt · vet · test -race", tone: "accent" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Framework မလိုဘဲ standard library ဖြင့် production HTTP server, JSON, slog, နှင့် testing အပြည့်အစုံ ရေးနိုင်သည်" }],
   },
   {
-    shortLabel: "2. Concurrency & Race",
-    tag: "GO TEST -RACE",
+    shortLabel: "2. Part 2: Tasks API (Ch 13–18)",
+    tag: "BACKEND",
     tagTone: "ok",
-    heading: "Goroutines + Channels + context.Context Cancellation + go test -race ./...",
-    bodyMy: "**Goroutine** တိုင်းတွင် clear lifetime နှင့် `context.Context` cancellation ပါရမည်ဖြစ်ပြီး `go vet ./...` + **Race Detector** (`go test -race ./...`) 100% pass ဖြစ်ရမည်။",
-    kpis: [{ label: "Checks", value: "gofmt · vet · -race", tone: "ok" }, { label: "Infra", value: "K8s · TF · Docker" }],
-    diffs: [{ kind: "mod", symbol: "~", text: "Go တတ်ခြင်းဖြင့် Kubernetes controller, Terraform provider, နှင့် Docker source code များကို တိုက်ရိုက်ဖတ် debug လုပ်နိုင်သည်" }],
+    heading: "net/http (1.22+) → Middleware Chain → Store Interface → pgxpool Postgres → Distroless Docker",
+    bodyMy: "`cmd/api/main.go` (wiring) → `internal/httpapi` (JSON/Middleware) → `task.Store` interface → `PGStore` (`pgxpool`) / `MemStore` (`httptest`) ဖြင့် Clean Architecture REST API တည်ဆောက်သည်။",
+    kpis: [{ label: "Part 2", value: "Ch 13–18 (Backend)", tone: "ok" }, { label: "Binary", value: "CGO_ENABLED=0 Static" }],
+    diffs: [{ kind: "mod", symbol: "~", text: "`RequestID → Logging → Recover → mux` middleware chain နှင့် `SIGTERM` Graceful Shutdown ပါဝင်သည်" }],
   },
 ];
 
-function GoDevOpsDiagram() {
+function GoBookRoadmapDiagram() {
   return (
     <DiagramStage
-      title="GoDevOpsDiagram — Go Concurrency, TCP/HTTP Protocol Stack & FastAPI Sidecar"
+      title="GoBookRoadmapDiagram — Go အခြေခံ (Ch 1–12) မှ Production Tasks API Backend (Ch 13–18)"
       sectionRef="GO.1"
-      steps={GO_STEPS}
+      steps={GO_CORE_STEPS}
       renderDiagram={(step) => (
-        <svg viewBox="0 0 760 195" role="img" aria-label="Go TCP HTTP server concurrency and sidecar">
+        <svg viewBox="0 0 760 195" role="img" aria-label="Go book Part 1 core and Part 2 Tasks API backend architecture">
           {[
-            { t: "1. Go Toolchain", s: "go.mod · go.sum · fmt", x: 20, hi: step === 0 },
-            { t: "2. Concurrency", s: "Goroutine · ctx · -race", x: 205, hi: step === 1 },
-            { t: "3. TCP & net/http", s: "Timeouts · MaxBytes", x: 390, hi: step === 0 },
-            { t: "4. FastAPI Sidecar", s: "/healthz → /ready", x: 575, hi: step === 1 },
+            { t: "1. Core & Types", s: "Ch 1–5 · Slice/Struct", x: 20, hi: step === 0 },
+            { t: "2. Interface & Err", s: "Ch 6–8 · %w · internal/", x: 205, hi: step === 0 },
+            { t: "3. Concurrency/Test", s: "Ch 9–12 · -race · b.Loop", x: 390, hi: step === 0 },
+            { t: "4. Tasks Backend", s: "Ch 13–18 · pgx · Docker", x: 575, hi: step === 1 },
           ].map((b, i) => (
             <g key={b.t} transform={`translate(${b.x}, 48)`}>
               <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
@@ -49,145 +49,459 @@ function GoDevOpsDiagram() {
   );
 }
 
+const SLICE_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. Slice Header (ptr, len, cap)",
+    tag: "SHARED ARRAY",
+    tagTone: "accent",
+    heading: "Slice = 3-Word Header (ptr, len, cap) Pointing to an Underlying Array",
+    bodyMy: "Go သည် pass-by-value ဖြစ်သော်လည်း **Slice** ကို `s[1:3]` ဖြတ်လျှင် underlying array ကို မျှဝေထား၍ element ပြင်လျှင် မူရင်း slice ပါ ပြောင်းသွားသည်။ `append` လုပ်ချိန် `cap` မကျော်သေးလျှင် မူရင်း array ကို overwrite လုပ်နိုင်၍ `s[low:high:max]` ဖြင့် ကာကွယ်ရသည်။",
+    kpis: [{ label: "Header", value: "ptr · len · cap" }, { label: "Safe Cap", value: "s[low:high:max]", tone: "accent" }],
+    diffs: [{ kind: "err", symbol: "!", text: "JSON ထုတ်ချိန် `var nilS []int` က `null` ဖြစ်ပြီး `[]int{}` က `[]` ဖြစ်သည် (frontend `.map()` crash ရှောင်ရန် `make([]T, 0, n)` သုံးပါ)" }],
+  },
+];
+
+function GoSliceDiagram() {
+  return (
+    <DiagramStage
+      title="GoSliceDiagram — Slice Header (ptr, len, cap) & Underlying Array Sharing"
+      sectionRef="GO.4"
+      steps={SLICE_STEPS}
+      renderDiagram={() => (
+        <svg viewBox="0 0 760 185" role="img" aria-label="Go slice header pointing to underlying array">
+          <g transform="translate(30, 36)">
+            <rect width="190" height="110" rx="8" fill="var(--bg-2)" stroke="var(--accent)" strokeWidth="2" />
+            <text x="95" y="30" textAnchor="middle" fontSize="12" fontWeight="700" fill="var(--fg)">Slice Header (copy)</text>
+            <text x="95" y="58" textAnchor="middle" fontFamily="var(--mono)" fontSize="11.5" fill="var(--accent)">ptr ─────────▶</text>
+            <text x="95" y="80" textAnchor="middle" fontFamily="var(--mono)" fontSize="11" fill="var(--fg-2)">len = 2 · cap = 4</text>
+            <text x="95" y="100" textAnchor="middle" fontFamily="var(--mono)" fontSize="10" fill="var(--fg-2)">s[1:3] (or s[1:3:3])</text>
+          </g>
+          <line x1="220" y1="90" x2="290" y2="90" stroke="var(--accent)" strokeWidth="2" />
+          {[10, 20, 30, 40, 50].map((v, i) => (
+            <g key={v} transform={`translate(${295 + i * 86}, 54)`}>
+              <rect width="78" height="72" rx="6" fill="var(--bg-2)" stroke={i === 1 || i === 2 ? "var(--accent)" : "var(--line)"} strokeWidth={i === 1 || i === 2 ? 2 : 1} />
+              <text x="39" y="32" textAnchor="middle" fontFamily="var(--mono)" fontSize="13" fontWeight="700" fill="var(--fg)">{v}</text>
+              <text x="39" y="56" textAnchor="middle" fontFamily="var(--mono)" fontSize="10" fill="var(--fg-2)">idx {i}</text>
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
+const BACKEND_STEPS: DiagramStageStep[] = [
+  {
+    shortLabel: "1. Clean Architecture Wiring",
+    tag: "TASKS API",
+    tagTone: "ok",
+    heading: "Request → RequestID → Logging → Recover → ServeMux → Store Interface → pgxpool / MemStore",
+    bodyMy: "`httpapi` package သည် Postgres ကို မသိဘဲ `task.Store` interface ကိုသာ သိသည်။ ထို့ကြောင့် `httptest.NewServer` တွင် database မလိုဘဲ `MemStore` ဖြင့် handler/middleware အားလုံးကို milliseconds အတွင်း test လုပ်နိုင်သည်။",
+    kpis: [{ label: "Chain Order", value: "ReqID → Log → Recov", tone: "ok" }, { label: "SQL Safety", value: "$1 Parameterized" }],
+    diffs: [{ kind: "add", symbol: "+", text: "Handler panic ဖြစ်လျှင် Recover က JSON 500 ပြန်ပေးပြီး အပြင်ဘက် Logging က ထို 500 + request_id ကို မှတ်တမ်းတင်နိုင်သည်" }],
+  },
+];
+
+function GoTasksApiDiagram() {
+  return (
+    <DiagramStage
+      title="GoTasksApiDiagram — Tasks API Middleware Chain, Store Interface & Graceful Shutdown"
+      sectionRef="GO.15"
+      steps={BACKEND_STEPS}
+      renderDiagram={() => (
+        <svg viewBox="0 0 760 190" role="img" aria-label="Go Tasks API middleware chain and Store interface">
+          {[
+            { t: "1. RequestID", s: "X-Request-ID + ctx", x: 20 },
+            { t: "2. Logging (slog)", s: "statusRecorder JSON", x: 205 },
+            { t: "3. Recover + Mux", s: "panic→500 · readJSON", x: 390 },
+            { t: "4. task.Store", s: "PGStore | MemStore", x: 575 },
+          ].map((b, i) => (
+            <g key={b.t} transform={`translate(${b.x}, 48)`}>
+              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke="var(--accent)" strokeWidth="1.8" />
+              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
+              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill="var(--accent)">{b.s}</text>
+              {i < 3 ? <line x1="165" y1="46" x2="185" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
+            </g>
+          ))}
+        </svg>
+      )}
+    />
+  );
+}
+
 export const GO_COURSE: CourseTrack = {
   id: "go",
   number: "09",
   slug: "go",
-  titleEn: "Go for DevOps (Beginner to Advanced)",
-  titleMy: "Go for DevOps (Tracks A–I): Toolchain, Core Language, Testing/Race Detector, Concurrency, TCP/HTTP, FastAPI Sidecar & Reading K8s/TF/Docker Source",
-  referenceBook: "Go Official Docs · Effective Go · Kubernetes/Terraform/Docker Go Source · 2026 Curriculum (Tracks A–I)",
-  subtitleMy: "Go toolchain နှင့် language fundamentals မှစ၍ table-driven tests, goroutines/channels/context, raw TCP sockets, net/http REST validation, FastAPI Go Sidecar နှင့် Kubernetes/Terraform/Docker Go codebase ဖတ်နည်းအထိ Tracks A–I အပြည့်အစုံ။",
+  titleEn: "Go — အခြေခံမှ Backend အထိ (Ch 1–18)",
+  titleMy: "Part 1: Go 1.24 အခြေခံ (အခန်း 1–12) နှင့် Part 2: Production Tasks REST API + PostgreSQL pgx + Docker (အခန်း 13–18)",
+  referenceBook: "Go လေ့လာရန် စာအုပ် — အခြေခံမှ Backend အထိ (@kio, Go 1.24 · 18 Chapters)",
+  subtitleMy: "Python နှင့် Rust တို့ဖြင့် နှိုင်းယှဉ်ရှင်းပြထားသော Go 1.24 အခြေခံ (Variables, Slices, Structs, Interfaces, Errors, Goroutines, Channels, Context, Generics, Testing) မှ Framework မသုံးဘဲ `net/http` + `pgx` + `slog` + Graceful Shutdown + Multi-Stage Distroless Docker Backend အထိ အခန်း 18 ခန်း အပြည့်အစုံ။",
   modules: [
+    // ── PART 1: Go အခြေခံ (Chapters 1–12) ──
     {
       id: "go-m1",
       code: "GO.1",
       level: "Beginner",
-      titleEn: "Tracks A & B: Go Toolchain, Modules & Language Fundamentals",
-      titleMy: "`go.mod`/`go.sum`, `internal/`, Zero Values, Slices/Maps/Structs, Interfaces & Error Wrapping (`%w`, `errors.Is`/`As`)",
-      summaryMy: "Docker, Kubernetes, Terraform, Prometheus, နှင့် ArgoCD အားလုံးကို Go ဖြင့် ရေးထားသည်။ Go အခြေခံတတ်ခြင်းဖြင့် small DevOps services ရေးနိုင်သလို infra tools များ၏ source ကိုပါ debug လုပ်နိုင်သည်။",
-      diagram: () => <GoDevOpsDiagram />,
+      titleEn: "Ch 1: Go ဆိုတာ ဘာလဲ၊ Setup လုပ်ပြီး ပထမ Program",
+      titleMy: "Compiled Single Binary, Static Typing + GC, `go mod init`, `gofmt`/`go vet` နှင့် `cmd/` + `internal/` ဖွဲ့စည်းပုံ",
+      summaryMy: "Go သည် Google မှ ဖန်တီးသော compiled, statically typed, garbage-collected language ဖြစ်ပြီး Docker နှင့် Kubernetes တို့ကို Go ဖြင့် ရေးထားသည်။ **ရိုးရှင်းမှု**, **ထင်ရှားသော error handling**, နှင့် **built-in concurrency** ဟူသော ဒီဇိုင်းစိတ်ဓာတ် ၃ ခုပေါ် အခြေခံသည်။",
+      diagram: () => <GoBookRoadmapDiagram />,
       deepDiveMy: [
-        "**Toolchain & Supply-Chain Integrity:** `go mod init`, `go.mod` (pinned versions), `go.sum` (cryptographic module checksums), `gofmt`, `go vet ./...`, နှင့် `internal/` (encapsulated private packages)။",
-        "**Core Types & Idioms:** Zero values (`0`, `\"\"`, `false`, `nil`), slices/maps/structs, pointers, methods, နှင့် implicit **interfaces** (small 1–2 method interfaces like `io.Reader` ကို ဦးစားပေး; generics ကို ရိုးရှင်းသော interface မလုံလောက်မှသာ သုံး)။",
-        "**Errors as Values:** Go တွင် exceptions မရှိပါ — `if err != nil { return fmt.Errorf(\"read cfg: %w\", err) }` ဖြင့် wrap လုပ်ပြီး caller ဘက်မှ `errors.Is` / `errors.As` ဖြင့် စစ်ဆေးသည်။",
+        "**Backend အတွက် Go ရွေးရသည့် အကြောင်းရင်း ၄ ချက်:** (1) Single binary (`go build` → dependency မလိုဘဲ Linux server ပေါ် တန်း run), (2) Compile အရမ်းမြန်, (3) ခိုင်မာသော standard library (`net/http`, JSON, testing, `slog`, crypto), (4) **Goroutine** concurrency လွယ်ကူခြင်း။",
+        "**All-in-One `go` CLI:** `go run .` (compile+run), `go build -o hello .` (binary ထုတ်), `go fmt ./...` (တစ်မျိုးတည်းသော format စံ — ငြင်းခုံစရာမရှိ), `go vet ./...` (commit မလုပ်ခင် bug စစ်), `go test ./...`, `go mod tidy`။",
+        "**တင်းကျပ်သော Compiler:** မသုံးသော variable (`declared and not used`) နှင့် မသုံးသော import (`imported and not used`) ကို warning မဟုတ်ဘဲ **compile error** ပေးသည်။ Auto-semicolon insertion ကြောင့် `{` ကို နောက်တစ်ကြောင်း မဆင်းဘဲ `func main() {` ဟု တစ်ကြောင်းတည်း ရေးရသည်။",
+        "**Standard Project Layout:** `go.mod` (Python `pyproject.toml` နှင့်တူ, `venv` မလို), `cmd/server/main.go` (`package main` entrypoint), နှင့် `internal/` (ဤ module အတွင်းမှသာ import ခွင့်ပြုသော compiler-enforced private folder)။",
       ],
       commands: [
-        { cmd: "gofmt -l . && go vet ./... && go test -race ./...", noteMy: "Go code formatting, static analysis နှင့် race-detector tests အားလုံး စစ်ဆေးခြင်း" },
+        { cmd: "go version && go mod init example.com/hello && go run .", noteMy: "Go 1.24+ စစ်ဆေးခြင်း၊ module စတင်ခြင်း နှင့် program run ခြင်း" },
+        { cmd: "go fmt ./... && go vet ./... && go build ./...", noteMy: "Module တစ်ခုလုံး format, static check, နှင့် compile error ရှိမရှိ စစ်ဆေးခြင်း" },
       ],
       keyPointsMy: [
-        "Pin dependencies in `go.mod` and verify checksums via `go.sum`.",
-        "Handle errors explicitly as values with `fmt.Errorf(\"...: %w\", err)` and `errors.Is`/`As`.",
+        "Go compiles to a single static binary with fast compile times and a rich standard library.",
+        "Unused variables and imports are compile errors; `gofmt` enforces one universal code style.",
+        "Use `cmd/<app>/main.go` for entrypoints and `internal/` for module-private packages.",
       ],
     },
     {
       id: "go-m2",
       code: "GO.2",
       level: "Beginner",
-      titleEn: "Track C: Packages, Files, JSON & Table-Driven Testing",
-      titleMy: "`encoding/json`, Table-Driven Unit Tests, `t.Helper()`, Coverage, `go vet` & Dependency Hygiene",
-      summaryMy: "Go ၏ standard library တွင် testing framework နှင့် JSON encoder/decoder built-in ပါဝင်ပြီး table-driven tests သည် success နှင့် failure cases အားလုံးကို သပ်ရပ်စွာ စစ်ဆေးပေးသည်။",
+      titleEn: "Ch 2: Variables, Types, Zero Values & Constants",
+      titleMy: "`var` vs `:=` Shadowing, Zero Values, Explicit Conversion, UTF-8 Strings (`[]rune`), `iota` & `fmt.Printf` Verbs",
+      summaryMy: "Go တွင် uninitialized variable မရှိဘဲ **Zero Value** အလိုအလျောက် ရရှိသည်။ Type conversion ကို ကိုယ်တိုင် explicit ပြောင်းရပြီး UTF-8 string သည် byte sequence ဖြစ်ကြောင်း နားလည်မှ မြန်မာစာ Unicode နှင့် မမှားမည်။",
       deepDiveMy: [
-        "**Table-Driven Tests:** `cases := []struct{ name, input string; wantErr bool }{ ... }` ဖြင့် `t.Run(tc.name, ...)` loop ပတ်၍ valid inputs, malformed JSON, နှင့် boundary failures အားလုံးကို တစ်နေရာတည်း စစ်ပါ။",
-        "**Safe File & JSON Handling:** Struct tags (`json:\"id\"`) သုံးပြီး `defer f.Close()` ဖြင့် file descriptors leak မဖြစ်အောင် ထိန်းပါ။",
+        "**ကြေညာနည်း ၃ မျိုး & Shadowing Gotcha:** `var a int = 5`, `var b = 10`, `c := 15` (function အတွင်း၌သာ သုံးနိုင်)။ `:=` သည် variable အသစ်ကြေညာပြီး `=` သည် ရှိပြီးသားကို ပြောင်းသည်။ Inner `{ }` scope တွင် `v := 2` ဟု ရေးမိလျှင် outer `v` ကို မပြောင်းဘဲ shadowing ဖြစ်သွားတတ်သည်။ မသုံးမည့်တန်ဖိုးကို `_` (blank identifier) ဖြင့် လက်ခံပါ။",
+        "**Zero Value (အလွန်အရေးကြီး):** ဂဏန်း (`int`, `float64`) → `0`, `bool` → `false`, `string` → `\"\"`, Pointer/**Slice**/Map/Interface/Func/**Channel** → `nil`။",
+        "**Basic Types, Overflow & Explicit Conversion:** `int`, `int64` (IDs/timestamps), `float64`, `byte` (`uint8` alias), `rune` (`int32` Unicode code point alias)။ Fixed-size integer overflow ဖြစ်လျှင် panic မဖြစ်ဘဲ wrap around (`uint8(255)++ → 0`) ဖြစ်သည်။ `int + int64` တိုက်ရိုက်မပေါင်းနိုင် — `int64(n1) + n2` ဟု explicit ပြောင်းရမည်။",
+        "**UTF-8 Strings & မြန်မာစာ:** `len(\"မြန်မာ\")` သည် **18 bytes** (6 code points × 3 bytes) ဖြစ်ပြီး code point အရေအတွက်အတွက် `utf8.RuneCountInString(text)` သို့ `len([]rune(text))` (`6`) သုံးရသည်။ `for idx, r := range text` က rune တစ်ခုချင်း ပတ်ပေးသည်။",
+        "**`const` + `iota` & `fmt.Printf`:** Go တွင် enum မရှိ၍ `const ( Red Color = iota; Green; Blue )` သုံးသည်။ Debug အတွက် `%+v` (struct fields), `%#v` (Go syntax), `%T` (exact type), `%q` (quoted string) တို့ကို အမြဲသုံးပါ (`go vet` က Printf verb mismatch ကို ဖမ်းပေးသည်)။",
       ],
+      warningMy: "Slicing a UTF-8 string by byte index (`text[:2]`) splits mid-character without panicking and produces invalid UTF-8! Convert to `[]rune(text)` first when slicing Unicode text.",
       keyPointsMy: [
-        "Write table-driven tests covering both happy paths and malformed/error paths.",
-        "Run `go test -cover ./...` and `go vet ./...` in CI on every PR.",
+        "Every variable starts with a deterministic Zero Value (`0`, `false`, `\"\"`, `nil`).",
+        "Go never does implicit numeric conversions — always write `T(value)` explicitly.",
+        "`len(str)` counts UTF-8 bytes, not characters; use `[]rune` / `utf8.RuneCountInString` for Unicode.",
       ],
     },
     {
       id: "go-m3",
       code: "GO.3",
-      level: "Intermediate",
-      titleEn: "Track D: Concurrency, Cancellation & Race Detection",
-      titleMy: "Goroutines, Channels, `select`, `sync.Mutex`/`WaitGroup`, `context.Context` & `go test -race`",
-      summaryMy: "**Goroutine** များသည် အလွန်ပေါ့ပါးသော်လည်း lifetime မထိန်းလျှင် goroutine leaks နှင့် data races ဖြစ်တတ်သည်။ `context.Context` နှင့် **Race Detector** သည် မဖြစ်မနေ သုံးရမည့် tools ဖြစ်သည်။",
+      level: "Beginner",
+      titleEn: "Ch 3: Functions, Control Flow & `defer`",
+      titleMy: "Multiple Returns `(value, error)`, Variadic `...int`, `if` Init, Single `for` Loop (Go 1.22+), `switch`, `defer` LIFO & Closures",
+      summaryMy: "Go function များသည် `(value, error)` တန်ဖိုး ၂ ခု ပြန်ပေးသော ပုံစံဖြင့် error handling ကို ထင်ရှားစေပြီး၊ `for` keyword တစ်ခုတည်းဖြင့် loop အားလုံးကို ရေးကာ `defer` ဖြင့် cleanup လုပ်သည်။",
       deepDiveMy: [
-        "**Goroutine Ownership & `context.Context`:** Goroutine တိုင်းကို ဘယ်အချိန် ရပ်မလဲ သိရမည် — `context.WithTimeout` / `context.WithCancel` ကို ပထမ argument (`ctx context.Context`) အဖြစ် ပို့၍ client disconnect သို့ shutdown ဖြစ်ချိန် ချက်ချင်း cancel လုပ်ပါ။",
-        "**Synchronization & Race Detector:** **Channel** + `select` ဖြင့် coordination လုပ်ပြီး shared state ကို `sync.Mutex` ဖြင့် ကာကွယ်ပါ။ `go test -race ./...` ဖြင့် hidden data races များကို CI တွင် ဖမ်းပါ။",
+        "**Functions & `(value, error)`:** Parameter type ကို နာမည်နောက်မှာ ရေးပြီး `return` ကို မဖြစ်မနေ ရေးရသည်။ Multiple return (`func divide(a, b int) (int, error)`) + `if v, err := divide(10, 2); err != nil` သည် Go ၏ အခြေခံအကျဆုံး idiom ဖြစ်သည်။ Variadic `func sum(nums ...int)` ကို `sum(slice...)` ဖြင့် ဖြန့်ပေးနိုင်သည်။",
+        "**Control Flow (`if`, `for`, `switch`):** `if` condition သည် strict `bool` သာ လက်ခံသည် (Python truthy/falsy မရှိ)။ `while` မရှိဘဲ `for` တစ်ခုတည်းသာ ရှိသည် (`for i := range 3` Go 1.22+ နှင့် Go 1.22+ per-iteration loop variable fix!)။ `switch` သည် case ပြီးလျှင် auto-break ဖြစ်သည် (`fallthrough` ကို လိုမှသာ explicit ရေးရ)။ `strconv.Itoa(n)` ဖြင့် int → string ပြောင်းပါ (`string(65)` သည် `\"A\"` ဖြစ်သွားမည်!)။",
+        "**`defer` ၏ အရေးကြီးဆုံး စည်းမျဉ်း ၂ ခု:** (1) **LIFO** (နောက်ဆုံး defer ထားတာ အရင် run), (2) Arguments များကို `defer` ကြေညာသည့်အချိန်တွင် ချက်ချင်း evaluate လုပ်ပြီးသားဖြစ်သည်။ `defer f.Close()`, `defer mu.Unlock()`, `defer tx.Rollback(ctx)` တို့သည် return သို့ panic ဘယ်လမ်းကြောင်းကထွက်ထွက် အမြဲ run သည်။",
+        "**First-Class Functions & Closures:** Functions များကို variable ထဲထည့်၍ outer variable ကို capture လုပ်သော closure (`counter()`, `fib()`) များ ရေးနိုင်သည် (Python `nonlocal` မလို)။",
       ],
       keyPointsMy: [
-        "Never start a Goroutine without knowing how and when it will terminate (`context.Context`).",
-        "Always run `go test -race ./...` to catch concurrent data races before production.",
+        "Go functions return `(value, error)` explicitly; `if` conditions must be boolean.",
+        "Go 1.22+ fixes loop-variable capture in closures and supports `for i := range n`.",
+        "`defer` runs in LIFO order on every exit path and evaluates its arguments immediately.",
       ],
     },
     {
       id: "go-m4",
       code: "GO.4",
-      level: "Intermediate",
-      titleEn: "Track E: TCP Sockets, Byte Streams & Message Framing",
-      titleMy: "`net.Listen`/`Accept`/`Dial`, Partial Reads, Length-Prefixed Framing, Deadlines & `net.Pipe` Tests",
-      summaryMy: "TCP သည် message boundary မရှိသော continuous byte stream ဖြစ်သည်။ One `Write` သည် one `Read` နှင့် မညီကြောင်း နားလည်မှ protocol bugs များကို ရှောင်နိုင်မည်။",
+      level: "Beginner",
+      titleEn: "Ch 4: Pointers, Arrays, Slices & Maps",
+      titleMy: "Pass-by-Value & Escape Analysis, Slice Header `(ptr, len, cap)` Gotchas, `nil` vs `[]`, `slices` Pkg & Maps Comma-Ok",
+      summaryMy: "Go သည် function arguments အားလုံးကို **copy ကူးပေး (pass by value)** သည်။ ဤအချက်ကို နားလည်မှ Pointer, **Slice** header, နှင့် Map ၏ behavior များကို 100% ရှင်းလင်းစွာ သဘောပေါက်မည်။",
+      diagram: () => <GoSliceDiagram />,
       deepDiveMy: [
-        "**Partial Reads & Framing:** TCP packet များ ကွဲထွက်/ပေါင်းသွားနိုင်၍ length-prefixed framing (`binary.Read` 4-byte uint32 length + `io.ReadFull` exact payload) ဖြင့် complete JSON messages များကို တိကျစွာ ဖတ်ပါ။",
-        "**Security Bounds & Deadlines:** Untrusted socket reads တွင် max frame size (e.g. 1MB) ကန့်သတ်ပြီး `conn.SetDeadline` သတ်မှတ်၍ slowloris/OOM attacks ကို ကာကွယ်ပါ။ `net.Pipe()` ဖြင့် network port မဖွင့်ဘဲ deterministic unit tests ရေးနိုင်သည်။",
+        "**Pointers (`&x`, `*p`) & Escape Analysis:** Pointer arithmetic မရှိ၍ C ထက် လုံခြုံသည်။ Local variable pointer ကို return ပြန်နိုင်သည် (Go compiler **Escape Analysis** က heap ပေါ် အလိုအလျောက် တင်ပေးပြီး GC က ရှင်းပေးသည်)။ **သတိ:** `nil` pointer ကို dereference လုပ်လျှင် runtime panic ဖြစ်၍ `if p != nil` အမြဲစစ်ပါ။",
+        "**Arrays vs Slices:** Fixed array `[3]int` သည် assign လုပ်တိုင်း တစ်ခုလုံး copy ကူး၍ သုံးနည်းသည်။ **Slice** (`[]int`) သည် `(ptr, len, cap)` header view ဖြစ်ပြီး `s[1:3]` သည် underlying array ကို မျှဝေထားသည်။ `s = append(s, x)` ရလဒ်ကို အမြဲ ပြန်ထည့်ရမည်။ Capacity sharing overwrite ကို ကာကွယ်ရန် full slice expression `base[:2:2]` သို့ `copy(dst, src)` သုံးပါ။",
+        "**`nil` Slice vs Empty Slice (JSON Gotcha):** `var nilS []int` သည် JSON marshal လုပ်လျှင် `null` ဖြစ်ပြီး `[]int{}` / `make([]int, 0, n)` သည် `[]` ဖြစ်သည်။ Frontend crash မဖြစ်စေရန် API list responses တွင် `make([]T, 0, n)` သုံးပါ။",
+        "**Maps (`map[K]V`):** မရှိသော key ကို ဖတ်လျှင် zero value ပြန်၍ **`v, ok := m[k]` (comma-ok idiom)** ဖြင့် စစ်ရသည်။ Map iteration order သည် **random** ဖြစ်၍ sorted output လိုလျှင် `slices.Sorted(maps.Keys(m))` (Go 1.23+) သုံးပါ။ `var nilMap map[string]int` ကို ဖတ်၍ရသော်လည်း **ရေးလျှင် panic** (`assignment to entry in nil map`) ဖြစ်သည် — `map[string]int{}` သို့ `make(...)` ဖြင့် အရင်ဖန်တီးပါ။",
       ],
+      warningMy: "Writing to a `nil` map (`var m map[string]int; m[\"a\"] = 1`) panics at runtime, and concurrent map writes crash the entire Go program — always initialize maps and protect concurrent access with `sync.Mutex`!",
       keyPointsMy: [
-        "TCP transports bytes, not messages — handle partial reads with explicit framing (`io.ReadFull`).",
-        "Always enforce maximum payload size and connection deadlines on untrusted sockets.",
+        "Go passes everything by value; slices copy the 3-word header `(ptr, len, cap)` while sharing the array.",
+        "Use `v, ok := m[k]` to distinguish missing map keys from zero values; map iteration order is random.",
+        "Initialize slices with `make([]T, 0, n)` so empty JSON arrays encode as `[]`, not `null`.",
       ],
     },
     {
       id: "go-m5",
       code: "GO.5",
       level: "Intermediate",
-      titleEn: "Track F & G: HTTP Protocol, `net/http` Server & REST API Security",
-      titleMy: "`http.Server` Timeouts, `ServeMux`, Middleware, `http.MaxBytesReader`, Strict JSON Validation & Safe Errors",
-      summaryMy: "Go ၏ `net/http` သည် HTTP/1.1 over TCP ကို framework မလိုဘဲ production-grade run ပေးနိုင်သော်လည်း default `http.ListenAndServe` တွင် timeouts မပါ၍ custom `http.Server` အမြဲသုံးရမည်။",
+      titleEn: "Ch 5: Structs & Methods",
+      titleMy: "Value vs Pointer Receivers (`BrokenScale` Gotcha), `NewX()` Constructors, Exported/Unexported, Embedding & `String()`",
+      summaryMy: "Go တွင် `class` နှင့် `inheritance` မရှိပါ — `struct` + `method` + **Embedding** (composition) ဖြင့် ပိုမိုရှင်းလင်းသော encapsulation နှင့် domain types များ တည်ဆောက်သည်။",
       deepDiveMy: [
-        "**Hardened `http.Server`:** `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, `IdleTimeout`, နှင့် `signal.NotifyContext` + `srv.Shutdown(ctx)` ဖြင့် graceful `SIGTERM` shutdown ထည့်ပါ။",
-        "**Strict Input Validation:** `http.MaxBytesReader(w, r.Body, 1<<20)` ဖြင့် body size ကန့်သတ်, `dec.DisallowUnknownFields()` ဖြင့် extra fields ငြင်းပယ်, trailing JSON garbage စစ်, parameterized SQL သာ သုံး, နှင့် internal stack traces / secrets ကို client error response သို့ ဘယ်တော့မှ မပြန်ပါနှင့်။",
+        "**Structs & Constructors:** Field names ဖြင့် အမြဲ init လုပ်ပါ (`User{Name: \"kio\"}`)။ Validation လိုသော struct များအတွက် `NewAccount(owner string, initial int) (*Account, error)` convention သုံးပါ။",
+        "**Value `(r T)` vs Pointer `(r *T)` Receiver:** Method အတွင်း struct fields ကို ပြင်လိုလျှင် (သို့ struct ကြီးလျှင်) **pointer receiver `(r *T)`** ကိုသာ သုံးပါ — value receiver ထဲ field ပြင်မိလျှင် copy ကိုသာ ပြင်သွား၍ silent bug (`BrokenScale`) ဖြစ်မည်။ **Rule:** Type တစ်ခု၏ method တစ်ခု pointer receiver ဖြစ်လျှင် ကျန် methods အားလုံးကိုပါ pointer receiver ထားပါ။",
+        "**Exported vs Unexported (Compiler-Enforced):** စာလုံးအကြီး (`Balance`) = exported (public), စာလုံးအသေး (`owner`) = unexported (package-private)။ **Part 2 Note:** `encoding/json` သည် **exported (Capital) fields** များကိုသာ ဖတ်/ထုတ်ပေးနိုင်သည်!",
+        "**Embedding, `String()` & Map-of-Structs:** `type Dog struct { Animal; Breed string }` သည် composition ဖြစ်ပြီး subtyping မဟုတ်ပါ။ `func (c Color) String() string` ထည့်လျှင် `fmt.Println` က အလိုအလျောက် ခေါ်ပေးသည်။ Map ထဲရှိ struct field ကို တိုက်ရိုက်မပြင်နိုင် (`m[\"a\"].Grade = 2` compile error) — copy ထုတ်ပြင်ပြီး ပြန်ထည့် သို့ `map[string]*User` သုံးပါ။",
       ],
-      warningMy: "Never use default `http.ListenAndServe` or `http.DefaultClient` in production — both have ZERO timeouts and can hang goroutines forever!",
       keyPointsMy: [
-        "Always configure explicit `http.Server` and `http.Client` timeouts + graceful shutdown.",
-        "Bound request bodies (`http.MaxBytesReader`), reject unknown JSON fields, and never leak internal errors.",
+        "Use pointer receivers `(r *T)` to mutate struct state, and keep receiver types consistent across a type.",
+        "Capitalized identifiers are exported; `encoding/json` ignores unexported lowercase fields.",
+        "Prefer composition via struct embedding over class inheritance.",
       ],
     },
     {
       id: "go-m6",
       code: "GO.6",
-      level: "Advanced",
-      titleEn: "Track H: Go Sidecar Service for the FastAPI Capstone",
-      titleMy: "Building a Stdlib Go Sidecar (TCP Health Probe / Prometheus Exporter / OTel Processor) Alongside FastAPI",
-      summaryMy: "Phase 10 Capstone FastAPI app နှင့် Docker Compose တွင် တွဲ run မည့် lightweight Go **Sidecar** (e.g. checks FastAPI `/healthz` every 10s and exposes `/ready` for Kubernetes) ကို stdlib ဖြင့် တည်ဆောက်နည်း။",
+      level: "Intermediate",
+      titleEn: "Ch 6: Interfaces & The Nil Interface Gotcha",
+      titleMy: "Implicit Satisfaction, `(dynamic type, value)`, `any`/Type Switch, Pointer Method Set, Nil Interface Bug & `io.Reader`/`io.Writer`",
+      summaryMy: "Interface သည် Go ၏ အကြီးဆုံး ခွန်အားဖြစ်ပြီး \"ဘယ် struct လဲ\" မကြည့်ဘဲ \"ဘာ methods လုပ်နိုင်လဲ\" ကို compile-time တွင် စစ်ဆေးပေးသည်။",
       deepDiveMy: [
-        "**Sidecar Contract:** (1) Pure Go stdlib (`net/http`, `encoding/json`, `context`), (2) Polls upstream `http://fastapi:8000/healthz` with 2s timeout every 10s, (3) Exposes `/ready` (`200 OK` vs `503 Service Unavailable`) + structured JSON logs, (4) Passes `gofmt`, `go vet ./...`, `go test -race ./...`, (5) Multi-stage distroless non-root container alongside FastAPI in `compose.yaml`။",
+        "**Implicit Satisfaction:** `implements` keyword မလိုဘဲ method signatures ကိုက်ညီရုံဖြင့် interface ကို အလိုအလျောက် implement ဖြစ်သွားသည် (Python duck typing လို flexible ဖြစ်ပြီး compile-time type safe ဖြစ်သည်)။",
+        "**`any`, Type Assertion & Type Switch:** `any` (`interface{}`) ထဲမှ value ပြန်ထုတ်ရာတွင် `s, ok := v.(string)` (comma-ok) သို့ `switch x := v.(type)` သုံးပါ (comma-ok မပါဘဲ မှား assert လုပ်လျှင် panic ဖြစ်သည်)။",
+        "**Pointer Receiver Method-Set Rule:** `func (c *Counter) Inc()` ရှိလျှင် `*Counter` (`&Counter{}`) ကသာ `Incer` interface ကို satisfy လုပ်ပြီး value `Counter{}` သည် compile error တက်မည်။",
+        "**Production Bug — Nil Interface Gotcha:** Interface value သည် `(dynamic type, value)` ၂ ခု သိမ်းထားသည်။ `var e *MyErr` (nil pointer) ကို `error` interface အဖြစ် return ပြန်လိုက်လျှင် `(type=*MyErr, value=nil)` ဖြစ်၍ **`err == nil` သည် `false`** ဖြစ်သွားမည်! **Fix:** အောင်မြင်လျှင် အမြဲ `return nil` ဟု တိုက်ရိုက်ပြန်ပါ။",
+        "**Small Stdlib Interfaces & Go Proverbs:** `fmt.Stringer`, `error`, `io.Reader`, `io.Writer` (`http.ResponseWriter` သည် `io.Writer` ဖြစ်သည်)။ **Golden Rules:** Interface ကို သေးသေး (1–3 methods) ထားပါ, **Accept interfaces, return structs**, နှင့် **consumer ဘက်တွင် ကြေညာပါ** (testing mock လွယ်ကူစေရန်)။",
       ],
+      warningMy: "Never return a typed nil pointer (`var e *MyErr = nil; return e`) as an `error` interface — `err != nil` will evaluate to `true` in production! Always `return nil` directly.",
       keyPointsMy: [
-        "Build a clean, race-free Go Sidecar with bounded timeouts and table-driven failure tests.",
-        "Containerize it as a tiny non-root multi-stage binary beside FastAPI in Compose.",
+        "Interfaces are satisfied implicitly at compile time and hold `(dynamic type, value)`.",
+        "Keep interfaces small (1–3 methods), accept interfaces, return structs, and define them on the consumer side.",
       ],
     },
     {
       id: "go-m7",
       code: "GO.7",
-      level: "Advanced",
-      titleEn: "Track I: Reading Go in Kubernetes, Terraform & Docker Source",
-      titleMy: "Tracing a K8s Controller Reconcile Loop, Terraform Provider CRUD Schema & Docker Client-to-Runtime Path",
-      summaryMy: "Senior DevOps/SRE ၏ superpower မှာ docs မရှင်းလျှင် Kubernetes, Terraform, နှင့် Docker ၏ Go source code ကို တိုက်ရိုက်ဖွင့်ဖတ်၍ root cause သိနိုင်ခြင်းဖြစ်သည်။",
+      level: "Intermediate",
+      titleEn: "Ch 7: Error Handling (`%w`, `errors.Is`, `errors.As`, `panic`/`recover`)",
+      titleMy: "Sentinel Errors, Wrapping with `%w`, Custom Error Types, `errors.Join` & Middleware `recover()`",
+      summaryMy: "Go တွင် `try/except` မရှိဘဲ `error` သည် `Error() string` method ပါသော ရိုးရှင်းသည့် interface တစ်ခုသာဖြစ်၍ production တွင် ဘယ် layer မှ ဘာကြောင့် fail ဖြစ်မှန်း ချက်ချင်း ခြေရာခံနိုင်သည်။",
       deepDiveMy: [
-        "**Kubernetes Controller (`sample-controller`):** Informer watches API events → pushes `namespace/name` key onto rate-limited `workqueue` → worker goroutine pops key → runs `syncHandler(ctx, key)` **Reconcile Loop** to converge actual state to desired spec။",
-        "**Terraform Provider Resource:** `Schema()` defines HCL attributes (`Sensitive: true`) → `CreateContext` / `ReadContext` / `UpdateContext` / `DeleteContext` CRUD functions calling AWS SDK with `ctx` cancellation။",
-        "**Docker Client → Runtime:** `docker/cli` sends HTTP over `/var/run/docker.sock` → `moby/daemon` handles REST route → gRPC call to `containerd` → spawns `runc` OCI binary။",
+        "**Sentinel Errors & `%w` Wrapping:** `var ErrNotFound = errors.New(\"user not found\")` ကို layer တိုင်းတွင် `fmt.Errorf(\"findUser(%d): %w\", id, ErrNotFound)` ဖြင့် context ထပ်ထုပ်ပိုး၍ ပြန်ပေးပါ။ **အရေးကြီး:** Wrap လုပ်ပြီးလျှင် `err == ErrNotFound` သည် `false` ဖြစ်သွား၍ အမြဲ **`errors.Is(err, ErrNotFound)`** ကိုသာ သုံးပါ။",
+        "**Custom Error Structs & `errors.As`:** Structured data (ဥပမာ `ValidationError{Field, Msg}`) ထုတ်ယူရန် `var ve *ValidationError; if errors.As(err, &ve)` သုံး၍ HTTP `400` / `404` / `500` status code ခွဲပြောင်းနိုင်သည်။ Multi-error စုပေါင်းရန် `errors.Join(a, b)` သုံးပါ။",
+        "**`panic` & `recover` စည်းကမ်း:** File မရှိ, invalid input, network down စသည့် expected failures အတွက် `panic` လုံးဝမသုံးရ (`error` return ပြန်ပါ)။ `recover()` ကို `defer` အတွင်း HTTP top-level middleware (Ch 15) တွင်သာ request တစ်ခု panic ဖြစ်၍ server တစ်ခုလုံး မကျစေရန် သုံးသည်။",
+        "**Go Error Hygiene:** Error ကို တစ်ခါပဲ ကိုင်ပါ (log ပြီး ထပ် return မလုပ်ရ — duplicate logs ဖြစ်မည်), lowercase ဖြင့်စပြီး `.` မပိတ်ရ, `_` ဖြင့် လျစ်လျူမရှုရ။",
       ],
       keyPointsMy: [
-        "Every Kubernetes controller follows the same Informer → Workqueue → Reconcile Loop pattern.",
-        "Reading Go source directly removes guesswork when debugging Terraform, Docker, or K8s.",
+        "Wrap errors with `fmt.Errorf(\"...: %w\", err)` and always inspect wrapped chains with `errors.Is` / `errors.As`.",
+        "Reserve `panic`/`recover` for unrecoverable bugs and top-level HTTP recovery middleware.",
+      ],
+    },
+    {
+      id: "go-m8",
+      code: "GO.8",
+      level: "Intermediate",
+      titleEn: "Ch 8: Packages, Modules & `internal/` Architecture",
+      titleMy: "`package` vs `module`, `cmd/` + `internal/`, `init()` Caution, Zero Import Cycles & `go get`/`go.sum`",
+      summaryMy: "Part 2 Backend project တစ်ခုလုံး၏ directory structure (`cmd/api/`, `internal/config/`, `internal/task/`, `internal/httpapi/`) ကို Go toolchain ၏ စည်းမျဉ်းများဖြင့် စနစ်တကျ တည်ဆောက်နည်း။",
+      deepDiveMy: [
+        "**Package vs Module:** Folder တစ်ခုထဲရှိ `.go` files အားလုံးသည် `package` နာမည်တူရမည်။ Import ကို folder path အလိုက် လုပ်သည်။ `go.mod` ပါသော project တစ်ခုလုံးသည် `module` ဖြစ်သည်။",
+        "**Compiler-Enforced `internal/`:** `github.com/kio/tasks/internal/...` အောက်ရှိ packages များကို ထို module အတွင်းမှသာ import လုပ်ခွင့်ရှိပြီး ပြင်ပ module များ import လုပ်လျှင် compile error ပေးသည်။",
+        "**Import Cycles & Dependencies:** Package A ↔ B circular import ကို Go compiler က လုံးဝခွင့်မပြုပါ (shared types ခွဲထုတ် သို့ interface ဖြင့် ခြားပါ)။ `go get <pkg>` သည် `go.mod` နှင့် cryptographic checksums ပါသော `go.sum` ကို update လုပ်ပေးပြီး `go mod tidy` က မသုံးသော deps များ ရှင်းပေးသည်။ `init()` ကို မမြင်ရဘဲ run တတ်၍ အလွန်အကျွံ မသုံးဘဲ explicit `NewX()` constructor ကို ဦးစားပေးပါ။",
+      ],
+      keyPointsMy: [
+        "Put backend application packages under `internal/` so Go's toolchain enforces private boundaries.",
+        "Import cycles are compile errors; break them with clean package boundaries and interfaces.",
+      ],
+    },
+    {
+      id: "go-m9",
+      code: "GO.9",
+      level: "Intermediate",
+      titleEn: "Ch 9: Goroutines, WaitGroups & Channels",
+      titleMy: "~2KB Goroutines, `sync.WaitGroup`, Unbuffered vs Buffered Channels, `close()` Rules, Worker Pool & Deadlocks",
+      summaryMy: "OS thread (~1MB) နှင့် မတူဘဲ **Goroutine** သည် ~2KB သာ စား၍ သိန်းချီ ဖန်တီးနိုင်ပြီး **Channel** ဖြင့် safe communication လုပ်ကာ Worker Pool pattern ဖြင့် bounded concurrency တည်ဆောက်နိုင်သည်။",
+      deepDiveMy: [
+        "**Goroutines & `sync.WaitGroup`:** `go doWork()` ဖြင့် goroutine စတင်ပြီး `main()` ပြီးသွားလျှင် ကျန် goroutines အားလုံး ချက်ချင်း သေသွားမည်။ ထို့ကြောင့် `wg.Add(1)` (**`go` မစခင် အမြဲခေါ်ပါ!**) + `defer wg.Done()` + `wg.Wait()` ဖြင့် စောင့်ရသည်။",
+        "**Channels (`make(chan T)`):** *\"Don't communicate by sharing memory; share memory by communicating.\"* Unbuffered channel သည် sender နှင့် receiver ဆုံမှ ဖြတ်သွားသော sync point ဖြစ်ပြီး Buffered channel (`make(chan int, 10)`) သည် capacity ပြည့်မှ block ဖြစ်သည်။ Function params တွင် directional channels (`jobs <-chan int`, `results chan<- int`) သတ်မှတ်ပါ။",
+        "**`close(ch)` & Worker Pool Pattern:** Channel ကို **sender ကသာ `close(ch)` လုပ်ရမည်** (closed channel ထဲ ထပ်ပို့လျှင် panic!)။ `for j := range jobs` သည် channel ပိတ်သည်အထိ ဖတ်ပြီး auto-exit ဖြစ်သည်။ Fixed N workers (e.g. 10 workers for 10,000 emails) ဖြင့် bounded concurrency ထိန်းပါ။",
+        "**Deadlocks & Goroutine Leaks:** Wait လုပ်နေသော goroutines အားလုံး ပိတ်မိနေလျှင် runtime က `fatal error: all goroutines are asleep - deadlock!` ပြသည်။ Channel မှာ ထာဝရ စောင့်နေ၍ memory leak မဖြစ်စေရန် အမြဲ exit path (`close` / `context`) ပေးပါ။",
+      ],
+      keyPointsMy: [
+        "Always call `wg.Add(1)` before spawning `go func()` and `defer wg.Done()` inside it.",
+        "Only the sender closes a channel; always give goroutines a clean exit path to avoid leaks.",
+      ],
+    },
+    {
+      id: "go-m10",
+      code: "GO.10",
+      level: "Advanced",
+      titleEn: "Ch 10: `sync`, `select` & `context`",
+      titleMy: "Data Races (`go test -race`), `sync.Mutex`/`RWMutex`, `sync/atomic`, `select` Timeouts & `context.Context` 4 Rules",
+      summaryMy: "HTTP server သည် request တိုင်းကို goroutine တစ်ခုစီဖြင့် concurrent run ပေး၍ shared state ကို **Mutex** / `atomic` ဖြင့် ကာကွယ်ခြင်းနှင့် `context.Context` ဖြင့် cancellation/deadlines ပို့ခြင်းသည် backend အတွက် မဖြစ်မနေလိုအပ်သည်။",
+      deepDiveMy: [
+        "**Race Conditions & Race Detector:** `n++` သည် read → add → write ၃ ဆင့်ဖြစ်၍ concurrent goroutines များ ကြားဝင်လျှင် lost updates ဖြစ်မည်။ CI နှင့် local တွင် အမြဲ `go test -race ./...` run ၍ data races များ ဖမ်းပါ။",
+        "**`sync.Mutex`, `RWMutex` & `sync/atomic`:** Struct ထဲ `mu sync.Mutex` ထည့်ပြီး `c.mu.Lock(); defer c.mu.Unlock()` သုံးပါ (**Mutex ပါသော struct ကို copy မလုပ်ရ — pointer receiver သုံးပါ!**)။ Read-heavy workload အတွက် `sync.RWMutex` နှင့် simple counter အတွက် `atomic.Int64` သုံးပါ။",
+        "**`select` Multiplexing:** Channel များစွာကို တစ်ပြိုင်နက် စောင့်နိုင်ပြီး `case <-time.After(50*time.Millisecond)` ဖြင့် timeout pattern ရေးနိုင်သည် (`default:` ထည့်လျှင် non-blocking)။",
+        "**`context.Context` ဥပဒေသ ၄ ခု:** (1) `ctx context.Context` ကို function ၏ **ပထမ parameter** အမြဲထားပါ, (2) Struct ထဲ မသိမ်းပါနှင့်, (3) `defer cancel()` အမြဲခေါ်ပါ, (4) `context.Value` ကို request ID/auth user ကဲ့သို့ request-scoped data အတွက်သာ သုံးပါ။",
+      ],
+      keyPointsMy: [
+        "Always run `go test -race ./...` in CI; never copy a struct containing a `sync.Mutex`.",
+        "Follow the 4 `context.Context` rules: first param, never in structs, `defer cancel()`, request-scoped values only.",
+      ],
+    },
+    {
+      id: "go-m11",
+      code: "GO.11",
+      level: "Intermediate",
+      titleEn: "Ch 11: Generics (Use Only When Needed)",
+      titleMy: "Type Parameters `[T Number]`, `~int` Constraints, `any`/`comparable`/`cmp.Ordered`, Generic `Stack[T]` & Stdlib `slices`/`maps`",
+      summaryMy: "Go 1.18+ တွင် Generics ပါဝင်လာသော်လည်း Go community သည် \"လိုမှသုံး\" မူဝါဒကို ကျင့်သုံးသည်။ Stdlib `slices`/`maps` ကို နားလည်ပြီး reusable data structures များတွင်သာ သုံးပါ။",
+      deepDiveMy: [
+        "**Type Parameters & Constraints:** `type Number interface { ~int | ~int64 | ~float64 }` (`~int` သည် `int` နှင့် `type MyInt int` ကဲ့သို့ underlying `int` types များကိုပါ လက်ခံသည်)။ Type inference ကြောင့် `Sum([]int{1,2,3})` ဟု တိုက်ရိုက်ခေါ်နိုင်သည်။",
+        "**Built-in Constraints:** `any`, `comparable` (`==`/`!=` map keys), `cmp.Ordered` (`<`/`>` sorting)။",
+        "**Generic Types & Limits:** `type Stack[T any] struct { items []T }` ရေးနိုင်ပြီး methods များတွင် additional type parameter အသစ် (`Map[U any]`) မထည့်နိုင်ပါ။ ကိုယ်ပိုင် `Map`/`Filter` မရေးခင် stdlib `slices` နှင့် `maps` packages ကို အရင်စစ်ပါ။",
+      ],
+      keyPointsMy: [
+        "Use `slices` and `maps` from the standard library before writing custom generic helpers.",
+        "Prefer plain loops and small interfaces in backend handlers/services; use generics for reusable containers.",
+      ],
+    },
+    {
+      id: "go-m12",
+      code: "GO.12",
+      level: "Intermediate",
+      titleEn: "Ch 12: Testing, Table-Driven Tests, Benchmarks & Interface Mocks",
+      titleMy: "`_test.go`, Table-Driven Tests + `t.Run`, `-race`/`-cover`, Go 1.24 `b.Loop()` Benchmarks, `t.Helper()` & In-Memory Mocks",
+      summaryMy: "Go တွင် `pytest` ကဲ့သို့ external test framework မလိုဘဲ built-in `testing` package နှင့် `go test` ဖြင့် table-driven tests, race detection, coverage, နှင့် benchmarks အားလုံး လုပ်နိုင်သည်။",
+      deepDiveMy: [
+        "**Table-Driven Tests (`t.Run`):** Test cases များကို `[]struct{ name string; in, want int }` slice ထဲစုထားပြီး `t.Run(tc.name, ...)` subtests ဖြင့် run ခြင်းသည် Go standard ဖြစ်သည်။ Fail message တွင် `input, got, want` ၃ ခုလုံး ထည့်ရေးပါ (`t.Errorf` = fail & continue, `t.Fatalf` = fail & stop)။",
+        "**Commands & Practical Coverage:** `go test -v -race -cover ./...`, `go test -run TestAbs`, နှင့် HTML line inspection (`go test -coverprofile=c.out && go tool cover -html=c.out`)။ 70–80% meaningful logic coverage သည် 100% chasing ထက် ပိုတန်ဖိုးရှိသည်။",
+        "**Go 1.24 Benchmarks & Interface Mocks:** `for b.Loop() { Abs(-42) }` ဖြင့် optimize မလုပ်ခင် `ns/op` တိုင်းတာပါ။ Helper functions ထဲ `t.Helper()` ထည့်၍ caller line number ပြစေပြီး၊ consumer interface (`task.Store`) ဖြင့် mock library မလိုဘဲ in-memory `MemStore` ထည့် test လုပ်ပါ။",
+      ],
+      commands: [
+        { cmd: "go test -v -race -cover ./... && go test -bench=. -run=^$ ./...", noteMy: "Table-driven tests (-race, coverage) နှင့် Go 1.24 benchmarks run ခြင်း" },
+      ],
+      keyPointsMy: [
+        "Write table-driven tests with `t.Run` and clear `got / want` failure messages.",
+        "Use `t.Helper()` in test utilities and small consumer interfaces for zero-dependency mocks.",
+      ],
+    },
+
+    // ── PART 2: Go နဲ့ Backend — Tasks API (Chapters 13–18) ──
+    {
+      id: "go-m13",
+      code: "GO.13",
+      level: "Intermediate",
+      titleEn: "Ch 13: `net/http` နဲ့ ပထမဆုံး HTTP Server",
+      titleMy: "HTTP Status Codes, Go 1.22+ `ServeMux` Method/Path Routing (`{id}`), `http.Handler`, Slowloris Timeouts & 3 Common Mistakes",
+      summaryMy: "Part 2 တွင် framework မသုံးဘဲ Go 1.22+ standard library `net/http` ဖြင့် production-grade **Tasks REST API** (`GET/POST/PATCH/DELETE /tasks`) ကို အောက်ခြေမှ တည်ဆောက်မည်။",
+      deepDiveMy: [
+        "**Go 1.22+ `http.NewServeMux()`:** `mux.HandleFunc(\"GET /users/{id}\", ...)` ဖြင့် HTTP method + path parameter (`r.PathValue(\"id\")`) ကို router library မလိုဘဲ built-in သုံးနိုင်ပြီး wrong method တွင် Go က `405 Method Not Allowed` + `Allow` header အလိုအလျောက် ပြန်ပေးသည်။",
+        "**`http.Handler` Interface:** `ServeHTTP(w ResponseWriter, r *Request)` method ရှိသော type တိုင်းသည် `http.Handler` ဖြစ်ပြီး `http.HandlerFunc` adapter ဖြင့် middleware chain တည်ဆောက်နိုင်သည်။",
+        "**Production Timeouts (**Slowloris** Defense):** `http.ListenAndServe` တွင် timeout လုံးဝမပါ၍ production တွင် `&http.Server{ Addr, Handler, ReadHeaderTimeout: 5*time.Second, ReadTimeout: 5*time.Second, WriteTimeout: 10*time.Second, IdleTimeout: 60*time.Second }` ကိုသာ အမြဲသုံးပါ။",
+        "**အမြဲမှားတတ်သော အချက် ၃ ခု:** (1) Order သည် အမြဲ `w.Header().Set(...)` → `w.WriteHeader(code)` → body ဖြစ်ရမည်, (2) `http.Error(...)` ပြီးလျှင် `return` မမေ့ပါနှင့်, (3) Handlers များ concurrent run ၍ shared variables ကို `Mutex`/`atomic` ဖြင့် ကာကွယ်ပါ။",
+      ],
+      warningMy: "Never use bare `http.ListenAndServe` in production — without `ReadHeaderTimeout` and `ReadTimeout`, a Slowloris client can exhaust all server connections!",
+      keyPointsMy: [
+        "Go 1.22+ `ServeMux` supports `METHOD /path/{id}` routing and automatic `405 Method Not Allowed`.",
+        "Always configure explicit `http.Server` timeouts and follow `Header → WriteHeader → Body` order.",
+      ],
+    },
+    {
+      id: "go-m14",
+      code: "GO.14",
+      level: "Intermediate",
+      titleEn: "Ch 14: JSON, Validation & Error → HTTP Status",
+      titleMy: "`encoding/json` Struct Tags, Hardened `readJSON` (`MaxBytesReader`, `DisallowUnknownFields`, EOF), `400` vs `422`, `*bool` PATCH & `fail()`",
+      summaryMy: "Production API တွင် untrusted JSON request bodies များကို size-bound, unknown-field-reject, နှင့် strict validation (`400` vs `422`) လုပ်ပြီး internal SQL errors များကို client ထံ မပေါက်ကြားအောင် ထိန်းသိမ်းရမည်။",
+      deepDiveMy: [
+        "**`encoding/json` Tags & Gotchas:** `json:\"age,omitempty\"` သည် zero value `0` ကို ချန်ထားပြီး unexported fields (`password`) ကို JSON က မမြင်ပါ။ `nil` slice သည် `null` ဖြစ်၍ `[]string{}` ထားမှ `[]` ဖြစ်မည်။",
+        "**Hardened `readJSON` (3 Security Defenses):** (1) `http.MaxBytesReader(w, r.Body, 1<<20)` (1 MiB body limit), (2) `dec.DisallowUnknownFields()` (unexpected fields like `\"admin\":1` reject), (3) second `dec.Decode(&extra) != io.EOF` check (reject trailing garbage JSON objects), + `errors.As` for `*json.SyntaxError` / `*json.UnmarshalTypeError`။",
+        "**`400` vs `422` & PATCH `*bool` Pointer:** Malformed JSON/wrong type = `400 Bad Request`; valid JSON but invalid business rule (`len([]rune(t)) > 200` or empty title) = `422 Unprocessable Entity`။ PATCH တွင် `{}` (not sent) နှင့် `{\"done\":false}` ကို ခွဲခြားနိုင်ရန် **`Done *bool`** pointer field သုံးပါ (`req.Done == nil → 422`)။",
+        "**Centralized Domain Error → Status (`fail()`):** `errors.Is(err, task.ErrNotFound)` → `404`; အခြား unexpected errors များကို server **slog** ထဲတွင်သာ full detail log ပြီး client ထံ generic `500 \"internal server error\"` သာ ပြန်ပါ (SQL/stack leak မဖြစ်စေရန်)။",
+      ],
+      keyPointsMy: [
+        "Protect every JSON endpoint with `MaxBytesReader`, `DisallowUnknownFields`, and a trailing `io.EOF` check.",
+        "Use `*bool` pointers in PATCH structs to distinguish omitted fields (`nil`) from `false`.",
+        "Never leak internal database errors to HTTP clients — log them with `request_id` and return generic 500.",
+      ],
+    },
+    {
+      id: "go-m15",
+      code: "GO.15",
+      level: "Advanced",
+      titleEn: "Ch 15: Middleware Chain & Request Context",
+      titleMy: "`Chain(mux, RequestID, Logging, Recover)`, `statusRecorder` Embedding, `ctxKey struct{}` & Client-Disconnect Cancellation",
+      summaryMy: "Handler တိုင်းတွင် logging, request ID, နှင့် panic recovery ထပ်မရေးဘဲ 6-line `Chain` function ဖြင့် composable middleware pipeline တည်ဆောက်နည်း။",
+      diagram: () => <GoTasksApiDiagram />,
+      deepDiveMy: [
+        "**`Middleware` & `Chain` Order:** `type Middleware func(http.Handler) http.Handler`။ `Chain(mux, RequestID, Logging(a.log), Recover(a.log))` တွင် `RequestID` သည် အပြင်ဆုံး (log line တိုင်း ID ပါ) ဖြစ်ပြီး `Recover` သည် `mux` နှင့် အနီးဆုံး (panic ဖြစ်လျှင် JSON 500 ပြန်ပေးပြီး Logging က ထို 500 ကို ဖမ်းမှတ်နိုင်) ဖြစ်ရမည်။",
+        "**`RequestID` & Unexported `ctxKey struct{}`:** `crypto/rand` ဖြင့် hex ID ထုတ်၍ `X-Request-ID` response header + `context.WithValue(r.Context(), ctxKey{}, id)` ထဲ ထည့်ပို့ပါ (unexported struct key သည် အခြား package keys နှင့် မတိုက်မိစေ)။",
+        "**`statusRecorder` Embedding:** `http.ResponseWriter` တွင် status getter မပါ၍ `type statusRecorder struct { http.ResponseWriter; status int }` ဖြင့် `WriteHeader(code)` ကို override လုပ်ပြီး latency `duration_ms` နှင့်အတူ JSON log ထုတ်သည်။",
+        "**Request Context Propagation:** Client connection ပိတ်လိုက်လျှင် `r.Context()` အလိုအလျောက် cancel ဖြစ်သဖြင့် DB queries (`a.store.Create(r.Context(), ...)`) ထဲ ဆက်ပို့ပေးခြင်းဖြင့် မလိုအပ်သော slow queries များကို ချက်ချင်း ရပ်တန့်ပေးသည်။",
+      ],
+      keyPointsMy: [
+        "Order middleware carefully: `RequestID → Logging → Recover → mux`.",
+        "Always propagate `r.Context()` downstream to DB and outbound HTTP calls so client disconnects cancel work.",
+      ],
+    },
+    {
+      id: "go-m16",
+      code: "GO.16",
+      level: "Advanced",
+      titleEn: "Ch 16: PostgreSQL & `pgx/v5` (Parameterized SQL, Pool & Transactions)",
+      titleMy: "Why Raw SQL `pgx`, `CHECK` Constraints, `pgxpool` + Startup `Ping`, `$1` SQL Injection Defense & `defer tx.Rollback(ctx)`",
+      summaryMy: "ORM reflection overhead မပါဘဲ `pgx/v5` ဖြင့် SQL ကို မျက်စိဖြင့် တိုက်ရိုက်မြင်ရအောင် ရေးသားပြီး `Store` interface ဖြင့် database layer ကို HTTP layer မှ သန့်ရှင်းစွာ ခွဲထုတ်နည်း။",
+      deepDiveMy: [
+        "**Migrations & Defense-in-Depth Validation:** `migrations/001_create_tasks.sql` တွင် `CHECK (length(title) > 0)` ထည့်ထားခြင်းဖြင့် Go app validation bug ရှိလျှင်ပင် PostgreSQL က invalid data ကို reject လုပ်ပေးသည်။",
+        "**`pgxpool.New` + Startup `Ping`:** `pgxpool.Pool` သည် goroutine-safe connection pool ဖြစ်ပြီး lazy connect လုပ်၍ startup တွင် `pool.Ping(ctx)` မဖြစ်မနေ ခေါ်စစ်ပါ။",
+        "**SQL Injection Defense (`$1` Placeholders):** User input ကို SQL string နှင့် ဘယ်တော့မှ `+` မပေါင်းရ — `INSERT INTO tasks (title) VALUES ($1) RETURNING id, title, done, created_at` ဖြင့် parameterized query သုံးမှ `x'); DROP TABLE tasks;--` သည် plain text အဖြစ်သာ ဝင်သွားမည်။ `pgx.ErrNoRows` ကို domain `task.ErrNotFound` သို့ ပြောင်းပေး၍ `Delete` တွင် `tag.RowsAffected() == 0` ကို စစ်ပါ။",
+        "**Transactions:** `tx, err := pool.Begin(ctx)` ပြီးသည်နှင့် **`defer tx.Rollback(ctx)`** အမြဲထည့်ပါ (`tx.Commit(ctx)` အောင်မြင်သွားလျှင် deferred rollback သည် safe no-op ဖြစ်သည်)။",
+      ],
+      warningMy: "NEVER concatenate user input into SQL strings (`\"... WHERE id = \" + idStr`) — ALWAYS use `$1, $2` parameterized placeholders with `pgx`!",
+      keyPointsMy: [
+        "Call `pool.Ping(ctx)` at startup because `pgxpool.New` connects lazily.",
+        "Translate driver errors (`pgx.ErrNoRows`) into domain errors (`task.ErrNotFound`) inside the store.",
+        "Always pair `pool.Begin(ctx)` with `defer tx.Rollback(ctx)` before calling `tx.Commit(ctx)`.",
+      ],
+    },
+    {
+      id: "go-m17",
+      code: "GO.17",
+      level: "Advanced",
+      titleEn: "Ch 17: 12-Factor Config, `slog` & Graceful Shutdown",
+      titleMy: "Fail-Fast Env Config, `log/slog` JSON to `os.Stdout`, `main() → run()` Defer Pattern & `SIGTERM` Shutdown",
+      summaryMy: "Production Go service သည် 12-Factor env config (fail fast), machine-parseable **slog** JSON logs to `stdout`, နှင့် in-flight requests မပြတ်စေသော **Graceful Shutdown** တို့ ပါဝင်ရမည်။",
+      deepDiveMy: [
+        "**12-Factor Config & Fail Fast:** `DATABASE_URL` ကဲ့သို့ required env var မရှိလျှင် startup မှာတင် `exit=1` ဖြင့် ချက်ချင်း ရပ်ပါ — binary တစ်ခုတည်းကို dev/staging/prod တွင် env vars ပြောင်း၍ run နိုင်ပြီး secrets များ Git ထဲ မဝင်တော့ပါ။",
+        "**`log/slog` Structured Logging:** Production တွင် `slog.NewJSONHandler(os.Stdout, nil)` (Loki/CloudWatch/Datadog အတွက်) နှင့် dev တွင် `NewTextHandler` သုံးပါ။ `reqLog := log.With(\"request_id\", id)` နှင့် `slog.LevelVar` runtime level switching သုံးနိုင်သည်။",
+        "**`main()` → `run(log) error` Pattern:** `os.Exit(1)` သည် `defer` များကို မ run ပေးဘဲ ချက်ချင်း ထွက်သွားသည်။ `run(log)` ထဲတွင် `defer pool.Close()` ထားပြီး `main()` တွင်သာ `os.Exit(1)` ခေါ်မှ cleanup အားလုံး သေချာ run မည်။",
+        "**Graceful Shutdown (`SIGINT`/`SIGTERM`):** `signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)` ဖြင့် signal စောင့်ပြီး, signal ရလျှင် **fresh 10s `shutCtx`** (`context.WithTimeout(context.Background(), 10*time.Second)`) ဖန်တီး၍ `srv.Shutdown(shutCtx)` ခေါ်ကာ `http.ErrServerClosed` ကို normal exit အဖြစ် လက်ခံပါ။",
+      ],
+      keyPointsMy: [
+        "Split `main()` and `run(log) error` so `defer pool.Close()` always executes before `os.Exit(1)`.",
+        "Use a fresh timeout context for `srv.Shutdown(shutCtx)` because the signal context is already cancelled.",
+      ],
+    },
+    {
+      id: "go-m18",
+      code: "GO.18",
+      level: "Advanced",
+      titleEn: "Ch 18: Capstone — Tasks API Assembly, `httptest` & Distroless Docker",
+      titleMy: "`MemStore` + `httptest.NewServer`, Multi-Stage `CGO_ENABLED=0` Distroless Dockerfile, Compose `service_healthy`, `Makefile` & Interview Defense",
+      summaryMy: "အခန်း 13–17 အားလုံးကို ပေါင်းစည်း၍ `httptest` ဖြင့် DB မလိုဘဲ full HTTP/middleware testing လုပ်ကာ **Distroless** non-root container (~9.8 MB static binary) ဖြင့် production package လုပ်နည်း။",
+      deepDiveMy: [
+        "**`MemStore` + `httptest` Testing:** `MemStore` (`sync.Mutex` + `map[int64]Task` + sorted `List` returning `make([]Task, 0, len)` for `[]` JSON) ကို `httptest.NewServer(New(task.NewMemStore(), log).Routes())` + `t.Cleanup(srv.Close)` ဖြင့် ချိတ်၍ `POST/GET/PATCH/DELETE`, `405`, နှင့် `TestRecoverMiddleware` (`httptest.NewRecorder`) အားလုံးကို `go test -race -cover ./...` စစ်ဆေးပါ။",
+        "**Multi-Stage Distroless Dockerfile:** Stage 1 (`golang:1.24 AS build`): `COPY go.mod go.sum ./ && RUN go mod download` (cache layer!) → `RUN CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/api ./cmd/api` (~9.8 MB static binary, zero libc dependency) → Stage 2 (`FROM gcr.io/distroless/static-debian12:nonroot`): shell မရှိ, package manager မရှိ, non-root execution! `docker-compose.yml` တွင် Postgres `pg_isready` + `depends_on: condition: service_healthy` ချိတ်ပါ။",
+        "**Interview Trade-Off Defense:** Framework မသုံးဘဲ `net/http` (Go 1.22+ routing လုံလောက်), ORM မသုံးဘဲ `pgx` (SQL ကို မျက်စိနဲ့ မြင်ရ — tables များလာလျှင် `sqlc`), `Store` interface (DB မလိုဘဲ test), နှင့် `internal/` boundary တို့၏ **\"ဘာကြောင့်\"** ကို ယုံကြည်ချက်ရှိရှိ ရှင်းပြနိုင်ရမည်။",
+      ],
+      commands: [
+        { cmd: "CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o bin/api ./cmd/api", noteMy: "libc မလိုသော ~9.8 MB stripped static Go binary ထုတ်ခြင်း" },
+        { cmd: "go vet ./... && go test -race -cover ./...", noteMy: "CI gate: static vet + data-race detector + coverage စစ်ဆေးခြင်း" },
+      ],
+      keyPointsMy: [
+        "Test full HTTP routing, JSON validation, and Recover middleware with `httptest` + `MemStore` and `-race`.",
+        "Ship Go services as static `CGO_ENABLED=0` binaries inside `gcr.io/distroless/static-debian12:nonroot`.",
+        "Be ready in interviews to explain the trade-offs of `net/http`, `pgx`, `Store` interface, and `internal/`.",
       ],
     },
   ],
   traces: [
     {
       id: "trace.go.verify",
-      command: "gofmt -l . && go vet ./... && go test -race ./...",
-      sectionRef: "GO.1",
+      command: "gofmt -l . && go vet ./... && go test -race -cover ./...",
+      sectionRef: "GO.12",
       steps: [
         {
           layer: "user",
-          whatMy: "Go service ကို formatting, static vet checks, နှင့် concurrent data-race detection အားလုံး 100% စစ်ဆေးသည်။",
-          whyMy: "Production sidecar တွင် silent data races နှင့် resource leaks မပါဝင်စေရန်။",
-          verifyWith: "go vet ./... && go test -race ./...",
+          whatMy: "Go module တစ်ခုလုံးကို `gofmt` style, `go vet` static bugs (`Printf`, `Mutex` copy, `cancel` leak), နှင့် `go test -race -cover` concurrent data races အားလုံး စစ်ဆေးသည်။",
+          whyMy: "Tasks API backend တွင် race conditions နှင့် resource leaks မပါဝင်စေရန်။",
+          verifyWith: "go vet ./... && go test -race -cover ./...",
           beyondBook: false,
         },
       ],
@@ -196,25 +510,51 @@ export const GO_COURSE: CourseTrack = {
   labs: [
     {
       id: "LGO.1",
-      titleMy: "Audit & Harden a Go HTTP Health-Probe Sidecar Skeleton",
-      sectionRefs: ["GO.5", "GO.6"],
+      titleMy: "Hardened Go `http.Server` (Slowloris Timeouts) & `readJSON` Validation Lab",
+      sectionRefs: ["GO.13", "GO.14"],
       tier: "A",
       requires: [],
       simulatedFallback: false,
       steps: [
         {
           id: "LGO.1.1",
-          titleMy: "Timeout မပါသော Go `http.ListenAndServe` ကို Explicit `http.Server` Timeouts + `MaxBytesReader` ဖြင့် Hardening ပြင်ဆင်ပါ",
+          titleMy: "Timeout မပါသော `http.ListenAndServe` ကို Explicit `http.Server` Timeouts + `MaxBytesReader` + `DisallowUnknownFields` ဖြင့် Hardening ပြင်ဆင်ပါ",
           setup: "rm -rf /tmp/lt_go_1 && mkdir -p /tmp/lt_go_1 && printf 'package main\\n// http.ListenAndServe(\":8080\", nil)\\n' > /tmp/lt_go_1/main.go",
-          command: "cat <<'EOF' > /tmp/lt_go_1/main.go\npackage main\nimport (\"net/http\"; \"time\")\nfunc newServer(h http.Handler) *http.Server {\n\treturn &http.Server{Addr: \"127.0.0.1:8081\", Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}\n}\nEOF\ngrep -q 'ReadHeaderTimeout' /tmp/lt_go_1/main.go && grep -q '127.0.0.1:8081' /tmp/lt_go_1/main.go && echo 'GO_SERVER_HARDENED_OK'",
+          command: "cat <<'EOF' > /tmp/lt_go_1/main.go\npackage main\nimport (\"encoding/json\"; \"net/http\"; \"time\")\nfunc newServer(h http.Handler) *http.Server {\n\treturn &http.Server{Addr: \"127.0.0.1:8080\", Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}\n}\nfunc readJSON(w http.ResponseWriter, r *http.Request, dst any) error {\n\tr.Body = http.MaxBytesReader(w, r.Body, 1<<20)\n\tdec := json.NewDecoder(r.Body)\n\tdec.DisallowUnknownFields()\n\treturn dec.Decode(dst)\n}\nEOF\ngrep -q 'ReadHeaderTimeout' /tmp/lt_go_1/main.go && grep -q 'MaxBytesReader' /tmp/lt_go_1/main.go && grep -q 'DisallowUnknownFields' /tmp/lt_go_1/main.go && echo 'GO_API_HARDENED_OK'",
           runAs: "user",
           risk: "modifies-files",
           needsNetwork: false,
-          predictPromptMy: "Go HTTP server သည် loopback bind (`127.0.0.1`) နှင့် explicit `ReadHeaderTimeout`/`ReadTimeout`/`WriteTimeout` ပါဝင်ကြောင်း `GO_SERVER_HARDENED_OK` ထွက်မည်လား။",
-          expect: [{ kind: "contains", value: "GO_SERVER_HARDENED_OK", hintMy: "Explicit timeouts နှင့် loopback bind ပါဝင်ရမည်။" }],
+          predictPromptMy: "Go HTTP server တွင် `ReadHeaderTimeout`, `MaxBytesReader`, နှင့် `DisallowUnknownFields` အားလုံး ပါဝင်ကြောင်း `GO_API_HARDENED_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "GO_API_HARDENED_OK", hintMy: "Slowloris timeout နှင့် strict JSON limits ပါဝင်ရမည်။" }],
           traceId: "trace.go.verify",
           animation: { scene: "PathLookup", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_go_1"],
+          capturedOn: "Rocky Linux 9/10",
+          beyondBook: false,
+        },
+      ],
+    },
+    {
+      id: "LGO.2",
+      titleMy: "Author Multi-Stage Distroless Go Dockerfile (`CGO_ENABLED=0` Static Non-Root)",
+      sectionRefs: ["GO.18"],
+      tier: "A",
+      requires: [],
+      simulatedFallback: false,
+      steps: [
+        {
+          id: "LGO.2.1",
+          titleMy: "Tasks API အတွက် Layer-Cached `golang:1.24` Build Stage + `distroless/static-debian12:nonroot` Multi-Stage Dockerfile ရေးသားစစ်ဆေးပါ",
+          setup: "rm -rf /tmp/lt_go_2 && mkdir -p /tmp/lt_go_2",
+          command: "cat <<'EOF' > /tmp/lt_go_2/Dockerfile\nFROM golang:1.24 AS build\nWORKDIR /src\nCOPY go.mod go.sum ./\nRUN go mod download\nCOPY . .\nRUN CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/api ./cmd/api\nFROM gcr.io/distroless/static-debian12:nonroot\nCOPY --from=build /out/api /api\nEXPOSE 8080\nENTRYPOINT [\"/api\"]\nEOF\ngrep -q 'CGO_ENABLED=0' /tmp/lt_go_2/Dockerfile && grep -q 'distroless/static-debian12:nonroot' /tmp/lt_go_2/Dockerfile && echo 'GO_DISTROLESS_OK'",
+          runAs: "user",
+          risk: "modifies-files",
+          needsNetwork: false,
+          predictPromptMy: "Multi-stage Dockerfile တွင် `CGO_ENABLED=0` static build နှင့် `distroless/static-debian12:nonroot` ပါဝင်ကြောင်း `GO_DISTROLESS_OK` ထွက်မည်လား။",
+          expect: [{ kind: "contains", value: "GO_DISTROLESS_OK", hintMy: "Static Go binary + distroless nonroot stage ဖြစ်ရမည်။" }],
+          traceId: "trace.go.verify",
+          animation: { scene: "DockerBuildSteps", phases: ["shell-parse", "state-diff", "evidence"] },
+          cleanup: ["rm -rf /tmp/lt_go_2"],
           capturedOn: "Rocky Linux 9/10",
           beyondBook: false,
         },
@@ -226,41 +566,41 @@ export const GO_COURSE: CourseTrack = {
       id: "QGO.1",
       type: "mcq",
       conceptIds: ["ch15.toolchain"],
-      sectionRef: "GO.4",
-      promptMy: "Go တွင် TCP socket (`net.Conn`) မှ data ဖတ်ရာတွင် `conn.Read(buf)` တစ်ကြိမ်ခေါ်ရုံဖြင့် sender ပို့လိုက်သော JSON message တစ်ခုလုံး အမြဲရမည်ဟု အဘယ်ကြောင့် ယူဆ၍ မရသနည်း။",
+      sectionRef: "GO.2",
+      promptMy: "Go တွင် `len(\"မြန်မာ\")` သည် `6` မဟုတ်ဘဲ `18` ထွက်ရခြင်း၏ အကြောင်းရင်းနှင့် Unicode code points အရေအတွက် မှန်ကန်စွာ တွက်နည်းမှာ အဘယ်နည်း။",
       options: [
-        "TCP သည် message boundary မရှိသော byte stream ဖြစ်၍ partial reads သို့ coalesced packets ဖြစ်နိုင်သောကြောင့် length-prefixed framing (`io.ReadFull`) သုံးရသည်",
-        "Go သည် JSON ကို TCP ပေါ် မပို့နိုင်သောကြောင့်",
-        "TCP သည် 64 bytes ထက်ပို မပို့နိုင်သောကြောင့်",
-        "`net.Conn` သည် UDP သာ ဖြစ်သောကြောင့်"
+        "`len()` သည် UTF-8 byte အရေအတွက် (6 code points × 3 bytes = 18) ကို ရေတွက်သောကြောင့် — code points အတွက် `utf8.RuneCountInString` သို့ `len([]rune(s))` သုံးရသည်",
+        "Go သည် UTF-8 ကို မပံ့ပိုးသောကြောင့်",
+        "မြန်မာစာလုံးတစ်လုံးသည် 1 byte သာ ရှိသောကြောင့်",
+        "Compiler bug ဖြစ်သောကြောင့်"
       ],
-      answer: "TCP သည် message boundary မရှိသော byte stream ဖြစ်၍ partial reads သို့ coalesced packets ဖြစ်နိုင်သောကြောင့် length-prefixed framing (`io.ReadFull`) သုံးရသည်",
-      explainMy: "One `Write` ≠ One `Read` on TCP — application-level framing (length prefix or delimiter) ဖြင့် message boundaries သတ်မှတ်ရသည်။",
+      answer: "`len()` သည် UTF-8 byte အရေအတွက် (6 code points × 3 bytes = 18) ကို ရေတွက်သောကြောင့် — code points အတွက် `utf8.RuneCountInString` သို့ `len([]rune(s))` သုံးရသည်",
+      explainMy: "Go string သည် immutable UTF-8 byte sequence ဖြစ်၍ `len()` သည် bytes ကိုသာ ရေတွက်ပြီး `[]rune` / `utf8.RuneCountInString` က Unicode code points ကို ရေတွက်သည်။",
       distractorWhyMy: {
-        "Go သည် JSON ကို TCP ပေါ် မပို့နိုင်သောကြောင့်": "JSON bytes များကို ပုံမှန်ပို့နိုင်သည်။",
-        "TCP သည် 64 bytes ထက်ပို မပို့နိုင်သောကြောင့်": "TCP သည် arbitrary stream size ပို့နိုင်သည်။",
-        "`net.Conn` သည် UDP သာ ဖြစ်သောကြောင့်": "`net.Dial(\"tcp\", ...)` သည် TCP stream connection ဖြစ်သည်။"
+        "Go သည် UTF-8 ကို မပံ့ပိုးသောကြောင့်": "Go source code နှင့် strings အားလုံးသည် native UTF-8 ဖြစ်သည်။",
+        "မြန်မာစာလုံးတစ်လုံးသည် 1 byte သာ ရှိသောကြောင့်": "Myanmar Unicode code point တစ်ခုသည် UTF-8 တွင် 3 bytes ယူသည်။",
+        "Compiler bug ဖြစ်သောကြောင့်": "Intentional language design ဖြစ်သည်။"
       },
       difficulty: "core",
     },
     {
       id: "QGO.2",
-      type: "mcq",
+      type: "spot-the-bug",
       conceptIds: ["ch15.toolchain"],
-      sectionRef: "GO.3",
-      promptMy: "Go service တွင် concurrent goroutines များက shared map/variable ကို mutex မပါဘဲ တစ်ပြိုင်နက် read/write လုပ်နေသော data races များကို စစ်ဆေးဖမ်းယူရန် မည်သည့် command ကို run ရမည်နည်း။",
+      sectionRef: "GO.6",
+      promptMy: "`func mayFail(fail bool) error` ထဲတွင် `var e *MyErr` (nil pointer) ကြေညာပြီး `fail == false` ဖြစ်ချိန် `return e` လုပ်လိုက်ရာ caller တွင် `err == nil` က `false` ထွက်နေသည်။ ဘာကြောင့်နည်း။",
       options: [
-        "`go test -race ./...`",
-        "`gofmt -w .`",
-        "`go mod tidy`",
-        "`go version`"
+        "Interface value သည် `(type=*MyErr, value=nil)` ဖြစ်နေ၍ type မပျောက်ဘဲ nil interface မဟုတ်တော့သောကြောင့် — အောင်မြင်လျှင် `return nil` ဟု တိုက်ရိုက်ပြန်ရမည်",
+        "`*MyErr` သည် pointer မဟုတ်သောကြောင့်",
+        "Go တွင် `nil` keyword မရှိသောကြောင့်",
+        "`fmt.Println` က bug ရှိနေသောကြောင့်"
       ],
-      answer: "`go test -race ./...`",
-      explainMy: "Go's built-in Race Detector (`-race`) သည် unsynchronized concurrent memory access များကို runtime test ချိန်တွင် တိကျစွာ ဖမ်းပေးသည်။",
+      answer: "Interface value သည် `(type=*MyErr, value=nil)` ဖြစ်နေ၍ type မပျောက်ဘဲ nil interface မဟုတ်တော့သောကြောင့် — အောင်မြင်လျှင် `return nil` ဟု တိုက်ရိုက်ပြန်ရမည်",
+      explainMy: "Go interface သည် `(dynamic type, value)` နှစ်ခုလုံး `nil` ဖြစ်မှသာ `== nil` true ဖြစ်သည်။",
       distractorWhyMy: {
-        "`gofmt -w .`": "Code formatting သာ လုပ်သည်။",
-        "`go mod tidy`": "`go.mod`/`go.sum` dependencies ရှင်းလင်းခြင်းသာ ဖြစ်သည်။",
-        "`go version`": "Installed Go version ပြခြင်းသာ ဖြစ်သည်။"
+        "`*MyErr` သည် pointer မဟုတ်သောကြောင့်": "`*MyErr` သည် typed nil pointer ဖြစ်သည်။",
+        "Go တွင် `nil` keyword မရှိသောကြောင့်": "`nil` သည် Go ၏ built-in zero value ဖြစ်သည်။",
+        "`fmt.Println` က bug ရှိနေသောကြောင့်": "Interface representation rule (Ch 6.5) ကြောင့် ဖြစ်သည်။"
       },
       difficulty: "core",
     },
@@ -268,20 +608,83 @@ export const GO_COURSE: CourseTrack = {
       id: "QGO.3",
       type: "mcq",
       conceptIds: ["ch15.toolchain"],
-      sectionRef: "GO.5",
-      promptMy: "Go `net/http` server တွင် attacker က 10GB JSON body ပို့၍ OOM crash ဖြစ်စေခြင်းနှင့် unknown fields ထည့်ပို့ခြင်းကို ကာကွယ်ရန် မည်သည့် stdlib controls ၂ ခု တွဲသုံးရမည်နည်း။",
+      sectionRef: "GO.7",
+      promptMy: "`fmt.Errorf(\"handler: %w\", ErrNotFound)` ဖြင့် wrap ထားသော error ကို စစ်ဆေးရာတွင် `err == ErrNotFound` အစား မည်သည့် function ကို အမြဲသုံးရမည်နည်း။",
       options: [
-        "`http.MaxBytesReader` (body size bound) နှင့် `json.NewDecoder(...).DisallowUnknownFields()`",
-        "`http.ListenAndServe` default server သာ",
-        "`fmt.Println(r.Body)`",
-        "`os.Exit(0)`"
+        "`errors.Is(err, ErrNotFound)` (wrap chain တစ်ခုလုံးကို unwrap လုပ်၍ ရှာစစ်ပေးသည်)",
+        "`err.Error() == \"not found\"`",
+        "`panic(err)`",
+        "`fmt.Sprint(err)`"
       ],
-      answer: "`http.MaxBytesReader` (body size bound) နှင့် `json.NewDecoder(...).DisallowUnknownFields()`",
-      explainMy: "Untrusted HTTP input တိုင်းကို size bound (`MaxBytesReader`) + strict schema decoding (`DisallowUnknownFields`) + server timeouts ဖြင့် ကာကွယ်ရမည်။",
+      answer: "`errors.Is(err, ErrNotFound)` (wrap chain တစ်ခုလုံးကို unwrap လုပ်၍ ရှာစစ်ပေးသည်)",
+      explainMy: "Wrap ထားသော error တွင် `==` သည် `false` ဖြစ်သွားပြီး `errors.Is` က wrap layers အားလုံးကို ဖြေစစ်ပေးသည်။",
       distractorWhyMy: {
-        "`http.ListenAndServe` default server သာ": "Timeouts နှင့် body limits လုံးဝမပါပါ။",
-        "`fmt.Println(r.Body)`": "Memory/validation protection မပေးပါ။",
-        "`os.Exit(0)`": "Server တစ်ခုလုံး ပိတ်သွားမည်။"
+        "`err.Error() == \"not found\"`": "String matching သည် fragile ဖြစ်ပြီး wrapped prefix ပါလာလျှင် မကိုက်တော့ပါ။",
+        "`panic(err)`": "Expected error ကို panic မလုပ်ရ။",
+        "`fmt.Sprint(err)`": "String ပြောင်းရုံသာ ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QGO.4",
+      type: "mcq",
+      conceptIds: ["ch15.toolchain"],
+      sectionRef: "GO.10",
+      promptMy: "Go concurrent tests များတွင် shared map သို့ counter ပေါ် data races များကို ဖမ်းယူရန် CI တွင် မည်သည့် command ကို အမြဲ run ရမည်နည်း။",
+      options: [
+        "`go test -race ./...`",
+        "`go fmt ./...`",
+        "`go mod tidy`",
+        "`go version`"
+      ],
+      answer: "`go test -race ./...`",
+      explainMy: "`-race` detector သည် goroutines များ unsynchronized read/write လုပ်နေသော data races များကို runtime test ချိန်တွင် တိကျစွာ ဖမ်းပေးသည်။",
+      distractorWhyMy: {
+        "`go fmt ./...`": "Code formatting သာ လုပ်သည်။",
+        "`go mod tidy`": "`go.mod`/`go.sum` ရှင်းလင်းခြင်းသာ ဖြစ်သည်။",
+        "`go version`": "Go version ပြခြင်းသာ ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QGO.5",
+      type: "mcq",
+      conceptIds: ["ch15.toolchain"],
+      sectionRef: "GO.14",
+      promptMy: "Tasks API ၏ `PATCH /tasks/{id}` request struct တွင် `Done bool` အစား `Done *bool` (pointer) ကို အဘယ်ကြောင့် သုံးရသနည်း။",
+      options: [
+        "`{}` (client က `done` မပို့ → `nil` → 422) နှင့် `{\"done\":false}` (`*bool` pointing to `false`) ကို တိကျစွာ ခွဲခြားနိုင်ရန်",
+        "`bool` သည် JSON marshal မလုပ်နိုင်သောကြောင့်",
+        "Pointer သည် memory ပိုနည်းသောကြောင့်",
+        "Go 1.24 တွင် `bool` မရှိတော့သောကြောင့်"
+      ],
+      answer: "`{}` (client က `done` မပို့ → `nil` → 422) နှင့် `{\"done\":false}` (`*bool` pointing to `false`) ကို တိကျစွာ ခွဲခြားနိုင်ရန်",
+      explainMy: "Plain `bool` ၏ zero value သည် `false` ဖြစ်၍ field မပါလာတာလား၊ တကယ် `false` ပို့လိုက်တာလား မခွဲနိုင်တော့ပါ။",
+      distractorWhyMy: {
+        "`bool` သည် JSON marshal မလုပ်နိုင်သောကြောင့်": "`bool` ကို JSON marshal/unmarshal လုပ်နိုင်သည်။",
+        "Pointer သည် memory ပိုနည်းသောကြောင့်": "Validation distinction အတွက် သုံးခြင်းဖြစ်သည်။",
+        "Go 1.24 တွင် `bool` မရှိတော့သောကြောင့်": "`bool` သည် core built-in type ဖြစ်သည်။"
+      },
+      difficulty: "core",
+    },
+    {
+      id: "QGO.6",
+      type: "mcq",
+      conceptIds: ["ch15.toolchain"],
+      sectionRef: "GO.17",
+      promptMy: "Tasks API တွင် `main()` ကို ရိုးရိုးထားပြီး logic ကို `run(log) error` ခွဲရေးကာ `main()` တွင်သာ `os.Exit(1)` ခေါ်ရခြင်း၏ အဓိကအကြောင်းရင်းမှာ အဘယ်နည်း။",
+      options: [
+        "`os.Exit(1)` သည် `defer` statements (`pool.Close()`, `stop()`) များကို မ run ပေးဘဲ ချက်ချင်း ထွက်သွားသောကြောင့် — `run()` return ပြီးမှ `os.Exit(1)` ခေါ်မှ cleanup အားလုံး run မည်",
+        "`main()` ထဲတွင် `if` statement မရေးနိုင်သောကြောင့်",
+        "`pgxpool` သည် `main()` ထဲတွင် compile မဖြစ်သောကြောင့်",
+        "`slog` သည် `run()` ထဲတွင်သာ အလုပ်လုပ်သောကြောင့်"
+      ],
+      answer: "`os.Exit(1)` သည် `defer` statements (`pool.Close()`, `stop()`) များကို မ run ပေးဘဲ ချက်ချင်း ထွက်သွားသောကြောင့် — `run()` return ပြီးမှ `os.Exit(1)` ခေါ်မှ cleanup အားလုံး run မည်",
+      explainMy: "`run()` function return ပြန်ချိန်တွင် ၎င်းအတွင်းရှိ `defer` အားလုံး LIFO အတိုင်း run ပြီးမှ `main()` က `os.Exit(1)` ဖြင့် process ကို ပိတ်သည်။",
+      distractorWhyMy: {
+        "`main()` ထဲတွင် `if` statement မရေးနိုင်သောကြောင့်": "ရေးနိုင်သည်။",
+        "`pgxpool` သည် `main()` ထဲတွင် compile မဖြစ်သောကြောင့်": "Compile ဖြစ်သော်လည်း `os.Exit` က deferred `pool.Close()` ကို ကျော်သွားမည်။",
+        "`slog` သည် `run()` ထဲတွင်သာ အလုပ်လုပ်သောကြောင့်": "မည်သည့် function တွင်မဆို သုံးနိုင်သည်။"
       },
       difficulty: "core",
     },
@@ -289,68 +692,87 @@ export const GO_COURSE: CourseTrack = {
   mockExam: {
     id: "exam-go-1",
     code: "GO-01",
-    title: "Go for DevOps Mock Exam — Bounded HTTP Server, Error Wrapping & Sidecar Contract",
+    title: "Go Backend Mock Exam — Slowloris Timeouts, Strict readJSON, Parameterized pgx & Distroless Docker",
     durationMinutes: 60,
     passPercent: 70,
-    targetDistro: "Rocky Linux 9/10 (Go Stdlib / Offline Static Verification)",
+    targetDistro: "Rocky Linux 9/10 (Go 1.24 Backend Security & Architecture Verification)",
     overviewEn:
-      "Blind performance-based Go for DevOps exam. Harden an HTTP server with explicit timeouts and loopback binding, enforce bounded JSON decoding with DisallowUnknownFields, and configure a sidecar health-probe Compose definition.",
+      "Blind performance-based Go Backend exam based on the Tasks API (Ch 1–18). Harden an http.Server against Slowloris, implement bounded strict readJSON decoding, fix an SQL-injection-prone query to use pgx $1 placeholders, and author a static Distroless multi-stage Dockerfile.",
     tasks: [
       {
         id: "EGO-T1",
-        title: "Harden Go HTTP Server (Loopback + Explicit Timeouts)",
-        points: 35,
-        domain: "HTTP & Security (GO.5)",
+        title: "Harden Go http.Server Against Slowloris Attacks",
+        points: 25,
+        domain: "net/http Server (GO.13)",
         risk: "modifies-files",
         ticketPromptEn:
-          "Fix /var/tmp/go_exam_1/server.go so `http.Server` binds to `127.0.0.1:8081` and sets `ReadHeaderTimeout`, `ReadTimeout`, and `WriteTimeout`.",
+          "Fix /var/tmp/go_exam_1/server.go so `http.Server` binds to `127.0.0.1:8080` and sets `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, and `IdleTimeout`.",
         requirementsEn: [
-          "Binds to 127.0.0.1:8081",
-          "Sets ReadHeaderTimeout, ReadTimeout, and WriteTimeout",
+          "Binds to 127.0.0.1:8080",
+          "Sets ReadHeaderTimeout, ReadTimeout, WriteTimeout, and IdleTimeout",
         ],
         setupCmd:
           "rm -rf /var/tmp/go_exam_1 && mkdir -p /var/tmp/go_exam_1 && printf 'package main\\n// TODO: configure http.Server\\n' > /var/tmp/go_exam_1/server.go",
         gradeCmd:
-          "F=/var/tmp/go_exam_1/server.go; grep -q '127.0.0.1:8081' \"$F\" && grep -q 'ReadHeaderTimeout' \"$F\" && grep -q 'ReadTimeout' \"$F\" && grep -q 'WriteTimeout' \"$F\" && echo 'PASS: EGO-T1 (35/35)' || echo 'FAIL: EGO-T1'",
+          "F=/var/tmp/go_exam_1/server.go; grep -q '127.0.0.1:8080' \"$F\" && grep -q 'ReadHeaderTimeout' \"$F\" && grep -q 'ReadTimeout' \"$F\" && grep -q 'WriteTimeout' \"$F\" && grep -q 'IdleTimeout' \"$F\" && echo 'PASS: EGO-T1 (25/25)' || echo 'FAIL: EGO-T1'",
         solutionCmd:
-          "cat <<'EOF' > /var/tmp/go_exam_1/server.go\npackage main\nimport (\"net/http\"; \"time\")\nfunc newServer(h http.Handler) *http.Server {\n\treturn &http.Server{Addr: \"127.0.0.1:8081\", Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}\n}\nEOF",
+          "cat <<'EOF' > /var/tmp/go_exam_1/server.go\npackage main\nimport (\"net/http\"; \"time\")\nfunc newServer(h http.Handler) *http.Server {\n\treturn &http.Server{Addr: \"127.0.0.1:8080\", Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}\n}\nEOF",
         cleanCmd: "rm -rf /var/tmp/go_exam_1",
       },
       {
         id: "EGO-T2",
-        title: "Implement Bounded Strict JSON Decoding Helper",
-        points: 35,
-        domain: "API Validation (GO.5)",
+        title: "Implement Hardened readJSON (MaxBytesReader + DisallowUnknownFields + EOF)",
+        points: 25,
+        domain: "JSON & Validation (GO.14)",
         risk: "modifies-files",
         ticketPromptEn:
-          "Write /var/tmp/go_exam_2/decode.go using `http.MaxBytesReader` and `DisallowUnknownFields()` to safely decode untrusted JSON request bodies.",
+          "Write /var/tmp/go_exam_2/json.go implementing `readJSON` using `http.MaxBytesReader`, `DisallowUnknownFields()`, and checking trailing data against `io.EOF`.",
         requirementsEn: [
-          "Uses http.MaxBytesReader and DisallowUnknownFields()",
+          "Uses http.MaxBytesReader, DisallowUnknownFields, and io.EOF check",
         ],
         setupCmd: "rm -rf /var/tmp/go_exam_2 && mkdir -p /var/tmp/go_exam_2",
         gradeCmd:
-          "F=/var/tmp/go_exam_2/decode.go; grep -q 'MaxBytesReader' \"$F\" && grep -q 'DisallowUnknownFields' \"$F\" && echo 'PASS: EGO-T2 (35/35)' || echo 'FAIL: EGO-T2'",
+          "F=/var/tmp/go_exam_2/json.go; grep -q 'MaxBytesReader' \"$F\" && grep -q 'DisallowUnknownFields' \"$F\" && grep -q 'io\\.EOF' \"$F\" && echo 'PASS: EGO-T2 (25/25)' || echo 'FAIL: EGO-T2'",
         solutionCmd:
-          "cat <<'EOF' > /var/tmp/go_exam_2/decode.go\npackage main\nimport (\"encoding/json\"; \"net/http\")\nfunc decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {\n\tr.Body = http.MaxBytesReader(w, r.Body, 1<<20)\n\tdec := json.NewDecoder(r.Body)\n\tdec.DisallowUnknownFields()\n\treturn dec.Decode(dst)\n}\nEOF",
+          "cat <<'EOF' > /var/tmp/go_exam_2/json.go\npackage httpapi\nimport (\"encoding/json\"; \"errors\"; \"io\"; \"net/http\")\nfunc readJSON(w http.ResponseWriter, r *http.Request, dst any) error {\n\tr.Body = http.MaxBytesReader(w, r.Body, 1<<20)\n\tdec := json.NewDecoder(r.Body)\n\tdec.DisallowUnknownFields()\n\tif err := dec.Decode(dst); err != nil { return err }\n\tvar extra any\n\tif err := dec.Decode(&extra); err != io.EOF { return errors.New(\"single JSON object required\") }\n\treturn nil\n}\nEOF",
         cleanCmd: "rm -rf /var/tmp/go_exam_2",
       },
       {
         id: "EGO-T3",
-        title: "Write Go Sidecar Health-Probe Integration Spec",
-        points: 30,
-        domain: "FastAPI Go Sidecar (GO.6)",
+        title: "Fix SQL Injection in pgx Query Using $1 Parameterized Placeholder",
+        points: 25,
+        domain: "PostgreSQL & pgx (GO.16)",
         risk: "modifies-files",
         ticketPromptEn:
-          "Create /var/tmp/go_exam_3/sidecar.json specifying `{\"upstream\": \"http://fastapi:8000/healthz\", \"interval_seconds\": 10, \"expose_path\": \"/ready\"}`.",
+          "Fix /var/tmp/go_exam_3/store.go by removing string concatenation (`\"...\" + title`) in the INSERT query and using `$1` placeholder with `title` passed as a separate query argument.",
         requirementsEn: [
-          "Valid JSON with upstream, interval_seconds == 10, and expose_path == '/ready'",
+          "Uses VALUES ($1) placeholder with zero string concatenation of title",
         ],
-        setupCmd: "rm -rf /var/tmp/go_exam_3 && mkdir -p /var/tmp/go_exam_3",
+        setupCmd:
+          "rm -rf /var/tmp/go_exam_3 && mkdir -p /var/tmp/go_exam_3 && printf 'package task\\n// BAD: \"INSERT INTO tasks (title) VALUES (\\x27\" + title + \"\\x27)\"\\n' > /var/tmp/go_exam_3/store.go",
         gradeCmd:
-          "python3 -c \"import json; d=json.load(open('/var/tmp/go_exam_3/sidecar.json')); assert d['upstream']=='http://fastapi:8000/healthz' and d['interval_seconds']==10 and d['expose_path']=='/ready'\" 2>/dev/null && echo 'PASS: EGO-T3 (30/30)' || echo 'FAIL: EGO-T3'",
+          "F=/var/tmp/go_exam_3/store.go; grep -q 'VALUES (\\$1)' \"$F\" && ! grep -q '+ *title' \"$F\" && echo 'PASS: EGO-T3 (25/25)' || echo 'FAIL: EGO-T3'",
         solutionCmd:
-          "printf '{\"upstream\":\"http://fastapi:8000/healthz\",\"interval_seconds\":10,\"expose_path\":\"/ready\"}\\n' > /var/tmp/go_exam_3/sidecar.json",
+          "cat <<'EOF' > /var/tmp/go_exam_3/store.go\npackage task\nconst insertSQL = \"INSERT INTO tasks (title) VALUES ($1) RETURNING id, title, done, created_at\"\nEOF",
         cleanCmd: "rm -rf /var/tmp/go_exam_3",
+      },
+      {
+        id: "EGO-T4",
+        title: "Author Multi-Stage Static Distroless Go Dockerfile",
+        points: 25,
+        domain: "Backend Packaging (GO.18)",
+        risk: "modifies-files",
+        ticketPromptEn:
+          "Create /var/tmp/go_exam_4/Dockerfile with stage 1 `FROM golang:1.24 AS build` building with `CGO_ENABLED=0` and stage 2 `FROM gcr.io/distroless/static-debian12:nonroot` copying `/out/api` with exec-form `ENTRYPOINT [\"/api\"]`.",
+        requirementsEn: [
+          "Uses golang:1.24 AS build, CGO_ENABLED=0, distroless/static-debian12:nonroot, and ENTRYPOINT [\"/api\"]",
+        ],
+        setupCmd: "rm -rf /var/tmp/go_exam_4 && mkdir -p /var/tmp/go_exam_4",
+        gradeCmd:
+          "F=/var/tmp/go_exam_4/Dockerfile; grep -q 'golang:1.24 AS build' \"$F\" && grep -q 'CGO_ENABLED=0' \"$F\" && grep -q 'distroless/static-debian12:nonroot' \"$F\" && grep -q 'ENTRYPOINT \\[\"/api\"\\]' \"$F\" && echo 'PASS: EGO-T4 (25/25)' || echo 'FAIL: EGO-T4'",
+        solutionCmd:
+          "cat <<'EOF' > /var/tmp/go_exam_4/Dockerfile\nFROM golang:1.24 AS build\nWORKDIR /src\nCOPY go.mod go.sum ./\nRUN go mod download\nCOPY . .\nRUN CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/api ./cmd/api\nFROM gcr.io/distroless/static-debian12:nonroot\nCOPY --from=build /out/api /api\nEXPOSE 8080\nENTRYPOINT [\"/api\"]\nEOF",
+        cleanCmd: "rm -rf /var/tmp/go_exam_4",
       },
     ],
   },
