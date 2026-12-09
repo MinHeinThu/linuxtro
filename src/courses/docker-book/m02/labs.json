@@ -1,0 +1,105 @@
+[
+  {
+    "id": "LD.1",
+    "titleMy": "Convert Bloated Root Dockerfile to Hardened Multi-Stage Build + .dockerignore",
+    "sectionRefs": [
+      "D.2",
+      "D.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.1.1",
+        "titleMy": "Unpinned Root Dockerfile ကို Multi-Stage + Non-Root USER + Exec-Form CMD သို့ Hardening ပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_doc_1 && mkdir -p /tmp/lt_doc_1 && cat <<'EOF' > /tmp/lt_doc_1/Dockerfile\nFROM alpine:latest\nCOPY . /app\nCMD /app/run.sh\nEOF",
+        "command": "cat <<'EOF' > /tmp/lt_doc_1/.dockerignore\n.git\n.env\n*.log\nEOF\ncat <<'EOF' > /tmp/lt_doc_1/Dockerfile\nFROM alpine:3.20 AS builder\nWORKDIR /build\nCOPY . .\nFROM alpine:3.20\nRUN adduser -D -u 10001 appuser\nUSER 10001\nWORKDIR /app\nCOPY --from=builder /build/run.sh /app/run.sh\nCMD [\"/app/run.sh\"]\nEOF\ngrep -E '^(FROM|USER|COPY --from|CMD)' /tmp/lt_doc_1/Dockerfile",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened Dockerfile တွင် `alpine:3.20`, `USER 10001`, `COPY --from=builder`, နှင့် exec-form `CMD [\"/app/run.sh\"]` အားလုံး ပါဝင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "USER 10001",
+            "hintMy": "Non-root USER ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "COPY --from=builder",
+            "hintMy": "Multi-stage artifact copy ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:USER 10001;contains:COPY --from=builder",
+          "failHintMy": "Non-root USER ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Production Dockerfile audit သည် pinned base tag, multi-stage `COPY --from=`, non-root `USER`, နှင့် exec-form `CMD [...]` တို့ ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.docker.hardening",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_doc_1"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.3",
+    "titleMy": "BuildKit Secret Mount (`--mount=type=secret`) & Zero-Leak Layer Verification Lab",
+    "sectionRefs": [
+      "D.2",
+      "D.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.3.1",
+        "titleMy": "`ARG NPM_TOKEN` ကြောင့် image history ထဲ secret ပေါက်ကြားသော Dockerfile ကို BuildKit `--mount=type=secret` + pinned digest ဖြင့် ပြင်ဆင်စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_doc_3 && mkdir -p /var/tmp/lt_doc_3 && printf 'FROM node:22-alpine\\nARG NPM_TOKEN\\nRUN echo //registry/:_authToken=$NPM_TOKEN > .npmrc\\n' > /var/tmp/lt_doc_3/Dockerfile",
+        "command": "cat <<'EOF' > /var/tmp/lt_doc_3/Dockerfile\n# syntax=docker/dockerfile:1\nFROM node:22-alpine AS build\nWORKDIR /app\nCOPY package.json package-lock.json ./\nRUN --mount=type=secret,id=npmrc,target=/root/.npmrc npm ci --omit=dev\nCOPY . .\nFROM gcr.io/distroless/nodejs22-debian12:nonroot\nWORKDIR /app\nCOPY --from=build /app /app\nCMD [\"server.js\"]\nEOF\ngrep -q -- '--mount=type=secret,id=npmrc' /var/tmp/lt_doc_3/Dockerfile && ! grep -q 'ARG NPM_TOKEN' /var/tmp/lt_doc_3/Dockerfile && echo 'BUILDKIT_SECRET_SAFE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`ARG NPM_TOKEN` မပါတော့ဘဲ BuildKit `--mount=type=secret` နှင့် distroless nonroot stage ပါဝင်ကြောင်း `BUILDKIT_SECRET_SAFE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "BUILDKIT_SECRET_SAFE_OK",
+            "hintMy": "BuildKit secret mount နှင့် zero ARG secret ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:BUILDKIT_SECRET_SAFE_OK",
+          "failHintMy": "BuildKit secret mount နှင့် zero ARG secret ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Production Dockerfile audit သည် pinned base tag, multi-stage `COPY --from=`, non-root `USER`, နှင့် exec-form `CMD [...]` တို့ ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.docker.hardening",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_doc_3"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline Dockerfile audit)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

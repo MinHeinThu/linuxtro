@@ -35,6 +35,9 @@ Generate at least 3 scenario-based, unguided practical exams per course, migrati
 ### Rule D: 3D Visualizations
 Identify multi-layered concepts (e.g., Docker UnionFS, AWS VPC Routing, Kubernetes Control Plane) in Courses 02-10. Scaffold lazy-loaded React Three Fiber scenes (`<Concept3D sceneId="..." />`) inside `src/engine/scenes3d/` to illustrate these architectures interactively.
 
+### Rule E: Content Schema Compliance (Labs & Quizzes)
+Whenever you extract or modify `labs.json`, you MUST rewrite the steps to strictly follow the new gated schema (adding `gate.validator`, `gate.failHintMy`, and `gate.passTraceMy`). For `quiz.json`, ensure every question includes a detailed `explanation` covering why the correct answer is right and why the distractors are wrong.
+
 ## 4. Automated Git Tracking & Rollbacks (CRITICAL)
 - You act as an autonomous developer. After completing ANY logical task, phase, or single file refactor (e.g., finishing `LabRunner.tsx`, or finishing a single chapter's `.mdx`), you MUST automatically stage and commit your work.
 - Run `git add .` and `git commit -m "<type>(<scope>): <message>"`.

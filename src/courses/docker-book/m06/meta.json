@@ -1,0 +1,30 @@
+{
+  "id": "doc-m6",
+  "code": "D.6",
+  "level": "Advanced",
+  "titleEn": "Track F: Runtime Isolation, Troubleshooting & CIS Hardening",
+  "titleMy": "Non-Root Numeric UID, Read-Only RootFS, `--cap-drop=ALL`, Seccomp, Resource Limits, Exit 137 & Docker Bench",
+  "summaryMy": "Containers များသည် host Linux kernel ကို မျှဝေသုံး၍ runtime hardening (OWASP Priority 1–5 + CIS Docker Benchmark Section 2–5) သည် production SRE/DevOps အတွက် non-negotiable ဖြစ်သည်။",
+  "deepDiveMy": [
+    "**Capabilities, Seccomp & OWASP Hardening (*Container Security* Ch 2 & 10):** Linux သည် `root` အာဏာကို capabilities ~40 ခုခွဲထားသည် (`CAP_SYS_ADMIN` သည် container escape ဖြစ်နိုင်သော 'new root' ဖြစ်သည်)။ Priority order: (1) Non-root numeric `USER 10001:10001`, (2) `--cap-drop=ALL` (လိုမှသာ `--cap-add=NET_BIND_SERVICE`), (3) `--security-opt=no-new-privileges:true`, (4) `--read-only --tmpfs /tmp:rw,noexec,nosuid`, (5) Default **Seccomp** (~44 dangerous syscalls like `kexec_load`, `mount`, `ptrace` ပိတ်) + **AppArmor/SELinux**။",
+    "**Breaking Isolation Anti-Patterns (*Container Security* Ch 11):** `--privileged`, `/var/run/docker.sock` mount, sensitive host mounts (`/etc`, `/proc`, `/`), နှင့် host namespace sharing (`--pid=host`, `--net=host`, `--ipc=host`) တို့သည် container isolation boundary ကို ချိုးဖျက်ပြီး host root takeover ဖြစ်စေသည်။",
+    "**Sandboxed Runtimes & eBPF Runtime Detection (*Container Security* Ch 10 & 15):** Untrusted multi-tenant workloads များအတွက် shared kernel မသုံးဘဲ **gVisor** (user-space syscall interceptor) သို့ **Kata Containers / Firecracker MicroVMs** ဖြင့် isolation တိုးမြှင့်နိုင်ပြီး၊ runtime အတွင်း unexpected `sh`/`curl` execution များကို **Falco / Tetragon (eBPF)** ဖြင့် စောင့်ကြည့်နိုင်သည်။",
+    "**Resource Quotas, Exit Code Triage & CIS Daemon Config:** `--memory=512m --cpus=1 --pids-limit=100` ဖြင့် fork-bomb/memory-leak DoS ကာကွယ်ပါ (`Exit 137` = **OOMKilled**/`SIGKILL`, `Exit 143` = clean `SIGTERM`)။ `/etc/docker/daemon.json` တွင် `max-size: 10m`, `max-file: 3`, `icc: false`, `no-new-privileges: true` သတ်မှတ်ပြီး `docker-bench-security` ဖြင့် CIS score ≥ 85% စစ်ပါ။"
+  ],
+  "commands": [
+    {
+      "cmd": "docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=100 --memory=256m alpine:3.20 id",
+      "noteMy": "CIS/OWASP runtime hardening flags အပြည့်အစုံဖြင့် container run စမ်းသပ်ခြင်း"
+    },
+    {
+      "cmd": "docker inspect --format '{{.State.ExitCode}} OOM={{.State.OOMKilled}}' <container>",
+      "noteMy": "Container crash မှာ OOMKilled (Exit 137) ဟုတ်မဟုတ် စစ်ဆေးခြင်း"
+    }
+  ],
+  "warningMy": "NEVER run production containers with `--privileged` or mount `/var/run/docker.sock` — both grant immediate host root takeover!",
+  "keyPointsMy": [
+    "Enforce non-root UID, `--cap-drop=ALL`, `no-new-privileges`, `--read-only`, `--pids-limit`, and Seccomp.",
+    "Configure Docker daemon log rotation (`max-size`/`max-file`) so container logs never fill host `/` disk.",
+    "Diagnose crashes with `docker inspect` (`ExitCode=137` + `OOMKilled=true`)."
+  ]
+}

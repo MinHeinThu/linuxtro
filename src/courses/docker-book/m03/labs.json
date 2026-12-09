@@ -1,0 +1,108 @@
+[
+  {
+    "id": "LD.2",
+    "titleMy": "Audit compose.yaml for Hardcoded Secrets, Missing Healthcheck & 0.0.0.0 DB Exposure",
+    "sectionRefs": [
+      "D.3",
+      "D.4",
+      "D.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.2.1",
+        "titleMy": "Insecure compose.yaml မှ DB Host Port Exposure ဖယ်ရှားပြီး Named Volume + Healthcheck ထည့်ပါ",
+        "setup": "rm -rf /tmp/lt_doc_2 && mkdir -p /tmp/lt_doc_2 && cat <<'EOF' > /tmp/lt_doc_2/compose.yaml\nservices:\n  db:\n    image: postgres:latest\n    ports:\n      - \"5432:5432\"\nEOF",
+        "command": "cat <<'EOF' > /tmp/lt_doc_2/compose.yaml\nservices:\n  db:\n    image: postgres:16-alpine\n    volumes:\n      - pgdata:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U postgres\"]\n      interval: 10s\n      retries: 5\nvolumes:\n  pgdata:\nEOF\ngrep -E 'postgres:16-alpine|pgdata:|healthcheck:' /tmp/lt_doc_2/compose.yaml",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "DB host port exposure မပါတော့ဘဲ pinned `postgres:16-alpine`, named volume `pgdata`, နှင့် `healthcheck` ပါဝင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "postgres:16-alpine",
+            "hintMy": "Pinned image version ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "healthcheck:",
+            "hintMy": "Healthcheck ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:postgres:16-alpine;contains:healthcheck:",
+          "failHintMy": "Pinned image version ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Production Dockerfile audit သည် pinned base tag, multi-stage `COPY --from=`, non-root `USER`, နှင့် exec-form `CMD [...]` တို့ ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.docker.hardening",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_doc_2"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.4",
+    "titleMy": "Internal Tier Network Segmentation & Rootless Podman SELinux `:Z` Triage Lab",
+    "sectionRefs": [
+      "D.3",
+      "D.5",
+      "D.6",
+      "D.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.4.1",
+        "titleMy": "Compose `internal: true` backend network + `/run/secrets` file secret + Rocky Linux SELinux `:Z` bind mount config ကို ပြင်ဆင်အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_doc_4 && mkdir -p /var/tmp/lt_doc_4 && printf 'environment: [\"DB_PASS=secret\"]\\nvolumes: [\"./data:/data\"]\\n' > /var/tmp/lt_doc_4/compose.yaml",
+        "command": "cat <<'EOF' > /var/tmp/lt_doc_4/compose.yaml\nservices:\n  api:\n    image: ghcr.io/acme/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    read_only: true\n    cap_drop: [\"ALL\"]\n    volumes:\n      - ./config:/etc/app:ro,Z\n    secrets: [db_password]\n    networks: [frontend, backend]\n  db:\n    image: postgres:16-alpine\n    networks: [backend]\nnetworks:\n  frontend: {}\n  backend:\n    internal: true\nsecrets:\n  db_password:\n    file: ./db_password.txt\nEOF\ngrep -q 'internal: true' /var/tmp/lt_doc_4/compose.yaml && grep -q ':ro,Z' /var/tmp/lt_doc_4/compose.yaml && grep -q 'cap_drop:' /var/tmp/lt_doc_4/compose.yaml && echo 'DOCKER_TIER_SELINUX_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Backend `internal: true` network, `:ro,Z` SELinux label, `cap_drop: [ALL]`, နှင့် file secret အားလုံး ပါဝင်ပြီး `DOCKER_TIER_SELINUX_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DOCKER_TIER_SELINUX_OK",
+            "hintMy": "Internal network, `:ro,Z` label နှင့် `cap_drop` ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DOCKER_TIER_SELINUX_OK",
+          "failHintMy": "Internal network, `:ro,Z` label နှင့် `cap_drop` ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Production Dockerfile audit သည် pinned base tag, multi-stage `COPY --from=`, non-root `USER`, နှင့် exec-form `CMD [...]` တို့ ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.docker.hardening",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_doc_4"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline Compose/Podman audit)",
+        "beyondBook": true
+      }
+    ]
+  }
+]

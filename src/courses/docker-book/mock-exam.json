@@ -1,0 +1,75 @@
+{
+  "id": "exam-docker-1",
+  "code": "DOCKER-01",
+  "title": "Docker Mock Exam — Multi-Stage, Hardening, Compose & SELinux Volumes",
+  "durationMinutes": 60,
+  "passPercent": 70,
+  "targetDistro": "Rocky Linux 9/10 (Podman / Docker CLI)",
+  "overviewEn": "Blind performance-based Docker & Container Security exam. Author a hardened multi-stage Dockerfile, create a strict .dockerignore, harden a multi-service compose.yaml with healthchecks and named volumes, and audit runtime security flags.",
+  "tasks": [
+    {
+      "id": "ED-T1",
+      "title": "Author Hardened Multi-Stage Dockerfile (Non-Root + Exec CMD)",
+      "points": 30,
+      "domain": "Image Engineering (D.1 / D.3)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Rewrite /var/tmp/doc_exam_1/Dockerfile as a 2-stage build using pinned 'alpine:3.20' (no :latest), copying /build/app from stage 'builder' into stage 2, running as non-root `USER 10001`, and launching `[\"/app/app\"]` using exec-form CMD.",
+      "requirementsEn": [
+        "Uses pinned alpine:3.20 (zero ':latest')",
+        "Has AS builder and COPY --from=builder",
+        "Sets USER 10001 and exec-form CMD [\"/app/app\"]"
+      ],
+      "setupCmd": "rm -rf /var/tmp/doc_exam_1 && mkdir -p /var/tmp/doc_exam_1 && printf 'FROM alpine:latest\\nCMD /app/app\\n' > /var/tmp/doc_exam_1/Dockerfile",
+      "gradeCmd": "F=/var/tmp/doc_exam_1/Dockerfile; ! grep -q ':latest' \"$F\" && grep -q 'AS builder' \"$F\" && grep -q 'COPY --from=builder' \"$F\" && grep -q '^USER 10001' \"$F\" && grep -q '^CMD \\[\"/app/app\"\\]' \"$F\" && echo 'PASS: ED-T1 (30/30)' || echo 'FAIL: ED-T1'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/doc_exam_1/Dockerfile\nFROM alpine:3.20 AS builder\nWORKDIR /build\nCOPY . .\nFROM alpine:3.20\nRUN adduser -D -u 10001 appuser\nUSER 10001\nWORKDIR /app\nCOPY --from=builder /build/app /app/app\nCMD [\"/app/app\"]\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/doc_exam_1"
+    },
+    {
+      "id": "ED-T2",
+      "title": "Create Strict .dockerignore Blocking Secrets & Git Metadata",
+      "points": 20,
+      "domain": "Build Security (D.1)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Create /var/tmp/doc_exam_2/.dockerignore that excludes .git, .env, *.pem, and node_modules from the build context.",
+      "requirementsEn": [
+        "Contains entries for .git, .env, *.pem, and node_modules"
+      ],
+      "setupCmd": "rm -rf /var/tmp/doc_exam_2 && mkdir -p /var/tmp/doc_exam_2",
+      "gradeCmd": "F=/var/tmp/doc_exam_2/.dockerignore; grep -qx '.git' \"$F\" && grep -qx '.env' \"$F\" && grep -qx '*.pem' \"$F\" && grep -qx 'node_modules' \"$F\" && echo 'PASS: ED-T2 (20/20)' || echo 'FAIL: ED-T2'",
+      "solutionCmd": "printf '.git\\n.env\\n*.pem\\nnode_modules\\n' > /var/tmp/doc_exam_2/.dockerignore",
+      "cleanCmd": "rm -rf /var/tmp/doc_exam_2"
+    },
+    {
+      "id": "ED-T3",
+      "title": "Harden compose.yaml (Internal DB, Named Volume & Healthcheck)",
+      "points": 25,
+      "domain": "Compose & Networking (D.2 / D.4)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Fix /var/tmp/doc_exam_3/compose.yaml: remove public port mapping '5432:5432' from service 'db', pin image to 'postgres:16-alpine', attach named volume 'pgdata:/var/lib/postgresql/data', and define a healthcheck block.",
+      "requirementsEn": [
+        "No 5432:5432 host exposure",
+        "Pinned postgres:16-alpine + named volume pgdata + healthcheck"
+      ],
+      "setupCmd": "rm -rf /var/tmp/doc_exam_3 && mkdir -p /var/tmp/doc_exam_3 && printf 'services:\\n  db:\\n    image: postgres:latest\\n    ports:\\n      - \"5432:5432\"\\n' > /var/tmp/doc_exam_3/compose.yaml",
+      "gradeCmd": "F=/var/tmp/doc_exam_3/compose.yaml; ! grep -q '5432:5432' \"$F\" && grep -q 'postgres:16-alpine' \"$F\" && grep -q 'pgdata:/var/lib/postgresql/data' \"$F\" && grep -q 'healthcheck:' \"$F\" && echo 'PASS: ED-T3 (25/25)' || echo 'FAIL: ED-T3'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/doc_exam_3/compose.yaml\nservices:\n  db:\n    image: postgres:16-alpine\n    volumes:\n      - pgdata:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U postgres\"]\n      interval: 10s\n      retries: 5\nvolumes:\n  pgdata:\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/doc_exam_3"
+    },
+    {
+      "id": "ED-T4",
+      "title": "Harden Container Launch Wrapper Script (Drop Caps & Read-Only)",
+      "points": 25,
+      "domain": "Runtime Security (D.3)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Repair /var/tmp/doc_exam_4/launch.sh by removing '--privileged' and '/var/run/docker.sock', and adding '--read-only', '--cap-drop=ALL', and '--security-opt=no-new-privileges:true'.",
+      "requirementsEn": [
+        "Zero --privileged and zero docker.sock",
+        "Includes --read-only, --cap-drop=ALL, and --security-opt=no-new-privileges:true"
+      ],
+      "setupCmd": "rm -rf /var/tmp/doc_exam_4 && mkdir -p /var/tmp/doc_exam_4 && printf '#!/bin/sh\\npodman run --privileged -v /var/run/docker.sock:/var/run/docker.sock alpine:3.20\\n' > /var/tmp/doc_exam_4/launch.sh && chmod +x /var/tmp/doc_exam_4/launch.sh",
+      "gradeCmd": "F=/var/tmp/doc_exam_4/launch.sh; ! grep -qE '(--privileged|docker\\.sock)' \"$F\" && grep -q -- '--read-only' \"$F\" && grep -q -- '--cap-drop=ALL' \"$F\" && grep -q -- 'no-new-privileges:true' \"$F\" && echo 'PASS: ED-T4 (25/25)' || echo 'FAIL: ED-T4'",
+      "solutionCmd": "printf '#!/bin/sh\\npodman run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges:true alpine:3.20\\n' > /var/tmp/doc_exam_4/launch.sh",
+      "cleanCmd": "rm -rf /var/tmp/doc_exam_4"
+    }
+  ]
+}
