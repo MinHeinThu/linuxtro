@@ -138,4 +138,24 @@ describe("QuizEngine", () => {
     );
     expect(screen.queryByText("go.interfaces.typed-nil")).not.toBeInTheDocument();
   });
+
+  it("randomizes MCQ option order so the correct answer is not always first", () => {
+    const firstOptionAlwaysCorrect: Question[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `q.rand.${i}`,
+      type: "mcq",
+      conceptIds: ["ch04.mount.mountpoint"],
+      sectionRef: "4.2.3",
+      promptMy: `Randomization test ${i}`,
+      options: ["Correct First", "Wrong B", "Wrong C", "Wrong D"],
+      answer: "Correct First",
+      explainMy: "Correct explanation",
+      difficulty: "core",
+    }));
+
+    const { container } = render(<QuizEngine questions={firstOptionAlwaysCorrect} />);
+    const groups = Array.from(container.querySelectorAll(".quiz-options"));
+    const firstTexts = groups.map((g) => g.querySelector("button")?.textContent);
+    // Across 12 independent 4-option questions, probability all 12 stay at index 0 is (1/4)^12 < 0.0000001
+    expect(firstTexts.some((t) => t !== "Correct First")).toBe(true);
+  });
 });

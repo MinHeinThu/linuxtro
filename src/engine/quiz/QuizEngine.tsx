@@ -57,9 +57,46 @@ function isTextAnswerCorrect(q: Question, rawInput: string): boolean {
   );
 }
 
+function hashString(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 /**
- * Interactive QuizEngine with MCQ, click-to-order sequences, bilingual EN/MY text-fill,
- * distractorWhyMy feedback, core/deep filter, and Spaced Repetition tracking.
+ * Fisher-Yates shuffle seeded per quiz session + question ID so MCQ and ordering
+ * choices are genuinely randomized instead of always placing the correct answer first.
+ */
+export function shuffleOptions(
+  options: readonly string[],
+  seed: number
+): string[] {
+  const arr = [...options];
+  const rand = mulberry32(seed);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Interactive QuizEngine with randomized MCQ options, click-to-order sequences,
+ * bilingual EN/MY text-fill, distractorWhyMy feedback, core/deep filter, and
+ * Spaced Repetition tracking.
  */
 export function QuizEngine({
   questions,
@@ -67,6 +104,9 @@ export function QuizEngine({
   courseId = "linux",
 }: QuizEngineProps) {
   const [difficultyFilter, setDifficultyFilter] = useState<"all" | "core" | "deep">("all");
+  const [shuffleSeed, setShuffleSeed] = useState<number>(() =>
+    Math.floor(Math.random() * 0x7fffffff)
+  );
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [orderedAnswers, setOrderedAnswers] = useState<Record<string, string[]>>({});
   const [submitted, setSubmitted] = useState<Record<string, boolean>>({});
@@ -95,6 +135,24 @@ export function QuizEngine({
     if (difficultyFilter === "all") return questions;
     return questions.filter((q) => q.difficulty === difficultyFilter);
   }, [difficultyFilter, questions]);
+
+  const shuffledOptionsById = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const q of questions) {
+      if (q.options && q.options.length > 1) {
+        const qSeed = (shuffleSeed ^ hashString(q.id)) >>> 0;
+        map.set(q.id, shuffleOptions(q.options, qSeed));
+      }
+    }
+    return map;
+  }, [questions, shuffleSeed]);
+
+  const handleReshuffle = () => {
+    setSelectedAnswers({});
+    setOrderedAnswers({});
+    setSubmitted({});
+    setShuffleSeed((prev) => (prev + Math.floor(Math.random() * 999_983) + 1) >>> 0);
+  };
 
   const handleChooseOption = (q: Question, option: string) => {
     const isCorrect =
@@ -149,6 +207,14 @@ export function QuizEngine({
               {mode}
             </button>
           ))}
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={handleReshuffle}
+            title="Reset answers and randomize choice order"
+          >
+            Shuffle
+          </button>
         </div>
       </div>
 
@@ -165,6 +231,7 @@ export function QuizEngine({
         {visibleQuestions.map((q, idx) => {
           const isSequenceOrder =
             q.type === "ordering" && Array.isArray(q.answer) && Boolean(q.options?.length);
+          const displayOptions = shuffledOptionsById.get(q.id) ?? q.options ?? [];
           const picked = selectedAnswers[q.id] ?? "";
           const orderSeq = orderedAnswers[q.id] ?? [];
           const isDone = Boolean(submitted[q.id]);
@@ -196,7 +263,7 @@ export function QuizEngine({
                     အစဉ်လိုက် 1 → {q.options.length} အတိုင်း တစ်ခုချင်း နှိပ်၍ စီပါ (ပြန်ဖြုတ်လိုလျှင် ထပ်နှိပ်ပါ)။
                   </p>
                   <div className="quiz-options">
-                    {q.options.map((opt) => {
+                    {displayOptions.map((opt) => {
                       const pos = orderSeq.indexOf(opt);
                       const isPicked = pos !== -1;
                       const cls =
@@ -239,9 +306,9 @@ export function QuizEngine({
                     </button>
                   </div>
                 </div>
-              ) : q.options && q.options.length > 0 ? (
+              ) : displayOptions.length > 0 ? (
                 <div className="quiz-options">
-                  {q.options.map((opt) => {
+                  {displayOptions.map((opt) => {
                     const isThisPicked = picked === opt;
                     const cls =
                       isDone && isThisPicked

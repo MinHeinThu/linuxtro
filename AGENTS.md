@@ -1,11 +1,21 @@
-# AGENTS.md — Linuxtro (*How Linux Works* Interactive Study Site)
+# AGENTS.md — Linuxtro v2 (Multi-Course Interactive Engineering Study Platform)
 
-ဤဖိုင်သည် project တစ်ခုလုံး၏ **တစ်ခုတည်းသော စည်းကမ်းနှင့် architecture spec** ဖြစ်ပါသည်။ အခြား instruction နှင့် ကွဲလွဲပါက ဤဖိုင်ကို လိုက်နာပါ။
+ဤဖိုင်သည် project တစ်ခုလုံး၏ **တစ်ခုတည်းသော စည်းကမ်းနှင့် architecture spec (v2)** ဖြစ်ပါသည်။ အခြား instruction နှင့် ကွဲလွဲပါက ဤဖိုင်ကို လိုက်နာပါ။
 
-- **Reference Book & Content Source of Truth:** *How Linux Works*, 3rd Edition — Brian Ward (No Starch Press, 2021). Local `dokumen 1.pdf` (**gitignored, never commit**). TOC, section depth, warnings, and author mental models မသေချာတိုင်း `dokumen 1.pdf` ကို တိုက်ရိုက်စစ်ပြီးမှ ရေးပါ။
-- **UI/UX Source of Truth:** [preview.html](./preview.html) — Systems Monograph light/dark palette (`#faf8f4` / `#111214`), flat UI (zero box-shadow on cards/buttons/sidebar, zero thick left border on callouts), collapsible left chapter sidebar with full-width reading mode when hidden, unboxed reading prose, and Designed-to-Scale split visual stages (`https://designed-to-scale.vercel.app/#/latency-throughput/1`) using **architectural block-like nodes inside SVG diagrams**.
-- **Owner & Repo:** Kio — `MinHeinThu/linuxtro` (Cloudflare Pages static site at `https://linuxtro.pages.dev/`, `base: "/"`, no backend).
-- **Lab Target Distro:** **Rocky Linux** (RHEL family — `dnf`, `systemd`, loop devices, SELinux/firewalld awareness). Website ထဲတွင် Linux မ run ပါ; Owner ၏ Rocky Linux VM တွင် run ပါမည်။
+- **Reference Sources of Truth (Local, Strictly Gitignored — Never Commit):**
+  - **01. Linux:** *How Linux Works*, 3rd Edition — Brian Ward (`dokumen 1.pdf`)
+  - **02. Git:** *Pro Git*, 2nd Ed. (`source/progit2/`) · Conventional Commits · GitHub Security Hardening
+  - **03. Docker & Podman:** *Container Security*, 2nd Ed. — Liz Rice · OCI Runtime Spec (`source/oci-runtime-spec/`) · CIS Docker Benchmark v1.8
+  - **04. CI/CD:** *Continuous Delivery Pipelines* — Dave Farley · SLSA v1.2 (`source/slsa/`) · DORA
+  - **05. AWS Cloud:** *AWS SAA-C03 Cert Guide* · *AWS Well-Architected Framework* (`source/AWS_Well-Architected_Framework.pdf`)
+  - **06. IaC (Terraform):** *Terraform: Up & Running*, 3rd Ed. — Yevgeniy Brikman
+  - **07. Kubernetes:** *Kubernetes: Up and Running*, 3rd Ed. · *Kubernetes The Hard Way* (`source/kubernetes-the-hard-way/`)
+  - **08. SRE & Observability:** *Becoming SRE* · Google SRE Book & Workbook · Prometheus · OpenTelemetry
+  - **09. Go:** Local Burmese Go 1.24 manuscript (Core Ch 1–18) + Supplementary Ch 19 (*Clean Code & Idiomatic Go*, `source/uber-go-guide/`)
+  - **10. Capstone:** Cross-domain production integration (Milestones C1–C6)
+- **UI/UX Source of Truth:** [preview.html](./preview.html) & **Linux `ChapterPage.tsx` Monograph Layout** — ALL 10 courses MUST share the exact same clean Linux chapter experience (single chapter `<h1>`, `.meta-strip`, per-chapter tabs, unboxed `##` MDX prose, named bottom pagination, flat UI, zero box-shadow).
+- **Owner & Repo:** Kio — `MinHeinThu/linuxtro` (Cloudflare Pages static site at `https://linuxtro.pages.dev/`, `base: "/"`, no backend unless explicitly added via Cloudflare Pages Functions / Workers).
+- **Lab Target Distro:** **Rocky Linux 9/10** (RHEL family — `dnf`, `systemd`, loop devices, SELinux/firewalld, Rootless Podman). Website ထဲတွင် Linux မ run ပါ; Owner ၏ disposable Rocky Linux VM တွင် run ပါမည်။
 
 ---
 
@@ -29,7 +39,12 @@ Chapter 0 (Preface) မှ Chapter 17 (Virtualization) အထိ မကျန်
 - **Global `<TermTooltip>` & Beginner `<BeyondBook>` Notes:** Chapter တိုင်း (Ch 01–17) တွင် အဓိက technical terms များ (`filesystem`, `inode`, `mount`, `VFS`, `PV`/`PE`/`VG`/`LV`, `MMU`, `syscall`, `udev`, `cgroup`, etc.) ကို `<TermTooltip term="..." meaningMy="..." sectionRef="..." />` ဖြင့် dashed-underline hover/click highlight အမြဲထည့်ပေးရမည်။ စာအုပ်ထဲတွင် beginner အတွက် ထပ်ရှင်းဖို့လိုသည့် နောက်ခံအယူအဆများကို `<BeyondBook>` box ဖြင့် ခွဲထုတ်ရှင်းပြရမည်။
 - **Structure per major section & Chapter Summary:** Section တိုင်းတွင် (1) Core concept & "Why" → (2) Under-the-hood mechanism (user space ↔ kernel/hardware) → (3) Inline `DiagramStage` / architectural SVG visual → (4) Practical Rocky Linux command example → (5) `<Warning>` & `<BeyondBook>` ပါဝင်ပြီး၊ **Chapter တိုင်း၏ အဆုံးတွင် `## Chapter N Summary (What to keep)`** ကို မဖြစ်မနေ ထည့်ပေးရမည်။
 - **Zero Name-Only Lists:** စာအုပ်ထဲမှ အမျိုးအစားများ (ဥပမာ filesystems `ext2`/`ext3`/`ext4`/`xfs`/`btrfs`/`vfat`/`exfat`, boot loaders 8 မျိုး, mount options, special filesystems) ကို နာမည်သက်သက် မရေးဘဲ beginner ကိုယ်တိုင် ပြင်ပ source မရှာရဘဲ နားလည်အောင် တစ်ခုချင်းစီ၏ အလုပ်လုပ်ပုံနှင့် သုံးရသည့်နေရာကို အပြည့်အစုံ ရှင်းပြရမည်။
-- **Ethical & Clean Repo:** `dokumen 1.pdf` ကို local reference အဖြစ်သာ သုံးပြီး commit မလုပ်ရ; ကိုယ်ပိုင်မြန်မာရှင်းလင်းချက်နှင့် ကိုယ်ပိုင် SVG diagrams များဖြင့် တည်ဆောက်မည်။
+- **Beginner-First Clarity & Inline Commands While Reading (v2 Mandatory):**
+  - **Plain Mental Model First:** Section တိုင်းကို jargon / flag များ တန်းမပစ်ချဘဲ beginner တစ်ဦး ချက်ချင်းနားလည်နိုင်မည့် everyday analogy သို့ "ဘာပြဿနာကို ဖြေရှင်းဖို့ ဒါရှိနေတာလဲ (Why)" မှ စတင်ရှင်းပြပါ။
+  - **Commands Directly Inside Reading Prose:** စာဖတ်နေရင်း ထိုအပိုင်းနှင့် သက်ဆိုင်သော CLI command / config snippet ရှိတိုင်း **ထို reading subsection အောက်တွင် တိုက်ရိုက် runnable command block + flag တစ်ခုချင်းစီ၏ အဓိပ္ပာယ် + ဘာ output ထွက်မလဲ** ကို ချက်ချင်းတွဲဖော်ပြပါ (separate tab ထဲ ပြန်လိုက်ရှာစရာမလိုစေရ)။
+  - **Linux Monograph Format Across ALL 10 Courses:** Courses 02–10 (`CoursePage.tsx`) သည် Linux `ChapterPage.tsx` နှင့် တစ်ပုံစံတည်း (`<h1>` = လက်ရှိ chapter title, `.meta-strip`, per-chapter `Read & Visuals` / `Rocky Labs` / `Quiz` tabs with optional All-Course toggle, unboxed `##` / `###` MDX chapters, named bottom pagination) ဖြစ်ရမည်။
+  - **Job-Applicable Engineering Focus:** AI tools များနှင့် အတူတကွ အလုပ်လုပ်ချိန် မှန်/မှား စစ်ဆေးနိုင်ရန် core mental models, troubleshooting, security pitfalls, နှင့် real production workflows များကို ဦးစားပေးပါ။
+- **Ethical & Clean Repo:** Local PDFs/EPUBs/`source/` books များကို local reference အဖြစ်သာ သုံးပြီး commit လုံးဝမလုပ်ရ; ကိုယ်ပိုင်မြန်မာရှင်းလင်းချက်နှင့် ကိုယ်ပိုင် SVG diagrams များဖြင့် တည်ဆောက်မည်။
 
 ---
 
@@ -127,11 +142,11 @@ Authoritative TypeScript/Zod schemas live in `src/schema/` (`concept.ts`, `trace
 
 ## 6. Lab & Quiz Architecture
 
-- **Lab Flow (8 steps + Red Hat 3-Phase Standard):** Brief (`risk` + `tier` + `capturedOn`) → Predict (Exam Mode hides commands — no spoilers) → **Setup** (breaks/configures VM state when troubleshooting) → **Solve** (run & verify root cause) → Paste → Validate (`OutputValidator`) → Animate (`TraceReplay`) → Break-it → **Clean** (complete environment reset).
-- **Post-Chapter Certification Mock Exams (Phase 10):** After completing all chapters (Ch 00–17), add ≥ 3 full **English** RHCSA/LFCS-style performance-based lab exams (`Setup` → English ticket prompt with no spoilers → Verification grading → `Clean`).
+- **Lab Flow (8 steps + Red Hat 3-Phase Standard):** Brief (`risk` + `tier` + `capturedOn`) → **Predict + Immediate Feedback Reveal** (confirming/skipping prediction MUST display the learner's guess side-by-side with `expect.hintMy` expected outcome and `trace` under-the-hood explanation — never an empty "Unlocked" banner; Exam Mode hides commands) → **Setup** (breaks/configures VM state when troubleshooting) → **Solve** (run & verify root cause) → Paste → Validate (`OutputValidator`) → Animate (`TraceReplay`) → Break-it → **Clean** (complete environment reset).
+- **Post-Chapter Certification Mock Exams (Phase 10):** Full **English** RHCSA/LFCS & multi-course performance-based lab exams (`Setup` → English ticket prompt with no spoilers → Verification grading → `Clean`).
 - **Lab Tiers:** **A** (any VM) · **B** (root + loop / systemd / netns / podman) · **C** (own boot/hardware → `simulated-only`). Run `bash scripts/lab-preflight/check.sh` on Rocky Linux to detect supported tiers.
 - **Level 2 Trace Import:** `StraceImporter` parses `strace -f -tt` output in-browser, maps syscalls to layers, and preserves unrecognized lines without dropping them.
-- **Quiz Engine:** Supports `mcq`, `command-fill`, `output-interpret` (≥ 2/chapter), `ordering`, `predict-reveal`, `spot-the-bug`, `core`/`deep` filter, `distractorWhyMy` feedback, and `1 → 3 → 7` day spaced repetition.
+- **Quiz Engine:** Supports `mcq`, `command-fill`, `output-interpret`, `ordering`, `predict-reveal`, `spot-the-bug`, `core`/`deep` filter, `distractorWhyMy` feedback, **Fisher-Yates randomized option order per session (with `Shuffle` retry — NEVER always putting the correct answer first)**, course-scoped `courseId` progress tracking, and `1 → 3 → 7` day spaced repetition.
 
 ---
 
@@ -175,7 +190,7 @@ Authoritative TypeScript/Zod schemas live in `src/schema/` (`concept.ts`, `trace
 
 ## 9. CI/CD & Cloudflare Pages Deployment
 
-- **Production Host:** Cloudflare Pages (`https://linuxtro.pages.dev/`, `base: "/"`, build output `dist/`, Node `22`, security headers in `public/_headers`).
+- **Production Host:** Cloudflare Pages (`https://linuxtro.pages.dev/`, `base: "/"`, build output `dist/`, Node `22`, security headers in `public/_headers` with `no-cache` on `/` & `/index.html`, immutable cache on `/assets/*`, and CSP allowing `blob:` workers + Troika 3D font origins `cdn.jsdelivr.net` / `fonts.gstatic.com`, plus `ErrorBoundary` auto-recovery for stale dynamic imports).
 - **Cloudflare Git Integration:** Handles automatic production deployments from `main` (Root directory: `/`, Build command: `npm run build`, Output directory: `dist`, Environment variable: `NODE_VERSION=22`) and branch preview deployments.
 - **GitHub Actions (`.github/workflows/deploy.yml`):** **CI only** on push/PR to `main` (Node 22): `npm ci` → `npm run typecheck` → `npm run test:content` → `npm test` → `npm run build`. No competing GitHub Pages deployment.
 - **Wrangler CLI:** Used for local Pages testing (`npx wrangler pages dev dist`), preview branch deployments (`npx wrangler pages deploy dist --project-name=linuxtro --branch=preview-<name>`), or manual production deployment (`--branch=main`) **only when** Cloudflare automatic Git production deployment is disabled (to avoid duplicate production deploys).

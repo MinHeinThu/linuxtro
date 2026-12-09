@@ -202,16 +202,35 @@ function LabStepCard({
           ) : (
             <div
               className="callout good-to-know"
-              style={{ marginTop: 10, marginBottom: 0, padding: "10px 14px" }}
+              style={{ marginTop: 10, marginBottom: 0, padding: "12px 14px", display: "grid", gap: 6 }}
               data-testid="lab-unlocked-banner"
             >
-              <strong>
-                ✓ Unlocked{" "}
-                {predictedFlag
-                  ? "(Prediction မှတ်တမ်းတင်ပြီး)"
-                  : "(Skipped prediction)"}
-              </strong>{" "}
-              — ယခု အောက်ပါ command ကို Rocky Linux VM တွင် run ပြီး output ကို paste လုပ်၍ Validate Output နှိပ်နိုင်ပါပြီ။
+              <div>
+                <strong>
+                  ✓ Unlocked{" "}
+                  {predictedFlag
+                    ? "(Prediction မှတ်တမ်းတင်ပြီး)"
+                    : "(Skipped prediction)"}
+                </strong>
+              </div>
+              {predictedFlag && prediction.trim() ? (
+                <div style={{ fontSize: "0.9rem" }}>
+                  <strong>သင့်ခန့်မှန်းချက်:</strong> {prediction.trim()}
+                </div>
+              ) : null}
+              <div style={{ fontSize: "0.9rem" }} data-testid="lab-prediction-reveal">
+                <strong>တကယ်ဖြစ်မည့်အရာ (Expected Outcome):</strong>{" "}
+                {step.expect.map((e) => e.hintMy).filter(Boolean).join(" · ")}
+              </div>
+              {trace?.steps?.[0] ? (
+                <div style={{ fontSize: "0.88rem", color: "var(--fg-2)" }}>
+                  <strong>Under the hood:</strong> {trace.steps[0].whatMy}{" "}
+                  {trace.steps[0].whyMy ? `(${trace.steps[0].whyMy})` : ""}
+                </div>
+              ) : null}
+              <div style={{ fontSize: "0.84rem", color: "var(--fg-2)" }}>
+                သင့်ခန့်မှန်းချက်နှင့် အထက်ပါ expected behavior ကို နှိုင်းယှဉ်ပြီး အောက်ပါ command ကို Rocky Linux VM တွင် လက်တွေ့ run ၍ terminal output ကို Validate Output ဖြင့် အတည်ပြုပါ။
+              </div>
             </div>
           )}
         </div>

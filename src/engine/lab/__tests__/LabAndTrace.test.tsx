@@ -117,6 +117,9 @@ describe("OutputValidator & LabRunner", () => {
       screen.getByRole("button", { name: /Confirm Prediction & Unlock/i })
     );
     expect(screen.getByTestId("lab-unlocked-banner")).toHaveTextContent("Unlocked");
+    expect(screen.getByTestId("lab-unlocked-banner")).toHaveTextContent("mount ဖြစ်သွားမည်");
+    expect(screen.getByTestId("lab-prediction-reveal")).toHaveTextContent("findmnt /mnt");
+    expect(screen.getByTestId("lab-unlocked-banner")).toHaveTextContent("VFS mount table");
 
     // Switch to Exam Mode -> command should be hidden
     fireEvent.click(screen.getByRole("button", { name: /Exam Mode/i }));
