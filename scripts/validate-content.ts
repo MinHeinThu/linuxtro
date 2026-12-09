@@ -660,24 +660,73 @@ export async function runValidateCli(
       const idMatch = src.match(/id:\s*"([^"]+)"/);
       if (!idMatch) continue;
       const courseId = idMatch[1] as NonLinuxCourseId;
-      const quizBlockMatch = src.match(
-        /quizzes:\s*\[([\s\S]*?)\n\s*\],\s*\n\s*mockExam:/
-      );
-      if (!quizBlockMatch) continue;
       const items: CourseQuizValidationItem[] = [];
-      const qRe =
-        /id:\s*"([^"]+)",\s*\n\s*type:\s*"[^"]+",\s*\n\s*conceptIds:\s*\[([^\]]*)\]/g;
-      let m: RegExpExecArray | null;
-      while ((m = qRe.exec(quizBlockMatch[1])) !== null) {
-        const cids = Array.from(m[2].matchAll(/"([^"]+)"/g)).map((x) => x[1]);
-        items.push({ id: m[1], conceptIds: cids });
+      const sceneIds: string[] = [];
+
+      // Rule B modular courses: per-module quiz.json / labs.json beside content.mdx.
+      const bookDir = path.join(coursesDir, `${courseId}-book`);
+      if (fs.existsSync(bookDir)) {
+        for (const modEntry of fs.readdirSync(bookDir, { withFileTypes: true })) {
+          if (!modEntry.isDirectory()) continue;
+          const modDir = path.join(bookDir, modEntry.name);
+          const quizRaw = readJsonIfExists(path.join(modDir, "quiz.json"));
+          if (quizRaw !== undefined) {
+            const parsed = QuizFile.safeParse(quizRaw);
+            if (!parsed.success) {
+              hasErrors = true;
+              console.error(
+                `FAIL [course:${courseId}] ${modEntry.name}/quiz.json schema error: ${parsed.error.message}`
+              );
+            } else {
+              for (const q of parsed.data) {
+                items.push({ id: q.id, conceptIds: q.conceptIds });
+              }
+            }
+          }
+          const labsRaw = readJsonIfExists(path.join(modDir, "labs.json"));
+          if (labsRaw !== undefined) {
+            const parsed = LabsFile.safeParse(labsRaw);
+            if (!parsed.success) {
+              hasErrors = true;
+              console.error(
+                `FAIL [course:${courseId}] ${modEntry.name}/labs.json schema error: ${parsed.error.message}`
+              );
+            } else {
+              for (const lab of parsed.data) {
+                for (const step of lab.steps) {
+                  if (step.animation) sceneIds.push(step.animation.scene);
+                }
+              }
+            }
+          }
+        }
       }
+
+      // Legacy inline course definitions (Courses 03-10 still migrate in Phase 2).
+      if (items.length === 0) {
+        const quizBlockMatch = src.match(
+          /quizzes:\s*\[([\s\S]*?)\n\s*\],\s*\n\s*mockExam:/
+        );
+        if (quizBlockMatch) {
+          const qRe =
+            /id:\s*"([^"]+)",\s*\n\s*type:\s*"[^"]+",\s*\n\s*conceptIds:\s*\[([^\]]*)\]/g;
+          let m: RegExpExecArray | null;
+          while ((m = qRe.exec(quizBlockMatch[1])) !== null) {
+            const cids = Array.from(m[2].matchAll(/"([^"]+)"/g)).map((x) => x[1]);
+            items.push({ id: m[1], conceptIds: cids });
+          }
+        }
+      }
+      if (sceneIds.length === 0) {
+        const sceneRe = /animation:\s*\{\s*scene:\s*"([^"]+)"/g;
+        let sm: RegExpExecArray | null;
+        while ((sm = sceneRe.exec(src)) !== null) sceneIds.push(sm[1]);
+      }
+
+      if (items.length === 0) continue;
       const courseErrors = validateCourseQuizzes(courseId, items);
-      // Validate course lab animation scenes against SCENE_REGISTRY (§5.3)
-      const sceneRe = /animation:\s*\{\s*scene:\s*"([^"]+)"/g;
-      let sm: RegExpExecArray | null;
-      while ((sm = sceneRe.exec(src)) !== null) {
-        const sid = sm[1];
+      for (const sid of sceneIds) {
+        // Validate course lab animation scenes against SCENE_REGISTRY (§5.3)
         if (!sceneRegistry.has(sid)) {
           courseErrors.push(
             `[course:${courseId}] Lab references unregistered animation scene "${sid}"`

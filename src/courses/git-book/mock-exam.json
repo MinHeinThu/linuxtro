@@ -1,0 +1,76 @@
+{
+  "id": "exam-git-1",
+  "code": "GIT-01",
+  "title": "Git Mock Exam — Internals, Conflict Resolution, Reflog Rescue & Bisect",
+  "durationMinutes": 60,
+  "passPercent": 70,
+  "targetDistro": "Rocky Linux 9/10 (Git CLI)",
+  "overviewEn": "Blind performance-based Git certification exam. Solve 4 realistic production incidents: rescue an accidentally reset commit, resolve a 3-way merge conflict, cleanly cherry-pick a hotfix onto release without merging unfinished work, and locate a regression commit with git bisect.",
+  "tasks": [
+    {
+      "id": "EG-T1",
+      "title": "Rescue Lost Production Commit via git reflog",
+      "points": 25,
+      "domain": "Git Recovery (G.5)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "In /var/tmp/git_exam_1, a developer accidentally ran `git reset --hard HEAD~1` wiping out the commit containing 'PROD_CONFIG_V2' in app.cfg. Recover that exact commit back onto the 'main' branch.",
+      "requirementsEn": [
+        "Branch 'main' in /var/tmp/git_exam_1 points to the rescued commit",
+        "/var/tmp/git_exam_1/app.cfg contains 'PROD_CONFIG_V2'"
+      ],
+      "setupCmd": "rm -rf /var/tmp/git_exam_1 && mkdir -p /var/tmp/git_exam_1 && cd /var/tmp/git_exam_1 && git init -q -b main && git config user.name Exam && git config user.email exam@local && echo 'PROD_CONFIG_V1' > app.cfg && git add . && git commit -qm 'v1' && echo 'PROD_CONFIG_V2' > app.cfg && git commit -qam 'v2-prod' && git reset --hard HEAD~1 >/dev/null",
+      "gradeCmd": "cd /var/tmp/git_exam_1 && [ \"$(git branch --show-current)\" = 'main' ] && grep -qx 'PROD_CONFIG_V2' app.cfg && echo 'PASS: EG-T1 (25/25)' || echo 'FAIL: EG-T1'",
+      "solutionCmd": "cd /var/tmp/git_exam_1 && SHA=$(git reflog --format='%h %gs' | awk '/v2-prod/{print $1; exit}') && git reset --hard \"$SHA\"",
+      "cleanCmd": "rm -rf /var/tmp/git_exam_1"
+    },
+    {
+      "id": "EG-T2",
+      "title": "Resolve 3-Way Merge Conflict Keeping TLS Setting",
+      "points": 25,
+      "domain": "Branching & Merging (G.3)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "In /var/tmp/git_exam_2, merge branch 'feat/tls' into 'main'. Resolve the conflict in server.conf so that `TLS=true` is kept, no conflict markers remain, and the merge commit is completed cleanly.",
+      "requirementsEn": [
+        "Current branch is 'main' with clean working tree",
+        "server.conf contains 'TLS=true' and zero '<<<<<<<' markers",
+        "HEAD is a merge commit (2 parents)"
+      ],
+      "setupCmd": "rm -rf /var/tmp/git_exam_2 && mkdir -p /var/tmp/git_exam_2 && cd /var/tmp/git_exam_2 && git init -q -b main && git config user.name Exam && git config user.email exam@local && echo 'TLS=unset' > server.conf && git add . && git commit -qm 'init' && git checkout -qb feat/tls && echo 'TLS=true' > server.conf && git commit -qam 'enable-tls' && git checkout -q main && echo 'TLS=false' > server.conf && git commit -qam 'disable-tls'",
+      "gradeCmd": "cd /var/tmp/git_exam_2 && [ \"$(git branch --show-current)\" = 'main' ] && grep -qx 'TLS=true' server.conf && ! grep -q '<<<' server.conf && [ \"$(git rev-list --parents -n 1 HEAD | wc -w)\" -eq 3 ] && echo 'PASS: EG-T2 (25/25)' || echo 'FAIL: EG-T2'",
+      "solutionCmd": "cd /var/tmp/git_exam_2 && (git merge feat/tls || true) && echo 'TLS=true' > server.conf && git add server.conf && git commit --no-edit",
+      "cleanCmd": "rm -rf /var/tmp/git_exam_2"
+    },
+    {
+      "id": "EG-T3",
+      "title": "Cherry-Pick Single Security Hotfix onto release Branch",
+      "points": 25,
+      "domain": "History Manipulation (G.5)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "In /var/tmp/git_exam_3, branch 'dev' has two commits: 'wip-unstable' and 'sec-hotfix'. Apply ONLY 'sec-hotfix' onto branch 'release' without bringing in 'wip-unstable'.",
+      "requirementsEn": [
+        "Branch 'release' contains security.txt ('PATCHED')",
+        "Branch 'release' does NOT contain wip.txt"
+      ],
+      "setupCmd": "rm -rf /var/tmp/git_exam_3 && mkdir -p /var/tmp/git_exam_3 && cd /var/tmp/git_exam_3 && git init -q -b release && git config user.name Exam && git config user.email exam@local && echo base > README && git add . && git commit -qm 'base' && git checkout -qb dev && echo WIP > wip.txt && git add . && git commit -qm 'wip-unstable' && echo PATCHED > security.txt && git add . && git commit -qm 'sec-hotfix' && git checkout -q release",
+      "gradeCmd": "cd /var/tmp/git_exam_3 && [ \"$(git branch --show-current)\" = 'release' ] && grep -qx 'PATCHED' security.txt && [ ! -e wip.txt ] && echo 'PASS: EG-T3 (25/25)' || echo 'FAIL: EG-T3'",
+      "solutionCmd": "cd /var/tmp/git_exam_3 && SHA=$(git log dev --grep='sec-hotfix' --format='%H' -n 1) && git cherry-pick \"$SHA\"",
+      "cleanCmd": "rm -rf /var/tmp/git_exam_3"
+    },
+    {
+      "id": "EG-T4",
+      "title": "Find Regression Commit with git bisect & Record Hash",
+      "points": 25,
+      "domain": "Debugging & Bisect (G.5)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "In /var/tmp/git_exam_4, tag 'v1.0' passes `grep -qx GOOD status.txt`, while HEAD fails. Use git bisect to find the exact first bad commit, write its short hash (7 chars) to /var/tmp/git_exam_4_culprit.txt, and ensure the repo is reset back to HEAD.",
+      "requirementsEn": [
+        "/var/tmp/git_exam_4_culprit.txt matches the short hash of the 'introduce-bug' commit",
+        "Repository is not left in bisect state"
+      ],
+      "setupCmd": "rm -rf /var/tmp/git_exam_4 /var/tmp/git_exam_4_culprit.txt && mkdir -p /var/tmp/git_exam_4 && cd /var/tmp/git_exam_4 && git init -q -b main && git config user.name Exam && git config user.email exam@local && echo GOOD > status.txt && git add . && git commit -qm 'ok-1' && git tag v1.0 && git commit --allow-empty -qm 'ok-2' && echo BAD > status.txt && git commit -qam 'introduce-bug' && git commit --allow-empty -qm 'later-1'",
+      "gradeCmd": "cd /var/tmp/git_exam_4 && EXP=$(git log --grep='introduce-bug' --format='%h' -n 1) && [ \"$(cat /var/tmp/git_exam_4_culprit.txt 2>/dev/null)\" = \"$EXP\" ] && [ ! -f .git/BISECT_START ] && echo 'PASS: EG-T4 (25/25)' || echo 'FAIL: EG-T4'",
+      "solutionCmd": "cd /var/tmp/git_exam_4 && git bisect start HEAD v1.0 && git bisect run grep -qx GOOD status.txt && git rev-parse --short refs/bisect/bad > /var/tmp/git_exam_4_culprit.txt && git bisect reset",
+      "cleanCmd": "rm -rf /var/tmp/git_exam_4 /var/tmp/git_exam_4_culprit.txt"
+    }
+  ]
+}

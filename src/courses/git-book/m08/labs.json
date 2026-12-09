@@ -1,0 +1,55 @@
+[
+  {
+    "id": "LG.5",
+    "titleMy": "Pre-Commit Secret Scanning Hook (Block AWS Keys with Hard Exit 1)",
+    "sectionRefs": [
+      "G.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LG.5.1",
+        "titleMy": "Staged Diff ထဲ AWS Access Key (AKIA...) ပါလျှင် Commit ကို Exit 1 ဖြင့် ပိတ်ဆို့သော Pre-Commit Hook တည်ဆောက်စမ်းသပ်ပါ",
+        "setup": "rm -rf /tmp/lt_git_hook && mkdir -p /tmp/lt_git_hook && cd /tmp/lt_git_hook && git init -q && git config user.name Lab && git config user.email lab@local",
+        "command": "cd /tmp/lt_git_hook && cat <<'EOF' > .git/hooks/pre-commit\n#!/bin/sh\nif git diff --cached | grep -qE 'AKIA[0-9A-Z]{16}'; then\n  echo 'BLOCKED_AWS_SECRET'\n  exit 1\nfi\nEOF\nchmod +x .git/hooks/pre-commit && echo 'KEY=AKIAIOSFODNN7EXAMPLE' > leak.env && git add leak.env && (! git commit -m 'test') && echo 'HOOK_ENFORCED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fake AWS key ကို commit လုပ်ကြည့်လျှင် pre-commit hook က `BLOCKED_AWS_SECRET` ပြပြီး commit ကို block (`HOOK_ENFORCED`) လုပ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "BLOCKED_AWS_SECRET",
+            "hintMy": "Hook က staged diff ထဲက AKIA pattern ကို ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "HOOK_ENFORCED",
+            "hintMy": "Commit သည် non-zero exit code ဖြင့် ငြင်းပယ်ခံရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:BLOCKED_AWS_SECRET;contains:HOOK_ENFORCED",
+          "failHintMy": "Hook က staged diff ထဲက AKIA pattern ကို ဖမ်းမိရမည်။",
+          "passTraceMy": "Gate pass — `git cat-file` သည် `.git/objects/` ထဲမှ zlib-compressed commit object ကို ဖတ်၍ root `tree` hash နှင့် `parent` commit hash ကို ပြသသည်။"
+        },
+        "traceId": "trace.git.objects",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_git_hook"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  }
+]
