@@ -4,9 +4,10 @@ import {
   validateChapterContent,
   validateCommandSafety,
   validateCourseQuizzes,
+  validatePracticalExams,
   type ChapterContentInput,
 } from "../validate-content";
-import type { SceneMeta } from "../../src/schema";
+import { ExamsFile, type PracticalExam, type SceneMeta } from "../../src/schema";
 
 const mockScenes = new Map<string, SceneMeta>([
   [
@@ -104,6 +105,11 @@ function makeValidChapter(): ChapterContentInput {
                 hintMy: "loop device နှင့် /mnt/lt_test ရှိမရှိ စစ်ပါ",
               },
             ],
+            gate: {
+              validator: "exitCode:0",
+              failHintMy: "Mount command မအောင်မြင်သေးပါ။",
+              passTraceMy: "Gate pass — VFS mount table တွင် ချိတ်ဆက်ပြီးဖြစ်သည်။",
+            },
             traceId: "trace.ch04.mount",
             animation: {
               scene: "MountTheater",
@@ -239,6 +245,139 @@ describe("validate-content", () => {
     labs[0].steps[0].setup = "sudo mkfs.ext4 /dev/sda1";
     const errors = validateChapterContent(ch, mockScenes);
     expect(errors.some((e) => e.includes("[setup]"))).toBe(true);
+  });
+
+  it("rejects lab steps without a mandatory sequential gate", () => {
+    const ch = makeValidChapter();
+    const labs = ch.labs as Array<{ steps: Array<{ gate?: unknown }> }>;
+    delete labs[0].steps[0].gate;
+    const errors = validateChapterContent(ch, mockScenes);
+    expect(
+      errors.some((e) => e.includes("missing the mandatory sequential gate"))
+    ).toBe(true);
+  });
+
+  it("rejects gate objects with empty hints or unsupported validator kinds", () => {
+    const ch = makeValidChapter();
+    const labs = ch.labs as Array<{
+      steps: Array<{ gate: { validator: string; failHintMy: string; passTraceMy: string } }>;
+    }>;
+    labs[0].steps[0].gate.validator = "skip:everything";
+    labs[0].steps[0].gate.failHintMy = "";
+    const errors = validateChapterContent(ch, mockScenes);
+    expect(errors.some((e) => e.includes("gate.failHintMy is required"))).toBe(
+      true
+    );
+    expect(
+      errors.some((e) => e.includes("gate.validator") && e.includes("regex|contains"))
+    ).toBe(true);
+  });
+});
+
+describe("validatePracticalExams", () => {
+  function makeValidExam(): PracticalExam {
+    return {
+      id: "exam.ch04.1",
+      code: "PEX-01",
+      courseId: "linux",
+      titleMy: "Broken Mount & fstab ပြုပြင်ခြင်း Practical Exam",
+      titleEn: "Broken Mount & fstab Repair",
+      durationMinutes: 60,
+      passPercent: 70,
+      targetDistro: "Rocky Linux 9 (disposable VM)",
+      overviewMy: "Broken loop mount နှင့် fstab entry ကို ကိုယ်တိုင်ပြုပြင်ပါ။",
+      brokenStateMy: "Loop-backed ext4 mount ပျက်နေပြီး fstab entry တွင် typo ရှိသည်။",
+      setupCmd: "mkdir -p /var/tmp/lt_pex1",
+      milestones: [
+        {
+          id: "PEX1-M1",
+          titleMy: "Loop-backed mount ကို ပြန်တည်ဆောက်ပါ",
+          objectiveMy: "Tracked loop image ကို mount လုပ်ပြီး rw ဖြင့် ပြန်ရယူပါ။",
+          brokenStateMy: "/mnt/lt_pex1 သည် mount မဖြစ်တော့ပါ။",
+          runAs: "root",
+          risk: "loop-device-only",
+          setupCmd: "mkdir -p /var/tmp/lt_pex1/loop && dd if=/dev/zero of=/var/tmp/lt_pex1/img bs=1M count=8 status=none",
+          verifyCmd: "findmnt -no TARGET,FSTYPE,OPTIONS /mnt/lt_pex1",
+          gates: [
+            {
+              id: "PEX1-M1-G1",
+              kind: "regex",
+              value: "/mnt/lt_pex1\\s+ext4\\s+.*\\brw\\b",
+              labelMy: "ext4 mounted rw",
+              failHintMy: "findmnt output တွင် ext4 + rw mount မတွေ့ရသေးပါ။",
+              passTraceMy: "Gate pass — mount table တွင် ext4 rw ပြန်ပေါ်လာသည်။",
+            },
+          ],
+          points: 40,
+          cleanup: [],
+          beyondBook: false,
+        },
+        {
+          id: "PEX1-M2",
+          titleMy: "fstab entry ကို valid ဖြစ်အောင် ပြင်ပါ",
+          objectiveMy: "UUID-based fstab entry ကို columns 6 ခုဖြင့် ပြင်ပါ။",
+          brokenStateMy: "Staged fstab တွင် /dev/sdb1 နှင့် defualts ရှိနေသည်။",
+          runAs: "user",
+          risk: "modifies-files",
+          setupCmd: "printf '/dev/sdb1 /mnt/lt_pex1 ext4 defualts 0 0\\n' > /var/tmp/lt_pex1/test.fstab",
+          verifyCmd: "findmnt --verify --tab-file /var/tmp/lt_pex1/test.fstab",
+          gates: [
+            {
+              id: "PEX1-M2-G1",
+              kind: "absent",
+              value: "defualts",
+              labelMy: "no option typo",
+              failHintMy: "defualts typo ကျန်နေသေးသည်။",
+              passTraceMy: "Gate pass — option typo မရှိတော့ပါ။",
+            },
+            {
+              id: "PEX1-M2-G2",
+              kind: "contains",
+              value: "defaults,nofail",
+              labelMy: "safe options",
+              failHintMy: "defaults,nofail မပါသေးပါ။",
+              passTraceMy: "Gate pass — nofail safety option ပါဝင်သည်။",
+            },
+          ],
+          points: 60,
+          cleanup: [],
+          beyondBook: false,
+        },
+      ],
+      cleanup: ["rm -rf /var/tmp/lt_pex1"],
+    };
+  }
+
+  it("accepts a valid multi-milestone end-state exam", () => {
+    expect(validatePracticalExams("[test]", [makeValidExam()])).toEqual([]);
+  });
+
+  it("rejects MCQ-style payloads and shallow milestone plans", () => {
+    const exam = makeValidExam() as unknown as Record<string, unknown>;
+    exam.options = ["A. rm -rf /", "B. mount"];
+    const parsed = ExamsFile.safeParse([exam]);
+    expect(parsed.success).toBe(false);
+
+    const shallow = makeValidExam();
+    shallow.milestones = [shallow.milestones[0]];
+    const errors = validatePracticalExams("[test]", [shallow]);
+    expect(errors.some((e) => e.includes("at least 2 milestones"))).toBe(true);
+  });
+
+  it("rejects duplicate gate ids and invalid regex gates", () => {
+    const exam = makeValidExam();
+    exam.milestones[1].gates[1].id = exam.milestones[1].gates[0].id;
+    exam.milestones[0].gates[0].value = "([";
+    const errors = validatePracticalExams("[test]", [exam]);
+    expect(errors.some((e) => e.includes("duplicate gate id"))).toBe(true);
+    expect(errors.some((e) => e.includes("invalid regex"))).toBe(true);
+  });
+
+  it("rejects unsafe exam setup commands against real disks", () => {
+    const exam = makeValidExam();
+    exam.milestones[0].setupCmd = "sudo mkfs.ext4 /dev/sda1";
+    const errors = validatePracticalExams("[test]", [exam]);
+    expect(errors.some((e) => e.includes("Safety violation (R5)"))).toBe(true);
   });
 });
 

@@ -5,11 +5,14 @@ import {
   ChapterMeta,
   Checklist,
   ConceptsFile,
+  ExamsFile,
   LabsFile,
   QuizFile,
   SceneMeta,
   TracesFile,
+  isValidGateValidatorExpression,
   type LabEnvTier,
+  type PracticalExam,
 } from "../src/schema";
 import {
   COURSE_CONCEPT_REGISTRY,
@@ -26,6 +29,7 @@ export interface ChapterContentInput {
   traces?: unknown;
   labs?: unknown;
   quiz?: unknown;
+  exams?: unknown;
 }
 
 const TIER_RANK: Record<LabEnvTier, number> = {
@@ -203,6 +207,158 @@ function collectDuplicateIds(items: Array<{ id: string }>): string[] {
   return Array.from(duplicates);
 }
 
+interface RawLabStepShape {
+  id?: string;
+  gate?: { validator?: unknown; failHintMy?: unknown; passTraceMy?: unknown };
+}
+
+/**
+ * Phase 1: every lab step MUST carry a sequential checkpoint gate
+ * (validator + failHintMy + passTraceMy) before content work may continue.
+ */
+export function validateLabGateRequirements(
+  tag: string,
+  rawLabs: unknown
+): string[] {
+  const errors: string[] = [];
+  if (!Array.isArray(rawLabs)) return errors;
+
+  for (const lab of rawLabs as Array<{
+    id?: string;
+    steps?: RawLabStepShape[];
+  }>) {
+    for (const step of lab.steps ?? []) {
+      const gate = step.gate;
+      if (!gate || typeof gate !== "object") {
+        errors.push(
+          `${tag} Lab "${lab.id}" step "${step.id}" is missing the mandatory sequential gate (validator, failHintMy, passTraceMy)`
+        );
+        continue;
+      }
+      for (const field of ["validator", "failHintMy", "passTraceMy"] as const) {
+        const value = gate[field];
+        if (typeof value !== "string" || value.trim().length === 0) {
+          errors.push(
+            `${tag} Lab "${lab.id}" step "${step.id}" gate.${field} is required and must be non-empty`
+          );
+        }
+      }
+      if (
+        typeof gate.validator === "string" &&
+        gate.validator.trim().length > 0 &&
+        !isValidGateValidatorExpression(gate.validator)
+      ) {
+        errors.push(
+          `${tag} Lab "${lab.id}" step "${step.id}" gate.validator "${gate.validator}" must be one or more kind:value segments using regex|contains|exitCode|state|config`
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
+/**
+ * Phase 1 Rule C enforcement: practical exams are graded purely on end-state
+ * gates and must never contain multiple-choice or step-by-step hint payloads.
+ */
+export function validatePracticalExams(
+  tag: string,
+  exams: readonly PracticalExam[]
+): string[] {
+  const errors: string[] = [];
+
+  for (const dup of collectDuplicateIds([...exams])) {
+    errors.push(`${tag} Duplicate practical exam id: "${dup}"`);
+  }
+
+  for (const exam of exams) {
+    if (exam.milestones.length < 2) {
+      errors.push(
+        `${tag} Practical exam "${exam.id}" must define at least 2 milestones for multi-milestone gating`
+      );
+    }
+
+    const milestoneIds = new Set<string>();
+    for (const milestone of exam.milestones) {
+      if (milestoneIds.has(milestone.id)) {
+        errors.push(
+          `${tag} Practical exam "${exam.id}" has duplicate milestone id "${milestone.id}"`
+        );
+      }
+      milestoneIds.add(milestone.id);
+
+      if (milestone.gates.length === 0) {
+        errors.push(
+          `${tag} Practical exam "${exam.id}" milestone "${milestone.id}" must define at least one end-state gate`
+        );
+      }
+      if (milestone.points <= 0) {
+        errors.push(
+          `${tag} Practical exam "${exam.id}" milestone "${milestone.id}" points must be positive`
+        );
+      }
+
+      const gateIds = new Set<string>();
+      for (const gate of milestone.gates) {
+        if (gateIds.has(gate.id)) {
+          errors.push(
+            `${tag} Practical exam "${exam.id}" milestone "${milestone.id}" has duplicate gate id "${gate.id}"`
+          );
+        }
+        gateIds.add(gate.id);
+
+        if (gate.kind === "regex") {
+          try {
+            new RegExp(gate.value, "m");
+          } catch {
+            errors.push(
+              `${tag} Practical exam "${exam.id}" milestone "${milestone.id}" gate "${gate.id}" has an invalid regex: ${gate.value}`
+            );
+          }
+        }
+        if (gate.kind === "exitCode" && !/^\d+$/.test(gate.value.trim())) {
+          errors.push(
+            `${tag} Practical exam "${exam.id}" milestone "${milestone.id}" gate "${gate.id}" exitCode value must be an integer, got "${gate.value}"`
+          );
+        }
+      }
+
+      // Safety: every executable command in a milestone must be VM-safe (R5).
+      const cmdEntries: Array<[string, string]> = [
+        ["setupCmd", milestone.setupCmd],
+        ["verifyCmd", milestone.verifyCmd],
+      ];
+      milestone.cleanup.forEach((cmd, idx) => {
+        cmdEntries.push([`cleanup[${idx}]`, cmd]);
+      });
+      for (const [field, cmd] of cmdEntries) {
+        errors.push(
+          ...validateCommandSafety(
+            tag,
+            `${exam.id}/${milestone.id}`,
+            field,
+            cmd,
+            milestone.risk
+          )
+        );
+      }
+    }
+
+    const cmdEntries: Array<[string, string]> = [["setupCmd", exam.setupCmd]];
+    exam.cleanup.forEach((cmd, idx) => {
+      cmdEntries.push([`cleanup[${idx}]`, cmd]);
+    });
+    for (const [field, cmd] of cmdEntries) {
+      errors.push(
+        ...validateCommandSafety(tag, exam.id, field, cmd, "modifies-files")
+      );
+    }
+  }
+
+  return errors;
+}
+
 /**
  * Validates all schemas and cross-reference/safety rules (§5.5) for a chapter.
  */
@@ -251,6 +407,20 @@ export function validateChapterContent(
     input.quiz !== undefined ? QuizFile.safeParse(input.quiz) : undefined;
   if (parsedQuiz && !parsedQuiz.success) {
     errors.push(`${tag} quiz.json error: ${parsedQuiz.error.message}`);
+  }
+
+  const parsedExams =
+    input.exams !== undefined ? ExamsFile.safeParse(input.exams) : undefined;
+  if (parsedExams && !parsedExams.success) {
+    errors.push(`${tag} exams.json error: ${parsedExams.error.message}`);
+  }
+
+  // Phase 1: lab gates are mandatory for every step.
+  errors.push(...validateLabGateRequirements(tag, input.labs));
+
+  // Phase 1 Rule C: practical exam end-state schemas.
+  if (parsedExams?.success) {
+    errors.push(...validatePracticalExams(tag, parsedExams.data));
   }
 
   if (
@@ -438,6 +608,7 @@ export async function runValidateCli(
       traces: readJsonIfExists(path.join(dir, "traces.json")),
       labs: readJsonIfExists(path.join(dir, "labs.json")),
       quiz: readJsonIfExists(path.join(dir, "quiz.json")),
+      exams: readJsonIfExists(path.join(dir, "exams.json")),
     };
 
     const hasAnyContentFile =
@@ -446,7 +617,8 @@ export async function runValidateCli(
       input.concepts !== undefined ||
       input.traces !== undefined ||
       input.labs !== undefined ||
-      input.quiz !== undefined;
+      input.quiz !== undefined ||
+      input.exams !== undefined;
 
     if (!hasAnyContentFile) {
       continue;
@@ -526,6 +698,42 @@ export async function runValidateCli(
           `OK   [course:${courseId}]: ${items.length} quizzes & lab scenes valid`
         );
       }
+    }
+  }
+
+  // Validate standalone per-course practical exams (Phase 1 Rule C).
+  // Chapter exams are already validated through the chapter loop above.
+  const courseExamFiles: string[] = [];
+  const courseExamRoot = path.resolve("src/courses");
+  if (fs.existsSync(courseExamRoot)) {
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const child = path.join(dir, entry.name);
+        const examPath = path.join(child, "exams.json");
+        if (fs.existsSync(examPath)) courseExamFiles.push(examPath);
+        walk(child);
+      }
+    };
+    walk(courseExamRoot);
+  }
+
+  for (const examPath of courseExamFiles.sort()) {
+    const rel = path.relative(path.resolve("."), examPath);
+    const parsed = ExamsFile.safeParse(readJsonIfExists(examPath));
+    if (!parsed.success) {
+      hasErrors = true;
+      console.error(`FAIL [${rel}] exams.json schema error: ${parsed.error.message}`);
+      continue;
+    }
+    const examErrors = validatePracticalExams(`[${rel}]`, parsed.data);
+    if (examErrors.length > 0) {
+      hasErrors = true;
+      for (const err of examErrors) {
+        console.error(`FAIL ${err}`);
+      }
+    } else {
+      console.log(`OK   [${rel}]: ${parsed.data.length} practical exams valid`);
     }
   }
 

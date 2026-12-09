@@ -24,12 +24,16 @@ function LabStepCard({
   step,
   trace,
   mode,
+  locked,
+  lockedByTitle,
   renderScene,
 }: {
   lab: Lab;
   step: LabStep;
   trace?: CommandTrace;
   mode: LabMode;
+  locked: boolean;
+  lockedByTitle?: string;
   renderScene?: LabRunnerProps["renderScene"];
 }) {
   const recordLabStep = useProgressStore((s) => s.recordLabStep);
@@ -51,24 +55,13 @@ function LabStepCard({
   const effectiveTier = step.tier ?? lab.tier;
   const promptChar = step.runAs === "root" ? "#" : "$";
   const isExam = mode === "exam";
-  const canSubmitOutput = isExam || unlocked;
+  const canSubmitOutput = !locked && (isExam || unlocked);
 
   const handleConfirmPredict = () => {
     setPredictedFlag(true);
     setUnlocked(true);
     recordLabStep(step.id, {
       predicted: true,
-      completed: saved?.completed ?? false,
-      simulated: lab.simulatedFallback,
-      lastOutput: pastedOutput || undefined,
-    });
-  };
-
-  const handleSkipPredict = () => {
-    setPredictedFlag(false);
-    setUnlocked(true);
-    recordLabStep(step.id, {
-      predicted: false,
       completed: saved?.completed ?? false,
       simulated: lab.simulatedFallback,
       lastOutput: pastedOutput || undefined,
@@ -114,6 +107,29 @@ function LabStepCard({
     }
   };
 
+  // Sequential checkpoint gate: no step may run before the previous step's gate passes.
+  if (locked) {
+    return (
+      <article
+        className="card lab-step-card"
+        data-testid="lab-step-locked"
+        style={{ opacity: 0.55 }}
+      >
+        <div className="pill-row">
+          <span className="pill">STEP · {step.id}</span>
+          <span className="pill warn">🔒 locked</span>
+        </div>
+        <h3>{step.titleMy}</h3>
+        <p style={{ margin: 0, fontSize: "0.9rem", color: "var(--fg-2)" }}>
+          {lockedByTitle
+            ? `"${lockedByTitle}" ၏ gate ကို အောင်မြင်ပြီးမှသာ ဤ step ကို ဖွင့်မည်။`
+            : "ယခင် step ၏ gate ကို အောင်မြင်ပြီးမှသာ ဤ step ကို ဖွင့်မည်။"}{" "}
+          Skip ခွင့် မရှိပါ — gate validator ကို အတည်ပြုပြီးမှ ဆက်လုပ်နိုင်မည်။
+        </p>
+      </article>
+    );
+  }
+
   return (
     <article className="card lab-step-card">
       <div className="pill-row">
@@ -141,6 +157,20 @@ function LabStepCard({
       </div>
 
       <h3>{step.titleMy}</h3>
+
+      <div
+        className="callout"
+        data-testid="lab-gate-contract"
+        style={{ marginTop: 8, marginBottom: 12 }}
+      >
+        <div className="callout-title">Sequential Gate · {step.id}</div>
+        <p style={{ margin: 0, fontFamily: "var(--mono)", fontSize: "0.8rem" }}>
+          validator: {step.gate.validator}
+        </p>
+        <p style={{ margin: "4px 0 0", fontSize: "0.82rem", color: "var(--fg-2)" }}>
+          Gate ဤနေရာတွင် အောင်မြင်ပြီးမှသာ နောက် step ကို ဖွင့်မည်။ Skip လုပ်ခွင့် မရှိပါ။
+        </p>
+      </div>
 
       {/* Phase 1: Setup (Red Hat 3-phase lab — always visible even in Exam Mode) */}
       {step.setup ? (
@@ -191,13 +221,6 @@ function LabStepCard({
               >
                 ✓ Confirm Prediction &amp; Unlock
               </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={handleSkipPredict}
-              >
-                Skip Predict (marks predicted: false)
-              </button>
             </div>
           ) : (
             <div
@@ -206,12 +229,7 @@ function LabStepCard({
               data-testid="lab-unlocked-banner"
             >
               <div>
-                <strong>
-                  ✓ Unlocked{" "}
-                  {predictedFlag
-                    ? "(Prediction မှတ်တမ်းတင်ပြီး)"
-                    : "(Skipped prediction)"}
-                </strong>
+                <strong>✓ Unlocked (Prediction မှတ်တမ်းတင်ပြီး)</strong>
               </div>
               {predictedFlag && prediction.trim() ? (
                 <div style={{ fontSize: "0.9rem" }}>
@@ -291,7 +309,7 @@ function LabStepCard({
           placeholder={
             canSubmitOutput
               ? "Rocky Linux VM မှ output ကို ဤနေရာတွင် paste လုပ်ပါ..."
-              : "အပေါ်မှ Predict ဖြေ (သို့) Skip Predict နှိပ်ပြီးမှ Output ထည့်နိုင်ပါမည်..."
+              : "အပေါ်မှ Predict ဖြေပြီးမှ Output ထည့်နိုင်ပါမည် (Skip မရပါ)..."
           }
         />
 
@@ -326,18 +344,38 @@ function LabStepCard({
         {validation ? (
           <div
             role="status"
+            data-testid="lab-gate-status"
             style={{
               marginTop: 10,
               color: validation.passed ? "var(--ok)" : "var(--warn)",
+              display: "grid",
+              gap: 4,
             }}
           >
-            {validation.passed
-              ? isExam
-                ? hintRevealed
-                  ? "✓ Output မှန်ကန်ပါသည်။ (Exam Pass — with command hint)"
-                  : "✓ Output မှန်ကန်ပါသည်။ (Exam Pass — solved independently without command!)"
-                : "✓ Output မှန်ကန်ပါသည်။"
-              : `✗ ${validation.hints.join(" | ")}`}
+            {validation.passed ? (
+              <>
+                <strong>
+                  {isExam
+                    ? hintRevealed
+                      ? "✓ Output မှန်ကန်ပါသည်။ Gate passed — (Exam Pass with command hint)"
+                      : "✓ Output မှန်ကန်ပါသည်။ Gate passed — (Exam Pass: solved independently!)"
+                    : "✓ Output မှန်ကန်ပါသည်။ Gate passed — နောက် step ကို ဖွင့်ပြီးပါပြီ။"}
+                </strong>
+                <span style={{ fontSize: "0.86rem" }}>{step.gate.passTraceMy}</span>
+              </>
+            ) : (
+              <>
+                <strong>✗ Gate မအောင်မြင်ပါ — နောက် step ကို မဖွင့်ရသေးပါ။</strong>
+                <span style={{ fontSize: "0.86rem" }}>
+                  {step.gate.failHintMy}
+                </span>
+                {validation.hints.length > 0 ? (
+                  <span style={{ fontSize: "0.86rem" }}>
+                    {validation.hints.join(" | ")}
+                  </span>
+                ) : null}
+              </>
+            )}
           </div>
         ) : null}
       </div>
@@ -375,6 +413,15 @@ function LabStepCard({
  */
 export function LabRunner({ lab, tracesById, renderScene }: LabRunnerProps) {
   const [mode, setMode] = useState<LabMode>("guided");
+  const labSteps = useProgressStore((s) => s.labSteps);
+
+  // Sequential checkpoints: the first step without a passed gate is the active one.
+  const firstIncompleteIndex = lab.steps.findIndex(
+    (step) => !labSteps[step.id]?.completed
+  );
+  const passedGateCount = lab.steps.filter(
+    (step) => labSteps[step.id]?.completed
+  ).length;
 
   return (
     <section className="lab-runner" aria-label={lab.titleMy}>
@@ -394,6 +441,9 @@ export function LabRunner({ lab, tracesById, renderScene }: LabRunnerProps) {
             <SectionRef key={ref} section={ref} />
           ))}
           <span className="pill">requires: {lab.requires.join(", ") || "none"}</span>
+          <span className="pill" data-testid="lab-gate-progress">
+            gates: {passedGateCount}/{lab.steps.length}
+          </span>
         </div>
 
         <div className="player-controls" role="group" aria-label="Lab mode">
@@ -416,13 +466,19 @@ export function LabRunner({ lab, tracesById, renderScene }: LabRunnerProps) {
 
       <h3>{lab.titleMy}</h3>
       <div style={{ display: "grid", gap: 16 }}>
-        {lab.steps.map((step) => (
+        {lab.steps.map((step, index) => (
           <LabStepCard
             key={step.id}
             lab={lab}
             step={step}
             trace={tracesById.get(step.traceId)}
             mode={mode}
+            locked={firstIncompleteIndex !== -1 && index > firstIncompleteIndex}
+            lockedByTitle={
+              firstIncompleteIndex === -1
+                ? undefined
+                : lab.steps[firstIncompleteIndex]?.titleMy
+            }
             renderScene={renderScene}
           />
         ))}

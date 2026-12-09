@@ -63,6 +63,54 @@ export const LabExpectRule = z.object({
 export type LabExpectRule = z.infer<typeof LabExpectRule>;
 
 /**
+ * Validator kinds allowed inside a mandatory LabStep gate.
+ * A gate validator expression is one or more `kind:value` segments joined by `;`,
+ * e.g. `contains:UNMOUNT_OK` or `regex:/dev/loop\\d+;exitCode:0`.
+ */
+export const GATE_VALIDATOR_KINDS = [
+  "regex",
+  "contains",
+  "exitCode",
+  "state",
+  "config",
+] as const;
+
+export const LabGateValidatorKind = z.enum(GATE_VALIDATOR_KINDS);
+export type LabGateValidatorKind = z.infer<typeof LabGateValidatorKind>;
+
+const GATE_VALIDATOR_SEGMENT_RE =
+  /^(?:regex|contains|exitCode|state|config):[\s\S]+$/;
+
+/**
+ * True when every `;`-separated segment of a gate validator uses a supported kind.
+ */
+export function isValidGateValidatorExpression(validator: string): boolean {
+  const segments = validator
+    .split(";")
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+  if (segments.length === 0) return false;
+  return segments.every((segment) => GATE_VALIDATOR_SEGMENT_RE.test(segment));
+}
+
+/**
+ * Mandatory sequential checkpoint gate for a lab step (§7.1).
+ * Step N+1 stays locked until step N passes this gate.
+ */
+export const LabGate = z.strictObject({
+  validator: z
+    .string()
+    .min(3)
+    .refine(isValidGateValidatorExpression, {
+      message:
+        "gate.validator must be one or more `kind:value` segments using regex|contains|exitCode|state|config, joined by `;`",
+    }),
+  failHintMy: z.string().min(1),
+  passTraceMy: z.string().min(1),
+});
+export type LabGate = z.infer<typeof LabGate>;
+
+/**
  * Single interactive step inside a Lab (§5.3, §7.1).
  */
 export const LabStep = z.object({
@@ -77,6 +125,7 @@ export const LabStep = z.object({
   installHintMy: z.string().optional(), // e.g. Rocky Linux dnf / Debian apt hint
   predictPromptMy: z.string().min(1),
   expect: z.array(LabExpectRule),
+  gate: LabGate,
   traceId: z.string().min(1),
   animation: z.object({
     scene: z.string().min(1),

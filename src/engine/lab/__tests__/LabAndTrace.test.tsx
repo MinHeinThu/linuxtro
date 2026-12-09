@@ -52,6 +52,11 @@ const sampleLab: Lab = {
           hintMy: "findmnt /mnt output ထည့်ပါ",
         },
       ],
+      gate: {
+        validator: "regex:/mnt\\s+/dev/loop\\d+p\\d+",
+        failHintMy: "findmnt /mnt output တွင် mount ရလဒ် မပေါ်သေးပါ။",
+        passTraceMy: "Gate pass — VFS mount table တွင် ချိတ်ဆက်ပြီးဖြစ်သည်။",
+      },
       traceId: "trace.mount.test",
       animation: {
         scene: "KernelStack2D",
@@ -74,7 +79,7 @@ describe("OutputValidator & LabRunner", () => {
     expect(bad.hints[0]).toContain("findmnt");
   });
 
-  it("records predicted: false on skip and unlocks TraceReplay + validation", () => {
+  it("requires a prediction (no skip bypass) before the gate output can be validated", () => {
     render(
       <LabRunner
         lab={sampleLab}
@@ -84,13 +89,22 @@ describe("OutputValidator & LabRunner", () => {
 
     const validateBtn = screen.getByRole("button", { name: "Validate Output" });
     expect(validateBtn).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: /Skip Predict/i })
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("lab-gate-contract")).toHaveTextContent(
+      "regex:/mnt"
+    );
 
+    fireEvent.change(screen.getByPlaceholderText(/သင်ထင်မြင်ချက်/i), {
+      target: { value: "mount ဖြစ်သွားမည်" },
+    });
     fireEvent.click(
-      screen.getByRole("button", { name: /Skip Predict/i })
+      screen.getByRole("button", { name: /Confirm Prediction & Unlock/i })
     );
 
     expect(validateBtn).not.toBeDisabled();
-    expect(useProgressStore.getState().labSteps["L4.4.1"].predicted).toBe(false);
+    expect(useProgressStore.getState().labSteps["L4.4.1"].predicted).toBe(true);
     expect(screen.getByTestId("trace-replay")).toBeInTheDocument();
 
     const textarea = screen.getByPlaceholderText(/Rocky Linux VM/i);
@@ -100,7 +114,60 @@ describe("OutputValidator & LabRunner", () => {
     fireEvent.click(validateBtn);
 
     expect(screen.getByRole("status")).toHaveTextContent("Output မှန်ကန်ပါသည်။");
+    expect(screen.getByRole("status")).toHaveTextContent("Gate passed");
     expect(useProgressStore.getState().labSteps["L4.4.1"].completed).toBe(true);
+  });
+
+  it("keeps step N+1 locked until step N passes its gate", () => {
+    const twoStepLab: Lab = {
+      ...sampleLab,
+      steps: [
+        sampleLab.steps[0],
+        {
+          ...sampleLab.steps[0],
+          id: "L4.4.2",
+          titleMy: "Verify mount survives read",
+          expect: [
+            {
+              kind: "contains",
+              value: "hello",
+              hintMy: "cat output တွင် hello ပါရမည်",
+            },
+          ],
+          gate: {
+            validator: "contains:hello",
+            failHintMy: "cat output တွင် hello မတွေ့ရသေးပါ။",
+            passTraceMy: "Gate pass — file read အောင်မြင်သည်။",
+          },
+        },
+      ],
+    };
+
+    render(
+      <LabRunner
+        lab={twoStepLab}
+        tracesById={new Map([[sampleTrace.id, sampleTrace]])}
+      />
+    );
+
+    expect(screen.getByTestId("lab-step-locked")).toHaveTextContent(
+      "Verify mount survives read"
+    );
+    expect(screen.getByTestId("lab-gate-progress")).toHaveTextContent("gates: 0/2");
+
+    fireEvent.change(screen.getByPlaceholderText(/သင်ထင်မြင်ချက်/i), {
+      target: { value: "mount ဖြစ်သွားမည်" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Confirm Prediction & Unlock/i })
+    );
+    fireEvent.change(screen.getByPlaceholderText(/Rocky Linux VM/i), {
+      target: { value: "/mnt /dev/loop0p1 ext4 rw" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Validate Output" }));
+
+    expect(screen.queryByTestId("lab-step-locked")).not.toBeInTheDocument();
+    expect(screen.getByTestId("lab-gate-progress")).toHaveTextContent("gates: 1/2");
   });
 
   it("shows clear unlocked banner after Confirm Prediction & Unlock and supports Exam Mode", () => {

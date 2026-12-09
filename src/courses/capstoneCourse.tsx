@@ -181,6 +181,11 @@ export const CAPSTONE_COURSE: CourseTrack = {
           needsNetwork: false,
           predictPromptMy: "Capstone required deliverables ၄ ဖိုင်လုံး ရှိကြောင်း `CAPSTONE_DELIVERABLES_OK` ထွက်မည်လား။",
           expect: [{ kind: "contains", value: "CAPSTONE_DELIVERABLES_OK", hintMy: "Required deliverables ဖိုင်အားလုံး ရှိရမည်။" }],
+          gate: {
+            validator: "contains:CAPSTONE_DELIVERABLES_OK",
+            failHintMy: "Required deliverables ဖိုင်အားလုံး ရှိရမည်။",
+            passTraceMy: "Gate pass — Capstone milestones C1–C5 ၏ security evidence, SLO alert, DR RTO/RPO, နှင့် cost breakdown deliverables အားလုံး ပြည့်စုံကြောင်း စစ်ဆေးသည်။",
+          },
           traceId: "trace.cap.verify",
           animation: { scene: "CapstoneDeliveryFlow2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /tmp/lt_cap_1"],
@@ -207,6 +212,11 @@ export const CAPSTONE_COURSE: CourseTrack = {
           needsNetwork: false,
           predictPromptMy: "Go digest, Terraform encrypted+locked state, OIDC+Cosign, K8s Restricted+NetPol(+DNS 53), multi-window burn-rate, နှင့် DR RTO/RPO targets အားလုံး ပြည့်စုံပြီး `CAPSTONE_E2E_INTEGRATION_OK` ထွက်မည်လား။",
           expect: [{ kind: "contains", value: "CAPSTONE_E2E_INTEGRATION_OK", hintMy: "Cross-domain release contract checks အားလုံး pass ဖြစ်ရမည်။" }],
+          gate: {
+            validator: "contains:CAPSTONE_E2E_INTEGRATION_OK",
+            failHintMy: "Cross-domain release contract checks အားလုံး pass ဖြစ်ရမည်။",
+            passTraceMy: "Gate pass — Capstone milestones C1–C5 ၏ security evidence, SLO alert, DR RTO/RPO, နှင့် cost breakdown deliverables အားလုံး ပြည့်စုံကြောင်း စစ်ဆေးသည်။",
+          },
           traceId: "trace.cap.verify",
           animation: { scene: "CapstoneDeliveryFlow2D", phases: ["shell-parse", "state-diff", "evidence"] },
           cleanup: ["rm -rf /var/tmp/lt_cap_2"],
