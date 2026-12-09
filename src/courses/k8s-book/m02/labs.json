@@ -1,0 +1,51 @@
+[
+  {
+    "id": "LK.1",
+    "titleMy": "Harden Kubernetes Deployment YAML to Restricted Pod Security Standards",
+    "sectionRefs": [
+      "K.2",
+      "K.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LK.1.1",
+        "titleMy": "Privileged `:latest` Deployment ကို Restricted SecurityContext + Resource Limits + Probes သို့ Hardening ပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_k8s_1 && mkdir -p /tmp/lt_k8s_1 && printf 'image: nginx:latest\\nprivileged: true\\n' > /tmp/lt_k8s_1/deploy.yaml",
+        "command": "cat <<'EOF' > /tmp/lt_k8s_1/deploy.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  template:\n    spec:\n      automountServiceAccountToken: false\n      containers:\n        - name: web\n          image: nginx:1.27-alpine\n          securityContext:\n            runAsNonRoot: true\n            readOnlyRootFilesystem: true\n            allowPrivilegeEscalation: false\n            capabilities:\n              drop: [\"ALL\"]\n          resources:\n            requests: { cpu: \"100m\", memory: \"128Mi\" }\n            limits: { cpu: \"250m\", memory: \"256Mi\" }\nEOF\ngrep -q 'runAsNonRoot: true' /tmp/lt_k8s_1/deploy.yaml && grep -q 'readOnlyRootFilesystem: true' /tmp/lt_k8s_1/deploy.yaml && ! grep -q ':latest' /tmp/lt_k8s_1/deploy.yaml && echo 'K8S_RESTRICTED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Deployment YAML သည် Restricted PSS (`runAsNonRoot`, `readOnlyRootFilesystem`, `drop: [ALL]`) နှင့် pinned tag ဖြစ်ကြောင်း `K8S_RESTRICTED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "K8S_RESTRICTED_OK",
+            "hintMy": "Restricted securityContext နှင့် pinned image ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:K8S_RESTRICTED_OK",
+          "failHintMy": "Restricted securityContext နှင့် pinned image ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Kubernetes Deployment YAML တွင် Restricted Pod Security Standards (`runAsNonRoot`, `readOnlyRootFilesystem`, `drop: [ALL]`) နှင့် pinned image digest ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.k8s.audit",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_k8s_1"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  }
+]

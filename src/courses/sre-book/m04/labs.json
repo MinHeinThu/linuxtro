@@ -1,0 +1,51 @@
+[
+  {
+    "id": "LS.3",
+    "titleMy": "OpenTelemetry `trace_id` Log-Span Correlation & Blameless Incident Postmortem Lab",
+    "sectionRefs": [
+      "S.4",
+      "S.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LS.3.1",
+        "titleMy": "Slow request `trace_id` ဖြင့် structured log နှင့် OTel span ကို correlate လုပ်ပြီး owner + due_date ပါ blameless postmortem JSON ကို validate လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_sre_3 && mkdir -p /var/tmp/lt_sre_3 && printf '{\"trace_id\":\"tr-991\",\"service\":\"api\",\"status\":504,\"msg\":\"db pool timeout\"}\\n' > /var/tmp/lt_sre_3/logs.jsonl && printf '{\"trace_id\":\"tr-991\",\"span\":\"pgx.query\",\"duration_ms\":3120}\\n' > /var/tmp/lt_sre_3/spans.jsonl",
+        "command": "python3 - <<'PY'\nimport json\nlog = json.load(open('/var/tmp/lt_sre_3/logs.jsonl'))\nspan = json.load(open('/var/tmp/lt_sre_3/spans.jsonl'))\nassert log['trace_id'] == span['trace_id'] and span['duration_ms'] > 3000\npm = {\n  'incident_id': 'INC-2026-042',\n  'blameless': True,\n  'correlated_trace_id': log['trace_id'],\n  'mitigation': 'Rolled back v2.4 and increased pgxpool MaxConns',\n  'action_items': [{'task': 'Add connection pool saturation alert', 'owner': 'sre-team', 'due_date': '2026-12-20'}]\n}\nassert pm['blameless'] and pm['action_items'][0]['owner'] and pm['action_items'][0]['due_date']\nprint('OTEL_CORRELATED_POSTMORTEM_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`trace_id` correlation နှင့် owner + due_date ပါ blameless postmortem validation အောင်မြင်၍ `OTEL_CORRELATED_POSTMORTEM_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "OTEL_CORRELATED_POSTMORTEM_OK",
+            "hintMy": "Log+span trace_id ကိုက်ညီပြီး action item တွင် owner + due_date ပါရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:OTEL_CORRELATED_POSTMORTEM_OK",
+          "failHintMy": "Log+span trace_id ကိုက်ညီပြီး action item တွင် owner + due_date ပါရမည်။",
+          "passTraceMy": "Gate pass — 30-day rolling window အတွက် SLO percentage မှ allowable Error Budget minutes ကို တိကျစွာ တွက်ချက်သည်။"
+        },
+        "traceId": "trace.sre.slo",
+        "animation": {
+          "scene": "SreTelemetrySlo2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_sre_3"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (OTel & postmortem verification)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

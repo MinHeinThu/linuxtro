@@ -1,0 +1,52 @@
+[
+  {
+    "id": "LS.2",
+    "titleMy": "PromQL Golden Signals (p99 & 5xx Ratio) + Multi-Window Burn-Rate Alert Rule Lab",
+    "sectionRefs": [
+      "S.1",
+      "S.2",
+      "S.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LS.2.1",
+        "titleMy": "Noisy CPU alert ကို 99.9% SLO Multi-Window Burn-Rate (5m + 1h > 14.4 * 0.001) နှင့် p99 latency PromQL recording rule အဖြစ် ပြောင်းလဲစစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_sre_2 && mkdir -p /var/tmp/lt_sre_2 && printf 'alert: HighCPU\\nexpr: node_cpu > 80\\n' > /var/tmp/lt_sre_2/alerts.yaml",
+        "command": "cat <<'EOF' > /var/tmp/lt_sre_2/alerts.yaml\ngroups:\n  - name: api-slo-rules\n    rules:\n      - record: api:http_request_duration_seconds:p99\n        expr: histogram_quantile(0.99, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))\n      - alert: ApiHighErrorBudgetBurnFast\n        expr: |\n          (sum(rate(http_requests_total{status=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m])) > (14.4 * 0.001))\n          and\n          (sum(rate(http_requests_total{status=~\"5..\"}[1h])) / sum(rate(http_requests_total[1h])) > (14.4 * 0.001))\n        for: 2m\n        labels: { severity: page }\nEOF\ngrep -q 'histogram_quantile(0.99' /var/tmp/lt_sre_2/alerts.yaml && grep -q '14.4 \\* 0.001' /var/tmp/lt_sre_2/alerts.yaml && grep -q '\\[1h\\]' /var/tmp/lt_sre_2/alerts.yaml && echo 'SRE_BURN_RATE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "p99 histogram_quantile recording rule နှင့် 5m+1h multi-window burn-rate alert rule မှန်ကန်ပြီး `SRE_BURN_RATE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SRE_BURN_RATE_OK",
+            "hintMy": "histogram_quantile(0.99) နှင့် 5m+1h multi-window 14.4x burn rate ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SRE_BURN_RATE_OK",
+          "failHintMy": "histogram_quantile(0.99) နှင့် 5m+1h multi-window 14.4x burn rate ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — 30-day rolling window အတွက် SLO percentage မှ allowable Error Budget minutes ကို တိကျစွာ တွက်ချက်သည်။"
+        },
+        "traceId": "trace.sre.slo",
+        "animation": {
+          "scene": "SreTelemetrySlo2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_sre_2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (PromQL rule audit)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

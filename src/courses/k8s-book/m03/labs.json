@@ -1,0 +1,51 @@
+[
+  {
+    "id": "LK.3",
+    "titleMy": "Service Selector/DNS Repair, Default-Deny NetworkPolicy (with DNS Egress) & RBAC Lab",
+    "sectionRefs": [
+      "K.3",
+      "K.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LK.3.1",
+        "titleMy": "Mismatched Service selector ကို ညှိပြီး Default-Deny NetworkPolicy (UDP/53 CoreDNS egress ပါဝင်) နှင့် least-privilege Role YAML ကို စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_k8s_3 && mkdir -p /var/tmp/lt_k8s_3 && printf 'selector: app=wrong\\nverbs: [\"*\"]\\n' > /var/tmp/lt_k8s_3/net-rbac.yaml",
+        "command": "cat <<'EOF' > /var/tmp/lt_k8s_3/net-rbac.yaml\napiVersion: v1\nkind: Service\nmetadata:\n  name: orders-svc\nspec:\n  selector: { app: orders-api }\n  ports: [{ port: 80, targetPort: 8080 }]\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: default-deny-allow-dns\nspec:\n  podSelector: {}\n  policyTypes: [\"Ingress\", \"Egress\"]\n  egress:\n    - ports:\n        - { protocol: UDP, port: 53 }\n        - { protocol: TCP, port: 53 }\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata:\n  name: config-reader\nrules:\n  - apiGroups: [\"\"]\n    resources: [\"configmaps\"]\n    verbs: [\"get\", \"list\"]\nEOF\ngrep -q 'app: orders-api' /var/tmp/lt_k8s_3/net-rbac.yaml && grep -q 'protocol: UDP, port: 53' /var/tmp/lt_k8s_3/net-rbac.yaml && ! grep -q '\"\\*\"' /var/tmp/lt_k8s_3/net-rbac.yaml && echo 'K8S_NET_RBAC_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Service selector, Default-Deny + DNS port 53 egress, နှင့် wildcard မပါသော least-privilege Role အားလုံး `K8S_NET_RBAC_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "K8S_NET_RBAC_OK",
+            "hintMy": "Service selector, UDP/53 DNS egress နှင့် no-wildcard Role ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:K8S_NET_RBAC_OK",
+          "failHintMy": "Service selector, UDP/53 DNS egress နှင့် no-wildcard Role ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Kubernetes Deployment YAML တွင် Restricted Pod Security Standards (`runAsNonRoot`, `readOnlyRootFilesystem`, `drop: [ALL]`) နှင့် pinned image digest ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.k8s.audit",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_k8s_3"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline policy audit)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

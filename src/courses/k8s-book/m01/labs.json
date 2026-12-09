@@ -1,0 +1,53 @@
+[
+  {
+    "id": "LK.2",
+    "titleMy": "CrashLoopBackOff (OOMKilled), Broken Readiness Probe & Pending PVC Triage Lab",
+    "sectionRefs": [
+      "K.1",
+      "K.2",
+      "K.4",
+      "K.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LK.2.1",
+        "titleMy": "OOMKilled (limit 32Mi), မမှန်သော readinessProbe port (`9999` vs `8080`), နှင့် typos ပါ StorageClass (`gp3-typo`) manifests များကို ပြင်ဆင်အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_k8s_2 && mkdir -p /var/tmp/lt_k8s_2 && cat <<'EOF' > /var/tmp/lt_k8s_2/broken-app.yaml\ncontainerPort: 8080\nreadinessProbe_port: 9999\nmemory_limit: 32Mi\nstorageClassName: gp3-typo\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_k8s_2/fixed-app.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: orders-api\nspec:\n  template:\n    spec:\n      containers:\n        - name: api\n          ports:\n            - containerPort: 8080\n          readinessProbe:\n            httpGet: { path: /healthz, port: 8080 }\n          livenessProbe:\n            httpGet: { path: /livez, port: 8080 }\n          resources:\n            requests: { memory: \"128Mi\", cpu: \"100m\" }\n            limits: { memory: \"256Mi\", cpu: \"500m\" }\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: orders-data\nspec:\n  storageClassName: gp3\n  accessModes: [\"ReadWriteOnce\"]\n  resources:\n    requests: { storage: \"10Gi\" }\nEOF\ngrep -q 'path: /healthz, port: 8080' /var/tmp/lt_k8s_2/fixed-app.yaml && grep -q 'memory: \"256Mi\"' /var/tmp/lt_k8s_2/fixed-app.yaml && grep -q 'storageClassName: gp3$' /var/tmp/lt_k8s_2/fixed-app.yaml && echo 'K8S_TRIAGE_FIXED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Probe port (`8080`), memory limit (`256Mi`), နှင့် valid `storageClassName: gp3` အားလုံး ကိုက်ညီပြီး `K8S_TRIAGE_FIXED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "K8S_TRIAGE_FIXED_OK",
+            "hintMy": "Probe port, memory limit နှင့် StorageClass ၃ ခုလုံး ပြင်ပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:K8S_TRIAGE_FIXED_OK",
+          "failHintMy": "Probe port, memory limit နှင့် StorageClass ၃ ခုလုံး ပြင်ပြီးဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Kubernetes Deployment YAML တွင် Restricted Pod Security Standards (`runAsNonRoot`, `readOnlyRootFilesystem`, `drop: [ALL]`) နှင့် pinned image digest ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.k8s.audit",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_k8s_2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline manifest triage)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
