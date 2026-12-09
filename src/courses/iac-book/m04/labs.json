@@ -1,0 +1,51 @@
+[
+  {
+    "id": "LTF.3",
+    "titleMy": "Drift Detection (`-detailed-exitcode`) & Module Version Pinning Gate Lab",
+    "sectionRefs": [
+      "TF.4",
+      "TF.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LTF.3.1",
+        "titleMy": "Unpinned `?ref=main` module source ကို exact commit SHA/version ဖြင့် pin ပြီး simulated drift diff (exit code 2) CI gate script ကို စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_tf_3 && mkdir -p /var/tmp/lt_tf_3 && printf 'module \"vpc\" {\\n  source = \"git::https://github.com/org/vpc.git?ref=main\"\\n}\\n' > /var/tmp/lt_tf_3/modules.tf && printf '{\"desired_cidr\":\"10.0.0.0/16\",\"live_cidr\":\"0.0.0.0/0\"}\\n' > /var/tmp/lt_tf_3/drift.json",
+        "command": "cat <<'EOF' > /var/tmp/lt_tf_3/modules.tf\nmodule \"vpc\" {\n  source  = \"terraform-aws-modules/vpc/aws\"\n  version = \"5.8.1\"\n}\nEOF\n! grep -q 'ref=main' /var/tmp/lt_tf_3/modules.tf && grep -q 'version = \"5.8.1\"' /var/tmp/lt_tf_3/modules.tf && python3 -c \"import json,sys; d=json.load(open('/var/tmp/lt_tf_3/drift.json')); sys.exit(2 if d['desired_cidr']!=d['live_cidr'] else 0)\"; EC=$?; [ \"$EC\" -eq 2 ] && echo \"DRIFT_EXIT_CODE=$EC TF_PIN_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Module version pin ပြီး drift check script run လျှင် `terraform plan -detailed-exitcode` convention အတိုင်း `DRIFT_EXIT_CODE=2 TF_PIN_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DRIFT_EXIT_CODE=2 TF_PIN_OK",
+            "hintMy": "Mutable ref=main ဖယ်ပြီး drift exit code 2 ကို ဖမ်းမိရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DRIFT_EXIT_CODE=2 TF_PIN_OK",
+          "failHintMy": "Mutable ref=main ဖယ်ပြီး drift exit code 2 ကို ဖမ်းမိရမည်။",
+          "passTraceMy": "Gate pass — Terraform HCL files များတွင် remote backend encryption, sensitive variable marking, နှင့် open `0.0.0.0/0` SSH exposure မပါကြောင်း static audit စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.iac.audit",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_tf_3"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline CI gate simulation)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

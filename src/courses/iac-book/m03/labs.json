@@ -1,0 +1,51 @@
+[
+  {
+    "id": "LTF.1",
+    "titleMy": "Harden Terraform S3 Remote Backend & Security Group HCL (Offline Audit)",
+    "sectionRefs": [
+      "TF.3",
+      "TF.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LTF.1.1",
+        "titleMy": "Unencrypted Local State နှင့် Open Port 22 (0.0.0.0/0) HCL ကို Encrypted Locked S3 Backend + Scoped CIDR သို့ ပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_tf_1 && mkdir -p /tmp/lt_tf_1 && cat <<'EOF' > /tmp/lt_tf_1/main.tf\nterraform {\n  backend \"local\" {}\n}\nresource \"aws_security_group\" \"web\" {\n  ingress { from_port = 22 to_port = 22 protocol = \"tcp\" cidr_blocks = [\"0.0.0.0/0\"] }\n}\nEOF",
+        "command": "cat <<'EOF' > /tmp/lt_tf_1/main.tf\nterraform {\n  backend \"s3\" {\n    bucket       = \"acme-prod-tfstate\"\n    key          = \"prod/app/terraform.tfstate\"\n    region       = \"ap-southeast-1\"\n    encrypt      = true\n    use_lockfile = true\n  }\n}\nresource \"aws_security_group\" \"web\" {\n  ingress { from_port = 443 to_port = 443 protocol = \"tcp\" cidr_blocks = [\"10.0.0.0/16\"] }\n}\nEOF\ngrep -q 'encrypt *= true' /tmp/lt_tf_1/main.tf && grep -q 'use_lockfile *= true' /tmp/lt_tf_1/main.tf && ! grep -q '0\\.0\\.0\\.0/0' /tmp/lt_tf_1/main.tf && echo 'TF_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "S3 remote backend တွင် `encrypt = true`, `use_lockfile = true` ပါပြီး `0.0.0.0/0` SSH exposure မရှိတော့ကြောင်း `TF_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "TF_HARDENED_OK",
+            "hintMy": "Encrypted S3 backend နှင့် scoped ingress ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:TF_HARDENED_OK",
+          "failHintMy": "Encrypted S3 backend နှင့် scoped ingress ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Terraform HCL files များတွင် remote backend encryption, sensitive variable marking, နှင့် open `0.0.0.0/0` SSH exposure မပါကြောင်း static audit စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.iac.audit",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_tf_1"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  }
+]

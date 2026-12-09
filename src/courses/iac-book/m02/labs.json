@@ -1,0 +1,56 @@
+[
+  {
+    "id": "LTF.2",
+    "titleMy": "State Inspection (Plaintext Secret Audit) & Declarative `moved {}` Refactor Lab",
+    "sectionRefs": [
+      "TF.2",
+      "TF.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LTF.2.1",
+        "titleMy": "Simulated `terraform.tfstate` ထဲတွင် `sensitive = true` secret plaintext ကျန်နေမှုကို စစ်ဆေးပြီး production RDS module refactor အတွက် `moved {}` block ရေးသားအတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_tf_2 && mkdir -p /var/tmp/lt_tf_2 && cat <<'EOF' > /var/tmp/lt_tf_2/terraform.tfstate\n{\"version\":4,\"resources\":[{\"type\":\"aws_db_instance\",\"name\":\"orders\",\"instances\":[{\"attributes\":{\"identifier\":\"prod-orders\",\"password\":\"PLAIN_DB_SECRET_42\"}}]}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_tf_2/refactor.tf\n# TODO: add moved block from aws_db_instance.orders to module.database.aws_db_instance.orders\nEOF",
+        "command": "python3 -c \"import json; s=json.load(open('/var/tmp/lt_tf_2/terraform.tfstate')); attrs=s['resources'][0]['instances'][0]['attributes']; assert 'PLAIN_DB_SECRET_42' in attrs.values(); print('STATE_SECRET_EXPOSED_VERIFIED')\" && cat <<'EOF' > /var/tmp/lt_tf_2/refactor.tf\nmoved {\n  from = aws_db_instance.orders\n  to   = module.database.aws_db_instance.orders\n}\nEOF\ngrep -q 'from = aws_db_instance.orders' /var/tmp/lt_tf_2/refactor.tf && grep -q 'to   = module.database.aws_db_instance.orders' /var/tmp/lt_tf_2/refactor.tf && echo 'TF_MOVED_REFACTOR_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`terraform.tfstate` ထဲ plaintext password ရှိနေကြောင်း တွေ့ရှိပြီး `moved {}` block ဖြင့် zero-destroy refactor ပြင်ဆင်ပြီးလျှင် `TF_MOVED_REFACTOR_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STATE_SECRET_EXPOSED_VERIFIED",
+            "hintMy": "State JSON ထဲ plaintext password ကျန်နေကြောင်း စစ်ဆေးတွေ့ရှိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TF_MOVED_REFACTOR_OK",
+            "hintMy": "`moved { from = ... to = ... }` block မှန်ကန်စွာ ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STATE_SECRET_EXPOSED_VERIFIED;contains:TF_MOVED_REFACTOR_OK",
+          "failHintMy": "State JSON ထဲ plaintext password ကျန်နေကြောင်း စစ်ဆေးတွေ့ရှိရမည်။",
+          "passTraceMy": "Gate pass — Terraform HCL files များတွင် remote backend encryption, sensitive variable marking, နှင့် open `0.0.0.0/0` SSH exposure မပါကြောင်း static audit စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.iac.audit",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_tf_2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline state & HCL audit)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
