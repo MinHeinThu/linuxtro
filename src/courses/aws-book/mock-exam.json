@@ -1,0 +1,76 @@
+{
+  "id": "exam-aws-1",
+  "code": "AWS-01",
+  "title": "AWS Cloud Engineer Mock Exam — IAM Least Privilege, VPC Design, S3 Security & FinOps",
+  "durationMinutes": 60,
+  "passPercent": 70,
+  "targetDistro": "Rocky Linux 9/10 (Offline JSON/Python Policy & Architecture Verification — Zero AWS Cost)",
+  "overviewEn": "Blind performance-based AWS Cloud Engineer exam runnable 100% locally on your Rocky Linux VM with zero cloud billing. Remediate an over-privileged IAM policy, design a Multi-AZ VPC JSON spec, fix a public S3 bucket policy, and write a FinOps S3 lifecycle rule.",
+  "tasks": [
+    {
+      "id": "EA-T1",
+      "title": "Remediate Over-Privileged IAM Policy JSON (Least Privilege)",
+      "points": 30,
+      "domain": "AWS IAM Security (A.1)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Fix /var/tmp/aws_exam_1/role_policy.json so it is valid JSON, removes all `\"*\"` wildcards in Action and Resource, and grants ONLY `s3:GetObject` and `s3:PutObject` on `arn:aws:s3:::acme-prod-artifacts/*`.",
+      "requirementsEn": [
+        "Valid JSON syntax",
+        "Actions limited to s3:GetObject and s3:PutObject",
+        "Resource scoped strictly to arn:aws:s3:::acme-prod-artifacts/*"
+      ],
+      "setupCmd": "rm -rf /var/tmp/aws_exam_1 && mkdir -p /var/tmp/aws_exam_1 && printf '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}\\n' > /var/tmp/aws_exam_1/role_policy.json",
+      "gradeCmd": "python3 -c \"import json; d=json.load(open('/var/tmp/aws_exam_1/role_policy.json')); s=d['Statement'][0]; acts=set(s['Action'] if isinstance(s['Action'],list) else [s['Action']]); assert s['Effect']=='Allow' and acts=={'s3:GetObject','s3:PutObject'} and s['Resource']=='arn:aws:s3:::acme-prod-artifacts/*'\" 2>/dev/null && echo 'PASS: EA-T1 (30/30)' || echo 'FAIL: EA-T1'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/aws_exam_1/role_policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": [\"s3:GetObject\", \"s3:PutObject\"],\n      \"Resource\": \"arn:aws:s3:::acme-prod-artifacts/*\"\n    }\n  ]\n}\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/aws_exam_1"
+    },
+    {
+      "id": "EA-T2",
+      "title": "Enforce TLS-Only S3 Bucket Policy (Explicit Deny on aws:SecureTransport=false)",
+      "points": 25,
+      "domain": "AWS Data Security (A.1 / A.4)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Create /var/tmp/aws_exam_2/s3_tls_policy.json containing an S3 bucket policy statement with `Effect: \"Deny\"` and Condition `Bool -> aws:SecureTransport: \"false\"` to reject unencrypted HTTP requests.",
+      "requirementsEn": [
+        "Valid JSON with Effect == 'Deny'",
+        "Condition checks Bool['aws:SecureTransport'] == 'false'"
+      ],
+      "setupCmd": "rm -rf /var/tmp/aws_exam_2 && mkdir -p /var/tmp/aws_exam_2",
+      "gradeCmd": "python3 -c \"import json; d=json.load(open('/var/tmp/aws_exam_2/s3_tls_policy.json')); s=d['Statement'][0]; assert s['Effect']=='Deny' and str(s['Condition']['Bool']['aws:SecureTransport']).lower()=='false'\" 2>/dev/null && echo 'PASS: EA-T2 (25/25)' || echo 'FAIL: EA-T2'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/aws_exam_2/s3_tls_policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"DenyInsecureTransport\",\n      \"Effect\": \"Deny\",\n      \"Principal\": \"*\",\n      \"Action\": \"s3:*\",\n      \"Resource\": [\"arn:aws:s3:::acme-prod\", \"arn:aws:s3:::acme-prod/*\"],\n      \"Condition\": { \"Bool\": { \"aws:SecureTransport\": \"false\" } }\n    }\n  ]\n}\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/aws_exam_2"
+    },
+    {
+      "id": "EA-T3",
+      "title": "Author Multi-AZ VPC Architecture Spec (Non-Overlapping CIDRs + S3 Gateway Endpoint)",
+      "points": 25,
+      "domain": "AWS VPC Networking (A.2)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Fix /var/tmp/aws_exam_3/vpc_spec.json so that `public_subnets` has 2 non-overlapping /24 CIDRs inside 10.20.0.0/16, `private_subnets` has 2 non-overlapping /24 CIDRs inside 10.20.0.0/16, and `s3_gateway_endpoint` is set to true.",
+      "requirementsEn": [
+        "2 public + 2 private /24 subnets inside 10.20.0.0/16 with zero overlap",
+        "s3_gateway_endpoint == true"
+      ],
+      "setupCmd": "rm -rf /var/tmp/aws_exam_3 && mkdir -p /var/tmp/aws_exam_3 && printf '{\"vpc_cidr\":\"10.20.0.0/16\",\"public_subnets\":[\"10.20.1.0/24\"],\"private_subnets\":[\"10.20.1.0/24\"],\"s3_gateway_endpoint\":false}\\n' > /var/tmp/aws_exam_3/vpc_spec.json",
+      "gradeCmd": "python3 -c \"import json,ipaddress; d=json.load(open('/var/tmp/aws_exam_3/vpc_spec.json')); vpc=ipaddress.ip_network(d['vpc_cidr']); all_s=[ipaddress.ip_network(x) for x in d['public_subnets']+d['private_subnets']]; assert len(d['public_subnets'])==2 and len(d['private_subnets'])==2 and d['s3_gateway_endpoint'] is True and all(s.subnet_of(vpc) and s.prefixlen==24 for s in all_s) and len(set(all_s))==4\" 2>/dev/null && echo 'PASS: EA-T3 (25/25)' || echo 'FAIL: EA-T3'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/aws_exam_3/vpc_spec.json\n{\n  \"vpc_cidr\": \"10.20.0.0/16\",\n  \"public_subnets\": [\"10.20.0.0/24\", \"10.20.1.0/24\"],\n  \"private_subnets\": [\"10.20.10.0/24\", \"10.20.11.0/24\"],\n  \"s3_gateway_endpoint\": true\n}\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/aws_exam_3"
+    },
+    {
+      "id": "EA-T4",
+      "title": "Write FinOps S3 Lifecycle Rule (30d IA -> 90d Glacier -> 365d Expire)",
+      "points": 20,
+      "domain": "AWS FinOps (A.4)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Create /var/tmp/aws_exam_4/lifecycle.json defining an S3 Lifecycle rule (`Status: \"Enabled\"`) that transitions objects to `STANDARD_IA` at 30 days, `GLACIER` at 90 days, and expires them at 365 days.",
+      "requirementsEn": [
+        "Valid JSON with Rules[0].Status == 'Enabled'",
+        "Transitions include STANDARD_IA (30) and GLACIER (90), Expiration.Days == 365"
+      ],
+      "setupCmd": "rm -rf /var/tmp/aws_exam_4 && mkdir -p /var/tmp/aws_exam_4",
+      "gradeCmd": "python3 -c \"import json; d=json.load(open('/var/tmp/aws_exam_4/lifecycle.json')); r=d['Rules'][0]; tr={(t['StorageClass'],t['Days']) for t in r['Transitions']}; assert r['Status']=='Enabled' and ('STANDARD_IA',30) in tr and ('GLACIER',90) in tr and r['Expiration']['Days']==365\" 2>/dev/null && echo 'PASS: EA-T4 (20/20)' || echo 'FAIL: EA-T4'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/aws_exam_4/lifecycle.json\n{\n  \"Rules\": [\n    {\n      \"ID\": \"ArchiveLogs\",\n      \"Status\": \"Enabled\",\n      \"Filter\": { \"Prefix\": \"logs/\" },\n      \"Transitions\": [\n        { \"Days\": 30, \"StorageClass\": \"STANDARD_IA\" },\n        { \"Days\": 90, \"StorageClass\": \"GLACIER\" }\n      ],\n      \"Expiration\": { \"Days\": 365 }\n    }\n  ]\n}\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/aws_exam_4"
+    }
+  ]
+}

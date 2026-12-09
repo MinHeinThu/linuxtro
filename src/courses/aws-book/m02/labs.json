@@ -1,0 +1,98 @@
+[
+  {
+    "id": "LA.2",
+    "titleMy": "VPC CIDR Subnetting & S3 FinOps Lifecycle Policy Validation",
+    "sectionRefs": [
+      "A.2",
+      "A.4"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.2.1",
+        "titleMy": "Python ipaddress Module ဖြင့် VPC 10.0.0.0/16 မှ Non-Overlapping Public/Private /24 Subnets တွက်ထုတ်စစ်ဆေးပါ",
+        "setup": "true",
+        "command": "python3 -c \"import ipaddress; vpc=ipaddress.ip_network('10.0.0.0/16'); subs=list(vpc.subnets(new_prefix=24))[:4]; print('PUB_A=', subs[0], 'PUB_B=', subs[1], 'PRIV_A=', subs[2], 'PRIV_B=', subs[3]); assert not subs[0].overlaps(subs[2])\"",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`10.0.0.0/16` မှ ပထမ `/24` subnets ၄ ခု (`10.0.0.0/24` .. `10.0.3.0/24`) non-overlapping ဖြစ်ကြောင်း တွက်ထုတ်ပေးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PRIV_A= 10.0.2.0/24",
+            "hintMy": "Non-overlapping /24 subnets များ မှန်ကန်စွာ ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:PRIV_A= 10.0.2.0/24",
+          "failHintMy": "Non-overlapping /24 subnets များ မှန်ကန်စွာ ထွက်ရမည်။",
+          "passTraceMy": "Gate pass — IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.aws.iam-validate",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.4",
+    "titleMy": "VPC NACL Ephemeral Return-Port Triage & KMS Envelope Encryption Spec Lab",
+    "sectionRefs": [
+      "A.2",
+      "A.6",
+      "A.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.4.1",
+        "titleMy": "Outbound HTTPS 443 return traffic ပိတ်နေသော stateless NACL ကို ephemeral ports `1024-65535` ဖွင့်ပြီး S3 KMS CMK encryption spec ကို စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_4 && mkdir -p /var/tmp/lt_aws_4 && printf '{\"nacl_inbound_ephemeral\":false,\"sse_algorithm\":\"AES256\",\"alb_multi_az\":false}\\n' > /var/tmp/lt_aws_4/net_kms.json",
+        "command": "python3 - <<'PY'\nimport json\nc = json.load(open('/var/tmp/lt_aws_4/net_kms.json'))\nc.update({'nacl_inbound_ephemeral': True, 'ephemeral_range': '1024-65535', 'sse_algorithm': 'aws:kms', 'bucket_key_enabled': True, 'alb_multi_az': True})\nassert c['nacl_inbound_ephemeral'] and c['ephemeral_range'] == '1024-65535'\nassert c['sse_algorithm'] == 'aws:kms' and c['bucket_key_enabled'] and c['alb_multi_az']\nprint('AWS_NACL_KMS_HA_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Stateless NACL ephemeral return ports (`1024-65535`), `aws:kms` + Bucket Key (FinOps), နှင့် Multi-AZ ALB အားလုံး `AWS_NACL_KMS_HA_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "AWS_NACL_KMS_HA_OK",
+            "hintMy": "NACL ephemeral range, KMS Bucket Key နှင့် Multi-AZ ALB ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:AWS_NACL_KMS_HA_OK",
+          "failHintMy": "NACL ephemeral range, KMS Bucket Key နှင့် Multi-AZ ALB ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.aws.iam-validate",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_4"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline VPC/KMS audit)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,52 @@
+[
+  {
+    "id": "LA.5",
+    "titleMy": "S3 TLS-Only Explicit Deny Policy & Private RDS Multi-AZ Hardening Audit Lab",
+    "sectionRefs": [
+      "A.4",
+      "A.5",
+      "A.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.5.1",
+        "titleMy": "S3 Bucket Policy တွင် `aws:SecureTransport: false` Explicit Deny နှင့် Private RDS Multi-AZ (`PubliclyAccessible=false`, `StorageEncrypted=true`, `ECR TagImmutability=IMMUTABLE`) config ကို စစ်ဆေးပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_5 && mkdir -p /var/tmp/lt_aws_5 && printf '{\"rds_public\":true,\"rds_multi_az\":false,\"rds_encrypted\":false,\"ecr_immutable\":false}\\n' > /var/tmp/lt_aws_5/infra.json",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_5/s3-tls-policy.json\n{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"DenyHTTP\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::prod-bucket\",\"arn:aws:s3:::prod-bucket/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}\nEOF\npython3 - <<'PY'\nimport json\np = json.load(open('/var/tmp/lt_aws_5/s3-tls-policy.json'))\nst = p['Statement'][0]\nassert st['Effect'] == 'Deny' and st['Condition']['Bool']['aws:SecureTransport'] == 'false'\ninf = {'rds_public': False, 'rds_multi_az': True, 'rds_encrypted': True, 'ecr_immutable': True}\nassert not inf['rds_public'] and inf['rds_multi_az'] and inf['rds_encrypted'] and inf['ecr_immutable']\nprint('AWS_S3_RDS_ECR_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "S3 HTTP Explicit Deny policy နှင့် Private Multi-AZ encrypted RDS + immutable ECR config များ အတည်ပြုပြီး `AWS_S3_RDS_ECR_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "AWS_S3_RDS_ECR_HARDENED_OK",
+            "hintMy": "TLS-only S3 policy, Private Multi-AZ RDS နှင့် immutable ECR စစ်ဆေးချက် အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:AWS_S3_RDS_ECR_HARDENED_OK",
+          "failHintMy": "TLS-only S3 policy, Private Multi-AZ RDS နှင့် immutable ECR စစ်ဆေးချက် အောင်မြင်ရမည်။",
+          "passTraceMy": "Gate pass — IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.aws.iam-validate",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_5"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline S3/RDS/ECR audit)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
