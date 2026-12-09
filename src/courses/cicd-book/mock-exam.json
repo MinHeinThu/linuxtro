@@ -1,0 +1,60 @@
+{
+  "id": "exam-cicd-1",
+  "code": "CICD-01",
+  "title": "CI/CD Mock Exam — Workflow Hardening, OIDC, Quality Gates & Rollback Logic",
+  "durationMinutes": 60,
+  "passPercent": 70,
+  "targetDistro": "Rocky Linux 9/10 (YAML / Shell / CI Gates)",
+  "overviewEn": "Blind performance-based CI/CD Engineering exam. Remediate a vulnerable GitHub Actions workflow, configure OIDC least-privilege permissions and job dependencies, build a secret-scanning quality gate, and implement an automated canary rollback check.",
+  "tasks": [
+    {
+      "id": "EC-T1",
+      "title": "Harden GitHub Actions Workflow (Least Privilege + OIDC + No Injection)",
+      "points": 35,
+      "domain": "Workflow Security (CI.2 / CI.3)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Fix /var/tmp/ci_exam_1/deploy.yml so that: (1) top-level permissions set `contents: read`, (2) job 'deploy' depends on `needs: [test]` and grants `id-token: write`, and (3) PR title is passed via `env:` instead of inline `${{ github.event.pull_request.title }}` inside `run:`.",
+      "requirementsEn": [
+        "Top-level `contents: read`",
+        "deploy job has `needs: [test]` and `id-token: write`",
+        "Zero inline `${{ github.event.pull_request.title }}` on any `run:` line"
+      ],
+      "setupCmd": "rm -rf /var/tmp/ci_exam_1 && mkdir -p /var/tmp/ci_exam_1 && cat <<'EOF' > /var/tmp/ci_exam_1/deploy.yml\nname: Deploy\non: [pull_request]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.pull_request.title }}\"\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo deploying\nEOF",
+      "gradeCmd": "F=/var/tmp/ci_exam_1/deploy.yml; grep -q 'contents: read' \"$F\" && grep -q 'id-token: write' \"$F\" && grep -q 'needs: \\[test\\]' \"$F\" && ! grep -q 'run:.*github\\.event\\.' \"$F\" && echo 'PASS: EC-T1 (35/35)' || echo 'FAIL: EC-T1'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/ci_exam_1/deploy.yml\nname: Deploy\non: [pull_request]\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          PR_TITLE: ${{ github.event.pull_request.title }}\n        run: printf '%s\\n' \"$PR_TITLE\"\n  deploy:\n    needs: [test]\n    permissions:\n      contents: read\n      id-token: write\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo deploying\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/ci_exam_1"
+    },
+    {
+      "id": "EC-T2",
+      "title": "Implement Automated Secret-Leak CI Gate Script",
+      "points": 30,
+      "domain": "CI Security Gates (CI.1 / CI.3)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Create an executable script /var/tmp/ci_exam_2/scan.sh that scans a target file passed as \"$1\" for AWS access keys matching `AKIA[0-9A-Z]{16}`. It must exit 1 if found and exit 0 if clean.",
+      "requirementsEn": [
+        "/var/tmp/ci_exam_2/scan.sh is executable",
+        "Exits 1 on /var/tmp/ci_exam_2/leaked.txt and exits 0 on /var/tmp/ci_exam_2/clean.txt"
+      ],
+      "setupCmd": "rm -rf /var/tmp/ci_exam_2 && mkdir -p /var/tmp/ci_exam_2 && echo 'KEY=AKIAIOSFODNN7EXAMPLE' > /var/tmp/ci_exam_2/leaked.txt && echo 'KEY=safe_placeholder' > /var/tmp/ci_exam_2/clean.txt",
+      "gradeCmd": "S=/var/tmp/ci_exam_2/scan.sh; [ -x \"$S\" ] && ! \"$S\" /var/tmp/ci_exam_2/leaked.txt >/dev/null 2>&1 && \"$S\" /var/tmp/ci_exam_2/clean.txt >/dev/null 2>&1 && echo 'PASS: EC-T2 (30/30)' || echo 'FAIL: EC-T2'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/ci_exam_2/scan.sh\n#!/bin/sh\nif grep -qE 'AKIA[0-9A-Z]{16}' \"$1\"; then\n  echo 'SECRET_LEAK_DETECTED' >&2\n  exit 1\nfi\nexit 0\nEOF\nchmod +x /var/tmp/ci_exam_2/scan.sh",
+      "cleanCmd": "rm -rf /var/tmp/ci_exam_2"
+    },
+    {
+      "id": "EC-T3",
+      "title": "Build Automated Canary Metric Decision Gate",
+      "points": 35,
+      "domain": "Progressive Delivery (CI.4)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Create an executable script /var/tmp/ci_exam_3/canary_gate.sh that accepts an integer 5xx error count as \"$1\". If \"$1\" is greater than 2, print 'ROLLBACK' and exit 1; otherwise print 'PROMOTE' and exit 0.",
+      "requirementsEn": [
+        "canary_gate.sh 0 -> prints 'PROMOTE' and exits 0",
+        "canary_gate.sh 5 -> prints 'ROLLBACK' and exits 1"
+      ],
+      "setupCmd": "rm -rf /var/tmp/ci_exam_3 && mkdir -p /var/tmp/ci_exam_3",
+      "gradeCmd": "S=/var/tmp/ci_exam_3/canary_gate.sh; [ -x \"$S\" ] && [ \"$(\"$S\" 0)\" = 'PROMOTE' ] && [ \"$(\"$S\" 5 || true)\" = 'ROLLBACK' ] && ! \"$S\" 5 >/dev/null 2>&1 && echo 'PASS: EC-T3 (35/35)' || echo 'FAIL: EC-T3'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/ci_exam_3/canary_gate.sh\n#!/bin/sh\nif [ \"$1\" -gt 2 ]; then\n  echo 'ROLLBACK'\n  exit 1\nfi\necho 'PROMOTE'\nexit 0\nEOF\nchmod +x /var/tmp/ci_exam_3/canary_gate.sh",
+      "cleanCmd": "rm -rf /var/tmp/ci_exam_3"
+    }
+  ]
+}

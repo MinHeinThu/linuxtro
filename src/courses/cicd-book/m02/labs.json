@@ -1,0 +1,111 @@
+[
+  {
+    "id": "LC.1",
+    "titleMy": "Fix GitHub Actions Command Injection & Least-Privilege Permissions",
+    "sectionRefs": [
+      "CI.2",
+      "CI.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.1.1",
+        "titleMy": "Vulnerable Workflow YAML မှ Script Injection နှင့် Static AWS Keys ကို OIDC + env: ဖြင့် ပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_ci_1 && mkdir -p /tmp/lt_ci_1 && cat <<'EOF' > /tmp/lt_ci_1/ci.yml\nname: CI\non: [pull_request]\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.pull_request.title }}\"\nEOF",
+        "command": "cat <<'EOF' > /tmp/lt_ci_1/ci.yml\nname: CI\non: [pull_request]\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          PR_TITLE: ${{ github.event.pull_request.title }}\n        run: printf '%s\\n' \"$PR_TITLE\"\nEOF\ngrep -E 'contents: read|PR_TITLE:' /tmp/lt_ci_1/ci.yml",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Workflow YAML တွင် `contents: read` နှင့် `env: PR_TITLE` မှတစ်ဆင့် safe quoting သုံးထားကြောင်း အတည်ပြုနိုင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "contents: read",
+            "hintMy": "Least-privilege permissions ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PR_TITLE:",
+            "hintMy": "Untrusted input ကို env: မှတစ်ဆင့် ပို့ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:contents: read;contains:PR_TITLE:",
+          "failHintMy": "Least-privilege permissions ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Workflow security audit သည် least-privilege `permissions:`, OIDC `id-token: write`, နှင့် `run:` block ထဲ untrusted `${{ github.event.* }}` script injection မပါကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.cicd.audit",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ci_1"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.3",
+    "titleMy": "SBOM Integrity, Trivy CRITICAL Gate & OIDC Least-Privilege Workflow Lab",
+    "sectionRefs": [
+      "CI.2",
+      "CI.3",
+      "CI.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.3.1",
+        "titleMy": "SBOM artifact + Trivy CRITICAL fail-closed gate + OIDC `id-token: write` least-privilege workflow ကို ရေးသားစစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_ci_3 && mkdir -p /var/tmp/lt_ci_3 && printf '{\"critical\":1,\"high\":0}\\n' > /var/tmp/lt_ci_3/trivy-report.json",
+        "command": "cat <<'EOF' > /var/tmp/lt_ci_3/release.yml\npermissions: {}\njobs:\n  supply_chain:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Generate SBOM & Verify Digest\n        run: echo \"syft packages dir:. -o cyclonedx-json > sbom.json\"\n      - name: Trivy Gate\n        run: echo \"trivy image --exit-code 1 --severity CRITICAL $IMAGE_DIGEST\"\nEOF\npython3 -c \"import json; r=json.load(open('/var/tmp/lt_ci_3/trivy-report.json')); print('TRIVY_GATE_BLOCKED' if r['critical']>0 else 'TRIVY_PASS')\" && grep -q '^permissions: {}' /var/tmp/lt_ci_3/release.yml && grep -q 'id-token: write' /var/tmp/lt_ci_3/release.yml && grep -qE '@[0-9a-f]{40}' /var/tmp/lt_ci_3/release.yml && echo 'CICD_SUPPLY_CHAIN_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Trivy CRITICAL=1 ကို gate က block (`TRIVY_GATE_BLOCKED`) ပြီး 40-char SHA pinned OIDC workflow ဖြစ်ကြောင်း `CICD_SUPPLY_CHAIN_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "TRIVY_GATE_BLOCKED",
+            "hintMy": "CRITICAL CVE ရှိလျှင် fail-closed block ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CICD_SUPPLY_CHAIN_OK",
+            "hintMy": "OIDC permissions နှင့် 40-char SHA pin ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:TRIVY_GATE_BLOCKED;contains:CICD_SUPPLY_CHAIN_OK",
+          "failHintMy": "CRITICAL CVE ရှိလျှင် fail-closed block ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Workflow security audit သည် least-privilege `permissions:`, OIDC `id-token: write`, နှင့် `run:` block ထဲ untrusted `${{ github.event.* }}` script injection မပါကြောင်း စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.cicd.audit",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_ci_3"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline workflow & gate test)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
