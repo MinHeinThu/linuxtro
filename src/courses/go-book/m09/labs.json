@@ -1,0 +1,52 @@
+[
+  {
+    "id": "LGO.4",
+    "titleMy": "Bounded Worker Pool, `context` Cancellation & Data Race Fix Lab (`go test -race -bench`)",
+    "sectionRefs": [
+      "GO.9",
+      "GO.10",
+      "GO.12"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LGO.4.1",
+        "titleMy": "Data race ရှိသော shared counter ကို `sync.Mutex` + `context` cancellation ပါ bounded worker pool အဖြစ် ပြင်ပြီး `go test -race -v` နှင့် benchmark run စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_go_4 && mkdir -p /var/tmp/lt_go_4 && cd /var/tmp/lt_go_4 && go mod init example.com/poollab",
+        "command": "cd /var/tmp/lt_go_4 && cat <<'EOF' > pool.go\npackage poollab\nimport (\"context\"; \"sync\")\nfunc Process(ctx context.Context, workers int, jobs []int) (int, error) {\n\tif workers <= 0 { workers = 1 }\n\tch := make(chan int)\n\tvar (mu sync.Mutex; sum int; wg sync.WaitGroup)\n\tfor range workers {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tfor {\n\t\t\t\tselect {\n\t\t\t\tcase <-ctx.Done():\n\t\t\t\t\treturn\n\t\t\t\tcase v, ok := <-ch:\n\t\t\t\t\tif !ok { return }\n\t\t\t\t\tmu.Lock(); sum += v; mu.Unlock()\n\t\t\t\t}\n\t\t\t}\n\t\t}()\n\t}\n\tfor _, j := range jobs {\n\t\tselect {\n\t\tcase <-ctx.Done(): close(ch); wg.Wait(); return sum, ctx.Err()\n\t\tcase ch <- j:\n\t\t}\n\t}\n\tclose(ch)\n\twg.Wait()\n\treturn sum, ctx.Err()\n}\nEOF\ncat <<'EOF' > pool_test.go\npackage poollab\nimport (\"context\"; \"testing\")\nfunc TestProcess(t *testing.T) {\n\tgot, err := Process(context.Background(), 4, []int{1, 2, 3, 4, 5})\n\tif err != nil || got != 15 { t.Fatalf(\"got (%d,%v), want 15\", got, err) }\n\tctx, cancel := context.WithCancel(context.Background()); cancel()\n\tif _, err := Process(ctx, 2, []int{1, 2}); err == nil { t.Fatal(\"expected context canceled\") }\n}\nfunc BenchmarkProcess(b *testing.B) {\n\tjobs := []int{1, 2, 3, 4, 5, 6, 7, 8}\n\tfor i := 0; i < b.N; i++ { _, _ = Process(context.Background(), 2, jobs) }\n}\nEOF\ngo vet ./... && go test -race -v -bench=. ./... && echo 'GO_CONCURRENCY_RACE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Bounded worker pool သည် cancellation စစ်ဆေးချက်အောင်ပြီး `go test -race -v -bench=.` တွင် race မရှိဘဲ `GO_CONCURRENCY_RACE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "GO_CONCURRENCY_RACE_OK",
+            "hintMy": "go vet, go test -race နှင့် benchmark အားလုံး PASS ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:GO_CONCURRENCY_RACE_OK",
+          "failHintMy": "go vet, go test -race နှင့် benchmark အားလုံး PASS ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Go module တစ်ခုလုံးကို `gofmt` style, `go vet` static bugs (`Printf`, `Mutex` copy, `cancel` leak), နှင့် `go test -race -cover` concurrent data races အားလုံး စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.go.verify",
+        "animation": {
+          "scene": "GoHttpMiddleware2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_go_4"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Go 1.24)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

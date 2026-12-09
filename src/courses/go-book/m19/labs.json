@@ -1,0 +1,50 @@
+[
+  {
+    "id": "LGO.3",
+    "titleMy": "Ch 19 Clean Go Refactoring Lab: Naming, Early Returns, %w, Consumer Interface, DI & Goroutine Exit",
+    "sectionRefs": [
+      "GO.19"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LGO.3.1",
+        "titleMy": "Baseline tests pass ဖြစ်နေသော intentionally poor Go service ကို Clean Go patterns ဖြင့် refactor လုပ်ပြီး `gofmt`, `go vet`, `go test -race` ဖြင့် behavior မပျက်ကြောင်း သက်သေပြပါ",
+        "setup": "rm -rf /var/tmp/lt_go_ch19 && mkdir -p /var/tmp/lt_go_ch19 && cd /var/tmp/lt_go_ch19 && go mod init example.com/cleanlab && cat <<'EOF' > service.go\npackage cleanlab\nimport (\"errors\"; \"os\")\nvar GlobalStore = map[string]string{\"t1\": \"ship release\"}\nfunc GetData(id string, auditPath string) (string, error) {\n\tif id != \"\" {\n\t\tf, err := os.OpenFile(auditPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)\n\t\tif err == nil {\n\t\t\tf.WriteString(id + \"\\n\")\n\t\t\tv, ok := GlobalStore[id]\n\t\t\tif ok {\n\t\t\t\tgo func() { select {} }() // leaked goroutine!\n\t\t\t\tf.Close()\n\t\t\t\treturn v, nil\n\t\t\t} else {\n\t\t\t\tf.Close()\n\t\t\t\treturn \"\", errors.New(\"not found\")\n\t\t\t}\n\t\t} else {\n\t\t\treturn \"\", err\n\t\t}\n\t}\n\treturn \"\", errors.New(\"empty\")\n}\nEOF\ncat <<'EOF' > service_test.go\npackage cleanlab\nimport (\"context\"; \"errors\"; \"path/filepath\"; \"testing\")\nfunc TestServiceBehavior(t *testing.T) {\n\tp := filepath.Join(t.TempDir(), \"audit.log\")\n\tsvc := NewService(MapStore{\"t1\": \"ship release\"}, p)\n\tctx, cancel := context.WithCancel(context.Background())\n\tdefer cancel()\n\tgot, err := svc.TaskTitle(ctx, \"t1\")\n\tif err != nil || got != \"ship release\" { t.Fatalf(\"got (%q, %v), want ship release\", got, err) }\n\tif _, err := svc.TaskTitle(ctx, \"missing\"); !errors.Is(err, ErrNotFound) { t.Fatalf(\"want ErrNotFound, got %v\", err) }\n}\nEOF",
+        "command": "cd /var/tmp/lt_go_ch19 && cat <<'EOF' > service.go\npackage cleanlab\nimport (\"context\"; \"errors\"; \"fmt\"; \"os\"; \"sync\")\nvar (ErrEmptyID = errors.New(\"empty task id\"); ErrNotFound = errors.New(\"task not found\"))\ntype TaskReader interface { Get(ctx context.Context, id string) (string, bool) }\ntype MapStore map[string]string\nfunc (m MapStore) Get(_ context.Context, id string) (string, bool) { v, ok := m[id]; return v, ok }\ntype Service struct { store TaskReader; auditPath string; wg sync.WaitGroup }\nfunc NewService(store TaskReader, auditPath string) *Service { return &Service{store: store, auditPath: auditPath} }\nfunc (s *Service) TaskTitle(ctx context.Context, id string) (string, error) {\n\tif id == \"\" { return \"\", ErrEmptyID }\n\tif err := ctx.Err(); err != nil { return \"\", fmt.Errorf(\"lookup %s: %w\", id, err) }\n\tf, err := os.OpenFile(s.auditPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)\n\tif err != nil { return \"\", fmt.Errorf(\"open audit %s: %w\", s.auditPath, err) }\n\tdefer f.Close()\n\tif _, err := f.WriteString(id + \"\\n\"); err != nil { return \"\", fmt.Errorf(\"write audit: %w\", err) }\n\tv, ok := s.store.Get(ctx, id)\n\tif !ok { return \"\", fmt.Errorf(\"task %s: %w\", id, ErrNotFound) }\n\tdone := make(chan struct{})\n\ts.wg.Add(1)\n\tgo func() { defer s.wg.Done(); select { case <-ctx.Done(): case <-done: } }()\n\tclose(done)\n\ts.wg.Wait()\n\treturn v, nil\n}\nEOF\ngofmt -s -w . && test -z \"$(gofmt -l .)\" && go vet ./... && go test -race -v ./... && echo 'GO_CH19_REFACTOR_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Refactor လုပ်ပြီး `gofmt`, `go vet`, နှင့် `go test -race -v ./...` run လျှင် behavior မပျက်ဘဲ `GO_CH19_REFACTOR_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "GO_CH19_REFACTOR_OK",
+            "hintMy": "gofmt clean, go vet clean, နှင့် go test -race PASS ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:GO_CH19_REFACTOR_OK",
+          "failHintMy": "gofmt clean, go vet clean, နှင့် go test -race PASS ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Baseline test suite ကို အရင် run ပြီးနောက် legacy Go code ကို idiomatic naming, early return, `%w` error wrapping, consumer-side interface DI, `defer` cleanup, နှင့် bounded goroutine shutdown တို့ဖြင့် refactor လုပ်သည်။"
+        },
+        "traceId": "trace.go.refactor",
+        "animation": {
+          "scene": "GoRefactorLifecycle2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_go_ch19"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Go 1.24)",
+        "beyondBook": true
+      }
+    ]
+  }
+]

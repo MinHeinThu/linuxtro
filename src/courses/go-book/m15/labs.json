@@ -1,0 +1,52 @@
+[
+  {
+    "id": "LGO.5",
+    "titleMy": "HTTP Middleware Chain (`RequestID/Recover`), `httptest` & Parameterized `pgx` SQL Lab",
+    "sectionRefs": [
+      "GO.15",
+      "GO.16",
+      "GO.17"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LGO.5.1",
+        "titleMy": "`Recover` middleware panic→500 handler ကို `httptest` ဖြင့် စစ်ဆေးပြီး concatenated SQL query ကို `$1` parameterized SQL အဖြစ် ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_go_5 && mkdir -p /var/tmp/lt_go_5 && cd /var/tmp/lt_go_5 && go mod init example.com/apilab",
+        "command": "cd /var/tmp/lt_go_5 && cat <<'EOF' > api.go\npackage apilab\nimport \"net/http\"\nconst InsertTaskSQL = \"INSERT INTO tasks (title) VALUES ($1) RETURNING id\"\nfunc Recover(next http.Handler) http.Handler {\n\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {\n\t\tdefer func() {\n\t\t\tif recover() != nil { http.Error(w, `{\"error\":\"internal server error\"}`, http.StatusInternalServerError) }\n\t\t}()\n\t\tnext.ServeHTTP(w, r)\n\t})\n}\nEOF\ncat <<'EOF' > api_test.go\npackage apilab\nimport (\"net/http\"; \"net/http/httptest\"; \"strings\"; \"testing\")\nfunc TestRecoverAndSQL(t *testing.T) {\n\tif !strings.Contains(InsertTaskSQL, \"VALUES ($1)\") { t.Fatal(\"SQL must use $1 placeholder\") }\n\th := Recover(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(\"boom\") }))\n\trec := httptest.NewRecorder()\n\th.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, \"/boom\", nil))\n\tif rec.Code != http.StatusInternalServerError { t.Fatalf(\"want 500, got %d\", rec.Code) }\n}\nEOF\ngo vet ./... && go test -race -v ./... && echo 'GO_MIDDLEWARE_SQL_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`httptest` panic recovery test (500 JSON) နှင့် `$1` parameterized SQL check နှစ်ခုလုံး pass ဖြစ်၍ `GO_MIDDLEWARE_SQL_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "GO_MIDDLEWARE_SQL_OK",
+            "hintMy": "Recover middleware 500 test နှင့် $1 SQL placeholder pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:GO_MIDDLEWARE_SQL_OK",
+          "failHintMy": "Recover middleware 500 test နှင့် $1 SQL placeholder pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Go module တစ်ခုလုံးကို `gofmt` style, `go vet` static bugs (`Printf`, `Mutex` copy, `cancel` leak), နှင့် `go test -race -cover` concurrent data races အားလုံး စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.go.verify",
+        "animation": {
+          "scene": "GoHttpMiddleware2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_go_5"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Go 1.24)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

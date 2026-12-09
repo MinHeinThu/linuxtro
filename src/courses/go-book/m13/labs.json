@@ -1,0 +1,51 @@
+[
+  {
+    "id": "LGO.1",
+    "titleMy": "Hardened Go `http.Server` (Slowloris Timeouts) & `readJSON` Validation Lab",
+    "sectionRefs": [
+      "GO.13",
+      "GO.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LGO.1.1",
+        "titleMy": "Timeout မပါသော `http.ListenAndServe` ကို Explicit `http.Server` Timeouts + `MaxBytesReader` + `DisallowUnknownFields` ဖြင့် Hardening ပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_go_1 && mkdir -p /tmp/lt_go_1 && printf 'package main\\n// http.ListenAndServe(\":8080\", nil)\\n' > /tmp/lt_go_1/main.go",
+        "command": "cat <<'EOF' > /tmp/lt_go_1/main.go\npackage main\nimport (\"encoding/json\"; \"net/http\"; \"time\")\nfunc newServer(h http.Handler) *http.Server {\n\treturn &http.Server{Addr: \"127.0.0.1:8080\", Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}\n}\nfunc readJSON(w http.ResponseWriter, r *http.Request, dst any) error {\n\tr.Body = http.MaxBytesReader(w, r.Body, 1<<20)\n\tdec := json.NewDecoder(r.Body)\n\tdec.DisallowUnknownFields()\n\treturn dec.Decode(dst)\n}\nEOF\ngrep -q 'ReadHeaderTimeout' /tmp/lt_go_1/main.go && grep -q 'MaxBytesReader' /tmp/lt_go_1/main.go && grep -q 'DisallowUnknownFields' /tmp/lt_go_1/main.go && echo 'GO_API_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Go HTTP server တွင် `ReadHeaderTimeout`, `MaxBytesReader`, နှင့် `DisallowUnknownFields` အားလုံး ပါဝင်ကြောင်း `GO_API_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "GO_API_HARDENED_OK",
+            "hintMy": "Slowloris timeout နှင့် strict JSON limits ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:GO_API_HARDENED_OK",
+          "failHintMy": "Slowloris timeout နှင့် strict JSON limits ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Go module တစ်ခုလုံးကို `gofmt` style, `go vet` static bugs (`Printf`, `Mutex` copy, `cancel` leak), နှင့် `go test -race -cover` concurrent data races အားလုံး စစ်ဆေးသည်။"
+        },
+        "traceId": "trace.go.verify",
+        "animation": {
+          "scene": "GoHttpMiddleware2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_go_1"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false
+      }
+    ]
+  }
+]

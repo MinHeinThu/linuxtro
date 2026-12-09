@@ -1,0 +1,72 @@
+{
+  "id": "exam-go-1",
+  "code": "GO-01",
+  "title": "Go Backend Mock Exam — Slowloris Timeouts, Strict readJSON, Parameterized pgx & Distroless Docker",
+  "durationMinutes": 60,
+  "passPercent": 70,
+  "targetDistro": "Rocky Linux 9/10 (Go 1.24 Backend Security & Architecture Verification)",
+  "overviewEn": "Blind performance-based Go Backend exam based on the Tasks API (Ch 1–18). Harden an http.Server against Slowloris, implement bounded strict readJSON decoding, fix an SQL-injection-prone query to use pgx $1 placeholders, and author a static Distroless multi-stage Dockerfile.",
+  "tasks": [
+    {
+      "id": "EGO-T1",
+      "title": "Harden Go http.Server Against Slowloris Attacks",
+      "points": 25,
+      "domain": "net/http Server (GO.13)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Fix /var/tmp/go_exam_1/server.go so `http.Server` binds to `127.0.0.1:8080` and sets `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, and `IdleTimeout`.",
+      "requirementsEn": [
+        "Binds to 127.0.0.1:8080",
+        "Sets ReadHeaderTimeout, ReadTimeout, WriteTimeout, and IdleTimeout"
+      ],
+      "setupCmd": "rm -rf /var/tmp/go_exam_1 && mkdir -p /var/tmp/go_exam_1 && printf 'package main\\n// TODO: configure http.Server\\n' > /var/tmp/go_exam_1/server.go",
+      "gradeCmd": "F=/var/tmp/go_exam_1/server.go; grep -q '127.0.0.1:8080' \"$F\" && grep -q 'ReadHeaderTimeout' \"$F\" && grep -q 'ReadTimeout' \"$F\" && grep -q 'WriteTimeout' \"$F\" && grep -q 'IdleTimeout' \"$F\" && echo 'PASS: EGO-T1 (25/25)' || echo 'FAIL: EGO-T1'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/go_exam_1/server.go\npackage main\nimport (\"net/http\"; \"time\")\nfunc newServer(h http.Handler) *http.Server {\n\treturn &http.Server{Addr: \"127.0.0.1:8080\", Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}\n}\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/go_exam_1"
+    },
+    {
+      "id": "EGO-T2",
+      "title": "Implement Hardened readJSON (MaxBytesReader + DisallowUnknownFields + EOF)",
+      "points": 25,
+      "domain": "JSON & Validation (GO.14)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Write /var/tmp/go_exam_2/json.go implementing `readJSON` using `http.MaxBytesReader`, `DisallowUnknownFields()`, and checking trailing data against `io.EOF`.",
+      "requirementsEn": [
+        "Uses http.MaxBytesReader, DisallowUnknownFields, and io.EOF check"
+      ],
+      "setupCmd": "rm -rf /var/tmp/go_exam_2 && mkdir -p /var/tmp/go_exam_2",
+      "gradeCmd": "F=/var/tmp/go_exam_2/json.go; grep -q 'MaxBytesReader' \"$F\" && grep -q 'DisallowUnknownFields' \"$F\" && grep -q 'io\\.EOF' \"$F\" && echo 'PASS: EGO-T2 (25/25)' || echo 'FAIL: EGO-T2'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/go_exam_2/json.go\npackage httpapi\nimport (\"encoding/json\"; \"errors\"; \"io\"; \"net/http\")\nfunc readJSON(w http.ResponseWriter, r *http.Request, dst any) error {\n\tr.Body = http.MaxBytesReader(w, r.Body, 1<<20)\n\tdec := json.NewDecoder(r.Body)\n\tdec.DisallowUnknownFields()\n\tif err := dec.Decode(dst); err != nil { return err }\n\tvar extra any\n\tif err := dec.Decode(&extra); err != io.EOF { return errors.New(\"single JSON object required\") }\n\treturn nil\n}\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/go_exam_2"
+    },
+    {
+      "id": "EGO-T3",
+      "title": "Fix SQL Injection in pgx Query Using $1 Parameterized Placeholder",
+      "points": 25,
+      "domain": "PostgreSQL & pgx (GO.16)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Fix /var/tmp/go_exam_3/store.go by removing string concatenation (`\"...\" + title`) in the INSERT query and using `$1` placeholder with `title` passed as a separate query argument.",
+      "requirementsEn": [
+        "Uses VALUES ($1) placeholder with zero string concatenation of title"
+      ],
+      "setupCmd": "rm -rf /var/tmp/go_exam_3 && mkdir -p /var/tmp/go_exam_3 && printf 'package task\\n// BAD: \"INSERT INTO tasks (title) VALUES (\\x27\" + title + \"\\x27)\"\\n' > /var/tmp/go_exam_3/store.go",
+      "gradeCmd": "F=/var/tmp/go_exam_3/store.go; grep -q 'VALUES (\\$1)' \"$F\" && ! grep -q '+ *title' \"$F\" && echo 'PASS: EGO-T3 (25/25)' || echo 'FAIL: EGO-T3'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/go_exam_3/store.go\npackage task\nconst insertSQL = \"INSERT INTO tasks (title) VALUES ($1) RETURNING id, title, done, created_at\"\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/go_exam_3"
+    },
+    {
+      "id": "EGO-T4",
+      "title": "Author Multi-Stage Static Distroless Go Dockerfile",
+      "points": 25,
+      "domain": "Backend Packaging (GO.18)",
+      "risk": "modifies-files",
+      "ticketPromptEn": "Create /var/tmp/go_exam_4/Dockerfile with stage 1 `FROM golang:1.24 AS build` building with `CGO_ENABLED=0` and stage 2 `FROM gcr.io/distroless/static-debian12:nonroot` copying `/out/api` with exec-form `ENTRYPOINT [\"/api\"]`.",
+      "requirementsEn": [
+        "Uses golang:1.24 AS build, CGO_ENABLED=0, distroless/static-debian12:nonroot, and ENTRYPOINT [\"/api\"]"
+      ],
+      "setupCmd": "rm -rf /var/tmp/go_exam_4 && mkdir -p /var/tmp/go_exam_4",
+      "gradeCmd": "F=/var/tmp/go_exam_4/Dockerfile; grep -q 'golang:1.24 AS build' \"$F\" && grep -q 'CGO_ENABLED=0' \"$F\" && grep -q 'distroless/static-debian12:nonroot' \"$F\" && grep -q 'ENTRYPOINT \\[\"/api\"\\]' \"$F\" && echo 'PASS: EGO-T4 (25/25)' || echo 'FAIL: EGO-T4'",
+      "solutionCmd": "cat <<'EOF' > /var/tmp/go_exam_4/Dockerfile\nFROM golang:1.24 AS build\nWORKDIR /src\nCOPY go.mod go.sum ./\nRUN go mod download\nCOPY . .\nRUN CGO_ENABLED=0 go build -trimpath -ldflags=\"-s -w\" -o /out/api ./cmd/api\nFROM gcr.io/distroless/static-debian12:nonroot\nCOPY --from=build /out/api /api\nEXPOSE 8080\nENTRYPOINT [\"/api\"]\nEOF",
+      "cleanCmd": "rm -rf /var/tmp/go_exam_4"
+    }
+  ]
+}
