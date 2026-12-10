@@ -297,6 +297,39 @@ Rocky Linux 9/10 တွင် `sudo dnf install -y rsync samba-client cifs-utils
 
 ---
 
+## 12.9 rsync Algorithm & Delta Transfer <SectionRef section="12.9" />
+
+`rsync` သည် ဖိုင်တစ်ခုလုံးကို နှိုင်းယှဉ်ပြီး အကုန်ပြန်ပို့ခြင်းမဟုတ်ပါ။ Destination တွင်ရှိပြီးသား ဖိုင်၏ block checksum များကို အသုံးပြု၍ source ဖိုင်၏ block များနှင့် ကိုက်ညီမှုကို ရှာသည်။ မတူသော block များကိုသာ ပို့သဖြင့် WAN ပေါ်တွင် data ပမာဏကို သိသိသာသာ လျှော့ချနိုင်သည်။ ဤနည်းလမ်းကို **delta transfer** ဟုခေါ်ပြီး ကြီးမားသော log ဖိုင် သို့မဟုတ် database dump များကို နေ့စဉ် backup လုပ်ရာတွင် အလွန်အသုံးဝင်သည်။
+
+- `rsync -a --partial --append-verify src/ dest/` ကဲ့သို့သော ရွေးချယ်မှုများဖြင့် ကြီးမားသော ဖိုင်များကို ပြတ်တောက်မှုရှိသော်လည်း ပြန်လည်ဆက်လုပ်နိုင်သည်။
+- `--checksum` သည် size/mtime အစား content hash ကို နှိုင်းယှဉ်သဖြင့် ပိုမှန်ကန်သော်လည်း CPU ပိုကုန်သည်။
+- `--whole-file` သည် delta algorithm ကို ပိတ်ပြီး ဖိုင်တစ်ခုလုံးကို ပို့သည် — local disk များကြား ပိုမြန်နိုင်သည်။
+- `-H` (hard links), `-A` (ACLs), `-X` (xattrs), `-S` (sparse files) ကဲ့သို့သော option များသည် metadata နှင့် special file များကို ထိန်းသိမ်းရန် လိုအပ်သည်။
+
+## 12.10 Backup Safety & Restore Drill <SectionRef section="12.10" />
+
+Backup တစ်ခုကို "run ပြီးပြီ" ဟု မှတ်ချင်ပါက restore ကို တကယ်စမ်းပြီးမှသာ မှတ်ပါ။ လုံခြုံသော workflow မှာ-
+
+1. **Dry-run:** `rsync -a --delete --dry-run --itemize-changes src/ /backup/` ဖြင့် ဘာဖိုင်များ ဖျက်ခံရမည်၊ ဘာဖိုင်များ ကူးမည်ကို အရင်စစ်ပါ။ `--delete` ကို မစမ်းမီ dry-run မဖြစ်မနေ လုပ်ပါ။
+2. **Snapshot/versioned backup:** `--backup --backup-dir=/backup/$(date +%F)` ဖြင့် ဖျက်ခံရသော ဖိုင်များကို သီးခြား directory ထဲ သိမ်းထားပါ။ ထိုသို့ထားခြင်းက "မှားဖျက်မိခြင်း" မှ ပြန်လည်ကယ်နိုင်စေသည်။
+3. **Restore drill:** သီးခြား directory တစ်ခုသို့ `rsync -a /backup/ /var/tmp/restore-test/` ဖြင့် ပြန်ကူးပြီး ဖိုင်အရေအတွက်၊ checksum နှင့် application start ကို စစ်ပါ။
+4. **Verification:** `find /backup -type f | wc -l`, `du -sh`, နှင့် sample ဖိုင်များ၏ `sha256sum` ကို source နှင့် နှိုင်းယှဉ်ပါ။
+
+Hard-link snapshot နည်းလမ်းကို သုံးပါက `rsync -a --delete --link-dest=/backup/latest src/ /backup/$(date +%F)/` ဖြင့် မပြောင်းလဲသော ဖိုင်များကို disk space မပွားဘဲ snapshot အသစ်တစ်ခု ဖန်တီးနိုင်သည်။ `--link-dest` သည် ယခင် snapshot ထဲရှိ တူညီသော ဖိုင်များကို hard link ပြန်ချိတ်ပေးသဖြင့် နေ့စဉ် full backup ထားသလို ပြန်လည်ကြည့်နိုင်ပြီး သိုလှောင်မှု ပမာဏကို သက်သာစေသည်။ ဤနည်းလမ်းကို နေ့စဉ် backup နှင့် လစဉ် archive နှစ်မျိုးလုံးအတွက် အသုံးပြုနိုင်သည်။ Restore လုပ်ရာတွင်လည်း လိုအပ်သော snapshot ကို ရွေးချယ်နိုင်သည်။ ထို့ကြောင့် နေ့စဉ် backup နှင့် ရေရှည် archive ကို သီးခြားစီ စီမံနိုင်သည်။ ဤအလေ့အကျင့်သည် disaster recovery အတွက် အလွန် အခြေခံအုတ်မြစ် ဖြစ်သည်။ Backup ၏ တစ်ခုတည်းသော တရားဝင် metric မှာ အမြဲ verified restore ဖြစ်သည်။
+
+NFS/Samba share ကို backup destination အဖြစ် သုံးပါက network ပြတ်တောက်ချိန် partial file များ မကျန်စေရန် `--partial-dir` ကို share ပေါ်တွင် မထားဘဲ local disk တွင် ထားပါ။ Backup သည် application ကို ရပ်မထားဘဲ run ပါက database ကဲ့သို့သော stateful service များအတွက် application-consistent snapshot (ဥပမာ database dump) ကို အရင်ယူပါ။
+
+## 12.11 NFS & Samba Troubleshooting Checklist <SectionRef section="12.11" />
+
+Network file sharing ပြဿနာများသည် တူညီသော အလွှာ ၄ ခုတွင် ဖြစ်တတ်သည် — name resolution, port/service availability, export/share permission, နှင့် filesystem/LSM permission။ အဆင့်လိုက် စစ်ပါ-
+
+- **NFS client:** `showmount -e <server>` ဖြင့် export list ကို စစ်ပါ။ `rpcinfo -p <server>` ဖြင့် `nfs`, `mountd`, `rpcbind` service များ ရနေကြောင်း စစ်ပါ။ mount မရပါက `mount -t nfs -o vers=4.2 <server>:/export /mnt/test` ဖြင့် version ကို တိုက်ရိုက် သတ်မှတ်ကြည့်ပါ။
+- **NFS server:** `/etc/exports` တွင် client subnet နှင့် option (`rw,sync,no_subtree_check`) မှန်ကန်ကြောင်း စစ်ပြီး `exportfs -rav` ဖြင့် reload လုပ်ပါ။ `firewall-cmd --add-service=nfs` နှင့် `rpc-bind`, `mountd` ကို ဖွင့်ထားရမည်။
+- **Samba client:** `smbclient -L //server -U user` ဖြင့် share list ကို စစ်ပါ။ `mount -t cifs //server/share /mnt/test -o username=user,uid=1000,gid=1000` ဖြင့် mount စမ်းပါ။ `NT_STATUS_ACCESS_DENIED` ဆိုပါက share permission နှင့် Samba user (`smbpasswd -a`) ကို စစ်ပါ။
+- **Samba server:** `testparm -s` ဖြင့် effective config ကို စစ်ပြီး `systemctl status smb nmb` နှင့် `journalctl -u smb` ကို ကြည့်ပါ။ SELinux က `samba_share_t` context မရှိသော directory များကို ပိတ်နိုင်သဖြင့် `ls -Z` နှင့် `ausearch -m avc -ts recent` ကို စစ်ပါ။
+
+Filesystem permission ကို နောက်ဆုံးမှ စစ်ပါ — network service က အလုပ်လုပ်နေသော်လည်း Unix mode (`rwx`) သို့မဟုတ် ACL ကြောင့် ဖတ်/ရေး မရဖြစ်နိုင်သည်။ `namei -l /path/to/share` ဖြင့် လမ်းကြောင်းတစ်လျှောက် permission ကို တစ်ခါတည်း စစ်နိုင်သည်။
+
 ## Chapter 12 Summary (What to keep)
 
 - **Quick Copy (§12.1):** Trusted LAN တွင် `python3 -m http.server 8000` ဖြင့် ခေတ္တမျှဝေနိုင်သော်လည်း encryption/auth မပါ၍ untrusted network ပေါ်တွင် လုံးဝမသုံးရ။
