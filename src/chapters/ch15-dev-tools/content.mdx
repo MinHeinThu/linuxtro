@@ -189,6 +189,74 @@ Rocky Linux 9/10 တွင် C compiler, `make`, နှင့် build essentia
 
 ---
 
+## 15.7 Linker နှင့် Dynamic Loader Internals <SectionRef section="15.7" />
+
+Compiler သည် `.c` ဖိုင်ကို `.o` object အဖြစ် ပြောင်းချိန်တွင် machine code အပြင် **symbol table**, **relocation entry** များနှင့် section အမျိုးမျိုး (` .text`, `.data`, `.bss`, `.rodata`) ကို ထည့်ပေးသည်။ Linker (`ld`) သည် object ဖိုင်များကို ပေါင်းစည်းပြီး symbol များကို ဖြေရှင်းကာ executable သို့မဟုတ် shared library ဖန်တီးသည်။ Dynamic linking တွင် function call များကို **<TermTooltip term="PLT/GOT" meaningMy="Procedure Linkage Table နှင့် Global Offset Table — dynamic library function များကို runtime တွင် ရှာပြီး ခေါ်ရန် linker/runtime က ဖန်တီးသော indirection table နှစ်ခု။" sectionRef="15.7" />** မှတစ်ဆင့် ခေါ်သည်။
+
+- **PLT/GOT:** ပထမဆုံး call တွင် dynamic loader က library ထဲရှိ function ၏ တကယ့် address ကို ရှာပြီး GOT ထဲ ထည့်သည်။ နောက်ပိုင်း call များတွင် GOT မှ တိုက်ရိုက် ခေါ်နိုင်သဖြင့် lazy binding ဖြစ်သည်။ `LD_BIND_NOW=1` ဖြင့် start-up တွင် အားလုံးကို ကြိုတင် resolve လုပ်နိုင်သည်။
+- **ELF ကို ဖတ်ခြင်း:** `readelf -h` (header), `readelf -S` (sections), `readelf -s` (symbols), `readelf -r` (relocations), နှင့် `readelf -d` (dynamic section: `NEEDED`, `RPATH`, `RUNPATH`) ကို သုံးပါ။ `nm -C` က symbol များကို ပြပြီး `objdump -d` က disassembly ကို ပြသည်။
+- **Runtime search:** `ldd /bin/ls` က library dependency ကို ပြသည်။ `LD_DEBUG=libs,bindings,symbols ./prog` ဖြင့် loader က ဘယ် path မှာ ဘယ် symbol ကို ရှာသည်ကို trace လုပ်နိုင်သည်။
+- **RPATH vs RUNPATH:** `-Wl,-rpath,/opt/app/lib` ဖြင့် runtime search path ထည့်နိုင်သည်။ `RUNPATH` သည် `RPATH` ထက် နောက်ပိုင်း ELF feature ဖြစ်ပြီး `LD_LIBRARY_PATH` က `RUNPATH` ကို override လုပ်နိုင်သည်။ `$ORIGIN` ကို သုံးပါက executable ၏ တည်နေရာအလိုက် relative path ကို ညွှန်နိုင်သည် (ဥပမာ `-Wl,-rpath,'$ORIGIN/../lib'`)။
+
+Static linking သည် library ကို executable ထဲ ထည့်သဖြင့် deployment လွယ်သော်လည်း binary ကြီးပြီး library security update ကို ပြန်လည် compile လုပ်ရသည်။ Dynamic linking သည် shared library ကို RAM တွင် တစ်ကြိမ်တည်း သုံးနိုင်ပြီး patch တစ်ခုတည်းဖြင့် application အားလုံး အကျိုးခံစားနိုင်သော်လည်း dependency mismatch ဖြစ်နိုင်သည်။
+
+## 15.8 Reproducible Build နှင့် Makefile Debugging <SectionRef section="15.8" />
+
+Makefile ကို မပြင်မီ `make -n` ဖြင့် run မည့် command များကို အရင်ကြည့်ပါ။ `make -p` က variable နှင့် rule database ကို ပြပြီး `make -d` က dependency decision ကို အသေးစိတ် ပြသည်။ `make -j$(nproc)` ဖြင့် parallel build လုပ်နိုင်သော်လည်း target များကြား dependency မှန်ကန်ရမည်။
+
+- **`.PHONY`:** `clean`, `install`, `test` ကဲ့သို့ အမည်တူဖိုင် မဖြစ်သင့်သော target များကို `.PHONY: clean install test` ဖြင့် ကြေညာပါ။
+- **`.DELETE_ON_ERROR`:** Target ဖန်တီးမှု fail ဖြစ်ပါက မပြီးသော ဖိုင်ကို ဖျက်ပေးသည်။ နောက်တစ်ကြိမ် build တွင် stale ဖိုင်ကို မသုံးမိစေရန် အရေးကြီးသည်။
+- **Variable များ:** `CPPFLAGS` (preprocessor), `CFLAGS` (C compiler), `CXXFLAGS` (C++), `LDFLAGS` (linker), နှင့် `LDLIBS` (libraries) ကို ခွဲထားပါ။ `pkg-config --cflags --libs libfoo` ဖြင့် dependency flag များကို ရယူနိုင်သည်။
+- **Install:** `PREFIX=/usr/local`, `DESTDIR=/tmp/stage` ကို သုံးပြီး `install -Dm755` ဖြင့် package staging လုပ်ပါ။ `make install` ကို root ဖြင့် တိုက်ရိုက် မ run မီ `make -n install` ကို အမြဲစစ်ပါ။
+- **Reproducibility:** Build time နှင့် path များ binary ထဲ မပါစေရန် `SOURCE_DATE_EPOCH`, `-ffile-prefix-map=$(PWD)=.`, နှင့် deterministic `ar` flag များကို သုံးပါ။ တူညီသော source မှ တူညီသော binary ရရှိခြင်းက supply-chain verification ကို လွယ်ကူစေသည်။
+
+## 15.9 Sanitizers, Debugger နှင့် Core Dump <SectionRef section="15.9" />
+
+Memory bug များကို ရှာရန် `-g -O0 -fno-omit-frame-pointer` ဖြင့် debug info ပါအောင် compile ပါ။ **<TermTooltip term="AddressSanitizer" meaningMy="Compile-time instrumentation ဖြင့် buffer overflow, use-after-free, memory leak စသည့် memory error များကို runtime တွင် ဖမ်းပေးသော tool (gcc/clang -fsanitize=address)။" sectionRef="15.9" />** နှင့် UndefinedBehaviorSanitizer ကို `-fsanitize=address,undefined` ဖြင့် ဖွင့်နိုင်သည်။
+
+- **ASan/UBSan:** Error တွေ့ပါက program က abort လုပ်ပြီး stack trace ပြသည်။ `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1` ဖြင့် အပြုအမူကို ချိန်ညှိနိုင်သည်။ Sanitizer ပါ binary ကို production တွင် မ run ပါနှင့် — performance ကျပြီး memory ပိုသုံးသည်။
+- **Valgrind:** Recompile မလိုဘဲ `valgrind --leak-check=full ./prog` ဖြင့် memory error ကို စစ်နိုင်သည်။ နှေးသော်လည်း existing binary အတွက် အသုံးဝင်သည်။
+- **GDB:** `gdb ./prog` ဖြင့် `run`, `bt`, `frame N`, `info locals`, `print var`, `x/16x addr`, `break file:line`, `watch var` ကို သုံးပါ။ Crash ဖြစ်ပါက `bt full` က variable တန်ဖိုးများပါ ပြသည်။
+- **Core dump:** `ulimit -c unlimited` ဖြင့် core file ဖွင့်ပြီး `coredumpctl list` / `coredumpctl gdb` ဖြင့် systemd-coredump မှ crash ကို ပြန်စစ်နိုင်သည်။ `addr2line -e prog -f -C <addr>` က address ကို source line အဖြစ် ပြန်ပြောင်းပေးသည်။
+- **Production:** Debug symbol များကို binary မှ ခွဲထုတ် (`strip`, separate debuginfo) ပြီး လိုအပ်ချိန်တွင် debug package ဖြင့် ပြန်ချိတ်ပါ။
+
+## 15.10 Static Analysis နှင့် Hardened Build Flags <SectionRef section="15.10" />
+
+Compiler warning များကို မပိတ်ပါနှင့်။ `-Wall -Wextra` ဖြင့် အခြေခံ warning များကို ဖွင့်ပြီး CI တွင် `-Werror` ဖြင့် warning ကို error အဖြစ် သတ်မှတ်နိုင်သည်။ `-Wformat=2`, `-Wshadow`, `-Wconversion`, နှင့် `-Wnull-dereference` ကဲ့သို့ flag များက ပိုမိုသိမ်မွေ့သော bug များကို ရှာပေးသည်။
+
+- **Static analyzer:** `gcc -fanalyzer` သည် path-sensitive analysis လုပ်ပြီး leak/null dereference ကို ရှာသည်။ `clang-tidy` နှင့် `cppcheck` ကလည်း code smell နှင့် bug pattern များကို ရှာပေးသည်။
+- **Fuzzing:** `afl++` သို့ `libFuzzer` ဖြင့် input parser များကို random input ပေး၍ crash ရှာနိုင်သည်။ Fuzz target ကို sanitizer နှင့် တွဲသုံးပါက memory bug များ ပိုမြန်ဆန်စွာ တွေ့နိုင်သည်။
+- **Hardening flags:** `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=3`, `-fPIE -pie`, နှင့် `-Wl,-z,relro,-z,now` တို့က exploit လုပ်ရခက်စေသည်။ `checksec --file=prog` ဖြင့် binary ၏ hardening state ကို စစ်နိုင်သည်။
+- **Supply chain:** Build artifact တစ်ခုစီအတွက် SBOM ဖန်တီးပြီး dependency version ကို lock လုပ်ပါ။ `-ffile-prefix-map` နှင့် `SOURCE_DATE_EPOCH` ကို သုံး၍ reproducible build ဖြစ်စေပါ။
+
+Warning များကို ဖိနှိပ်ခြင်း (`-w`) သည် ရေတိုတွင် build ကို အောင်စေသော်လည်း production တွင် ပြန်ပေါ်လာမည့် bug များကို ဖုံးကွယ်ထားခြင်းသာ ဖြစ်သည်။ ထို့ကြောင့် warning အသစ်တိုင်းကို CI gate အဖြစ် သတ်မှတ်ပါ။
+
+## 15.11 Cross-Compilation နှင့် Toolchain <SectionRef section="15.11" />
+
+Target architecture သည် build machine နှင့် မတူပါက **cross-compiler** လိုအပ်သည်။ ဥပမာ x86_64 host ပေါ်တွင် `aarch64-linux-gnu-gcc` ဖြင့် ARM64 binary ကို build နိုင်သည်။ ဤအခါ **host** (build လုပ်သောစက်), **target** (binary run မည့်စက်), နှင့် **sysroot** (target header/library များ) ကို ခွဲခြားနားလည်ရမည်။
+
+- **Toolchain prefix:** `CROSS_COMPILE=aarch64-linux-gnu-` ကို Makefile တွင် သုံးပါက `CC=$(CROSS_COMPILE)gcc` ဖြစ်လာသည်။
+- **Sysroot:** `--sysroot=/usr/aarch64-linux-gnu` ဖြင့် target header/library ကို ရှာစေသည်။ `pkg-config` ကို `PKG_CONFIG_SYSROOT_DIR` ဖြင့် ချိန်ညှိရသည်။
+- **Binary စစ်ဆေးခြင်း:** `file prog` နှင့် `readelf -h prog` က architecture (`Machine: AArch64`) ကို ပြသည်။ `uname -m` နှင့် နှိုင်းယှဉ်ပါ။
+- **Run စမ်းခြင်း:** Target hardware မရှိပါက `qemu-aarch64-static` ဖြင့် user-mode emulation သုံးနိုင်သည်။ Containerized build (`docker buildx`, `podman build --platform`) ကလည်း reproducible cross-build အတွက် အသုံးဝင်သည်။
+
+Cross-compilation တွင် endianness, ABI, libc version, နှင့် dynamic loader path (`/lib/ld-linux-aarch64.so.1`) များ ကိုက်ညီရမည်။ Build ပြီးတိုင်း target ပေါ်တွင် တကယ် run စမ်းခြင်းကို မကျော်ပါနှင့်။
+
+## 15.12 Build Artifact ကို စစ်ဆေးသည့် Workflow <SectionRef section="15.12" />
+
+Build ပြီးတိုင်း binary ကို "run လို့ရတယ်" ဆိုရုံဖြင့် မပြီးပါ။ အောက်ပါ tool များဖြင့် artifact ကို စစ်ပါ-
+
+1. **`file prog`** — architecture, ELF type (executable/PIE/shared object), နှင့် stripped ဖြစ်/မဖြစ်။
+2. **`ldd prog`** — dynamic dependency နှင့် `not found` ဖြစ်နေသော library။
+3. **`readelf -d prog`** — `NEEDED`, `RPATH`, `RUNPATH` နှင့် `FLAGS` (PIE, BIND_NOW)။
+4. **`nm -D prog`** — exported/undefined dynamic symbol များ။
+5. **`objdump -d prog`** — entry point နှင့် disassembly ကို စစ်ရန်။
+6. **`size prog`** — text/data/bss အရွယ်အစား။
+7. **`sha256sum prog`** — artifact digest ကို မှတ်တမ်းတင်ရန်။
+8. **`checksec --file=prog`** — RELRO, stack canary, NX, PIE စသည့် hardening state။
+
+ဤစစ်ဆေးမှုများကို CI pipeline ထဲ ထည့်ပါက "build အောင်သော်လည်း deploy မရသော" binary များကို early ဖမ်းနိုင်သည်။ Artifact digest ကို release record ထဲ သိမ်းထားခြင်းက supply-chain verification အတွက် အခြေခံဖြစ်သည်။ ဤ workflow ကို release တစ်ခုစီတွင် မဖြစ်မနေ လုပ်ပါ။ `file`, `ldd`, `readelf`, `nm`, `objdump`, `size`, `sha256sum`, နှင့် `checksec` တို့ကို CI gate အဖြစ် သတ်မှတ်ပါ။
+
 ## Chapter 15 Summary (What to keep)
 
 - **C Build Pipeline (§15.1):** `.c` + `#include` (`-I`, `cpp`) → `cc -c` → `.o` object files → `ld` (`-L`, `-l`, `libc`) → ELF executable။ Missing header = `-I`; `undefined reference` = `-L` / `-l` (သို့ missing `.o`)။
