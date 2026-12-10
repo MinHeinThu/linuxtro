@@ -124,6 +124,110 @@ Rocky Linux 9/10 တွင် `podman` ကို `sudo dnf install -y podman` �
 
 ---
 
+## 17.4 Namespace Internals <SectionRef section="17.4" />
+
+Container ၏ အဓိကအခြေခံမှာ **<TermTooltip term="namespace" meaningMy="Process တစ်ခုက မြင်နိုင်သော system resource များကို သီးခြားခွဲထားပေးသော kernel feature။ PID, mount, network, user, UTS, IPC, cgroup, time စသည့် namespace အမျိုးအစားများ ရှိသည်။" sectionRef="17.4" />** ဖြစ်သည်။ Namespace တစ်ခုစီသည် resource အမျိုးအစားတစ်ခုကို isolate လုပ်ပြီး process တစ်ခုသည် namespace များစွာထဲ တစ်ပြိုင်နက် ပါဝင်နိုင်သည်။
+
+- **PID namespace:** Container ထဲရှိ process များက သီးခြား PID tree ကို မြင်သည်။ Container ၏ ပထမ process သည် PID 1 ဖြစ်ပြီး zombie များကို reap လုပ်ရန် တာဝန်ရှိသည်။ `--init` သည် တကယ့် init ကို ထည့်ပေးသည်။
+- **Mount namespace:** Mount point များကို သီးခြားခွဲထားသည်။ Container အတွင်း mount လုပ်ခြင်းက host mount table ကို မထိခိုက်ပါ။ Mount propagation (`shared`, `slave`, `private`) က ဘယ် mount က ဘယ်ဘက်သို့ ကူးမည်ကို ထိန်းချုပ်သည်။
+- **Network namespace:** Interface, routing table, firewall rule, socket များကို သီးခြားထားသည်။ `veth` pair ဖြင့် host နှင့် ချိတ်ဆက်ပြီး NAT/bridge ဖြင့် internet ပေးသည်။
+- **User namespace:** Container အတွင်း UID 0 (root) ကို host ပေါ်ရှိ unprivileged UID တစ်ခုသို့ map လုပ်နိုင်သည်။ ဤအချက်က rootless container ၏ အခြေခံဖြစ်ပြီး `/proc/self/uid_map` တွင် mapping ကို မြင်နိုင်သည်။
+- **UTS/IPC/time/cgroup namespace:** Hostname, SysV IPC, clock offset, နှင့် cgroup view ကို သီးခြားခွဲထားသည်။
+
+`unshare --pid --fork --mount-proc bash` ဖြင့် namespace အသစ် ဖန်တီးနိုင်ပြီး `nsenter -t <pid> -n` ဖြင့် ရှိပြီးသား namespace ထဲ ဝင်နိုင်သည်။ `lsns` က active namespace များကို ပြသည်။ Namespace သည် security boundary တစ်ခုတည်း မဟုတ်ပါ — capability, seccomp, SELinux, cgroup နှင့် kernel patch level များနှင့် တွဲဖက်မှသာ အားကောင်းသည်။
+
+## 17.5 Cgroups v2 နှင့် Resource Control <SectionRef section="17.5" />
+
+**<TermTooltip term="cgroup v2" meaningMy="Process အုပ်စုများကို တစ်ခုတည်းသော hierarchy အောက်တွင် စုစည်းပြီး CPU, memory, pids, I/O စသည့် resource ကို ကန့်သတ်/တိုင်းတာပေးသော kernel feature။ Rocky Linux 9/10 တွင် default ဖြစ်သည်။" sectionRef="17.5" />** တွင် controller များကို `/sys/fs/cgroup` အောက်ရှိ unified hierarchy ဖြင့် စီမံသည်။ Container runtime သည် container တစ်ခုစီအတွက် cgroup တစ်ခု ဖန်တီပြီး limit များကို ထို cgroup ထဲ ရေးသည်။
+
+- **CPU:** `cpu.max` တွင် quota/period (ဥပမာ `50000 100000` = 0.5 CPU) ကို သတ်မှတ်သည်။ `cpu.weight` က relative share ကို ထိန်းသည်။
+- **Memory:** `memory.max` သည် hard limit ဖြစ်ပြီး ကျော်လွန်ပါက OOM killer က process ကို သတ်နိုင်သည်။ `memory.high` က throttle လုပ်သည်။ `memory.events` တွင် `oom`, `oom_kill` count ကို ကြည့်နိုင်သည်။
+- **PIDs:** `pids.max` က process/thread အရေအတွက်ကို ကန့်သတ်ပြီး fork bomb ကို ကာကွယ်သည်။
+- **I/O:** `io.max` က device အလိုက် bandwidth/IOPS ကို ကန့်သတ်သည်။
+- **Systemd:** `systemd-run --user --scope -p MemoryMax=512M -p CPUQuota=50% command` ဖြင့် လက်တွေ့စမ်းနိုင်သည်။ `systemctl status` နှင့် `systemd-cgtop` က resource အသုံးပြုမှုကို ပြသည်။
+
+Limit များကို သတ်မှတ်ပြီးတိုင်း application ကို load စမ်းပြီး `memory.events` နှင့် `cpu.stat` ကို စစ်ပါ။ Limit ကို အလွန်တင်းကျပ်ထားပါက application သည် မလိုအပ်ဘဲ OOM/throttle ဖြစ်နိုင်သည်။
+
+## 17.6 OverlayFS နှင့် Image Layers <SectionRef section="17.6" />
+
+Container image သည် layer များစွာ ဖြင့် ဖွဲ့စည်းထားပြီး runtime တွင် **OverlayFS** ဖြင့် ပေါင်းစပ်ပြသည်။ `lowerdir` သည် read-only image layers များဖြစ်ပြီး `upperdir` သည် container ၏ ပြောင်းလဲမှုများကို သိမ်းသည်။ `workdir` သည် kernel ၏ internal work area ဖြစ်ပြီး `merged` သည် container မြင်ရသော ပေါင်းစပ်ထားသော filesystem ဖြစ်သည်။
+
+- **Copy-up:** ဖိုင်တစ်ခုကို ပြင်လိုက်ပါက lower layer မှ upper layer သို့ ကူးယူပြီးမှ ပြင်သည်။ ထို့ကြောင့် ကြီးမားသော ဖိုင်များကို ပြင်ခြင်းက နှေးနိုင်သည်။
+- **Whiteout:** ဖိုင်တစ်ခုကို ဖျက်လိုက်ပါက upper layer တွင် whiteout entry ဖန်တီးပြီး lower layer ဖိုင်ကို ဖုံးကွယ်သည်။
+- **Rootless:** Normal user အနေဖြင့် kernel OverlayFS ကို တိုက်ရိုက် မသုံးနိုင်ပါက `fuse-overlayfs` ကို သုံးသည်။
+- **စစ်ဆေးခြင်း:** `mount -t overlay overlay -o lowerdir=...,upperdir=...,workdir=... merged` ဖြင့် လက်တွေ့စမ်းနိုင်သည်။ `podman image tree`, `podman history`, နှင့် `podman inspect` က layer/digest ကို ပြသည်။
+
+Image layer များကို content-addressable digest ဖြင့် သိမ်းသဖြင့် တူညီသော layer ကို image များစွာ မျှဝေသုံးနိုင်သည်။ သို့သော် container ထဲ ရေးလိုက်သော data သည် upper layer တွင်သာ ရှိပြီး container ဖျက်လိုက်ပါက ပျောက်သွားသည် — persistent data အတွက် volume ကို သီးခြား သုံးရမည်။
+
+## 17.7 Container Isolation Boundary နှင့် Runtime ရွေးချယ်မှု <SectionRef section="17.7" />
+
+Container သည် VM ကဲ့သို့ hardware boundary မဟုတ်ဘဲ kernel feature များဖြင့် isolation လုပ်သည်။ ထို့ကြောင့် kernel exploit တစ်ခုက container မှ host သို့ ခုန်နိုင်သည်။ လုံခြုံမှုကို အလွှာလိုက် တည်ဆောက်ပါ-
+
+- **Capabilities:** Root အာဏာကို အပိုင်းပိုင်း ခွဲထားသည်။ `--cap-drop=ALL --cap-add=NET_BIND_SERVICE` ကဲ့သို့ လိုအပ်သလောက်သာ ပေးပါ။ `--privileged` ကို မသုံးပါနှင့်။
+- **Seccomp:** Syscall အလိုအလျောက် ပိတ်ထားသော default profile ကို သုံးပါ။ မလိုအပ်သော syscall များကို ပိတ်ထားခြင်းက attack surface ကို ကျဉ်းစေသည်။
+- **SELinux/AppArmor:** Rocky Linux တွင် SELinux label (`container_t`) က container ကို ကန့်သတ်သည်။ Volume များတွင် `:Z`/`:z` label ကို သုံးပါ။
+- **Rootless:** `podman` rootless mode က user namespace ဖြင့် host root ကို မပေးဘဲ container run စေသည်။ Docker socket ကို container ထဲ mount လုပ်ခြင်းက host root နှင့် ညီသဖြင့် အလွန်အန္တရာယ်များသည်။
+- **Runtime class:** ပိုမိုလုံခြုံလိုပါက gVisor သို့ Kata Containers ကဲ့သို့သော sandboxed runtime ကို သုံးနိုင်သည်။
+
+ရွေးချယ်မှု matrix — full VM သည် isolation အမြင့်ဆုံးဖြစ်သော်လည်း resource ပိုကုန်သည်; container သည် density နှင့် speed ကောင်းသော်လည်း shared kernel ဖြစ်သည်; `venv` သည် language dependency အတွက်သာ ဖြစ်ပြီး security isolation မဟုတ်ပါ။ Workload ၏ trust level နှင့် compliance လိုအပ်ချက်အပေါ် မူတည်၍ ရွေးပါ။
+
+## 17.8 KVM/QEMU နှင့် VM Internals <SectionRef section="17.8" />
+
+Linux တွင် hardware-assisted virtualization ကို **KVM** (Kernel-based Virtual Machine) က ပေးသည်။ KVM သည် `/dev/kvm` interface ဖြင့် CPU virtualization extension (Intel VT-x / AMD-V) ကို အသုံးပြုပြီး **QEMU** သည် device emulation, disk image, နှင့် VM lifecycle ကို စီမံသည်။
+
+- **virtio:** Guest နှင့် host ကြား I/O ကို မြန်ဆန်စေသော paravirtualized driver ဖြစ်သည်။ Disk (`virtio-blk`), network (`virtio-net`), နှင့် filesystem (`virtiofs`) များတွင် သုံးသည်။
+- **vhost/vhost-net:** Network packet ကို kernel ထဲတွင် တိုက်ရိုက် ကိုင်တွယ်သဖြင့် user-space context switch ကို လျှော့ချသည်။
+- **Snapshots & live migration:** Disk snapshot က VM state ကို သိမ်းပြီး live migration က service မရပ်ဘဲ VM ကို host တစ်ခုမှ တစ်ခုသို့ ရွှေ့သည်။ ဤအတွက် shared storage နှင့် network လိုအပ်သည်။
+- **cloud-init:** VM ပထမဆုံး boot တွင် user, SSH key, network, နှင့် package များကို metadata မှ configure လုပ်သည်။
+
+VM isolation သည် container ထက် ပိုခိုင်မာသော်လည်း memory နှင့် CPU overhead ပိုရှိသည်။ CPU pinning, hugepages, နှင့် SR-IOV ကဲ့သို့ optimization များက performance ကို မြှင့်နိုင်သည်။
+
+## 17.9 Container Network နှင့် Storage <SectionRef section="17.9" />
+
+Container network ကို runtime က `veth` pair, bridge, နှင့် NAT ဖြင့် ဖန်တီးသည်။ Docker ၏ default bridge (`docker0`) တွင် container များသည် private IP ရပြီး host မှ port publish (`-p 8080:80`) ဖြင့် ပြင်ပသို့ ဖွင့်သည်။ Rootless Podman တွင် `slirp4netns` သို့မဟုတ် `pasta` က user-space networking ကို ပေးသည်။
+
+- **CNI/NetworkPolicy:** Kubernetes တွင် CNI plugin (Calico, Cilium) က pod network ကို ပေးပြီး NetworkPolicy က ingress/egress ကို ကန့်သတ်သည်။ Default-deny policy ဖြင့် စတင်ပါ။
+- **DNS:** Container တစ်ခုသည် အခြား container ကို service name ဖြင့် ရှာနိုင်ရန် embedded DNS server လိုအပ်သည်။ `/etc/resolv.conf` နှင့် `ndots` setting ကို စစ်ပါ။
+- **Volumes:** Named volume သည် runtime က စီမံသော persistent storage ဖြစ်ပြီး bind mount သည် host path ကို တိုက်ရိုက် ချိတ်သည်။ `tmpfs` သည် memory-only ဖြစ်ပြီး container ပိတ်လျှင် ပျောက်သည်။
+- **Storage driver:** OverlayFS သည် default ဖြစ်ပြီး rootless တွင် `fuse-overlayfs` ကို သုံးနိုင်သည်။ `podman info` က storage driver ကို ပြသည်။
+
+Network/storage ပြဿနာများတွင် `ip addr`, `ip route`, `ss -tuln`, `podman inspect`, နှင့် `podman logs` ကို အဆင့်လိုက် စစ်ပါ။ Container ထဲမှ host သို့ ချိတ်ဆက်ရန် `host.containers.internal`/`host.docker.internal` ကို သုံးနိုင်သော်လည်း production တွင် service discovery ကို ပိုနှစ်သက်ပါ။
+
+## 17.10 Image Supply Chain နှင့် Runtime Hardening <SectionRef section="17.10" />
+
+Container လုံခြုံရေးသည် runtime isolation တစ်ခုတည်းဖြင့် မပြီးပါ။ Image ထဲ ပါဝင်သော package, build provenance, နှင့် deployment policy များကိုပါ စီမံရသည်။
+
+- **Digest pinning:** `image:latest` အစား `image@sha256:<digest>` ဖြင့် သတ်မှတ်ပါ။ Tag ကို ပြောင်းလဲနိုင်သော်လည်း digest သည် immutable ဖြစ်သည်။
+- **Scanning:** `trivy image <image>`, `grype`, သို့ `podman scan` ဖြင့် CVE ကို စစ်ပါ။ CI တွင် critical/high CVE ရှိပါက build ကို ပိတ်ပါ။
+- **SBOM & signing:** `syft` ဖြင့် SBOM ဖန်တီးပြီး `cosign sign`/`cosign verify` ဖြင့် image ကို လက်မှတ်ထိုးပါ။ Admission controller က verified image များကိုသာ လက်ခံသည်။
+- **Minimal base:** Distroless သို့ UBI minimal ကို သုံးပြီး shell/package manager မလိုအပ်ဘဲ မထည့်ပါနှင့်။ Attack surface နှင့် image size ကို လျှော့ချသည်။
+- **Runtime flags:** `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, non-root `USER`, နှင့် seccomp profile ကို သုံးပါ။
+- **Secrets:** Image layer ထဲ secret မထည့်ပါနှင့်။ BuildKit secret mount, runtime secret, သို့ external secret manager ကို သုံးပါ။
+
+Deployment တွင် policy as code (Kyverno/OPA Gatekeeper) ဖြင့် privileged, latest tag, root user, နှင့် hostPath mount များကို ပိတ်နိုင်သည်။ ဤအလွှာများ ပေါင်းစပ်မှသာ container platform ကို production တွင် ယုံကြည်စိတ်ချနိုင်မည်။
+
+## 17.11 Virtualization ရွေးချယ်မှုနှင့် Performance <SectionRef section="17.11" />
+
+VM, container, နှင့် runtime virtualization ကို တစ်ခုတည်း အဖြေအဖြစ် မမြင်ပါနှင့်။ ရွေးချယ်မှုကို isolation, density, startup time, နှင့် operational complexity အပေါ် မူတည်ပါ။
+
+- **Full VM:** အမြင့်ဆုံး isolation၊ အခြား OS kernel run နိုင်ခြင်း၊ snapshot/migration ကောင်းခြင်း။ သို့သော် memory/CPU overhead နှင့် boot time ပိုများသည်။
+- **Container:** မြန်ဆန်သော start, မြင့်မားသော density, CI/CD နှင့် microservices အတွက် သင့်တော်သည်။ သို့သော် shared kernel ဖြစ်သဖြင့် multi-tenant untrusted workload အတွက် sandboxed runtime လိုအပ်နိုင်သည်။
+- **Runtime venv:** Language dependency isolation အတွက်သာ ဖြစ်ပြီး process/network isolation မဟုတ်ပါ။
+- **Performance:** VM တွင် CPU pinning, hugepages, virtio, နှင့် SR-IOV ကို စစ်ပါ။ Container တွင် cgroup limit, overlay copy-up, နှင့် network path ကို စစ်ပါ။ Benchmark ကို တူညီသော workload ဖြင့် လုပ်ပါ။
+
+Production တွင် workload တစ်ခုစီ၏ trust boundary ကို သတ်မှတ်ပြီး သင့်လျော်သော runtime ကို ရွေးပါ။ လုံခြုံရေးနှင့် performance ကို တိုင်းတာပြီးမှ ဆုံးဖြတ်ခြင်းက ခန့်မှန်းချက်ထက် ပိုစိတ်ချရသည်။
+
+## 17.12 Rootless Podman Workflow <SectionRef section="17.12" />
+
+Rocky Linux တွင် rootless Podman ကို daily workflow အဖြစ် သုံးနိုင်သည်။ `podman info` က rootless mode, storage driver, နှင့် cgroup version ကို ပြသည်။ `podman unshare` ဖြင့် user namespace ထဲ ဝင်ပြီး subuid/subgid mapping ကို စစ်နိုင်သည်။
+
+- **Volume ownership:** Bind mount လုပ်သော host directory တွင် container UID နှင့် host UID မကိုက်ပါက `--userns=keep-id` သို့ `:Z` SELinux label ကို သုံးပါ။
+- **User service:** `loginctl enable-linger $USER` ဖြင့် login မလုပ်ထားလည်း user service များ run စေနိုင်သည်။ `systemctl --user enable --now container.service` ဖြင့် container ကို boot တွင် စတင်နိုင်သည်။
+- **Quadlet:** `~/.config/containers/systemd/foo.container` ဖိုင်ဖြင့် systemd user service ကို declarative အနေဖြင့် သတ်မှတ်နိုင်သည်။
+- **Networking:** Rootless တွင် `slirp4netns`/`pasta` ကို သုံးပြီး port < 1024 ကို bind လုပ်ရန် `net.ipv4.ip_unprivileged_port_start` ကို ချိန်ညှိရသည်။
+
+Rootless သည် host root ကို မပေးသဖြင့် လုံခြုံမှု ပိုကောင်းသော်လည်း networking, volume permission, နှင့် cgroup delegation ကဲ့သို့ အချက်များကို ကြိုတင် စစ်ဆေးရမည်။ ပြဿနာဖြစ်ပါက `podman info`, `podman unshare cat /proc/self/uid_map`, နှင့် `journalctl --user -u container.service` ကို အစဉ်လိုက် စစ်ပါ။ ထို့ကြောင့် rootless workflow ကို စတင်မီ user namespace နှင့် cgroup delegation ကို သေချာစစ်ဆေးထားပါ။ ဤအချက်များကို မစစ်ဆေးဘဲ run ပါက container သည် host resource ကို မမြင်နိုင်ဘဲ ပျက်ကွက်နိုင်သည်။ Namespace, cgroup, OverlayFS, rootless, နှင့် networking တို့ကို တစ်စုတစ်စည်း စစ်ဆေးပါ။ ထို့ကြောင့် ဤစစ်ဆေးမှုကို အမြဲ ပြုလုပ်ပါ။ ၎င်းသည် အလွန်အရေးကြီးသည်။ ဤအချက်ကို အမြဲ မမေ့ပါနှင့်။
+
 ## Chapter 17 Summary (What to keep)
 
 - **VMs & Hypervisors (§17.1):** System VM = full Guest OS + Guest Kernel; Type 1 bare-metal (Xen/KVM/Cloud) vs Type 2 hosted (VirtualBox); paravirtualization (`/dev/xvd`, `virtio`) + CPU VT-x/AMD-V hardware assist။
