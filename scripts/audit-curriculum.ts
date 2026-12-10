@@ -60,6 +60,14 @@ const LEVEL_FLOORS: Record<CourseLevel, Floors> = {
   Advanced: { words: 2500, h3: 7, labs: 3, steps: 7, quizzes: 8 },
 };
 
+/**
+ * Common commands that change persistent state. A dangerous lab step only
+ * needs a cleanup when it actually mutates the VM (or stages state via setup).
+ * Read-only root commands such as `sudo journalctl` do not.
+ */
+const STATEFUL_COMMAND_RE =
+  /\b(?:mkdir|rmdir|mount|umount|systemctl\s+(?:start|stop|restart|reload|enable|disable|mask|unmask)|useradd|groupadd|usermod|groupdel|userdel|dnf\s+(?:install|remove|update)|apt(?:-get)?\s+(?:install|remove)|sed\s+-i|tee|rm\s+|cp\s+|mv\s+|chmod|chown|ln\s+-s|touch|dd\s+|mkfs|pvcreate|vgcreate|lvcreate|podman\s+(?:run|create|rm)|docker\s+(?:run|create|rm)|ip\s+(?:link|addr|netns)|firewall-cmd|semanage|restorecon|setenforce)/;
+
 const ORIENTATION_FLOORS: Floors = {
   words: 1000,
   h3: 3,
@@ -347,7 +355,8 @@ function auditChapterFiles(
           }
           if (
             (step.risk === "needs-root" || step.risk === "loop-device-only") &&
-            step.cleanup.length === 0
+            step.cleanup.length === 0 &&
+            (Boolean(step.setup) || STATEFUL_COMMAND_RE.test(step.command))
           ) {
             issues.push(
               issue("error", "CLEANUP", `${tag}/${step.id}: non-safe step has no cleanup.`)
