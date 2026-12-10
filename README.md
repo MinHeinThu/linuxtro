@@ -13,7 +13,7 @@ Static interactive study platform built for deep, hands-on engineering mastery i
 
 ## Single Source of Truth — Tech Stack & Architecture
 
-Aligned with [AGENTS.md](./AGENTS.md), [package.json](./package.json), [preview.html](./preview.html), and [src/styles/tokens.css](./src/styles/tokens.css):
+The current runtime/build/design implementation is aligned with [package.json](./package.json), [preview.html](./preview.html), and [src/styles/tokens.css](./src/styles/tokens.css). The **target book-first architecture, chapter map, depth floors, and migration plan** are defined in [AGENTS.md](./AGENTS.md) (v4); the curriculum overview below describes the current implementation until each course is migrated. Current stack:
 
 - **Runtime & Build:** Node `>=22` (`.nvmrc` = `22`), Vite 6, React 19, TypeScript (strict), MDX (`@mdx-js/rollup`, `@mdx-js/react`), `react-router-dom` (`HashRouter`)
 - **2D Visualizations & Animations:** Custom Designed-to-Scale `DiagramStage` (architectural block SVGs + `StepPlayer` keyboard/reduced-motion playback). **No `framer-motion` dependency.**
@@ -24,9 +24,9 @@ Aligned with [AGENTS.md](./AGENTS.md), [package.json](./package.json), [preview.
 
 ---
 
-## Curriculum Overview (10 Courses · 12 English Mock Exams)
+## Curriculum Overview (current implementation · target map in [AGENTS.md](./AGENTS.md) §3)
 
-1. **01. Linux** (`ch00`–`ch17`, 417 concepts, 139 labs, 342 quizzes, 3 Mock Exams)
+1. **01. Linux** (`ch00`–`ch17`, 417 concepts, 139 labs, 348 quizzes, 3 Mock Exams)
 2. **02. Git** (`gitCourse.tsx` + 1 Mock Exam)
 3. **03. Docker & Podman** (`dockerCourse.tsx` + 1 Mock Exam)
 4. **04. CI/CD & Supply-Chain Security** (`cicdCourse.tsx` + 1 Mock Exam)
@@ -36,6 +36,8 @@ Aligned with [AGENTS.md](./AGENTS.md), [package.json](./package.json), [preview.
 8. **08. SRE & Observability** (`sreCourse.tsx` + 1 Mock Exam)
 9. **09. Go** (Core Chapters 1–18 from Go 1.24 book + Supplementary Chapter 19 Clean Code & Refactoring Lab + 1 Mock Exam)
 10. **10. Capstone** (Milestones C1–C6 + 1 Cold-Fix Mock Exam)
+
+> **Migration note:** the list above is the current track-based implementation. AGENTS.md v4 replaces tracks with book chapters (Pro Git 10, Container Security 16, Continuous Delivery Pipelines 20, SAA-C03 16, Terraform 10, Kubernetes 16, Becoming SRE 18, Go 19 + orientation), adds Beginner/Intermediate/Advanced level bands, and requires 3 performance-based exams per course. Do not add new track modules; migrate one course at a time per AGENTS.md §9.
 
 ---
 
