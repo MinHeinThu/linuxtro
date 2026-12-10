@@ -7,6 +7,7 @@ import gitRaw from "./git-book/exams.json";
 import goRaw from "./go-book/exams.json";
 import iacRaw from "./iac-book/exams.json";
 import k8sRaw from "./k8s-book/exams.json";
+import linuxRaw from "./linux-book/exams.json";
 import sreRaw from "./sre-book/exams.json";
 
 /**
@@ -17,6 +18,7 @@ import sreRaw from "./sre-book/exams.json";
  * marks them as TODO until each course is migrated to ≥3 milestones.
  */
 const RAW_EXAMS: readonly unknown[] = [
+  linuxRaw,
   gitRaw,
   dockerRaw,
   cicdRaw,

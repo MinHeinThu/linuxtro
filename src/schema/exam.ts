@@ -47,6 +47,9 @@ export const ExamMilestone = z
     setupCmd: z.string().min(1), // stages the broken state
     verifyCmd: z.string().min(1), // end-state inspection the learner runs
     gates: z.array(ExamGate).min(1),
+    /** Chapter codes this milestone assesses (required for migrated courses). */
+    chapterRefs: z.array(z.string().min(1)).optional(),
+    roleOutcomeMy: z.string().min(1).optional(),
     points: z.number().int().positive(),
     cleanup: z.array(z.string()).default([]),
     beyondBook: z.boolean().default(false),
@@ -70,6 +73,12 @@ export const PracticalExam = z
     overviewMy: z.string().min(1),
     brokenStateMy: z.string().min(1),
     setupCmd: z.string().min(1),
+    /** Practical exam coverage metadata (required for migrated courses). */
+    level: z
+      .enum(["Beginner", "Intermediate", "Advanced", "Comprehensive"])
+      .optional(),
+    chapterRefs: z.array(z.string().min(1)).optional(),
+    roleTags: z.array(z.string().min(1)).optional(),
     milestones: z.array(ExamMilestone).min(2),
     cleanup: z.array(z.string()).default([]),
     safetyNoteMy: z.string().optional(),

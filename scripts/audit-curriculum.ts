@@ -5,6 +5,7 @@ import { COURSE_MANIFESTS } from "../src/curriculum/index";
 import {
   ExamsFile,
   LabsFile,
+  LinuxObjectives,
   QuizFile,
   type ChapterEntry,
   type CourseManifest,
@@ -500,7 +501,143 @@ function auditExams(
     }
   }
 
+  if (hard) {
+    const chapterCodes = new Set(manifest.chapters.map((chapter) => chapter.code));
+    const coreChapters = manifest.chapters.filter(
+      (chapter) => chapter.kind === "book-chapter"
+    );
+    const covered = new Set<string>();
+
+    for (const exam of parsed.data) {
+      if (!exam.level) {
+        issues.push(
+          issue("error", "EXAM_LEVEL", `${manifest.id}/${exam.code}: missing level.`)
+        );
+      }
+      if (!exam.roleTags || exam.roleTags.length === 0) {
+        issues.push(
+          issue("error", "EXAM_ROLES", `${manifest.id}/${exam.code}: missing roleTags.`)
+        );
+      }
+      if (!exam.chapterRefs || exam.chapterRefs.length === 0) {
+        issues.push(
+          issue("error", "EXAM_CHAPTERS", `${manifest.id}/${exam.code}: missing chapterRefs.`)
+        );
+      } else {
+        for (const code of exam.chapterRefs) {
+          if (!chapterCodes.has(code)) {
+            issues.push(
+              issue("error", "EXAM_CHAPTER_REF", `${manifest.id}/${exam.code}: unknown chapterRef "${code}".`)
+            );
+          } else {
+            covered.add(code);
+          }
+        }
+      }
+      for (const milestone of exam.milestones) {
+        if (!milestone.chapterRefs || milestone.chapterRefs.length === 0) {
+          issues.push(
+            issue("error", "EXAM_MILESTONE_CHAPTERS", `${manifest.id}/${exam.code}/${milestone.id}: missing chapterRefs.`)
+          );
+        }
+      }
+      if (manifest.id === "linux") {
+        const points = exam.milestones.reduce((acc, m) => acc + m.points, 0);
+        if (points < 300) {
+          issues.push(
+            issue("error", "EXAM_POINTS", `${manifest.id}/${exam.code}: ${points} points; Linux exams need 300.`)
+          );
+        }
+        if (exam.durationMinutes < 180) {
+          issues.push(
+            issue("error", "EXAM_DURATION", `${manifest.id}/${exam.code}: ${exam.durationMinutes} min; Linux exams need 180.`)
+          );
+        }
+      }
+    }
+
+    if (manifest.id === "linux") {
+      const required = Math.ceil(coreChapters.length * 0.8);
+      if (covered.size < required) {
+        issues.push(
+          issue(
+            "error",
+            "EXAM_COVERAGE",
+            `${manifest.id}: exams cover ${covered.size}/${coreChapters.length} core chapters; need ${required}.`
+          )
+        );
+      }
+      for (const band of manifest.levelBands) {
+        const bandChapters = coreChapters.filter((chapter) => chapter.level === band.level);
+        if (!bandChapters.some((chapter) => covered.has(chapter.code))) {
+          issues.push(
+            issue(
+              "error",
+              "EXAM_BAND_COVERAGE",
+              `${manifest.id}: no exam covers the ${band.level} band.`
+            )
+          );
+        }
+      }
+    }
+  }
+
   return { issues, examCount: parsed.data.length };
+}
+
+/**
+ * RHCSA/RHCE objective matrix audit. Every domain must point at a real
+ * chapter, a real lab, and a real exam gate.
+ */
+function auditLinuxObjectives(
+  root: string,
+  manifest: CourseManifest,
+  exams: ReturnType<typeof ExamsFile.parse>
+): AuditIssue[] {
+  const issues: AuditIssue[] = [];
+  const objectivesPath = path.resolve(root, "src/curriculum/linux-objectives.json");
+  if (!fs.existsSync(objectivesPath)) {
+    return [issue("error", "LINUX_OBJECTIVES", "src/curriculum/linux-objectives.json is missing.")];
+  }
+  const parsed = LinuxObjectives.safeParse(readJson(objectivesPath));
+  if (!parsed.success) {
+    return [issue("error", "LINUX_OBJECTIVES_SCHEMA", parsed.error.message)];
+  }
+
+  const chapterCodes = new Set(manifest.chapters.map((chapter) => chapter.code));
+  const labIds = new Set<string>();
+  for (const chapter of manifest.chapters) {
+    const labsPath = path.resolve(root, chapter.dir, "labs.json");
+    if (!fs.existsSync(labsPath)) continue;
+    const labs = LabsFile.safeParse(readJson(labsPath));
+    if (!labs.success) continue;
+    for (const lab of labs.data) labIds.add(lab.id);
+  }
+  const gateKeys = new Set<string>();
+  for (const exam of exams) {
+    for (const milestone of exam.milestones) {
+      for (const gate of milestone.gates) gateKeys.add(`${exam.id}/${gate.id}`);
+    }
+  }
+
+  for (const domain of parsed.data.domains) {
+    for (const code of domain.chapterRefs) {
+      if (!chapterCodes.has(code)) {
+        issues.push(issue("error", "OBJ_CHAPTER", `Objective ${domain.id}: unknown chapter "${code}".`));
+      }
+    }
+    for (const labId of domain.labRefs) {
+      if (!labIds.has(labId)) {
+        issues.push(issue("error", "OBJ_LAB", `Objective ${domain.id}: unknown lab "${labId}".`));
+      }
+    }
+    for (const gateRef of domain.examGateRefs) {
+      if (!gateKeys.has(gateRef)) {
+        issues.push(issue("error", "OBJ_GATE", `Objective ${domain.id}: unknown exam gate "${gateRef}".`));
+      }
+    }
+  }
+  return issues;
 }
 
 /**
@@ -549,6 +686,16 @@ export function auditCourse(
 
   const examAudit = auditExams(root, manifest);
   issues.push(...examAudit.issues);
+
+  if (manifest.id === "linux" && manifest.status === "migrated") {
+    const examsPath = path.resolve(root, manifest.examsFile);
+    const parsedExams = fs.existsSync(examsPath)
+      ? ExamsFile.safeParse(readJson(examsPath))
+      : undefined;
+    if (parsedExams?.success) {
+      issues.push(...auditLinuxObjectives(root, manifest, parsedExams.data));
+    }
+  }
 
   return {
     manifest,

@@ -8,9 +8,9 @@ import {
 } from "../exams";
 
 describe("practical exam registry", () => {
-  it("loads all 27 standalone exams", () => {
-    expect(PRACTICAL_EXAMS).toHaveLength(27);
-    expect(new Set(PRACTICAL_EXAMS.map((exam) => exam.id)).size).toBe(27);
+  it("loads all 30 standalone exams", () => {
+    expect(PRACTICAL_EXAMS).toHaveLength(30);
+    expect(new Set(PRACTICAL_EXAMS.map((exam) => exam.id)).size).toBe(30);
   });
 
   it("groups exams by every non-Linux course", () => {
@@ -18,9 +18,9 @@ describe("practical exam registry", () => {
     for (const exam of PRACTICAL_EXAMS) {
       expect(courseIds).toContain(exam.courseId);
     }
-    expect(PRACTICAL_EXAMS_BY_COURSE.size).toBe(9);
+    expect(PRACTICAL_EXAMS_BY_COURSE.size).toBe(10);
     expect(getPracticalExams("git")).toHaveLength(3);
-    expect(getPracticalExams("linux")).toEqual([]);
+    expect(getPracticalExams("linux")).toHaveLength(3);
   });
 
   it("keeps every existing exam end-state graded (no MCQ/solution fields)", () => {

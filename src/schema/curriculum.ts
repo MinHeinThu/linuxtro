@@ -252,3 +252,27 @@ export type CourseManifest = z.infer<typeof CourseManifest>;
 
 export const CourseManifestFile = z.array(CourseManifest);
 export type CourseManifestFile = z.infer<typeof CourseManifestFile>;
+
+/**
+ * RHCSA/RHCE objective matrix for the Linux course. Each domain must map to
+ * real chapters, real labs, and real exam gates; the audit hard-fails on
+ * orphans once Linux is `migrated`.
+ */
+export const LinuxObjective = z
+  .object({
+    id: z.string().min(1),
+    titleEn: z.string().min(1),
+    chapterRefs: z.array(z.string().min(1)).min(1),
+    labRefs: z.array(z.string().min(1)).min(1),
+    examGateRefs: z.array(z.string().min(1)).min(1),
+  })
+  .strict();
+export type LinuxObjective = z.infer<typeof LinuxObjective>;
+
+export const LinuxObjectives = z
+  .object({
+    courseId: z.literal("linux"),
+    domains: z.array(LinuxObjective).length(10),
+  })
+  .strict();
+export type LinuxObjectives = z.infer<typeof LinuxObjectives>;

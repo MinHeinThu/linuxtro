@@ -202,7 +202,7 @@ export function ChapterSidebar({
             })}
             <li style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
               <NavLink
-                to="/exams?mode=practical"
+                to="/exams?mode=practical&course=linux"
                 onClick={onSelectChapter}
                 className="sidebar-item"
               >
