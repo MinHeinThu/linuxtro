@@ -152,6 +152,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     summaryMy: "`origin/main` ကဲ့သို့သော remote-tracking ref သည် နောက်ဆုံး fetch လုပ်ချိန် remote state ကို ပြပြီး `-u` ဖြင့် upstream သတ်မှတ်ခြင်း။",
   },
   {
+    id: "git.distributed.fork-upstream",
+    courseId: "git",
+    moduleCode: "G.5",
+    titleEn: "Fork, Upstream, and Pull Request Collaboration",
+    summaryMy: "`origin` (သင့် fork) နှင့် `upstream` (မူရင်း) ကို ခွဲခြားပြီး fork sync, feature branch, နှင့် PR review လုပ်ခြင်း။",
+  },
+  {
+    id: "git.distributed.patch-workflow",
+    courseId: "git",
+    moduleCode: "G.5",
+    titleEn: "Patch-Based Contribution (format-patch/am/request-pull)",
+    summaryMy: "`git format-patch` ဖြင့် commit ကို patch ဖိုင်အဖြစ် ထုတ်ပြီး `git am` ဖြင့် apply လုပ်ကာ `git request-pull` ဖြင့် summary ပေးခြင်း။",
+  },
+  {
+    id: "git.distributed.maintainer",
+    courseId: "git",
+    moduleCode: "G.5",
+    titleEn: "Maintainer Integration and Release Workflow",
+    summaryMy: "Contributor branch/patch ကို စစ်ဆေးပေါင်းစည်းခြင်း၊ signed tag/release notes ထုတ်ခြင်း၊ နှင့် backport စီမံခြင်း။",
+  },
+  {
     id: "git.recovery.reflog",
     courseId: "git",
     moduleCode: "G.5",
