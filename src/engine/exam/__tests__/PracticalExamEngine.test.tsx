@@ -1,11 +1,16 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { PracticalExam } from "../../../schema";
 import { evaluateExamGate, evaluateMilestone, scoreExam } from "../ExamEvaluator";
 import { PracticalExamEngine } from "../PracticalExamEngine";
+import { useProgressStore } from "../../store/progressStore";
 
 afterEach(() => {
   cleanup();
+});
+
+beforeEach(() => {
+  useProgressStore.getState().resetProgress();
 });
 
 const exam: PracticalExam = {
@@ -175,4 +180,24 @@ describe("PracticalExamEngine", () => {
     fireEvent.click(submit);
     expect(screen.getByTestId("exam-score-panel")).toHaveTextContent("PASS");
   });
+  it("records the exam start and allows a partial attempt to fail honestly", () => {
+    render(<PracticalExamEngine exam={exam} />);
+
+    expect(
+      useProgressStore.getState().exams[exam.id]?.startedAt
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Submit & Grade Exam/ }));
+
+    expect(screen.getByTestId("exam-score-panel")).toHaveTextContent("0%");
+    expect(screen.getByTestId("exam-score-panel")).toHaveTextContent(
+      "BELOW THRESHOLD"
+    );
+
+    const progress = useProgressStore.getState().exams[exam.id];
+    expect(progress?.score).toBe(0);
+    expect(progress?.passed).toBe(false);
+    expect(progress?.submittedAt).toBeTruthy();
+  });
+
 });

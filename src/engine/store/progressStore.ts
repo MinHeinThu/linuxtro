@@ -39,7 +39,41 @@ export const PreflightSnapshotSchema = z.object({
 });
 export type PreflightSnapshot = z.infer<typeof PreflightSnapshotSchema>;
 
+export const ChapterProgressSchema = z.object({
+  read: z.boolean().default(false),
+  labsPassed: z.array(z.string()).default([]),
+  quizScore: z.number().min(0).max(100).default(0),
+  completedAt: z.string().optional(),
+  updatedAt: z.string(),
+});
+export type ChapterProgress = z.infer<typeof ChapterProgressSchema>;
+
+export const ExamProgressSchema = z.object({
+  startedAt: z.string().optional(),
+  submittedAt: z.string().optional(),
+  score: z.number().min(0).max(100).default(0),
+  passed: z.boolean().default(false),
+  updatedAt: z.string(),
+});
+export type ExamProgress = z.infer<typeof ExamProgressSchema>;
+
+/**
+ * v2 adds book-chapter and practical-exam progress (AGENTS.md v4 §8.5).
+ * v1 snapshots remain importable; missing maps are filled with `{}`.
+ */
 export const ProgressSnapshotSchema = z.object({
+  version: z.literal(2),
+  exportedAt: z.string().optional(),
+  completedConcepts: z.record(z.string(), z.boolean()),
+  labSteps: z.record(z.string(), LabStepProgressSchema),
+  quizHistory: z.record(z.string(), QuizHistoryEntrySchema),
+  preflight: PreflightSnapshotSchema.nullable(),
+  chapters: z.record(z.string(), ChapterProgressSchema),
+  exams: z.record(z.string(), ExamProgressSchema),
+});
+export type ProgressSnapshot = z.infer<typeof ProgressSnapshotSchema>;
+
+export const LegacyProgressSnapshotSchemaV1 = z.object({
   version: z.literal(1),
   exportedAt: z.string().optional(),
   completedConcepts: z.record(z.string(), z.boolean()),
@@ -47,13 +81,20 @@ export const ProgressSnapshotSchema = z.object({
   quizHistory: z.record(z.string(), QuizHistoryEntrySchema),
   preflight: PreflightSnapshotSchema.nullable(),
 });
-export type ProgressSnapshot = z.infer<typeof ProgressSnapshotSchema>;
+export type LegacyProgressSnapshotV1 = z.infer<
+  typeof LegacyProgressSnapshotSchemaV1
+>;
 
-export interface ProgressState {
+export interface ProgressData {
   completedConcepts: Record<string, boolean>;
   labSteps: Record<string, LabStepProgress>;
   quizHistory: Record<string, QuizHistoryEntry>;
   preflight: PreflightSnapshot | null;
+  chapters: Record<string, ChapterProgress>;
+  exams: Record<string, ExamProgress>;
+}
+
+export interface ProgressState extends ProgressData {
 
   markConceptCompleted: (conceptId: string, done?: boolean) => void;
   recordLabStep: (
@@ -68,6 +109,16 @@ export interface ProgressState {
     courseId?: ProgressCourseId
   ) => void;
   setPreflight: (snapshot: PreflightSnapshot) => void;
+  recordChapterRead: (chapterKey: string, read?: boolean) => void;
+  recordChapterLabPassed: (
+    chapterKey: string,
+    stepId: string,
+    passed?: boolean
+  ) => void;
+  recordChapterQuizScore: (chapterKey: string, score: number) => void;
+  markChapterCompleted: (chapterKey: string, completed?: boolean) => void;
+  recordExamStart: (examId: string) => void;
+  recordExamResult: (examId: string, score: number, passed: boolean) => void;
   getDueReviewQuestionIds: (now?: Date, courseId?: ProgressCourseId) => string[];
   getWeakConceptIds: (courseId?: ProgressCourseId) => string[];
   getWeakConceptsByCourse: () => Record<ProgressCourseId, string[]>;
@@ -94,6 +145,71 @@ function nextInterval(
   return 7;
 }
 
+/**
+ * Stable key for a book chapter across courses, e.g. "git:G.3".
+ */
+export function chapterProgressKey(
+  courseId: string,
+  chapterCode: string
+): string {
+  return `${courseId}:${chapterCode}`;
+}
+
+function emptyChapter(now: string): ChapterProgress {
+  return {
+    read: false,
+    labsPassed: [],
+    quizScore: 0,
+    updatedAt: now,
+  };
+}
+
+function emptyExam(now: string): ExamProgress {
+  return {
+    score: 0,
+    passed: false,
+    updatedAt: now,
+  };
+}
+
+function clampScore(score: number): number {
+  return Math.min(100, Math.max(0, Math.round(score)));
+}
+
+/**
+ * Chapter completion rule (AGENTS.md v4 §8.5):
+ * explanation read + every required lab gate passed + quiz >= 80%.
+ */
+export function isChapterComplete(
+  progress: ChapterProgress | undefined,
+  requiredLabStepIds: readonly string[]
+): boolean {
+  if (!progress) return false;
+  return (
+    progress.read &&
+    progress.quizScore >= 80 &&
+    requiredLabStepIds.every((stepId) => progress.labsPassed.includes(stepId))
+  );
+}
+
+/**
+ * Fills missing v1 persisted fields so adding chapters/exams never wipes
+ * existing learner progress.
+ */
+function normalizeProgressData(raw: unknown): ProgressData {
+  const value = (
+    raw && typeof raw === "object" ? raw : {}
+  ) as Partial<ProgressData>;
+  return {
+    completedConcepts: value.completedConcepts ?? {},
+    labSteps: value.labSteps ?? {},
+    quizHistory: value.quizHistory ?? {},
+    preflight: value.preflight ?? null,
+    chapters: value.chapters ?? {},
+    exams: value.exams ?? {},
+  };
+}
+
 export const useProgressStore = create<ProgressState>()(
   persist(
     (set, get) => ({
@@ -101,6 +217,8 @@ export const useProgressStore = create<ProgressState>()(
       labSteps: {},
       quizHistory: {},
       preflight: null,
+      chapters: {},
+      exams: {},
 
       markConceptCompleted: (conceptId, done = true) =>
         set((state) => ({
@@ -120,6 +238,108 @@ export const useProgressStore = create<ProgressState>()(
             },
           },
         })),
+
+      recordChapterRead: (chapterKey, read = true) =>
+        set((state) => {
+          const now = new Date().toISOString();
+          const prev = state.chapters[chapterKey] ?? emptyChapter(now);
+          return {
+            chapters: {
+              ...state.chapters,
+              [chapterKey]: {
+                ...prev,
+                read,
+                completedAt: read ? prev.completedAt : undefined,
+                updatedAt: now,
+              },
+            },
+          };
+        }),
+
+      recordChapterLabPassed: (chapterKey, stepId, passed = true) =>
+        set((state) => {
+          const now = new Date().toISOString();
+          const prev = state.chapters[chapterKey] ?? emptyChapter(now);
+          const labsPassed = passed
+            ? Array.from(new Set([...prev.labsPassed, stepId]))
+            : prev.labsPassed.filter((id) => id !== stepId);
+          return {
+            chapters: {
+              ...state.chapters,
+              [chapterKey]: {
+                ...prev,
+                labsPassed,
+                updatedAt: now,
+              },
+            },
+          };
+        }),
+
+      recordChapterQuizScore: (chapterKey, score) =>
+        set((state) => {
+          const now = new Date().toISOString();
+          const prev = state.chapters[chapterKey] ?? emptyChapter(now);
+          return {
+            chapters: {
+              ...state.chapters,
+              [chapterKey]: {
+                ...prev,
+                quizScore: Math.max(prev.quizScore, clampScore(score)),
+                updatedAt: now,
+              },
+            },
+          };
+        }),
+
+      markChapterCompleted: (chapterKey, completed = true) =>
+        set((state) => {
+          const now = new Date().toISOString();
+          const prev = state.chapters[chapterKey] ?? emptyChapter(now);
+          return {
+            chapters: {
+              ...state.chapters,
+              [chapterKey]: {
+                ...prev,
+                completedAt: completed ? now : undefined,
+                updatedAt: now,
+              },
+            },
+          };
+        }),
+
+      recordExamStart: (examId) =>
+        set((state) => {
+          const now = new Date().toISOString();
+          const prev = state.exams[examId] ?? emptyExam(now);
+          return {
+            exams: {
+              ...state.exams,
+              [examId]: {
+                ...prev,
+                startedAt: prev.startedAt ?? now,
+                updatedAt: now,
+              },
+            },
+          };
+        }),
+
+      recordExamResult: (examId, score, passed) =>
+        set((state) => {
+          const now = new Date().toISOString();
+          const prev = state.exams[examId] ?? emptyExam(now);
+          return {
+            exams: {
+              ...state.exams,
+              [examId]: {
+                ...prev,
+                submittedAt: now,
+                score: clampScore(score),
+                passed,
+                updatedAt: now,
+              },
+            },
+          };
+        }),
 
       recordQuizResult: (
         questionId,
@@ -225,14 +445,23 @@ export const useProgressStore = create<ProgressState>()(
       },
 
       exportProgressJson: () => {
-        const { completedConcepts, labSteps, quizHistory, preflight } = get();
+        const {
+          completedConcepts,
+          labSteps,
+          quizHistory,
+          preflight,
+          chapters,
+          exams,
+        } = get();
         const payload: ProgressSnapshot = {
-          version: 1,
+          version: 2,
           exportedAt: new Date().toISOString(),
           completedConcepts,
           labSteps,
           quizHistory,
           preflight,
+          chapters,
+          exams,
         };
         return JSON.stringify(payload, null, 2);
       },
@@ -240,6 +469,24 @@ export const useProgressStore = create<ProgressState>()(
       importProgressJson: (raw) => {
         try {
           const parsedJson: unknown = JSON.parse(raw);
+          const version = (parsedJson as { version?: unknown }).version;
+
+          if (version === 1) {
+            const legacy = LegacyProgressSnapshotSchemaV1.safeParse(parsedJson);
+            if (!legacy.success) {
+              return { ok: false, error: legacy.error.message };
+            }
+            set({
+              completedConcepts: legacy.data.completedConcepts,
+              labSteps: legacy.data.labSteps,
+              quizHistory: legacy.data.quizHistory,
+              preflight: legacy.data.preflight,
+              chapters: {},
+              exams: {},
+            });
+            return { ok: true };
+          }
+
           const validated = ProgressSnapshotSchema.safeParse(parsedJson);
           if (!validated.success) {
             return { ok: false, error: validated.error.message };
@@ -249,6 +496,8 @@ export const useProgressStore = create<ProgressState>()(
             labSteps: validated.data.labSteps,
             quizHistory: validated.data.quizHistory,
             preflight: validated.data.preflight,
+            chapters: validated.data.chapters,
+            exams: validated.data.exams,
           });
           return { ok: true };
         } catch (err) {
@@ -265,11 +514,19 @@ export const useProgressStore = create<ProgressState>()(
           labSteps: {},
           quizHistory: {},
           preflight: null,
+          chapters: {},
+          exams: {},
         }),
     }),
     {
       name: STORAGE_KEY,
       storage: createJSONStorage(() => localStorage),
+      // v1 persisted states have no chapters/exams; fill defaults instead of
+      // wiping the learner's existing concepts/labs/quiz progress.
+      merge: (persistedState, currentState) => ({
+        ...currentState,
+        ...normalizeProgressData(persistedState),
+      }),
     }
   )
 );

@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ExamMilestone, PracticalExam } from "../../schema";
+import { useProgressStore } from "../store/progressStore";
 import {
   evaluateMilestone,
   scoreExam,
@@ -28,12 +29,18 @@ function copyText(text: string): void {
  * - No multiple-choice options and no solution commands are ever rendered.
  */
 export function PracticalExamEngine({ exam }: PracticalExamEngineProps) {
+  const recordExamStart = useProgressStore((state) => state.recordExamStart);
+  const recordExamResult = useProgressStore((state) => state.recordExamResult);
   const [inputs, setInputs] = useState<Record<string, ExamGateInput>>({});
   const [evaluations, setEvaluations] = useState<
     Record<string, MilestoneEvaluation>
   >({});
   const [submitted, setSubmitted] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    recordExamStart(exam.id);
+  }, [exam.id, recordExamStart]);
 
   const passedMilestoneIds = useMemo(
     () =>
@@ -312,8 +319,10 @@ export function PracticalExamEngine({ exam }: PracticalExamEngineProps) {
           <button
             type="button"
             className="btn"
-            disabled={!allPassed}
-            onClick={() => setSubmitted(true)}
+            onClick={() => {
+              setSubmitted(true);
+              recordExamResult(exam.id, score.percent, score.passed);
+            }}
           >
             Submit &amp; Grade Exam
           </button>
@@ -340,7 +349,9 @@ export function PracticalExamEngine({ exam }: PracticalExamEngineProps) {
         </div>
         {!allPassed ? (
           <p style={{ margin: 0, fontSize: "0.88rem", color: "var(--fg-2)" }}>
-            Milestone အားလုံး end-state gate အောင်မြင်မှ Submit လုပ်နိုင်မည်။
+            Milestone အားလုံး မအောင်မြင်သေးပါ။ ယခု Submit လုပ်ပါက အောင်မြင်ပြီးသော
+            milestone များ၏ အမှတ်ကိုသာ ရမည် — စစ်ပြီးသော end-state အားလုံးကို
+            ပြန်စစ်နိုင်သေးသည်။
           </p>
         ) : null}
       </div>

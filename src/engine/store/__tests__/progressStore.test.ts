@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { useProgressStore } from "../progressStore";
+import {
+  chapterProgressKey,
+  isChapterComplete,
+  useProgressStore,
+} from "../progressStore";
 
 describe("useProgressStore", () => {
   beforeEach(() => {
@@ -95,4 +99,91 @@ describe("useProgressStore", () => {
     expect(grouped.git).toEqual(["git.objects"]);
     expect(grouped.go).toEqual(["go.types.strings-runes"]);
   });
+  it("tracks chapter read, gated labs, best quiz score, and completion", () => {
+    const key = chapterProgressKey("git", "G.1");
+    const store = useProgressStore.getState();
+
+    store.recordChapterLabPassed(key, "G.1.1");
+    store.recordChapterLabPassed(key, "G.1.2");
+    store.recordChapterQuizScore(key, 85);
+    expect(isChapterComplete(store.chapters[key], ["G.1.1", "G.1.2"])).toBe(
+      false
+    );
+
+    store.recordChapterRead(key);
+    const progress = useProgressStore.getState().chapters[key];
+    expect(progress.read).toBe(true);
+    expect(progress.quizScore).toBe(85);
+    expect(isChapterComplete(progress, ["G.1.1", "G.1.2"])).toBe(true);
+    expect(isChapterComplete(progress, ["G.1.1", "missing"])).toBe(false);
+
+    // Best score wins; retakes never lower the recorded score.
+    store.recordChapterQuizScore(key, 60);
+    expect(useProgressStore.getState().chapters[key].quizScore).toBe(85);
+
+    // A lab gate can be revoked.
+    store.recordChapterLabPassed(key, "G.1.2", false);
+    expect(useProgressStore.getState().chapters[key].labsPassed).toEqual([
+      "G.1.1",
+    ]);
+
+    store.markChapterCompleted(key);
+    expect(useProgressStore.getState().chapters[key].completedAt).toBeTruthy();
+  });
+
+  it("tracks practical exam starts and end-state results", () => {
+    const store = useProgressStore.getState();
+    store.recordExamStart("git-pex-01");
+    const started = useProgressStore.getState().exams["git-pex-01"];
+    expect(started.startedAt).toBeTruthy();
+    expect(started.passed).toBe(false);
+
+    store.recordExamResult("git-pex-01", 82, true);
+    const finished = useProgressStore.getState().exams["git-pex-01"];
+    expect(finished.score).toBe(82);
+    expect(finished.passed).toBe(true);
+    expect(finished.submittedAt).toBeTruthy();
+  });
+
+  it("exports/imports v2 chapter and exam progress", () => {
+    const key = chapterProgressKey("git", "G.1");
+    const store = useProgressStore.getState();
+    store.recordChapterRead(key);
+    store.recordChapterQuizScore(key, 90);
+    store.recordExamStart("git-pex-01");
+    store.recordExamResult("git-pex-01", 80, true);
+
+    const exported = store.exportProgressJson();
+    const parsed = JSON.parse(exported) as {
+      version: number;
+      chapters: Record<string, { quizScore: number }>;
+      exams: Record<string, { passed: boolean }>;
+    };
+    expect(parsed.version).toBe(2);
+    expect(parsed.chapters[key].quizScore).toBe(90);
+    expect(parsed.exams["git-pex-01"].passed).toBe(true);
+
+    store.resetProgress();
+    expect(store.importProgressJson(exported)).toEqual({ ok: true });
+    expect(useProgressStore.getState().chapters[key].quizScore).toBe(90);
+    expect(useProgressStore.getState().exams["git-pex-01"].passed).toBe(true);
+  });
+
+  it("imports a legacy v1 snapshot without losing existing fields", () => {
+    const v1 = JSON.stringify({
+      version: 1,
+      completedConcepts: { "ch04.mount.mountpoint": true },
+      labSteps: {},
+      quizHistory: {},
+      preflight: null,
+    });
+    const result = useProgressStore.getState().importProgressJson(v1);
+    expect(result).toEqual({ ok: true });
+    expect(
+      useProgressStore.getState().completedConcepts["ch04.mount.mountpoint"]
+    ).toBe(true);
+    expect(useProgressStore.getState().chapters).toEqual({});
+    expect(useProgressStore.getState().exams).toEqual({});
+  });
+
 });
