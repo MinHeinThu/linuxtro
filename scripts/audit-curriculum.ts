@@ -229,14 +229,21 @@ function readJson(filePath: string): unknown {
   return JSON.parse(fs.readFileSync(filePath, "utf8"));
 }
 
-function chapterFiles(root: string, chapter: ChapterEntry) {
+function chapterFiles(
+  root: string,
+  manifest: CourseManifest,
+  chapter: ChapterEntry
+) {
   const dir = path.resolve(root, chapter.dir);
   return {
     dir,
     content: path.join(dir, "content.mdx"),
     labs: path.join(dir, "labs.json"),
     quiz: path.join(dir, "quiz.json"),
-    meta: path.join(dir, "meta.json"),
+    meta: path.join(
+      dir,
+      manifest.id === "linux" ? "chapter.meta.json" : "meta.json"
+    ),
   };
 }
 
@@ -246,7 +253,7 @@ function auditChapterFiles(
   chapter: ChapterEntry
 ): { issues: AuditIssue[]; labCount: number; quizCount: number } {
   const issues: AuditIssue[] = [];
-  const files = chapterFiles(root, chapter);
+  const files = chapterFiles(root, manifest, chapter);
   const tag = `${manifest.id}/${chapter.code}`;
 
   if (!fs.existsSync(files.dir)) {
@@ -338,7 +345,10 @@ function auditChapterFiles(
               issue("error", "CAPTURED_ON", `${tag}/${step.id}: capturedOn is missing or a placeholder.`)
             );
           }
-          if (step.risk !== "safe" && step.cleanup.length === 0) {
+          if (
+            (step.risk === "needs-root" || step.risk === "loop-device-only") &&
+            step.cleanup.length === 0
+          ) {
             issues.push(
               issue("error", "CLEANUP", `${tag}/${step.id}: non-safe step has no cleanup.`)
             );
@@ -494,14 +504,31 @@ export function auditCourse(
   let labCount = 0;
   let quizCount = 0;
 
-  if (manifest.status === "migrated") {
+  if (manifest.chapters.length > 0) {
     for (const chapter of manifest.chapters) {
       const result = auditChapterFiles(root, manifest, chapter);
-      issues.push(...result.issues);
+      // Legacy courses surface the same checks as TODO warnings; flipping to
+      // `migrated` turns every remaining violation into a hard error.
+      const mapped =
+        manifest.status === "legacy"
+          ? result.issues.map((item) =>
+              item.severity === "error"
+                ? {
+                    ...item,
+                    severity: "warn" as const,
+                    code: `LEGACY_${item.code}`,
+                    message: `[legacy] ${item.message}`,
+                  }
+                : item
+            )
+          : result.issues;
+      issues.push(...mapped);
       labCount += result.labCount;
       quizCount += result.quizCount;
     }
-  } else if (manifest.legacySource) {
+  }
+
+  if (manifest.status === "legacy" && manifest.legacySource) {
     const legacyPath = path.resolve(root, manifest.legacySource);
     if (!fs.existsSync(legacyPath)) {
       issues.push(

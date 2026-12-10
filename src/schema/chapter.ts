@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CourseLevel, Role } from "./curriculum";
 
 /**
  * Chapter 3D/2D policy metadata validated at build time (§5.5, §9).
@@ -8,6 +9,13 @@ export const ChapterMeta = z
     chapter: z.number().int().min(0).max(17),
     titleEn: z.string().min(1),
     bookEdition: z.literal("3rd"),
+    /** Mirrors the book-first curriculum manifest (Phase 1+). */
+    level: CourseLevel.optional(),
+    bookChapter: z
+      .union([z.number().int().positive(), z.literal("preface")])
+      .optional(),
+    roleTags: z.array(Role).default([]),
+    bookSections: z.array(z.string().min(1)).default([]),
     threeD: z.object({
       tier: z.enum(["hero", "hero-lite", "reuse", "none"]),
       rationale: z.string().min(1),
