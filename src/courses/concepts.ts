@@ -68,6 +68,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     summaryMy: "Push ပြီးသား shared branch တွင် history မဖျက်ဘဲ `git revert` ဖြင့် inverse commit ဖန်တီးခြင်း။",
   },
   {
+    id: "git.undo.restore",
+    courseId: "git",
+    moduleCode: "G.2",
+    titleEn: "git restore for Working Tree and Staging Index",
+    summaryMy: "`git restore <file>` ဖြင့် working tree ပြင်ဆင်ချက်ကို ဖျက်ခြင်းနှင့် `git restore --staged` ဖြင့် index မှ unstage လုပ်ခြင်း။",
+  },
+  {
+    id: "git.reset.modes",
+    courseId: "git",
+    moduleCode: "G.2",
+    titleEn: "git reset --soft, --mixed, --hard Semantics",
+    summaryMy: "`--soft` က commit pointer သာ၊ `--mixed` က index ပါ၊ `--hard` က working tree ပါ ပြန်ချခြင်း — local-only history အတွက်သာ။",
+  },
+  {
+    id: "git.revision.selection",
+    courseId: "git",
+    moduleCode: "G.2",
+    titleEn: "Revision Selection (~, ^, ranges)",
+    summaryMy: "`HEAD~N` သည် first-parent အတိုင်း N ဆင့်၊ `HEAD^N` သည် Nth parent ကို ညွှန်ပြီး `A..B`/`A...B` range များဖြင့် commit စုစည်းမှုကို ရွေးခြင်း။",
+  },
+  {
     id: "git.merge.diff3",
     courseId: "git",
     moduleCode: "G.3",
