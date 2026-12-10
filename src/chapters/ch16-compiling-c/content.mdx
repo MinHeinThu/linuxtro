@@ -154,6 +154,128 @@ Rocky Linux 9/10 တွင် missing header ရှာရန် `dnf provides '*
 
 ---
 
+## 16.8 Autoconf Internals <SectionRef section="16.8" />
+
+`./configure` သည် မှော်ဆန်သော script တစ်ခု မဟုတ်ပါ။ ၎င်းကို `autoconf` က `configure.ac` မှ ဖန်တီးပြီး `config.guess`/`config.sub` ဖြင့် build/host/target triplet ကို ခွဲခြားသည်။ `configure` သည် compiler, header, library, function များကို စမ်းသပ်ပြီး ရလဒ်ကို `config.status` တွင် သိမ်းကာ `config.h`, `Makefile` နှင့် အခြား generated file များကို ဖန်တီးသည်။
+
+- **`config.log`:** Configure လုပ်နေစဉ် run ခဲ့သော compiler/linker command အားလုံးနှင့် error များ ပါဝင်သည်။ `configure` fail ဖြစ်ပါက နောက်ဆုံး error မဟုတ်ဘဲ ပထမဆုံး fail ဖြစ်သော check ကို ရှာပါ။ `config.log` ကို မဖတ်ဘဲ `CPPFLAGS` ထပ်ထည့်ခြင်းက ပြဿနာကို ဖုံးကွယ်နိုင်သည်။
+- **`config.cache`:** စမ်းသပ်ချက်ရလဒ်များကို cache လုပ်သည်။ Cross-compile သို့မဟုတ် environment ပြောင်းပါက `configure --no-create --no-recursion` ဖြင့် cache ကို ရှင်းသင့်သည်။
+- **`--build` / `--host` / `--target`:** Build machine, run machine, နှင့် target (cross toolchain အတွက်) ကို သတ်မှတ်သည်။ မှားယွင်းသော triplet ကို ပေးပါက library path နှင့် compiler flag များ မှားသွားမည်။
+- **Feature flags:** `--enable-foo`/`--disable-foo`, `--with-bar=/path`/`--without-bar` ဖြင့် optional feature နှင့် dependency ကို ထိန်းချုပ်သည်။ `./configure --help` က ရရှိနိုင်သော option အားလုံးကို ပြသည်။
+- **Out-of-tree build:** Source directory ကို မထိဘဲ `mkdir build && cd build && ../configure ...` ဖြင့် build လုပ်နိုင်သည်။ ထိုသို့လုပ်ခြင်းက source tree ကို သန့်ရှင်းစေပြီး build နှစ်မျိုးကို ပြိုင်တူ စမ်းနိုင်စေသည်။
+
+## 16.9 Hardening နှင့် Reproducible Source Builds <SectionRef section="16.9" />
+
+Source မှ build လုပ်သော binary သည် distro package ကဲ့သို့ hardening မပါဘဲ ထွက်လာနိုင်သည်။ `CFLAGS` နှင့် `LDFLAGS` ကို သတိပြုပါ-
+
+- **Hardening:** `-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=3 -fPIE` နှင့် `-Wl,-z,relro,-z,now` ကို ထည့်ပါ။ `checksec --file=prog` ဖြင့် ရလဒ်ကို စစ်နိုင်သည်။
+- **Reproducibility:** `SOURCE_DATE_EPOCH`, `-ffile-prefix-map=$(PWD)=.`, `-fdebug-prefix-map`, နှင့် deterministic archive flag များက build path/time ကို binary ထဲ မထည့်စေသည်။
+- **Parallel build:** `make -j$(nproc)` က အမြန်ဆုံးဖြစ်သော်လည်း dependency bug ရှိသော project များတွင် `make -j1` ဖြင့် ပြန်စမ်းပါ။
+- **Test:** `make check` သို့ `make test` ကို မကျော်ပါနှင့်။ Test မအောင်ပါက install မလုပ်ပါနှင့်။
+- **Staging:** `make install DESTDIR=/tmp/stage` ဖြင့် package staging လုပ်ပြီး ဖိုင်စာရင်းကို စစ်ပါ။
+
+## 16.10 Source Supply Chain နှင့် Install Safety <SectionRef section="16.10" />
+
+Internet မှ source tarball ကို download လုပ်ပါက checksum နှင့် signature ကို မဖြစ်မနေ စစ်ပါ။ Project က `SHA256SUMS` နှင့် `SHA256SUMS.asc` ပေးထားပါက `sha256sum -c SHA256SUMS` နှင့် `gpg --verify SHA256SUMS.asc SHA256SUMS` ကို run ပါ။ Git tag ဖြစ်ပါက `git verify-tag vX.Y.Z` ဖြင့် signed tag ကို စစ်ပါ။ HTTPS ဖြင့် download လုပ်ခြင်းက transport ကို ကာကွယ်သော်လည်း publisher ကို အတည်ပြုခြင်း မဟုတ်ပါ။
+
+`make install` ကို root ဖြင့် တိုက်ရိုက် မ run မီ `make -n install` ဖြင့် ဘယ်ဖိုင်များ ဘယ်နေရာ ရောက်မည်ကို စစ်ပါ။ **<TermTooltip term="DESTDIR" meaningMy="make install လုပ်ချိန် ဖိုင်များကို ခဏတာ staging directory အောက်တွင် ထည့်ရန် ပေးသော variable။ Package build တွင် root filesystem ကို မထိဘဲ ဖိုင်စာရင်း စစ်နိုင်သည်။" sectionRef="16.10" />** ဖြင့် staging လုပ်ပြီး `checkinstall` သို့ `rpmbuild`/`mock` ဖြင့် package ဖန်တီးခြင်းက system ကို ပြန်ဖျက်နိုင်သော နည်းလမ်းဖြစ်သည်။
+
+- **Prefix:** `/usr/local` သည် locally built software အတွက် ရည်ရွယ်ပြီး `/usr` သည် distro package အတွက် ဖြစ်သည်။ `/usr/local` ထဲ install လုပ်ပါက distro update က မဖျက်ပါ။
+- **`ldconfig`:** `/usr/local/lib` ထဲ shared library ထည့်ပါက `/etc/ld.so.conf.d/local.conf` တွင် ထို path ထည့်ပြီး `ldconfig` run ပါ။
+- **`pkg-config`:** `.pc` ဖိုင်ကို `/usr/local/lib/pkgconfig` တွင် ထားပြီး `PKG_CONFIG_PATH` ဖြင့် ရှာစေပါ။
+- **Uninstall:** `make uninstall` မရှိသော project များအတွက် install မလုပ်မီ ဖိုင်စာရင်းကို သိမ်းထားပါ။
+
+## 16.11 Build Failure Debugging <SectionRef section="16.11" />
+
+Build fail ဖြစ်ပါက error တစ်ခုတည်းကို မကြည့်ဘဲ အစဉ်လိုက် စစ်ပါ-
+
+1. **`make -j1`:** Parallel build ကြောင့် error ဖြစ်နိုင်သဖြင့် single job ဖြင့် ပြန်စမ်းပါ။
+2. **`make V=1`:** Compiler/linker command အတိအကျကို ပြသည်။ `-I`, `-L`, `-l` path များ မှန်/မမှန် စစ်ပါ။
+3. **`config.log`:** Configure stage fail ဖြစ်ပါက ထို log ထဲရှိ ပထမဆုံး error ကို ရှာပါ။
+4. **Header:** `dnf provides '*/header.h'` ဖြင့် `-devel` package ရှာပါ။ `CPPFLAGS=-I/path` ကို configure မတိုင်မီ ပေးပါ။
+5. **Library:** `ldconfig -p | grep libfoo`, `pkg-config --libs foo`, နှင့် `LDFLAGS=-L/path` ကို စစ်ပါ။ Runtime တွင် `libfoo.so not found` ဖြစ်ပါက `rpath` သို့ `ld.so.conf` ကို ပြင်ပါ။
+6. **Runtime tracing:** `ldd prog`, `readelf -d prog`, နှင့် `LD_DEBUG=libs ./prog` ဖြင့် loader က ဘယ် library ကို ရှာသည်ကို ကြည့်ပါ။
+
+Error တစ်ခုကို ဖြေရှင်းပြီးတိုင်း `make clean` သို့ `make distclean` လုပ်ပြီး ပြန် build ပါ။ မဟုတ်ပါက stale object ဖိုင်က ရလဒ်ကို ဖုံးကွယ်နိုင်သည်။
+
+## 16.12 CMake, Meson နှင့် ခေတ်မီ Build Systems <SectionRef section="16.12" />
+
+Project အများစုသည် autoconf ကို တိုက်ရိုက် မသုံးတော့ဘဲ **CMake**, **Meson**, သို့ **SCons** ကဲ့သို့သော build system generator များကို သုံးသည်။ ဤ tool များသည် compiler/platform ကွာခြားချက်ကို စစ်ဆေးပြီး Ninja/Makefile ကဲ့သို့သော backend ဖိုင်များကို ဖန်တီးပေးသည်။
+
+- **CMake:** `cmake -S . -B build -DCMAKE_INSTALL_PREFIX=$HOME/app` ဖြင့် configure လုပ်ပြီး `cmake --build build -j$(nproc)` ဖြင့် build လုပ်သည်။ Test အတွက် `ctest --test-dir build`, install အတွက် `cmake --install build --prefix $HOME/app` ကို သုံးသည်။
+- **Meson:** `meson setup build --prefix=$HOME/app` ပြီး `meson compile -C build`, `meson test -C build`, `meson install -C build` ကို သုံးသည်။ Backend အနေဖြင့် Ninja ကို ပိုနှစ်သက်သည်။
+- **SCons:** Python-based build script (`SConstruct`) ဖြစ်ပြီး dependency ကို content hash ဖြင့် စစ်သည်။
+- **Generated file များ:** `build/` directory ကို source control ထဲ မထည့်ပါနှင့်။ `CMakeCache.txt` ကို ဖျက်ပြီး ပြန် configure လုပ်ခြင်းက stale path ပြဿနာကို ဖြေရှင်းသည်။
+
+Autoconf project များတွင် `configure` က CMake/Meson ထက် ပိုမို granular option ပေးနိုင်သော်လည်း ခေတ်မီ project များတွင် CMake/Meson က cross-platform နှင့် IDE integration ပိုကောင်းသည်။
+
+## 16.13 Patch နှင့် Backporting Workflow <SectionRef section="16.13" />
+
+Patch သည် source ဖိုင်နှစ်ခုကြား ကွာခြားချက်ကို ဖော်ပြသော text ဖြစ်သည်။ `diff -u old.c new.c > fix.patch` ဖြင့် unified diff ဖန်တီးပြီး `patch -p0 < fix.patch` သို့ `patch -p1 < fix.patch` ဖြင့် apply လုပ်သည်။ `-p` နံပါတ်က path မှ ဖြတ်ပစ်မည့် directory အရေအတွက်ကို ပြသည် — `a/` နှင့် `b/` prefix ပါသော `git diff` output အတွက် `-p1` ကို သုံးသည်။
+
+- **Dry-run:** `patch --dry-run -p1 < fix.patch` ဖြင့် apply မလုပ်ဘဲ အောင်မြင်/မမြင် စစ်ပါ။
+- **Reverse:** `patch -R -p1 < fix.patch` ဖြင့် patch ကို ပြန်ဖျက်နိုင်သည်။
+- **Reject:** Patch apply မရပါက `.rej` ဖိုင် ဖန်တီးပြီး မည်သည့် hunk မကိုက်သည်ကို ပြသည်။ `.orig` ဖိုင်ကို သိမ်းထားပြီး လက်ဖြင့် ပြင်နိုင်သည်။
+- **Fuzz:** `patch` က အနည်းငယ် ကွာသော context ကို ခွင့်ပြုသည်။ Fuzz factor ကြီးလွန်းပါက မှားသောနေရာတွင် apply ဖြစ်နိုင်သဖြင့် `--fuzz=0` ဖြင့် တင်းကျပ်စွာ စစ်ပါ။
+- **Backport:** လုံခြုံရေး fix ကို သက်တမ်းရှိ branch သို့ ကူးယူရာတွင် patch ကို အသုံးပြုနိုင်သည်။ `git cherry-pick -x` က commit provenance ကို ထိန်းသိမ်းပေးသည်။
+
+Patch များကို တစ်ခုချင်း apply လုပ်ပြီး တစ်ခုချင်း စမ်းသပ်ပါ။ Patch series တစ်ခုလုံးကို တစ်ပြိုင်နက် apply လုပ်ပါက ဘယ် patch က ပြဿနာ ဖြစ်စေသည်ကို ရှာရခက်သည်။
+
+## 16.14 RPM Packaging နှင့် Reproducible Install <SectionRef section="16.14" />
+
+Source မှ install လုပ်ခြင်းထက် RPM package ဖန်တီးခြင်းက versioning, dependency, နှင့် uninstall ကို ပိုစနစ်တကျ စီမံနိုင်သည်။ Rocky Linux တွင် `rpmdev-setuptree` ဖြင့် `~/rpmbuild/{SOURCES,SPECS,BUILD,RPMS,SRPMS}` ကို ဖန်တီးပြီး `.spec` ဖိုင် ရေးသည်။
+
+- **Spec sections:** `%prep` (source unpack/patch), `%build` (configure/make), `%install` (`make install DESTDIR=%{buildroot}`), `%files` (ဖိုင်စာရင်း), `%config` (config ဖိုင်), နှင့် `%license`.
+- **Build:** `rpmbuild -ba package.spec` ဖြင့် binary/source RPM ဖန်တီးသည်။ `mock -r rocky-9-x86_64 package.src.rpm` ဖြင့် clean chroot ထဲ build လုပ်ပြီး host dependency မှီခိုမှုကို ဖယ်ရှားနိုင်သည်။
+- **QA:** `rpmlint package.rpm`, `rpm -qpl`, `rpm -qp --requires`, နှင့် `checksec` ဖြင့် package ကို စစ်ပါ။
+- **Reproducibility:** `%build` တွင် `SOURCE_DATE_EPOCH` နှင့် `-ffile-prefix-map` ကို သုံးပါ။ Debug package (`-debuginfo`) ကို သီးခြား ထုတ်ပါ။
+
+`make install` ကို root ဖြင့် တိုက်ရိုက် လုပ်ခြင်းထက် `DESTDIR` ဖြင့် staging လုပ်ပြီး package ဖန်တီးခြင်းက ဖိုင်ပိုင်ရှင်၊ permission၊ နှင့် uninstall ကို ထိန်းချုပ်နိုင်စေသည်။
+
+## 16.15 Compiler Toolchain နှင့် Build Environment <SectionRef section="16.15" />
+
+Build environment ကို ပြောင်းလဲခြင်းက binary ၏ architecture, ABI, နှင့် optimization ကို ထိခိုက်စေသည်။ Makefile/configure က အောက်ပါ variable များကို ဖတ်သည်-
+
+- **`CC` / `CXX`:** C/C++ compiler (`gcc`, `clang`, `ccache gcc`)။ `CC=clang ./configure ...` ဖြင့် compiler ပြောင်းနိုင်သည်။
+- **`LD` / `AR` / `RANLIB` / `STRIP`:** Linker, archiver, archive indexer, နှင့် symbol stripper။ Cross-compile တွင် target toolchain ၏ version များကို သုံးရမည်။
+- **`CFLAGS` / `CPPFLAGS` / `LDFLAGS`:** Optimization/debug, preprocessor include, နှင့် linker path/library များ။ `CPPFLAGS` ကို configure မတိုင်မီ ပေးရသည်။
+- **`ccache` / `sccache`:** Compile result ကို cache လုပ်ပြီး ထပ်ခါတလဲလဲ build ကို မြန်စေသည်။ `CC="ccache gcc"` ဖြင့် သုံးနိုင်သည်။
+- **`-march` / `-mtune`:** Target CPU အလိုက် instruction set ကို ရွေးသည်။ မြင့်မားသော `-march` ကို သုံးပါက အဟောင်း CPU များတွင် run မရနိုင်ပါ။
+
+Toolchain ကို ပြောင်းပြီးတိုင်း `file`, `readelf -h`, နှင့် `ldd` ဖြင့် binary ကို ပြန်စစ်ပါ။ `--sysroot` ကို မှားပေးပါက target header အစား host header ကို ဖတ်မိပြီး link error ဖြစ်နိုင်သည်။
+
+## 16.16 ABI, SONAME နှင့် Dependency Resolution <SectionRef section="16.16" />
+
+Shared library တစ်ခုကို update လုပ်ရာတွင် ABI compatibility ကို ထိန်းသိမ်းရမည်။ Library ၏ **soname** (`libfoo.so.1`) သည် ABI major version ကို ကိုယ်စားပြုပြီး executable များက ထို soname ကို မှတ်ထားသည်။
+
+- **Soname သတ်မှတ်ခြင်း:** `gcc -shared -Wl,-soname,libfoo.so.1 -o libfoo.so.1.2.3 ...` ဖြင့် build ပြီး `libfoo.so.1` symlink ကို ထိုဖိုင်သို့ ချိတ်ပါ။ `ldconfig` က cache ကို ပြန်လုပ်ပေးသည်။
+- **ABI break:** Function signature, struct layout, enum value များ ပြောင်းပါက major version ကို တင်ရမည်။ မဟုတ်ဘဲ minor update လုပ်ပါက ရှိနေသော executable များ crash ဖြစ်နိုင်သည်။
+- **Dependency စစ်ဆေးခြင်း:** `pkg-config --modversion foo`, `ldd prog`, `readelf -d prog | grep NEEDED`, နှင့် `objdump -p prog | grep SONAME` ကို သုံးပါ။
+- **Distro dependency:** Rocky Linux တွင် `dnf builddep package.spec` က BuildRequires များကို install ပေးသည်။ `rpm -q --whatprovides 'libfoo.so.1()(64bit)'` ဖြင့် ဘယ် package က library ကို ပေးသည်ကို ရှာနိုင်သည်။
+
+Dependency တစ်ခု မရှိပါက `ldd` တွင် `not found` ပေါ်မည်။ `LD_LIBRARY_PATH` ဖြင့် ဖြေရှင်းမည့်အစား `rpath`/`RUNPATH`, `ld.so.conf`, သို့မဟုတ် မှန်ကန်သော package install ဖြင့် ဖြေရှင်းပါ။
+
+## 16.17 Source Build QA Checklist <SectionRef section="16.17" />
+
+Source မှ build လုပ်သော software ကို production မတင်မီ အောက်ပါ QA အဆင့်များကို ဖြတ်ပါ-
+
+1. **Checksum/signature:** Download လုပ်ထားသော tarball ၏ SHA256 နှင့် GPG signature ကို စစ်ပါ။
+2. **Clean build:** `make distclean` ပြီး configure မှ ပြန်စပါ။ Stale object ဖိုင်များက ရလဒ်ကို ဖုံးကွယ်နိုင်သည်။
+3. **Warnings:** `-Wall -Wextra` ဖြင့် warning အသစ်များကို စစ်ပါ။ `-Werror` ကို CI တွင်သာ သုံးပါ။
+4. **Tests:** `make check`, `make test`, သို့ `ctest` ကို run ပါ။ Test fail ဖြစ်ပါက install မလုပ်ပါနှင့်။
+5. **Static analysis:** `scan-build make`, `cppcheck`, သို့ `clang-tidy` ဖြင့် bug pattern ရှာပါ။
+6. **Hardening:** `checksec --file=prog` ဖြင့် RELRO, PIE, stack canary, NX ကို စစ်ပါ။
+7. **Runtime:** `ldd prog`, `readelf -d`, `strace -f ./prog` ဖြင့် missing library နှင့် unexpected file access ကို စစ်ပါ။
+8. **Package:** `rpmlint`, `rpm -qpl`, နှင့် `sha256sum` ဖြင့် artifact ကို မှတ်တမ်းတင်ပါ။
+
+ဤစစ်ဆေးမှုများကို script တစ်ခုအဖြစ် စုစည်းထားပါက release တစ်ခုစီတွင် တူညီသော အရည်အသွေးကို ထိန်းသိမ်းနိုင်သည်။
+
+## 16.18 Install Layout နှင့် Filesystem Convention <SectionRef section="16.18" />
+
+`PREFIX=/usr/local` ဖြင့် install လုပ်ပါက ဖိုင်များသည် အောက်ပါနေရာများသို့ ရောက်သည်- `bin/` (user command), `sbin/` (admin command), `lib/` သို့ `lib64/` (shared library), `include/` (header), `share/` (data/man page), နှင့် `etc/` (config)။ ထို layout က FHS နှင့် ကိုက်ညီသဖြင့် `man`, `ldconfig`, နှင့် `pkg-config` တို့က ဖိုင်များကို ရှာတွေ့နိုင်သည်။
+
+Library ကို `PREFIX/lib` ထဲ ထည့်ပါက `/etc/ld.so.conf.d/local.conf` တွင် ထို path ကို ထည့်ပြီး `ldconfig` run ပါ။ Header ကို `PREFIX/include` ထဲ ထည့်ပါက `CPPFLAGS=-I$PREFIX/include` ဖြင့် အခြား project က ရှာနိုင်သည်။ `.pc` ဖိုင်ကို `PREFIX/lib/pkgconfig` ထဲ ထားပါ။ Install မလုပ်မီ `make -n install` ဖြင့် ဖိုင်တစ်ခုချင်းစီ၏ destination ကို စစ်ပါ။ ဤ layout ကို လိုက်နာခြင်းက package တစ်ခုနှင့်တစ်ခု မထိခိုက်စေရန် ကူညီသည်။ `PREFIX`, `DESTDIR`, `ldconfig`, နှင့် `pkg-config` တို့ကို တစ်စုတစ်စည်း စီမံပါ။ Build, install, runtime loader, နှင့် package metadata အားလုံး တူညီသော prefix ကို ညွှန်ရမည်။ ဤအချက်သည် အလွန်အရေးကြီးသည်။ ထို့ကြောင့် အမြဲ ဂရုတစိုက် စစ်ဆေးပါ။
+
 ## Chapter 16 Summary (What to keep)
 
 - **Safe Unpack (§16.2):** `tar tvf` ဖြင့် tar-bomb နှင့် `/` absolute-path Trojan ရှိမရှိ အမြဲအရင်စစ်ပြီး `README`/`INSTALL` ဖတ်ပါ။
