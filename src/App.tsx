@@ -4,6 +4,7 @@ import { HashRouter, Link, Navigate, NavLink, Route, Routes } from "react-router
 import {
   BeyondBook,
   ChapterSidebar,
+  MarkdownTable,
   SectionRef,
   TermTooltip,
   ThemeToggle,
@@ -20,6 +21,7 @@ const MDX_COMPONENTS = {
   BeyondBook,
   SectionRef,
   TermTooltip,
+  table: MarkdownTable,
 };
 
 const SIDEBAR_STORAGE_KEY = "linuxtro-sidebar";
