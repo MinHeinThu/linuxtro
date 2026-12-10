@@ -356,6 +356,7 @@ function auditChapterFiles(
           if (
             (step.risk === "needs-root" || step.risk === "loop-device-only") &&
             step.cleanup.length === 0 &&
+            !step.stateCarryOverMy &&
             (STATEFUL_COMMAND_RE.test(step.setup ?? "") || STATEFUL_COMMAND_RE.test(step.command))
           ) {
             issues.push(

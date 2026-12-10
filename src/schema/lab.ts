@@ -132,6 +132,12 @@ export const LabStep = z.object({
     phases: z.array(Phase).min(1),
   }),
   breakItMy: z.string().optional(),
+  /**
+   * Set when this step intentionally leaves state for the next lab in a
+   * shared-state chain. The chapter must still clean up at the end of the
+   * chain; this field documents why this step has no per-step cleanup.
+   */
+  stateCarryOverMy: z.string().min(1).optional(),
   cleanup: z.array(z.string()).default([]),
   capturedOn: z.string().min(1), // e.g. "Rocky Linux 9.4, kernel 5.14.0" (R8)
   beyondBook: z.boolean().default(false),
