@@ -194,6 +194,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     summaryMy: "Release branch သို့ hotfix ကူးတင်ရာတွင် `-x` ဖြင့် မူရင်း commit provenance မှတ်တမ်းချန်ထားခြင်း။",
   },
   {
+    id: "git.github.pull-request",
+    courseId: "git",
+    moduleCode: "G.6",
+    titleEn: "GitHub Pull Request Workflow",
+    summaryMy: "Issue → branch → commit → PR → review → merge လုပ်ငန်းစဉ်၊ PR template, CODEOWNERS, နှင့် merge strategy။",
+  },
+  {
+    id: "git.github.actions",
+    courseId: "git",
+    moduleCode: "G.6",
+    titleEn: "GitHub Actions Permissions and Security",
+    summaryMy: "Workflow `permissions`, `GITHUB_TOKEN`, OIDC, action SHA pinning, နှင့် `pull_request_target` အန္တရာယ်။",
+  },
+  {
+    id: "git.github.protection",
+    courseId: "git",
+    moduleCode: "G.6",
+    titleEn: "Branch Protection, Rulesets, and Secret Scanning",
+    summaryMy: "Protected branch, required checks/reviews, signed commits, Dependabot, နှင့် push protection ဖြင့် repository ကို ကာကွယ်ခြင်း။",
+  },
+  {
     id: "git.security.secret-rotation",
     courseId: "git",
     moduleCode: "G.8",
