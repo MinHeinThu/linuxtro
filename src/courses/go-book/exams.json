@@ -1,0 +1,264 @@
+[
+  {
+    "durationMinutes": 50,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (Go 1.24+)",
+    "id": "go-pex-01",
+    "code": "GO-PEX-01",
+    "courseId": "go",
+    "titleMy": "Data Race နှင့် Goroutine Leak ကို ပြုပြင်ခြင်း",
+    "titleEn": "Fix data race & goroutine leak",
+    "overviewMy": "Race detector ဖမ်းမိသော counter ကို sync ဖြင့် ပြင်ပြီး context ဖြင့် ရပ်တန့်နိုင်သော worker ကို ပြန်ရေးပါ။",
+    "brokenStateMy": "`Counter.Inc` ကို goroutine များမှ တစ်ပြိုင်နက် ခေါ်နေသဖြင့် data race ဖြစ်သည်။ `StartWorker` သည် context မရဘဲ goroutine ကို ထာဝရ run စေသည်။",
+    "setupCmd": "mkdir -p /var/tmp/lt_go_pex01 && cd /var/tmp/lt_go_pex01 && rm -f *.go && go mod init example.com/race >/dev/null 2>&1 && cat > counter.go <<'GO'\npackage race\n\ntype Counter struct {\n\tn int\n}\n\nfunc (c *Counter) Inc() { c.n++ }\n\nfunc (c *Counter) Value() int { return c.n }\nGO\ncat > counter_test.go <<'GO'\npackage race\n\nimport (\n\t\"sync\"\n\t\"testing\"\n)\n\nfunc TestCounter(t *testing.T) {\n\tvar c Counter\n\tvar wg sync.WaitGroup\n\tfor i := 0; i < 100; i++ {\n\t\twg.Add(1)\n\t\tgo func() {\n\t\t\tdefer wg.Done()\n\t\t\tc.Inc()\n\t\t}()\n\t}\n\twg.Wait()\n\tif c.Value() != 100 {\n\t\tt.Fatalf(\"got %d\", c.Value())\n\t}\n}\nGO",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "GO01-M1",
+        "titleMy": "Counter data race ကို ဖယ်ရှားပါ",
+        "objectiveMy": "`Counter` ကို mutex သို့မဟုတ် atomic ဖြင့် ကာကွယ်ပြီး `go test -race ./...` ကို အောင်မြင်စေပါ။",
+        "brokenStateMy": "`c.n++` ကို synchronize မလုပ်ဘဲ ပြိုင်တူ ရေးနေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_go_pex01 && go test -race ./... 2>&1 | tail -30",
+        "gates": [
+          {
+            "id": "GO01-M1-G1",
+            "kind": "absent",
+            "value": "DATA RACE",
+            "labelMy": "race detector clean",
+            "failHintMy": "Race detector က data race ကို ဖမ်းမိနေတုန်းပါ။",
+            "passTraceMy": "Race detector သည် data race မတွေ့ပါ။"
+          },
+          {
+            "id": "GO01-M1-G2",
+            "kind": "contains",
+            "value": "ok",
+            "labelMy": "tests pass",
+            "failHintMy": "Test များ မအောင်မြင်သေးပါ။",
+            "passTraceMy": "Race-enabled test များ အောင်မြင်သည်။"
+          },
+          {
+            "id": "GO01-M1-G3",
+            "kind": "exitCode",
+            "value": "0",
+            "labelMy": "test exit code",
+            "failHintMy": "`go test -race` သည် non-zero ဖြင့် ပြီးဆုံးနေသည်။",
+            "passTraceMy": "`go test -race` သည် exit 0 ဖြင့် ပြီးဆုံးသည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "GO01-M2",
+        "titleMy": "Context-aware worker ကို ပြန်ရေးပါ",
+        "objectiveMy": "`StartWorker(ctx context.Context) <-chan int` သို့ ပြောင်းပြီး context cancel ဖြစ်လျှင် channel ကို ပိတ်ကာ goroutine ရပ်စေပါ။",
+        "brokenStateMy": "Worker သည် context မရဘဲ ထာဝရ send လုပ်နေသဖြင့် goroutine leak ဖြစ်သည်။",
+        "setupCmd": "cd /var/tmp/lt_go_pex01 && cat > worker.go <<'GO'\npackage race\n\nfunc StartWorker() <-chan int {\n\tch := make(chan int)\n\tgo func() {\n\t\tfor i := 0; ; i++ {\n\t\t\tch <- i\n\t\t}\n\t}()\n\treturn ch\n}\nGO\ncat > worker_test.go <<'GO'\npackage race\n\nimport (\n\t\"context\"\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestWorkerStops(t *testing.T) {\n\tctx, cancel := context.WithCancel(context.Background())\n\tch := StartWorker(ctx)\n\t<-ch\n\tcancel()\n\tdeadline := time.After(2 * time.Second)\n\tfor {\n\t\tselect {\n\t\tcase _, ok := <-ch:\n\t\t\tif !ok {\n\t\t\t\treturn\n\t\t\t}\n\t\tcase <-deadline:\n\t\t\tt.Fatal(\"worker goroutine leak\")\n\t\t}\n\t}\n}\nGO",
+        "verifyCmd": "cd /var/tmp/lt_go_pex01 && go test -run TestWorkerStops ./... 2>&1 | tail -20",
+        "gates": [
+          {
+            "id": "GO01-M2-G1",
+            "kind": "contains",
+            "value": "ok",
+            "labelMy": "worker test passes",
+            "failHintMy": "Worker stop test မအောင်မြင်သေးပါ။",
+            "passTraceMy": "Worker သည် context cancel တွင် ရပ်တန့်သည်။"
+          },
+          {
+            "id": "GO01-M2-G2",
+            "kind": "absent",
+            "value": "FAIL",
+            "labelMy": "no goroutine leak failure",
+            "failHintMy": "Test failure သို့မဟုတ် leak message ကျန်နေသည်။",
+            "passTraceMy": "Goroutine leak failure မရှိတော့ပါ။"
+          },
+          {
+            "id": "GO01-M2-G3",
+            "kind": "exitCode",
+            "value": "0",
+            "labelMy": "worker test exit code",
+            "failHintMy": "Worker test သည် non-zero ဖြင့် ပြီးဆုံးနေသည်။",
+            "passTraceMy": "Worker test သည် exit 0 ဖြင့် ပြီးဆုံးသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_go_pex01"
+    ]
+  },
+  {
+    "durationMinutes": 40,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (Go 1.24+)",
+    "id": "go-pex-02",
+    "code": "GO-PEX-02",
+    "courseId": "go",
+    "titleMy": "Nil Map Panic နှင့် Error Wrapping",
+    "titleEn": "Nil map panic & error wrapping",
+    "overviewMy": "Zero-value struct ၏ nil map panic ကို ပြင်ပြီး sentinel error ကို `%w` ဖြင့် wrap လုပ်ပါ။",
+    "brokenStateMy": "`Store.Set` သည် nil map သို့ ရေးသဖြင့် panic ဖြစ်သည်။ `LoadConfig` သည် sentinel error ကို wrap မလုပ်သဖြင့် `errors.Is` မမှန်ပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_go_pex02 && cd /var/tmp/lt_go_pex02 && rm -f *.go && go mod init example.com/store >/dev/null 2>&1 && cat > store.go <<'GO'\npackage store\n\ntype Store struct {\n\tdata map[string]string\n}\n\nfunc (s *Store) Set(k, v string) { s.data[k] = v }\n\nfunc (s *Store) Get(k string) string { return s.data[k] }\nGO\ncat > store_test.go <<'GO'\npackage store\n\nimport \"testing\"\n\nfunc TestSetGet(t *testing.T) {\n\tvar s Store\n\ts.Set(\"a\", \"b\")\n\tif s.Get(\"a\") != \"b\" {\n\t\tt.Fatal(\"bad value\")\n\t}\n}\nGO\ncat > config.go <<'GO'\npackage store\n\nimport \"errors\"\n\nvar ErrMissing = errors.New(\"missing config\")\n\nfunc LoadConfig(present bool) error {\n\tif !present {\n\t\treturn errors.New(\"missing config\")\n\t}\n\treturn nil\n}\nGO\ncat > config_test.go <<'GO'\npackage store\n\nimport (\n\t\"errors\"\n\t\"testing\"\n)\n\nfunc TestLoadConfig(t *testing.T) {\n\tif err := LoadConfig(false); !errors.Is(err, ErrMissing) {\n\t\tt.Fatalf(\"error not wrapped: %v\", err)\n\t}\n}\nGO",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "GO02-M1",
+        "titleMy": "Nil map panic ကို ပြင်ပါ",
+        "objectiveMy": "`Store` ကို zero value အဖြစ် သုံးနိုင်စေရန် `Set` တွင် map ကို initialize လုပ်ပါ (သို့မဟုတ် constructor ကို သုံးပါ)။ `go test ./...` သည် panic မဖြစ်ရ။",
+        "brokenStateMy": "`data` map သည် nil ဖြစ်နေသဖြင့် ပထမ `Set` တွင် panic ဖြစ်သည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_go_pex02 && go test ./... 2>&1 | tail -30",
+        "gates": [
+          {
+            "id": "GO02-M1-G1",
+            "kind": "absent",
+            "value": "panic",
+            "labelMy": "no panic",
+            "failHintMy": "Test output တွင် panic ကျန်နေသေးသည်။",
+            "passTraceMy": "Nil map panic မရှိတော့ပါ။"
+          },
+          {
+            "id": "GO02-M1-G2",
+            "kind": "contains",
+            "value": "ok",
+            "labelMy": "tests pass",
+            "failHintMy": "Test များ မအောင်မြင်သေးပါ။",
+            "passTraceMy": "Store tests အောင်မြင်သည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "GO02-M2",
+        "titleMy": "Sentinel error ကို wrap လုပ်ပါ",
+        "objectiveMy": "`LoadConfig` မှ `ErrMissing` ကို `fmt.Errorf(\"...: %w\", ErrMissing)` ဖြင့် wrap လုပ်ပြီး `errors.Is` အောင်မြင်စေပါ။",
+        "brokenStateMy": "အသစ်ဖန်တီးထားသော error သည် `ErrMissing` နှင့် identity မကိုက်ညီပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_go_pex02 && go test -run TestLoadConfig ./... 2>&1 | tail -20",
+        "gates": [
+          {
+            "id": "GO02-M2-G1",
+            "kind": "contains",
+            "value": "ok",
+            "labelMy": "errors.Is test passes",
+            "failHintMy": "`errors.Is` test မအောင်မြင်သေးပါ။",
+            "passTraceMy": "Sentinel error ကို wrap လုပ်ထားသဖြင့် `errors.Is` မှန်သည်။"
+          },
+          {
+            "id": "GO02-M2-G2",
+            "kind": "absent",
+            "value": "FAIL",
+            "labelMy": "no error identity failure",
+            "failHintMy": "Error identity failure ကျန်နေသေးသည်။",
+            "passTraceMy": "Error identity failure မရှိတော့ပါ။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_go_pex02"
+    ]
+  },
+  {
+    "durationMinutes": 40,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (Go 1.24+)",
+    "id": "go-pex-03",
+    "code": "GO-PEX-03",
+    "courseId": "go",
+    "titleMy": "HTTP Server Timeout နှင့် Graceful Shutdown",
+    "titleEn": "HTTP server timeouts & graceful shutdown",
+    "overviewMy": "Timeout မရှိသော HTTP server ကို hardening လုပ်ပြီး signal-based graceful shutdown ထည့်ပါ။",
+    "brokenStateMy": "`http.Server` တွင် timeout မသတ်မှတ်ထားသဖြင့် slowloris အန္တရာယ်ရှိသည်။ `main` တွင် shutdown logic မရှိပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_go_pex03 && cd /var/tmp/lt_go_pex03 && rm -f *.go && go mod init example.com/api >/dev/null 2>&1 && cat > server.go <<'GO'\npackage api\n\nimport \"net/http\"\n\nfunc NewServer(addr string) *http.Server {\n\treturn &http.Server{Addr: addr}\n}\nGO\ncat > server_test.go <<'GO'\npackage api\n\nimport \"testing\"\n\nfunc TestServerTimeouts(t *testing.T) {\n\ts := NewServer(\":8080\")\n\tif s.ReadHeaderTimeout == 0 {\n\t\tt.Fatal(\"missing ReadHeaderTimeout\")\n\t}\n\tif s.ReadTimeout == 0 {\n\t\tt.Fatal(\"missing ReadTimeout\")\n\t}\n\tif s.WriteTimeout == 0 {\n\t\tt.Fatal(\"missing WriteTimeout\")\n\t}\n\tif s.IdleTimeout == 0 {\n\t\tt.Fatal(\"missing IdleTimeout\")\n\t}\n}\nGO\ncat > main.go <<'GO'\npackage main\n\nimport (\n\t\"log\"\n\n\t\"example.com/api\"\n)\n\nfunc main() {\n\tsrv := api.NewServer(\":8080\")\n\tlog.Fatal(srv.ListenAndServe())\n}\nGO",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "GO03-M1",
+        "titleMy": "Server timeout များ သတ်မှတ်ပါ",
+        "objectiveMy": "`NewServer` တွင် `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout`, နှင့် `IdleTimeout` ကို သုညမဟုတ်သော တန်ဖိုးများဖြင့် သတ်မှတ်ပါ။",
+        "brokenStateMy": "Timeout လုံးဝ မသတ်မှတ်ထားသဖြင့် connection များ အကန့်အသတ်မဲ့ ဆွဲထားနိုင်သည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_go_pex03 && go test ./... 2>&1 | tail -20",
+        "gates": [
+          {
+            "id": "GO03-M1-G1",
+            "kind": "contains",
+            "value": "ok",
+            "labelMy": "timeout test passes",
+            "failHintMy": "Timeout test မအောင်မြင်သေးပါ။",
+            "passTraceMy": "Timeout လေးခုလုံး သတ်မှတ်ပြီးသည်။"
+          },
+          {
+            "id": "GO03-M1-G2",
+            "kind": "absent",
+            "value": "FAIL",
+            "labelMy": "no missing timeout failure",
+            "failHintMy": "Timeout မသတ်မှတ်ရသေးသော field ရှိနေသည်။",
+            "passTraceMy": "Missing timeout failure မရှိတော့ပါ။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "GO03-M2",
+        "titleMy": "Graceful shutdown ထည့်ပါ",
+        "objectiveMy": "`main.go` တွင် `signal.NotifyContext` ဖြင့် signal ဖမ်းပြီး `srv.Shutdown(ctx)` ကို ခေါ်ပါ။",
+        "brokenStateMy": "Process ရပ်လျှင် in-flight request များ ရုတ်တရက် ပြတ်သွားသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_go_pex03 && grep -nE 'signal.NotifyContext|Shutdown\\(' main.go",
+        "gates": [
+          {
+            "id": "GO03-M2-G1",
+            "kind": "contains",
+            "value": "signal.NotifyContext",
+            "labelMy": "signal-aware context",
+            "failHintMy": "`signal.NotifyContext` မတွေ့ရပါ။",
+            "passTraceMy": "Signal ကို context ဖြင့် ဖမ်းထားသည်။"
+          },
+          {
+            "id": "GO03-M2-G2",
+            "kind": "contains",
+            "value": "Shutdown(",
+            "labelMy": "graceful shutdown call",
+            "failHintMy": "`srv.Shutdown(ctx)` မတွေ့ရပါ။",
+            "passTraceMy": "In-flight request များကို graceful ရပ်စေသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_go_pex03"
+    ]
+  }
+]

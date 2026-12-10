@@ -1,0 +1,248 @@
+[
+  {
+    "durationMinutes": 35,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (GitHub Actions syntax only)",
+    "id": "cicd-pex-01",
+    "code": "CICD-PEX-01",
+    "courseId": "cicd",
+    "titleMy": "ကျိုးနေသော Workflow Graph ကို ပြုပြင်ခြင်း",
+    "titleEn": "Broken workflow graph repair",
+    "overviewMy": "မရှိသော `build` job ကို ဖန်တီးပြီး action များကို SHA ဖြင့် pin ကာ least-privilege permissions သတ်မှတ်ပါ။",
+    "brokenStateMy": "Workflow တွင် `test` သည် မရှိသော `build` ကို depend လုပ်နေသည်။ `actions/checkout@v4` ကို floating tag ဖြင့် သုံးနေပြီး permissions မသတ်မှတ်ထားပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_cicd_pex01/.github/workflows && cd /var/tmp/lt_cicd_pex01 && printf 'name: ci\\non: [push]\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    needs: build\\n    steps:\\n      - uses: actions/checkout@v4\\n      - run: make test\\n  deploy:\\n    runs-on: ubuntu-latest\\n    needs: test\\n    steps:\\n      - run: ./deploy.sh\\n' > .github/workflows/ci.yml",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CICD01-M1",
+        "titleMy": "Build job ကို ထည့်ပါ",
+        "objectiveMy": "`test` မတိုင်မီ run မည့် `build` job ကို ထည့်ပြီး dependency graph ကို `build → test → deploy` ဖြစ်စေပါ။",
+        "brokenStateMy": "`build` job မရှိသဖြင့် workflow graph ကျိုးနေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cicd_pex01 && grep -nE '^  (build|test|deploy):|needs:' .github/workflows/ci.yml",
+        "gates": [
+          {
+            "id": "CICD01-M1-G1",
+            "kind": "contains",
+            "value": "build:",
+            "labelMy": "build job exists",
+            "failHintMy": "`build:` job မတွေ့ရသေးပါ။",
+            "passTraceMy": "Build job ကို ဖန်တီးပြီးသည်။"
+          },
+          {
+            "id": "CICD01-M1-G2",
+            "kind": "regex",
+            "value": "needs:\\s*test",
+            "labelMy": "test dependency",
+            "failHintMy": "`needs: test` မတွေ့ရပါ။",
+            "passTraceMy": "Deploy သည် test အောင်မြင်မှ run မည်ဖြစ်သည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CICD01-M2",
+        "titleMy": "Action pinning နှင့် permissions",
+        "objectiveMy": "`actions/checkout` ကို 40-character commit SHA ဖြင့် pin ပြီး workflow တွင် `permissions: contents: read` သတ်မှတ်ပါ။",
+        "brokenStateMy": "Floating `@v4` tag နှင့် default broad token permissions ရှိနေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cicd_pex01 && grep -nE 'actions/checkout@|contents:' .github/workflows/ci.yml",
+        "gates": [
+          {
+            "id": "CICD01-M2-G1",
+            "kind": "regex",
+            "value": "actions/checkout@[0-9a-f]{40}",
+            "labelMy": "action pinned to SHA",
+            "failHintMy": "`actions/checkout` ကို 40-char SHA ဖြင့် မတွေ့ရပါ။",
+            "passTraceMy": "Checkout action ကို immutable SHA ဖြင့် pin ထားသည်။"
+          },
+          {
+            "id": "CICD01-M2-G2",
+            "kind": "contains",
+            "value": "contents: read",
+            "labelMy": "least-privilege token",
+            "failHintMy": "`permissions: contents: read` မတွေ့ရပါ။",
+            "passTraceMy": "Workflow token ကို read-only သတ်မှတ်ထားသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_cicd_pex01"
+    ]
+  },
+  {
+    "durationMinutes": 40,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (GitHub Actions syntax only)",
+    "id": "cicd-pex-02",
+    "code": "CICD-PEX-02",
+    "courseId": "cicd",
+    "titleMy": "Static AWS Key မှ OIDC သို့ ပြောင်းခြင်း",
+    "titleEn": "Migrate static AWS keys to OIDC",
+    "overviewMy": "Static access key များကို ဖယ်ရှားပြီး GitHub OIDC role assumption နှင့် production environment protection ထည့်ပါ။",
+    "brokenStateMy": "Deploy workflow သည် `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` secrets ကို သုံးနေပြီး `id-token` permission မရှိပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_cicd_pex02/.github/workflows && cd /var/tmp/lt_cicd_pex02 && printf 'name: deploy\\non:\\n  push:\\n    branches: [main]\\npermissions:\\n  contents: read\\njobs:\\n  deploy:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: aws-actions/configure-aws-credentials@v4\\n        with:\\n          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}\\n          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}\\n          aws-region: ap-southeast-1\\n' > .github/workflows/deploy.yml",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CICD02-M1",
+        "titleMy": "OIDC role assumption သို့ ပြောင်းပါ",
+        "objectiveMy": "Static key နှစ်ခုကို ဖယ်ရှားပြီး `role-to-assume` နှင့် `id-token: write` ကို အသုံးပြုပါ။",
+        "brokenStateMy": "Long-lived AWS secret key များကို workflow တွင် သုံးနေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cicd_pex02 && grep -nE 'AWS_SECRET_ACCESS_KEY|role-to-assume|id-token:' .github/workflows/deploy.yml",
+        "gates": [
+          {
+            "id": "CICD02-M1-G1",
+            "kind": "absent",
+            "value": "AWS_SECRET_ACCESS_KEY",
+            "labelMy": "static secret removed",
+            "failHintMy": "`AWS_SECRET_ACCESS_KEY` ကျန်နေသေးသည်။",
+            "passTraceMy": "Static AWS secret key ကို ဖယ်ရှားပြီးသည်။"
+          },
+          {
+            "id": "CICD02-M1-G2",
+            "kind": "contains",
+            "value": "role-to-assume",
+            "labelMy": "OIDC role configured",
+            "failHintMy": "`role-to-assume` မတွေ့ရပါ။",
+            "passTraceMy": "OIDC role assumption ကို သတ်မှတ်ထားသည်။"
+          },
+          {
+            "id": "CICD02-M1-G3",
+            "kind": "contains",
+            "value": "id-token: write",
+            "labelMy": "OIDC token permission",
+            "failHintMy": "`id-token: write` permission မတွေ့ရပါ။",
+            "passTraceMy": "OIDC token ထုတ်ယူခွင့် ရှိသည်။"
+          }
+        ],
+        "points": 60
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CICD02-M2",
+        "titleMy": "Production environment gate ထည့်ပါ",
+        "objectiveMy": "Deploy job တွင် `environment: production` နှင့် `if: github.ref == 'refs/heads/main'` ထည့်ပါ။",
+        "brokenStateMy": "Deploy သည် environment protection မရှိဘဲ branch စစ်ဆေးမှုမရှိပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cicd_pex02 && grep -nE 'environment:|github\\.ref' .github/workflows/deploy.yml",
+        "gates": [
+          {
+            "id": "CICD02-M2-G1",
+            "kind": "contains",
+            "value": "environment: production",
+            "labelMy": "protected environment",
+            "failHintMy": "`environment: production` မတွေ့ရပါ။",
+            "passTraceMy": "Production environment protection ကို ချိတ်ထားသည်။"
+          },
+          {
+            "id": "CICD02-M2-G2",
+            "kind": "regex",
+            "value": "github\\.ref\\s*==\\s*'refs/heads/main'",
+            "labelMy": "main branch guard",
+            "failHintMy": "Main branch guard condition မတွေ့ရပါ။",
+            "passTraceMy": "Deploy ကို main branch အတွက်သာ ကန့်သတ်ထားသည်။"
+          }
+        ],
+        "points": 40
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_cicd_pex02"
+    ]
+  },
+  {
+    "durationMinutes": 35,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (GitHub Actions syntax only)",
+    "id": "cicd-pex-03",
+    "code": "CICD-PEX-03",
+    "courseId": "cicd",
+    "titleMy": "Release Gate နှင့် Vulnerability Blocking",
+    "titleEn": "Release gate & vulnerability blocking",
+    "overviewMy": "Deploy မတိုင်မီ build/test/scan အားလုံး ဖြတ်ရမည့် gate နှင့် HIGH/CRITICAL vulnerability ကို block လုပ်သည့် scan ကို ဖန်တီးပါ။",
+    "brokenStateMy": "Deploy သည် test/scan မလိုအပ်ဘဲ run နေပြီး Trivy သည် `--exit-code 0` ဖြင့် vulnerability ကို လျစ်လျူရှုနေသည်။",
+    "setupCmd": "mkdir -p /var/tmp/lt_cicd_pex03/.github/workflows && cd /var/tmp/lt_cicd_pex03 && printf 'name: release\\non: [push]\\njobs:\\n  build:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: make build\\n  test:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: make test\\n  scan:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: trivy image --exit-code 0 --severity CRITICAL,HIGH app:latest\\n  deploy:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: ./deploy.sh\\n' > .github/workflows/release.yml",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CICD03-M1",
+        "titleMy": "Deploy ကို build/test/scan ဖြင့် gate လုပ်ပါ",
+        "objectiveMy": "`deploy` job တွင် `needs: [build, test, scan]` ထည့်ပါ။ Job တစ်ခုခု ပျက်လျှင် deploy မ run ရ။",
+        "brokenStateMy": "Deploy job တွင် `needs` မရှိပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cicd_pex03 && sed -n '/  deploy:/,/^  [a-z]/p' .github/workflows/release.yml",
+        "gates": [
+          {
+            "id": "CICD03-M1-G1",
+            "kind": "regex",
+            "value": "needs:\\s*\\[(?:build,\\s*test,\\s*scan|build,\\s*scan,\\s*test)\\]",
+            "labelMy": "full release gate",
+            "failHintMy": "`needs: [build, test, scan]` မတွေ့ရပါ။",
+            "passTraceMy": "Deploy သည် job သုံးခုလုံး အောင်မြင်မှ run မည်ဖြစ်သည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CICD03-M2",
+        "titleMy": "HIGH/CRITICAL vulnerability ကို block ပါ",
+        "objectiveMy": "Trivy ကို `--exit-code 1` ဖြင့် run စေပြီး `--severity CRITICAL,HIGH` ကို ထိန်းသိမ်းပါ။",
+        "brokenStateMy": "`--exit-code 0` ဖြစ်နေသဖြင့် scan တွေ့သော်လည်း pipeline ဆက်သွားနေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cicd_pex03 && grep -nE 'trivy|severity|exit-code' .github/workflows/release.yml",
+        "gates": [
+          {
+            "id": "CICD03-M2-G1",
+            "kind": "contains",
+            "value": "--exit-code 1",
+            "labelMy": "scan blocks on findings",
+            "failHintMy": "Trivy `--exit-code 1` မတွေ့ရပါ။",
+            "passTraceMy": "Vulnerability တွေ့လျှင် pipeline ပျက်မည်ဖြစ်သည်။"
+          },
+          {
+            "id": "CICD03-M2-G2",
+            "kind": "contains",
+            "value": "CRITICAL,HIGH",
+            "labelMy": "severity policy",
+            "failHintMy": "`CRITICAL,HIGH` severity policy မတွေ့ရပါ။",
+            "passTraceMy": "HIGH/CRITICAL ကို block လုပ်သည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_cicd_pex03"
+    ]
+  }
+]

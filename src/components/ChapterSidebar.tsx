@@ -1,5 +1,6 @@
 import { NavLink, useLocation } from "react-router-dom";
 import { COURSE_TRACKS } from "../courses";
+import { getPracticalExams, PRACTICAL_EXAMS } from "../courses/exams";
 import { CHAPTERS_INDEX } from "../data/chaptersIndex";
 
 interface ChapterSidebarProps {
@@ -28,7 +29,7 @@ export function ChapterSidebar({
   const headerTitle = activeCourse
     ? `${activeCourse.number} · ${activeCourse.titleEn.split(" ")[0]} (${activeCourse.modules.length})`
     : isExamsPage
-      ? `Blind Mock Exams (${3 + COURSE_TRACKS.length})`
+      ? `Practical Exams (${PRACTICAL_EXAMS.length})`
       : "01 · Linux (00–17)";
 
   return (
@@ -123,49 +124,59 @@ export function ChapterSidebar({
                 </NavLink>
               </li>
             ))}
+            {getPracticalExams(activeCourse.id).map((exam) => (
+              <li key={exam.id}>
+                <NavLink
+                  to={`/exams?mode=practical&course=${activeCourse.id}&exam=${exam.id}`}
+                  onClick={onSelectChapter}
+                  className="sidebar-item"
+                >
+                  <span className="sidebar-code">{exam.code}</span>
+                  <span>{exam.titleEn}</span>
+                </NavLink>
+              </li>
+            ))}
             <li style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
               <NavLink
                 to={`/exams?exam=${activeCourse.mockExam.id}`}
                 onClick={onSelectChapter}
                 className="sidebar-item"
               >
-                <span className="sidebar-code">exam</span>
+                <span className="sidebar-code">legacy</span>
                 <span>{activeCourse.mockExam.code} Blind Exam (EN)</span>
               </NavLink>
             </li>
           </>
         ) : isExamsPage ? (
           <>
-            <li>
-              <NavLink to="/exams?exam=exam-1" onClick={onSelectChapter} className="sidebar-item">
-                <span className="sidebar-code">LIN-1</span>
-                <span>Linux Core, LVM &amp; systemd</span>
+            {COURSE_TRACKS.map((c) => {
+              const exams = getPracticalExams(c.id);
+              if (exams.length === 0) return null;
+              return (
+                <li key={c.id}>
+                  <NavLink
+                    to={`/exams?mode=practical&course=${c.id}`}
+                    onClick={onSelectChapter}
+                    className="sidebar-item"
+                  >
+                    <span className="sidebar-code">{c.number}</span>
+                    <span>
+                      {c.titleEn.split(" ")[0]} practical exams ({exams.length})
+                    </span>
+                  </NavLink>
+                </li>
+              );
+            })}
+            <li style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+              <NavLink
+                to="/exams?mode=legacy"
+                onClick={onSelectChapter}
+                className="sidebar-item"
+              >
+                <span className="sidebar-code">legacy</span>
+                <span>Legacy blind mock exams</span>
               </NavLink>
             </li>
-            <li>
-              <NavLink to="/exams?exam=exam-2" onClick={onSelectChapter} className="sidebar-item">
-                <span className="sidebar-code">LIN-2</span>
-                <span>Linux Network, SSH &amp; SELinux</span>
-              </NavLink>
-            </li>
-            <li>
-              <NavLink to="/exams?exam=exam-3" onClick={onSelectChapter} className="sidebar-item">
-                <span className="sidebar-code">LIN-3</span>
-                <span>Linux SRE, Script &amp; Containers</span>
-              </NavLink>
-            </li>
-            {COURSE_TRACKS.map((c) => (
-              <li key={c.mockExam.id}>
-                <NavLink
-                  to={`/exams?exam=${c.mockExam.id}`}
-                  onClick={onSelectChapter}
-                  className="sidebar-item"
-                >
-                  <span className="sidebar-code">{c.mockExam.code}</span>
-                  <span>{c.titleEn.split(" ")[0]} Blind Exam</span>
-                </NavLink>
-              </li>
-            ))}
           </>
         ) : (
           <>
@@ -191,11 +202,21 @@ export function ChapterSidebar({
             })}
             <li style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
               <NavLink
-                to="/exams?exam=exam-1"
+                to="/exams?mode=practical"
                 onClick={onSelectChapter}
                 className="sidebar-item"
               >
-                <span className="sidebar-code">exam</span>
+                <span className="sidebar-code">practical</span>
+                <span>Book-first practical exams</span>
+              </NavLink>
+            </li>
+            <li>
+              <NavLink
+                to="/exams?mode=legacy&exam=exam-1"
+                onClick={onSelectChapter}
+                className="sidebar-item"
+              >
+                <span className="sidebar-code">legacy</span>
                 <span>Linux RHCSA/LFCS Exams (3)</span>
               </NavLink>
             </li>

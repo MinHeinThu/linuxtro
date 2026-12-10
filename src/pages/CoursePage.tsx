@@ -6,6 +6,7 @@ import { LabRunner } from "../engine/lab";
 import { QuizEngine } from "../engine/quiz";
 import type { CommandTrace } from "../schema";
 import { COURSE_TRACKS } from "../courses";
+import { getPracticalExams } from "../courses/exams";
 
 type CourseTab = "read" | "labs" | "quiz" | "exam";
 type ScopeMode = "chapter" | "all";
@@ -51,6 +52,8 @@ export function CoursePage() {
       </section>
     );
   }
+
+  const practicalExams = getPracticalExams(course.id);
 
   const safeModIdx = Math.min(activeModIdx, course.modules.length - 1);
   const activeMod = course.modules[safeModIdx];
@@ -114,7 +117,7 @@ export function CoursePage() {
             ["read", "Read & Visuals"],
             ["labs", `Rocky Labs (${labsTabCount})`],
             ["quiz", `Quiz (${quizTabCount})`],
-            ["exam", `Mock Exam (EN · ${course.mockExam.tasks.length})`],
+            ["exam", `Exams (${practicalExams.length + 1})`],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -272,29 +275,100 @@ export function CoursePage() {
       ) : null}
 
       {tab === "exam" ? (
-        <div
-          style={{
-            border: "1px solid var(--line)",
-            borderRadius: "var(--radius-md)",
-            padding: "20px 22px",
-            background: "var(--bg-2)",
-            display: "grid",
-            gap: 12,
-          }}
-        >
-          <div className="section-index">
-            BLIND PERFORMANCE-BASED MOCK EXAM // {course.mockExam.code}
+        <div style={{ display: "grid", gap: 18 }}>
+          <div
+            style={{
+              border: "1px solid var(--line)",
+              borderRadius: "var(--radius-md)",
+              padding: "20px 22px",
+              background: "var(--bg-2)",
+              display: "grid",
+              gap: 12,
+            }}
+          >
+            <div className="section-index">PRACTICAL EXAMS // BOOK-FIRST</div>
+            <h2 style={{ margin: 0 }}>
+              Hands-On Practical Exams ({practicalExams.length})
+            </h2>
+            <p style={{ margin: 0, fontSize: "0.92rem", color: "var(--fg-2)" }}>
+              Broken system state ကို ကိုယ်တိုင်ပြင်ဆင်ပြီး end-state gate များဖြင့်
+              အမှတ်ပေးသော unguided practical exams များဖြစ်သည်။ No MCQ · No solution
+              walkthrough.
+            </p>
+            {practicalExams.length > 0 ? (
+              <div style={{ display: "grid", gap: 10 }}>
+                {practicalExams.map((exam) => (
+                  <div
+                    key={exam.id}
+                    style={{
+                      border: "1px solid var(--line)",
+                      borderRadius: "var(--radius-sm)",
+                      padding: "12px 14px",
+                      background: "var(--bg)",
+                      display: "grid",
+                      gap: 6,
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontFamily: "var(--mono)",
+                        fontSize: "0.74rem",
+                        color: "var(--accent)",
+                      }}
+                    >
+                      {exam.code} · {exam.durationMinutes} min · {exam.milestones.length} milestones · pass {exam.passPercent}%
+                    </div>
+                    <strong>{exam.titleMy}</strong>
+                    <span style={{ fontSize: "0.82rem", color: "var(--fg-2)" }}>
+                      {exam.titleEn}
+                    </span>
+                    <div>
+                      <Link
+                        className="btn btn-sm"
+                        to={`/exams?mode=practical&course=${course.id}&exam=${exam.id}`}
+                      >
+                        Open {exam.code} →
+                      </Link>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="callout">
+                <div className="callout-title">Migration phase pending</div>
+                <p style={{ margin: 0 }}>
+                  ဤ course ၏ practical exams များကို သက်ဆိုင်ရာ migration phase တွင်
+                  ထည့်သွင်းမည်။ ယခုအချိန်တွင် legacy blind mock exam ကို အောက်တွင်
+                  ဆက်လက်အသုံးပြုနိုင်သည်။
+                </p>
+              </div>
+            )}
           </div>
-          <h2 style={{ margin: 0 }}>{course.mockExam.title}</h2>
-          <p style={{ margin: 0 }}>{course.mockExam.overviewEn}</p>
-          <div style={{ fontFamily: "var(--mono)", fontSize: "0.8rem", color: "var(--fg-2)" }}>
-            Duration: {course.mockExam.durationMinutes} min · Passing Score:{" "}
-            {course.mockExam.passPercent}% · Tasks: {course.mockExam.tasks.length} · English Blind Mode
-          </div>
-          <div>
-            <Link to={`/exams?exam=${course.mockExam.id}`} className="btn">
-              Launch {course.mockExam.code} in Blind Exam Mode →
-            </Link>
+
+          <div
+            style={{
+              border: "1px solid var(--line)",
+              borderRadius: "var(--radius-md)",
+              padding: "20px 22px",
+              background: "var(--bg-2)",
+              display: "grid",
+              gap: 12,
+            }}
+          >
+            <div className="section-index">
+              LEGACY BLIND MOCK EXAM // {course.mockExam.code}
+            </div>
+            <h2 style={{ margin: 0 }}>{course.mockExam.title}</h2>
+            <p style={{ margin: 0 }}>{course.mockExam.overviewEn}</p>
+            <div style={{ fontFamily: "var(--mono)", fontSize: "0.8rem", color: "var(--fg-2)" }}>
+              Duration: {course.mockExam.durationMinutes} min · Passing Score:{" "}
+              {course.mockExam.passPercent}% · Tasks: {course.mockExam.tasks.length} · English Blind Mode
+            </div>
+            <div>
+              <Link to={`/exams?exam=${course.mockExam.id}`} className="btn btn-ghost">
+                Launch {course.mockExam.code} in Legacy Blind Mode →
+              </Link>
+            </div>
           </div>
         </div>
       ) : null}

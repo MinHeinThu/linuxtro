@@ -1,0 +1,235 @@
+[
+  {
+    "durationMinutes": 50,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM with Docker Engine 27+",
+    "id": "docker-pex-01",
+    "code": "DOCKER-PEX-01",
+    "courseId": "docker",
+    "titleMy": "ကျိုးနေသော Multi-Stage Build နှင့် Root Container",
+    "titleEn": "Broken multi-stage build & root container",
+    "overviewMy": "Multi-stage Dockerfile ကို build အောင်မြင်စေပြီး image ကို non-root user ဖြင့် run စေပါ။",
+    "brokenStateMy": "`Dockerfile` သည် `go.mod` ကို copy မလုပ်သဖြင့် build ပျက်နေပြီး final stage တွင် `USER` မသတ်မှတ်ထားသဖြင့် root ဖြင့် run ဖြစ်နေသည်။",
+    "setupCmd": "mkdir -p /var/tmp/lt_docker_pex01 && cd /var/tmp/lt_docker_pex01 && rm -rf app && mkdir app && cd app && printf 'package main\\n\\nimport \"fmt\"\\n\\nfunc main() { fmt.Println(\"ok\") }\\n' > main.go && printf 'module example.com/app\\n\\ngo 1.24\\n' > go.mod && printf 'FROM golang:1.24 AS build\\nWORKDIR /src\\nCOPY main.go .\\nRUN go build -o /out/app .\\n\\nFROM gcr.io/distroless/static-debian12\\nCOPY --from=build /out/app /app\\nENTRYPOINT [\"/app\"]\\n' > Dockerfile",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [
+          "docker image rm -f lt-pex01:fixed || true"
+        ],
+        "beyondBook": false,
+        "id": "DOCKER01-M1",
+        "titleMy": "Image build ကို အောင်မြင်စေပါ",
+        "objectiveMy": "`Dockerfile` ကို ပြင်ဆင်၍ `docker build -t lt-pex01:fixed .` အောင်မြင်စေပါ။ Build context ထဲက လိုအပ်သော ဖိုင်အားလုံး ပါဝင်ရမည်။",
+        "brokenStateMy": "`go build` သည် `go.mod` မရှိသဖြင့် ပျက်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_docker_pex01/app && docker build -t lt-pex01:fixed . >/dev/null 2>&1; echo BUILD_EXIT:$?",
+        "gates": [
+          {
+            "id": "DOCKER01-M1-G1",
+            "kind": "contains",
+            "value": "BUILD_EXIT:0",
+            "labelMy": "image build success",
+            "failHintMy": "Docker build မအောင်မြင်သေးပါ။ Dockerfile ၏ COPY နှင့် build context ကို စစ်ပါ။",
+            "passTraceMy": "Multi-stage image ကို အောင်မြင်စွာ build ပြီးသည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [
+          "docker image rm -f lt-pex01:fixed || true"
+        ],
+        "beyondBook": false,
+        "id": "DOCKER01-M2",
+        "titleMy": "Non-root runtime ကို အတည်ပြုပါ",
+        "objectiveMy": "Distroless ၏ non-root user (`65532`) ဖြင့် container run ဖြစ်စေပါ။ `docker run --rm lt-pex01:fixed id -u` သည် `65532` ပြရမည်။",
+        "brokenStateMy": "Final stage တွင် `USER` မပါဝင်သဖြင့် root (uid 0) ဖြင့် run ဖြစ်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_docker_pex01/app && docker build -q -t lt-pex01:fixed . >/dev/null && docker run --rm lt-pex01:fixed id -u",
+        "gates": [
+          {
+            "id": "DOCKER01-M2-G1",
+            "kind": "contains",
+            "value": "65532",
+            "labelMy": "non-root uid",
+            "failHintMy": "Container သည် uid 0 (root) ဖြင့် run ဖြစ်နေသေးသည်။ `USER nonroot:nonroot` ထည့်ပါ။",
+            "passTraceMy": "Container သည် non-root uid 65532 ဖြင့် run သည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_docker_pex01",
+      "docker image rm -f lt-pex01:fixed || true"
+    ]
+  },
+  {
+    "durationMinutes": 45,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM with Docker Engine 27+",
+    "id": "docker-pex-02",
+    "code": "DOCKER-PEX-02",
+    "courseId": "docker",
+    "titleMy": "Port Mapping, Read-Only Mount နှင့် Healthcheck",
+    "titleEn": "Port mapping, read-only mount & healthcheck",
+    "overviewMy": "လွဲမှားနေသော port mapping ကို ပြင်ပြီး content ကို read-only ဖြင့် mount ကာ restart policy နှင့် healthcheck ထည့်ပါ။",
+    "brokenStateMy": "`lt-web` container သည် host port `8081` တွင် ဖွင့်ထားပြီး content mount သည် read-write ဖြစ်ကာ restart policy နှင့် healthcheck မရှိပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_docker_pex02/html && printf 'exam page\\n' > /var/tmp/lt_docker_pex02/html/index.html && docker rm -f lt-web >/dev/null 2>&1 || true && docker run -d --name lt-web -p 8081:80 -v /var/tmp/lt_docker_pex02/html:/usr/share/nginx/html nginx:1.27-alpine",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [
+          "docker rm -f lt-web || true"
+        ],
+        "beyondBook": false,
+        "id": "DOCKER02-M1",
+        "titleMy": "Port နှင့် read-only mount ကို ပြင်ပါ",
+        "objectiveMy": "`lt-web` ကို host port `8080` တွင် ဖွင့်ပြီး content ကို `/usr/share/nginx/html` တွင် read-only (`:ro`) ဖြင့် mount ပြန်လုပ်ပါ။",
+        "brokenStateMy": "Port `8081` ဖြစ်နေပြီး mount သည် read-write ဖြစ်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "docker port lt-web 80 && docker inspect -f '{{range .Mounts}}{{.Destination}}|{{.RW}}{{end}}' lt-web",
+        "gates": [
+          {
+            "id": "DOCKER02-M1-G1",
+            "kind": "contains",
+            "value": "0.0.0.0:8080",
+            "labelMy": "host port 8080",
+            "failHintMy": "Host port 8080 သို့ map မဖြစ်သေးပါ။",
+            "passTraceMy": "Container သည် host port 8080 တွင် ဖွင့်ထားသည်။"
+          },
+          {
+            "id": "DOCKER02-M1-G2",
+            "kind": "contains",
+            "value": "/usr/share/nginx/html|false",
+            "labelMy": "read-only content mount",
+            "failHintMy": "Content mount သည် read-only မဖြစ်သေးပါ။ `:ro` ထည့်ပါ။",
+            "passTraceMy": "Content mount ကို read-only ဖြင့် ချိတ်ထားသည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [
+          "docker rm -f lt-web || true"
+        ],
+        "beyondBook": false,
+        "id": "DOCKER02-M2",
+        "titleMy": "Restart policy နှင့် healthcheck ထည့်ပါ",
+        "objectiveMy": "`unless-stopped` restart policy နှင့် HTTP healthcheck ထည့်ပြီး container ကို healthy ဖြစ်စေပါ။",
+        "brokenStateMy": "Restart policy မရှိဘဲ healthcheck မသတ်မှတ်ထားပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "docker inspect -f '{{.HostConfig.RestartPolicy.Name}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}nohealth{{end}}' lt-web",
+        "gates": [
+          {
+            "id": "DOCKER02-M2-G1",
+            "kind": "contains",
+            "value": "unless-stopped",
+            "labelMy": "restart policy",
+            "failHintMy": "Restart policy `unless-stopped` မတွေ့ရပါ။",
+            "passTraceMy": "Restart policy သတ်မှတ်ပြီးသည်။"
+          },
+          {
+            "id": "DOCKER02-M2-G2",
+            "kind": "contains",
+            "value": "healthy",
+            "labelMy": "healthcheck healthy",
+            "failHintMy": "Healthcheck မရှိသို့မဟုတ် healthy မဖြစ်သေးပါ။",
+            "passTraceMy": "Healthcheck က container ကို healthy အဖြစ် အတည်ပြုသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "docker rm -f lt-web || true",
+      "rm -rf /var/tmp/lt_docker_pex02"
+    ]
+  },
+  {
+    "durationMinutes": 35,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM with Docker Compose v2",
+    "id": "docker-pex-03",
+    "code": "DOCKER-PEX-03",
+    "courseId": "docker",
+    "titleMy": "Compose Stack ပြုပြင်ခြင်းနှင့် Image Pinning",
+    "titleEn": "Compose stack repair & image pinning",
+    "overviewMy": "မှားနေသော `depends_on` ကို ပြင်ပြီး `latest` tag ကို pinned version ဖြင့် အစားထိုးပါ။",
+    "brokenStateMy": "`compose.yaml` သည် မရှိသော `cache` service ကို depend လုပ်ထားပြီး `nginx:latest` ကို အသုံးပြုနေသည်။",
+    "setupCmd": "mkdir -p /var/tmp/lt_docker_pex03 && cd /var/tmp/lt_docker_pex03 && printf 'services:\\n  web:\\n    image: nginx:latest\\n    ports:\\n      - \"8080:80\"\\n    depends_on:\\n      - cache\\n' > compose.yaml",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "DOCKER03-M1",
+        "titleMy": "Compose configuration ကို valid ဖြစ်စေပါ",
+        "objectiveMy": "မရှိသော `cache` dependency ကို ဖယ်ရှားပြီး `docker compose config -q` exit 0 ဖြစ်စေပါ။",
+        "brokenStateMy": "`depends_on` သည် မရှိသော service ကို ညွှန်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_docker_pex03 && docker compose config -q; echo CONFIG_EXIT:$?",
+        "gates": [
+          {
+            "id": "DOCKER03-M1-G1",
+            "kind": "contains",
+            "value": "CONFIG_EXIT:0",
+            "labelMy": "valid compose config",
+            "failHintMy": "Compose config သည် valid မဖြစ်သေးပါ။ `depends_on` ကို စစ်ပါ။",
+            "passTraceMy": "Compose configuration သည် valid ဖြစ်သည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "DOCKER03-M2",
+        "titleMy": "Image ကို pinned version ဖြင့် သတ်မှတ်ပါ",
+        "objectiveMy": "`nginx:latest` ကို `nginx:1.27` ဖြင့် အစားထိုးပါ။ `latest` tag လုံးဝ မကျန်ရစေပါ။",
+        "brokenStateMy": "Image tag သည် `latest` ဖြစ်နေသဖြင့် reproducible မဟုတ်ပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_docker_pex03 && docker compose config | grep -E 'image:'",
+        "gates": [
+          {
+            "id": "DOCKER03-M2-G1",
+            "kind": "absent",
+            "value": "latest",
+            "labelMy": "no floating latest tag",
+            "failHintMy": "`latest` tag ကျန်နေသေးသည်။",
+            "passTraceMy": "Floating `latest` tag မရှိတော့ပါ။"
+          },
+          {
+            "id": "DOCKER03-M2-G2",
+            "kind": "contains",
+            "value": "nginx:1.27",
+            "labelMy": "pinned nginx version",
+            "failHintMy": "`nginx:1.27` pinned version မတွေ့ရပါ။",
+            "passTraceMy": "Nginx image ကို pinned version ဖြင့် သတ်မှတ်ထားသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "cd /var/tmp/lt_docker_pex03 && docker compose down -v || true",
+      "rm -rf /var/tmp/lt_docker_pex03"
+    ]
+  }
+]

@@ -1,0 +1,275 @@
+[
+  {
+    "durationMinutes": 50,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM with kind/k3s cluster",
+    "id": "k8s-pex-01",
+    "code": "K8S-PEX-01",
+    "courseId": "k8s",
+    "titleMy": "CrashLoopBackOff မှ အပြည့်အဝ Ready Deployment သို့",
+    "titleEn": "CrashLoopBackOff to fully ready deployment",
+    "overviewMy": "Missing ConfigMap နှင့် floating image tag ကြောင့် crash ဖြစ်နေသော API deployment ကို ပြင်ပြီး probe/limits/non-root ထည့်ပါ။",
+    "brokenStateMy": "`api` deployment သည် မရှိသော `api-config` ConfigMap ကို ညွှန်နေပြီး image tag `latest` ဖြစ်ကာ probe နှင့် resource limits မရှိပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_k8s_pex01 && cd /var/tmp/lt_k8s_pex01 && kind create cluster --name lt-exam01 >/dev/null 2>&1 || true && kubectl create namespace app --dry-run=client -o yaml | kubectl apply -f - >/dev/null && printf 'apiVersion: apps/v1\\nkind: Deployment\\nmetadata:\\n  name: api\\n  namespace: app\\nspec:\\n  replicas: 1\\n  selector:\\n    matchLabels:\\n      app: api\\n  template:\\n    metadata:\\n      labels:\\n        app: api\\n    spec:\\n      containers:\\n        - name: api\\n          image: ghcr.io/example/api:latest\\n          envFrom:\\n            - configMapRef:\\n                name: api-config\\n' > deployment.yaml && kubectl apply -f deployment.yaml >/dev/null",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "K8S01-M1",
+        "titleMy": "ConfigMap နှင့် image tag ကို ပြင်ပါ",
+        "objectiveMy": "`api-config` ConfigMap ကို ဖန်တီးပြီး image ကို `ghcr.io/example/api:1.4.2` သို့ ပြောင်းကာ `api` deployment ကို available replica 1 ဖြစ်စေပါ။",
+        "brokenStateMy": "Pod များ CrashLoopBackOff ဖြစ်နေပြီး image tag လည်း floating ဖြစ်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "kubectl -n app get deploy api -o jsonpath='{.status.availableReplicas}{\"|\"}{.spec.template.spec.containers[0].image}'",
+        "gates": [
+          {
+            "id": "K8S01-M1-G1",
+            "kind": "contains",
+            "value": "1|",
+            "labelMy": "deployment available",
+            "failHintMy": "Deployment တွင် available replica 1 မရှိသေးပါ။",
+            "passTraceMy": "Deployment သည် အပြည့်အဝ available ဖြစ်သည်။"
+          },
+          {
+            "id": "K8S01-M1-G2",
+            "kind": "absent",
+            "value": "latest",
+            "labelMy": "pinned image tag",
+            "failHintMy": "`latest` image tag ကျန်နေသေးသည်။",
+            "passTraceMy": "Image ကို pinned tag ဖြင့် သတ်မှတ်ထားသည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "K8S01-M2",
+        "titleMy": "Probe, limits နှင့် non-root ထည့်ပါ",
+        "objectiveMy": "`api` container တွင် `readinessProbe`, resource `limits`, နှင့် `runAsNonRoot: true` ထည့်ပါ။",
+        "brokenStateMy": "Readiness မစစ်ဘဲ traffic ရောက်နိုင်ပြီး resource limit နှင့် non-root enforcement မရှိပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "kubectl -n app get deploy api -o yaml | grep -E 'readinessProbe|limits:|runAsNonRoot: true'",
+        "gates": [
+          {
+            "id": "K8S01-M2-G1",
+            "kind": "contains",
+            "value": "readinessProbe",
+            "labelMy": "readiness probe",
+            "failHintMy": "`readinessProbe` မတွေ့ရပါ။",
+            "passTraceMy": "Readiness probe ကို ထည့်ထားသည်။"
+          },
+          {
+            "id": "K8S01-M2-G2",
+            "kind": "contains",
+            "value": "limits:",
+            "labelMy": "resource limits",
+            "failHintMy": "Resource `limits` မတွေ့ရပါ။",
+            "passTraceMy": "Resource limits ကို သတ်မှတ်ထားသည်။"
+          },
+          {
+            "id": "K8S01-M2-G3",
+            "kind": "contains",
+            "value": "runAsNonRoot: true",
+            "labelMy": "non-root enforcement",
+            "failHintMy": "`runAsNonRoot: true` မတွေ့ရပါ။",
+            "passTraceMy": "Container ကို non-root ဖြင့် run စေသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "kind delete cluster --name lt-exam01 >/dev/null 2>&1 || true",
+      "rm -rf /var/tmp/lt_k8s_pex01"
+    ]
+  },
+  {
+    "durationMinutes": 45,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM with kind/k3s cluster",
+    "id": "k8s-pex-02",
+    "code": "K8S-PEX-02",
+    "courseId": "k8s",
+    "titleMy": "Service Selector နှင့် Default-Deny NetworkPolicy",
+    "titleEn": "Service selector & default-deny NetworkPolicy",
+    "overviewMy": "Endpoint မရှိသော Service ကို ပြင်ပြီး default-deny ingress နှင့် frontend-only allow rule ထည့်ပါ။",
+    "brokenStateMy": "`web` Service သည် `app: api-v1` selector သုံးနေပြီး pod label မှာ `app: api` ဖြစ်သည်။ Namespace တွင် NetworkPolicy မရှိပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_k8s_pex02 && cd /var/tmp/lt_k8s_pex02 && kind create cluster --name lt-exam02 >/dev/null 2>&1 || true && kubectl create namespace app --dry-run=client -o yaml | kubectl apply -f - >/dev/null && kubectl -n app create deployment web --image=nginx:1.27-alpine >/dev/null && kubectl -n app label deployment web app=api --overwrite >/dev/null && kubectl -n app expose deployment web --name=web --port=80 --target-port=80 >/dev/null && kubectl -n app patch service web --type=merge -p '{\"spec\":{\"selector\":{\"app\":\"api-v1\"}}}' >/dev/null",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "K8S02-M1",
+        "titleMy": "Service selector ကို ပြင်ပါ",
+        "objectiveMy": "`web` Service ၏ selector ကို pod label `app: api` နှင့် ကိုက်ညီစေပြီး endpoint IP ရှိစေပါ။",
+        "brokenStateMy": "Service selector နှင့် pod label မကိုက်ညီသဖြင့် endpoint မရှိပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "kubectl -n app get endpoints web -o jsonpath='{.subsets[0].addresses[0].ip}{\"\\n\"}' || echo NO_ENDPOINTS",
+        "gates": [
+          {
+            "id": "K8S02-M1-G1",
+            "kind": "regex",
+            "value": "^\\d+\\.\\d+\\.\\d+\\.\\d+$",
+            "labelMy": "endpoint address present",
+            "failHintMy": "Endpoint IP မတွေ့ရသေးပါ။",
+            "passTraceMy": "Service မှ pod ကို endpoint အဖြစ် ရှာတွေ့သည်။"
+          },
+          {
+            "id": "K8S02-M1-G2",
+            "kind": "absent",
+            "value": "NO_ENDPOINTS",
+            "labelMy": "no empty endpoint",
+            "failHintMy": "Endpoint list အလွတ်ဖြစ်နေသည်။",
+            "passTraceMy": "Endpoint list သည် အလွတ် မဟုတ်တော့ပါ။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "K8S02-M2",
+        "titleMy": "Default-deny နှင့် frontend allow ထည့်ပါ",
+        "objectiveMy": "`app` namespace တွင် ingress default-deny NetworkPolicy နှင့် `app: frontend` pod မှသာ ခွင့်ပြုသည့် allow policy ထည့်ပါ။",
+        "brokenStateMy": "Namespace အတွင်း pod အားလုံး အချင်းချင်း ဝင်နိုင်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "kubectl -n app get networkpolicy -o yaml | grep -E 'name:|podSelector:|policyTypes:|app: frontend'",
+        "gates": [
+          {
+            "id": "K8S02-M2-G1",
+            "kind": "contains",
+            "value": "default-deny",
+            "labelMy": "default deny policy",
+            "failHintMy": "`default-deny` NetworkPolicy မတွေ့ရပါ။",
+            "passTraceMy": "Ingress default-deny policy ရှိသည်။"
+          },
+          {
+            "id": "K8S02-M2-G2",
+            "kind": "contains",
+            "value": "app: frontend",
+            "labelMy": "frontend-only allow",
+            "failHintMy": "`app: frontend` allow rule မတွေ့ရပါ။",
+            "passTraceMy": "Frontend pod မှသာ ခွင့်ပြုထားသည်။"
+          },
+          {
+            "id": "K8S02-M2-G3",
+            "kind": "contains",
+            "value": "Ingress",
+            "labelMy": "ingress policy type",
+            "failHintMy": "`policyTypes` တွင် `Ingress` မတွေ့ရပါ။",
+            "passTraceMy": "Ingress traffic ကို ထိန်းချုပ်ထားသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "kind delete cluster --name lt-exam02 >/dev/null 2>&1 || true",
+      "rm -rf /var/tmp/lt_k8s_pex02"
+    ]
+  },
+  {
+    "durationMinutes": 45,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM with kind/k3s cluster",
+    "id": "k8s-pex-03",
+    "code": "K8S-PEX-03",
+    "courseId": "k8s",
+    "titleMy": "Cluster-Admin Binding ဖယ်ခြင်းနှင့် Restricted Pod Security",
+    "titleEn": "Remove cluster-admin binding & enforce restricted PSS",
+    "overviewMy": "Service account ၏ cluster-admin ခွင့်ကို namespaced read-only Role ဖြင့် အစားထိုးပြီး namespace ကို restricted PSS ဖြင့် လုံခြုံစေပါ။",
+    "brokenStateMy": "`app:deployer` service account သည် cluster-admin ဖြစ်နေပြီး `app` namespace တွင် PSS label မရှိဘဲ deployment သည် root ဖြင့် run နေသည်။",
+    "setupCmd": "mkdir -p /var/tmp/lt_k8s_pex03 && cd /var/tmp/lt_k8s_pex03 && kind create cluster --name lt-exam03 >/dev/null 2>&1 || true && kubectl create namespace app --dry-run=client -o yaml | kubectl apply -f - >/dev/null && kubectl -n app create serviceaccount deployer >/dev/null && kubectl create clusterrolebinding deployer-admin --clusterrole=cluster-admin --serviceaccount=app:deployer >/dev/null && kubectl -n app create deployment api --image=nginx:1.27-alpine >/dev/null",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "K8S03-M1",
+        "titleMy": "Cluster-admin ကို namespaced least privilege ဖြင့် အစားထိုးပါ",
+        "objectiveMy": "`deployer-admin` ClusterRoleBinding ကို ဖယ်ရှားပြီး `app` namespace တွင် `get/list/watch pods` သာ ခွင့်ပြုသည့် Role နှင့် RoleBinding ဖန်တီးပါ။",
+        "brokenStateMy": "Service account သည် cluster တစ်ခုလုံးကို ထိန်းချုပ်နိုင်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "kubectl auth can-i get pods -n app --as=system:serviceaccount:app:deployer; kubectl auth can-i delete nodes --as=system:serviceaccount:app:deployer",
+        "gates": [
+          {
+            "id": "K8S03-M1-G1",
+            "kind": "contains",
+            "value": "yes",
+            "labelMy": "namespaced pod read",
+            "failHintMy": "`get pods` ခွင့် မရှိသေးပါ။",
+            "passTraceMy": "Namespaced pod read ခွင့် ရှိသည်။"
+          },
+          {
+            "id": "K8S03-M1-G2",
+            "kind": "contains",
+            "value": "no",
+            "labelMy": "cluster-admin removed",
+            "failHintMy": "`delete nodes` ခွင့် ကျန်နေသေးသည်။",
+            "passTraceMy": "Cluster-level destructive ခွင့် မရှိတော့ပါ။"
+          }
+        ],
+        "points": 60
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "B",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "K8S03-M2",
+        "titleMy": "Restricted Pod Security ကို enforce လုပ်ပါ",
+        "objectiveMy": "`app` namespace တွင် `pod-security.kubernetes.io/enforce: restricted` label ထည့်ပြီး `api` deployment တွင် `runAsNonRoot`, `allowPrivilegeEscalation: false`, နှင့် `drop: [ALL]` သတ်မှတ်ပါ။",
+        "brokenStateMy": "Namespace PSS label မရှိဘဲ container သည် root ဖြင့် privilege escalation လုပ်နိုင်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "kubectl get ns app -o jsonpath='{.metadata.labels.pod-security\\.kubernetes\\.io/enforce}'; echo; kubectl -n app get deploy api -o yaml | grep -E 'runAsNonRoot: true|allowPrivilegeEscalation: false|drop:'",
+        "gates": [
+          {
+            "id": "K8S03-M2-G1",
+            "kind": "contains",
+            "value": "restricted",
+            "labelMy": "restricted namespace label",
+            "failHintMy": "Namespace တွင် `restricted` PSS label မတွေ့ရပါ။",
+            "passTraceMy": "Namespace ကို restricted PSS ဖြင့် enforce လုပ်ထားသည်။"
+          },
+          {
+            "id": "K8S03-M2-G2",
+            "kind": "contains",
+            "value": "runAsNonRoot: true",
+            "labelMy": "non-root pod",
+            "failHintMy": "`runAsNonRoot: true` မတွေ့ရပါ။",
+            "passTraceMy": "Pod ကို non-root ဖြင့် run စေသည်။"
+          },
+          {
+            "id": "K8S03-M2-G3",
+            "kind": "contains",
+            "value": "allowPrivilegeEscalation: false",
+            "labelMy": "no privilege escalation",
+            "failHintMy": "`allowPrivilegeEscalation: false` မတွေ့ရပါ။",
+            "passTraceMy": "Privilege escalation ကို ပိတ်ထားသည်။"
+          }
+        ],
+        "points": 40
+      }
+    ],
+    "cleanup": [
+      "kind delete cluster --name lt-exam03 >/dev/null 2>&1 || true",
+      "rm -rf /var/tmp/lt_k8s_pex03"
+    ]
+  }
+]

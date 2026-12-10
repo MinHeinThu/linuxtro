@@ -1,0 +1,280 @@
+[
+  {
+    "durationMinutes": 45,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (IAM/S3 policy documents, no live AWS required)",
+    "id": "aws-pex-01",
+    "code": "AWS-PEX-01",
+    "courseId": "aws",
+    "titleMy": "S3 Public Exposure နှင့် Least-Privilege IAM",
+    "titleEn": "S3 public exposure & least-privilege IAM",
+    "overviewMy": "Public bucket policy ကို ပိတ်ပြီး bucket/object access ကို least privilege ဖြင့် ကန့်သတ်ကာ public access block ကို ဖွင့်ပါ။",
+    "brokenStateMy": "Bucket policy တွင် `Principal: \"*\"` နှင့် `s3:*` ပါဝင်နေသည်။ IAM policy တွင်လည်း `Resource: \"*\"` ဖြစ်နေပြီး public access block အားလုံး false ဖြစ်နေသည်။",
+    "setupCmd": "mkdir -p /var/tmp/lt_aws_pex01 && cd /var/tmp/lt_aws_pex01 && printf '{\\n  \"Version\": \"2012-10-17\",\\n  \"Statement\": [\\n    {\\n      \"Effect\": \"Allow\",\\n      \"Principal\": \"*\",\\n      \"Action\": \"s3:*\",\\n      \"Resource\": \"arn:aws:s3:::lt-exam-bucket/*\"\\n    }\\n  ]\\n}\\n' > bucket-policy.json && printf '{\\n  \"Version\": \"2012-10-17\",\\n  \"Statement\": [\\n    {\\n      \"Effect\": \"Allow\",\\n      \"Action\": \"s3:*\",\\n      \"Resource\": \"*\"\\n    }\\n  ]\\n}\\n' > iam-policy.json && printf '{\\n  \"BlockPublicAcls\": false,\\n  \"IgnorePublicAcls\": false,\\n  \"BlockPublicPolicy\": false,\\n  \"RestrictPublicBuckets\": false\\n}\\n' > public-access-block.json",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "AWS01-M1",
+        "titleMy": "Bucket policy မှ public access ကို ဖယ်ပါ",
+        "objectiveMy": "`bucket-policy.json` တွင် `Principal: \"*\"` နှင့် `s3:*` ကို ဖယ်ရှားပြီး သတ်မှတ်ထားသော role တစ်ခုအတွက် `s3:GetObject` သာ ခွင့်ပြုပါ။",
+        "brokenStateMy": "ကမ္ဘာတစ်ဝှမ်း အားလုံးကို `s3:*` ခွင့်ပြုထားသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_aws_pex01 && cat bucket-policy.json",
+        "gates": [
+          {
+            "id": "AWS01-M1-G1",
+            "kind": "absent",
+            "value": "\"Principal\": \"*\"",
+            "labelMy": "no wildcard principal",
+            "failHintMy": "`\"Principal\": \"*\"` ကျန်နေသေးသည်။",
+            "passTraceMy": "Wildcard principal ကို ဖယ်ရှားပြီးသည်။"
+          },
+          {
+            "id": "AWS01-M1-G2",
+            "kind": "contains",
+            "value": "s3:GetObject",
+            "labelMy": "read-only object action",
+            "failHintMy": "`s3:GetObject` မတွေ့ရပါ။",
+            "passTraceMy": "Object read ခွင့်ကို သတ်မှတ်ထားသည်။"
+          },
+          {
+            "id": "AWS01-M1-G3",
+            "kind": "absent",
+            "value": "s3:*",
+            "labelMy": "no wildcard action",
+            "failHintMy": "`s3:*` wildcard action ကျန်နေသေးသည်။",
+            "passTraceMy": "Wildcard S3 action မရှိတော့ပါ။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "AWS01-M2",
+        "titleMy": "IAM နှင့် public access block ကို ပြင်ပါ",
+        "objectiveMy": "`iam-policy.json` တွင် `Resource` ကို bucket ARN ဖြင့် ကန့်သတ်ပြီး `public-access-block.json` တွင် setting လေးခုလုံးကို `true` ဖြစ်စေပါ။",
+        "brokenStateMy": "IAM policy သည် resource အားလုံးကို ခွင့်ပြုထားပြီး public access block ပိတ်ထားသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_aws_pex01 && cat iam-policy.json public-access-block.json",
+        "gates": [
+          {
+            "id": "AWS01-M2-G1",
+            "kind": "absent",
+            "value": "\"Resource\": \"*\"",
+            "labelMy": "scoped IAM resource",
+            "failHintMy": "IAM policy တွင် `\"Resource\": \"*\"` ကျန်နေသေးသည်။",
+            "passTraceMy": "IAM resource ကို bucket ARN ဖြင့် ကန့်သတ်ထားသည်။"
+          },
+          {
+            "id": "AWS01-M2-G2",
+            "kind": "contains",
+            "value": "arn:aws:s3:::lt-exam-bucket/*",
+            "labelMy": "bucket-scoped ARN",
+            "failHintMy": "Bucket-scoped ARN မတွေ့ရပါ။",
+            "passTraceMy": "IAM policy သည် bucket ARN ကို ညွှန်းထားသည်။"
+          },
+          {
+            "id": "AWS01-M2-G3",
+            "kind": "regex",
+            "value": "\"BlockPublicPolicy\"\\s*:\\s*true",
+            "labelMy": "public policy blocked",
+            "failHintMy": "`BlockPublicPolicy: true` မတွေ့ရပါ။",
+            "passTraceMy": "Public bucket policy ကို block လုပ်ထားသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_aws_pex01"
+    ]
+  },
+  {
+    "durationMinutes": 40,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (VPC JSON state, no live AWS required)",
+    "id": "aws-pex-02",
+    "code": "AWS-PEX-02",
+    "courseId": "aws",
+    "titleMy": "VPC Default Route နှင့် Security Group ကျဉ်းမြောင်းခြင်း",
+    "titleEn": "VPC default route & security group narrowing",
+    "overviewMy": "ပျောက်နေသော internet default route ကို ပြန်ထည့်ပြီး SSH ကို bastion CIDR အတွက်သာ ကန့်သတ်ပါ။",
+    "brokenStateMy": "Route table တွင် `0.0.0.0/0` route မရှိသဖြင့် private subnet မှ internet မရပါ။ Security group သည် SSH ကို ကမ္ဘာတစ်ဝှမ်းဖွင့်ထားသည်။",
+    "setupCmd": "mkdir -p /var/tmp/lt_aws_pex02 && cd /var/tmp/lt_aws_pex02 && printf '{\\n  \"routeTableId\": \"rtb-0a1b2c3d\",\\n  \"routes\": [\\n    { \"destinationCidrBlock\": \"10.0.0.0/16\", \"gatewayId\": \"local\" }\\n  ]\\n}\\n' > route-table.json && printf '{\\n  \"groupId\": \"sg-0a1b2c3d\",\\n  \"ingress\": [\\n    { \"protocol\": \"tcp\", \"fromPort\": 22, \"toPort\": 22, \"cidrIpv4\": \"0.0.0.0/0\" }\\n  ]\\n}\\n' > security-group.json",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "AWS02-M1",
+        "titleMy": "Internet default route ကို ထည့်ပါ",
+        "objectiveMy": "`route-table.json` တွင် `0.0.0.0/0` ကို internet gateway `igw-0a1b2c3d` သို့ ညွှန်သည့် route ထည့်ပါ။",
+        "brokenStateMy": "Default route မရှိသဖြင့် subnet များ internet မရပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_aws_pex02 && cat route-table.json",
+        "gates": [
+          {
+            "id": "AWS02-M1-G1",
+            "kind": "contains",
+            "value": "\"destinationCidrBlock\": \"0.0.0.0/0\"",
+            "labelMy": "default route present",
+            "failHintMy": "`0.0.0.0/0` route မတွေ့ရပါ။",
+            "passTraceMy": "Default internet route ကို ထည့်ပြီးသည်။"
+          },
+          {
+            "id": "AWS02-M1-G2",
+            "kind": "contains",
+            "value": "\"gatewayId\": \"igw-0a1b2c3d\"",
+            "labelMy": "internet gateway target",
+            "failHintMy": "Route သည် internet gateway ကို မညွှန်သေးပါ။",
+            "passTraceMy": "Route သည် IGW သို့ ညွှန်ထားသည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "AWS02-M2",
+        "titleMy": "SSH ကို bastion CIDR အတွက်သာ ဖွင့်ပါ",
+        "objectiveMy": "`security-group.json` တွင် SSH ingress ကို `10.0.0.0/16` အတွက်သာ ပြင်ပါ။ `0.0.0.0/0` လုံးဝ မကျန်ရစေပါ။",
+        "brokenStateMy": "SSH ကို ကမ္ဘာတစ်ဝှမ်း ဖွင့်ထားသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_aws_pex02 && cat security-group.json",
+        "gates": [
+          {
+            "id": "AWS02-M2-G1",
+            "kind": "absent",
+            "value": "0.0.0.0/0",
+            "labelMy": "no world-open ingress",
+            "failHintMy": "`0.0.0.0/0` ingress ကျန်နေသေးသည်။",
+            "passTraceMy": "ကမ္ဘာတစ်ဝှမ်း SSH ဖွင့်ထားခြင်း မရှိတော့ပါ။"
+          },
+          {
+            "id": "AWS02-M2-G2",
+            "kind": "contains",
+            "value": "10.0.0.0/16",
+            "labelMy": "bastion CIDR",
+            "failHintMy": "`10.0.0.0/16` CIDR မတွေ့ရပါ။",
+            "passTraceMy": "SSH ကို bastion CIDR အတွက်သာ ဖွင့်ထားသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_aws_pex02"
+    ]
+  },
+  {
+    "durationMinutes": 35,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (S3 lifecycle JSON, no live AWS required)",
+    "id": "aws-pex-03",
+    "code": "AWS-PEX-03",
+    "courseId": "aws",
+    "titleMy": "Backup Lifecycle နှင့် Cost Tag Compliance",
+    "titleEn": "Backup lifecycle & cost tag compliance",
+    "overviewMy": "S3 versioning ကို ဖွင့်ပြီး lifecycle rule ထည့်ကာ cost allocation tags အားလုံးကို ပြည့်စုံစေပါ။",
+    "brokenStateMy": "Versioning သည် `Suspended` ဖြစ်နေပြီး lifecycle rule မရှိပါ။ Tags တွင် `Owner` မပါဘဲ `TBD` တန်ဖိုး ကျန်နေသည်။",
+    "setupCmd": "mkdir -p /var/tmp/lt_aws_pex03 && cd /var/tmp/lt_aws_pex03 && printf '{ \"Status\": \"Suspended\" }\\n' > versioning.json && printf '{ \"Rules\": [] }\\n' > lifecycle.json && printf '[\\n  { \"Key\": \"Environment\", \"Value\": \"prod\" },\\n  { \"Key\": \"Owner\", \"Value\": \"TBD\" }\\n]\\n' > tags.json",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "AWS03-M1",
+        "titleMy": "Versioning နှင့် lifecycle ကို ဖွင့်ပါ",
+        "objectiveMy": "`versioning.json` တွင် `Status` ကို `Enabled` ဖြစ်စေပြီး `lifecycle.json` တွင် current object 90 ရက်၊ noncurrent version 30 ရက်တွင် expire ဖြစ်သည့် rule ထည့်ပါ။",
+        "brokenStateMy": "Versioning ပိတ်ထားပြီး lifecycle rule မရှိသဖြင့် storage cost ထိန်းမရပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_aws_pex03 && cat versioning.json lifecycle.json",
+        "gates": [
+          {
+            "id": "AWS03-M1-G1",
+            "kind": "contains",
+            "value": "\"Status\": \"Enabled\"",
+            "labelMy": "versioning enabled",
+            "failHintMy": "Versioning `Enabled` မဖြစ်သေးပါ။",
+            "passTraceMy": "Versioning ကို ဖွင့်ထားသည်။"
+          },
+          {
+            "id": "AWS03-M1-G2",
+            "kind": "regex",
+            "value": "\"Days\"\\s*:\\s*90",
+            "labelMy": "current object expiry",
+            "failHintMy": "Current object 90-day expiry မတွေ့ရပါ။",
+            "passTraceMy": "Current object များကို 90 ရက်တွင် expire လုပ်သည်။"
+          },
+          {
+            "id": "AWS03-M1-G3",
+            "kind": "regex",
+            "value": "\"NoncurrentDays\"\\s*:\\s*30",
+            "labelMy": "noncurrent version expiry",
+            "failHintMy": "Noncurrent version 30-day expiry မတွေ့ရပါ။",
+            "passTraceMy": "Noncurrent versions ကို 30 ရက်တွင် expire လုပ်သည်။"
+          }
+        ],
+        "points": 60
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "AWS03-M2",
+        "titleMy": "Cost tags ကို ပြည့်စုံစေပါ",
+        "objectiveMy": "`tags.json` တွင် `Owner` tag ကို အမည်အမှန်ဖြင့် ဖြည့်ပြီး `Environment` ကို ထိန်းသိမ်းပါ။ `TBD` မကျန်ရစေပါ။",
+        "brokenStateMy": "`Owner` သည် `TBD` ဖြစ်နေသဖြင့် cost allocation မှန်ကန်မှု မရပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_aws_pex03 && cat tags.json",
+        "gates": [
+          {
+            "id": "AWS03-M2-G1",
+            "kind": "absent",
+            "value": "TBD",
+            "labelMy": "no placeholder tag",
+            "failHintMy": "`TBD` placeholder ကျန်နေသေးသည်။",
+            "passTraceMy": "Tag placeholder မရှိတော့ပါ။"
+          },
+          {
+            "id": "AWS03-M2-G2",
+            "kind": "contains",
+            "value": "\"Key\": \"Owner\"",
+            "labelMy": "owner tag present",
+            "failHintMy": "`Owner` tag မတွေ့ရပါ။",
+            "passTraceMy": "Owner tag ကို ဖြည့်ထားသည်။"
+          },
+          {
+            "id": "AWS03-M2-G3",
+            "kind": "contains",
+            "value": "\"Key\": \"Environment\"",
+            "labelMy": "environment tag preserved",
+            "failHintMy": "`Environment` tag မတွေ့ရပါ။",
+            "passTraceMy": "Environment tag ကို ထိန်းသိမ်းထားသည်။"
+          }
+        ],
+        "points": 40
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_aws_pex03"
+    ]
+  }
+]

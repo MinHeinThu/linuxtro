@@ -1,0 +1,288 @@
+[
+  {
+    "durationMinutes": 50,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (Terraform CLI 1.9+)",
+    "id": "iac-pex-01",
+    "code": "IAC-PEX-01",
+    "courseId": "iac",
+    "titleMy": "Remote Locked Backend နှင့် Drift Reconciliation",
+    "titleEn": "Remote locked backend & drift reconciliation",
+    "overviewMy": "Local state ကို encrypted remote backend သို့ ပြောင်းပြီး drift ကို saved plan ဖြင့် ပြန်ညှိသည့် runbook ကို ဖန်တီးပါ။",
+    "brokenStateMy": "`backend.tf` တွင် local backend သုံးနေပြီး state backup မရှိပါ။ `check.sh` သည် `terraform plan` ၏ drift exit code ကို မကိုင်တွယ်ပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_iac_pex01 && cd /var/tmp/lt_iac_pex01 && rm -rf .terraform && printf 'terraform {\\n  backend \"local\" {}\\n}\\n\\nresource \"null_resource\" \"app\" {}\\n' > backend.tf && printf '{\\n  \"version\": 4,\\n  \"terraform_version\": \"1.9.0\",\\n  \"resources\": [\\n    { \"mode\": \"managed\", \"type\": \"null_resource\", \"name\": \"app\", \"instances\": [{}] }\\n  ]\\n}\\n' > terraform.tfstate && printf '#!/bin/sh\\nterraform plan\\nexit 0\\n' > check.sh && chmod +x check.sh",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "IAC01-M1",
+        "titleMy": "Encrypted remote backend ကို ပြင်ပါ",
+        "objectiveMy": "`backend.tf` ကို S3 backend (`bucket`, `key`, `region`), `encrypt = true`, နှင့် DynamoDB state locking ပါဝင်စေပါ။",
+        "brokenStateMy": "Local backend ဖြစ်နေသဖြင့် state ကို အဖွဲ့ဝင်များ မျှဝေမရသလို encryption/locking မရှိပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_iac_pex01 && grep -nE 'backend|bucket|key|region|encrypt|dynamodb_table' backend.tf",
+        "gates": [
+          {
+            "id": "IAC01-M1-G1",
+            "kind": "contains",
+            "value": "backend \"s3\"",
+            "labelMy": "S3 backend declared",
+            "failHintMy": "`backend \"s3\"` မတွေ့ရပါ။",
+            "passTraceMy": "S3 remote backend ကို ကြေညာထားသည်။"
+          },
+          {
+            "id": "IAC01-M1-G2",
+            "kind": "regex",
+            "value": "encrypt\\s*=\\s*true",
+            "labelMy": "state encryption",
+            "failHintMy": "`encrypt = true` မတွေ့ရပါ။",
+            "passTraceMy": "Remote state ကို encryption ဖွင့်ထားသည်။"
+          },
+          {
+            "id": "IAC01-M1-G3",
+            "kind": "contains",
+            "value": "dynamodb_table",
+            "labelMy": "state locking table",
+            "failHintMy": "DynamoDB locking table မတွေ့ရပါ။",
+            "passTraceMy": "State locking ကို ဖွင့်ထားသည်။"
+          }
+        ],
+        "points": 60
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "IAC01-M2",
+        "titleMy": "Drift reconciliation runbook ကို ပြင်ပါ",
+        "objectiveMy": "State backup ဖန်တီးပြီး `check.sh` တွင် `terraform plan -detailed-exitcode -out=tfplan` ကို သုံးကာ exit code `2` (drift) ကို သီးခြားကိုင်တွယ်ပြီး reviewed plan ကို `terraform apply tfplan` ဖြင့် သုံးပါ။",
+        "brokenStateMy": "`check.sh` သည် drift ကို မခွဲခြားဘဲ plan ကို apply မလုပ်ပါ။ Backup မရှိပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_iac_pex01 && test -s backup.tfstate && echo BACKUP_OK; cat check.sh",
+        "gates": [
+          {
+            "id": "IAC01-M2-G1",
+            "kind": "contains",
+            "value": "BACKUP_OK",
+            "labelMy": "state backup exists",
+            "failHintMy": "`backup.tfstate` မရှိသို့မဟုတ် အလွတ်ဖြစ်နေသည်။",
+            "passTraceMy": "State backup ကို သိမ်းဆည်းထားသည်။"
+          },
+          {
+            "id": "IAC01-M2-G2",
+            "kind": "contains",
+            "value": "-detailed-exitcode",
+            "labelMy": "drift-aware plan",
+            "failHintMy": "`-detailed-exitcode` မတွေ့ရပါ။",
+            "passTraceMy": "Plan သည် drift ရှိ/မရှိ exit code ဖြင့် ပြသည်။"
+          },
+          {
+            "id": "IAC01-M2-G3",
+            "kind": "contains",
+            "value": "terraform apply tfplan",
+            "labelMy": "reviewed plan applied",
+            "failHintMy": "`terraform apply tfplan` မတွေ့ရပါ။",
+            "passTraceMy": "Review လုပ်ထားသော plan ကိုသာ apply လုပ်သည်။"
+          }
+        ],
+        "points": 40
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_iac_pex01"
+    ]
+  },
+  {
+    "durationMinutes": 35,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (Terraform CLI 1.9+)",
+    "id": "iac-pex-02",
+    "code": "IAC-PEX-02",
+    "courseId": "iac",
+    "titleMy": "Module Pinning နှင့် Variable Validation",
+    "titleEn": "Module pinning & variable validation",
+    "overviewMy": "Module နှင့် provider version များကို pin လုပ်ပြီး environment variable အတွက် validation ထည့်ပါ။",
+    "brokenStateMy": "Module သည် `?ref=main` ဖြင့် လိုက်နေပြီး provider version မသတ်မှတ်ထားပါ။ `environment` variable တွင် validation မရှိပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_iac_pex02 && cd /var/tmp/lt_iac_pex02 && printf 'terraform {\\n  required_providers {\\n    aws = {\\n      source = \"hashicorp/aws\"\\n    }\\n  }\\n}\\n\\nmodule \"vpc\" {\\n  source = \"git::https://github.com/example/terraform-modules.git//modules/vpc?ref=main\"\\n  cidr   = \"10.0.0.0/16\"\\n}\\n' > main.tf && printf 'variable \"environment\" {\\n  type = string\\n}\\n' > variables.tf",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "IAC02-M1",
+        "titleMy": "Module နှင့် provider ကို pin လုပ်ပါ",
+        "objectiveMy": "Module source ကို `?ref=v6.0.0` ဖြင့် ပြောင်းပြီး AWS provider ကို `version = \"~> 5.60\"` ဖြင့် သတ်မှတ်ပါ။",
+        "brokenStateMy": "`ref=main` နှင့် version မဲ့ provider ကြောင့် apply တိုင်း ပြောင်းလဲနိုင်သည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_iac_pex02 && grep -nE 'source|ref=|version' main.tf",
+        "gates": [
+          {
+            "id": "IAC02-M1-G1",
+            "kind": "absent",
+            "value": "ref=main",
+            "labelMy": "no floating module ref",
+            "failHintMy": "`ref=main` ကျန်နေသေးသည်။",
+            "passTraceMy": "Floating module ref မရှိတော့ပါ။"
+          },
+          {
+            "id": "IAC02-M1-G2",
+            "kind": "regex",
+            "value": "ref=v\\d+\\.\\d+\\.\\d+",
+            "labelMy": "pinned module version",
+            "failHintMy": "Semver module ref မတွေ့ရပါ။",
+            "passTraceMy": "Module ကို semver tag ဖြင့် pin ထားသည်။"
+          },
+          {
+            "id": "IAC02-M1-G3",
+            "kind": "regex",
+            "value": "version\\s*=\\s*\"~>\\s*5\\.",
+            "labelMy": "pinned provider version",
+            "failHintMy": "Provider version constraint မတွေ့ရပါ။",
+            "passTraceMy": "Provider version ကို ကန့်သတ်ထားသည်။"
+          }
+        ],
+        "points": 60
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "IAC02-M2",
+        "titleMy": "Environment variable validation ထည့်ပါ",
+        "objectiveMy": "`variables.tf` တွင် `environment` အတွက် `dev`, `staging`, `prod` သုံးခုသာ ခွင့်ပြုသည့် `validation` block ထည့်ပါ။",
+        "brokenStateMy": "Variable တွင် validation မရှိသဖြင့် မမှန်သော environment တန်ဖိုး ဝင်နိုင်သည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_iac_pex02 && cat variables.tf",
+        "gates": [
+          {
+            "id": "IAC02-M2-G1",
+            "kind": "contains",
+            "value": "validation {",
+            "labelMy": "validation block",
+            "failHintMy": "`validation {` block မတွေ့ရပါ။",
+            "passTraceMy": "Variable validation block ကို ထည့်ထားသည်။"
+          },
+          {
+            "id": "IAC02-M2-G2",
+            "kind": "regex",
+            "value": "contains\\(\\[\\s*\"dev\"\\s*,\\s*\"staging\"\\s*,\\s*\"prod\"\\s*\\]",
+            "labelMy": "allowed values enforced",
+            "failHintMy": "`contains([\"dev\", \"staging\", \"prod\"], ...)` မတွေ့ရပါ။",
+            "passTraceMy": "Environment သုံးခုသာ ခွင့်ပြုထားသည်။"
+          }
+        ],
+        "points": 40
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_iac_pex02"
+    ]
+  },
+  {
+    "durationMinutes": 40,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (Terraform CLI 1.9+)",
+    "id": "iac-pex-03",
+    "code": "IAC-PEX-03",
+    "courseId": "iac",
+    "titleMy": "Secret Leak ဖယ်ရှားခြင်းနှင့် IaC Security Gate",
+    "titleEn": "Remove secret leak & enforce IaC security gate",
+    "overviewMy": "Hardcoded DB password ကို sensitive variable သို့ ရွှေ့ပြီး CI တွင် Checkov soft-fail ကို ဖယ်ကာ blocking gate ဖြစ်စေပါ။",
+    "brokenStateMy": "`main.tf` တွင် DB password ကို plaintext ရေးထားသည်။ CI workflow တွင် Checkov ကို `--soft-fail` ဖြင့် run နေသဖြင့် misconfiguration ကို မပိတ်ပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_iac_pex03/.github/workflows && cd /var/tmp/lt_iac_pex03 && printf 'resource \"aws_db_instance\" \"main\" {\\n  engine   = \"postgres\"\\n  username = \"app\"\\n  password = \"SuperSecret123\"\\n}\\n' > main.tf && printf 'name: iac\\non: [pull_request]\\njobs:\\n  checkov:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: bridgecrewio/checkov-action@v12\\n        with:\\n          args: --framework terraform --soft-fail\\n' > .github/workflows/iac.yml",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "IAC03-M1",
+        "titleMy": "Hardcoded secret ကို ဖယ်ရှားပါ",
+        "objectiveMy": "`main.tf` မှ `SuperSecret123` ကို ဖယ်ရှားပြီး `var.db_password` ကို အသုံးပြုကာ variable ကို `sensitive = true` ဖြစ်စေပါ။",
+        "brokenStateMy": "DB password သည် source control ထဲတွင် plaintext ရှိနေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_iac_pex03 && cat main.tf",
+        "gates": [
+          {
+            "id": "IAC03-M1-G1",
+            "kind": "absent",
+            "value": "SuperSecret123",
+            "labelMy": "no plaintext secret",
+            "failHintMy": "Plaintext password ကျန်နေသေးသည်။",
+            "passTraceMy": "Plaintext secret ကို ဖယ်ရှားပြီးသည်။"
+          },
+          {
+            "id": "IAC03-M1-G2",
+            "kind": "contains",
+            "value": "var.db_password",
+            "labelMy": "variable reference",
+            "failHintMy": "`var.db_password` မတွေ့ရပါ။",
+            "passTraceMy": "Password ကို variable မှ ယူသည်။"
+          },
+          {
+            "id": "IAC03-M1-G3",
+            "kind": "regex",
+            "value": "sensitive\\s*=\\s*true",
+            "labelMy": "sensitive variable",
+            "failHintMy": "`sensitive = true` မတွေ့ရပါ။",
+            "passTraceMy": "Variable ကို sensitive အဖြစ် သတ်မှတ်ထားသည်။"
+          }
+        ],
+        "points": 60
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "IAC03-M2",
+        "titleMy": "Checkov ကို blocking gate ဖြစ်စေပါ",
+        "objectiveMy": "`.github/workflows/iac.yml` မှ `--soft-fail` ကို ဖယ်ပြီး Checkov action နှင့် `--framework terraform` ကို ထိန်းသိမ်းကာ misconfiguration တွေ့လျှင် PR ပျက်စေပါ။",
+        "brokenStateMy": "`--soft-fail` ကြောင့် security finding ရှိလည်း pipeline အောင်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_iac_pex03 && cat .github/workflows/iac.yml",
+        "gates": [
+          {
+            "id": "IAC03-M2-G1",
+            "kind": "absent",
+            "value": "--soft-fail",
+            "labelMy": "soft-fail removed",
+            "failHintMy": "`--soft-fail` ကျန်နေသေးသည်။",
+            "passTraceMy": "Soft-fail ကို ဖယ်ရှားပြီးသည်။"
+          },
+          {
+            "id": "IAC03-M2-G2",
+            "kind": "contains",
+            "value": "bridgecrewio/checkov-action",
+            "labelMy": "Checkov action retained",
+            "failHintMy": "Checkov action မတွေ့ရပါ။",
+            "passTraceMy": "Checkov action ကို ထိန်းသိမ်းထားသည်။"
+          },
+          {
+            "id": "IAC03-M2-G3",
+            "kind": "contains",
+            "value": "--framework terraform",
+            "labelMy": "Terraform scan scope",
+            "failHintMy": "`--framework terraform` မတွေ့ရပါ။",
+            "passTraceMy": "Terraform framework ကို scan လုပ်သည်။"
+          }
+        ],
+        "points": 40
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_iac_pex03"
+    ]
+  }
+]

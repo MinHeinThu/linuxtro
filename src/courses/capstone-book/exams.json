@@ -1,0 +1,280 @@
+[
+  {
+    "durationMinutes": 45,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM with Helm/Kustomize + kind cluster",
+    "id": "capstone-pex-01",
+    "code": "CAP-PEX-01",
+    "courseId": "capstone",
+    "titleMy": "End-to-End Image Tag နှင့် Secret Reference ပြုပြင်ခြင်း",
+    "titleEn": "End-to-end image tag & secret reference repair",
+    "overviewMy": "CI ထုတ်လုပ်သော image tag နှင့် Helm values ကို ကိုက်ညီစေပြီး DB password ကို Secret reference ဖြင့် ပြောင်းပါ။",
+    "brokenStateMy": "Helm values တွင် image tag `latest` ဖြစ်နေပြီး deployment တွင် DB password ကို plaintext ဖြင့် ထည့်ထားသည်။",
+    "setupCmd": "mkdir -p /var/tmp/lt_cap_pex01/chart/templates && cd /var/tmp/lt_cap_pex01 && printf 'apiVersion: v2\\nname: app\\nversion: 0.1.0\\n' > chart/Chart.yaml && printf 'image:\\n  repository: ghcr.io/example/app\\n  tag: latest\\n' > chart/values.yaml && printf 'apiVersion: apps/v1\\nkind: Deployment\\nmetadata:\\n  name: app\\nspec:\\n  replicas: 1\\n  selector:\\n    matchLabels:\\n      app: app\\n  template:\\n    metadata:\\n      labels:\\n        app: app\\n    spec:\\n      containers:\\n        - name: app\\n          image: \"{{ .Values.image.repository }}:{{ .Values.image.tag }}\"\\n          env:\\n            - name: DB_PASSWORD\\n              value: prod-password\\n' > chart/templates/deployment.yaml",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CAP01-M1",
+        "titleMy": "Image tag ကို pinned release ဖြစ်စေပါ",
+        "objectiveMy": "`chart/values.yaml` တွင် tag ကို `1.4.2` သို့ ပြောင်းပြီး `helm template` output တွင် pinned tag ပေါ်စေပါ။ `latest` မကျန်ရစေပါ။",
+        "brokenStateMy": "`latest` tag ကြောင့် deploy တိုင်း image ပြောင်းနိုင်သည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cap_pex01 && helm template app ./chart | grep 'image:'",
+        "gates": [
+          {
+            "id": "CAP01-M1-G1",
+            "kind": "contains",
+            "value": "ghcr.io/example/app:1.4.2",
+            "labelMy": "pinned release tag",
+            "failHintMy": "`ghcr.io/example/app:1.4.2` မတွေ့ရပါ။",
+            "passTraceMy": "Image tag ကို 1.4.2 ဖြင့် pin ထားသည်။"
+          },
+          {
+            "id": "CAP01-M1-G2",
+            "kind": "absent",
+            "value": "latest",
+            "labelMy": "no latest tag",
+            "failHintMy": "`latest` tag ကျန်နေသေးသည်။",
+            "passTraceMy": "Floating `latest` tag မရှိတော့ပါ။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CAP01-M2",
+        "titleMy": "DB password ကို Secret ဖြင့် ချိတ်ပါ",
+        "objectiveMy": "Deployment ၏ `DB_PASSWORD` ကို plaintext အစား `secretKeyRef` (`app-secrets`/`db-password`) ဖြင့် ချိတ်ပါ။",
+        "brokenStateMy": "DB password သည် manifest ထဲတွင် plaintext ရှိနေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cap_pex01 && grep -A3 'DB_PASSWORD' chart/templates/deployment.yaml",
+        "gates": [
+          {
+            "id": "CAP01-M2-G1",
+            "kind": "absent",
+            "value": "prod-password",
+            "labelMy": "no plaintext password",
+            "failHintMy": "Plaintext DB password ကျန်နေသေးသည်။",
+            "passTraceMy": "Plaintext password မရှိတော့ပါ။"
+          },
+          {
+            "id": "CAP01-M2-G2",
+            "kind": "contains",
+            "value": "secretKeyRef",
+            "labelMy": "secret reference",
+            "failHintMy": "`secretKeyRef` မတွေ့ရပါ။",
+            "passTraceMy": "Password ကို Kubernetes Secret မှ ယူသည်။"
+          },
+          {
+            "id": "CAP01-M2-G3",
+            "kind": "contains",
+            "value": "app-secrets",
+            "labelMy": "secret name",
+            "failHintMy": "`app-secrets` Secret name မတွေ့ရပါ။",
+            "passTraceMy": "Secret name ကို ချိတ်ထားသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_cap_pex01"
+    ]
+  },
+  {
+    "durationMinutes": 40,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM (Prometheus Operator manifests)",
+    "id": "capstone-pex-02",
+    "code": "CAP-PEX-02",
+    "courseId": "capstone",
+    "titleMy": "ServiceMonitor နှင့် SLO Burn Alert ပြုပြင်ခြင်း",
+    "titleEn": "Repair ServiceMonitor & SLO burn alert",
+    "overviewMy": "မှားနေသော scrape port ကို ပြင်ပြီး 5xx burn-rate page alert ကို runbook နှင့်အတူ ထည့်ပါ။",
+    "brokenStateMy": "`ServiceMonitor` သည် မရှိသော `metrics-wrong` port ကို scrape လုပ်နေပြီး alert rules တွင် burn-rate expression မရှိပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_cap_pex02 && cd /var/tmp/lt_cap_pex02 && printf 'apiVersion: monitoring.coreos.com/v1\\nkind: ServiceMonitor\\nmetadata:\\n  name: app\\n  namespace: monitoring\\nspec:\\n  selector:\\n    matchLabels:\\n      app: app\\n  endpoints:\\n    - port: metrics-wrong\\n      path: /metrics\\n' > servicemonitor.yaml && printf 'groups:\\n  - name: app-slo\\n    rules: []\\n' > rules.yaml",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CAP02-M1",
+        "titleMy": "ServiceMonitor scrape port ကို ပြင်ပါ",
+        "objectiveMy": "`servicemonitor.yaml` တွင် port ကို `http` သို့ ပြောင်းပြီး `/metrics` path ကို ထိန်းသိမ်းပါ။",
+        "brokenStateMy": "Port အမည် မမှန်သဖြင့် metrics scrape မရပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cap_pex02 && cat servicemonitor.yaml",
+        "gates": [
+          {
+            "id": "CAP02-M1-G1",
+            "kind": "contains",
+            "value": "port: http",
+            "labelMy": "correct scrape port",
+            "failHintMy": "`port: http` မတွေ့ရပါ။",
+            "passTraceMy": "Metrics port ကို မှန်ကန်စွာ ချိတ်ထားသည်။"
+          },
+          {
+            "id": "CAP02-M1-G2",
+            "kind": "absent",
+            "value": "metrics-wrong",
+            "labelMy": "broken port removed",
+            "failHintMy": "`metrics-wrong` ကျန်နေသေးသည်။",
+            "passTraceMy": "မှားနေသော port ကို ဖယ်ရှားပြီးသည်။"
+          },
+          {
+            "id": "CAP02-M1-G3",
+            "kind": "contains",
+            "value": "path: /metrics",
+            "labelMy": "metrics path",
+            "failHintMy": "`/metrics` path မတွေ့ရပါ။",
+            "passTraceMy": "Scrape path ကို ထိန်းသိမ်းထားသည်။"
+          }
+        ],
+        "points": 50
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CAP02-M2",
+        "titleMy": "5xx burn-rate page alert ထည့်ပါ",
+        "objectiveMy": "`rules.yaml` တွင် 5xx error ratio burn-rate alert ကို `severity: page` နှင့် `runbook_url` ဖြင့် ထည့်ပါ။",
+        "brokenStateMy": "Alert rules အလွတ်ဖြစ်နေသဖြင့် SLO ချိုးဖောက်မှုကို မသိရပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cap_pex02 && cat rules.yaml",
+        "gates": [
+          {
+            "id": "CAP02-M2-G1",
+            "kind": "contains",
+            "value": "status=~\"5..\"",
+            "labelMy": "5xx ratio selector",
+            "failHintMy": "`status=~\"5..\"` မတွေ့ရပါ။",
+            "passTraceMy": "5xx error ratio ကို စစ်ထားသည်။"
+          },
+          {
+            "id": "CAP02-M2-G2",
+            "kind": "contains",
+            "value": "severity: page",
+            "labelMy": "paging severity",
+            "failHintMy": "`severity: page` မတွေ့ရပါ။",
+            "passTraceMy": "Alert ကို page အဖြစ် သတ်မှတ်ထားသည်။"
+          },
+          {
+            "id": "CAP02-M2-G3",
+            "kind": "contains",
+            "value": "runbook_url",
+            "labelMy": "runbook link",
+            "failHintMy": "`runbook_url` မတွေ့ရပါ။",
+            "passTraceMy": "Runbook link ကို ချိတ်ထားသည်။"
+          }
+        ],
+        "points": 50
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_cap_pex02"
+    ]
+  },
+  {
+    "durationMinutes": 50,
+    "passPercent": 70,
+    "targetDistro": "Disposable Linux VM with kind cluster",
+    "id": "capstone-pex-03",
+    "code": "CAP-PEX-03",
+    "courseId": "capstone",
+    "titleMy": "Restricted Workload နှင့် Disaster Recovery Restore အတည်ပြုခြင်း",
+    "titleEn": "Restricted workload & verified DR restore",
+    "overviewMy": "Workload ကို restricted security ဖြင့် လုံခြုံစေပြီး backup မှ restore လုပ်ကာ checksum ဖြင့် အတည်ပြုပါ။",
+    "brokenStateMy": "Deployment သည် root ဖြင့် run နေပြီး NetworkPolicy မရှိပါ။ `restore` directory သည် အလွတ်ဖြစ်နေသဖြင့် restore verification မအောင်မြင်ပါ။",
+    "setupCmd": "mkdir -p /var/tmp/lt_cap_pex03/backup/restore && cd /var/tmp/lt_cap_pex03 && printf 'apiVersion: v1\\nkind: Namespace\\nmetadata:\\n  name: app\\n  labels:\\n    pod-security.kubernetes.io/enforce: baseline\\n' > namespace.yaml && printf 'apiVersion: apps/v1\\nkind: Deployment\\nmetadata:\\n  name: app\\n  namespace: app\\nspec:\\n  replicas: 1\\n  selector:\\n    matchLabels:\\n      app: app\\n  template:\\n    metadata:\\n      labels:\\n        app: app\\n    spec:\\n      containers:\\n        - name: app\\n          image: ghcr.io/example/app:1.4.2\\n' > deployment.yaml && printf 'apiVersion: networking.k8s.io/v1\\nkind: NetworkPolicy\\nmetadata:\\n  name: allow\\n  namespace: app\\nspec:\\n  podSelector: {}\\n  ingress: []\\n' > networkpolicy.yaml && printf 'db-primary\\n' > backup/db.txt && printf '#!/bin/sh\\ncmp -s backup/db.txt backup/restore/db.txt && echo RESTORE_OK || echo RESTORE_MISSING\\n' > verify-restore.sh && chmod +x verify-restore.sh",
+    "milestones": [
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CAP03-M1",
+        "titleMy": "Workload ကို restricted ဖြစ်စေပါ",
+        "objectiveMy": "`namespace.yaml` တွင် enforce label ကို `restricted` ဖြစ်စေပြီး `deployment.yaml` တွင် `runAsNonRoot: true` နှင့် `drop: [ALL]` ထည့်ကာ `networkpolicy.yaml` တွင် ingress default-deny ဖြစ်စေပါ။",
+        "brokenStateMy": "Namespace သည် baseline ဖြစ်ပြီး pod သည် root ဖြင့် run ကာ NetworkPolicy မှာ allow-all ဖြစ်နေသည်။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cap_pex03 && grep -nE 'pod-security.kubernetes.io/enforce: restricted|runAsNonRoot: true|drop:|policyTypes:|Ingress' namespace.yaml deployment.yaml networkpolicy.yaml",
+        "gates": [
+          {
+            "id": "CAP03-M1-G1",
+            "kind": "contains",
+            "value": "pod-security.kubernetes.io/enforce: restricted",
+            "labelMy": "restricted namespace",
+            "failHintMy": "Namespace သည် `restricted` မဖြစ်သေးပါ။",
+            "passTraceMy": "Namespace ကို restricted PSS ဖြင့် enforce လုပ်ထားသည်။"
+          },
+          {
+            "id": "CAP03-M1-G2",
+            "kind": "contains",
+            "value": "runAsNonRoot: true",
+            "labelMy": "non-root workload",
+            "failHintMy": "`runAsNonRoot: true` မတွေ့ရပါ။",
+            "passTraceMy": "Workload ကို non-root ဖြင့် run စေသည်။"
+          },
+          {
+            "id": "CAP03-M1-G3",
+            "kind": "contains",
+            "value": "drop:",
+            "labelMy": "capability drop",
+            "failHintMy": "`drop:` capabilities မတွေ့ရပါ။",
+            "passTraceMy": "Linux capabilities ကို drop လုပ်ထားသည်။"
+          }
+        ],
+        "points": 60
+      },
+      {
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "cleanup": [],
+        "beyondBook": false,
+        "id": "CAP03-M2",
+        "titleMy": "Backup မှ restore လုပ်ပြီး checksum အတည်ပြုပါ",
+        "objectiveMy": "`backup/db.txt` ကို `backup/restore/db.txt` သို့ restore လုပ်ပြီး `./verify-restore.sh` မှ `RESTORE_OK` ပြစေပါ။",
+        "brokenStateMy": "Restore directory အလွတ်ဖြစ်နေသဖြင့် DR verification မအောင်မြင်ပါ။",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_cap_pex03 && ./verify-restore.sh && cmp -s backup/db.txt backup/restore/db.txt && echo CHECKSUM_MATCH",
+        "gates": [
+          {
+            "id": "CAP03-M2-G1",
+            "kind": "contains",
+            "value": "RESTORE_OK",
+            "labelMy": "restore completed",
+            "failHintMy": "Restore verification `RESTORE_OK` မပြသေးပါ။",
+            "passTraceMy": "Backup မှ restore လုပ်ပြီးကြောင်း အတည်ပြုသည်။"
+          },
+          {
+            "id": "CAP03-M2-G2",
+            "kind": "contains",
+            "value": "CHECKSUM_MATCH",
+            "labelMy": "content checksum match",
+            "failHintMy": "Restored content သည် backup နှင့် မကိုက်ညီပါ။",
+            "passTraceMy": "Restored content သည် backup နှင့် ကိုက်ညီသည်။"
+          }
+        ],
+        "points": 40
+      }
+    ],
+    "cleanup": [
+      "rm -rf /var/tmp/lt_cap_pex03"
+    ]
+  }
+]
