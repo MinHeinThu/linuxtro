@@ -7,6 +7,7 @@ import { QuizEngine } from "../engine/quiz";
 import type { CommandTrace } from "../schema";
 import { COURSE_TRACKS } from "../courses";
 import { getPracticalExams } from "../courses/exams";
+import { getCourseManifest } from "../curriculum";
 
 type CourseTab = "read" | "labs" | "quiz" | "exam";
 type ScopeMode = "chapter" | "all";
@@ -54,6 +55,7 @@ export function CoursePage() {
   }
 
   const practicalExams = getPracticalExams(course.id);
+  const manifest = getCourseManifest(course.id);
 
   const safeModIdx = Math.min(activeModIdx, course.modules.length - 1);
   const activeMod = course.modules[safeModIdx];
@@ -100,12 +102,29 @@ export function CoursePage() {
           <strong>Course:</strong> {course.titleEn}
         </span>
         <span>
-          <strong>Source:</strong> {course.referenceBook}
+          <strong>Book:</strong> {manifest.primaryBook.title} ({manifest.primaryBook.edition})
         </span>
         <span>
-          <strong>Chapter:</strong> {safeModIdx + 1} / {course.modules.length}
+          <strong>Target:</strong> {manifest.targetChapterCount} book chapters
+        </span>
+        <span>
+          <strong>Current:</strong> {safeModIdx + 1} / {course.modules.length} legacy modules
         </span>
       </div>
+
+      {manifest.status === "legacy" ? (
+        <div className="callout" style={{ margin: "0 0 16px" }}>
+          <div className="callout-title">
+            Book-first migration in progress // {manifest.status}
+          </div>
+          <p style={{ margin: "4px 0 0" }}>
+            ဤ course ကို <strong>{manifest.primaryBook.title}</strong> ၏ book chapter{" "}
+            {manifest.targetChapterCount} ခုအဖြစ် ပြောင်းလဲနေသည်။ လက်ရှိ track module{" "}
+            {course.modules.length} ခုကို migration ကာလအတွင်း ဆက်လက်အသုံးပြုနိုင်သည်။
+            Level ramp: {manifest.levelBands.map((band) => `${band.level} (${band.from}–${band.to})`).join(" → ")}.
+          </p>
+        </div>
+      ) : null}
 
       <div
         className="chapter-tabs"
