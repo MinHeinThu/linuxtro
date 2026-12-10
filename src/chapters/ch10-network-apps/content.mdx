@@ -145,6 +145,57 @@ Server daemon အများစုသည် **Listener Socket + `accept()` + `f
 
 ---
 
+## 10.11 Service Lifecycle & Socket Activation <SectionRef section="10.11" />
+
+`systemd` ခေတ်တွင် service တစ်ခုကို "အမြဲ run ထားသော daemon" အဖြစ်သာ မစဉ်းစားတော့ပါ။ **<TermTooltip term="socket activation" meaningMy="systemd က listening socket ကို ကြိုတင်ဖွင့်ထားပြီး client ဝင်လာမှ service ကို start လုပ်ပေးသော နည်းလမ်း။ Boot time ပိုမြန်ပြီး idle service များကို မဖွင့်ထားဘဲ ထားနိုင်သည်။" sectionRef="10.11" />** ဖြင့် `.socket` unit တစ်ခုက port ကို ဖွင့်ထားပြီး client ပထမဆုံးဝင်လာချိန်တွင်မှ သက်ဆိုင်ရာ `.service` ကို start လုပ်နိုင်သည်။
+
+- `foo.socket` တွင် `ListenStream=8080` ထားပြီး `foo.service` ကို `WantedBy=sockets.target` ဖြင့် enable လုပ်ပါ။
+- `Accept=yes` ထားပါက connection တစ်ခုစီအတွက် service instance တစ်ခု (`foo@.service`) ဖန်တီးပေးသည် — `inetd` ၏ ခေတ်မီအစားထိုးဟု ဆိုနိုင်သည်။
+- `systemctl list-sockets` ဖြင့် လက်ရှိ socket units များနှင့် သက်ဆိုင်ရာ service များကို ကြည့်နိုင်သည်။ `systemd-socket-activate -l 8080 /usr/bin/...` ဖြင့် လက်တွေ့စမ်းနိုင်သည်။
+
+Socket activation သည် boot time ကို လျှော့ချပြီး service တစ်ခု crash ဖြစ်လျှင် နောက် connection ဝင်လာချိန် ပြန်လည်စတင်နိုင်စေသည်။ သို့သော် long-running state (ဥပမာ database connection pool) ကို socket unit က မထိန်းသိမ်းပေးနိုင်သဖြင့် stateful service များအတွက် အမြဲ daemon အဖြစ် run ခြင်းက ပိုသင့်တော်နိုင်သည်။
+
+## 10.12 Service ကို အဆင့်လိုက် Diagnose လုပ်ခြင်း <SectionRef section="10.12" />
+
+Network service တစ်ခု မအလုပ်လုပ်ပါက "service မဖွင့်ထားလား၊ port မဖွင့်ထားလား၊ firewall ပိတ်ထားလား၊ application က error ဖြစ်နေလား" ကို အဆင့်လိုက် ခွဲပါ-
+
+1. **Unit state:** `systemctl status foo.service` နှင့် `journalctl -u foo.service -n 50 --no-pager` ဖြင့် service start ဖြစ်/မဖြစ် နှင့် error ကို စစ်ပါ။
+2. **Listening socket:** `ss -tulnp | grep :8080` ဖြင့် process က port ကို တကယ် listen လုပ်နေလား စစ်ပါ။ `ss` တွင် မပေါ်ပါက application က bind မလုပ်ရသေးပါ။
+3. **Local reachability:** `curl -v http://127.0.0.1:8080/health` ဖြင့် loopback မှ ချိတ်ကြည့်ပါ။ အောင်ပါက application အလုပ်လုပ်နေပြီး ပြဿနာက network/firewall ဖြစ်နိုင်သည်။
+4. **Firewall/routing:** `firewall-cmd --list-all`, `ip route get <client-ip>` နှင့် `tcpdump -ni any port 8080` ဖြင့် packet ဝင်/မဝင် စစ်ပါ။
+5. **Application internals:** `strace -f -p <pid>` သို့မဟုတ် application log ဖြင့် bind/accept/read syscall များကို ကြည့်ပါ။
+
+ဤအဆင့် ၅ ဆင့်ကို အစဉ်လိုက် စစ်ခြင်းဖြင့် "service မဖွင့်ထားခြင်း" နှင့် "service ဖွင့်ထားသော်လည်း firewall ပိတ်ထားခြင်း" ကို မရောထွေးတော့ပါ။
+
+## 10.13 SSH Port Forwarding နှင့် Jump Host <SectionRef section="10.13" />
+
+SSH သည် remote shell တစ်ခုတည်းမဟုတ်ဘဲ encrypted tunnel တစ်ခုလည်း ဖြစ်သည်။ **<TermTooltip term="SSH port forwarding" meaningMy="SSH connection ကို အသုံးပြု၍ local သို့မဟုတ် remote port တစ်ခုကို အခြား host/port သို့ encrypted လမ်းကြောင်းဖြင့် ပို့ပေးသော tunnel။" sectionRef="10.13" />** ကို အခြေခံပုံစံ ၃ မျိုးဖြင့် သုံးနိုင်သည်-
+
+- **Local forwarding (`ssh -L 8080:db.internal:5432 jump`):** သင့် laptop ၏ `127.0.0.1:8080` သို့ ဝင်လာသော connection ကို `jump` host မှတစ်ဆင့် `db.internal:5432` သို့ ပို့သည်။ Database ကို public မဖွင့်ဘဲ လုံခြုံစွာ ချိတ်ရန် အသုံးများသည်။
+- **Remote forwarding (`ssh -R 9000:localhost:3000 bastion`):** Bastion host ၏ port 9000 သို့ ဝင်လာသော connection ကို သင့် local port 3000 သို့ ပြန်ပို့သည်။ NAT အောက်ရှိ စက်တစ်ခုကို ဘေးကင်းစွာ ဖော်ထုတ်ရန် သုံးသည်။
+- **Dynamic forwarding (`ssh -D 1080 jump`):** Local SOCKS5 proxy တစ်ခု ဖန်တီးပြီး browser သို့မဟုတ် tool များကို tunnel မှတစ်ဆင့် ပို့နိုင်သည်။
+
+`ssh -J bastion target` ဖြင့် jump host မှတစ်ဆင့် target သို့ တစ်ဆင့်တည်း ချိတ်နိုင်သည်။ Tunnel များကို လိုအပ်သလောက်သာ ဖွင့်ပြီး `GatewayPorts`, `AllowTcpForwarding` နှင့် user permissions ကို စစ်ဆေးပါ — မလိုအပ်သော forwarding ကို ဖွင့်ထားခြင်းက attack surface ကို ကျယ်စေသည်။
+
+## 10.14 Reverse Proxy, Load Balancing & TLS Termination <SectionRef section="10.14" />
+
+Production တွင် application server ကို internet နှင့် တိုက်ရိုက် မချိတ်ဆက်ဘဲ **reverse proxy** (ဥပမာ `nginx`, `haproxy`, `envoy`) တစ်ခုကို ရှေ့တွင် ထားလေ့ရှိသည်။ Reverse proxy သည် client ထံမှ TLS ကို လက်ခံပြီး (TLS termination) အတွင်းပိုင်း upstream server များထံ plain HTTP ဖြင့် ပို့သည်။ ထို့ကြောင့် certificate ကို တစ်နေရာတည်းတွင် စီမံနိုင်ပြီး backend server များတွင် private key များ ဖြန့်ဝေရန် မလိုအပ်ပါ။
+
+- **Load balancing:** `upstream` group တစ်ခုတွင် server များစွာ ထည့်ပြီး round-robin, least connections သို့မဟုတ် health-check အခြေခံ algorithm ဖြင့် ခွဲဝေနိုင်သည်။ Server တစ်ခု မကျန်းမာပါက health check က အလိုအလျောက် ဖယ်ထုတ်သည်။
+- **Client IP နှင့် protocol ကို ထိန်းသိမ်းခြင်း:** `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Real-IP` header များကို backend သို့ ပို့ပေးရမည်။ မဟုတ်ပါက application က client IP ကို proxy IP အဖြစ်သာ မြင်မည်။
+- **Timeout နှင့် buffer:** `proxy_read_timeout`, `client_max_body_size`, buffer size များကို workload နှင့် ကိုက်ညီအောင် သတ်မှတ်ပါ။ အလွန်တိုသော timeout က long-running request များကို ဖြတ်တောက်နိုင်ပြီး အလွန်ကြီးသော buffer က memory ကို ဖြုန်းတီးနိုင်သည်။
+- **WebSocket/HTTP upgrade:** `Upgrade` နှင့် `Connection` header များကို မှန်ကန်စွာ ဖြတ်သန်းပေးရမည်။ မဟုတ်ပါက WebSocket connection သည် proxy တွင် ရပ်တန့်သွားမည်။
+
+TLS termination လုပ်သော်လည်း proxy နှင့် backend ကြား network ကို ယုံကြည်စိတ်ချရမှုအပေါ် မူတည်၍ backend တွင်လည်း TLS သုံးနိုင်သည် (end-to-end encryption)။ Proxy log တွင် status code, upstream response time နှင့် request ID များ ပါဝင်အောင် သတ်မှတ်ထားပါက incident စစ်ဆေးရာတွင် အလွန်အသုံးဝင်သည်။
+
+### 10.14.1 Reverse Proxy ကို လက်တွေ့စစ်ဆေးပုံ
+
+`nginx -T` သည် include လုပ်ထားသော ဖိုင်အားလုံးအပါအဝင် effective configuration ကို ပြသည်။ `ss -ltnp` ဖြင့် proxy က 80/443 တွင် listen လုပ်နေကြောင်း စစ်ပါ။ Backend ကို မထိခိုက်စေရန် `curl -v -H 'Host: app.example.com' http://127.0.0.1/` ဖြင့် virtual host routing ကို စမ်းနိုင်သည်။ Response header တွင် `Server`, `X-Forwarded-For` နှင့် upstream status များ ပါဝင်ကြောင်း စစ်ပါ။
+
+Proxy နှင့် backend ကြား ပြဿနာရှိပါက `journalctl -u nginx -n 50` နှင့် backend log ကို အချိန်တူ တွဲဖတ်ပါ။ `curl --resolve app.example.com:443:127.0.0.1 https://app.example.com/` ဖြင့် DNS ကို မပြောင်းဘဲ TLS/SNI routing ကို စမ်းနိုင်သည်။ ဤစစ်ဆေးမှုများက reverse proxy အလွှာနှင့် application အလွှာကို ရှင်းရှင်းလင်းလင်း ခွဲခြားပေးသည်။
+
+Proxy hardening အတွက် အနည်းဆုံး အောက်ပါအချက်များကို စစ်ပါ- TLS protocol version နှင့် cipher suite များကို ခေတ်မီအောင် သတ်မှတ်ခြင်း၊ `server_tokens off` ဖြင့် version မပေါ်စေခြင်း၊ request body size ကို ကန့်သတ်ခြင်း၊ admin/status endpoint များကို အတွင်းပိုင်း network သို့သာ ကန့်သတ်ခြင်း၊ နှင့် upstream connection အတွက် timeout များကို သတ်မှတ်ခြင်း။ ဤအချက်များကို configuration ထဲတွင် ရှိကြောင်း `nginx -T` output ဖြင့် ပြန်စစ်ပါ။ ပြောင်းလဲမှုတိုင်းကို မလုပ်မီ `nginx -t` ဖြင့် syntax စစ်ပြီး ပြီးမှ reload လုပ်ပါ။ Rollback အတွက် မူရင်း configuration ကို version control ထဲ သိမ်းထားပါ။ ထိုသို့ထားခြင်းက ပြောင်းလဲမှုတိုင်းကို ပြန်လည်စစ်ဆေးရလွယ်ကူစေပြီး အဖွဲ့အစည်းအတွင်း ပြောင်းလဲမှု မှတ်တမ်းကို ရှင်းလင်းစွာ ထိန်းသိမ်းနိုင်စေသည်။ နောက်တစ်ကြိမ် ပြင်ဆင်ရာတွင်လည်း ယခင်ဆုံးဖြတ်ချက်များကို ပြန်လည်သုံးသပ်နိုင်မည်ဖြစ်သည်။ Proxy log များတွင် request ID, upstream latency, status code နှင့် client IP ပါဝင်ပါက incident စစ်ဆေးရာတွင် အလွန်အသုံးဝင်သည်။
+
 ## Chapter 10 Summary (What to keep)
 
 1. **Application Protocols & HTTP:** HTTP/1.1 သည် TCP byte stream ပေါ်တွင် `GET` + `Host:` header ဖြင့် အလုပ်လုပ်ပြီး `curl -I` / `curl --trace-ascii` ဖြင့် inspect လုပ်နိုင်သည်။

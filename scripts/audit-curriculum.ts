@@ -356,7 +356,7 @@ function auditChapterFiles(
           if (
             (step.risk === "needs-root" || step.risk === "loop-device-only") &&
             step.cleanup.length === 0 &&
-            (Boolean(step.setup) || STATEFUL_COMMAND_RE.test(step.command))
+            (STATEFUL_COMMAND_RE.test(step.setup ?? "") || STATEFUL_COMMAND_RE.test(step.command))
           ) {
             issues.push(
               issue("error", "CLEANUP", `${tag}/${step.id}: non-safe step has no cleanup.`)
