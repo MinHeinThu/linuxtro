@@ -153,6 +153,83 @@ Rocky Linux 9/10 headless server VMs များတွင် Wayland/Xorg GUI �
 
 ---
 
+## 14.8 Wayland နှင့် X11 Internals <SectionRef section="14.8" />
+
+Wayland တွင် client application သည် သူ၏ window content ကို buffer အဖြစ် render လုပ်ပြီး **<TermTooltip term="Wayland compositor" meaningMy="Client များ၏ surface buffer များကို စုစည်း၍ screen ပေါ် ပေါင်းစပ်ပြသပေးသော server။ Window management, input routing, နှင့် output ကို တစ်ဦးတည်း ထိန်းချုပ်သည်။" sectionRef="14.8" />** ထံ ပို့သည်။ Compositor က buffer များကို ပေါင်းစပ်ပြီး output သို့ တိုက်ရိုက် ပို့သည်။ Client နှင့် compositor ကြား ဆက်သွယ်မှုကို `wl_display` connection ပေါ်ရှိ protocol objects များဖြင့် လုပ်သည် — `wl_registry` (global objects ရှာရန်), `wl_compositor` (surface ဖန်တီးရန်), `wl_surface` (buffer နှင့် damage region), နှင့် `xdg_wm_base` (window title, resize, popup) တို့ဖြစ်သည်။
+
+- **Buffer sharing:** Client သည် shared memory (`wl_shm`) သို့မဟုတ် GPU `dmabuf` ဖြင့် buffer ပေးပို့နိုင်သည်။ GPU buffer ဖြစ်ပါက zero-copy ဖြစ်သဖြင့် video/game များ ပိုမြန်သည်။
+- **Sync နှင့် tearing:** Wayland သည် frame callback ဖြင့် compositor ၏ refresh timing ကို client ထံ အသိပေးသည်။ Explicit sync မပါသော driver များတွင် tearing သို့မဟုတ် frame drop ဖြစ်နိုင်သည်။
+- **Xwayland:** ရှေးဟောင်း X11 application များအတွက် Xwayland server တစ်ခု run ပြီး ၎င်း၏ windows များကို Wayland surface အဖြစ် ပြန်ပြသည်။ Rootless mode တွင် X application များသည် တစ်ခုချင်းစီ window အဖြစ် ပေါ်သည်။
+- **Security:** Wayland client တစ်ခုသည် အခြား client ၏ keyboard input ကို ဖတ်နိုင်ခြင်း မရှိသလို global screen capture ကိုလည်း တိုက်ရိုက် မလုပ်နိုင်ပါ။ ထို့ကြောင့် screenshot/screen sharing အတွက် **xdg-desktop-portal** နှင့် PipeWire ကဲ့သို့သော mediated API များ လိုအပ်သည်။
+
+X11 တွင်မူ X server သည် screen, input, နှင့် drawing ကို ပိုင်ဆိုင်ပြီး client များက protocol ဖြင့် server ထံ drawing request ပို့သည်။ `XOpenDisplay` ဖြင့် connection ဖွင့်ပြီး `DISPLAY=:0` သို့မဟုတ် remote host ကို ညွှန်နိုင်သည်။ Composite extension က off-screen buffer ဖြင့် window effect များ လုပ်နိုင်ပြီး DRI3 က GPU buffer sharing ပေးသည်။ XTEST extension က synthetic input ပို့နိုင်သဖြင့် automation လုပ်နိုင်သော်လည်း အခြား client ၏ input ကို ဖတ်နိုင်ခြင်းက security အားနည်းချက် ဖြစ်သည်။
+
+X11 ၏ network transparency သည် `ssh -X` ဖြင့် remote GUI ကို ပြရာတွင် အသုံးဝင်သော်လည်း TCP port 6000 ကို တိုက်ရိုက်ဖွင့်ထားခြင်းက အလွန်အန္တရာယ်များသည်။ ခေတ်မီ Rocky Linux များတွင် Xorg ကို `-nolisten tcp` ဖြင့် run ပြီး SSH tunnel သို့မဟုတ် Wayland ကို ဦးစားပေးသင့်သည်။
+
+## 14.9 D-Bus Architecture နှင့် Portals <SectionRef section="14.9" />
+
+D-Bus သည် desktop components များကြား method call, signal, နှင့် property ဖလှယ်ရန် message bus ဖြစ်သည်။ **System bus** (`/run/dbus/system_bus_socket`) သည် boot-time system services များအတွက်ဖြစ်ပြီး **session bus** သည် login user တစ်ဦး၏ desktop session အတွက်ဖြစ်သည်။ Bus daemon သည် client များကြား message ကို route လုပ်ပြီး service activation ဖြင့် service မရှိသေးပါက `.service` ဖိုင်မှ အလိုအလျောက် start ပေးနိုင်သည်။
+
+- **Object path, interface, method:** `org.freedesktop.NetworkManager` ကဲ့သို့သော bus name အောက်တွင် object path (`/org/freedesktop/NetworkManager`) နှင့် interface (`org.freedesktop.NetworkManager.Device`) များ ရှိသည်။ `busctl introspect` ဖြင့် method/signal များကို ကြည့်နိုင်သည်။
+- **Policy:** `/etc/dbus-1/system.d/` ရှိ XML policy က ဘယ် user/group က ဘယ် interface ကို ခေါ်ခွင့်ရှိသည်ကို သတ်မှတ်သည်။ မှားယွင်းသော policy က service ကို ချိတ်ဆက်မရဖြစ်စေနိုင်သည်။
+- **Monitoring:** `dbus-monitor --system` သို့ `dbus-monitor --session` ဖြင့် message များကို အချိန်နှင့်တပြေးညီ ကြည့်နိုင်သည်။ `busctl monitor` ကလည်း ခေတ်မီ tool ဖြစ်သည်။
+- **Portals:** Flatpak/sandbox app များသည် ဖိုင် chooser, screenshot, notification, နှင့် screen sharing အတွက် `xdg-desktop-portal` မှတစ်ဆင့်သာ host resource ကို ရယူနိုင်သည်။ ထို့ကြောင့် portal service မရှိပါက sandbox app တွင် ဖိုင်ဖွင့်ခြင်း သို့မဟုတ် screen share မလုပ်နိုင်ပါ။
+
+D-Bus ပြဿနာများတွင် `XDG_RUNTIME_DIR` မသတ်မှတ်ထားခြင်း၊ session bus address မရှိခြင်း၊ service activation timeout ဖြစ်ခြင်း၊ နှင့် policy denial များ ပါဝင်သည်။ `echo $DBUS_SESSION_BUS_ADDRESS`, `systemctl --user status`, နှင့် `journalctl --user -u <service>` တို့ဖြင့် အလွှာအလိုက် စစ်ပါ။
+
+## 14.10 CUPS/IPP Troubleshooting <SectionRef section="14.10" />
+
+CUPS သည် **<TermTooltip term="IPP" meaningMy="Internet Printing Protocol — HTTP ကို အခြေခံသော printing protocol။ Printer discovery, job submission, queue status, နှင့် driverless printing အတွက် စံ protocol ဖြစ်သည်။" sectionRef="14.10" />** ကို port 631 တွင် run ပြီး printer များနှင့် job များကို queue အဖြစ် စီမံသည်။ ပြဿနာတစ်ခုဖြစ်ပါက အောက်ပါအဆင့်လိုက် စစ်ပါ-
+
+1. **Service state:** `systemctl status cups` နှင့် `ss -tlnp | grep :631` ဖြင့် `cupsd` run နေကြောင်း စစ်ပါ။ `journalctl -u cups -n 50` က error ကို ပြမည်။
+2. **Queue state:** `lpstat -t` သည် default printer, queue, နှင့် job status ကို ပြသည်။ `lpq -P <queue>` ဖြင့် queue ထဲရှိ job များကို ကြည့်နိုင်သည်။
+3. **Printer configuration:** `lpadmin -p <queue> -E -v <uri> -m <ppd>` ဖြင့် queue ဖန်တီး/ပြင်နိုင်သည်။ `lpoptions -p <queue> -l` က option များကို ပြသည်။ `cupsctl` က server setting ကို ပြသည်။
+4. **Connectivity:** Network printer အတွက် `ipp://host:631/printers/<name>` သို့ `socket://host:9100` ကို စမ်းပါ။ `curl -v http://host:631/printers/<name>` ဖြင့် IPP endpoint ကို စစ်နိုင်သည်။ mDNS/Avahi discovery မလုပ်ပါက `avahi-browse -rt _ipp._tcp` ကို စစ်ပါ။
+5. **Filter/PPD:** `cupsfilter file.pdf > /dev/null` ဖြင့် filter chain ကို စမ်းပါ။ PPD မှားပါက `cupsfilter` error ပြမည်။ Driverless IPP Everywhere printer များအတွက် PPD မလိုဘဲ `ipp://` URI ဖြင့် တိုက်ရိုက် ချိတ်နိုင်သည်။
+
+Permission အတွက် user သည် `lp` group ထဲ ပါဝင်ရမည်။ `firewall-cmd --add-service=ipp` (သို့ port 631) ကို ဖွင့်ထားရမည်။ SELinux က CUPS ကို ကန့်သတ်နိုင်သဖြင့် `ausearch -m avc -ts recent` ကို စစ်ပါ။ `error_log` ကို မကြည့်ဘဲ PPD ကို လွှမ်းမိုးတည်းဖြတ်ခြင်းက နောက်ထပ် ပြဿနာများ ဖန်တီးနိုင်သဖြင့် အပြောင်းအလဲတိုင်းကို မှတ်တမ်းတင်ပါ။
+
+## 14.11 Headless GUI နှင့် Remote Desktop <SectionRef section="14.11" />
+
+Server VM တွင် GUI မရှိသော်လည်း graphical application ကို စမ်းသပ်လိုသည့်အခါ အောက်ပါနည်းလမ်းများကို သုံးနိုင်သည်-
+
+- **Xvfb:** `Xvfb :99 -screen 0 1280x800x24` ဖြင့် virtual framebuffer ဖန်တီးပြီး `DISPLAY=:99` ဖြင့် application ကို run နိုင်သည်။ `xvfb-run -a application` က temporary display ကို အလိုအလျောက် စီစဉ်ပေးသည်။
+- **SSH X11 forwarding:** `ssh -X` (သို့ ပိုလုံခြုံသော `ssh -Y` ကို ယုံကြည်ရသူအတွက်သာ) ဖြင့် remote X client ကို local X server ပေါ် ပြသည်။ `xauth` က cookie ကို စီမံပြီး `DISPLAY` ကို အလိုအလျောက် သတ်မှတ်ပေးသည်။
+- **VNC:** `x11vnc` သည် လက်ရှိ X display ကို VNC အဖြစ် မျှဝေသည်။ Wayland session တွင် `gnome-remote-desktop` သို့မဟုတ် `wayvnc` ကဲ့သို့သော Wayland-native solution လိုအပ်သည်။
+- **Wayland headless:** `weston --backend=headless-backend.so` ဖြင့် headless compositor ကို စမ်းနိုင်သည်။ Application များက `WAYLAND_DISPLAY` ကို ကြည့်ပြီး compositor နှင့် ချိတ်ဆက်သည်။
+
+Session အမျိုးအစားကို `loginctl show-session $(loginctl | awk '/'"'"'seat'"'"'/{print $1; exit}') -p Type` ဖြင့် စစ်နိုင်ပြီး `XDG_SESSION_TYPE` (`x11` သို့ `wayland`), `DISPLAY`, နှင့် `WAYLAND_DISPLAY` ကို နှိုင်းယှဉ်ပါ။ Remote desktop ကို internet ပေါ် တိုက်ရိုက် မဖွင့်ဘဲ SSH tunnel သို့မဟုတ် VPN မှတစ်ဆင့်သာ ချိတ်ဆက်ပါ။
+
+## 14.12 Desktop Troubleshooting နှင့် Performance <SectionRef section="14.12" />
+
+GUI မပေါ်ခြင်း၊ နှေးခြင်း၊ သို့မဟုတ် input မအလုပ်လုပ်ခြင်းအတွက် အလွှာအလိုက် စစ်ပါ-
+
+1. **Boot target:** `systemctl get-default` နှင့် `systemctl isolate graphical.target` ဖြင့် graphical target ကို စမ်းပါ။ `systemctl status gdm` (သို့ `lightdm`, `sddm`) က display manager error ကို ပြမည်။
+2. **Kernel/GPU:** `dmesg | grep -Ei 'drm|gpu|nouveau|amdgpu|i915'` ဖြင့် driver load ဖြစ်/မဖြစ် စစ်ပါ။ `glxinfo -B` သို့ `eglinfo` က renderer နှင့် direct rendering ကို ပြသည်။
+3. **Input:** `libinput debug-events` ဖြင့် kernel မှ event ရောက်/မရောက် စစ်ပါ။ X11 တွင် `xinput list`, Wayland တွင် `libinput list-devices` ကို သုံးပါ။
+4. **Display configuration:** X11 တွင် `xrandr`, Wayland/wlroots တွင် `wlr-randr` ဖြင့် output mode နှင့် scale ကို စစ်ပါ။
+5. **Session logs:** `journalctl --user -b`, `journalctl -u gdm -b`, နှင့် `~/.local/share/xorg/Xorg.0.log` (X11) တို့ကို စစ်ပါ။
+
+နှေးနေပါက `systemd-analyze blame` ဖြင့် boot-time service များကို စစ်ပြီး compositor ၏ animation/effect များကို လျှော့ပါ။ GPU driver မမှန်ပါက software rendering (`LIBGL_ALWAYS_SOFTWARE=1`) ဖြင့် စမ်းကြည့်နိုင်သော်လည်း ရေရှည်အဖြေမဟုတ်ပါ။
+
+### 14.12.1 Desktop Failure Matrix
+
+- **Login loop:** Display manager က user session ကို start လုပ်ပြီး ချက်ချင်း ပြန်ပိတ်ခြင်းဖြစ်သည်။ `~/.xsession-errors`, `journalctl -u gdm`, နှင့် home directory permission ကို စစ်ပါ။
+- **Black screen:** GPU driver, display mode, သို့မဟုတ် compositor crash ဖြစ်နိုင်သည်။ TTY (`Ctrl-Alt-F3`) သို့ ဝင်ပြီး `dmesg` နှင့် compositor log ကို စစ်ပါ။
+- **No audio:** PipeWire/PulseAudio user service, `XDG_RUNTIME_DIR`, နှင့် `pactl info` ကို စစ်ပါ။
+- **Portal timeout:** `xdg-desktop-portal` service မရှိခြင်း သို့မဟုတ် D-Bus session address မမှန်ခြင်းကြောင့် ဖြစ်နိုင်သည်။ `systemctl --user status xdg-desktop-portal*` ကို စစ်ပါ။ ဤ matrix ကို incident တစ်ခုစီတွင် အစဉ်လိုက် သုံးပါ။ Failure တစ်ခုစီအတွက် logs, service state, နှင့် permission ကို တွဲစစ်ပါ။
+
+## 14.13 Desktop Security နှင့် Sandboxing <SectionRef section="14.13" />
+
+Desktop session သည် user ၏ ဖိုင်၊ browser credential၊ နှင့် SSH key များကို ကိုင်တွယ်သဖြင့် attack surface ကြီးမားသည်။ X11 တွင် client တစ်ခုက အခြား client ၏ keyboard input ကို ဖတ်နိုင်ခြင်း၊ screen ကို capture လုပ်နိုင်ခြင်းတို့ကြောင့် untrusted GUI application များကို တိုက်ရိုက် run ခြင်းသည် အန္တရာယ်ရှိသည်။ Wayland သည် ဤအခြေခံအားနည်းချက်ကို လျှော့ချပေးသော်လည်း portal permission များကို သေချာစစ်ဆေးရမည်။
+
+- **Flatpak/Snap:** Application များကို sandbox ထဲ run ပြီး ဖိုင်/network/device access ကို permission အလိုက် ကန့်သတ်သည်။ `flatpak permissions` နှင့် `flatpak override --show` ဖြင့် လက်ရှိ permission ကို စစ်ပါ။
+- **Polkit:** System service များကို privileged action အဖြစ် ခေါ်ရာတွင် `pkexec` နှင့် polkit policy ကို သုံးသည်။ `pkaction` ဖြင့် action များကို ကြည့်နိုင်ပြီး policy ဖိုင်များကို `/usr/share/polkit-1/actions/` တွင် ရှာနိုင်သည်။
+- **Screen lock:** `loginctl lock-session` ဖြင့် session ကို lock လုပ်နိုင်ပြီး `xss-lock`, `swaylock`, သို့မဟုတ် desktop environment ၏ lock screen ကို အသုံးပြုနိုင်သည်။ Idle timeout ကို သတ်မှတ်ထားပါ။
+- **D-Bus policy:** System bus policy သည် user များကို sensitive service များထံ ခေါ်ခွင့် ကန့်သတ်သည်။ `busctl` ဖြင့် interface ကို စစ်ပြီး မလိုအပ်သော service များကို disable လုပ်ပါ။
+
+Untrusted application ကို စမ်းသပ်ရန် သီးခြား user သို့မဟုတ် VM ကို သုံးပါ။ Browser extension၊ download လုပ်ထားသော `.desktop` ဖိုင်၊ နှင့် shell script များကို မ run မီ content ကို ဖတ်ပါ။
+
 ## Chapter 14 Summary (What to keep)
 
 - **Xorg vs Wayland (§14.1–§14.4):** Xorg သည် centralized X server + separate WM client (`DISPLAY=:0`, `vt7`, `-nolisten tcp`) ဖြစ်ပြီး Wayland သည် decentralized client buffers + Compositing WM (`Mutter`/`KWin`, `/run/user/<uid>/wayland-0`, `Xwayland` for legacy X) ဖြစ်သည်။
