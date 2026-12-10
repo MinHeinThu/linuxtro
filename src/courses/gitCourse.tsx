@@ -53,34 +53,34 @@ import m08Traces from "./git-book/m08/traces.json";
 import threeTreesSteps from "./git-book/m01/diagram-steps.json";
 import rebaseSteps from "./git-book/m03/diagram-steps.json";
 import bisectSteps from "./git-book/m05/diagram-steps.json";
-import objectsSteps from "./git-book/m07/diagram-steps.json";
+import toolsSteps from "./git-book/m07/diagram-steps.json";
 import mockExamRaw from "./git-book/mock-exam.json";
 
 type ModuleMeta = Omit<CourseModule, "contentMdx" | "diagram">;
 
-const GIT_OBJ_STEPS = objectsSteps as DiagramStageStep[];
+const GIT_TOOL_STEPS = toolsSteps as DiagramStageStep[];
 const THREE_TREES_STEPS = threeTreesSteps as DiagramStageStep[];
 const REBASE_STEPS = rebaseSteps as DiagramStageStep[];
 const BISECT_STEPS = bisectSteps as DiagramStageStep[];
 
-function GitObjectsDiagram() {
+function GitToolsDiagram() {
   return (
     <DiagramStage
-      title="GitObjectsDiagram — Content-Addressed .git/objects (Commit -> Tree -> Blob)"
-      sectionRef="G.1"
-      steps={GIT_OBJ_STEPS}
-      renderDiagram={(step) => (
-        <svg viewBox="0 0 760 200" role="img" aria-label="Git commit, tree, and blob object graph">
+      title="GitToolsDiagram — Stash, Reflog, Bisect & Offline Bundle"
+      sectionRef="G.7"
+      steps={GIT_TOOL_STEPS}
+      renderDiagram={() => (
+        <svg viewBox="0 0 760 200" role="img" aria-label="Git tools and the state each one moves or reads">
           {[
-            { t: "HEAD -> main", s: ".git/refs/heads/main", x: 20, hi: step === 1 },
-            { t: "Commit Object", s: "tree + parent + msg", x: 205, hi: step === 1 },
-            { t: "Tree Object", s: "mode · name · hash", x: 390, hi: step === 0 },
-            { t: "Blob Object", s: "zlib compressed file", x: 575, hi: step === 0 },
+            { t: "1. git stash", s: "worktree -> refs/stash", x: 20 },
+            { t: "2. git reflog", s: "HEAD moves -> recovery", x: 205 },
+            { t: "3. git bisect", s: "good/bad -> first bad", x: 390 },
+            { t: "4. git bundle", s: "objects -> one file", x: 575 },
           ].map((b, i) => (
             <g key={b.t} transform={`translate(${b.x}, 50)`}>
-              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
+              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke="var(--line)" strokeWidth={1} />
               <text x="82" y="34" textAnchor="middle" fontSize="12" fontWeight="700" fill="var(--fg)">{b.t}</text>
-              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
+              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill="var(--accent)">{b.s}</text>
               {i < 3 ? <line x1="165" y1="46" x2="185" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
             </g>
           ))}
@@ -176,7 +176,7 @@ const modules: CourseModule[] = [
   { ...(m04Meta as unknown as ModuleMeta), contentMdx: GitCh04 },
   { ...(m05Meta as unknown as ModuleMeta), contentMdx: GitCh05, diagram: () => <GitBisectDiagram /> },
   { ...(m06Meta as unknown as ModuleMeta), contentMdx: GitCh06 },
-  { ...(m07Meta as unknown as ModuleMeta), contentMdx: GitCh07, diagram: () => <GitObjectsDiagram /> },
+  { ...(m07Meta as unknown as ModuleMeta), contentMdx: GitCh07, diagram: () => <GitToolsDiagram /> },
   { ...(m08Meta as unknown as ModuleMeta), contentMdx: GitCh08 },
 ];
 

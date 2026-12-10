@@ -7,7 +7,7 @@
 | Course | Status | Chapters | Exams |
 |---|---|---|---|
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
-| Git | **legacy — in progress** | G.1–G.6 done; G.7 next; G.8–G.10 pending | 3 exams still 2 milestones |
+| Git | **legacy — in progress** | G.1–G.7 done; G.8 next; G.9–G.10 pending | 3 exams still 2 milestones |
 | Docker, CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Git work
@@ -18,13 +18,14 @@
 - G.4 Git on the Server — ✅ commit `1a195d2`
 - G.5 Distributed Git — ✅ commit `e10afda`
 - G.6 GitHub — ✅ commit `e17fb56`
+- G.7 Git Tools — ✅ 2,503 words, 13 H3, 3 labs / 7 steps, 8 quizzes
 - GFM tables fixed — commits `9b935ef`, `ea26975`
 - Git install/identity preflight (`G.1.0`, `LG.0`) — commit `3aa94d3`
 
 ## Next step
 
-**G.7 — Git Tools** — Advanced floor: 2,500 words, 7 H3, 3 labs / 7 steps, 8 quizzes.
-Then G.8–G.10, then rebuild the three Git exams to ≥3 milestones, then flip Git to `migrated`.
+**G.8 — Customizing Git** — Advanced floor: 2,500 words, 7 H3, 3 labs / 7 steps, 8 quizzes.
+Then G.9–G.10, then rebuild the three Git exams to ≥3 milestones, then flip Git to `migrated`.
 
 ## Open issues
 

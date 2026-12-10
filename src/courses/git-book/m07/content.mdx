@@ -1,99 +1,245 @@
 ### Stage 1 — Beginner (Mental Model)
 
-Git repo ကို "ဓာတ်ပုံတွေကို content အတိအကျအလိုက် အမည်ပေးသိမ်းထားတဲ့ ဗီရို" လို့ မြင်ပါ။ ဖိုင်တစ်ခုရဲ့ content ပြောင်းသွားရင် အမည် (hash) လည်း ပြောင်းသွားတယ်။ ဒါကြောင့် တူညီတဲ့ content ကို နှစ်ခါ သိမ်းစရာ မလိုပါဘူး။
+Git Tools ဆိုတာ အသစ်ထပ်တိုးထားတဲ့ Version Control System မဟုတ်ပါ။ သင့် repo ထဲမှာ ရှိပြီးသား commit graph, refs နဲ့ three trees (working tree, index, HEAD) ကို ပိုတိကျစွာ ဖတ်ရှု၊ ရွေ့လျား၊ သိမ်းဆည်း၊ ပြန်လည်တင်ပို့နိုင်စေတဲ့ precision instrument တွေပါ။ Tool တစ်ခုကို မသုံးခင် အမြဲမေးပါ- “ဒီ command က working tree, index, refs, ဒါမှမဟုတ် remote ထဲက ဘယ်အရာကို ပြောင်းမလဲ။” ဒီမေးခွန်းကို ဖြေနိုင်ရင် command ရဲ့ အန္တရာယ်ကို ကြိုတွက်နိုင်ပါတယ်။ ဥပမာ `git grep` နဲ့ `git log` က read-only ဖြစ်ပြီး၊ `git stash` နဲ့ `git restore` က local state ကို ရွေ့တယ်၊ `git reset --hard` နဲ့ `git clean -fdx` က working tree ကို ဖျက်နိုင်တယ်၊ `git push --force` နဲ့ history rewrite က shared remote ကို ထိခိုက်တယ်။
 
-#### G.7.1 Plumbing vs Porcelain & The Content-Addressed Object Store (*Pro Git* Ch 10.1–10.2) <SectionRef section="G.7" />
+Git ရဲ့ အနှစ်သာရမှာ commit တွေဟာ hash နဲ့ အမည်ပေးထားတဲ့ immutable snapshot တွေဖြစ်ပြီး branch တွေဟာ ဒီ snapshot တွေဆီ ညွှန်တဲ့ ရွေ့လျားနိုင်တဲ့ pointer တွေဖြစ်တယ်ဆိုတာပါ။ ဒါကြောင့် tool အများစုဟာ data အသစ်ဖန်တီးတာမဟုတ်ဘဲ pointer ကို ရွေ့တာ၊ object အဟောင်းကို ပြန်ဖတ်တာ၊ ဒါမှမဟုတ် working tree ကို object တစ်ခုနဲ့ ပြန်ညှိတာ ဖြစ်တယ်။ ဒီသဘောတရားကို နားလည်ထားရင် `reflog` နဲ့ ပြန်ကယ်နိုင်တဲ့ အလုပ်နဲ့ ဘယ်တော့မှ မပြန်နိုင်တဲ့ အလုပ်ကို ခွဲခြားနိုင်ပါတယ်။
 
-*Pro Git* Ch 10 ၏ အရေးအကြီးဆုံး insight မှာ **Git သည် အခြေခံအားဖြင့် content-addressed key-value filesystem တစ်ခုဖြစ်ပြီး ၎င်းအပေါ်တွင် Version Control UI တင်ထားခြင်း** ဖြစ်သည်။
+ဒီအခန်းရဲ့ tool တွေကို လေးအုပ်စုခွဲကြည့်ပါ- **Inspect** (`git grep`, `git log -S`, `git blame`, `git bisect`), **Preserve** (`git stash`, `git worktree`, `git bundle`), **Move/Rewrite** (`git cherry-pick`, `git rebase`, `git reset`), နဲ့ **Compose/Transport** (`git submodule`, `git replace`, credential helpers)။ လေ့ကျင့်ခန်းတိုင်းမှာ ဒီအုပ်စုထဲက ဘယ်ဟာကို သုံးနေတယ်၊ ဘယ် state ပြောင်းတယ်ဆိုတာကို အရင်ပြောနိုင်ရပါမယ်။
 
-- **Porcelain Commands:** နေ့စဉ် သုံးနေကျ high-level user-friendly commands (`git add`, `git commit`, `git switch`, `git status`, `git merge`)။
-- **Plumbing Commands:** `.git/objects/` database ကို တိုက်ရိုက် ဖတ်/ရေး/စစ်ဆေးသော low-level commands (`git hash-object`, `git cat-file`, `git update-index`, `git write-tree`, `git commit-tree`, `git rev-parse`)။
+### G.7.1 Revision Selection & Interactive Staging (*Pro Git* Ch 7.1–7.2) <SectionRef section="G.7.1" />
 
-##### Object တစ်ခု Disk ပေါ် ဘယ်လို သိမ်းသလဲ?
-Git သည် မည်သည့် object ကိုမဆို သိမ်းသည့်အခါ အောက်ပါ အဆင့် ၃ ဆင့်အတိုင်း လုပ်ဆောင်သည်-
-1. Header တွဲသည်- `<type> <byte-size>\0<raw-content>` (ဥပမာ `"blob 12\0hello world\n"`)
-2. ထို byte stream တစ်ခုလုံးကို **SHA-1** (40 hex chars — သို့မဟုတ် modern repo များတွင် **SHA-256**) hash တွက်သည်
-3. Content ကို **zlib** ဖြင့် compress လုပ်ပြီး ပထမ hex 2 လုံးကို subdirectory၊ ကျန် 38 လုံးကို filename အဖြစ် **`.git/objects/ab/cdef...`** တွင် read-only သိမ်းဆည်းသည် (content တူညီသော ဖိုင် ၂ ခုရှိလျှင် hash တူညီ၍ တစ်ကြိမ်သာ သိမ်း — automatic deduplication!)။
+Git မှာ commit တစ်ခုကို SHA hash အပြည့်အစုံနဲ့ မခေါ်ဘဲ လူဖတ်ရလွယ်တဲ့ revision expression နဲ့ ခေါ်နိုင်ပါတယ်။ ဒါကို **<TermTooltip term="Revision" meaningMy="Commit, tag, branch သို့မဟုတ် ၎င်းတို့၏ ဆက်စပ် parent များကို ညွှန်ပြသော လမ်းကြောင်း expression — ဥပမာ HEAD~2, main^2, v1.0..main" sectionRef="G.7.1" />** လို့ ခေါ်ပါတယ်။ `HEAD~2` က first-parent အတိုင်း နှစ်ဆင့်နောက်ကို ညွှန်တယ်။ `HEAD^2` က merge commit ရဲ့ ဒုတိယ parent ကို ညွှန်တယ်။ `A..B` က A မှာ ရှိပြီး B မှာ မရှိတဲ့ commit တွေကို ပြတယ်။ `A...B` က နှစ်ဖက်စလုံးရဲ့ common ancestor နောက်ပိုင်း ကွဲသွားတဲ့ commit တွေကို ပြတယ်။ `:/fix login` လို message pattern နဲ့လည်း ရှာနိုင်တယ်။
+
+Interactive staging က commit တစ်ခုကို “အလုပ်တစ်ခု” အတိအကျဖြစ်အောင် ကူညီတယ်။ `git add -p` က hunk တစ်ခုချင်းစီကို ပြပြီး y/n/s/e စတဲ့ ရွေးချယ်မှုနဲ့ index ထဲ ထည့်ခွင့်ပြုတယ်။ `s` က hunk ကြီးကို အပိုင်းသေးသေးခွဲတယ်။ `e` က hunk ကို manual edit လုပ်ခွင့်ပြုတယ်။ `git reset -p` က index ထဲက အပိုင်းတစ်ခုကို ပြန်ဖြုတ်တယ်။ `git restore -p` က working tree ထဲက အပိုင်းတစ်ခုကို ပြန်ဖျက်တယ်။ ဒီ tool တွေက `git add .` နဲ့ တစ်ခါတည်း stage လုပ်မိလို့ secret ဒါမှမဟုတ် debug code ပါသွားတဲ့ ပြဿနာကို ကာကွယ်တယ်။
+
+```bash
+# လက်ရှိ branch နဲ့ upstream ကြားက commit များကို စစ်ခြင်း
+git log --oneline --no-merges @{u}..HEAD
+
+# နောက်ဆုံး commit နှစ်ခုရဲ့ ဒုတိယ parent ကို စစ်ခြင်း
+git show --stat HEAD^2
+
+# Hunk တစ်ခုချင်းစီ ရွေးပြီး stage လုပ်ခြင်း
+git add -p src/login.ts
+
+# Stage လုပ်ထားတာနဲ့ မလုပ်ရသေးတာကို ခွဲစစ်ခြင်း
+git diff --cached --stat && git diff --stat
+```
+
+Production failure mode တစ်ခုက staged diff ကို မစစ်ဘဲ commit လုပ်ခြင်းပါ။ `git commit -m` က အမြန်ဖြစ်ပေမယ့် wrong hunk, generated file, ဒါမှမဟုတ် token တစ်ခု ပါသွားနိုင်တယ်။ Commit မလုပ်ခင် `git diff --cached` ကို အမြဲဖတ်ပါ။ နောက်တစ်ခုက `HEAD~` နဲ့ `HEAD^` ကို ရောထွေးခြင်းပါ။ Merge-heavy repo မှာ `~` က first-parent လမ်းကြောင်းကို လိုက်ပြီး `^` က parent အလိုက် ခွဲတာဖြစ်လို့ ရည်ရွယ်ချက်နဲ့ မကိုက်နိုင်ပါ။
+
+### G.7.2 Stash & Clean — Preserve or Delete Work Deliberately (*Pro Git* Ch 7.3) <SectionRef section="G.7.2" />
+
+**<TermTooltip term="Stash" meaningMy="Working tree နှင့် index ရှိ မပြီးသေးသော ပြင်ဆင်ချက်များကို commit မလုပ်ဘဲ သီးခြား stack (`refs/stash`) အဖြစ် ခေတ္တသိမ်းထားသော ယန္တရား" sectionRef="G.7.2" />** က branch တစ်ခုကနေ နောက်တစ်ခုကို အလျင်အမြန် ကူးဖို့ သုံးတယ်။ `git stash push -m "wip: login form"` က tracked change တွေကို သိမ်းတယ်။ `-u` ထည့်ရင် untracked file တွေပါ ပါတယ်။ `--keep-index` က stage လုပ်ထားတာကို မရွေ့ဘဲ ကျန်တာကိုသာ သိမ်းတယ်။ `git stash list` က stack ကို ပြတယ်။ `git stash apply stash@{1}` က မဖျက်ဘဲ ပြန်ယူတယ်။ `git stash pop` က ယူပြီး stack ကနေ ဖျက်တယ်။ ဒါကြောင့် conflict ဖြစ်နိုင်တဲ့ အခြေအနေမှာ `apply` က ပိုလုံခြုံတယ်။
+
+Clean က သိမ်းမထားတဲ့ file တွေကို ဖျက်တဲ့ tool ပါ။ **<TermTooltip term="Dry-run" meaningMy="အမှန်တကယ် မပြောင်းလဲဘဲ command က ဘာလုပ်မလဲကို အရင်ပြသသော mode — git clean -n, git add -n, git push --dry-run" sectionRef="G.7.2" />** ကို အမြဲသုံးပါ။ `git clean -nd` က directory တွေအပါအဝင် ဘာဖျက်မလဲကို ပြတယ်။ `git clean -fd` က untracked file/directory တွေကို ဖျက်တယ်။ `-x` ထည့်ရင် `.gitignore` က ဖုံးထားတဲ့ `.env`, local database, build cache တွေပါ ဖျက်တယ်။ `-X` က ignored file တွေကိုသာ ဖျက်တယ်။ `-x` နဲ့ `-X` ကို ရောထွေးမိရင် လိုအပ်တဲ့ local config ပျောက်နိုင်တယ်။
+
+```bash
+# WIP ကို untracked file ပါ သိမ်းပြီး ဘယ်အရာမှ မကျန်ကြောင်း စစ်ခြင်း
+git stash push -u -m "wip: checkout hotfix"
+test -z "$(git status --porcelain)" && echo "working tree clean"
+
+# ပြန်ယူပြီး stash ကို ချန်ထားခြင်း (conflict ဖြစ်ရင် ပြန်ကယ်လွယ်)
+git stash apply stash@{0}
+
+# ဘာဖျက်မလဲ အရင်ကြည့်ပြီးမှ ဖျက်ခြင်း
+git clean -nd
+git clean -fd
+```
+
+Production failure အတွေ့ရများတာက `git clean -fdx` ကို “build cache ရှင်းတာ” လို့ ထင်ပြီး run မိခြင်းပါ။ `-x` က ignored file တွေကိုပါ ဖျက်တာမို့ `.env.local`, local TLS key, SQLite database, နဲ့ developer ရဲ့ uncommitted scratch file တွေ ပျောက်နိုင်တယ်။ Stash မှာလည်း `pop` လုပ်ပြီး conflict ဖြစ်ရင် stash entry က ပျက်သွားနိုင်တယ်။ ဒါကြောင့် အရေးကြီးတဲ့ WIP ကို `git stash branch wip/recover stash@{0}` နဲ့ branch အဖြစ် ပြန်ထုတ်တာ ပိုလုံခြုံတယ်။
+
+### G.7.3 Signing Your Work — Provenance, Not Encryption (*Pro Git* Ch 7.4) <SectionRef section="G.7.3" />
+
+**<TermTooltip term="Signed commit" meaningMy="Commit object ကို GPG သို့မဟုတ် SSH key ဖြင့် လက်မှတ်ထိုး၍ ဘယ်သူက ဖန်တီးခဲ့သည်ကို cryptographic အနေဖြင့် စစ်ဆေးနိုင်သော commit" sectionRef="G.7.3" />** က “ဒီ commit ကို ဒီ key ပိုင်ရှင် ဖန်တီးခဲ့တယ်” ဆိုတာကို သက်သေပြတယ်။ ဒါပေမယ့် commit content ကို ဖုံးကွယ်တာ (encryption) မဟုတ်ပါ။ `git config user.signingkey` နဲ့ key ကို သတ်မှတ်ပြီး `git commit -S` သို့မဟုတ် `git tag -s v1.2.0 -m "release 1.2.0"` နဲ့ လက်မှတ်ထိုးတယ်။ `git log --show-signature` နဲ့ စစ်နိုင်တယ်။ Git 2.34 နောက်ပိုင်းမှာ `gpg.format ssh` နဲ့ SSH key ကိုလည်း သုံးနိုင်တယ်။ CI မှာ ephemeral key ကို secret အနေနဲ့ ထည့်ပြီး job ပြီးရင် ဖျက်ပစ်ပါ။
+
+```bash
+# GPG key ဖြင့် commit နှင့် annotated tag ကို လက်မှတ်ထိုးခြင်း
+git config user.signingkey 0xABCDEF1234567890
+git commit -S -m "fix: verify TLS chain"
+git tag -s v1.2.0 -m "release 1.2.0"
+
+# လက်မှတ်နှင့် tag ကို ပြန်စစ်ခြင်း
+git verify-commit HEAD
+git verify-tag v1.2.0
+git log --show-signature -1
+```
+
+ဒီ tool ရဲ့ အန္တရာယ်က “signed” ဆိုတဲ့ label ကို အလိုအလျောက် ယုံကြည်ခြင်းပါ။ Signature ရှိတာနဲ့ commit က မှန်ကန်တယ်လို့ မဆိုနိုင်ပါ။ Signature က key ပိုင်ရှင်ကို သက်သေပြပေမယ့် key ခိုးခံရရင် အတုလုပ်နိုင်တယ်။ Server-side policy (protected branch, required signed commits) မရှိရင် unsigned commit ကို ဘယ်သူမှ မတားနိုင်ပါ။ ဒါကြောင့် signing ကို branch protection နဲ့ တွဲသုံးပါ။ နောက်တစ်ခုက author identity နဲ့ signing key မကိုက်ခြင်းပါ။ `user.email` နဲ့ key ရဲ့ identity မတူရင် verification UI မှာ “unverified” ဖြစ်နေနိုင်တယ်။
 
 ---
 
 ### Stage 2 — Intermediate (Core Mechanics)
 
-Object ၄ မျိုးနဲ့ refs တွေ ဘယ်လိုချိတ်ဆက်နေလဲ သိပြီဆိုရင် plumbing commands နဲ့ commit တစ်ခုကို ကိုယ်တိုင် တည်ဆောက်ကြည့်နိုင်ပါပြီ။
+အခုအဆင့်မှာ tool တွေကို “ဘယ်လို run မလဲ” ထက် “ဘယ်အချိန်မှာ ဘယ် tool ကို ရွေးမလဲ” ကို လေ့လာပါမယ်။ Searching, history rewrite, နဲ့ advanced merge တွေမှာ အမှားတစ်ခုက အခြား developer တွေရဲ့ history ကိုပါ ထိခိုက်နိုင်တာမို့ state နဲ့ shared-history boundary ကို အရင်စဉ်းစားရပါမယ်။
 
-#### G.7.2 All 4 Git Object Types & Building a Commit Manually with Plumbing
+### G.7.4 Searching History & Code (*Pro Git* Ch 7.5) <SectionRef section="G.7.4" />
 
-`.git/objects/` ထဲတွင် **Object Type ၄ မျိုး** သာ ရှိသည်-
-
-| Object Type | ဘာတွေ သိမ်းထားလဲ? | File Mode / Pointer |
-|---|---|---|
-| **1. `blob`** | ဖိုင်တစ်ခု၏ raw content သက်သက် (**filename မပါ, timestamp မပါ!**) | Referenced by Tree |
-| **2. `tree`** | Directory listing (Unix mode `100644` file / `100755` exec / `040000` subdir / `120000` symlink / `160000` submodule + object type + SHA + filename) | Points to Blobs & Sub-Trees |
-| **3. `commit`** | Root `tree` SHA + `parent` commit SHA(s) + `author` + `committer` + message (forming an immutable <TermTooltip term="DAG" meaningMy="Directed Acyclic Graph — commit တိုင်းက parent commit hash ကို နောက်ပြန်ညွှန်၍ cycle မရှိသော graph ဖွဲ့စည်းပုံ" sectionRef="G.7" />) | Points to Root Tree & Parent(s) |
-| **4. `tag`** | Annotated/Signed tag object: target `object` SHA + `type` + `tag` name + `tagger` + message + optional signature | Points to Commit (or any object) |
-
-Porcelain commands (`git add` / `git commit`) လုံးဝမသုံးဘဲ plumbing commands သက်သက်ဖြင့် commit တစ်ခု တည်ဆောက်ပြပုံ (*Pro Git* Ch 10.2)-
+`git grep` က working tree ဒါမှမဟုတ် index/tree ထဲက content ကို ရှာတယ်။ သမားရိုးကျ `grep -R` နဲ့ ကွာခြားချက်က `git grep` က tracked file တွေကိုသာ ရှာပြီး `.gitignore` ကို လိုက်နာတယ်။ `git grep -n 'password' HEAD` က လက်ရှိ commit ရဲ့ snapshot ထဲမှာ ရှာတယ်။ `--and` နဲ့ term နှစ်ခုကို တစ်ကြောင်းတည်းမှာ ရှာနိုင်တယ်။ `git log -S 'SECRET_TOKEN'` က **<TermTooltip term="Pickaxe" meaningMy="git log -S/-G ဖြင့် စာသားတစ်ခု ပေါ်လာ သို့မဟုတ် ပျောက်သွားသော commit ကို ရှာခြင်း — ဘယ်အချိန်က secret ဝင်လာသလဲ စစ်ရာတွင် အသုံးဝင်သည်" sectionRef="G.7.4" />** ဖြစ်ပြီး စာသားအရေအတွက် ပြောင်းသွားတဲ့ commit ကို ပြတယ်။ `-G` က regex နဲ့ diff content ကို ရှာတယ်။ `git log -L 40,60:src/auth.ts` က လိုင်းအပိုင်းတစ်ခုရဲ့ history ကို ပြတယ်။ `git blame -w -C -C` က whitespace နဲ့ code move ကို ကျော်ပြီး တကယ့်ပြောင်းသူကို ရှာတယ်။
 
 ```bash
-# 1. Blob object ဖန်တီးခြင်း (-w writes to .git/objects/)
-BLOB=$(printf 'hello internals\n' | git hash-object -w --stdin)
+# လက်ရှိ snapshot ထဲမှာ စာသားနှစ်ခုကို တစ်ကြောင်းတည်း ရှာခြင်း
+git grep -n --and -e 'TOKEN' -e 'staging'
 
-# 2. Index ထဲ ထည့်ပြီး Tree object ဖန်တီးခြင်း
-git update-index --add --cacheinfo 100644 "$BLOB" hello.txt
-TREE=$(git write-tree)
+# Secret string ဘယ် commit က စဝင်လာသလဲ ရှာခြင်း
+git log --oneline -S 'AKIA' -- . ':!vendor'
 
-# 3. Root Tree မှ Commit object ဖန်တီးပြီး main branch pointer ကို ညွှန်ပေးခြင်း
-COMMIT=$(printf 'manual plumbing commit\n' | git commit-tree "$TREE")
-git update-ref refs/heads/main "$COMMIT"
-
-# 4. Object အားလုံးကို တိုက်ရိုက်ပြန်ဖတ်စစ်ဆေးခြင်း
-git cat-file -t "$COMMIT" && git cat-file -p "$COMMIT"
-git cat-file -p "$TREE"
-git cat-file -p "$BLOB"
+# Function တစ်ခုရဲ့ line history ကို စစ်ခြင်း
+git log -L 120,180:src/auth.ts --oneline
 ```
 
----
+Search ကို နှစ်ဆင့်ခွဲပါ။ ပထမအဆင့်က “ဘယ် commit လဲ” ကို ရှာတဲ့ `git log -S`/`-G` ဖြစ်ပြီး ဒုတိယအဆင့်က “အဲဒီ commit ရဲ့ ဘယ် file/line လဲ” ကို ရှာတဲ့ `git show`/`git blame -L` ဖြစ်တယ်။ Branch အားလုံးကို ဖြတ်ရှာရင် `git log --all --source --oneline -S 'pattern'` က ဘယ် ref ကနေ လာသလဲကိုပါ ပြတယ်။ ဒါပေမယ့် `--all` ကို ကြီးမားတဲ့ monorepo မှာ မဆင်မခြင် သုံးရင် နှေးနိုင်တာမို့ path ကို `-- src/` လို ကျဉ်းအောင်ထားပါ။ `git grep` ကို commit တစ်ခုရဲ့ snapshot မှာ ရှာရင် working tree ပြောင်းနေတဲ့ ဖိုင်တွေကြောင့် ရလဒ် မတူနိုင်တာကို သတိထားပါ။
 
-#### G.7.3 References (`refs/*`), `HEAD` & Special Refs (*Pro Git* Ch 10.3)
+Incident response မှာ ဒီ tool က အလွန်အသုံးဝင်တယ်။ “ဒီ credential ဘယ်အချိန်ကတည်းက repo ထဲ ရှိနေတာလဲ” ဆိုတာကို `git log -S` နဲ့ ရှာပြီး ဘယ် release/tag တွေ ထိခိုက်တယ်ဆိုတာ ဆုံးဖြတ်နိုင်တယ်။ ဒါပေမယ့် ရှာတွေ့တာနဲ့ history ကို rewrite မလုပ်ပါနဲ့။ Secret ကို အရင်ဆုံး revoke/rotate လုပ်ပါ။ History rewrite က နောက်မှ၊ အဖွဲ့နဲ့ ညှိပြီးမှ လုပ်ပါ။ `git log -S` က rename ကို မလိုက်နိုင်တာမို့ `--follow` နဲ့ တွဲသုံးပါ။ `git blame` က လူတစ်ယောက်ကို အပြစ်တင်တဲ့ tool မဟုတ်ဘဲ ပြောင်းလဲမှုရဲ့ အကြောင်းအရင်းကို ရှာတဲ့ tool ဖြစ်ကြောင်း သတိရပါ။
 
-`.git/refs/` folder ထဲတွင် human-readable နာမည်များမှ commit SHA များဆီ ညွှန်သော 41-byte files များ ရှိသည်-
+### G.7.5 Rewriting History & Reset Demystified (*Pro Git* Ch 7.6–7.7) <SectionRef section="G.7.5" />
 
-- **Local Branches:** `.git/refs/heads/<branch>`
-- **Tags:** `.git/refs/tags/<tag>`
-- **Remote-Tracking Branches:** `.git/refs/remotes/origin/<branch>`
-- **Symbolic Ref (`HEAD`):** `.git/HEAD` ထဲတွင် ပုံမှန်အားဖြင့် `ref: refs/heads/main` ဟု ရေးထားသည် (Detached HEAD ဖြစ်မှ 40-char SHA တိုက်ရိုက် ပါသည်)။
-- **Special Refs:**
-  - `ORIG_HEAD` — `reset`/`rebase`/`merge` မလုပ်မီ ယခင် `HEAD`
-  - `MERGE_HEAD` — Merge conflict ဖြစ်နေစဉ် incoming branch ၏ commit SHA
-  - `FETCH_HEAD` — နောက်ဆုံး `git fetch` ဆွဲယူခဲ့သော remote tip
-  - `CHERRY_PICK_HEAD` — Conflict ဖြစ်နေသော cherry-pick commit SHA
+History rewrite ဆိုတာ commit အသစ်တွေ ဖန်တီးပြီး branch pointer ကို ရွေ့တာပါ။ Commit object ကို တိုက်ရိုက်ပြင်တာမဟုတ်ပါ။ `git commit --amend` က နောက်ဆုံး commit ကို အစားထိုးတယ်။ `git rebase -i HEAD~5` က commit ၅ ခုကို reword/squash/fixup/drop/edit လုပ်တယ်။ `git commit --fixup <sha>` နဲ့ `git rebase -i --autosquash` က fixup commit ကို မူရင်း commit ဆီ အလိုအလျောက် ပေါင်းပေးတယ်။ ဒီအားလုံးက local-only သို့မဟုတ် သင့်ကိုယ်ပိုင် feature branch အတွက်သာ သုံးရပါမယ်။
+
+`git reset` ကို three trees နဲ့ နားလည်ရပါမယ်။ `--soft` က HEAD pointer ကိုသာ ရွေ့ပြီး index နဲ့ working tree ကို မထိဘူး။ `--mixed` (default) က HEAD နဲ့ index ကို ရွေ့ပြီး working tree ကို မထိဘူး။ `--hard` က သုံးခုလုံးကို ရွေ့ပြီး working tree ရဲ့ မသိမ်းထားတဲ့ ပြင်ဆင်ချက်တွေ ပျောက်တယ်။ Reset မလုပ်ခင် လက်ရှိ HEAD ကို **<TermTooltip term="ORIG_HEAD" meaningMy="reset, merge, rebase မလုပ်မီ ရှိခဲ့သော HEAD ကို Git က သိမ်းထားပေးသော special ref — မှားလုပ်မိပါက ပြန်ညွှန်ရန် အသုံးဝင်သည်" sectionRef="G.7.5" />** နဲ့ `git reflog` က မှတ်ထားပေးတယ်။ ဒါပေမယ့် `--hard` က ဖျက်လိုက်တဲ့ uncommitted change ကို reflog က မကယ်နိုင်ပါ။ Reflog က default အားဖြင့် ၉၀ ရက်အတွင်း entry တွေကို သိမ်းထားပြီး `gc.reflogExpire` နဲ့ ပြောင်းနိုင်တယ်။ ဒါကြောင့် “reflog ရှိတယ်” ဆိုတာ အကန့်အသတ်ရှိတဲ့ အာမခံချက်သာဖြစ်ကြောင်း နားလည်ထားပါ။
+
+```bash
+# နောက်ဆုံး commit ကို ပြင်ပြီး မူရင်း commit ကို reflog တွင် ချန်ထားခြင်း
+git commit --amend -m "fix: correct retry backoff"
+
+# လုပ်ငန်းတစ်ခုအတွင်း commit များကို သန့်ရှင်းစွာ ပြန်စီခြင်း
+git rebase -i --autosquash origin/main
+
+# နောက်ဆုံး commit ကို မဖျက်ဘဲ index ထဲ ပြန်ချခြင်း
+git reset --soft HEAD~1
+
+# မှားလုပ်မိပါက ယခင် HEAD ကို ပြန်ညွှန်ခြင်း
+git reset --hard ORIG_HEAD
+```
+
+Shared branch ကို rewrite လုပ်မိရင် teammate တွေရဲ့ local branch နဲ့ conflict ဖြစ်ပြီး force push လုပ်ရနိုင်တယ်။ ဒါက data loss နဲ့ audit trail ပျက်ခြင်းကို ဖြစ်စေတယ်။ Secret ကို history ကနေ ဖျက်ဖို့ `git filter-repo` ကို သုံးပါ။ `filter-branch` က နှေးပြီး error-prone ဖြစ်တာမို့ legacy အခြေအနေမှသာ သုံးပါ။ Rewrite ပြီးရင် tag, fork, CI cache, နဲ့ open PR တွေကို ပြန်စစ်ပါ။ ဒီအခန်းရဲ့ နောက်ထပ် G.8 မှာ secret rotation နဲ့ policy enforcement ကို အသေးစိတ် ဆက်လေ့လာပါမယ်။
+
+### G.7.6 Advanced Merging & Rerere (*Pro Git* Ch 7.8–7.9) <SectionRef section="G.7.6" />
+
+Merge မှာ Git က `merge-base` နဲ့ common ancestor ကို ရှာပြီး နှစ်ဖက်ပြောင်းလဲမှုကို ပေါင်းတယ်။ Default strategy က Git 2.33+ မှာ `ort` ဖြစ်ပြီး ရှေးဟောင်း `recursive` ကို အစားထိုးတယ်။ `-s ours` က ကျွန်တော်တို့ဘက်ကို လုံးဝယူပြီး အခြားဘက်ကို လျစ်လျူရှုတယ်။ `-X ours` က conflict ဖြစ်တဲ့ hunk တွေမှာသာ ကျွန်တော်တို့ဘက်ကို ယူတယ်။ ဒီနှစ်ခုကို ရောထွေးမိရင် အခြားသူရဲ့ အရေးကြီးတဲ့ ပြောင်းလဲမှု တစ်ခုလုံး ပျောက်နိုင်တယ်။ `--no-commit` နဲ့ merge ကို ရပ်ပြီး result ကို မစစ်ဘဲ commit မလုပ်နိုင်တယ်။
+
+**<TermTooltip term="rerere" meaningMy="Reuse Recorded Resolution — conflict တစ်ခုကို ဖြေရှင်းပြီးတိုင်း preimage/postimage ကို မှတ်ထားပြီး နောက်တစ်ကြိမ် တူညီသော conflict ပေါ်လာရင် အလိုအလျောက် ပြန်သုံးပေးသော Git feature" sectionRef="G.7.6" />** က “အလုပ်တူတာ နှစ်ခါ မဖြေရ” ဆိုတဲ့ idea ပါ။ `git config rerere.enabled true` နဲ့ ဖွင့်ပြီး conflict ကို ဖြေရှင်းတိုင်း `git rerere status` နဲ့ ဘယ် file တွေ မှတ်ထားလဲ စစ်နိုင်တယ်။ `git rerere diff` က မှတ်ထားတဲ့ resolution ကို ပြတယ်။ `git rerere forget <path>` က မှားမှတ်ထားတဲ့ resolution ကို ဖျက်တယ်။ `rerere` က conflict ကို အလိုအလျောက် မဖြေရှင်းပါ၊ မှတ်ထားတဲ့ resolution ကို ပြန်လည်အသုံးချပေးတာသာဖြစ်တယ်။ Long-lived branch ကို rebase လုပ်တိုင်း တူညီတဲ့ conflict တွေ ပြန်ပေါ်တဲ့အခါ အလွန်အသုံးဝင်တယ်။
+
+```bash
+# Rerere ဖွင့်ပြီး conflict resolution များကို မှတ်ခြင်း
+git config --global rerere.enabled true
+
+# Merge ကို commit မလုပ်ဘဲ ရပ်ပြီး ရလဒ်ကို စစ်ခြင်း
+git merge --no-commit --no-ff origin/main
+git diff --cached --stat
+
+# မှတ်ထားတဲ့ resolution ကို စစ်ခြင်း / မှားရင် ဖျက်ခြင်း
+git rerere status
+git rerere diff
+git rerere forget src/config.ts
+```
+
+Rerere ရဲ့ အန္တရာယ်က stale resolution ကို တိတ်ဆိတ်စွာ ပြန်သုံးမိခြင်းပါ။ Branch တွေရဲ့ context ပြောင်းသွားရင် အဟောင်း resolution က မမှန်တော့ဘဲ conflict ကို “ဖြေရှင်းပြီး” လို့ ထင်ရစေနိုင်တယ်။ Merge ပြီးတိုင်း `git diff` နဲ့ ရလဒ်ကို စစ်ပါ။ `-X ours` ကို “ငါ့ဘက်က မှန်တယ်” လို့ သုံးမယ်ဆိုရင် အခြားဘက်က change ကို ရည်ရွယ်ချက်ရှိရှိ စွန့်လွှတ်တာဖြစ်ကြောင်း commit message မှာ မှတ်ပါ။
 
 ---
 
 ### Stage 3 — Advanced (Production Internals)
 
-Merge algorithm နဲ့ packfile compression တို့က repo အရွယ်အစားနဲ့ speed ကို တိုက်ရိုက်ဆုံးဖြတ်ပါတယ်။ Corruption ဖြစ်တဲ့ repo ကို ပြန်ပြင်ဖို့လည်း ဒီအဆင့်က လိုအပ်ပါတယ်။
+Production repo မှာ tool တွေကို တစ်ခုတည်း မသုံးပါ။ Bug ရှာတဲ့အခါ bisect နဲ့ ကျဉ်းပြီး blame/log နဲ့ အတည်ပြုတယ်။ Dependency ကို submodule နဲ့ pin ပြီး offline site ကို bundle နဲ့ ပို့တယ်။ Credential ကို helper နဲ့ စီမံတယ်။ ဒီအဆင့်ရဲ့ ရည်မှန်းချက်က command တွေကို အလွတ်ကျက်တာမဟုတ်ဘဲ failure mode ကို ကြိုတင်မြင်တာပါ။
 
-#### G.7.4 Merge Algorithms (`ort` vs `recursive`) & Reverse-Delta Packfiles (*Pro Git* Ch 10.4)
+### G.7.7 Debugging with Git: Bisect, Blame & Evidence (*Pro Git* Ch 7.10) <SectionRef section="G.7.7" />
 
-- **`git merge-base A B` & `ort` Algorithm:** 3-way merge လုပ်တိုင်း Git သည် `merge-base` ဖြင့် common ancestor ကို ရှာသည်။ Git 2.33+ တွင် legacy `recursive` algorithm အစား ပိုမြန်ပြီး directory rename detection ပိုတိကျသော **`ort` ("Ostensibly Recursive's Twin")** ကို default merge strategy အဖြစ် သုံးသည်။
-- **Packfiles & Reverse-Delta Compression (*Pro Git* Ch 10.4):** ဖိုင်ကြီးတစ်ခုကို commit 100 ခါ ပြင်တိုင်း full loose blob 100 ခု သိမ်းထားလျှင် disk ပြည့်သွားမည်။ ထို့ကြောင့် `git gc` (သို့ `git push` transfer) run သည့်အခါ loose objects များကို **Packfile (`.git/objects/pack/*.pack` + `*.idx`)** အဖြစ် ချုံ့သိမ်းသည်။
-  - **Counter-Intuitive Design:** Checkout မြန်စေရန် Git သည် **နောက်ဆုံး (newest) version ကို အပြည့်အစုံ (full object) ထားပြီး အဟောင်း (older) versions များကိုသာ newest မှ နောက်ပြန် delta (reverse delta)** အဖြစ် သိမ်းဆည်းသည်!
+**<TermTooltip term="Bisect" meaningMy="Commit များစွာအတွင်း bug စဝင်သည့် commit ကို good/bad အမှတ်အသားဖြင့် binary search လုပ်ရှာသော Git command — O(log N) ကြိမ်သာ စမ်းရသည်" sectionRef="G.7.7" />** က regression ကို ရှာတဲ့ အကောင်းဆုံး tool ပါ။ `git bisect start`, `git bisect bad`, `git bisect good v1.0` နဲ့ စပြီး Git က အလယ် commit ကို checkout ပေးတယ်။ သင့် test က pass/fail ကို `git bisect good`/`bad` နဲ့ ပြောတယ်။ `git bisect run ./test.sh` ကို သုံးရင် Git က အလိုအလျောက် စမ်းပြီး ပထမဆုံး bad commit ကို ရှာပေးတယ်။ `git bisect skip` က build မရတဲ့ commit ကို ကျော်တယ်။ ပြီးရင် `git bisect reset` နဲ့ မူလ branch ကို ပြန်သွားတယ်။
 
 ```bash
-# Packfile index နှင့် delta compression chain ကို တိုက်ရိုက်စစ်ဆေးခြင်း
-git gc
-git verify-pack -v .git/objects/pack/pack-*.idx | head -n 15
+# Regression ကို အလိုအလျောက် ရှာခြင်း
+git bisect start
+git bisect bad HEAD
+git bisect good v1.4.0
+git bisect run sh -c '! grep -q "bad-marker" state.txt'
+git bisect reset
 
-# Repository integrity စစ်ခြင်းနှင့် unreachable/dangling commits ရှာဖွေခြင်း
-git fsck --full --lost-found
+# ရှာတွေ့တဲ့ commit ရဲ့ ပြောင်းလဲမှုကို စစ်ခြင်း
+git show --stat --oneline <first-bad-sha>
+git blame -w -C -C -L 40,80 src/render.ts
 ```
 
----
+Bisect ကို လက်ရှိ feature working tree မထိခိုက်စေဘဲ run ချင်ရင် `git worktree add /var/tmp/lt_bisect HEAD` နဲ့ သီးခြား directory ဖွင့်ပြီး အဲဒီမှာ bisect လုပ်နိုင်တယ်။ Worktree က object store ကို မျှဝေသုံးတာမို့ clone ထပ်လုပ်ထားသလို disk မကုန်ဘဲ current WIP ကို မထိခိုက်စေပါ။ Bisect ပြီးရင် `git worktree remove /var/tmp/lt_bisect` နဲ့ ရှင်းပါ။ ဒါက production incident အတွင်း “ငါ့ branch ကို မထိဘဲ စမ်းလို့ရလား” ဆိုတဲ့ မေးခွန်းအတွက် လက်တွေ့အဖြေဖြစ်တယ်။
+
+Bisect ရဲ့ အန္တရာယ်က test script ရဲ့ exit code ပါ။ `git bisect run` က exit 0 ကို good, 1–127 ကို bad, 125 ကို skip လို့ အနက်ဖွင့်တယ်။ Test ကို အလွယ်တကူ run လို့မရတဲ့ environment (network, database, flaky test) မှာ မှားတဲ့ result ပေးနိုင်တယ်။ Dirty working tree နဲ့ bisect စရင်လည်း checkout မလုပ်နိုင်ပါ။ ဒါကြောင့် bisect မလုပ်ခင် `git status` သန့်ကြောင်း စစ်ပါ။ Bug က merge commit ကြောင့်ဆိုရင် `git bisect visualize` နဲ့ graph ကို ကြည့်ပြီး `--first-parent` ကို စဉ်းစားပါ။ ရှာတွေ့တဲ့ commit ကို ချက်ချင်း revert မလုပ်ဘဲ ဘာကြောင့် ဝင်လာတယ်၊ ဘယ် test က လွတ်သွားတယ်ဆိုတာကို မှတ်တမ်းတင်ပါ။
+
+### G.7.8 Submodules — Exact SHA Contracts (*Pro Git* Ch 7.11) <SectionRef section="G.7.8" />
+
+**<TermTooltip term="Gitlink" meaningMy="Parent repository ၏ tree ထဲတွင် mode 160000 ဖြင့် သိမ်းထားသော အခြား repository ၏ exact commit SHA — file content မဟုတ်ဘဲ commit pointer ကို pin လုပ်ထားသည်" sectionRef="G.7.8" />** က submodule ရဲ့ အဓိကအချက်ပါ။ Parent repo က child repo ရဲ့ file တွေကို မသိမ်းပါ။ `.gitmodules` မှာ URL/path mapping ကို သိမ်းပြီး tree ထဲမှာ exact commit SHA ကို သိမ်းတယ်။ ဒါကြောင့် submodule ကို “dependency ရဲ့ snapshot တစ်ခု” အဖြစ် pin လုပ်ထားသလို ဖြစ်တယ်။ `git submodule add <url> vendor/lib` နဲ့ ထည့်ပြီး `git submodule update --init --recursive` နဲ့ clone တဲ့အခါ ဖြည့်တယ်။ `git submodule sync` က URL ပြောင်းပြီးနောက် local config ကို ပြန်ညှိတယ်။ `git submodule foreach 'git status -sb'` က child တစ်ခုချင်းစီကို စစ်တယ်။
+
+```bash
+# Local lib repo ကို submodule အဖြစ် ထည့်ခြင်း
+git -c protocol.file.allow=always submodule add \
+  /var/tmp/lt_git_tools_sub_lib vendor/lib
+git commit -m "chore: pin vendor/lib"
+
+# Clone ပြီးနောက် submodule များကို ဖြည့်ခြင်း
+git submodule update --init --recursive
+
+# Parent က ဘယ် commit ကို pin ထားလဲ စစ်ခြင်း
+git ls-tree HEAD vendor/lib
+git submodule status
+```
+
+Submodule ရဲ့ failure mode က “pointer drift” ပါ။ Child repo ထဲ commit အသစ်လုပ်ပြီး parent မှာ commit မလုပ်ရင် parent status က “modified: vendor/lib (new commits)” ပြတယ်။ ဒါက file diff မဟုတ်ဘဲ gitlink SHA ပြောင်းသွားတာပါ။ CI မှာ `--recursive` မပါရင် submodule directory အလွတ်ဖြစ်ပြီး build fail ဖြစ်တယ်။ `file://` protocol ကို default ပိတ်ထားတာမို့ local test မှာ `protocol.file.allow=always` လိုတယ်။ Security အတွက် relative URL သုံးပါ၊ untrusted submodule code ကို parent CI secret နဲ့ မ run ပါနဲ့၊ exact SHA ကို review ပါ။
+
+### G.7.9 Bundling, Replace & Credential Storage (*Pro Git* Ch 7.12–7.14) <SectionRef section="G.7.9" />
+
+**<TermTooltip term="Bundle" meaningMy="Repository ၏ refs နှင့် objects များကို ဖိုင် တစ်ခုတည်းအဖြစ် ထုတ်ယူထားသော offline transfer format — git bundle create/verify/clone ဖြင့် network မပါဘဲ repo ကို ရွှေ့နိုင်သည်" sectionRef="G.7.9" />** က air-gapped server သို့မဟုတ် network မရတဲ့ site ကို repo ပို့ဖို့ သုံးတယ်။ `git bundle create repo.bundle --all` က branch/tag အားလုံးကို ထည့်တယ်။ `git bundle verify repo.bundle` က prerequisite object တွေ ရှိမရှိ စစ်တယ်။ `git clone repo.bundle myrepo` နဲ့ clone လုပ်နိုင်တယ်။ Incremental bundle အတွက် `git bundle create update.bundle v1.0..main` လို range သုံးတယ်။ Bundle ကို လက်ခံမယ့်ဘက်မှာ range ရဲ့ အစ point ရှိဖို့ လိုတယ်။
+
+`git replace` က object တစ်ခုကို အခြား object နဲ့ အစားထိုးပြီး ဖတ်တဲ့အခါ အသစ်ကို ပြစေတယ်။ History ကို တကယ်မပြောင်းပါ။ `refs/replace/` အောက်မှာ mapping ကို သိမ်းတယ်။ Default အနေနဲ့ replace ref ကို push/fetch မလုပ်ပါ။ ဒါကြောင့် local debug အတွက်သာ သုံးပြီး `git replace -d <sha>` နဲ့ ဖျက်ပါ။ **<TermTooltip term="Credential helper" meaningMy="HTTPS remote အတွက် username/token ကို OS keychain, cache, သို့မဟုတ် store helper မှတစ်ဆင့် စီမံပေးသော Git plugin — plaintext URL တွင် token မထည့်ရန် သုံးသည်" sectionRef="G.7.9" />** က token ကို command line သို့မဟုတ် remote URL ထဲ မထည့်စေရန် ကူညီတယ်။ `cache` က memory ထဲ ခေတ္တ၊ `store` က plaintext file (မလုံခြုံ)၊ `libsecret`/`osxkeychain` က OS keychain ကို သုံးတယ်။
+
+```bash
+# လုံခြုံသော offline transfer bundle
+git bundle create repo.bundle --all
+git bundle verify repo.bundle
+git clone repo.bundle restored-repo
+
+# Incremental bundle (လက်ခံဘက်တွင် v1.0 ရှိရမည်)
+git bundle create update.bundle v1.0..main
+
+# SSO/OS keychain ကို သုံးသော credential helper
+git config --global credential.helper osxkeychain
+git config --global credential.helper libsecret
+```
+
+Production failure အနေနဲ့ bundle ကို `--all` မဟုတ်ဘဲ branch တစ်ခုတည်း ထုတ်ပြီး tag/release မပါသွားခြင်း၊ incremental bundle ရဲ့ base commit ကို လက်ခံဘက်မှာ မရှိခြင်း၊ နဲ့ `git replace` ကို ဖျက်မထားလို့ corrupted object ကို ဖုံးကွယ်ထားခြင်းတို့ ဖြစ်တယ်။ Credential အတွက် `store` ကို shared machine မှာ မသုံးပါနဲ့။ Token ကို remote URL ထဲ ထည့်ရင် `.git/config` နဲ့ shell history မှာ ကျန်နိုင်တယ်။ Token ပေါက်ကြားတဲ့အခါ history rewrite ထက် revoke ကို အရင်လုပ်ပါ။
+
+### G.7.10 Production Tool Runbook & Decision Table <SectionRef section="G.7.10" />
+
+Tool တစ်ခုကို ရွေးတဲ့အခါ “ဘယ် command က ပိုတိုသလဲ” မဟုတ်ဘဲ “မှားရင် ဘယ်လောက်ပြန်ကယ်နိုင်သလဲ” ကို အရင်စဉ်းစားပါ။ အောက်ပါ decision table က incident တစ်ခုအတွင်း လျင်မြန်စွာ ဆုံးဖြတ်ရန် ဖြစ်တယ်။ ဒါပေမယ့် table ကို အလွတ်ကျက်တာမဟုတ်ဘဲ “state ဘယ်ခုကို ထိမလဲ” ဆိုတဲ့ မေးခွန်းနဲ့ တွဲသုံးပါ။
+
+| အခြေအနေ | ပထမ သုံးရန် | မလုပ်သင့် | ပြန်ကယ်နည်း |
+|---|---|---|---|
+| Bug ဘယ် release က စဝင်လဲ | `git bisect run ./test.sh` | လက်ဖြင့် commit တစ်ခုချင်း checkout | `git bisect reset`; first-bad SHA ကို မှတ် |
+| Secret ဘယ် commit က စဝင်လဲ | `git log -S 'pattern' --all` | ချက်ချင်း history rewrite | အရင် revoke/rotate; နောက်မှ filter-repo |
+| မပြီးသေး WIP ကို ခေတ္တသိမ်း | `git stash push -u -m ...` | `git checkout -- .` | `git stash list`, `git stash branch` |
+| Untracked ဖိုင်တွေ ရှင်းမယ် | `git clean -nd` | `git clean -fdx` ကို အရင်စမ်း | `/var/tmp` backup; editor local history |
+| Offline site ကို repo ပို့ | `git bundle create --all` | repo directory ကို zip လုပ်ပြီး ပို့ | `git bundle verify`; clone/fetch |
+| Dependency ကို pin | submodule exact SHA | child branch ကို follow လုပ်ခြင်း | `submodule update --init --recursive` |
+| Conflict ထပ်ခါထပ်ခါ | `rerere.enabled=true` | resolution ကို မစစ်ဘဲ ယုံ | `rerere diff`, `rerere forget` |
+
+Incident တစ်ခုမှာ regression ကို ရှာတဲ့အစီအစဉ်က ဒီလိုဖြစ်တယ်။ ပထမ `git status` နဲ့ working tree သန့်ကြောင်း စစ်တယ်။ ပြီးရင် `git bisect` အတွက် known-good tag နဲ့ known-bad HEAD ကို သတ်မှတ်တယ်။ Test script ကို deterministic ဖြစ်အောင် database/network ကို isolate လုပ်တယ်။ First-bad commit ရှာတွေ့ရင် `git show` နဲ့ ပြောင်းလဲမှုကို ဖတ်ပြီး `git blame -w -C -C` နဲ့ မူရင်းရေးသူ/PR ကို ရှာတယ်။ ပြီးမှ fix commit သို့မဟုတ် `git revert` ကို ရွေးတယ်။ Shared branch ဖြစ်ရင် `reset` မဟုတ်ဘဲ `revert` ကို သုံးတယ်။ ဒီအစီအစဉ်က “ဘယ်သူမှားသလဲ” မဟုတ်ဘဲ “ဘယ် change က ဘယ် assumption ကို ချိုးသလဲ” ကို ရှာတာဖြစ်တယ်။
+
+```bash
+# Incident runbook (read-only → evidence → reversible fix)
+git status --short
+git bisect start && git bisect bad HEAD && git bisect good v1.4.0
+git bisect run ./scripts/regression-check.sh
+git show --stat --oneline "$(git rev-parse HEAD)"
+git log --oneline -S 'bad-marker' -- .
+git switch -c fix/regression-<ticket>
+git revert --no-edit <first-bad-sha>
+```
+
+နောက်တစ်ခု ဖြစ်လေ့ရှိတဲ့ “tool က အောင်မြင်ပေမယ့် ရည်ရွယ်ချက် မအောင်မြင်ခြင်း” ကို သတိထားပါ။ `git stash pop` က exit 0 မဟုတ်နိုင်ဘဲ conflict ဖြစ်နိုင်တယ်။ `git clean -fd` က အောင်မြင်ပြီး file တွေ ပျောက်သွားတယ်။ `git reset --hard` က အောင်မြင်ပြီး uncommitted work ပျောက်တယ်။ `git push --force-with-lease` က အောင်မြင်ပေမယ့် lease က stale ဖြစ်ရင် teammate ရဲ့ commit ပျောက်နိုင်တယ်။ ဒါကြောင့် command ပြီးတိုင်း `git status`, `git log --oneline -3`, နဲ့ `git diff` ဖြင့် ရလဒ်ကို အတည်ပြုပါ။
+
+နောက်ဆုံး checklist အနေနဲ့ tool တစ်ခုမသုံးခင် ဒီ ၅ ချက်ကို မေးပါ- (၁) ဒီ command က ဘယ် state ကို ပြောင်းမလဲ၊ (၂) shared history ကို ထိမလား၊ (၃) မှားရင် reflog/ORIG_HEAD/stash က ပြန်ကယ်နိုင်လား၊ (၄) destructive flag (`-f`, `-x`, `--hard`, `--force`) ပါလား၊ (၅) ရလဒ်ကို ဘယ် command နဲ့ အတည်ပြုမလဲ။ ဒီ ၅ ချက်ကို အလေ့အကျင့်လုပ်ထားရင် Git Tools တွေက ကြောက်စရာ command တွေမဟုတ်ဘဲ တိကျတဲ့ ထိန်းချုပ်မှုတွေ ဖြစ်လာပါလိမ့်မယ်။
 
 ## Module G.7 Summary (What to Keep)
 
-- Git သည် `.git/objects/ab/cdef...` content-addressed object database ဖြစ်ပြီး `<type> <size>\0<content>` header + SHA hash + zlib compression ဖြင့် သိမ်းသည်။
-- Object 4 မျိုး (`blob`, `tree`, `commit`, `tag`) ကို `git cat-file -t / -p` ဖြင့် တိုက်ရိုက်စစ်ဆေးနိုင်သည်။
-- Branches (`refs/heads/*`) နှင့် tags (`refs/tags/*`) သည် 41-byte pointers များဖြစ်ပြီး `HEAD` သည် symbolic ref ဖြစ်သည်။
-- `git gc` သည် loose objects များကို **reverse-delta Packfiles** (newest intact, older as deltas) အဖြစ် ချုံ့ပေးပြီး `git fsck --lost-found` ဖြင့် dangling objects များကို စစ်ဆေးကယ်တင်နိုင်သည်။
+- Git Tools တွေက commit graph, refs, နဲ့ three trees ကို ဖတ်/ရွေ့/သိမ်းတဲ့ instrument တွေဖြစ်ပြီး command တစ်ခုစီက ဘယ် state ကို ထိမလဲ ကြိုသိထားရမယ်။
+- `git add -p`, `git stash push -u`, `git clean -nd` တို့ဖြင့် commit ကို သန့်ရှင်းအောင် ထိန်းပြီး မလိုချင်တဲ့ change ကို မတော်တဆ မဖျက်မိအောင် ကာကွယ်နိုင်တယ်။
+- `git grep`, `git log -S`, `git blame -w -C`, `git bisect run` တို့ဖြင့် bug/secret ရဲ့ ဇာစ်မြစ်ကို အထောက်အထားနဲ့ ရှာနိုင်တယ်။
+- `reset --soft/--mixed/--hard` ရဲ့ three-tree သဘောတရားနဲ့ `reflog`/`ORIG_HEAD` recovery ကို နားလည်ထားရမယ်။ Shared history rewrite ကို မလုပ်ပါနဲ့။ Local history ကိုသာ ပြင်ပါ။
+- `rerere` က conflict ပြန်ဖြေရှင်းခြင်းကို သက်သာစေပေမယ့် stale resolution ကို စစ်ဖို့ လိုတယ်။ Submodule က exact SHA gitlink ဖြစ်ပြီး bundle က offline transfer အတွက် ဖြစ်တယ်။ Credential ကို helper/keychain နဲ့ သိမ်းပြီး token ကို URL ထဲ မထည့်ပါနဲ့။ ဒါက production safety ရဲ့ အခြေခံဖြစ်တယ်။

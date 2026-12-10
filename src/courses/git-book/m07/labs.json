@@ -1,1 +1,293 @@
-[]
+[
+  {
+    "id": "LG.7.1",
+    "titleMy": "Stash Stack နှင့် Safe Clean — WIP ကို မဆုံးရှုံးဘဲ ရှင်းလင်းခြင်း",
+    "sectionRefs": [
+      "G.7.2",
+      "G.7.10"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LG.7.1.1",
+        "titleMy": "`git stash push -u` ဖြင့် tracked + untracked WIP ကို သိမ်းပြီး working tree သန့်ကြောင်း စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_git_tools_stash && mkdir -p /var/tmp/lt_git_tools_stash && cd /var/tmp/lt_git_tools_stash && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf 'v1\\n' > app.conf && git add app.conf && git commit -qm 'init: app.conf' && printf 'wip-line\\n' >> app.conf && printf 'scratch\\n' > scratch.tmp",
+        "command": "cd /var/tmp/lt_git_tools_stash && git stash push -u -m 'wip: app.conf' && test -z \"$(git status --porcelain)\" && git stash list | grep -q 'wip: app.conf' && git stash apply stash@{0} >/dev/null && grep -q 'wip-line' app.conf && test -f scratch.tmp && echo STASH_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git stash push -u` ပြီးနောက် working tree သန့်ဖြစ်ပြီး `apply` လုပ်ရင် tracked change နှင့် untracked file နှစ်ခုလုံး ပြန်ပေါ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STASH_OK",
+            "hintMy": "Stash သိမ်း/ပြန်ယူမှု အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STASH_OK",
+          "failHintMy": "`git stash push -u` သို့မဟုတ် `git stash apply` မအောင်မြင်ပါ။ `git stash list` နှင့် `git status` ကို စစ်ပါ။",
+          "passTraceMy": "Gate pass — untracked file ပါ ပါဝင်သော WIP ကို stash stack ထဲ သိမ်းပြီး ပြန်ယူနိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-stash",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_tools_stash"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.7.1.2",
+        "titleMy": "`git clean -n` dry-run ပြီး `-f` (without `-x`) ဖြင့် untracked ကိုသာ ရှင်းပါ",
+        "setup": "rm -rf /var/tmp/lt_git_tools_clean && mkdir -p /var/tmp/lt_git_tools_clean && cd /var/tmp/lt_git_tools_clean && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf '.env\\n' > .gitignore && git add .gitignore && git commit -qm 'chore: ignore env' && printf 'API_KEY=keep\\n' > .env && mkdir -p build && printf 'artifact\\n' > build/app.o && printf 'scratch\\n' > scratch.tmp",
+        "command": "cd /var/tmp/lt_git_tools_clean && git clean -nd && git clean -fd && test ! -e scratch.tmp && test ! -e build && test -f .env && echo CLEAN_SAFE_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`-x` မပါသော `git clean -fd` သည် untracked `scratch.tmp`/`build/` ကို ဖျက်ပြီး ignored `.env` ကို ချန်ထားမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CLEAN_SAFE_OK",
+            "hintMy": "Ignored `.env` ကျန်ရှိပြီး untracked file များ ရှင်းသွားရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CLEAN_SAFE_OK",
+          "failHintMy": "`git clean -fd` သည် untracked ကိုသာ ဖျက်ရမည်။ `.env` မပျောက်ရပါ။",
+          "passTraceMy": "Gate pass — dry-run ဖြင့် ကြိုစစ်ပြီး `-x` မပါဘဲ untracked artifact များကိုသာ ရှင်းလင်းခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-clean",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_tools_clean"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LG.7.2",
+    "titleMy": "Reflog Recovery, Bisect Regression Hunt နှင့် Cherry-pick Provenance",
+    "sectionRefs": [
+      "G.7.5",
+      "G.7.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LG.7.2.1",
+        "titleMy": "`git reset --hard` ဖြင့် ပျောက်သွားသော commit ကို `git reflog` မှ ပြန်ကယ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_tools_reflog && mkdir -p /var/tmp/lt_git_tools_reflog && cd /var/tmp/lt_git_tools_reflog && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf 'base\\n' > f.txt && git add . && git commit -qm 'base' && printf 'keep\\n' > keep.txt && git add keep.txt && git commit -qm 'keep: important' && git reset --hard HEAD~1 >/dev/null",
+        "command": "cd /var/tmp/lt_git_tools_reflog && LOST=$(git reflog --format='%H %gs' | grep 'keep: important' | head -n1 | cut -d' ' -f1) && test -n \"$LOST\" && git cat-file -t \"$LOST\" | grep -qx commit && git branch rescue \"$LOST\" && git show --stat --oneline rescue | grep -q keep.txt && echo REFLOG_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`reset --hard` ပြီးနောက် ပျောက်သွားသော `keep: important` commit ကို reflog မှ ရှာပြီး `rescue` branch ဖြင့် ပြန်ရနိုင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "REFLOG_OK",
+            "hintMy": "Reflog မှ commit ကို ရှာပြီး branch အသစ်ဖြင့် ပြန်ကယ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:REFLOG_OK",
+          "failHintMy": "`git reflog` entry မတွေ့ပါ သို့မဟုတ် `rescue` branch တွင် `keep.txt` မပါပါ။",
+          "passTraceMy": "Gate pass — reflog ထဲက ပျောက်နေသော commit SHA ကို ရှာပြီး `rescue` branch အဖြစ် ပြန်တင်ခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-reflog",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_tools_reflog"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.7.2.2",
+        "titleMy": "`git bisect run` ဖြင့် ပထမဆုံး bad commit ကို အလိုအလျောက် ရှာပါ",
+        "setup": "rm -rf /var/tmp/lt_git_tools_bisect && mkdir -p /var/tmp/lt_git_tools_bisect && cd /var/tmp/lt_git_tools_bisect && git init -q -b main && git config user.name Lab && git config user.email lab@local && for i in 1 2 3 4 5 6 7 8; do printf 'rev %s\\n' \"$i\" > state.txt; if [ \"$i\" -eq 5 ]; then printf 'bad\\n' >> state.txt; fi; git add state.txt; git commit -qm \"c$i\"; done",
+        "command": "cd /var/tmp/lt_git_tools_bisect && GOOD=$(git rev-list --max-parents=0 HEAD) && git bisect start >/dev/null && git bisect bad HEAD >/dev/null && git bisect good \"$GOOD\" >/dev/null && OUT=$(git bisect run sh -c '! grep -q bad state.txt') && printf '%s\\n' \"$OUT\" | grep -q 'first bad commit' && git bisect reset >/dev/null && echo BISECT_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "8 commit အတွင်း c5 တွင် ဝင်လာသော regression ကို `git bisect run` က ပထမဆုံး bad commit အဖြစ် ရှာတွေ့မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "BISECT_OK",
+            "hintMy": "Bisect က first bad commit ကို ရှာပြီး reset လုပ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:BISECT_OK",
+          "failHintMy": "Bisect run က first bad commit မပြပါ။ Test script exit code နှင့် clean worktree ကို စစ်ပါ။",
+          "passTraceMy": "Gate pass — deterministic test script ဖြင့် c5 ကို first bad commit အဖြစ် ရှာပြီး bisect state ကို reset ခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-bisect",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_tools_bisect"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.7.2.3",
+        "titleMy": "`git cherry-pick -x` ဖြင့် hotfix ကို release branch သို့ provenance ပါ ကူးပါ",
+        "setup": "rm -rf /var/tmp/lt_git_tools_cherry && mkdir -p /var/tmp/lt_git_tools_cherry && cd /var/tmp/lt_git_tools_cherry && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf 'base\\n' > app.txt && git add . && git commit -qm 'base' && git switch -q -c release && printf 'release\\n' > release.txt && git add . && git commit -qm 'release: base' && git switch -q main && printf 'security fix\\n' > fix.txt && git add fix.txt && git commit -qm 'fix: patch auth bypass'",
+        "command": "cd /var/tmp/lt_git_tools_cherry && git switch -q release && git cherry-pick -x main && git log -1 --format=%B | grep -q '(cherry picked from commit' && test -f fix.txt && echo CHERRY_PICK_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git cherry-pick -x main` သည် release branch တွင် fix commit အသစ်ဖန်တီးပြီး မူရင်း commit SHA ကို message ထဲ မှတ်ထားမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CHERRY_PICK_OK",
+            "hintMy": "Cherry-pick commit တွင် `(cherry picked from commit ...)` ပါရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CHERRY_PICK_OK",
+          "failHintMy": "Cherry-pick မအောင်မြင်ပါ သို့မဟုတ် `-x` provenance line မပါပါ။",
+          "passTraceMy": "Gate pass — release branch သို့ hotfix ကို ကူးပြီး မူရင်း commit SHA ကို audit trail အဖြစ် ချန်ထားခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-cherry-pick",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_tools_cherry"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LG.7.3",
+    "titleMy": "Offline Bundle Transfer နှင့် Submodule SHA Pinning",
+    "sectionRefs": [
+      "G.7.8",
+      "G.7.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LG.7.3.1",
+        "titleMy": "`git bundle create --all` ဖြင့် offline bundle ထုတ်ပြီး verify/clone လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_tools_bundle /var/tmp/lt_git_tools_bundle_clone && mkdir -p /var/tmp/lt_git_tools_bundle && cd /var/tmp/lt_git_tools_bundle && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf 'seed\\n' > seed.txt && git add . && git commit -qm 'offline seed' && git bundle create repo.bundle --all",
+        "command": "cd /var/tmp/lt_git_tools_bundle && git bundle verify repo.bundle && rm -rf /var/tmp/lt_git_tools_bundle_clone && git clone -q repo.bundle /var/tmp/lt_git_tools_bundle_clone && cd /var/tmp/lt_git_tools_bundle_clone && git log --oneline | grep -q 'offline seed' && echo BUNDLE_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git bundle create repo.bundle --all` ဖိုင်ကို verify လုပ်ပြီး clone လုပ်ရင် မူရင်း commit ပါ ပြန်ရမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "BUNDLE_OK",
+            "hintMy": "Bundle verify နှင့် clone နှစ်ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:BUNDLE_OK",
+          "failHintMy": "Bundle verify သို့မဟုတ် clone မအောင်မြင်ပါ။ `--all` ပါမပါ စစ်ပါ။",
+          "passTraceMy": "Gate pass — bundle ကို verify လုပ်ပြီး network မပါဘဲ repo အသစ်အဖြစ် clone လုပ်နိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-bundle",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_tools_bundle /var/tmp/lt_git_tools_bundle_clone"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.7.3.2",
+        "titleMy": "Local submodule ကို ထည့်ပြီး parent tree ထဲတွင် `160000` gitlink ရှိကြောင်း စစ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_tools_sub_lib /var/tmp/lt_git_tools_sub_super && mkdir -p /var/tmp/lt_git_tools_sub_lib /var/tmp/lt_git_tools_sub_super && git init -q -b main /var/tmp/lt_git_tools_sub_lib && cd /var/tmp/lt_git_tools_sub_lib && git config user.name Lab && git config user.email lab@local && printf 'lib v1\\n' > lib.txt && git add . && git commit -qm 'lib: v1' && git init -q -b main /var/tmp/lt_git_tools_sub_super && cd /var/tmp/lt_git_tools_sub_super && git config user.name Lab && git config user.email lab@local && printf 'app\\n' > app.txt && git add . && git commit -qm 'app: base'",
+        "command": "cd /var/tmp/lt_git_tools_sub_super && git -c protocol.file.allow=always submodule add -q /var/tmp/lt_git_tools_sub_lib vendor/lib && git commit -qm 'chore: pin vendor/lib' && git ls-tree HEAD vendor/lib | grep -q '^160000' && git submodule status | grep -q 'vendor/lib' && echo SUBMODULE_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Submodule ထည့်ပြီးနောက် parent repo ၏ tree တွင် child file content မဟုတ်ဘဲ exact commit SHA ကို ညွှန်သော `160000` gitlink ပါမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SUBMODULE_OK",
+            "hintMy": "`git ls-tree HEAD vendor/lib` သည် `160000` ဖြင့် စရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SUBMODULE_OK",
+          "failHintMy": "Submodule add မအောင်မြင်ပါ သို့မဟုတ် gitlink mode `160000` မတွေ့ပါ။",
+          "passTraceMy": "Gate pass — parent tree တွင် submodule ၏ exact SHA ကို `160000` gitlink အဖြစ် pin လုပ်နိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-submodule",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_tools_sub_lib /var/tmp/lt_git_tools_sub_super"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

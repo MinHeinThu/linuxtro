@@ -371,7 +371,7 @@ export const COURSE_GLOSSARY: GlossaryEntry[] = [
   {
     term: "Packfile",
     meaningMy: "`git gc` က loose `.git/objects` များကို delta-compression ဖြင့် `.pack` + `.idx` ဖိုင်များအဖြစ် ချုံ့သိမ်းထားသော Git storage format။",
-    sectionRef: "G.7",
+    sectionRef: "G.10",
   },
   {
     term: "Git LFS",
