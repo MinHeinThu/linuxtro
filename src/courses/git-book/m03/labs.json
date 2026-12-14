@@ -1,7 +1,7 @@
 [
   {
     "id": "LG.3",
-    "titleMy": "Resolving a Real 3-Way Merge Conflict Cleanly",
+    "titleMy": "Resolving a Real 3-Way Merge Conflict Cleanly & Safe Abort",
     "sectionRefs": [
       "G.3"
     ],
@@ -11,26 +11,26 @@
     "steps": [
       {
         "id": "LG.3.1",
-        "titleMy": "Main နှင့် Feature Branch ကြား Merge Conflict ကို ဖြေရှင်းပြီး Merge Commit ပြီးမြောက်အောင် လုပ်ပါ",
-        "setup": "rm -rf /tmp/lt_git_mc && mkdir -p /tmp/lt_git_mc && cd /tmp/lt_git_mc && git init -q -b main && git config user.name Lab && git config user.email lab@local && echo 'PORT=80' > cfg.env && git add . && git commit -qm 'base' && git checkout -qb feat && echo 'PORT=8443' > cfg.env && git commit -qam 'feat-tls' && git checkout -q main && echo 'PORT=8080' > cfg.env && git commit -qam 'main-http' && (git merge feat || true)",
-        "command": "cd /tmp/lt_git_mc && echo 'PORT=8443' > cfg.env && git add cfg.env && git commit --no-edit -q && git log --oneline --merges -n 1 && cat cfg.env",
+        "titleMy": "diff3 ဖြင့် Common Ancestor စစ်ဆေးပြီး Main နှင့် Feature ကြား Merge Conflict ကို ဖြေရှင်းပါ",
+        "setup": "rm -rf /var/tmp/lt_git_mc && mkdir -p /var/tmp/lt_git_mc && cd /var/tmp/lt_git_mc && git init -q -b main && git config user.name Lab && git config user.email lab@local && echo 'PORT=80' > cfg.env && git add cfg.env && git commit -qm 'chore: base config' && git switch -qc feat/tls && echo 'PORT=8443' > cfg.env && git commit -qam 'feat: enable TLS port' && git switch -q main && echo 'PORT=8080' > cfg.env && git commit -qam 'fix: set HTTP alt port' && (git merge feat/tls || true)",
+        "command": "cd /var/tmp/lt_git_mc && git restore --conflict=diff3 cfg.env && grep -q '|||||||' cfg.env && echo 'PORT=8443' > cfg.env && git add cfg.env && git commit --no-edit -q && test \"$(git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')\" -eq 3 && test -z \"$(git status --porcelain)\" && echo \"MERGE_RESOLVED:$(cat cfg.env)\"",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Conflict ကို `PORT=8443` ရွေးဖြေရှင်းပြီး `git add` + `git commit` လုပ်ပြီးနောက် merge commit နှင့် `PORT=8443` ရမည်လား။",
+        "predictPromptMy": "`diff3` ဖြင့် base (`PORT=80`) ကို စစ်ပြီး `PORT=8443` ရွေးကာ `git add` + `git commit --no-edit` လုပ်ပြီးနောက် parent 2 ခုပါသော 3-way merge commit နှင့် clean working tree ရမည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "PORT=8443",
-            "hintMy": "Resolved config တွင် PORT=8443 ရှိရမည်။"
+            "value": "MERGE_RESOLVED:PORT=8443",
+            "hintMy": "diff3 marker စစ်ဆေးပြီး 2-parent merge commit နှင့် PORT=8443 ကို အတည်ပြုနိုင်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:PORT=8443",
-          "failHintMy": "Resolved config တွင် PORT=8443 ရှိရမည်။",
-          "passTraceMy": "Gate pass — `git cat-file` သည် `.git/objects/` ထဲမှ zlib-compressed commit object ကို ဖတ်၍ root `tree` hash နှင့် `parent` commit hash ကို ပြသသည်။"
+          "validator": "contains:MERGE_RESOLVED:PORT=8443",
+          "failHintMy": "Conflict ဖြေရှင်းမှု၊ 2-parent merge commit သို့မဟုတ် PORT=8443 အတည်ပြုချက် မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — `git restore --conflict=diff3` ဖြင့် common ancestor ကို စစ်ဆေးပြီးနောက် 2-parent 3-way merge commit (commit + 2 parents = 3 hashes) နှင့် clean working tree ရရှိပြီးပါပြီ။"
         },
-        "traceId": "trace.git.objects",
+        "traceId": "trace.git.merge-conflict",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -40,33 +40,33 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_mc"
+          "rm -rf /var/tmp/lt_git_mc"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Rocky Linux 9/10 (Git 2.43+)",
         "beyondBook": false
       },
       {
         "id": "LG.3.2",
         "titleMy": "Conflict ဖြစ်နေသော Merge ကို git merge --abort ဖြင့် ဘေးကင်းစွာ ပယ်ဖျက်ပါ",
-        "setup": "rm -rf /tmp/lt_git_abort && mkdir -p /tmp/lt_git_abort && cd /tmp/lt_git_abort && git init -q -b main && git config user.name Lab && git config user.email lab@local && echo base > f.txt && git add f.txt && git commit -qm base && git switch -qc feat && echo feat > f.txt && git commit -qam feat && git switch -q main && echo main > f.txt && git commit -qam main && (git merge feat || true)",
-        "command": "cd /tmp/lt_git_abort && git merge --abort && test -z \"$(git status --porcelain)\" && echo MERGE_ABORTED",
+        "setup": "rm -rf /var/tmp/lt_git_abort && mkdir -p /var/tmp/lt_git_abort && cd /var/tmp/lt_git_abort && git init -q -b main && git config user.name Lab && git config user.email lab@local && echo base > f.txt && git add f.txt && git commit -qm 'chore: base' && git switch -qc feat && echo feat > f.txt && git commit -qam 'feat: update f' && git switch -q main && echo main > f.txt && git commit -qam 'fix: main f' && (git merge feat || true)",
+        "command": "cd /var/tmp/lt_git_abort && git merge --abort && test ! -f .git/MERGE_HEAD && test -z \"$(git status --porcelain)\" && grep -qx 'main' f.txt && echo MERGE_ABORTED",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`git merge --abort` ပြီးနောက် working tree သည် merge မလုပ်မီ state သို့ ပြန်ရောက်မည်လား။",
+        "predictPromptMy": "`git merge --abort` ပြီးနောက် `.git/MERGE_HEAD` ပျောက်သွားပြီး `f.txt` သည် merge မလုပ်မီ `main` state သို့ ပြန်ရောက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
             "value": "MERGE_ABORTED",
-            "hintMy": "Merge abort အောင်မြင်ရမည်။"
+            "hintMy": "MERGE_HEAD ရှင်းသွားပြီး working tree သည် မူလ main state ဖြစ်ရမည်။"
           }
         ],
         "gate": {
           "validator": "contains:MERGE_ABORTED",
-          "failHintMy": "Merge abort မအောင်မြင်ပါ။",
-          "passTraceMy": "Gate pass — merge abort ပြီး working tree သန့်ရှင်းသွားသည်။"
+          "failHintMy": "Merge abort သို့မဟုတ် working tree rollback မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — `.git/MERGE_HEAD` ရှင်းလင်းသွားပြီး `f.txt` သည် merge မစမီ မူလ `main` snapshot အတိုင်း ပြန်ရောက်သွားပါပြီ။"
         },
-        "traceId": "trace.git.objects",
+        "traceId": "trace.git.merge-abort",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -76,9 +76,9 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_abort"
+          "rm -rf /var/tmp/lt_git_abort"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Rocky Linux 9/10 (Git 2.43+)",
         "beyondBook": false
       }
     ]
@@ -95,24 +95,24 @@
     "steps": [
       {
         "id": "LG.4.1",
-        "titleMy": "Feature branch ဖန်တီးပြီး commit တစ်ခု လုပ်ပါ",
-        "setup": "rm -rf /tmp/lt_git_branch && mkdir -p /tmp/lt_git_branch && cd /tmp/lt_git_branch && git init -q -b main && git config user.name Lab && git config user.email lab@local && echo base > app.txt && git add app.txt && git commit -qm 'chore: base'",
-        "command": "cd /tmp/lt_git_branch && git switch -c feature && echo feature > feature.txt && git add feature.txt && git commit -qm 'feat: branch-work' && git log --oneline -1",
+        "titleMy": "Feature branch ဖန်တီးပြီး main ကို မထိခိုက်ဘဲ commit တစ်ခု လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_branch && mkdir -p /var/tmp/lt_git_branch && cd /var/tmp/lt_git_branch && git init -q -b main && git config user.name Lab && git config user.email lab@local && echo base > app.txt && git add app.txt && git commit -qm 'chore: base'",
+        "command": "cd /var/tmp/lt_git_branch && git switch -c feature && echo feature > feature.txt && git add feature.txt && git commit -qm 'feat: branch-work' && test \"$(git rev-parse main)\" != \"$(git rev-parse feature)\" && git log --oneline -1",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Feature branch ပေါ်တွင် commit လုပ်ပြီးနောက် main သည် မပြောင်းလဲဘဲ ရှိနေမည်လား။",
+        "predictPromptMy": "Feature branch ပေါ်တွင် commit လုပ်ပြီးနောက် `feature` pointer သာ ရှေ့တိုးပြီး `main` pointer သည် မူလ SHA တွင်သာ ကျန်နေမည်လား။",
         "expect": [
           {
             "kind": "contains",
             "value": "feat: branch-work",
-            "hintMy": "Feature commit ထွက်ရမည်။"
+            "hintMy": "Feature commit ထွက်ပြီး main SHA နှင့် ကွဲပြားရမည်။"
           }
         ],
         "gate": {
           "validator": "contains:feat: branch-work",
-          "failHintMy": "Feature commit မတွေ့ရပါ။",
-          "passTraceMy": "Gate pass — feature branch ပေါ်တွင် commit ကို သီးခြား ဖန်တီးပြီးပါပြီ။"
+          "failHintMy": "Feature commit သို့မဟုတ် branch pointer isolation စစ်ဆေးမှု မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — `feature` pointer သည် commit အသစ်သို့ ရွေ့သွားပြီး `main` pointer သည် မူလ commit တွင် မပြောင်းလဲဘဲ ကျန်ရှိနေပါသည်။"
         },
         "traceId": "trace.git.branch",
         "animation": {
@@ -124,30 +124,30 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_branch"
+          "rm -rf /var/tmp/lt_git_branch"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Rocky Linux 9/10 (Git 2.43+)",
         "beyondBook": false
       },
       {
         "id": "LG.4.2",
-        "titleMy": "Main ပေါ်ရှိ commit အသစ်အပေါ် feature ကို rebase လုပ်ပါ",
-        "command": "cd /tmp/lt_git_branch && git switch main && echo main-new > main.txt && git add main.txt && git commit -qm 'feat: main-work' && git switch feature && git rebase main && git log --oneline -3",
+        "titleMy": "Main ပေါ်ရှိ commit အသစ်အပေါ် feature ကို rebase လုပ်ပြီး linear ancestor ဖြစ်ကြောင်း အတည်ပြုပါ",
+        "command": "cd /var/tmp/lt_git_branch && git switch -q main && echo main-new > main.txt && git add main.txt && git commit -qm 'feat: main-work' && git switch -q feature && git rebase main && git merge-base --is-ancestor main feature && git log --oneline -3",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Rebase ပြီးနောက် feature ၏ commit သည် main ၏ နောက်ဆုံး commit အပေါ် ရောက်နေမည်လား။",
+        "predictPromptMy": "Rebase ပြီးနောက် `main` သည် `feature` ၏ direct ancestor ဖြစ်သွားပြီး linear history ဖြစ်နေမည်လား။",
         "expect": [
           {
             "kind": "contains",
             "value": "feat: branch-work",
-            "hintMy": "Rebase ပြီးနောက် feature commit ရှိနေရမည်။"
+            "hintMy": "Rebase ပြီးနောက် `main` သည် `feature` ၏ ancestor ဖြစ်ပြီး feature commit ထိပ်ဆုံးတွင် ရှိရမည်။"
           }
         ],
         "gate": {
           "validator": "contains:feat: branch-work",
-          "failHintMy": "Feature commit မတွေ့ရပါ။",
-          "passTraceMy": "Gate pass — feature ကို main အပေါ် rebase လုပ်ပြီးပါပြီ။"
+          "failHintMy": "Rebase သို့မဟုတ် linear ancestor verification မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — `feature` commit ကို `main` ထိပ်ပေါ် replay တင်ပြီး `git merge-base --is-ancestor main feature` ဖြင့် linear topology ကို အတည်ပြုပြီးပါပြီ။"
         },
         "traceId": "trace.git.rebase",
         "animation": {
@@ -159,30 +159,30 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_branch"
+          "rm -rf /var/tmp/lt_git_branch"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Rocky Linux 9/10 (Git 2.43+)",
         "beyondBook": false
       },
       {
         "id": "LG.4.3",
-        "titleMy": "Fast-forward merge ဖြင့် feature ကို main သို့ ပေါင်းပါ",
-        "command": "cd /tmp/lt_git_branch && git switch main && git merge --ff-only feature && printf 'FF_OK\\n'",
+        "titleMy": "Fast-forward merge (--ff-only) ဖြင့် feature ကို main သို့ ပေါင်းပြီး merge commit မပါကြောင်း စစ်ပါ",
+        "command": "cd /var/tmp/lt_git_branch && git switch -q main && git merge --ff-only feature && test -z \"$(git log --merges --oneline)\" && git branch -d feature && printf 'FF_LINEAR_OK\\n'",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Feature သည် main အပေါ် rebase ပြီးဖြစ်သဖြင့် `--ff-only` merge အောင်မြင်မည်လား။",
+        "predictPromptMy": "Feature သည် `main` အပေါ် rebase ပြီးဖြစ်၍ `--ff-only` merge အောင်မြင်ကာ merge commit လုံးဝမပါဘဲ `git branch -d feature` ဖြင့် safe delete လုပ်နိုင်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "FF_OK",
-            "hintMy": "Fast-forward merge အောင်မြင်ရမည်။"
+            "value": "FF_LINEAR_OK",
+            "hintMy": "Fast-forward merge ပြီး merge commit မရှိဘဲ feature branch ကို safe delete လုပ်နိုင်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:FF_OK",
-          "failHintMy": "Fast-forward merge မအောင်မြင်ပါ။",
-          "passTraceMy": "Gate pass — fast-forward merge ဖြင့် main ကို ရှေ့တိုးပြီးပါပြီ။"
+          "validator": "contains:FF_LINEAR_OK",
+          "failHintMy": "Fast-forward merge သို့မဟုတ် safe branch delete မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — `main` ကို `--ff-only` ဖြင့် ရှေ့တိုးပြီး zero merge commits နှင့် `git branch -d feature` cleanup ပြီးမြောက်ပါပြီ။"
         },
         "traceId": "trace.git.branch",
         "animation": {
@@ -194,9 +194,93 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_branch"
+          "rm -rf /var/tmp/lt_git_branch"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Rocky Linux 9/10 (Git 2.43+)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LG.3.S",
+    "titleMy": "Security Hardening: Blocking Destructive Force-Pushes & Silent Pull Merges",
+    "sectionRefs": [
+      "G.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LG.3.S.1",
+        "titleMy": "Teammate Push ပြီးသား Branch ကို --force-with-lease --force-if-includes က ဘေးကင်းစွာ တားဆီးကြောင်း စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_git_sec && mkdir -p /var/tmp/lt_git_sec && cd /var/tmp/lt_git_sec && git init -q --bare remote.git && git clone -q remote.git devA && (cd devA && git config user.name DevA && git config user.email deva@local && git switch -qc main && echo v1 > app.txt && git add app.txt && git commit -qm 'chore: init' && git push -q -u origin main && git switch -qc feat/api && echo a1 > api.txt && git add api.txt && git commit -qm 'feat: api v1' && git push -q -u origin feat/api) && git clone -q remote.git devB && (cd devB && git config user.name DevB && git config user.email devb@local && git switch -q feat/api && echo 'sec-fix' >> api.txt && git commit -qam 'fix: sanitize input' && git push -q origin feat/api) && (cd devA && git commit --amend -q -m 'feat: api v1 rewritten')",
+        "command": "cd /var/tmp/lt_git_sec/devA && OUT=$(git push --force-with-lease --force-if-includes origin feat/api 2>&1 || true) && echo \"$OUT\" | grep -q 'stale info' && git -C /var/tmp/lt_git_sec/remote.git log -1 --pretty=%s feat/api | grep -q 'fix: sanitize input' && echo LEASE_GUARD_PROTECTED",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "DevB က `feat/api` ပေါ်သို့ security fix push ထားချိန် DevA က fetch မလုပ်ဘဲ rewrite ပြီး `--force-with-lease --force-if-includes` run လျှင် Git က `(stale info)` ဖြင့် တားဆီးပြီး DevB ၏ commit ကို ကာကွယ်ပေးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LEASE_GUARD_PROTECTED",
+            "hintMy": "`stale info` rejection နှင့် remote ပေါ်တွင် DevB ၏ security fix commit မပျက်ဘဲ ကျန်ရှိနေကြောင်း စစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:LEASE_GUARD_PROTECTED",
+          "failHintMy": "`--force-with-lease` rejection သို့မဟုတ် remote commit preservation စစ်ဆေးမှု မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — `--force-with-lease --force-if-includes` က stale remote tip ကို တွေ့ရှိ၍ push ကို ငြင်းပယ်လိုက်သဖြင့် DevB ၏ `fix: sanitize input` commit မပျက်စီးဘဲ လုံခြုံသွားပါသည်။"
+        },
+        "traceId": "trace.git.force-with-lease",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_sec"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git 2.43+)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.3.S.2",
+        "titleMy": "pull.ff only နှင့် Remote ၏ receive.denyNonFastForwards ဖြင့် Silent Merge နှင့် Force-Push ကို ပိတ်ဆို့ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_sec && mkdir -p /var/tmp/lt_git_sec && cd /var/tmp/lt_git_sec && git init -q --bare remote.git && git clone -q remote.git devA && (cd devA && git config user.name DevA && git config user.email deva@local && git switch -qc main && echo v1 > app.txt && git add app.txt && git commit -qm 'chore: init' && git push -q -u origin main && git switch -qc feat/api && echo a1 > api.txt && git add api.txt && git commit -qm 'feat: api v1' && git push -q -u origin feat/api) && git clone -q remote.git devB && (cd devB && git config user.name DevB && git config user.email devb@local && git switch -q feat/api && echo 'sec-fix' >> api.txt && git commit -qam 'fix: sanitize input' && git push -q origin feat/api) && (cd devA && git commit --amend -q -m 'feat: api v1 rewritten')",
+        "command": "cd /var/tmp/lt_git_sec/devA && git config pull.ff only && git -C /var/tmp/lt_git_sec/remote.git config receive.denyNonFastForwards true && PULL_OUT=$(git pull origin feat/api 2>&1 || true) && echo \"$PULL_OUT\" | grep -q 'Not possible to fast-forward' && PUSH_OUT=$(git push --force origin feat/api 2>&1 || true) && echo \"$PUSH_OUT\" | grep -q 'non-fast-forward' && echo HARDENING_VERIFIED",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`pull.ff only` ဖွင့်ထားလျှင် diverged `git pull` သည် silent merge မလုပ်ဘဲ abort ဖြစ်ပြီး၊ remote တွင် `receive.denyNonFastForwards true` ဖွင့်ထားလျှင် raw `git push --force` ကိုပါ server ဘက်မှ ငြင်းပယ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "HARDENING_VERIFIED",
+            "hintMy": "Diverged pull abort နှင့် server-side non-fast-forward rejection နှစ်ခုလုံး အောင်မြင်စွာ အလုပ်လုပ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:HARDENING_VERIFIED",
+          "failHintMy": "`pull.ff only` သို့မဟုတ် `receive.denyNonFastForwards` guardrail စစ်ဆေးမှု မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — Client ဘက်တွင် `pull.ff only` က silent merge commit ကို တားဆီးပြီး، server ဘက်တွင် `receive.denyNonFastForwards` က raw `--force` push ကို အပြတ်ပိတ်ဆို့ပေးနိုင်ကြောင်း အတည်ပြုပြီးပါပြီ။"
+        },
+        "traceId": "trace.git.pull-hardening",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_sec"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git 2.43+)",
         "beyondBook": false
       }
     ]
