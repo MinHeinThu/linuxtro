@@ -1,139 +1,296 @@
-### G.1.0 Preflight — Git ကို စက်ထဲမှာ စစ်ဆေးခြင်း <SectionRef section="G.1" />
+### G.1.1 Version Control ဘာကြောင့်လိုသလဲ — Local, Centralized နှင့် Distributed VCS <SectionRef section="G.1" />
 
-ဤသင်ခန်းစာကို မစမီ **Git ကို သင့်စက်ထဲတွင် install လုပ်ထားပြီး အလုပ်လုပ်ကြောင်း** စစ်ဆေးပါ။ Terminal ဖွင့်ပြီး-
+Code ဖိုင်တစ်ခု သို့မဟုတ် Linux config ဖိုင်တစ်ခုကို ပြင်လိုက်တိုင်း `backup_v1.sh`, `backup_v2_final.sh`, `backup_v2_final_REAL.sh` ဟု ဖိုင်အမည်အမျိုးမျိုး ကူးသိမ်းဖူးပါသလား။ ထိုနည်းသည် ဘယ်အချိန်၊ ဘယ်သူ၊ ဘာကြောင့် ပြင်လိုက်မှန်း မသိနိုင်ဘဲ production server ပေါ်တွင် တစ်ခုခုပျက်သွားပါက ပြန်ကယ်ရန် အလွန်ခက်ခဲသည်။ **Version Control System (VCS)** သည် ဖိုင်များ၏ ပြောင်းလဲမှုသမိုင်းကို စနစ်တကျ မှတ်တမ်းတင်ပြီး ယခင်အခြေအနေသို့ အချိန်မရွေး ပြန်သွားနိုင်အောင် စီမံပေးသော စနစ်ဖြစ်သည်။
+
+*Pro Git (2nd Ed.)* Ch 1.1 တွင် VCS ဆင့်ကဲတိုးတက်မှုကို အဆင့် ၃ ဆင့်ဖြင့် ရှင်းပြထားသည်-
+
+| VCS အမျိုးအစား | ဥပမာ | အလုပ်လုပ်ပုံ | အဓိက အားနည်းချက် / အားသာချက် |
+|---|---|---|---|
+| **Local VCS** | RCS | သင့်စက်တစ်လုံးတည်းပေါ်ရှိ local database ထဲတွင် patch sets များ သိမ်းသည်။ | အခြား developer များနှင့် ပူးပေါင်းလုပ်ဆောင်ရန် မလွယ်ကူ။ Disk ပျက်လျှင် history အကုန်ဆုံးရှုံးသည်။ |
+| **Centralized VCS (CVCS)** | Subversion (SVN), Perforce | Central server တစ်လုံးတည်းပေါ်တွင် version အားလုံး သိမ်းထားပြီး client များက လိုအပ်သော ဖိုင်ကို ဆွဲယူသည်။ | Central server down သွားလျှင် commit မလုပ်နိုင်၊ network မရှိလျှင် history မကြည့်နိုင် (**Single Point of Failure**)။ |
+| **Distributed VCS (DVCS)** | **Git**, Mercurial | Client တိုင်းသည် နောက်ဆုံးဖိုင်များသာမက **repository history အပြည့်အစုံ** ကို local တွင် အကုန် mirror/clone ကူးယူထားသည်။ | Server ပျက်သွားလျှင်ပင် မည်သည့် client clone မှမဆို ပြန် restore လုပ်နိုင်သည်။ Offline တွင် commit/branch/log အားလုံး millisecond ပိုင်းအတွင်း အလုပ်လုပ်သည်။ |
+
+Beginner တစ်ယောက်အနေဖြင့် Git ကို ဤသို့ မှတ်ထားပါ- **Git သည် သင့် project ဖိုင်များ၏ အချိန်အလိုက် ဓာတ်ပုံရိုက်သိမ်းထားသော local photo album တစ်ခုဖြစ်ပြီး၊ အဖွဲ့သားတိုင်း၏ စက်ထဲတွင် ထို album အပြည့်အစုံ ကိုယ်စီရှိနေသည်။**
+
+---
+
+### G.1.2 Git ၏ Snapshot Model နှင့် Object Internals (Commit → Tree → Blob) <SectionRef section="G.1" />
+
+Subversion (SVN) ကဲ့သို့ အစောပိုင်း VCS များသည် ဖိုင်တစ်ခုချင်းစီအတွက် "ဘယ်စာကြောင်းတွေ ပြောင်းသွားလဲ (line-by-line delta)" ကို သိမ်းကြသည်။ *Pro Git* Ch 1.3 အရ **Git သည် delta များကို မသိမ်းဘဲ Commit တိုင်းအတွက် Project တစ်ခုလုံး၏ <TermTooltip term="Snapshot" meaningMy="Commit လုပ်လိုက်သည့် အချိန်တွင် ရှိနေသော project ဖိုင်အားလုံး၏ အခြေအနေအပြည့်အစုံ ဓာတ်ပုံ" sectionRef="G.1" /> ကို သိမ်းဆည်းသည်**။
+
+- **Snapshots, Not Differences:** Commit တစ်ခုလုပ်လိုက်တိုင်း Git သည် ထိုအချိန်၌ ရှိနေသော ဖိုင်အားလုံး၏ အခြေအနေကို မှတ်တမ်းတင်သည်။ မပြောင်းလဲသော ဖိုင်များကို ထပ်ကူးမသိမ်းဘဲ အရင် commit ထဲက သိမ်းပြီးသား object ကို pointer link ပြန်ညွှန်ရုံသာ လုပ်သဖြင့် space မဖြုန်းဘဲ mini-filesystem ကဲ့သို့ မြန်ဆန်သည်။
+- **Nearly Every Operation Is Local:** `git log`, `git diff`, `git branch`, `git commit` အားလုံးသည် သင့် Rocky Linux host သို့မဟုတ် laptop ပေါ်ရှိ `.git/` database ထဲတွင် တိုက်ရိုက်အလုပ်လုပ်သဖြင့် network latency မရှိပါ။
+- **Cryptographic Integrity (<TermTooltip term="SHA-1 / SHA-256" meaningMy="ဖိုင် content ကိုယ်တိုင်မှ တွက်ထုတ်သော cryptographic hash; 1 bit ပြောင်းသည်နှင့် hash တစ်ခုလုံး ပြောင်းလဲသွားသည်" sectionRef="G.1" />):** Git ထဲသို့ သိမ်းသည့် object တိုင်းကို content ကိုယ်တိုင်မှ hash တွက်၍ address ပေးသည် (content-addressed storage)။ မူလက 40-character **SHA-1** (ယခုအခါ SHA-1DC collision-detection ဖြင့် hardened လုပ်ထား) ကို သုံးခဲ့ပြီး၊ ခေတ်သစ် Git တွင် ပိုမိုခိုင်မာသော 64-character **SHA-256** (`git init --object-format=sha256`) ကိုပါ တရားဝင် ထောက်ပံ့လာပြီဖြစ်သည်။ Disk corruption သို့မဟုတ် တစ်စုံတစ်ဦးက history ကို တိတ်တဆိတ် ပြင်ဆင်ပါက checksum မတူတော့သဖြင့် Git က ချက်ချင်း ဖမ်းမိသည်။
+- **Git Generally Only Adds Data:** Git command အများစုသည် `.git/objects/` ထဲသို့ object အသစ် ထပ်ပေါင်းခြင်းသာ ဖြစ်သည်။ Commit လုပ်ပြီးသား data ကို အပြီးတိုင် ဖျက်မိဖို့ ခက်ခဲပြီး `git reflog` ဖြင့် ပြန်ကယ်နိုင်သည်။
+
+#### `.git/objects/` ထဲမှ Core Object Types ၃ မျိုး
+
+Git သည် snapshot တစ်ခုကို သိမ်းရာတွင် object ၃ မျိုးကို ချိတ်ဆက်သိမ်းဆည်းသည်-
+
+1. **Blob (Binary Large Object):** ဖိုင်၏ **content အတိအကျ** ကိုသာ သိမ်းသည် — filename နှင့် folder path မပါပါ။ ဖိုင်နှစ်ခု content တူလျှင် blob hash တစ်ခုတည်းကို မျှသုံးသည်။
+2. **Tree:** Folder တစ်ခုကဲ့သို့ အလုပ်လုပ်ပြီး **filename, file mode (ဥပမာ `100644`), နှင့် သက်ဆိုင်ရာ Blob/Subtree hash များ** ကို map လုပ်သိမ်းသည်။
+3. **Commit:** ထိုအချိန်က project root **Tree hash**, **parent commit hash** (ပထမ commit တွင် parent မရှိ), **author/committer identity + timestamp**, နှင့် **commit message** ကို သိမ်းသည်။
+
+ဤချိတ်ဆက်မှု (`Commit → Tree → Blob`) ကို `git cat-file` command ဖြင့် `.git/objects/` ထဲမှ တိုက်ရိုက် ဖွင့်ဖတ်နိုင်သည် (`-t` = object type ပြရန်၊ `-p` = pretty-print content ဖတ်ရန်)-
+
+```bash
+# HEAD commit ၏ object type နှင့် အတွင်းပါဝင်ပစ္စည်းကို ဖတ်ခြင်း
+git cat-file -t HEAD
+git cat-file -p HEAD
+
+# Commit ထဲမှ tree hash ကို ဖတ်၍ filename -> blob hash mapping ကြည့်ခြင်း
+git cat-file -p 81be337
+
+# ထို blob hash ၏ အမျိုးအစားနှင့် ဖိုင် content အစစ်ကို ဖတ်ခြင်း
+git cat-file -t 4056cd0
+git cat-file -p 4056cd0
+```
+
+Expected output:
+
+```text
+commit
+tree 81be337729833b1eac2aeba2d7566fa49f7fa2f1
+author Ops Engineer <ops@company.local> 1797283270 +0700
+committer Ops Engineer <ops@company.local> 1797283270 +0700
+
+docs: add app.txt
+100644 blob 4056cd069f47b7ef0a8d11b09f2493ad79602fef	app.txt
+blob
+HELLO_BLOB
+```
+
+`app.txt` ဟူသော filename သည် Blob ထဲတွင် မရှိဘဲ Tree object ထဲတွင်သာ ရှိနေကြောင်း ဤ output တွင် ရှင်းရှင်းလင်းလင်း မြင်နိုင်သည်။
+
+---
+
+### G.1.3 Git Install လုပ်ခြင်းနှင့် 3-Level Config Hierarchy (*Pro Git* Ch 1.5–1.6) <SectionRef section="G.1" />
+
+အဟောင်းစာအုပ်များတွင် `yum` သို့မဟုတ် `msysGit` ကို ညွှန်းထားသော်လည်း ခေတ်သစ် OS များတွင် official package manager များကိုသာ သုံးပါ-
+
+- **Rocky Linux 9/10 / RHEL:** `sudo dnf install -y git`
+- **Ubuntu / Debian:** `sudo apt update && sudo apt install -y git`
+- **macOS:** `xcode-select --install` သို့မဟုတ် `brew install git`
+- **Windows:** `winget install --id Git.Git -e` (Git for Windows) သို့မဟုတ် WSL2 (Rocky/Ubuntu) ထဲတွင် install လုပ်ပါ။
+
+Install ပြီးသည်နှင့် version ကို စစ်ဆေးပါ (modern features ဖြစ်သော `init.defaultBranch`, `switch`, `restore`, `safe.directory` အတွက် Git 2.35+ ဖြစ်သင့်သည်)-
 
 ```bash
 git --version
 ```
 
-`git version 2.28` သို့ ထိုထက်အသစ်သော version ထွက်ရမည်။ `command not found` ထွက်ပါက အောက်ပါအတိုင်း install လုပ်ပါ-
+Expected output (Rocky Linux 9/10 ဥပမာ):
 
-- **Rocky Linux / RHEL:** `sudo dnf install -y git`
-- **Ubuntu / Debian:** `sudo apt update && sudo apt install -y git`
-- **macOS:** `xcode-select --install` သို့ `brew install git`
-- **Windows:** Git for Windows သို့မဟုတ် WSL2 ထဲတွင် install လုပ်ပါ။
-
-ပြီးနောက် identity ကို သတ်မှတ်ပါ။ Commit တိုင်းတွင် ဤအချက်အလက် ပါဝင်မည်-
-
-```bash
-git config --global user.name "Your Name"
-git config --global user.email "you@example.com"
-git config --global init.defaultBranch main
+```text
+git version 2.43.5
 ```
 
-`git config --list --show-origin` ဖြင့် ဘယ် setting က ဘယ်ဖိုင်မှ လာသည်ကို စစ်နိုင်သည်။ GitHub သို့ push လုပ်မည်ဆိုပါက SSH key ကို `ssh-keygen -t ed25519 -C "you@example.com"` ဖြင့် ဖန်တီးပြီး public key ကို GitHub သို့ ထည့်ပါ။
+#### Configuration 3-Level Hierarchy
 
-**Preflight အောင်မြင်ရန်:** `git --version` အလုပ်လုပ်ရမည်၊ `user.name` နှင့် `user.email` သတ်မှတ်ပြီးဖြစ်ရမည်။ မဖြစ်သေးပါက အောက်ပါ lab ကို မစမီ အထက်ပါ command များကို run ပါ။
+Git သည် settings များကို layer ၃ ဆင့်ဖြင့် အစဉ်လိုက်ဖတ်ပြီး **ပိုတိကျသော (အောက်ဆုံး) layer က အပေါ် layer ကို override လုပ်သည်**-
 
-### Stage 1 — Beginner (Mental Model)
-
-Git ကို ပထမဆုံးကြည့်ရင် "project ဖိုင်တွေရဲ့ အချိန်တိုင်း ဓာတ်ပုံရိုက်ထားတဲ့ album" တစ်ခုလိုပါပဲ။ ဓာတ်ပုံတစ်ပုံချင်းစီကို ဘယ်အချိန်၊ ဘယ်သူရိုက်ခဲ့လဲ မှတ်ထားပြီး နောက်ပိုင်း ဘယ်အချိန်က ဓာတ်ပုံကိုမဆို ပြန်ကြည့်/ပြန်ယူနိုင်ပါတယ်။ ဒီအပိုင်းက Git ရဲ့ အခြေခံအတွေးအခေါ်ကို ရှင်းပြပါမယ်။
-
-### G.1.1 Git ၏ မူရင်း Mental Model — Snapshots, Local Speed & Checksum Integrity <SectionRef section="G.1" />
-
-အစောပိုင်း Version Control Systems (Subversion/CVS) များကို သုံးဖူးသူအများစုက Git သည် ဖိုင်တစ်ခုပြင်လိုက်တိုင်း "ဘယ်စာကြောင်းတွေ ပြောင်းသွားလဲ (line-by-line delta)" ကို သိမ်းထားသည်ဟု ထင်တတ်ကြသည်။ *Pro Git (2nd Ed.)* Ch 1.3 တွင် Scott Chacon ရှင်းပြထားသည့်အတိုင်း **Git သည် delta များကို မသိမ်းဘဲ Commit တိုင်းအတွက် Project တစ်ခုလုံး၏ <TermTooltip term="Snapshot" meaningMy="Commit လုပ်လိုက်သည့် အချိန်တွင် ရှိနေသော project ဖိုင်အားလုံး၏ အခြေအနေအပြည့်အစုံ ဓာတ်ပုံ" sectionRef="G.1" /> ကို သိမ်းဆည်းသည်**။
-
-- **Snapshots, Not Differences:** Commit တစ်ခုလုပ်လိုက်တိုင်း Git သည် ထိုအချိန်၌ ရှိနေသော ဖိုင်အားလုံး၏ ပုံစံအတိအကျကို မှတ်တမ်းတင်သည်။ ထိရောက်မှုရှိစေရန် **မပြောင်းလဲသော ဖိုင်များကို ထပ်မသိမ်းဘဲ** အရင် commit ထဲက သိမ်းပြီးသား ဖိုင်ကို pointer link ပြန်ညွှန်ရုံသာ လုပ်သည်။ ထို့ကြောင့် Git သည် mini-filesystem တစ်ခုကဲ့သို့ အလုပ်လုပ်သည်။
-- **Nearly Every Operation Is Local:** `git log`, `git diff`, `git branch`, `git commit` အားလုံးသည် သင့် laptop / Rocky Linux VM ပေါ်ရှိ local `.git/` database ထဲတွင် တိုက်ရိုက်အလုပ်လုပ်သဖြင့် internet မရှိလည်း millisecond ပိုင်းအတွင်း မြန်ဆန်စွာ run နိုင်သည်။
-- **Cryptographic Integrity (<TermTooltip term="SHA-1 / SHA-256" meaningMy="ဖိုင် content ကိုယ်တိုင်မှ တွက်ထုတ်သော cryptographic hash; 1 bit ပြောင်းသည်နှင့် hash တစ်ခုလုံး ပြောင်းလဲသွားသည်" sectionRef="G.1" />):** Git ထဲသို့ သိမ်းသည့် ဖိုင်နှင့် commit တိုင်းကို မသိမ်းမီ checksum hash တွက်ပြီး ထို hash ဖြင့်သာ ရည်ညွှန်းသည်။ ထို့ကြောင့် disk corruption သို့မဟုတ် တစ်စုံတစ်ဦးက history ကို တိတ်တဆိတ် ပြင်ဆင်ပါက Git က ချက်ချင်း သိရှိနိုင်သည်။
-- **Git Generally Only Adds Data:** Git command အများစုသည် database ထဲသို့ အချက်အလက် အသစ်ထပ်ပေါင်းခြင်းသာဖြစ်သည်။ Commit လုပ်ပြီးသား data တစ်ခုကို ပြန်မရနိုင်အောင် ဖျက်ပစ်မိဖို့ အလွန်ခက်ခဲသည် (`git reflog` ဖြင့် ပြန်ကယ်နိုင်သည်)။
-
----
-
-### Stage 2 — Intermediate (Core Mechanics)
-
-အခုတော့ Git ရဲ့ နေ့စဉ်သုံး အစိတ်အပိုင်းတွေ — config layers, 3-state model နဲ့ atomic commit workflow — ကို လက်တွေ့အသုံးချပုံကို ကြည့်ပါမယ်။
-
-### G.1.2 Configuration 3-Level Hierarchy (*Pro Git* Ch 1.6)
-
-Git သည် settings များကို layer ၃ ဆင့်ဖြင့် ဖတ်ပြီး အောက်ဆုံး layer (project-specific) က အပေါ် layers များကို override လုပ်သည်-
-
-| Priority | Scope Flag | File Path (Linux / Rocky) | အသုံးပြုပုံ |
+| Priority | Scope Flag | File Path (Rocky Linux / macOS) | အသုံးပြုပုံ |
 |---|---|---|---|
-| 1 (Lowest) | `--system` | `/etc/gitconfig` | Machine တစ်ခုလုံးရှိ Linux users အားလုံးအတွက် default settings |
-| 2 (Middle) | `--global` | `~/.gitconfig` (သို့ `~/.config/git/config`) | သင့် user account တစ်ခုလုံး (repos အားလုံး) အတွက် — `user.name`, `user.email`, `init.defaultBranch` |
-| 3 (Highest) | `--local` | `<repo>/.git/config` | ဤ repository တစ်ခုတည်းအတွက်သာ (ဥပမာ work email vs personal email ခွဲသုံးခြင်း) |
+| 1 (Lowest) | `--system` | `/etc/gitconfig` | စက်တစ်လုံးလုံးရှိ OS users အားလုံးအတွက် system-wide defaults |
+| 2 (Middle) | `--global` | `~/.gitconfig` (သို့ `~/.config/git/config`) | သင့် user account တစ်ခုလုံး (repos အားလုံး) အတွက် — default `user.name`, `user.email`, `init.defaultBranch`, `core.editor` |
+| 3 (Highest) | `--local` | `<repo>/.git/config` | ဤ repository တစ်ခုတည်းအတွက်သာ — work repo တွင် company email သုံးပြီး personal repo တွင် personal/noreply email ခွဲသုံးရန် |
+
+> **Modern Default (`main` vs `master`):** Git 2.28 မတိုင်မီက default branch ကို `master` ဟု ပေးခဲ့သော်လည်း ယနေ့ခေတ် GitHub, GitLab နှင့် enterprise teams အားလုံးတွင် `main` ကို standard အဖြစ် သုံးသည်။ `init.defaultBranch main` ကို တစ်ခါတည်း သတ်မှတ်ထားပါ။
+
+First-time setup နှင့် origin စစ်ဆေးခြင်း (`--list` = setting အားလုံးပြရန်၊ `--show-origin` = ဘယ်ဖိုင်မှ လာသည်ကို ဖော်ပြရန်၊ `--get` = လက်ရှိ effective တန်ဖိုးတစ်ခုတည်း ဖတ်ရန်)-
 
 ```bash
-# First-time setup (Rocky Linux / macOS)
-git config --global user.name "Your Name"
-git config --global user.email "you@company.com"
+git config --global user.name "Ops Engineer"
+git config --global user.email "ops@company.local"
 git config --global init.defaultBranch main
 git config --global core.editor "vim"
 
-# ဘယ် setting က ဘယ်ဖိုင်ကနေ လာနေလဲ အတိအကျ စစ်ဆေးခြင်း
+# Setting တိုင်း ဘယ် config ဖိုင်မှ လာနေသလဲ အတိအကျ စစ်ဆေးခြင်း
 git config --list --show-origin
+
+# Repository တစ်ခုထဲတွင် work email ကို --local ဖြင့် override လုပ်ပြီး စစ်ခြင်း
+git config --local user.email "oncall@prod.example"
+git config --show-origin --get user.email
 ```
 
----
+Expected output:
 
-### G.1.3 The 3-State Architecture & 4 File Lifecycle States (*Pro Git* Ch 2.2)
+```text
+file:/etc/gitconfig	core.autocrlf=input
+file:/home/ops/.gitconfig	user.name=Ops Engineer
+file:/home/ops/.gitconfig	user.email=ops@company.local
+file:/home/ops/.gitconfig	init.defaultbranch=main
+file:/home/ops/.gitconfig	core.editor=vim
+file:.git/config	user.email=oncall@prod.example
+```
 
-Git ကို ကျွမ်းကျင်ဖို့ အရေးအကြီးဆုံး mental model မှာ **Trees / Areas ၃ ခု** နှင့် Working Directory ထဲရှိ ဖိုင်တစ်ခု ဖြတ်သန်းရသော **Lifecycle States ၄ ခု** ဖြစ်သည်-
-
-1. **<TermTooltip term="Working Directory" meaningMy="သင် လက်တွေ့ editor ဖြင့် ဖွင့်ပြင်နေသော project folder ထဲမှ ဖိုင်များ" sectionRef="G.1" /> (Working Tree):** `.git` database ထဲမှ version တစ်ခုကို checkout ဆွဲထုတ်ပြီး သင် လက်ရှိ ပြင်ဆင်နေသော ဖိုင်များ။
-2. **<TermTooltip term="Staging Area (Index)" meaningMy="နောက်တစ်ကြိမ် git commit လုပ်လျှင် ဘာတွေထည့်သိမ်းမလဲ ကြိုတင်စုစည်းထားသော .git/index ဖိုင်" sectionRef="G.1" /> (`.git/index`):** နောက် commit ထဲသို့ ဘယ်ပြင်ဆင်ချက်များ ထည့်မလဲ စိစစ်စုစည်းထားသော ကြားခံဧရိယာ။
-3. **Git Directory (`.git/` Repository):** Committed snapshots များ၊ branches များ၊ tags များ၊ နှင့် object database တစ်ခုလုံး သိမ်းထားရာ နေရာ။
-
-Working Directory ထဲရှိ ဖိုင်တိုင်းသည် အောက်ပါ **4 States** ထဲမှ တစ်ခုတွင် အမြဲရှိနေသည်-
-
-- **Untracked:** အသစ်ဖန်တီးထားပြီး အရင် commit ထဲတွင်လည်း မပါ၊ `git add` လည်း မလုပ်ရသေးသော ဖိုင်။
-- **Unmodified:** နောက်ဆုံး commit နှင့် တစ်ထပ်တည်းတူနေသော tracked ဖိုင်။
-- **Modified:** ပြင်ဆင်ပြီးသော်လည်း Staging Index ထဲ `git add` မထည့်ရသေးသော ဖိုင်။
-- **Staged:** `git add` လုပ်ပြီး နောက် commit snapshot ထဲ ပါဝင်ရန် အသင့်ဖြစ်နေသော ဖိုင်။
-
-> **အရေးကြီးသော Edge Case (*Pro Git* Ch 2.2):** ဖိုင်တစ်ခုကို `git add app.py` လုပ်ပြီးနောက် `app.py` ကို ထပ်ပြင်လိုက်လျှင် ထိုဖိုင်သည် `git status` တွင် **Staged (အစိမ်း)** နှင့် **Modified (အနီ)** နှစ်ခုလုံး တစ်ပြိုင်နက် ပေါ်နေမည်။ `git commit` လုပ်လိုက်ပါက `git add` လုပ်ခဲ့ချိန်က version ကိုသာ သိမ်းသွားမည်ဖြစ်၍ နောက်ဆုံးပြင်ဆင်ချက်ပါ ပါစေချင်လျှင် `git add app.py` ထပ် run ရမည်။
+`git config` ကို `--global` မထည့်ဘဲ repo ထဲတွင် run ပါက default အားဖြင့် `--local` (`.git/config`) ထဲ ရေးသွားသည်။ ရည်ရွယ်ချက်ရှင်းလင်းစေရန် `--global` သို့မဟုတ် `--local` ကို အမြဲ တိတိကျကျ ရေးပါ။
 
 ---
 
-### G.1.4 Daily Atomic Workflow: `status -sb`, `diff`, `add -p`, `log` & `blame`
+### G.1.4 The 3-State Architecture နှင့် 4 File Lifecycle States <SectionRef section="G.1" />
 
-`git add .` ကို အမြဲမသုံးဘဲ **Atomic Commit** (logical change တစ်ခုလျှင် commit တစ်ခု) ဖြစ်အောင် `git add -p` (interactive patch staging) ကို အကျင့်လုပ်ပါ-
+Git ကို အမှားနည်းနည်းဖြင့် သုံးနိုင်ရန် **Areas (Trees) ၃ ခု** နှင့် ဖိုင်တစ်ခု ဖြတ်သန်းသော **Lifecycle States ၄ ခု** ကို မျက်စိထဲ မြင်ထားရမည်-
+
+1. **<TermTooltip term="Working Directory" meaningMy="သင် လက်တွေ့ editor ဖြင့် ဖွင့်ပြင်နေသော project folder ထဲမှ ဖိုင်များ" sectionRef="G.1" /> (Working Tree):** `.git/` database ထဲမှ version တစ်ခုကို ဖွင့်ထုတ်ပြီး သင် လက်ရှိ ရေး/ပြင်နေသော project folder။
+2. **<TermTooltip term="Staging Area (Index)" meaningMy="နောက်တစ်ကြိမ် git commit လုပ်လျှင် ဘာတွေထည့်သိမ်းမလဲ ကြိုတင်စုစည်းထားသော .git/index ဖိုင်" sectionRef="G.1" /> (`.git/index`):** နောက် commit snapshot ထဲသို့ ဘယ်ပြင်ဆင်ချက်များ ထည့်မလဲ စိစစ်ရွေးချယ်ထားသော ကြားခံဧရိယာ။
+3. **Git Directory (`.git/` Repository):** Committed snapshots (blobs, trees, commits), branches, tags နှင့် config များ သိမ်းထားရာ database။
+
+Working Directory ထဲရှိ ဖိုင်တိုင်းသည် အောက်ပါ **4 States** ထဲမှ တစ်ခုတွင် ရှိနေသည်-
+
+- **Untracked (`??`):** အသစ်ဖန်တီးထားပြီး အရင် commit တွင်လည်း မပါ၊ `git add` လည်း မလုပ်ရသေးသော ဖိုင်။
+- **Unmodified:** နောက်ဆုံး commit (`HEAD`) နှင့် တစ်ထပ်တည်းတူနေသော tracked ဖိုင် (`git status` တွင် မပေါ်)။
+- **Modified (` M`):** Tracked ဖိုင်ကို ပြင်ထားသော်လည်း Staging Index ထဲ `git add` မထည့်ရသေး။
+- **Staged (`A ` သို့ `M `):** `git add` လုပ်ပြီး နောက် commit snapshot ထဲ ပါဝင်ရန် အသင့်ဖြစ်နေပြီ။
+
+#### ပထမ Repository နှင့် `MM` (Staged + Modified) Edge Case
+
+Repository အသစ်တစ်ခု စတင်ပြီး commit လုပ်ပုံ (`git init -b main` သည် initial branch ကို `main` ဟု တိုက်ရိုက်သတ်မှတ်သည်)-
 
 ```bash
-# 1. Short status (XY columns: X = Index, Y = Working Tree; ?? = Untracked)
+mkdir -p /var/tmp/lt_demo && cd /var/tmp/lt_demo
+git init -b main
+printf '# Service Ops\n' > README.md
+git status -sb
+git add README.md
+git commit -m "docs: add initial readme"
+git log --oneline -1
+```
+
+Expected output:
+
+```text
+Initialized empty Git repository in /var/tmp/lt_demo/.git/
+## No commits yet on main
+?? README.md
+[main (root-commit) 9a4f21c] docs: add initial readme
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+9a4f21c docs: add initial readme
+```
+
+> **အရေးကြီးသော Edge Case (`MM` State):** Tracked ဖိုင် `app.py` ကို ပြင်ပြီး `git add app.py` လုပ်လိုက်သည် (Index ထဲသို့ v2 ဝင်သွားသည်)။ ထို့နောက် commit မလုပ်သေးဘဲ `app.py` ကို ထပ်ပြင်လိုက်လျှင် (Working Tree တွင် v3 ဖြစ်သွားလျှင်) `git status -sb` တွင် **`MM app.py`** ဟု နှစ်ခုလုံး ပေါ်နေမည်-
+> - ပထမ column (**X** = Index vs HEAD): `M` (v2 သည် staged ဖြစ်နေသည်)
+> - ဒုတိယ column (**Y** = Working Tree vs Index): `M` (v3 သည် unstaged ဖြစ်နေသည်)
+>
+> ထိုအခြေအနေတွင် `git commit` လုပ်လိုက်ပါက **v2 ကိုသာ** သိမ်းသွားမည်။ v3 ပါ ပါစေချင်လျှင် `git add app.py` ကို ထပ် run ပြီးမှ commit လုပ်ရမည်။
+
+---
+
+### G.1.5 Daily Atomic Workflow, Forensics နှင့် Built-in Help <SectionRef section="G.1" />
+
+`git add .` ကို မစစ်ဘဲ run လိုက်ပါက temporary ဖိုင်များ၊ debug log များနှင့် secret များ commit ထဲ ရောပါသွားတတ်သည်။ Logical change တစ်ခုလျှင် commit တစ်ခု (**Atomic Commit**) ဖြစ်အောင် အောက်ပါ daily loop ကို အကျင့်လုပ်ပါ-
+
+```bash
+# 1. Short status (-s = short XY format, -b = current branch header)
 git status -sb
 
-# 2. Working Tree vs Staging Index (မ stage ရသေးသော ပြင်ဆင်ချက်များ)
+# 2. Working Tree vs Staging Index (မ stage ရသေးသော diff ကို ဖတ်ခြင်း)
 git diff
 
-# 3. ဖိုင်တစ်ခုတည်းထဲက သက်ဆိုင်ရာ hunk များကိုသာ ရွေးပြီး stage လုပ်ခြင်း (y/n/s/q)
-git add -p app.sh
+# 3. Interactive patch staging (-p = hunk တစ်ခုချင်း y/n/s/q ဖြင့် ရွေးပြီး stage လုပ်ခြင်း)
+git add -p backup.sh
 
-# 4. Staging Index vs HEAD (commit လုပ်လိုက်ရင် တကယ်ဝင်သွားမယ့် exact diff)
+# 4. Staging Index vs HEAD (git commit လုပ်လျှင် တကယ်ဝင်သွားမည့် exact diff)
 git diff --staged
 
-# 5. Clean Conventional Commit
-git commit -m "feat(backup): add disk-space check before tar archive"
+# 5. Conventional Commit (type(scope): clear imperative summary)
+git commit -m "feat(backup): verify free disk space before tar archive"
 ```
 
-History နှင့် audit စစ်ဆေးရန် အသုံးအများဆုံး forensic commands များ-
+Expected `git status -sb` output ဥပမာ (`M ` = staged, ` M` = unstaged, `??` = untracked):
+
+```text
+## main
+M  backup.sh
+ M healthcheck.sh
+?? notes.tmp
+```
+
+History နှင့် line-level audit စစ်ဆေးရန် forensic commands များ-
 
 ```bash
-# Branch graph နှင့် commit topology ကို တစ်မျက်နှာတည်း ရှင်းရှင်းမြင်ရန်
-git log --oneline --graph --decorate --all -n 20
+# Branch topology ကို တစ်ကြောင်းချင်း ရှင်းရှင်းကြည့်ခြင်း
+# (--oneline = short hash + subject, --graph = ASCII tree, --decorate = branch/tag labels, -n 5 = latest 5)
+git log --oneline --graph --decorate -n 5
 
-# Commit တစ်ခုချင်းစီမှာ ဘယ်ဖိုင်တွေ ဘယ်နှစ်ကြောင်း ပြောင်းသွားလဲ ကြည့်ရန်
-git log --stat -n 5
+# Commit တစ်ခုချင်းစီတွင် ဘယ်ဖိုင် ဘယ်နှစ်ကြောင်း ပြောင်းသွားသလဲ ကြည့်ခြင်း
+git log --stat -n 2
 
-# ဖိုင်၏ စာကြောင်း 1–25 ကို ဘယ် commit/author က နောက်ဆုံးပြင်ခဲ့လဲ စစ်ရန် (-w ignores whitespace)
-git blame -w -L 1,25 backup.sh
+# စာကြောင်း 1–10 ကို ဘယ် commit/author က နောက်ဆုံးပြင်ခဲ့သလဲ စစ်ခြင်း (-w = ignore whitespace, -L = line range)
+git blame -w -L 1,10 backup.sh
+```
+
+Expected `git log --oneline --graph --decorate -n 3` output:
+
+```text
+* 4c8d91a (HEAD -> main) feat(backup): verify free disk space before tar archive
+* 1b7e02f fix(backup): quote target path with spaces
+* 9a4f21c docs: add initial readme
+```
+
+#### Git Command များကို အလွတ်မကျက်ဘဲ `git help` သုံးခြင်း (*Pro Git* Ch 1.7)
+
+Flag အားလုံးကို အလွတ်ကျက်ရန် မလိုပါ။ Terminal ထဲတွင် ချက်ချင်း ဖတ်နိုင်သော built-in help ၂ မျိုးရှိသည်-
+
+```bash
+# အမြန်ဆုံး flag summary ကြည့်ရန် (-h သည် pager မဖွင့်ဘဲ terminal တွင် တိုက်ရိုက်ထွက်သည်)
+git config -h
+
+# အပြည့်အစုံ man page ဖွင့်ဖတ်ရန် (q နှိပ်၍ ထွက်နိုင်သည်)
+git help config
+```
+
+Expected `git config -h` output (အစပိုင်း):
+
+```text
+usage: git config [<options>]
+
+Config file location
+    --global              use global config file
+    --system              use system config file
+    --local               use repository config file
+...
 ```
 
 ---
 
-### Stage 3 — Advanced (Production Internals)
+### G.1.6 Security-by-Default — `safe.directory`, Config Hygiene နှင့် `.gitignore` <SectionRef section="G.1" />
 
-Production repo တွေမှာ အန္တရာယ်အများဆုံးက secret များ history ထဲ ဝင်သွားခြင်းပါ။ .gitignore ရဲ့ အလုပ်လုပ်ပုံနှင့် already-tracked edge case ကို ဒီအဆင့်မှာ ကျွမ်းကျင်အောင် လေ့လာပါ။
+Git ကို စတင်သုံးစွဲသည့် ပထမနေ့ကတည်းက production repo များတွင် ဖြစ်လေ့ရှိသော real security breach ပုံစံ ၃ ခုကို ကာကွယ်တတ်ရမည်။
 
-### G.1.5 `.gitignore` Rules & Secret Hygiene (Tracks 1 & 9)
+#### 1. Shared-Host Untrusted `.git/config` RCE နှင့် `safe.directory` (CVE-2022-24765)
 
-Repository တစ်ခုကို `git init` လုပ်ပြီးသည်နှင့် **ပထမဆုံး commit မတင်မီ** `.gitignore` ကို အရင်ဖန်တီးရမည်။ `.gitignore` pattern စည်းမျဉ်းများ (*Pro Git* Ch 2.2)-
+Multi-user Rocky Linux server တစ်ခုပေါ်တွင် attacker (အခြား local user) က shared directory (ဥပမာ `/var/tmp` သို့မဟုတ် web app folder) ထဲတွင် malicious `.git/config` ဖိုင်တစ်ခု ထည့်ထားနိုင်သည်။ Git config တွင် `core.fsmonitor`, `core.sshCommand`, `core.hooksPath` ကဲ့သို့သော directives များသည် shell command ကို run နိုင်သဖြင့် သင် (သို့မဟုတ် `root`) က ထို folder ထဲတွင် `git status` run လိုက်ရုံဖြင့် attacker ၏ code run သွားနိုင်သော vulnerability (**CVE-2022-24765**) ဖြစ်ပွားခဲ့သည်။ ထိုအန္တရာယ်ကို တားဆီးရန် Git တွင် <TermTooltip term="safe.directory" meaningMy="အခြား user ပိုင်ဆိုင်သော directory ထဲရှိ Git repo ကို စစ်ဆေးပြီးမှ ယုံကြည်ရန် Git config တွင် တိတိကျကျ allowlist သတ်မှတ်ခြင်း" sectionRef="G.1" /> ယန္တရားကို ထည့်သွင်းထားသည်။
+
+ထို့ကြောင့် ခေတ်သစ် Git သည် သင်မပိုင်သော directory ထဲတွင် run ပါက အလိုအလျောက် ပိတ်ဆို့ပြီး အောက်ပါ error ကို ပြသည်-
+
+```text
+fatal: detected dubious ownership in repository at '/srv/shared/app'
+To add an exception for this directory, call:
+
+	git config --global --add safe.directory /srv/shared/app
+```
+
+**Hardened Rule:**
+1. Error မြင်သည်နှင့် မျက်စိမှိတ် allow မလုပ်ပါနှင့် — ဦးစွာ owner (`ls -ld /srv/shared/app`) နှင့် `.git/config` အတွင်း malicious `core.fsmonitor` / `core.hooksPath` / `core.sshCommand` မပါကြောင်း စစ်ဆေးပါ။
+2. ယုံကြည်ရမှသာ **တိကျသော directory path တစ်ခုချင်း** ကိုသာ ထည့်ပါ (`git config --global --add safe.directory /srv/shared/app`)။
+3. **`git config --global --add safe.directory '*'` ကို ဘယ်တော့မှ မသုံးပါနှင့်!** Wildcard `*` သည် CVE-2022-24765 ကာကွယ်မှုတစ်ခုလုံးကို ပိတ်ပစ်လိုက်ခြင်းဖြစ်သည်။
+
+#### 2. `~/.gitconfig` Credential & Private Email Hygiene
+
+- **Plaintext Credential Store မသုံးပါနှင့်:** `git config --global credential.helper store` သည် PAT/password များကို `~/.git-credentials` ထဲတွင် **plaintext** အဖြစ် သိမ်းထားသဖြင့် read access ရသွားသော script/attacker တိုင်း ခိုးယူနိုင်သည်။ SSH key (`ssh-keygen -t ed25519`) သို့မဟုတ် OS keychain / short-lived token cache (`credential.helper cache`) ကိုသာ သုံးပါ။
+- **Remote URL ထဲ token မထည့်ပါနှင့်:** `https://user:ghp_xxx@github.com/...` ဟု clone လုပ်မိပါက ထို token သည် `.git/config` နှင့် shell history ထဲတွင် plaintext ကျန်ခဲ့မည်။
+- **Private Email မပေါက်ကြားစေရန်:** Commit object တိုင်းထဲတွင် `user.email` ကို အမြဲတမ်း ရေးသွင်းထားသဖြင့် public repo များတွင် personal email အစား forge-provided noreply email သို့မဟုတ် repo-specific `--local user.email` ကို သတ်မှတ်ပါ။
+
+#### 3. `.gitignore` Rules နှင့် Secret Blocking
+
+Repository ကို `git init` လုပ်ပြီးသည်နှင့် **ပထမ commit မတင်မီ** `.gitignore` ကို ဖန်တီးပါ။ Pattern စည်းမျဉ်းများ-
 
 - `#` ဖြင့် စလျှင် comment ဖြစ်ပြီး ဗလာကြောင်းများကို ignore လုပ်သည်။
-- `/` ဖြင့် အဆုံးသတ်လျှင် directory ကိုသာ ညွှန်းသည် (ဥပမာ `build/`, `node_modules/`)။
-- `/` ဖြင့် စလျှင် repo root တွင်သာ သက်ရောက်သည် (`/TODO` သည် root ထဲက `TODO` ကိုသာ ပိတ်ပြီး `docs/TODO` ကို မပိတ်)။
-- `!` ဖြင့် စလျှင် negation (ပြန်ဖွင့်ပေး) ဖြစ်သည် — ဥပမာ `*.env` အားလုံးပိတ်ပြီး `!.env.example` ကို ခွင့်ပြုခြင်း။
+- `/` ဖြင့် အဆုံးသတ်လျှင် directory ကိုသာ ညွှန်းသည် (`dist/`, `node_modules/`)။
+- `/` ဖြင့် စလျှင် repo root တွင်သာ သက်ရောက်သည် (`/TODO` သည် root ရှိ `TODO` ကိုသာ ပိတ်ပြီး `docs/TODO` ကို မပိတ်)။
+- `!` ဖြင့် စလျှင် negation (ပြန်ခွင့်ပြု) ဖြစ်သည် — `.env.*` အားလုံးပိတ်ပြီး `!.env.example` ကို ခွင့်ပြုခြင်း။
 - `**` သည် nested directories အားလုံးကို match လုပ်သည် (`**/secrets/*.pem`)။
 
 ```gitignore
@@ -152,89 +309,60 @@ node_modules/
 .DS_Store
 ```
 
+`.gitignore` rule တကယ် အလုပ်လုပ်မလုပ် စစ်ဆေးခြင်း (`-v` = match ဖြစ်သော file နှင့် line number ပြရန်၊ `--ignored -s` = ignored files ကို `!!` ဖြင့် ပြရန်)-
+
 ```bash
-# ဖိုင်တစ်ခုကို ဘယ် .gitignore rule က ဘယ်စာကြောင်းမှာ ignore လုပ်နေလဲ အတိအကျ စစ်ဆေးခြင်း
 git check-ignore -v .env
 git status --ignored -s
 ```
 
+Expected output:
+
+```text
+.gitignore:2:.env	.env
+?? .gitignore
+!! .env
+```
+
 <Warning title="Already-Tracked File Trap">
-`.gitignore` သည် **untracked** ဖိုင်များကိုသာ တားဆီးပေးသည်။ ဖိုင်တစ်ခု (ဥပမာ `.env`) ကို အရင်က `git add` + `git commit` လုပ်မိပြီးသား ဖြစ်နေလျှင် `.gitignore` ထဲ ထည့်လိုက်ရုံဖြင့် Git က track လုပ်ခြင်းကို မရပ်ပါ! Disk ပေါ်မှ မဖျက်ဘဲ Git tracking မှ ဖြုတ်ရန် `git rm --cached .env` run ပြီး commit လုပ်ရမည် (push ပြီးသား secret ဖြစ်လျှင် G.8 အတိုင်း ချက်ချင်း revoke/rotate လုပ်ပါ)။
+`.gitignore` သည် **untracked** ဖိုင်များကိုသာ တားဆီးပေးသည်။ ဖိုင်တစ်ခု (ဥပမာ `.env`) ကို အရင်က `git add` + `git commit` လုပ်မိပြီးသား ဖြစ်နေလျှင် `.gitignore` ထဲ ထည့်လိုက်ရုံဖြင့် Git က track လုပ်ခြင်းကို မရပ်ပါ! Local disk ပေါ်မှ ဖိုင်ကို မဖျက်ဘဲ Git index မှ ဖြုတ်ရန်:
+
+```bash
+git rm --cached .env
+printf '.env\n' >> .gitignore
+git commit -m "chore(security): stop tracking .env and add to .gitignore"
+```
+
+သတိပြုရန် — `git rm --cached` သည် နောက် commit မှစ၍ tracking ဖြုတ်ပေးရုံသာ ဖြစ်ပြီး အရင် commit history ထဲတွင် ထို secret ကျန်နေသေးသည်။ Remote သို့ push ပြီးသားဖြစ်လျှင် secret ကို **ချက်ချင်း revoke/rotate** လုပ်ပြီး history scrubbing (`git filter-repo`, G.7 တွင် အသေးစိတ်လေ့လာမည်) ပြုလုပ်ရမည်။
 </Warning>
 
-<BeyondBook title="Linux Admin Scripting Hygiene (Track 9)">
-Rocky Linux server များပေါ်တွင် ရေးထားသော maintenance scripts (`backup.sh`, `healthcheck.sh`, systemd unit overrides) များကို `/root/` ထဲတွင် version control မရှိဘဲ ပစ်မထားပါနှင့်။ Dedicated Git repo တစ်ခုထဲတွင် `.gitignore` + Conventional Commits ဖြင့် ထိန်းသိမ်းထားမှ production server ပျက်စီးလျှင် သို့မဟုတ် script regression ဖြစ်လျှင် `git log` / `git blame` ဖြင့် စက္ကန့်ပိုင်းအတွင်း ပြန်စစ်၊ rollback လုပ်နိုင်မည်။
+<BeyondBook title="Linux Admin Scripting Hygiene">
+Rocky Linux 9/10 server များပေါ်တွင် ရေးထားသော maintenance scripts (`backup.sh`, `healthcheck.sh`, custom systemd overrides) များကို `/root/` ထဲတွင် version control မရှိဘဲ ပစ်မထားပါနှင့်။ Dedicated Git repo တစ်ခုထဲတွင် `.gitignore` + Conventional Commits ဖြင့် ထိန်းသိမ်းထားမှ server regression ဖြစ်လျှင် `git log` / `git blame` ဖြင့် စက္ကန့်ပိုင်းအတွင်း စစ်ဆေး rollback လုပ်နိုင်မည်။
 </BeyondBook>
 
 ---
 
-### G.1.6 Installing Git နှင့် ပထမ Repository စတင်ခြင်း <SectionRef section="G.1.6" />
+### G.1.7 ပထမ Commit Checklist နှင့် Beginner မှားလေ့ရှိသော အမှား ၅ ချက် <SectionRef section="G.1" />
 
-Rocky Linux တွင် Git ကို `sudo dnf install -y git` ဖြင့် သွင်းနိုင်ပြီး `git --version` ဖြင့် စစ်ဆေးပါ။ macOS တွင် `xcode-select --install` သို့မဟုတ် Homebrew ဖြင့် သွင်းနိုင်သည်။ မည်သည့် method ဖြင့်မဆို **version ကို မှတ်တမ်းတင်ထားပါ** — Git version အလိုက် feature နှင့် behavior အနည်းငယ် ကွာခြားနိုင်သည်။
+ပထမ commit မတင်မီ အောက်ပါ ၅ ချက်ကို စစ်ဆေးပါ-
 
-Repository အသစ်ဖန်တီးရန် `git init` ကို အသုံးပြုသည်။ `git init myproject` သည် `myproject/.git/` ကို ဖန်တီးပြီး `git init -b main` ဖြင့် default branch ကို `main` သတ်မှတ်နိုင်သည်။ ရှိပြီးသား remote repository ကို ကူးယူလိုပါက `git clone <url>` ကို သုံးသည်။ `git init` သည် local repository အသစ်တစ်ခုသာ ဖန်တီးပြီး remote နှင့် အလိုအလျောက် မချိတ်ဆက်ပါ။
+1. **Identity & Branch:** `git config --show-origin --get user.email` နှင့် `git branch --show-current` (`main`) မှန်ကန်ကြောင်း စစ်ပါ။
+2. **`.gitignore` Active:** `git check-ignore -v .env` နှင့် `git status --ignored -s` ဖြင့် secret များ (`!!`) ပိတ်ထားကြောင်း verify လုပ်ပါ။
+3. **Exact Staged Diff:** `git diff --staged` ဖြင့် commit ထဲ တကယ်ဝင်မည့် စာကြောင်းများကို ဖတ်ပါ။
+4. **No Large Binaries:** ကြီးမားသော binary/dataset/archive များကို Git ထဲ မထည့်ဘဲ `.gitignore` (သို့ Git LFS) သုံးပါ။
+5. **Post-Commit Audit:** Commit ပြီးနောက် `git show --stat HEAD` ဖြင့် ပါဝင်သွားသော ဖိုင်စာရင်းကို အတည်ပြုပါ။
 
-ပထမ commit အတွက် အနည်းဆုံး အောက်ပါအစဉ်အတိုင်း လုပ်ပါ-
+#### Beginner မှားလေ့ရှိသော အမှား ၅ ချက်
 
-```bash
-mkdir myproject && cd myproject
-git init -b main
-git config user.name "Your Name"
-git config user.email "you@example.com"
-printf '# My Project\n' > README.md
-git add README.md
-git commit -m "docs: add initial readme"
-git log --oneline -1
-```
-
-`git config` ကို `--global` မပေးဘဲ repo ထဲတွင် run ပါက local config ဖြစ်သွားသည်။ ထို့ကြောင့် project-specific identity ကို အလိုရှိပါက `--local` ကို တိတိကျကျ သုံးပါ။ `git status` က ဘယ်ဖိုင် untracked/staged ဖြစ်နေသည်ကို ပြပြီး `git log --oneline` က commit စာရင်းကို ပြသည်။
-
-### G.1.7 Git Help နှင့် နေ့စဉ် သုံးမည့် အလေ့အကျင့် <SectionRef section="G.1.7" />
-
-Git command များကို အလွတ်ကျက်ရန် မလိုပါ။ `git help <command>` သည် man page ကို ဖွင့်ပြပြီး `git <command> -h` သည် short usage ကို ပြသည်။ `git help -a` က command အားလုံးကို စာရင်းပြသည်။ သင့် editor ကို `git config --global core.editor "vim"` ဖြင့် သတ်မှတ်ထားပါ။
-
-နေ့စဉ် အလေ့အကျင့် ၄ ချက်-
-
-1. **အလုပ်မစမီ** `git status -sb` ဖြင့် လက်ရှိ state ကို စစ်ပါ။
-2. **Stage မလုပ်မီ** `git diff` ဖြင့် ပြောင်းလဲမှုကို ဖတ်ပါ။
-3. **Commit မလုပ်မီ** `git diff --staged` ဖြင့် commit ထဲ ပါမည့်အရာကို အတည်ပြုပါ။
-4. **Commit ပြီးနောက်** `git log -1 --stat` နှင့် `git show --stat HEAD` ဖြင့် ရလဒ်ကို စစ်ပါ။
-
-Commit message ကို `feat:`, `fix:`, `docs:`, `refactor:`, `test:` ကဲ့သို့သော Conventional Commits prefix ဖြင့် ရေးပါ။ Message တစ်ခုတည်းက logical change တစ်ခုကို ဖော်ပြသင့်ပြီး "update", "changes", "fix stuff" ကဲ့သို့သော မရှင်းလင်းသော message များကို ရှောင်ပါ။
-
-### G.1.8 ပထမ Commit မတင်မီ လုံခြုံရေး Checklist <SectionRef section="G.1.8" />
-
-ပထမ commit သည် repository ၏ အုတ်မြစ်ဖြစ်သဖြင့် မတင်မီ အောက်ပါအချက်များကို စစ်ပါ-
-
-- **Identity:** `git config user.name` နှင့် `git config user.email` မှန်ကန်ကြောင်း စစ်ပါ။ မှားသော email ဖြင့် commit လုပ်ပြီးပါက history rewrite လိုအပ်နိုင်သည်။
-- **Secrets:** `.env`, `*.pem`, `id_rsa`, `id_ed25519`, cloud credential ဖိုင်များ မပါကြောင်း `git status --ignored -s` ဖြင့် စစ်ပါ။
-- **`.gitignore`:** ပထမ commit မတင်မီ `.gitignore` ကို ဖန်တီးပြီး `git check-ignore -v <file>` ဖြင့် rule ကို အတည်ပြုပါ။
-- **Diff:** `git diff --staged` ဖြင့် မလိုလားသော ဖိုင်၊ debug code၊ temporary file မပါကြောင်း စစ်ပါ။
-- **Size:** ကြီးမားသော binary/video/dataset များကို Git ထဲ မထည့်ပါနှင့်။ လိုအပ်ပါက Git LFS ကို သုံးပါ။
-
-ဤ checklist ကို ပြီးမှ `git commit` လုပ်ပါ။ Commit ပြီးနောက် `git show --stat HEAD` ဖြင့် ပါဝင်သော ဖိုင်များကို ပြန်စစ်ပါ။
-
-### G.1.9 Commit Frequency နှင့် Repository Hygiene <SectionRef section="G.1.9" />
-
-Git ကို နေ့စဉ်သုံးရာတွင် "ဘယ်အချိန် commit လုပ်မလဲ" ဆိုသည်မှာ အရေးကြီးသည်။ တစ်နေ့လုံး အလုပ်ပြီးမှ commit တစ်ခုတည်း လုပ်ခြင်းထက် **logical change တစ်ခုစီပြီးတိုင်း** commit လုပ်ခြင်းက history ကို ဖတ်ရလွယ်ကူစေသည်။ ဥပမာ bug fix တစ်ခု၊ test တစ်ခု၊ documentation အပိုင်းတစ်ခုကို သီးခြား commit များအဖြစ် ခွဲပါ။ Commit မလုပ်ရသေးသော အလုပ်များကို နောက်ဆက်တွဲအထိ သယ်ဆောင်ရသည်မှာ မလိုအပ်ဘဲ ရှုပ်ထွေးစေသည်။
-
-Commit ကို local တွင် မကြာခဏ လုပ်နိုင်သော်လည်း remote သို့ push လုပ်ခြင်းကို logical milestone တစ်ခုစီတွင် ပြုလုပ်ပါ။ Push မလုပ်မီ `git fetch` ဖြင့် remote အခြေအနေကို စစ်ပြီး `git log --oneline --graph --all` ဖြင့် သင့် commit များ ဘယ်နေရာတွင် ရှိနေသည်ကို ကြည့်ပါ။ မလိုအပ်သော merge commit များကို ရှောင်ရန် feature branch တွင် rebase လုပ်နိုင်သော်လည်း shared branch ပေါ်တွင် history rewrite မလုပ်ပါနှင့်။
-
-Repository ကို သန့်ရှင်းအောင် generated artifact များ (`dist/`, `node_modules/`, log ဖိုင်) ကို `.gitignore` ထဲ ထည့်ပါ။ ဖိုင်အရွယ်အစား ကြီးလာပါက `git count-objects -vH` နှင့် `git gc` ဖြင့် စစ်ဆေး/သန့်ရှင်းနိုင်သည်။ README, LICENSE, `.gitignore`, နှင့် CI config များကို ပထမဆုံး commit တွင် ထည့်ထားခြင်းက repository ကို အခြားသူများ နားလည်ရလွယ်ကူစေသည်။
-
-### G.1.10 Beginner မှားလေ့ရှိသော အမှား ၅ ချက် <SectionRef section="G.1.10" />
-
-- **`git add .` ကို မစစ်ဘဲ သုံးခြင်း:** `.env`, build artifact, temporary file များ ပါသွားနိုင်သည်။ `git status -sb` နှင့် `git diff` ကို အရင်စစ်ပါ။
-- **Generated file များ commit လုပ်ခြင်း:** `dist/`, `node_modules/`, `.log` များကို `.gitignore` ထဲ ထည့်ပါ။
-- **မရှင်းလင်းသော commit message:** `update`, `fix`, `changes` အစား `fix(auth): reject expired token` ကဲ့သို့သော message ကို သုံးပါ။
-- **Stage ပြီးနောက် ဖိုင်ကို ထပ်ပြင်ခြင်း:** `git add` ပြီးနောက် ပြင်လိုက်သော ပြောင်းလဲမှုသည် commit ထဲ မပါပါ။ `git diff --staged` နှင့် `git status` ကို ပြန်စစ်ပါ။
-- **Remote မရှိဘဲ အလုပ်လုပ်ခြင်း:** Local commit များ ပျက်စီးသွားနိုင်သဖြင့် သင့်လျော်သော remote သို့ ပုံမှန် push လုပ်ပါ။
-
-ဤအမှားများကို ရှောင်ရှားခြင်းက history ကို သန့်ရှင်းစေပြီး နောက်ပိုင်း debug/rollback လုပ်ရာတွင် အလွန်အထောက်အကူဖြစ်သည်။ ဤအခန်းတွင် သင်ယူခဲ့သော mental model နှင့် command များကို နေ့စဉ် လေ့ကျင့်ပါ။ လေ့ကျင့်မှုတိုင်းတွင် `git status`, `git diff`, နှင့် `git log` ကို အစဉ်လိုက် စစ်ပါ။ ဤအလေ့အကျင့်ကို အမြဲ ထိန်းသိမ်းပါ။ ၎င်းသည် အလွန်အရေးကြီးသည်။ ဤအချက်ကို အမြဲ မမေ့ပါနှင့်။ ဤအရာကို အလွန် သတိရပါ။
+- **`git add .` ကို မစစ်ဘဲ သုံးခြင်း:** `.env`, build artifact, temporary ဖိုင်များ ရောပါသွားတတ်သည်။ `git status -sb` + `git add -p` သုံးပါ။
+- **Stage ပြီးနောက် ဖိုင်ကို ထပ်ပြင်ပြီး `git add` မေ့ခြင်း (`MM`):** `git commit` သည် staged version ကိုသာ သိမ်းသဖြင့် နောက်ဆုံးပြင်ချက် ကျန်ခဲ့မည်။ `git diff --staged` နှင့် `git status -sb` ကို အမြဲစစ်ပါ။
+- **Already-tracked `.env` ကို `.gitignore` ထဲထည့်ရုံဖြင့် လုံခြုံပြီထင်ခြင်း:** `git rm --cached .env` မrun မချင်း Git က ဆက် track နေမည်။
+- **`safe.directory = *` သို့မဟုတ် `credential.helper = store` သတ်မှတ်မိခြင်း:** Shared Linux host တွင် RCE အန္တရာယ်နှင့် plaintext token ခိုးယူခံရမှု ဖိတ်ခေါ်သလို ဖြစ်စေသည်။
+- **မရှင်းလင်းသော commit message (`update`, `fix stuff`):** နောက်ပိုင်း incident debug လုပ်ရာတွင် history ဖတ်မရတော့သဖြင့် Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`) ဖြင့် ရှင်းရှင်းရေးပါ။
 
 ## Module G.1 Summary (What to Keep)
 
-- Git သည် line diffs မဟုတ်ဘဲ content-addressed **Snapshots** များကို local `.git/` database ထဲတွင် cryptographic hash ဖြင့် သိမ်းသည်။
-- **3-State Model** (`Working Directory` → `Staging Index` → `HEAD Repository`) နှင့် **4 File States** (`Untracked`, `Unmodified`, `Modified`, `Staged`) ကို ရှင်းရှင်းလင်းလင်း ခွဲခြားထားပါ။
-- `git config --list --show-origin` ဖြင့် `--system`/`--global`/`--local` config priority ကို စစ်ဆေးပြီး `git add -p` + `git diff --staged` ဖြင့် atomic commits ရေးပါ။
-- `.gitignore` ကို ပထမဆုံး commit မတိုင်မီ သတ်မှတ်ပြီး `git check-ignore -v` ဖြင့် secrets (`.env`, `*.pem`, `id_ed25519`) လုံးဝမဝင်ကြောင်း verify လုပ်ပါ။
+- **DVCS & Content-Addressed Snapshots:** Clone တိုင်းတွင် history အပြည့်အစုံ ပါဝင်ပြီး Commit → Tree → Blob objects များကို SHA-1/SHA-256 hash ဖြင့် `.git/objects/` ထဲ သိမ်းသည်။
+- **Config Precedence:** `--system` (`/etc/gitconfig`) → `--global` (`~/.gitconfig`) → `--local` (`.git/config`) အစဉ်အတိုင်း override လုပ်ပြီး `git config --list --show-origin` ဖြင့် trace လုပ်နိုင်သည်။
+- **3-State Model & Atomic Loop:** `Working Directory` → `Staging Index` (`git add -p`) → `.git/` Repository (`git commit`) နှင့် `MM` (staged + modified) edge case ကို `git status -sb` / `git diff --staged` ဖြင့် စစ်ဆေးပါ။
+- **Security Baseline from Commit Zero:** `init.defaultBranch main`, exact-path `safe.directory` (never `*`), no plaintext `credential.helper=store`, `.gitignore` + `git check-ignore -v`, နှင့် already-tracked secrets အတွက် `git rm --cached` ကို လိုက်နာပါ။

@@ -1,7 +1,7 @@
 [
   {
     "id": "LG.0",
-    "titleMy": "Git Preflight — Install/Version နှင့် Identity စစ်ဆေးခြင်း",
+    "titleMy": "Git Preflight — Toolchain Version နှင့် Isolated Config Precedence Diagnosis",
     "sectionRefs": [
       "G.1"
     ],
@@ -11,23 +11,23 @@
     "steps": [
       {
         "id": "LG.0.1",
-        "titleMy": "Git install ဖြစ်ပြီး version ကို run နိုင်ကြောင်း စစ်ပါ",
-        "command": "git --version && echo GIT_READY",
+        "titleMy": "Git 2.x install ဖြစ်နေကြောင်း real version output ဖြင့် စစ်ဆေးပါ",
+        "command": "git --version",
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "သင့်စက်တွင် Git install ဖြစ်ထားပါက `git --version` နှင့် `GIT_READY` ထွက်မည်လား။",
+        "predictPromptMy": "သင့်စက်တွင် Git 2.x install ဖြစ်ထားပါက `git --version` က မည်သည့် format ဖြင့် ထွက်မည်နည်း။",
         "expect": [
           {
             "kind": "contains",
-            "value": "GIT_READY",
-            "hintMy": "`git --version` အောင်မြင်ရမည်။ မရပါက Git ကို install လုပ်ပါ။"
+            "value": "git version 2.",
+            "hintMy": "`git version 2.x` ထွက်ရမည်။ မတွေ့ပါက Rocky/RHEL တွင် `sudo dnf install -y git` ဖြင့် install လုပ်ပါ။"
           }
         ],
         "gate": {
-          "validator": "contains:GIT_READY",
-          "failHintMy": "Git မတွေ့ရပါ။ Rocky/RHEL တွင် `sudo dnf install -y git` ဖြင့် install လုပ်ပါ။",
-          "passTraceMy": "Gate pass — Git binary ကို run နိုင်ပြီး version စစ်ဆေးပြီးပါပြီ။"
+          "validator": "contains:git version 2.",
+          "failHintMy": "Git 2.x မတွေ့ရပါ။ Rocky/RHEL တွင် `sudo dnf install -y git` ဖြင့် install လုပ်ပါ။",
+          "passTraceMy": "Gate pass — Git 2.x binary ကို run နိုင်ပြီး version အစစ်ကို အတည်ပြုပြီးပါပြီ။"
         },
         "traceId": "trace.git.preflight",
         "animation": {
@@ -41,47 +41,54 @@
           "true"
         ],
         "capturedOn": "Rocky Linux 9/10 (Git CLI)",
-        "beyondBook": true
+        "beyondBook": false
       },
       {
         "id": "LG.0.2",
-        "titleMy": "Git author identity ကို သတ်မှတ်ထားကြောင်း စစ်ပါ",
-        "command": "test -n \"$(git config --global user.name)\" && test -n \"$(git config --global user.email)\" && echo IDENTITY_OK",
+        "titleMy": "Broken State — Leaked Global Personal Email နှင့် Legacy `master` Branch ကို Isolated Repo တွင် `--local` ဖြင့် ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_cfg && mkdir -p /var/tmp/lt_git_cfg/work-app && printf '[user]\\n\\tname = Personal\\n\\temail = personal@gmail.example\\n[init]\\n\\tdefaultBranch = master\\n' > /var/tmp/lt_git_cfg/global.gitconfig && cd /var/tmp/lt_git_cfg/work-app && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_cfg/global.gitconfig git init -q",
+        "command": "cd /var/tmp/lt_git_cfg/work-app && git config --local user.name 'Ops Engineer' && git config --local user.email 'ops@company.local' && git branch -M main && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_cfg/global.gitconfig git config --show-origin --get user.email && git branch --show-current",
         "runAs": "user",
-        "risk": "safe",
+        "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`user.name` နှင့် `user.email` သတ်မှတ်ထားပါက `IDENTITY_OK` ထွက်မည်လား။",
+        "predictPromptMy": "Global config တွင် `personal@gmail.example` ရှိနေသော်လည်း `--local` ဖြင့် override လုပ်လိုက်လျှင် `--show-origin --get user.email` က မည်သည့်ဖိုင်နှင့် email ကို ပြမည်နည်း။",
         "expect": [
           {
             "kind": "contains",
-            "value": "IDENTITY_OK",
-            "hintMy": "Identity မသတ်မှတ်ရသေးပါက `git config --global user.name` နှင့် `user.email` ကို set လုပ်ပါ။"
+            "value": "file:.git/config",
+            "hintMy": "`--local` override သည် `file:.git/config` မှ လာကြောင်း ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ops@company.local",
+            "hintMy": "Effective email သည် `ops@company.local` ဖြစ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:IDENTITY_OK",
-          "failHintMy": "Git identity မသတ်မှတ်ရသေးပါ။ `git config --global user.name \"Your Name\"` နှင့် `git config --global user.email \"you@example.com\"` ကို run ပါ။",
-          "passTraceMy": "Gate pass — commit တိုင်းတွင် ပါမည့် author identity ကို စစ်ဆေးပြီးပါပြီ။"
+          "validator": "contains:ops@company.local",
+          "failHintMy": "`file:.git/config` မှ `ops@company.local` မတွေ့ရပါ။ `git config --local user.email` နှင့် `git config --show-origin --get user.email` ကို စစ်ပါ။",
+          "passTraceMy": "Gate pass — host `~/.gitconfig` ကို မထိဘဲ `--local` config က global personal email ကို override လုပ်ပြီး branch ကို `main` ပြောင်းနိုင်ကြောင်း verify လုပ်ပြီးပါပြီ။"
         },
-        "traceId": "trace.git.preflight",
+        "traceId": "trace.git.config-scope",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
             "shell-parse",
+            "state-diff",
             "evidence"
           ]
         },
         "cleanup": [
-          "true"
+          "rm -rf /var/tmp/lt_git_cfg"
         ],
         "capturedOn": "Rocky Linux 9/10 (Git CLI)",
-        "beyondBook": true
+        "beyondBook": false
       }
     ]
   },
   {
     "id": "LG.1",
-    "titleMy": "Inspecting .git/objects (Commit -> Tree -> Blob Internals)",
+    "titleMy": "Object Internals (Commit → Tree → Blob) နှင့် `MM` (Staged + Modified) State Diagnosis",
     "sectionRefs": [
       "G.1"
     ],
@@ -91,24 +98,24 @@
     "steps": [
       {
         "id": "LG.1.1",
-        "titleMy": "Temp Repo ဖန်တီးပြီး HEAD Commit မှ Tree နှင့် Blob Content ကို git cat-file ဖြင့် တိုက်ရိုက်ဖတ်ပါ",
-        "setup": "rm -rf /tmp/lt_git_obj && mkdir -p /tmp/lt_git_obj && cd /tmp/lt_git_obj && git init -q && git config user.name Lab && git config user.email lab@local && printf 'HELLO_BLOB\\n' > app.txt && git add app.txt && git commit -qm 'init'",
-        "command": "cd /tmp/lt_git_obj && TREE=$(git cat-file -p HEAD | awk '/^tree /{print $2}') && BLOB=$(git cat-file -p \"$TREE\" | awk '{print $3}') && echo \"TYPE=$(git cat-file -t \"$BLOB\") CONTENT=$(git cat-file -p \"$BLOB\")\"",
+        "titleMy": "HEAD Commit မှ Tree နှင့် Blob Content ကို `git cat-file` ဖြင့် တိုက်ရိုက် ဖွင့်ဖတ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_obj && mkdir -p /var/tmp/lt_git_obj && cd /var/tmp/lt_git_obj && git init -q -b main && git config --local user.name Lab && git config --local user.email lab@local && printf 'HELLO_BLOB\\n' > app.txt && git add app.txt && git commit -qm 'docs: add app.txt'",
+        "command": "cd /var/tmp/lt_git_obj && TREE=$(git cat-file -p HEAD | awk '/^tree /{print $2}') && BLOB=$(git cat-file -p \"$TREE\" | awk '$4==\"app.txt\"{print $3}') && printf '%s %s\\n' \"$(git cat-file -t \"$BLOB\")\" \"$(git cat-file -p \"$BLOB\")\"",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`HEAD` commit ထဲမှ `tree` hash → `blob` hash ကို လိုက်ဖတ်လိုက်လျှင် `TYPE=blob CONTENT=HELLO_BLOB` ထွက်မည်လား။",
+        "predictPromptMy": "`HEAD` commit → `tree` hash → `app.txt` ၏ `blob` hash ကို လိုက်ဖတ်လိုက်လျှင် object type နှင့် content မည်သို့ ထွက်မည်နည်း။",
         "expect": [
           {
             "kind": "contains",
-            "value": "TYPE=blob CONTENT=HELLO_BLOB",
-            "hintMy": "Blob object ထဲတွင် app.txt ၏ content ရှိရမည်။"
+            "value": "blob HELLO_BLOB",
+            "hintMy": "Blob object type (`blob`) နှင့် `app.txt` content (`HELLO_BLOB`) ထွက်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:TYPE=blob CONTENT=HELLO_BLOB",
-          "failHintMy": "Blob object ထဲတွင် app.txt ၏ content ရှိရမည်။",
-          "passTraceMy": "Gate pass — `git cat-file` သည် `.git/objects/` ထဲမှ zlib-compressed commit object ကို ဖတ်၍ root `tree` hash နှင့် `parent` commit hash ကို ပြသသည်။"
+          "validator": "contains:blob HELLO_BLOB",
+          "failHintMy": "`blob HELLO_BLOB` မတွေ့ရပါ။ `git cat-file -p HEAD` မှ `tree` hash နှင့် `app.txt` ၏ blob hash ကို စစ်ပါ။",
+          "passTraceMy": "Gate pass — `git cat-file` ဖြင့် Commit → Tree → Blob content-addressed chain ကို `.git/objects/` ထဲမှ တိုက်ရိုက် ဖတ်ပြပြီးပါပြီ။"
         },
         "traceId": "trace.git.objects",
         "animation": {
@@ -120,50 +127,52 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_obj"
+          "rm -rf /var/tmp/lt_git_obj"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
         "beyondBook": false
       },
       {
         "id": "LG.1.2",
-        "titleMy": "Git config 3 ဆင့်ကို --show-origin ဖြင့် စစ်ဆေးခြင်း",
-        "command": "cd /tmp/lt_git_obj && git config --list --show-origin | grep -E 'user\\.name|user\\.email'",
+        "titleMy": "Broken State — `git add` ပြီးနောက် ထပ်ပြင်မိသော `MM` State ကို `status -sb` နှင့် `diff` ဖြင့် Diagnose လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_mm && mkdir -p /var/tmp/lt_git_mm && cd /var/tmp/lt_git_mm && git init -q -b main && git config --local user.name Lab && git config --local user.email lab@local && printf 'v1\\n' > app.py && git add app.py && git commit -qm 'feat: initial v1' && printf 'v2\\n' > app.py && git add app.py && printf 'v3\\n' > app.py",
+        "command": "cd /var/tmp/lt_git_mm && git status -sb && git diff --staged --stat && git diff --stat",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`git config --list --show-origin` သည် user.name/user.email ကို ဘယ် config scope/file မှ လာသည်ကို ပြမည်လား။",
+        "predictPromptMy": "`app.py` ကို v2 အဖြစ် `git add` လုပ်ပြီးနောက် v3 အဖြစ် ထပ်ပြင်ထားလျှင် `git status -sb` တွင် XY code မည်သို့ ပေါ်မည်နည်း။",
         "expect": [
           {
             "kind": "contains",
-            "value": "user.name",
-            "hintMy": "user.name config line ထွက်ရမည်။"
+            "value": "MM app.py",
+            "hintMy": "Index တွင် v2 (ပထမ M) နှင့် Working Tree တွင် v3 (ဒုတိယ M) ရှိနေသဖြင့် `MM app.py` ပေါ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:user.name",
-          "failHintMy": "user.name config line မတွေ့ရပါ။",
-          "passTraceMy": "Gate pass — config scope နှင့် သက်ဆိုင်ရာ ဖိုင်ကို စစ်ဆေးပြီးပါပြီ။"
+          "validator": "contains:MM app.py",
+          "failHintMy": "`MM app.py` မတွေ့ရပါ။ `git add` ပြီးနောက် `app.py` ကို ထပ်ပြင်ထားသော state ကို စစ်ပါ။",
+          "passTraceMy": "Gate pass — staged diff (`--staged`) နှင့် unstaged diff (`git diff`) နှစ်ခုလုံး တစ်ပြိုင်နက် ရှိနေသော `MM` edge case ကို diagnose လုပ်ပြီးပါပြီ။"
         },
-        "traceId": "trace.git.objects",
+        "traceId": "trace.git.three-state",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
             "shell-parse",
+            "state-diff",
             "evidence"
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_obj"
+          "rm -rf /var/tmp/lt_git_mm"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
         "beyondBook": false
       }
     ]
   },
   {
     "id": "LG.2",
-    "titleMy": "ပထမ Repository ဖန်တီးခြင်းနှင့် Secret-Blocking .gitignore",
+    "titleMy": "Security-by-Default — Already-Tracked `.env` Remediation နှင့် `safe.directory` Config Audit",
     "sectionRefs": [
       "G.1"
     ],
@@ -173,61 +182,31 @@
     "steps": [
       {
         "id": "LG.2.1",
-        "titleMy": "Repository အသစ်ဖန်တီးပြီး ပထမ Commit ကို လုပ်ပါ",
-        "setup": "rm -rf /tmp/lt_git_first && mkdir -p /tmp/lt_git_first",
-        "command": "cd /tmp/lt_git_first && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf '# First Repo\\n' > README.md && git add README.md && git commit -qm 'docs: add initial readme' && git log --oneline -1",
+        "titleMy": "Broken Security State — Already-Tracked `.env` ကို Disk မှ မဖျက်ဘဲ Untrack လုပ်ပြီး `.gitignore` ဖြင့် ပိတ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_sec && mkdir -p /var/tmp/lt_git_sec && cd /var/tmp/lt_git_sec && git init -q -b main && git config --local user.name Lab && git config --local user.email lab@local && printf 'DB_PASS=supersecret\\n' > .env && git add .env && git commit -qm 'chore: accidental secret commit'",
+        "command": "cd /var/tmp/lt_git_sec && git rm --cached -q .env && printf '.env\\n' > .gitignore && git status --porcelain --ignored && git check-ignore -v .env && test -f .env && test -z \"$(git ls-files .env)\"",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`git log --oneline -1` တွင် ပထမ commit message အတိအကျ ထွက်မည်လား။",
-        "expect": [
-          {
-            "kind": "contains",
-            "value": "docs: add initial readme",
-            "hintMy": "Commit message ထွက်ရမည်။"
-          }
-        ],
-        "gate": {
-          "validator": "contains:docs: add initial readme",
-          "failHintMy": "Commit message မတွေ့ရပါ။",
-          "passTraceMy": "Gate pass — ပထမ commit ကို အောင်မြင်စွာ ဖန်တီးပြီးပါပြီ။"
-        },
-        "traceId": "trace.git.first-commit",
-        "animation": {
-          "scene": "GitCommitGraph2D",
-          "phases": [
-            "shell-parse",
-            "state-diff",
-            "evidence"
-          ]
-        },
-        "cleanup": [
-          "rm -rf /tmp/lt_git_first"
-        ],
-        "capturedOn": "Rocky Linux 9/10",
-        "beyondBook": false
-      },
-      {
-        "id": "LG.2.2",
-        "titleMy": ".env ကို .gitignore ဖြင့် ပိတ်ပြီး ignored state ကို စစ်ပါ",
-        "command": "cd /tmp/lt_git_first && printf 'TOKEN=secret\\n' > .env && printf '.env\\n' > .gitignore && git status --porcelain --ignored | grep -E '(\\.env|\\.gitignore)'",
-        "runAs": "user",
-        "risk": "modifies-files",
-        "needsNetwork": false,
-        "predictPromptMy": "`.env` ကို .gitignore ထဲထည့်ပြီးနောက် `git status --ignored` တွင် `.env` ကို ဘယ်လို ပြမည်နည်း။",
+        "predictPromptMy": "Already-tracked `.env` ကို `git rm --cached .env` ဖြင့် index မှ ဖြုတ်ပြီး `.gitignore` ထဲ ထည့်လိုက်ပါက `git status --porcelain --ignored` နှင့် `git check-ignore -v .env` မည်သို့ ထွက်မည်နည်း။",
         "expect": [
           {
             "kind": "contains",
             "value": "!! .env",
-            "hintMy": "`.env` သည် ignored (`!!`) အဖြစ် ပေါ်ရမည်။"
+            "hintMy": "`.env` သည် ignored (`!! .env`) အဖြစ် ပေါ်ပြီး `D  .env` (staged removal) ပါ တွဲပေါ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": ".gitignore:1:.env",
+            "hintMy": "`git check-ignore -v .env` က `.gitignore` စာကြောင်း 1 ကို ညွှန်ပြရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:!! .env",
-          "failHintMy": "`!! .env` မတွေ့ရပါ။ `.gitignore` နှင့် `git status --ignored` ကို စစ်ပါ။",
-          "passTraceMy": "Gate pass — .env ကို Git က ignore လုပ်ကြောင်း အတည်ပြုပြီးပါပြီ။"
+          "validator": "contains:.gitignore:1:.env",
+          "failHintMy": "`.gitignore:1:.env` မတွေ့ရပါ။ `git rm --cached .env` ဖြင့် index မှ ဖြုတ်ပြီး `.gitignore` ထဲ `.env` ထည့်ကာ စစ်ပါ။",
+          "passTraceMy": "Gate pass — `.env` ကို disk ပေါ်တွင် ဆက်ထားလျက် Git index မှ ဖြုတ်ပြီး `.gitignore` rule ဖြင့် တကယ် ignore လုပ်ကြောင်း verify လုပ်ပြီးပါပြီ။"
         },
-        "traceId": "trace.git.first-commit",
+        "traceId": "trace.git.secret-hygiene",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -237,10 +216,46 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_first"
+          "rm -rf /var/tmp/lt_git_sec"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
         "beyondBook": false
+      },
+      {
+        "id": "LG.2.2",
+        "titleMy": "Broken Security Config — Unsafe `safe.directory = *` နှင့် Plaintext `credential.helper = store` ကို ဖယ်ရှားပြီး Exact Path သတ်မှတ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_audit && mkdir -p /var/tmp/lt_git_audit/repo && printf '[credential]\\n\\thelper = store\\n[safe]\\n\\tdirectory = *\\n' > /var/tmp/lt_git_audit/global.gitconfig",
+        "command": "GIT_CONFIG_GLOBAL=/var/tmp/lt_git_audit/global.gitconfig git config --global --unset-all safe.directory && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_audit/global.gitconfig git config --global --unset-all credential.helper && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_audit/global.gitconfig git config --global --add safe.directory /var/tmp/lt_git_audit/repo && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_audit/global.gitconfig git config --global --get-all safe.directory && ! GIT_CONFIG_GLOBAL=/var/tmp/lt_git_audit/global.gitconfig git config --global --get credential.helper",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Wildcard `safe.directory = *` နှင့် plaintext `credential.helper = store` ကို ဖယ်ရှားပြီး repo path အတိအကျ ထည့်လိုက်ပါက `--get-all safe.directory` က မည်သည့် path ကိုသာ ပြမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "/var/tmp/lt_git_audit/repo",
+            "hintMy": "Wildcard `*` မပါတော့ဘဲ `/var/tmp/lt_git_audit/repo` တစ်ခုတည်းသာ ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:/var/tmp/lt_git_audit/repo",
+          "failHintMy": "`/var/tmp/lt_git_audit/repo` မတွေ့ရပါ သို့မဟုတ် `credential.helper` ကျန်နေသေးသည်။ `--unset-all` နှင့် `--add safe.directory` ကို စစ်ပါ။",
+          "passTraceMy": "Gate pass — plaintext `credential.helper=store` နှင့် wildcard `safe.directory=*` ကို ဖယ်ရှားပြီး verified exact repo path ကိုသာ allowlist သတ်မှတ်ပြီးပါပြီ။"
+        },
+        "traceId": "trace.git.safe-directory",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_audit"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "beyondBook": true
       }
     ]
   }
