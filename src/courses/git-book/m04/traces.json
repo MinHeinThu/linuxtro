@@ -1,43 +1,92 @@
 [
   {
     "id": "trace.git.bare",
-    "command": "git init --bare -b main remote.git && git clone remote.git work && git push origin main",
+    "command": "git clone --bare broken-server app.git && git push origin main && git ls-remote --heads origin",
     "sectionRef": "G.4",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "`git init --bare` သည် working tree မပါသော object database ကို ဖန်တီးသည်။",
-        "whyMy": "Server ပေါ်တွင် push လက်ခံရန်။",
-        "verifyWith": "ls remote.git",
+        "whatMy": "Non-bare repository ၏ checked-out branch (`main`) သို့ push ပါက `receive.denyCurrentBranch` default policy ကြောင့် `refusing to update checked out branch` ဖြင့် ငြင်းပယ်သည်။",
+        "whyMy": "Working tree နှင့် HEAD pointer ကွဲလွဲပြီး server ပေါ်ရှိ ဖိုင်များ မပျက်စီးစေရန်။",
+        "verifyWith": "git --git-dir=/var/tmp/lt_git_srv/broken-server/.git config --bool core.bare",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git clone --bare` သည် working tree မပါဘဲ `objects/`, `refs/`, `HEAD`, `config` (`core.bare=true`) ကိုသာ ဖန်တီးသည်။",
+        "whyMy": "Developer များစွာ တစ်ပြိုင်နက် push လက်ခံနိုင်သော server storage layout တည်ဆောက်ရန်။",
+        "verifyWith": "git --git-dir=/var/tmp/lt_git_srv/app.git config --bool core.bare",
         "beyondBook": false
       },
       {
         "layer": "network",
-        "whatMy": "`git push` သည် local objects ကို remote ၏ `objects/` ထဲ ပို့ပြီး refs ကို update လုပ်သည်။",
-        "whyMy": "Remote repository ကို update လုပ်ရန်။",
-        "verifyWith": "git ls-remote origin",
+        "whatMy": "`file://` transport သည် hardlink shortcut အစား network packfile negotiation (`git-upload-pack`/`git-receive-pack`) ကို အသုံးပြု၍ clean clone/push ပြုလုပ်သည်။",
+        "whyMy": "Remote server ပေါ်သို့ objects များကို packfile အဖြစ် ထိရောက်စွာ ပို့ပြီး refs ကို atomic update လုပ်ရန်။",
+        "verifyWith": "git ls-remote --heads origin",
         "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git fsck --full` နှင့် `git count-objects -vH` သည် bare repo ထဲရှိ loose objects, packs, နှင့် corrupt/garbage files များကို စစ်ဆေးပေးသည်။",
+        "whyMy": "Server disk corruption သို့မဟုတ် incomplete push ကျန်ရှိမှုကို စောစီးစွာ ရှာဖွေရန်။",
+        "verifyWith": "git --git-dir=/var/tmp/lt_git_srv/app.git fsck --full",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.git.server-hardening",
+    "command": "ssh-keygen -t ed25519 + authorized_keys restrictions + chmod 0750 + receive.fsckObjects=true",
+    "sectionRef": "G.4",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Legacy RSA key နှင့် world-writable `0777` bare repo ကို ဖယ်ရှား၍ `ed25519` key, `0700` `.ssh`, `0600` `authorized_keys`, နှင့် `0750` bare repo ဖြင့် ကျဉ်းထားသည်။",
+        "whyMy": "Host ပေါ်ရှိ အခြား local user များက private repo objects ဖတ်ခြင်းနှင့် SSH strict-modes failure ကို ကာကွယ်ရန်။",
+        "verifyWith": "ls -ld /var/tmp/lt_git_sec/srv/app.git /var/tmp/lt_git_sec/home_git/.ssh/authorized_keys",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "`authorized_keys` တွင် `no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty` ထည့်ခြင်းဖြင့် `git-shell` အပြင် SSH tunneling (`ssh -L`/`-D`) ကိုပါ ပိတ်ဆို့သည်။",
+        "whyMy": "`git-shell` တစ်ခုတည်းသည် interactive shell ကိုသာ ပိတ်ပြီး SSH TCP port forwarding မှတစ်ဆင့် internal network pivot လုပ်ခြင်းကို မတားဆီးနိုင်သောကြောင့်။",
+        "verifyWith": "head -n 1 /var/tmp/lt_git_sec/home_git/.ssh/authorized_keys",
+        "beyondBook": true
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`git-daemon-export-ok` ကို ဖျက်ပြီး `receive.fsckObjects`, `receive.denyNonFastForwards`, `receive.denyDeletes` ကို `true` ဖွင့်သည်။",
+        "whyMy": "Unauthenticated cleartext `git://` exposure, crafted corrupt objects, နှင့် destructive branch rewrite/delete များကို server ဘက်မှ ပိတ်ဆို့ရန်။",
+        "verifyWith": "git --git-dir=/var/tmp/lt_git_sec/srv/app.git config --list --local | grep '^receive\\.'",
+        "beyondBook": true
       }
     ]
   },
   {
     "id": "trace.git.hook",
-    "command": "pre-receive hook rejects forbidden.txt",
+    "command": "pre-receive hook blocks .env secret push + receive.denyNonFastForwards blocks force-push",
     "sectionRef": "G.4",
     "steps": [
       {
+        "layer": "user",
+        "whatMy": "Client က `git commit --no-verify` ဖြင့် local `pre-commit` hook များကို ကျော်ဖြတ်၍ `.env` ကို commit လုပ်နိုင်သော်လည်း push အချိန်တွင် server ဘက် `git-receive-pack` က လက်ခံစစ်ဆေးသည်။",
+        "whyMy": "Developer workstation ပေါ်ရှိ client-side checks များသည် security boundary မဟုတ်ကြောင်း သက်သေပြရန်။",
+        "verifyWith": "cat /var/tmp/lt_git_hook/remote.git/hooks/pre-receive",
+        "beyondBook": true
+      },
+      {
         "layer": "kernel",
-        "whatMy": "Server သည် push လက်ခံမီ `hooks/pre-receive` ကို run ပြီး stdin မှ ref updates ကို ပေးသည်။",
-        "whyMy": "Server-side policy ကို အတည်ပြုရန်။",
-        "verifyWith": "cat remote.git/hooks/pre-receive",
+        "whatMy": "Server သည် ref များကို မပြောင်းမီ `hooks/pre-receive` ကို execute လုပ်ပြီး stdin မှ `<old-oid> <new-oid> <ref-name>` line များကို ပေးပို့သည်။",
+        "whyMy": "Push တစ်ခုလုံးကို atomic transaction အနေဖြင့် secret/policy စစ်ဆေးနိုင်ရန်။",
+        "verifyWith": "git --git-dir=/var/tmp/lt_git_hook/remote.git rev-list --count main",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "Hook က exit 1 ပြန်ပါက Git သည် push တစ်ခုလုံးကို ငြင်းပယ်သည်။",
-        "whyMy": "Policy violation ကို ကာကွယ်ရန်။",
-        "verifyWith": "git push origin main",
-        "beyondBook": false
+        "whatMy": "`pre-receive` က exit 1 ပြန်ပါက push တစ်ခုလုံးကို ငြင်းပယ်ပြီး `receive.denyNonFastForwards=true` က amended history ၏ `git push --force` ကို `non-fast-forward` ဖြင့် ထပ်မံပိတ်ဆို့သည်။",
+        "whyMy": "Secret leak နှင့် shared branch history rewrite နှစ်မျိုးလုံးကို server boundary တွင် တားဆီးရန်။",
+        "verifyWith": "git --git-dir=/var/tmp/lt_git_hook/remote.git log -1 --oneline main",
+        "beyondBook": true
       }
     ]
   }

@@ -4,27 +4,40 @@
   "level": "Intermediate",
   "titleEn": "Git on the Server",
   "titleMy": "Bare Repository, SSH/HTTP Server, Access Control နှင့် Server Hooks",
-  "summaryMy": "Team environment တွင် Git ကို ကျွမ်းကျင်စွာ သုံးခြင်းဆိုသည်မှာ clean **Conventional Commits**, small scoped **Pull Request** များ, နှင့် team scale အလိုက် မှန်ကန်သော branching strategy ရွေးချယ်ခြင်းဖြစ်သည်။",
+  "summaryMy": "Team နှင့် production environment အတွက် ကိုယ်ပိုင် Git server တည်ဆောက်ရာတွင် **bare repository**, transport protocol ၄ မျိုး (**Local, SSH, Smart HTTP, Git**), `ed25519` + `git-shell` + `authorized_keys` hardening, self-hosted forge (GitLab/Forgejo), နှင့် server-side `pre-receive` policy gate များကို စနစ်တကျ စီမံနိုင်ရမည်။",
   "deepDiveMy": [
-    "**`git fetch` vs `git pull` & Refspecs (*Pro Git* Ch 10.5):** `git fetch origin` သည် `.git/config` ထဲရှိ refspec (`+refs/heads/*:refs/remotes/origin/*` — `+` သည် non-fast-forward update ခွင့်ပြု) အတိုင်း remote commits များကို download ယူရုံသာဖြစ်ပြီး working tree ကို မထိပါ။ `git pull` = `fetch` + `merge` (သို့ `pull --ff-only` / `pull --rebase`)။ Remote branch ဖျက်ရန် `git push origin --delete <branch>` သုံးပါ။",
-    "**Forks & Upstream Remotes:** Open-source / restricted repo တွင် Fork လုပ်ပြီး `git remote add upstream <original-url>` ချိတ်၍ `git fetch upstream && git rebase upstream/main` ဖြင့် sync ထားပါ။",
-    "**Conventional Commits & Atomic PRs (Track 6):** `feat:`, `fix:`, `chore:`, `docs:`, `refactor:`, `test:` prefixes သုံး၍ logical change တစ်ခုလျှင် commit တစ်ခု (atomic) နှင့် reviewer 10 မိနစ်အတွင်း ဖတ်နိုင်သော small scoped PRs (< 300 lines) တင်ပါ။",
-    "**Branching Strategies (Track 7):** **GitHub Flow** (short-lived feature branches → PR → `main` deploy, web/SaaS teams အတွက် အကောင်းဆုံး), **Trunk-Based Development** (tiny PRs + Feature Flags, elite DORA CI/CD teams), **GitFlow** (`main`/`develop`/`release`/`hotfix`, versioned packaged software များအတွက်သာ — web apps တွင် heavy ဖြစ်သည်)။"
+    "**Bare Repository နှင့် Push Mechanics (*Pro Git* §4.2):** Server repository တွင် working tree မထားဘဲ `.git` object database (`objects/`, `refs/`, `hooks/`, `HEAD`, `config`) ကိုသာ သိမ်းသည့် `git init --bare --shared=group` ကို သုံးရသည်။ Non-bare repo ၏ checked-out branch သို့ push ပါက `receive.denyCurrentBranch` ဖြင့် ငြင်းပယ်ခံရသည်။",
+    "**Transport Protocols နှင့် Deprecation (*Pro Git* §4.1, §4.5, §4.6):** **SSH** (`ed25519` key) နှင့် **Smart HTTP** (`git-http-backend` + TLS 1.3 + PAT/OIDC) တို့ကိုသာ production တွင် သုံးပါ။ Cleartext **`git://` daemon** (port 9418, `git-daemon-export-ok`) နှင့် **Dumb HTTP** (`git update-server-info`) တို့သည် MITM code injection အန္တရာယ်ရှိ၍ deprecated ဖြစ်သည်။",
+    "**SSH Hardening & `git-shell` (*Pro Git* §4.3, §4.4):** Dedicated `git` user ကို `/usr/bin/git-shell` login shell ပေးရုံဖြင့် မလုံလောက်ပါ — SSH port forwarding (`ssh -L`/`-D`) ဖြင့် internal network pivot မလုပ်နိုင်ရန် `~git/.ssh/authorized_keys` တွင် `no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty` (သို့ `restrict`) ထည့်ပြီး bare repo ကို `0750` ဖြင့် ခွဲထားပါ။",
+    "**Self-Hosted Forges, Hooks & Operations (*Pro Git* §4.7–§4.10):** Legacy GitWeb CGI နှင့် Ruby-from-source GitLab အစား Omnibus/Container GitLab CE သို့ Forgejo/Gitea ကို TLS 1.3 နောက်တွင် run ပါ။ Server-side `pre-receive` hook နှင့် `receive.fsckObjects=true`, `receive.denyNonFastForwards=true`, `receive.denyDeletes=true` တို့ဖြင့် client `--no-verify` bypass နှင့် destructive force-push ကို ပိတ်ဆို့ပါ။"
   ],
   "commands": [
     {
-      "cmd": "git fetch origin && git pull --ff-only origin main",
-      "noteMy": "Remote changes ကို safe fast-forward ဖြင့်သာ sync လုပ်ခြင်း"
+      "cmd": "git init --bare -b main --shared=group /srv/git/app.git && chmod 0750 /srv/git/app.git",
+      "noteMy": "Group-shared bare repository ဖန်တီးပြီး permission 0750 ဖြင့် ကန့်သတ်ခြင်း"
     },
     {
-      "cmd": "git remote -v && git remote add upstream https://github.com/org/repo.git",
-      "noteMy": "Forked repo တွင် upstream remote ချိတ်ဆက်ခြင်း"
+      "cmd": "ssh-keygen -t ed25519 -C \"dev@rocky.internal\"",
+      "noteMy": "ခေတ်မီ Ed25519 SSH key pair ဖန်တီးခြင်း (legacy RSA/DSA အစား)"
+    },
+    {
+      "cmd": "sudo chsh -s /usr/bin/git-shell git",
+      "noteMy": "Shared `git` server account ကို interactive shell ပိတ်၍ Git commands သာ ခွင့်ပြုခြင်း"
+    },
+    {
+      "cmd": "git --git-dir=/srv/git/app.git config receive.fsckObjects true && git --git-dir=/srv/git/app.git config receive.denyNonFastForwards true",
+      "noteMy": "Corrupt objects နှင့် destructive force-push များကို server ဘက်မှ ပိတ်ဆို့ခြင်း"
+    },
+    {
+      "cmd": "GIT_SSH_COMMAND=\"ssh -vvv\" git ls-remote git@gitserver:/srv/git/app.git",
+      "noteMy": "Working tree မထိဘဲ SSH handshake နှင့် remote refs ကို စစ်ဆေးခြင်း"
     }
   ],
-  "beyondMy": "Security dimension (Track 5): Pull Request code review သည် least-privilege merge control ဖြစ်ပြီး single-person bypass ကို တားဆီးပေးသည်။",
+  "beyondMy": "Security-by-Default: Client-side hooks (`pre-commit`) ကို `--no-verify` ဖြင့် ကျော်နိုင်သဖြင့် secret scanning, object integrity (`receive.fsckObjects`), non-fast-forward protection, နှင့် SSH key/port-forwarding restrictions များကို server ဘက်တွင် အမြဲ enforce လုပ်ပါ။ Departed user ကို destroy မလုပ်ဘဲ block လုပ်၍ commit provenance နှင့် audit trail ကို ထိန်းသိမ်းပါ။",
   "keyPointsMy": [
-    "Prefer `git fetch` + inspect (or `git pull --ff-only`) over blind `git pull`.",
-    "Write atomic Conventional Commits (`feat:`, `fix:`, `chore:`) and keep PRs small and reviewable.",
-    "Choose GitHub Flow or Trunk-Based for continuous delivery; reserve GitFlow for multi-version releases."
+    "Always host server repositories as bare repos (`git init --bare --shared=group`, mode `0750`) so concurrent pushes never collide with a checked-out working tree.",
+    "Use SSH (`ed25519`) or Smart HTTP over TLS 1.3; disable cleartext `git://` daemon and Dumb HTTP to prevent MITM code injection.",
+    "Pair `/usr/bin/git-shell` with `authorized_keys` restrictions (`no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty`) to prevent interactive shell breakout and SSH tunneling pivots.",
+    "Enforce server-side `pre-receive` hooks plus `receive.fsckObjects`, `receive.denyNonFastForwards`, and `receive.denyDeletes` instead of trusting client hooks alone."
   ]
 }

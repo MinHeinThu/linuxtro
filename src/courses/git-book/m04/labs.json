@@ -1,7 +1,7 @@
 [
   {
     "id": "LG.4",
-    "titleMy": "Bare Repository ဖန်တီးပြီး Remote Push/Fetch လုပ်ခြင်း",
+    "titleMy": "Non-Bare Push Error ရှာဖွေပြင်ဆင်ခြင်း၊ Bare Server ပြောင်းခြင်းနှင့် Protocol စစ်ဆေးခြင်း",
     "sectionRefs": [
       "G.4"
     ],
@@ -11,24 +11,34 @@
     "steps": [
       {
         "id": "LG.4.1",
-        "titleMy": "Bare repository ဖန်တီးပြီး ပထမ push ကို လုပ်ပါ",
-        "setup": "rm -rf /tmp/lt_git_srv && mkdir -p /tmp/lt_git_srv && git init -q --bare -b main /tmp/lt_git_srv/remote.git",
-        "command": "cd /tmp/lt_git_srv && git clone -q remote.git work && cd work && git config user.name Lab && git config user.email lab@local && echo SERVER_OK > app.txt && git add app.txt && git commit -qm 'feat: server' && git push -q origin main && echo PUSH_OK",
+        "titleMy": "Non-bare repo push rejection ကို စစ်ဆေးပြီး bare repository သို့ ပြောင်း၍ push လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_srv && mkdir -p /var/tmp/lt_git_srv && git init -q -b main /var/tmp/lt_git_srv/broken-server && git -C /var/tmp/lt_git_srv/broken-server config user.name Server && git -C /var/tmp/lt_git_srv/broken-server config user.email srv@local && echo v0 > /var/tmp/lt_git_srv/broken-server/README.md && git -C /var/tmp/lt_git_srv/broken-server add README.md && git -C /var/tmp/lt_git_srv/broken-server commit -qm 'chore: init' && git clone -q /var/tmp/lt_git_srv/broken-server /var/tmp/lt_git_srv/client && git -C /var/tmp/lt_git_srv/client config user.name Dev && git -C /var/tmp/lt_git_srv/client config user.email dev@local && echo 'api=v1' > /var/tmp/lt_git_srv/client/api.conf && git -C /var/tmp/lt_git_srv/client add api.conf && git -C /var/tmp/lt_git_srv/client commit -qm 'feat: api-v1'",
+        "command": "(git -C /var/tmp/lt_git_srv/client push origin main 2>&1 || true) | grep -E 'refusing to update checked out branch|remote rejected' && git clone -q --bare /var/tmp/lt_git_srv/broken-server /var/tmp/lt_git_srv/app.git && git -C /var/tmp/lt_git_srv/client remote set-url origin /var/tmp/lt_git_srv/app.git && git -C /var/tmp/lt_git_srv/client push -q origin main && git --git-dir=/var/tmp/lt_git_srv/app.git config --bool core.bare && git --git-dir=/var/tmp/lt_git_srv/app.git log -1 --oneline main",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Bare repo သို့ ပထမ push လုပ်ပြီးနောက် `PUSH_OK` ထွက်မည်လား။",
+        "predictPromptMy": "Checked-out `main` ရှိသော non-bare repo သို့ push ပါက ဘာ error တက်မည်နည်း၊ `--bare` repo သို့ ပြောင်းပြီး push ပါက `core.bare` နှင့် server `main` tip ဘာပြမည်နည်း။",
         "expect": [
           {
             "kind": "contains",
-            "value": "PUSH_OK",
-            "hintMy": "Push အောင်မြင်ရမည်။"
+            "value": "refusing to update checked out branch",
+            "hintMy": "Non-bare repo ၏ checked-out branch သို့ push ခြင်းကို Git က ငြင်းပယ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "true",
+            "hintMy": "`git clone --bare` ဖန်တီးထားသော server repo တွင် `core.bare` သည် `true` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "feat: api-v1",
+            "hintMy": "Bare repo သို့ push အောင်မြင်ပြီး server `main` ပေါ်တွင် `feat: api-v1` commit ပေါ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:PUSH_OK",
-          "failHintMy": "Push မအောင်မြင်ပါ။",
-          "passTraceMy": "Gate pass — bare repository သို့ ပထမ push အောင်မြင်ပြီးပါပြီ။"
+          "validator": "contains:feat: api-v1",
+          "failHintMy": "Bare repository သို့ ပြောင်းပြီး `feat: api-v1` push မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — non-bare push error ကို ရှာဖွေအတည်ပြုပြီး bare repo (`core.bare=true`) သို့ အောင်မြင်စွာ push ပြီးပါပြီ။"
         },
         "traceId": "trace.git.bare",
         "animation": {
@@ -40,30 +50,35 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_srv"
+          "rm -rf /var/tmp/lt_git_srv"
         ],
         "capturedOn": "Rocky Linux 9/10",
         "beyondBook": false
       },
       {
         "id": "LG.4.2",
-        "titleMy": "Clone နှစ်ခုကြား commit ဖလှယ်ပြီး fetch ဖြင့် စစ်ပါ",
-        "command": "cd /tmp/lt_git_srv && git clone -q remote.git work2 && cd work2 && git config user.name Lab && git config user.email lab@local && echo SECOND > second.txt && git add second.txt && git commit -qm 'feat: second' && git push -q origin main && cd ../work && git fetch -q origin && git log --oneline origin/main -1",
+        "titleMy": "`file://` transport ဖြင့် ဒုတိယ client clone ယူပြီး `ls-remote` နှင့် `fetch` ဖြင့် စစ်ဆေးပါ",
+        "command": "git clone -q file:///var/tmp/lt_git_srv/app.git /var/tmp/lt_git_srv/client2 && git -C /var/tmp/lt_git_srv/client2 config user.name Dev2 && git -C /var/tmp/lt_git_srv/client2 config user.email dev2@local && echo ok > /var/tmp/lt_git_srv/client2/health.txt && git -C /var/tmp/lt_git_srv/client2 add health.txt && git -C /var/tmp/lt_git_srv/client2 commit -qm 'feat: healthcheck' && git -C /var/tmp/lt_git_srv/client2 push -q origin main && git -C /var/tmp/lt_git_srv/client ls-remote --heads origin && git -C /var/tmp/lt_git_srv/client fetch -q origin && git -C /var/tmp/lt_git_srv/client log --oneline main..origin/main",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "ဒုတိယ clone မှ push ပြီးနောက် ပထမ clone တွင် `git fetch` လုပ်ပါက `origin/main` အသစ်ကို မြင်မည်လား။",
+        "predictPromptMy": "`client2` က `file://` မှတစ်ဆင့် push ပြီးနောက် `client` တွင် `git ls-remote --heads origin` နှင့် `git fetch origin` run ပါက working tree မထိဘဲ `feat: healthcheck` ကို မြင်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "feat: second",
-            "hintMy": "Fetch ပြီးနောက် commit အသစ် ပေါ်ရမည်။"
+            "value": "refs/heads/main",
+            "hintMy": "`git ls-remote --heads origin` သည် server ပေါ်ရှိ `refs/heads/main` နှင့် hash ကို ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "feat: healthcheck",
+            "hintMy": "`git fetch` ပြီးနောက် `main..origin/main` တွင် commit အသစ် ပေါ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:feat: second",
-          "failHintMy": "Fetch ပြီးနောက် commit အသစ် မတွေ့ရပါ။",
-          "passTraceMy": "Gate pass — remote-tracking ref ကို fetch ဖြင့် update လုပ်ပြီးပါပြီ။"
+          "validator": "contains:feat: healthcheck",
+          "failHintMy": "Fetch ပြီးနောက် `main..origin/main` တွင် `feat: healthcheck` မတွေ့ရပါ။",
+          "passTraceMy": "Gate pass — `file://` transport မှ push ပြီး `ls-remote` နှင့် `fetch` ဖြင့် working tree မထိဘဲ remote commit အသစ်ကို စစ်ဆေးပြီးပါပြီ။"
         },
         "traceId": "trace.git.bare",
         "animation": {
@@ -75,30 +90,35 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_srv"
+          "rm -rf /var/tmp/lt_git_srv"
         ],
         "capturedOn": "Rocky Linux 9/10",
-        "beyondBook": true
+        "beyondBook": false
       },
       {
         "id": "LG.4.3",
-        "titleMy": "Remote URL နှင့် ls-remote refs ကို စစ်ဆေးပါ",
-        "command": "cd /tmp/lt_git_srv/work && git remote -v && git ls-remote origin | head -n 3 && echo REMOTE_OK",
+        "titleMy": "Bare server repository ၏ object integrity (`fsck`) နှင့် storage stats ကို စစ်ဆေးပါ",
+        "command": "git --git-dir=/var/tmp/lt_git_srv/app.git fsck --full && git --git-dir=/var/tmp/lt_git_srv/app.git count-objects -vH",
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "`git ls-remote origin` က remote refs ကို ပြမည်လား။",
+        "predictPromptMy": "`git fsck --full` နှင့် `git count-objects -vH` သည် bare repo ထဲရှိ loose objects, packs, နှင့် garbage (corrupt/temp files) အခြေအနေကို ပြမည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "REMOTE_OK",
-            "hintMy": "REMOTE_OK ထွက်ရမည်။"
+            "value": "count:",
+            "hintMy": "`git count-objects -vH` သည် loose object count ကို ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "garbage: 0",
+            "hintMy": "Healthy bare server repo တွင် `garbage: 0` ဖြစ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:REMOTE_OK",
-          "failHintMy": "Remote refs မစစ်နိုင်ပါ။",
-          "passTraceMy": "Gate pass — remote URL နှင့် refs ကို စစ်ဆေးပြီးပါပြီ။"
+          "validator": "contains:garbage: 0",
+          "failHintMy": "Bare repository object integrity စစ်ဆေးမှု မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — server bare repo တွင် object corruption မရှိဘဲ `garbage: 0` ဖြစ်ကြောင်း အတည်ပြုပြီးပါပြီ။"
         },
         "traceId": "trace.git.bare",
         "animation": {
@@ -109,16 +129,16 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_srv"
+          "rm -rf /var/tmp/lt_git_srv"
         ],
         "capturedOn": "Rocky Linux 9/10",
-        "beyondBook": false
+        "beyondBook": true
       }
     ]
   },
   {
     "id": "LG.5",
-    "titleMy": "Server-Side pre-receive Hook ဖြင့် Push Policy စစ်ဆေးခြင်း",
+    "titleMy": "Git Server Security Hardening နှင့် Server-Side `pre-receive` Secret/Policy Gate",
     "sectionRefs": [
       "G.4"
     ],
@@ -128,26 +148,41 @@
     "steps": [
       {
         "id": "LG.5.1",
-        "titleMy": "forbidden.txt ပါသော push ကို pre-receive hook ဖြင့် ငြင်းပယ်ပါ",
-        "setup": "rm -rf /tmp/lt_git_hook && mkdir -p /tmp/lt_git_hook && git init -q --bare -b main /tmp/lt_git_hook/remote.git && git clone -q /tmp/lt_git_hook/remote.git /tmp/lt_git_hook/work && cd /tmp/lt_git_hook/work && git config user.name Lab && git config user.email lab@local && echo base > README.md && git add README.md && git commit -qm 'chore: base' && git push -q origin main && cat > /tmp/lt_git_hook/remote.git/hooks/pre-receive <<'EOF'\n#!/bin/sh\nwhile read old new ref; do\n  if git diff-tree --no-commit-id --name-only -r \"$new\" | grep -qx 'forbidden.txt'; then\n    echo 'BLOCKED: forbidden.txt' >&2\n    exit 1\n  fi\ndone\nexit 0\nEOF\nchmod +x /tmp/lt_git_hook/remote.git/hooks/pre-receive",
-        "command": "cd /tmp/lt_git_hook/work && printf 'no\\n' > forbidden.txt && git add forbidden.txt && git commit -qm 'chore: forbidden' && (git push origin main 2>&1 || true) | grep -q 'BLOCKED' && echo HOOK_BLOCKED",
+        "titleMy": "Insecure Git server (0777 repo, `git-daemon-export-ok`, unrestricted SSH key) ကို Harden လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_sec && mkdir -p /var/tmp/lt_git_sec/srv /var/tmp/lt_git_sec/home_git/.ssh && git init -q --bare -b main /var/tmp/lt_git_sec/srv/app.git && chmod 777 /var/tmp/lt_git_sec/srv/app.git && touch /var/tmp/lt_git_sec/srv/app.git/git-daemon-export-ok && printf 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDummy old@host\\n' > /var/tmp/lt_git_sec/home_git/.ssh/authorized_keys && chmod 755 /var/tmp/lt_git_sec/home_git/.ssh && chmod 644 /var/tmp/lt_git_sec/home_git/.ssh/authorized_keys",
+        "command": "ssh-keygen -q -t ed25519 -N '' -C 'dev@rocky' -f /var/tmp/lt_git_sec/dev_ed25519 && printf 'no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty %s\\n' \"$(cat /var/tmp/lt_git_sec/dev_ed25519.pub)\" > /var/tmp/lt_git_sec/home_git/.ssh/authorized_keys && chmod 700 /var/tmp/lt_git_sec/home_git/.ssh && chmod 600 /var/tmp/lt_git_sec/home_git/.ssh/authorized_keys && chmod 750 /var/tmp/lt_git_sec/srv/app.git && rm -f /var/tmp/lt_git_sec/srv/app.git/git-daemon-export-ok && git --git-dir=/var/tmp/lt_git_sec/srv/app.git config receive.fsckObjects true && git --git-dir=/var/tmp/lt_git_sec/srv/app.git config receive.denyNonFastForwards true && git --git-dir=/var/tmp/lt_git_sec/srv/app.git config receive.denyDeletes true && head -n 1 /var/tmp/lt_git_sec/home_git/.ssh/authorized_keys && git --git-dir=/var/tmp/lt_git_sec/srv/app.git config --list --local | grep '^receive\\.' && test ! -e /var/tmp/lt_git_sec/srv/app.git/git-daemon-export-ok && ls -ld /var/tmp/lt_git_sec/srv/app.git /var/tmp/lt_git_sec/home_git/.ssh/authorized_keys",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "pre-receive hook က forbidden.txt ကို တွေ့ပါက push ကို ငြင်းပယ်မည်လား။",
+        "predictPromptMy": "Hardening ပြီးနောက် `authorized_keys` တွင် `no-port-forwarding` + `ssh-ed25519`, bare repo တွင် `receive.fsckobjects=true` + `drwxr-x---`, နှင့် `git-daemon-export-ok` ဖယ်ရှားပြီးဖြစ်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "HOOK_BLOCKED",
-            "hintMy": "Hook က push ကို ငြင်းပယ်ရမည်။"
+            "value": "no-port-forwarding",
+            "hintMy": "`authorized_keys` တွင် SSH tunneling ပိတ်သော `no-port-forwarding` option ပါရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ssh-ed25519",
+            "hintMy": "Legacy RSA အစား ခေတ်မီ `ssh-ed25519` public key ကို သုံးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "receive.fsckobjects=true",
+            "hintMy": "Push တိုင်း object integrity စစ်ရန် `receive.fsckObjects=true` ဖွင့်ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "drwxr-x---",
+            "hintMy": "Bare repo permission သည် world-readable မဟုတ်ဘဲ `0750` (`drwxr-x---`) ဖြစ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:HOOK_BLOCKED",
-          "failHintMy": "Hook က push ကို မငြင်းပယ်ပါ။",
-          "passTraceMy": "Gate pass — server-side policy က forbidden file ကို ငြင်းပယ်ပြီးပါပြီ။"
+          "validator": "contains:receive.fsckobjects=true",
+          "failHintMy": "Server hardening settings (`authorized_keys`, `0750`, `receive.fsckObjects`) မပြည့်စုံသေးပါ။",
+          "passTraceMy": "Gate pass — Ed25519 key + `authorized_keys` restrictions, `0750` bare repo isolation, `git-daemon-export-ok` removal, နှင့် `receive.*` safeguards အားလုံး အတည်ပြုပြီးပါပြီ။"
         },
-        "traceId": "trace.git.hook",
+        "traceId": "trace.git.server-hardening",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -157,30 +192,36 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_hook"
+          "rm -rf /var/tmp/lt_git_sec"
         ],
         "capturedOn": "Rocky Linux 9/10",
         "beyondBook": true
       },
       {
         "id": "LG.5.2",
-        "titleMy": "Allowed file ကို push လုပ်ပြီး hook က ခွင့်ပြုကြောင်း စစ်ပါ",
-        "command": "cd /tmp/lt_git_hook/work && git reset --hard HEAD~1 && printf 'ok\\n' > allowed.txt && git add allowed.txt && git commit -qm 'feat: allowed' && git push origin main && echo HOOK_ALLOWED",
+        "titleMy": "Client `--no-verify` ဖြင့် ကျော်လာသော `.env` secret push ကို server `pre-receive` hook ဖြင့် ပိတ်ဆို့ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_hook && mkdir -p /var/tmp/lt_git_hook && git init -q --bare -b main /var/tmp/lt_git_hook/remote.git && chmod 750 /var/tmp/lt_git_hook/remote.git && git --git-dir=/var/tmp/lt_git_hook/remote.git config receive.fsckObjects true && git --git-dir=/var/tmp/lt_git_hook/remote.git config receive.denyNonFastForwards true && git clone -q /var/tmp/lt_git_hook/remote.git /var/tmp/lt_git_hook/work && git -C /var/tmp/lt_git_hook/work config user.name Lab && git -C /var/tmp/lt_git_hook/work config user.email lab@local && echo base > /var/tmp/lt_git_hook/work/README.md && git -C /var/tmp/lt_git_hook/work add README.md && git -C /var/tmp/lt_git_hook/work commit -qm 'chore: base' && git -C /var/tmp/lt_git_hook/work push -q origin main && cat > /var/tmp/lt_git_hook/remote.git/hooks/pre-receive <<'EOF'\n#!/bin/sh\nwhile read old new ref; do\n  if git diff-tree --no-commit-id --name-only -r \"$new\" | grep -Eq '(^|/)\\.env$'; then\n    echo '[POLICY REJECT] .env secret file blocked by server pre-receive hook' >&2\n    exit 1\n  fi\ndone\nexit 0\nEOF\nchmod +x /var/tmp/lt_git_hook/remote.git/hooks/pre-receive",
+        "command": "printf 'DB_PASS=supersecret\\n' > /var/tmp/lt_git_hook/work/.env && git -C /var/tmp/lt_git_hook/work add .env && git -C /var/tmp/lt_git_hook/work commit -q --no-verify -m 'chore: accidental env' && (git -C /var/tmp/lt_git_hook/work push origin main 2>&1 || true) | grep 'POLICY REJECT' && git --git-dir=/var/tmp/lt_git_hook/remote.git rev-list --count main",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "forbidden.txt မပါသော commit ကို hook က ခွင့်ပြုမည်လား။",
+        "predictPromptMy": "Developer က `git commit --no-verify` ဖြင့် local hook ကို ကျော်လာသော်လည်း server `pre-receive` hook က `.env` ကို ငြင်းပယ်ပြီး bare repo commit count သည် `1` တွင် ရပ်နေမည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "HOOK_ALLOWED",
-            "hintMy": "Allowed push အောင်မြင်ရမည်။"
+            "value": "POLICY REJECT",
+            "hintMy": "Server `pre-receive` hook က `[POLICY REJECT]` stderr message ဖြင့် push ကို ငြင်းပယ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "1",
+            "hintMy": "Push ငြင်းပယ်ခံရသဖြင့် bare repo `main` တွင် commit အရေအတွက် 1 ခုသာ ဆက်ရှိနေရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:HOOK_ALLOWED",
-          "failHintMy": "Allowed push မအောင်မြင်ပါ။",
-          "passTraceMy": "Gate pass — policy နှင့် ကိုက်ညီသော push ကို ခွင့်ပြုပြီးပါပြီ။"
+          "validator": "contains:POLICY REJECT",
+          "failHintMy": "Server-side `pre-receive` hook က `.env` push ကို မပိတ်ဆို့နိုင်ပါ။",
+          "passTraceMy": "Gate pass — `--no-verify` ဖြင့် ကျော်လာသော `.env` push ကို server `pre-receive` hook က atomically reject လုပ်ပြီး bare repo state မပြောင်းလဲကြောင်း အတည်ပြုပြီးပါပြီ။"
         },
         "traceId": "trace.git.hook",
         "animation": {
@@ -192,7 +233,47 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_hook"
+          "rm -rf /var/tmp/lt_git_hook"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true
+      },
+      {
+        "id": "LG.5.3",
+        "titleMy": "Blocked commit ကို သန့်ရှင်းစွာ ပြန်ပြင်၍ push လုပ်ပြီး `receive.denyNonFastForwards` ကို စမ်းသပ်ပါ",
+        "command": "git -C /var/tmp/lt_git_hook/work reset -q --hard HEAD~1 && printf 'DB_PASS=change_me\\n' > /var/tmp/lt_git_hook/work/.env.example && git -C /var/tmp/lt_git_hook/work add .env.example && git -C /var/tmp/lt_git_hook/work commit -qm 'feat: safe-config-template' && git -C /var/tmp/lt_git_hook/work push -q origin main && git --git-dir=/var/tmp/lt_git_hook/remote.git log -1 --oneline main && git -C /var/tmp/lt_git_hook/work commit -q --amend -m 'feat: rewritten-history' && (git -C /var/tmp/lt_git_hook/work push --force origin main 2>&1 || true) | grep 'non-fast-forward'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`.env.example` သန့်ရှင်းသော commit ကို push ခွင့်ပြုပြီးနောက် `commit --amend` + `push --force` စမ်းပါက `receive.denyNonFastForwards` က ငြင်းပယ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "feat: safe-config-template",
+            "hintMy": "Policy နှင့် ကိုက်ညီသော commit ကို server `main` ပေါ်တွင် လက်ခံရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "non-fast-forward",
+            "hintMy": "`receive.denyNonFastForwards=true` ကြောင့် force-push ကို server က ငြင်းပယ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:non-fast-forward",
+          "failHintMy": "Clean push သို့မဟုတ် server `non-fast-forward` rejection စစ်ဆေးမှု မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — clean commit ကို လက်ခံပြီး history rewrite `push --force` ကို server config က ပိတ်ဆို့ကြောင်း အတည်ပြုပြီးပါပြီ။"
+        },
+        "traceId": "trace.git.hook",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_hook"
         ],
         "capturedOn": "Rocky Linux 9/10",
         "beyondBook": true
