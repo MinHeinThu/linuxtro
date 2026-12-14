@@ -1,0 +1,161 @@
+"""
+Universal Parallel Course-Batch Workflow for Linuxtro (all 10 courses).
+
+Runs ONE course at a time in conflict-free parallel batches of 3-4 chapters:
+  Phase 1 (optional): Course Blueprint (docs/blueprints/<course>.md)
+  Phase 2 (parallel): Fresh isolated agent per chapter (edits ONLY its own chapter dir!)
+  Phase 3 (sequential): Merge new conceptIds into src/courses/concepts.ts, run targeted
+                        audits + typecheck + vitest, update docs/current-status.md,
+                        and create clean per-chapter Conventional Commits.
+
+Usage via run_workflow:
+  Args = {
+    "course": "git",                  # course id in src/curriculum/<course>.json
+    "chapters": ["G.1", "G.2", "G.3"],# 3-4 chapters per batch recommended
+    "mode": "review",                 # "write" or "review"
+    "run_blueprint": True             # run Phase 1 if blueprint missing or True
+  }
+"""
+
+import json
+import os
+
+course_id = args["course"]
+chapter_codes = args.get("chapters", [])
+mode = args.get("mode", "write")  # "write" | "review"
+run_blueprint = bool(args.get("run_blueprint", False))
+
+root = WORKSPACES[0]
+manifest_path = os.path.join(root, "src", "curriculum", f"{course_id}.json")
+blueprint_rel = f"docs/blueprints/{course_id}.md"
+blueprint_abs = os.path.join(root, blueprint_rel)
+
+with open(manifest_path, "r", encoding="utf-8") as f:
+    manifest = json.load(f)
+
+chapters_by_code = {ch["code"]: ch for ch in manifest["chapters"]}
+selected = []
+for code in chapter_codes:
+    if code not in chapters_by_code:
+        raise ValueError(f"Chapter {code!r} not found in {manifest_path}")
+    selected.append(chapters_by_code[code])
+
+book = manifest["primaryBook"]
+log(f"Course: {manifest['number']}. {course_id} ({manifest['status']}) · mode={mode} · chapters={chapter_codes}")
+
+# ── Phase 1: Course Blueprint (sequential, runs once per course) ──
+if run_blueprint or not os.path.exists(blueprint_abs):
+    phase(f"Phase 1: Blueprint ({course_id})")
+    bp_result = await agent(
+        prompt=(
+            f"Read .agents/skills/course-blueprint/SKILL.md and follow it strictly for course '{course_id}'.\n"
+            f"Primary book: {book['title']} ({book['edition']} Ed.) at {book['localPath']}.\n"
+            f"Write compact {blueprint_rel} (< 95 lines) covering Beginner->Intermediate->Advanced ramp, "
+            f"key inline commands, Security-by-Default threats/controls per chapter, and modern corrections "
+            f"for any outdated/incorrect book sections.\n"
+            f"Commit {blueprint_rel} (and manifest only if changed) with a Conventional Commit, then call finish."
+        ),
+        schema={"type": "string"},
+        role=f"Blueprint ({course_id})",
+    )
+    log(f"Blueprint done: {bp_result}")
+
+# ── Phase 2: Parallel Isolated Chapter Workers (zero shared-file edits!) ──
+WORKER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "chapter": {"type": "string"},
+        "dir": {"type": "string"},
+        "status": {"type": "string", "enum": ["ok", "blocked"]},
+        "summary": {"type": "string"},
+        "newConcepts": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "titleEn": {"type": "string"},
+                    "titleMy": {"type": "string"},
+                },
+                "required": ["id", "titleEn", "titleMy"],
+            },
+        },
+    },
+    "required": ["chapter", "dir", "status", "summary", "newConcepts"],
+}
+
+
+def make_worker_prompt(ch):
+    code = ch["code"]
+    ch_dir = ch["dir"]
+    level = ch["level"]
+    title = ch["titleEn"]
+    sections = ", ".join(ch.get("bookSections", []))
+    skill_path = (
+        ".agents/skills/cold-review/SKILL.md"
+        if mode == "review"
+        else ".agents/skills/write-chapter/SKILL.md"
+    )
+    action = (
+        "Perform a strict 6-point cold review and directly fix concrete defects"
+        if mode == "review"
+        else "Author/complete this chapter (both Task A content.mdx/meta.json and Task B labs/traces/quiz)"
+    )
+    return (
+        f"{action} for ONLY chapter {code} ({title}, {level}) in course '{course_id}'.\n\n"
+        f"Read ONLY:\n"
+        f"1. {skill_path}\n"
+        f"2. The row for {code} in {blueprint_rel}\n"
+        f"3. Existing files inside {ch_dir}/ (content.mdx, meta.json, labs.json, traces.json, quiz.json)\n"
+        f"4. The matching book chapter slice (bookChapter={ch.get('bookChapter')}, sections={sections}) in {book['localPath']}\n\n"
+        f"Mandatory quality standards:\n"
+        f"- Beginner-first Burmese mental models with inline runnable commands + flag explanations + expected outputs directly inside reading sections.\n"
+        f"- Security-by-Default: dedicated security pitfalls subsection + >=1 security hardening lab step + >=1 security quiz question.\n"
+        f"- Preserve valid existing content; deepen/fix rather than deleting.\n\n"
+        f"STRICT PARALLEL ISOLATION RULES (DO NOT VIOLATE):\n"
+        f"- Edit ONLY files inside {ch_dir}/.\n"
+        f"- DO NOT edit src/courses/concepts.ts, docs/current-status.md, src/curriculum/*.json, or any other chapter.\n"
+        f"- DO NOT run git add or git commit (Phase 3 will commit safely after all parallel workers finish).\n"
+        f"- You MAY read src/courses/concepts.ts to reuse existing concept IDs; return any NEW concept IDs you used in quiz.json via the `newConcepts` array in `finish`.\n"
+        f"- Run `npm run content:audit -- --chapter {code}` to check word/H3/tooltip/lab/quiz floors before calling `finish`."
+    )
+
+
+if selected:
+    phase(f"Phase 2: Parallel {mode} ({', '.join(chapter_codes)})")
+    worker_results = await parallel(
+        selected,
+        lambda ch: agent(
+            prompt=make_worker_prompt(ch),
+            schema=WORKER_SCHEMA,
+            role=f"{mode.capitalize()} {ch['code']} ({ch['level']})",
+        ),
+    )
+
+    for res in worker_results:
+        log(f"[{res['chapter']}] {res['status']}: {res['summary']} (newConcepts={len(res['newConcepts'])})")
+
+    # ── Phase 3: Sequential Aggregator (concepts.ts + full validation + commits) ──
+    phase(f"Phase 3: Merge, Validate & Commit ({course_id})")
+    payload = json.dumps(worker_results, ensure_ascii=False, indent=2)
+    agg_result = await agent(
+        prompt=(
+            f"All parallel chapter workers for course '{course_id}' ({', '.join(chapter_codes)}) have finished editing their own directories.\n\n"
+            f"Worker outputs:\n{payload}\n\n"
+            f"Your sequential integration tasks:\n"
+            f"1. If any worker returned `newConcepts` not yet present in `src/courses/concepts.ts`, register them cleanly under course '{course_id}' in `src/courses/concepts.ts`.\n"
+            f"2. Run targeted audits for each chapter: "
+            + " && ".join(f"npm run content:audit -- --chapter {c}" for c in chapter_codes)
+            + "\n"
+            f"3. Run `npm run typecheck && npm test` (and fix any concept/schema/TS issues introduced by the batch).\n"
+            f"4. Update `docs/current-status.md` concisely with the completed batch.\n"
+            f"5. Create clean Conventional Commits (explicit `git add` per chapter directory + shared files; never `git add .`).\n"
+            f"6. Return a concise markdown summary table of each chapter's final metrics and commit hashes via `finish`."
+        ),
+        schema={"type": "string"},
+        role=f"Integrate & Commit ({course_id})",
+    )
+    log(agg_result)
+    print(agg_result)
+else:
+    print(f"Blueprint-only run complete for {course_id}.")
