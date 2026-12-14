@@ -12,13 +12,13 @@
 
 ## Recent Git work
 
-- G.1 Getting Started — ✅ commit `ef00c71`
-- G.2 Git Basics — ✅ commit `33c417b`
-- G.3 Branching — ✅ commit `44f9c71`
-- G.4 Git on the Server — ✅ commit `1a195d2`
+- G.1 Getting Started — ✅ commit `ef00c71` (cold-review & hardened `0b7bbbd`)
+- G.2 Git Basics — ✅ commit `33c417b` (cold-review & hardened `16b9c85`: 2,792 words, 13 H3, 8 tooltips, 3 labs / 6 steps, 7 quizzes)
+- G.3 Branching — ✅ commit `44f9c71` (cold-review & hardened `83092f7`: 1,711 words, 11 H3, 8 tooltips, 3 labs / 7 steps, 7 quizzes)
+- G.4 Git on the Server — ✅ commit `1a195d2` (cold-review & hardened `22e7bee`: 2,737 words, 13 H3, 7 tooltips, 2 labs / 6 steps, 8 quizzes)
 - G.5 Distributed Git — ✅ commit `e10afda`
 - G.6 GitHub — ✅ commit `e17fb56`
-- G.7 Git Tools — ✅ 2,503 words, 13 H3, 3 labs / 7 steps, 8 quizzes
+- G.7 Git Tools — ✅ commit `239a20a` (2,503 words, 13 H3, 3 labs / 7 steps, 8 quizzes)
 - GFM tables fixed — commits `9b935ef`, `ea26975`
 - Git install/identity preflight (`G.1.0`, `LG.0`) — commit `3aa94d3`
 
