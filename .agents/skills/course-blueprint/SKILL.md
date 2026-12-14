@@ -25,9 +25,10 @@ Use this skill in a **fresh conversation** before migrating a course (`git`, `do
    - Map every chapter to a strict **Beginner → Intermediate → Advanced** monotonic ramp (`AGENTS.md` §1 P2–P3).
    - If the book places advanced topics too early (e.g., security threats before basics), propose an explicit reorder with `orderRationaleMy` and `prerequisiteCodes`.
    - Flag **every outdated, deprecated, or wrong book section** (e.g., `apt` vs Rocky `dnf`, `git checkout` vs `git switch`/`restore`, legacy SVN chapters, deprecated Terraform syntax, static cloud keys vs OIDC) and specify the exact modern replacement.
-2. **Write `docs/blueprints/<course>.md` (keep under 90 lines):**
+   - **Map Security-by-Default per Chapter:** For every chapter, list the concrete threat/misconfiguration and modern hardening baseline (e.g., Git signing/hooks/secret leaks, Docker capabilities/BuildKit secrets/digests, CI OIDC/SHA-pinning/injection, AWS IMDSv2/SCP/KMS, K8s Restricted PSS/NetPol/RBAC, SRE PII redaction, Go parameterized SQL/timeouts).
+2. **Write `docs/blueprints/<course>.md` (keep under 95 lines):**
    Include one compact Markdown table with columns:
-   `Code | Level | Book Source Slice | Beginner Mental Model & Key Commands | Modern Corrections (Outdated Book Fixes)`
+   `Code | Level | Book Source Slice | Key Commands & Security Baseline | Modern Corrections (Outdated Book Fixes)`
 3. **Update Manifest Only If Needed:**
    - If chapter order or `orderRationaleMy` changed, update `src/curriculum/<course>.json` and run:
      `npm run content:audit -- --course <course>`

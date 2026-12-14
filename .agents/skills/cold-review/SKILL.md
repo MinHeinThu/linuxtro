@@ -19,13 +19,14 @@ Read ONLY:
 
 Do NOT read other chapters or full docs unless checking a specific rule.
 
-## 5-Point Quality Audit Rubric
+## 6-Point Quality Audit Rubric
 
 1. **Beginner Mental Model:** Can a beginner explain every core concept in their own words without searching outside? Flag jargon dumps or name-only lists.
 2. **Inline Commands While Reading:** Does every actionable concept include its runnable command, flag meanings, and expected output right inside the reading prose?
 3. **Technical & Modern Accuracy:** Flag any outdated book advice, wrong syntax, Linux distro mismatch (must target Rocky Linux 9/10), or unsafe command (`AGENTS.md` §6).
-4. **Lab Diagnosis Quality:** Do labs start from a realistic broken/testable state, verify actual end-state (not trivial `echo`), reveal helpful `traces.json` explanations, and clean up safely?
-5. **Quiz Misconception Quality:** Do quizzes test reasoning and real production traps (not trivial memorization), with accurate `distractorWhyMy` and course-scoped `conceptIds`?
+4. **Security-by-Default:** Does the chapter explain the real attack/breach pattern for its topic, show hardened production defaults (never `:latest`, `0.0.0.0/0`, static keys, `--privileged`, or untrusted hook/script execution), and include ≥1 security lab check + ≥1 security quiz?
+5. **Lab Diagnosis Quality:** Do labs start from a realistic broken/testable state, verify actual end-state (not trivial `echo`), reveal helpful `traces.json` explanations, and clean up safely?
+6. **Quiz Misconception Quality:** Do quizzes test reasoning and real production traps (not trivial memorization), with accurate `distractorWhyMy` and course-scoped `conceptIds`?
 
 ## Output & Fix Procedure
 
