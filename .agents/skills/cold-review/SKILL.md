@@ -1,0 +1,39 @@
+---
+name: cold-review
+description: >-
+  Cold quality review of ONE finished Linuxtro chapter in a fresh conversation.
+  Checks beginner clarity, inline commands, modern accuracy, broken-state labs,
+  and diagnostic quiz quality without loading other chapters.
+---
+
+# Cold Review Skill (Independent Quality Gate — 1 Chapter Only)
+
+Run in a **brand-new conversation** separate from the session that wrote the chapter. Never review more than one chapter per session.
+
+## Scope (Strict Minimum Context)
+
+Read ONLY:
+1. The target chapter's directory: `content.mdx`, `labs.json`, `quiz.json`, `traces.json`, `meta.json`.
+2. Its 3-line row in `docs/blueprints/<course>.md` (if present).
+3. Targeted CLI check: `npm run content:audit -- --chapter <CODE>`.
+
+Do NOT read other chapters or full docs unless checking a specific rule.
+
+## 5-Point Quality Audit Rubric
+
+1. **Beginner Mental Model:** Can a beginner explain every core concept in their own words without searching outside? Flag jargon dumps or name-only lists.
+2. **Inline Commands While Reading:** Does every actionable concept include its runnable command, flag meanings, and expected output right inside the reading prose?
+3. **Technical & Modern Accuracy:** Flag any outdated book advice, wrong syntax, Linux distro mismatch (must target Rocky Linux 9/10), or unsafe command (`AGENTS.md` §6).
+4. **Lab Diagnosis Quality:** Do labs start from a realistic broken/testable state, verify actual end-state (not trivial `echo`), reveal helpful `traces.json` explanations, and clean up safely?
+5. **Quiz Misconception Quality:** Do quizzes test reasoning and real production traps (not trivial memorization), with accurate `distractorWhyMy` and course-scoped `conceptIds`?
+
+## Output & Fix Procedure
+
+1. List **only concrete defects** (max 10 bullets, with exact file/section). If zero real defects exist, say so and stop.
+2. Fix the concrete defects directly in that chapter's files.
+3. Verify:
+   ```bash
+   npm run content:audit -- --chapter <CODE>
+   npm run typecheck && npm test
+   ```
+4. Commit only that chapter's files (`fix(<course>): harden <CODE> beginner clarity and accuracy`) and stop.

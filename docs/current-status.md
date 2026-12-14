@@ -37,9 +37,9 @@ Then G.9–G.10, then rebuild the three Git exams to ≥3 milestones, then flip 
 
 ```bash
 npm run typecheck
-npm run content:audit 2>&1 | grep -E "git/G\.7|Summary"
+npm run content:audit -- --chapter G.8   # compact 1-chapter check (or --course git)
 npm test
 npm run build
 ```
 
-Use the **targeted** audit per chapter; run the full audit only at a course boundary.
+Use the **targeted** audit per chapter (`--chapter <CODE>`) and workspace skills (`.agents/skills/course-blueprint`, `write-chapter`, `cold-review`); run the full audit only at a course boundary.

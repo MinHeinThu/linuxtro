@@ -764,8 +764,134 @@ export function formatAudit(result: CurriculumAudit): string {
   return lines.join("\n");
 }
 
-export function runAudit(root = process.cwd()): number {
+export interface AuditFilterOptions {
+  courseId?: string;
+  chapterCode?: string;
+}
+
+export function parseAuditArgs(argv: readonly string[]): AuditFilterOptions {
+  const opts: AuditFilterOptions = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--course" && argv[i + 1]) {
+      opts.courseId = argv[++i];
+    } else if (arg.startsWith("--course=")) {
+      opts.courseId = arg.slice("--course=".length);
+    } else if (arg === "--chapter" && argv[i + 1]) {
+      opts.chapterCode = argv[++i];
+    } else if (arg.startsWith("--chapter=")) {
+      opts.chapterCode = arg.slice("--chapter=".length);
+    }
+  }
+  return opts;
+}
+
+function summarizeChapterMetrics(
+  root: string,
+  manifest: CourseManifest,
+  chapter: ChapterEntry
+): string {
+  const files = chapterFiles(root, manifest, chapter);
+  const floors = floorsFor(manifest, chapter);
+  let words = 0;
+  let h3 = 0;
+  let tooltips = 0;
+  if (fs.existsSync(files.content)) {
+    const src = fs.readFileSync(files.content, "utf8");
+    words = countProseWords(src);
+    h3 = countH3Sections(src);
+    tooltips = countTermTooltips(src);
+  }
+  let labs = 0;
+  let steps = 0;
+  if (fs.existsSync(files.labs)) {
+    const parsed = LabsFile.safeParse(readJson(files.labs));
+    if (parsed.success) {
+      labs = parsed.data.length;
+      steps = parsed.data.reduce((a, l) => a + l.steps.length, 0);
+    }
+  }
+  let quizzes = 0;
+  if (fs.existsSync(files.quiz)) {
+    const parsed = QuizFile.safeParse(readJson(files.quiz));
+    if (parsed.success) quizzes = parsed.data.length;
+  }
+  return `${manifest.id}/${chapter.code} (${chapter.level}): ${words}/${floors.words} words · ${h3}/${floors.h3} H3 · ${tooltips}/3 tooltips · ${labs}/${floors.labs} labs (${steps}/${floors.steps} steps) · ${quizzes}/${floors.quizzes} quizzes`;
+}
+
+export function formatFilteredAudit(
+  result: CurriculumAudit,
+  opts: AuditFilterOptions,
+  root = process.cwd()
+): { output: string; hasErrors: boolean } {
+  const matchedCourses = result.courses.filter((c) => {
+    if (opts.courseId && c.manifest.id !== opts.courseId) return false;
+    if (opts.chapterCode) {
+      return c.manifest.chapters.some(
+        (ch) => ch.code.toLowerCase() === opts.chapterCode!.toLowerCase()
+      );
+    }
+    return true;
+  });
+
+  if (matchedCourses.length === 0) {
+    const target = [opts.courseId, opts.chapterCode].filter(Boolean).join("/");
+    return {
+      output: `FAIL [FILTER] No course/chapter matched "${target}".`,
+      hasErrors: true,
+    };
+  }
+
+  const lines: string[] = [];
+  let errorCount = 0;
+  let warnCount = 0;
+
+  for (const course of matchedCourses) {
+    const m = course.manifest;
+    if (opts.chapterCode) {
+      const ch = m.chapters.find(
+        (item) => item.code.toLowerCase() === opts.chapterCode!.toLowerCase()
+      )!;
+      const prefix = `${m.id}/${ch.code}`;
+      lines.push(summarizeChapterMetrics(root, m, ch));
+      const chIssues = course.issues.filter((i) => {
+        const msg = i.message.replace(/^\[legacy\]\s+/, "");
+        return msg.startsWith(`${prefix}:`) || msg.startsWith(`${prefix}/`);
+      });
+      for (const i of chIssues) {
+        if (i.severity === "error") errorCount++;
+        else warnCount++;
+        lines.push(`  ${i.severity === "error" ? "FAIL" : "TODO"} [${i.code}] ${i.message}`);
+      }
+      if (chIssues.length === 0) {
+        lines.push(`  OK   ${prefix}: 0 issues`);
+      }
+    } else {
+      const counts = `${course.chapterCount}/${m.targetChapterCount} chapters · ${course.examCount} exams`;
+      lines.push(`${m.number}. ${m.id} (${m.status}) ${counts}`);
+      for (const i of course.issues) {
+        if (i.severity === "error") errorCount++;
+        else warnCount++;
+        lines.push(`  ${i.severity === "error" ? "FAIL" : "TODO"} [${i.code}] ${i.message}`);
+      }
+    }
+  }
+
+  lines.push(`Summary: ${errorCount} errors · ${warnCount} warnings`);
+  return { output: lines.join("\n"), hasErrors: errorCount > 0 };
+}
+
+export function runAudit(
+  root = process.cwd(),
+  argv: readonly string[] = process.argv.slice(2)
+): number {
+  const opts = parseAuditArgs(argv);
   const result = auditCurriculum(root);
+  if (opts.courseId || opts.chapterCode) {
+    const filtered = formatFilteredAudit(result, opts, root);
+    console.log(filtered.output);
+    return filtered.hasErrors ? 1 : 0;
+  }
   console.log(formatAudit(result));
   return result.issues.some((i) => i.severity === "error") ? 1 : 0;
 }

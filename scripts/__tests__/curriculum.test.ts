@@ -9,6 +9,8 @@ import {
   auditCurriculum,
   auditManifestStructure,
   countProseWords,
+  formatFilteredAudit,
+  parseAuditArgs,
 } from "../audit-curriculum";
 
 function chapter(
@@ -143,5 +145,33 @@ describe("prose word counting", () => {
     const words = countProseWords(mdx);
     expect(words).toBeGreaterThan(5);
     expect(countProseWords("```bash\necho hidden\n```")).toBe(0);
+  });
+});
+
+describe("targeted CLI audit filters", () => {
+  it("parses --course and --chapter flags in both space and equals forms", () => {
+    expect(parseAuditArgs(["--course", "git", "--chapter", "G.8"])).toEqual({
+      courseId: "git",
+      chapterCode: "G.8",
+    });
+    expect(parseAuditArgs(["--course=docker", "--chapter=D.1"])).toEqual({
+      courseId: "docker",
+      chapterCode: "D.1",
+    });
+  });
+
+  it("formats compact chapter-only output including legacy warnings", () => {
+    const result = auditCurriculum();
+    const g7 = formatFilteredAudit(result, { chapterCode: "G.7" });
+    expect(g7.hasErrors).toBe(false);
+    expect(g7.output).toContain("git/G.7");
+    expect(g7.output).toContain("OK   git/G.7: 0 issues");
+
+    const g8 = formatFilteredAudit(result, { chapterCode: "G.8" });
+    expect(g8.output).toContain("git/G.8");
+    expect(g8.output).toContain("LEGACY_WORDS");
+
+    const missing = formatFilteredAudit(result, { chapterCode: "NOPE.99" });
+    expect(missing.hasErrors).toBe(true);
   });
 });
