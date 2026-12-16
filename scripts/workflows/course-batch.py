@@ -24,6 +24,8 @@ course_id = args["course"]
 chapter_codes = args.get("chapters", [])
 mode = args.get("mode", "write")  # "write" | "review"
 run_blueprint = bool(args.get("run_blueprint", False))
+blueprint_scope = args.get("blueprint_scope", "")  # optional e.g. "L.9-L.17"
+is_linux = course_id == "linux"
 
 root = WORKSPACES[0]
 manifest_path = os.path.join(root, "src", "curriculum", f"{course_id}.json")
@@ -46,13 +48,24 @@ log(f"Course: {manifest['number']}. {course_id} ({manifest['status']}) · mode={
 # ── Phase 1: Course Blueprint (sequential, runs once per course) ──
 if run_blueprint or not os.path.exists(blueprint_abs):
     phase(f"Phase 1: Blueprint ({course_id})")
+    scope_note = (
+        f"Scope focus: ONLY chapters {blueprint_scope} (skip earlier chapters to save tokens). "
+        if blueprint_scope
+        else ""
+    )
+    pdf_hint = (
+        f"For PDF books, use `python3 -c \"import fitz; ...\"` to inspect the TOC/headings cleanly rather than loading the entire PDF. "
+        if book.get("kind") == "pdf"
+        else ""
+    )
     bp_result = await agent(
         prompt=(
             f"Read .agents/skills/course-blueprint/SKILL.md and follow it strictly for course '{course_id}'.\n"
             f"Primary book: {book['title']} ({book['edition']} Ed.) at {book['localPath']}.\n"
-            f"Write compact {blueprint_rel} (< 95 lines) covering Beginner->Intermediate->Advanced ramp, "
+            f"{scope_note}{pdf_hint}"
+            f"Write compact {blueprint_rel} (< 95 lines) covering chapter progression, exact book page/section ranges, "
             f"key inline commands, Security-by-Default threats/controls per chapter, and modern corrections "
-            f"for any outdated/incorrect book sections.\n"
+            f"(e.g. Rocky Linux 9/10 / modern tooling) for any outdated book sections.\n"
             f"Commit {blueprint_rel} (and manifest only if changed) with a Conventional Commit, then call finish."
         ),
         schema={"type": "string"},
@@ -101,22 +114,49 @@ def make_worker_prompt(ch):
         if mode == "review"
         else "Author/complete this chapter (both Task A content.mdx/meta.json and Task B labs/traces/quiz)"
     )
+    chapter_files = (
+        "content.mdx, chapter.meta.json, concepts.json, labs.json, traces.json, quiz.json (read checklist.json for ID references)"
+        if is_linux
+        else "content.mdx, meta.json, labs.json, traces.json, quiz.json"
+    )
+    book_read_hint = (
+        f"4. The matching book chapter pages (bookChapter={ch.get('bookChapter')}, sections={sections}) in {book['localPath']} "
+        f"— use `python3 -c \"import fitz; ...\"` to extract ONLY this chapter's pages from the PDF."
+        if book.get("kind") == "pdf"
+        else f"4. The matching book chapter slice (bookChapter={ch.get('bookChapter')}, sections={sections}) in {book['localPath']}"
+    )
+    linux_specific = (
+        f"\nLINUX-SPECIFIC PRESERVATION & QUALITY RULES:\n"
+        f"- NEVER remove or rename existing MDX imports/components (`Chapter*HeroScenes`, 2D/3D scene components, `SectionRef`, `BeyondBook`, `Warning`, `TermTooltip`) or edit `scenes*.tsx` / `Chapter*View.tsx`.\n"
+        f"- NEVER delete or rename existing concept IDs, lab IDs, or quiz IDs (they are referenced by `checklist.json` and tests); deepen/upgrade existing items and append new ones cleanly.\n"
+        f"- Deepen thin 1-2 sentence sections into genuine beginner-friendly Burmese mental models with inline runnable commands + flag breakdowns + realistic/representative output walkthroughs while reading, faithful to *How Linux Works* (3rd Ed.) plus Rocky Linux 9/10 notes inside `<BeyondBook>` where helpful.\n"
+        f"- Register any new Linux concept IDs directly in `{ch_dir}/concepts.json` and return `newConcepts: []` (Linux does NOT use `src/courses/concepts.ts`).\n"
+        f"- Hard safety: no real block devices, no host `/etc/fstab` or persistent `/etc/systemd/system/` writes, no `losetup -D`, never fabricate `capturedOn` (keep simulated/pending markers honest).\n"
+        if is_linux
+        else ""
+    )
+    concept_isolation_rule = (
+        f"- Keep all concept edits strictly inside `{ch_dir}/concepts.json` and return `newConcepts: []`."
+        if is_linux
+        else f"- You MAY read src/courses/concepts.ts to reuse existing concept IDs; return any NEW concept IDs you used in quiz.json via the `newConcepts` array in `finish`."
+    )
     return (
         f"{action} for ONLY chapter {code} ({title}, {level}) in course '{course_id}'.\n\n"
         f"Read ONLY:\n"
         f"1. {skill_path}\n"
         f"2. The row for {code} in {blueprint_rel}\n"
-        f"3. Existing files inside {ch_dir}/ (content.mdx, meta.json, labs.json, traces.json, quiz.json)\n"
-        f"4. The matching book chapter slice (bookChapter={ch.get('bookChapter')}, sections={sections}) in {book['localPath']}\n\n"
+        f"3. Existing files inside {ch_dir}/ ({chapter_files})\n"
+        f"{book_read_hint}\n\n"
         f"Mandatory quality standards:\n"
         f"- Beginner-first Burmese mental models with inline runnable commands + flag explanations + expected outputs directly inside reading sections.\n"
-        f"- Security-by-Default: dedicated security pitfalls subsection + >=1 security hardening lab step + >=1 security quiz question.\n"
-        f"- Preserve valid existing content; deepen/fix rather than deleting.\n\n"
+        f"- Security-by-Default: dedicated security pitfalls & hardening subsection + >=1 security hardening lab step + >=1 security quiz question.\n"
+        f"- Preserve valid existing content; deepen/fix rather than deleting.\n"
+        f"{linux_specific}\n"
         f"STRICT PARALLEL ISOLATION RULES (DO NOT VIOLATE):\n"
         f"- Edit ONLY files inside {ch_dir}/.\n"
         f"- DO NOT edit src/courses/concepts.ts, docs/current-status.md, src/curriculum/*.json, or any other chapter.\n"
         f"- DO NOT run git add or git commit (Phase 3 will commit safely after all parallel workers finish).\n"
-        f"- You MAY read src/courses/concepts.ts to reuse existing concept IDs; return any NEW concept IDs you used in quiz.json via the `newConcepts` array in `finish`.\n"
+        f"{concept_isolation_rule}\n"
         f"- Run `npm run content:audit -- --chapter {code}` to check word/H3/tooltip/lab/quiz floors before calling `finish`."
     )
 
@@ -138,17 +178,22 @@ if selected:
     # ── Phase 3: Sequential Aggregator (concepts.ts + full validation + commits) ──
     phase(f"Phase 3: Merge, Validate & Commit ({course_id})")
     payload = json.dumps(worker_results, ensure_ascii=False, indent=2)
+    concept_step = (
+        "1. Linux stores concepts per chapter in each chapter's own `concepts.json`; verify no changes are needed in `src/courses/concepts.ts`."
+        if is_linux
+        else f"1. If any worker returned `newConcepts` not yet present in `src/courses/concepts.ts`, register them cleanly under course '{course_id}' in `src/courses/concepts.ts`."
+    )
     agg_result = await agent(
         prompt=(
             f"All parallel chapter workers for course '{course_id}' ({', '.join(chapter_codes)}) have finished editing their own directories.\n\n"
             f"Worker outputs:\n{payload}\n\n"
             f"Your sequential integration tasks:\n"
-            f"1. If any worker returned `newConcepts` not yet present in `src/courses/concepts.ts`, register them cleanly under course '{course_id}' in `src/courses/concepts.ts`.\n"
+            f"{concept_step}\n"
             f"2. Run targeted audits for each chapter: "
             + " && ".join(f"npm run content:audit -- --chapter {c}" for c in chapter_codes)
             + "\n"
-            f"3. Run `npm run typecheck && npm test` (and fix any concept/schema/TS issues introduced by the batch).\n"
-            f"4. Update `docs/current-status.md` concisely with the completed batch.\n"
+            f"3. Run `npm run typecheck && npm run test:content && npm test && npm run build` (and fix any concept/schema/TS/MDX issues introduced by the batch).\n"
+            f"4. Update `docs/current-status.md` concisely with the completed batch (preserve Git progress notes untouched).\n"
             f"5. Create clean Conventional Commits (explicit `git add` per chapter directory + shared files; never `git add .`).\n"
             f"6. Return a concise markdown summary table of each chapter's final metrics and commit hashes via `finish`."
         ),
