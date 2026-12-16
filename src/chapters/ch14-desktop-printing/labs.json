@@ -95,7 +95,7 @@
         "gate": {
           "validator": "regex:MODE=(WAYLAND|X11|HEADLESS)",
           "failHintMy": "Session mode ကို မှန်ကန်စွာ ခွဲခြားထုတ်ပေးရမည်။",
-          "passTraceMy": "Gate pass — Graphical apps များသည် `$WAYLAND_DISPLAY` (`wayland-0`) နှင့် `$DISPLAY` (`:0`) environment variables များကို စစ်၍ Wayland compositor သို့ Xorg server နှင့် ချိတ်ဆက်သည်။"
+          "passTraceMy": "Gate pass — Graphical apps များသည် `$WAYLAND_DISPLAY` (`wayland-0`) ကို ဦးစွာစစ်ပြီး မရှိမှ `$DISPLAY` (`:0`) ကို စစ်၍ Wayland compositor သို့ Xorg server နှင့် ချိတ်ဆက်သည်။"
         }
       }
     ]
@@ -148,7 +148,7 @@
   },
   {
     "id": "L14.4",
-    "titleMy": "D-Bus System Bus Introspection (busctl introspect org.freedesktop.hostname1)",
+    "titleMy": "D-Bus System Bus Introspection (busctl get-property org.freedesktop.hostname1)",
     "sectionRefs": [
       "14.5.1",
       "14.5.2"
@@ -175,7 +175,7 @@
             "hintMy": "D-Bus property response ထဲတွင် Linux (Rocky Linux) ပါဝင်ရမည်။"
           }
         ],
-        "traceId": "trace.ch14.dbus-system",
+        "traceId": "trace.ch14.dbus-introspect",
         "animation": {
           "scene": "DbusHub",
           "phases": [
@@ -190,18 +190,19 @@
         "gate": {
           "validator": "contains:Linux",
           "failHintMy": "D-Bus property response ထဲတွင် Linux (Rocky Linux) ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — `dbus-daemon --system` (သို့ Rocky Linux တွင် `dbus-broker`) သည် `/run/dbus/system_bus_socket` Unix domain socket တွင် listen လုပ်၍ `systemd`, `udev`, `NetworkManager` တို့ကြား IPC messages ပို့ပေးသည်။"
+          "passTraceMy": "Gate pass — `busctl get-property` သည် System D-Bus မှတစ်ဆင့် `systemd-hostnamed` ထံ RPC call ပို့၍ OS metadata ကို တိုက်ရိုက်ပြန်ယူပေးသည်။"
         }
       }
     ]
   },
   {
     "id": "L14.5",
-    "titleMy": "CUPS / IPP (Port 631) နှင့် Print Spool Service Readiness Audit",
+    "titleMy": "CUPS / IPP (TCP/UDP Port 631) နှင့် Print Spool Service Readiness Audit",
     "sectionRefs": [
       "14.6",
       "14.6.1",
-      "14.6.2"
+      "14.6.2",
+      "14.13"
     ],
     "tier": "A",
     "requires": [
@@ -211,13 +212,13 @@
     "steps": [
       {
         "id": "L14.5.1",
-        "titleMy": "CUPS Service (cupsd) နှင့် Port 631 IPP Status ကို Rocky Linux တွင် စစ်ဆေးပါ",
+        "titleMy": "CUPS Service (cupsd / cups-browsed) နှင့် TCP/UDP Port 631 IPP Exposure ကို စစ်ဆေးပါ",
         "setup": "true",
-        "command": "systemctl list-unit-files 'cups*' --no-pager 2>/dev/null; ss -tlnp 2>/dev/null | grep ':631 ' || echo 'CUPS_NOT_LISTENING_631'",
+        "command": "systemctl list-unit-files 'cups*' --no-pager 2>/dev/null; ss -tulnp 2>/dev/null | grep ':631 ' || echo 'CUPS_NOT_LISTENING_631'",
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "Minimal Rocky Linux VM တွင် CUPS မသွင်းရသေးပါက port 631 listen မလုပ်သဖြင့် ဘာထွက်မည်နည်း။",
+        "predictPromptMy": "Minimal Rocky Linux VM တွင် CUPS နှင့် `cups-browsed` မသွင်း/မဖွင့်ထားပါက TCP/UDP port 631 listen မလုပ်သဖြင့် ဘာထွက်မည်နည်း။",
         "expect": [
           {
             "kind": "regex",
@@ -225,7 +226,7 @@
             "hintMy": "Port 631 listen status သို့ not listening message ထွက်ရမည်။"
           }
         ],
-        "traceId": "trace.ch14.dbus-system",
+        "traceId": "trace.ch14.cups-audit",
         "animation": {
           "scene": "PrintPipeline",
           "phases": [
@@ -239,12 +240,13 @@
         "gate": {
           "validator": "regex:(:631|CUPS_NOT_LISTENING_631)",
           "failHintMy": "Port 631 listen status သို့ not listening message ထွက်ရမည်။",
-          "passTraceMy": "Gate pass — `dbus-daemon --system` (သို့ Rocky Linux တွင် `dbus-broker`) သည် `/run/dbus/system_bus_socket` Unix domain socket တွင် listen လုပ်၍ `systemd`, `udev`, `NetworkManager` တို့ကြား IPC messages ပို့ပေးသည်။"
+          "passTraceMy": "Gate pass — CUPS (`cupsd` TCP 631) နှင့် `cups-browsed` (UDP 631) listener state ကို စစ်ဆေးပြီး Headless server တွင် port 631 exposure မရှိကြောင်း အတည်ပြုနိုင်ပြီ။"
         }
       },
       {
         "id": "L14.5.2",
-        "titleMy": "CUPS client tool နှင့် scheduler readiness ကို စစ်ဆေးခြင်း",
+        "titleMy": "CUPS client tool (`lpstat`) နှင့် scheduler readiness ကို စစ်ဆေးခြင်း",
+        "setup": "true",
         "command": "printf 'LPSTAT=%s\\n' \"$(command -v lpstat >/dev/null && echo yes || echo no)\"; command -v lpstat >/dev/null && lpstat -r 2>&1 || echo CUPS_CLIENT_MISSING",
         "runAs": "user",
         "risk": "safe",
@@ -260,9 +262,9 @@
         "gate": {
           "validator": "regex:(LPSTAT=yes|CUPS_CLIENT_MISSING)",
           "failHintMy": "LPSTAT=yes သို့မဟုတ် CUPS_CLIENT_MISSING မတွေ့ရပါ။",
-          "passTraceMy": "Gate pass — CUPS client (`lpstat`) ရှိ/မရှိ နှင့် scheduler state ကို စစ်ဆေးပြီးပါပြီ။"
+          "passTraceMy": "Gate pass — CUPS client (`lpstat`) ရှိ/မရှိ နှင့် IPP scheduler state ကို စစ်ဆေးပြီးပါပြီ။"
         },
-        "traceId": "trace.ch14.dbus-system",
+        "traceId": "trace.ch14.cups-audit",
         "animation": {
           "scene": "PrintPipeline",
           "phases": [
@@ -278,12 +280,13 @@
   },
   {
     "id": "L14.6",
-    "titleMy": "Xorg -nolisten tcp & Graphical Target Audit (Headless VM Safe)",
+    "titleMy": "Headless Security Audit: Graphical Target နှင့် Xorg -nolisten tcp (Port 6000)",
     "sectionRefs": [
       "14.4.1",
       "14.4.2",
       "14.1.6",
-      "14.7"
+      "14.7",
+      "14.13"
     ],
     "tier": "A",
     "requires": [
@@ -293,7 +296,7 @@
     "steps": [
       {
         "id": "L14.6.1",
-        "titleMy": "systemd Default Target (multi-user vs graphical) နှင့် TCP Port 6000 ပိတ်ထားမှုကို စစ်ဆေးပါ",
+        "titleMy": "systemd Default Target (`multi-user.target`) နှင့် Unencrypted X11 TCP Port 6000 ပိတ်ထားမှုကို စစ်ဆေးပါ",
         "setup": "true",
         "command": "echo \"TARGET=$(systemctl get-default)\" && (ss -tln | grep ':6000 ' || echo 'X11_TCP_6000_CLOSED')",
         "runAs": "user",
@@ -312,7 +315,7 @@
             "hintMy": "Insecure X11 TCP port 6000 ပိတ်ထားရမည်။"
           }
         ],
-        "traceId": "trace.ch14.display-check",
+        "traceId": "trace.ch14.headless-security",
         "animation": {
           "scene": "XVsWaylandArch",
           "phases": [
@@ -326,13 +329,14 @@
         "beyondBook": false,
         "gate": {
           "validator": "contains:TARGET=;contains:X11_TCP_6000_CLOSED",
-          "failHintMy": "systemd default target ကို ပြသရမည်။",
-          "passTraceMy": "Gate pass — Graphical apps များသည် `$WAYLAND_DISPLAY` (`wayland-0`) နှင့် `$DISPLAY` (`:0`) environment variables များကို စစ်၍ Wayland compositor သို့ Xorg server နှင့် ချိတ်ဆက်သည်။"
+          "failHintMy": "systemd default target နှင့် X11_TCP_6000_CLOSED ကို ပြသရမည်။",
+          "passTraceMy": "Gate pass — Headless server default target ကို စစ်ဆေးပြီး unencrypted X11 TCP port 6000 ပိတ်ထားကြောင်း (`-nolisten tcp` / no Xorg) အတည်ပြုပြီးပါပြီ။"
         }
       },
       {
         "id": "L14.6.2",
         "titleMy": "Graphical session type နှင့် Wayland/X11 environment ကို စစ်ဆေးခြင်း",
+        "setup": "true",
         "command": "printf 'SESSION_TYPE=%s DISPLAY=%s WAYLAND_DISPLAY=%s\\n' \"${XDG_SESSION_TYPE:-none}\" \"${DISPLAY:-none}\" \"${WAYLAND_DISPLAY:-none}\"",
         "runAs": "user",
         "risk": "safe",
@@ -362,6 +366,297 @@
         "cleanup": [],
         "capturedOn": "Rocky Linux 9/10 (simulated-only; headless VM)",
         "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L14.7",
+    "kind": "guided-build",
+    "titleMy": "Part 1 (Guided Build): Hardened CUPS Config, PostScript Filter Pipeline နှင့် Desktop Audit Script တည်ဆောက်ခြင်း",
+    "scenarioMy": "Rocky Linux 9/10 host ကို မထိခိုက်စေဘဲ isolated sandbox (`/tmp/lt_ch14_build`) အတွင်း (၁) localhost-only hardened `cupsd.conf` / `cups-browsed.conf` နှင့် `0700` XDG runtime directory တည်ဆောက်ခြင်း၊ (၂) executable PostScript print filter ရေး၍ sample spool job ကို `%!PS-Adobe-3.0` ပြောင်းစမ်းခြင်း၊ (၃) Wayland-first session နှင့် hardening validator script ရေး၍ စမ်းသပ်ခြင်း၊ (၄) sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ခြင်းတို့ကို အဆင့်ဆင့် လက်တွေ့တည်ဆောက်ပါ။",
+    "sectionRefs": [
+      "14.2",
+      "14.6.1",
+      "14.6.2",
+      "14.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L14.7.1",
+        "titleMy": "Step 1: Isolated Sandbox တွင် Hardened CUPS Config (`localhost:631`, `Browsing Off`) နှင့် `0700` Runtime Dir ဖန်တီးပါ",
+        "setup": "rm -rf /tmp/lt_ch14_build",
+        "command": "mkdir -p /tmp/lt_ch14_build/{etc,filters,spool,runtime} && chmod 700 /tmp/lt_ch14_build/runtime && cat <<'EOF' > /tmp/lt_ch14_build/etc/cupsd.conf\nListen localhost:631\nBrowsing Off\nWebInterface No\nDefaultAuthType Basic\nEOF\ncat <<'EOF' > /tmp/lt_ch14_build/etc/cups-browsed.conf\nBrowseRemoteProtocols none\nEOF\necho \"RUNTIME_MODE=$(stat -c '%a' /tmp/lt_ch14_build/runtime)\" && grep -E '^(Listen|Browsing)' /tmp/lt_ch14_build/etc/cupsd.conf",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`cupsd.conf` ကို `Listen localhost:631` နှင့် `Browsing Off` ရေးပြီး `runtime` directory ကို `chmod 700` သတ်မှတ်လိုက်ပါက ဘာ output ထွက်မည်နည်း။",
+        "stateCarryOverMy": "ဤအဆင့်တွင် ဖန်တီးထားသော `/tmp/lt_ch14_build` sandbox နှင့် hardened config ဖိုင်များကို Step 2 ရှိ print filter pipeline တည်ဆောက်ရာတွင် ဆက်လက်အသုံးပြုပါမည်။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "RUNTIME_MODE=700",
+            "hintMy": "XDG runtime directory သည် user-only permission 700 ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "Listen localhost:631",
+            "hintMy": "CUPS listener သည် localhost:631 တွင်သာ bind လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "Browsing Off",
+            "hintMy": "CUPS network browsing ကို ပိတ်ထားရမည်။"
+          }
+        ],
+        "traceId": "trace.ch14.guided-build",
+        "animation": {
+          "scene": "PrintPipeline",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (simulated-only; isolated /tmp sandbox)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:RUNTIME_MODE=700;contains:Listen localhost:631;contains:Browsing Off",
+          "failHintMy": "RUNTIME_MODE=700, Listen localhost:631 နှင့် Browsing Off ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Localhost-only hardened CUPS config နှင့် 0700 runtime directory ကို sandbox အတွင်း အောင်မြင်စွာ တည်ဆောက်ပြီးပါပြီ။"
+        }
+      },
+      {
+        "id": "L14.7.2",
+        "titleMy": "Step 2: Executable Text-to-PostScript Print Filter ရေး၍ Sample Spool Job ကို Convert စမ်းသပ်ပါ",
+        "setup": "test -d /tmp/lt_ch14_build/filters",
+        "command": "cat <<'EOF' > /tmp/lt_ch14_build/filters/text-to-ps\n#!/usr/bin/env bash\nset -euo pipefail\nINPUT=\"${1:-/dev/stdin}\"\nprintf '%%!PS-Adobe-3.0\\n%%%%Creator: lt-cups-filter\\n/Courier findfont 12 scalefont setfont\\n72 720 moveto\\n'\nsed 's/[()\\\\]/\\\\&/g; s/.*/(&) show 0 -14 rmoveto/' \"$INPUT\"\nprintf 'showpage\\n%%%%EOF\\n'\nEOF\nchmod 755 /tmp/lt_ch14_build/filters/text-to-ps && printf 'Rocky Linux 9 Print Pipeline Test\\n' > /tmp/lt_ch14_build/spool/job01.txt && /tmp/lt_ch14_build/filters/text-to-ps /tmp/lt_ch14_build/spool/job01.txt > /tmp/lt_ch14_build/spool/job01.ps && head -n 2 /tmp/lt_ch14_build/spool/job01.ps && tail -n 2 /tmp/lt_ch14_build/spool/job01.ps",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Plain text job ကို CUPS-style filter script ဖြတ်လိုက်သည့်အခါ အစနှင့်အဆုံးတွင် PostScript markers (`%!PS-Adobe-3.0` နှင့် `showpage`) ပေါ်လာမည်လား။",
+        "stateCarryOverMy": "Step 1 မှ sandbox ထဲတွင် ဖန်တီးလိုက်သော `filters/text-to-ps` နှင့် `spool/job01.ps` ကို Step 3 ရှိ end-to-end desktop/print validator script က ဆက်လက်စစ်ဆေးပါမည်။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "%!PS-Adobe-3.0",
+            "hintMy": "Valid PostScript header `%!PS-Adobe-3.0` ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "showpage",
+            "hintMy": "PostScript page render command `showpage` ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch14.guided-build",
+        "animation": {
+          "scene": "PrintPipeline",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (simulated-only; isolated /tmp sandbox)",
+        "beyondBook": false,
+        "gate": {
+          "validator": "contains:%!PS-Adobe-3.0;contains:showpage",
+          "failHintMy": "Output တွင် %!PS-Adobe-3.0 နှင့် showpage ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Plain text input ကို PostScript program (`%!PS-Adobe-3.0` ... `showpage`) အဖြစ် ပြောင်းပေးသော CUPS print filter stage ကို လက်တွေ့တည်ဆောက် စမ်းသပ်ပြီးပါပြီ။"
+        }
+      },
+      {
+        "id": "L14.7.3",
+        "titleMy": "Step 3: Wayland-First Session Detector & CUPS Security Validator Script ရေး၍ တွဲစမ်းပါ",
+        "setup": "test -f /tmp/lt_ch14_build/spool/job01.ps",
+        "command": "cat <<'EOF' > /tmp/lt_ch14_build/check-desktop-stack.sh\n#!/usr/bin/env bash\nset -euo pipefail\nBASE=\"/tmp/lt_ch14_build\"\nif [ -n \"${WAYLAND_DISPLAY:-}\" ]; then echo \"DISPLAY_MODE=WAYLAND\"; elif [ -n \"${DISPLAY:-}\" ]; then echo \"DISPLAY_MODE=X11\"; else echo \"DISPLAY_MODE=HEADLESS\"; fi\ngrep -qx 'Listen localhost:631' \"$BASE/etc/cupsd.conf\" && ! grep -q '0.0.0.0:631' \"$BASE/etc/cupsd.conf\" && echo \"CUPS_BIND=HARDENED\"\ngrep -qx 'BrowseRemoteProtocols none' \"$BASE/etc/cups-browsed.conf\" && echo \"BROWSED=DISABLED\"\n[ \"$(stat -c '%a' \"$BASE/runtime\")\" = \"700\" ] && grep -q '^%!PS-Adobe-3.0' \"$BASE/spool/job01.ps\" && echo \"STACK_BUILD_OK\"\nEOF\nchmod 755 /tmp/lt_ch14_build/check-desktop-stack.sh && WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 /tmp/lt_ch14_build/check-desktop-stack.sh",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`WAYLAND_DISPLAY=wayland-0` နှင့် `DISPLAY=:0` နှစ်ခုလုံး တစ်ပြိုင်နက် သတ်မှတ်ထားသော Wayland+Xwayland session တွင် script က `DISPLAY_MODE=WAYLAND` ဟု မှန်ကန်စွာ ပြမည်လား။",
+        "stateCarryOverMy": "Step 1–3 တွင် တည်ဆောက်ခဲ့သော artifacts အားလုံး (`STACK_BUILD_OK`) အတည်ပြုပြီးဖြစ်၍ Step 4 တွင် sandbox ကို အပြီးသတ် ဖျက်သိမ်းပါမည်။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DISPLAY_MODE=WAYLAND",
+            "hintMy": "Wayland+Xwayland တွဲရှိချိန် `$WAYLAND_DISPLAY` ကို ဦးစားပေး၍ WAYLAND ထွက်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CUPS_BIND=HARDENED",
+            "hintMy": "CUPS localhost binding စစ်ဆေးမှု အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STACK_BUILD_OK",
+            "hintMy": "Runtime permission နှင့် PostScript job စစ်ဆေးမှု အားလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch14.guided-build",
+        "animation": {
+          "scene": "XVsWaylandArch",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (simulated-only; isolated /tmp sandbox)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:DISPLAY_MODE=WAYLAND;contains:CUPS_BIND=HARDENED;contains:STACK_BUILD_OK",
+          "failHintMy": "DISPLAY_MODE=WAYLAND, CUPS_BIND=HARDENED နှင့် STACK_BUILD_OK ထွက်ရမည်။",
+          "passTraceMy": "Gate pass — Wayland-first detection, hardened CUPS config နှင့် PostScript filter artifacts အားလုံး ချိတ်ဆက်အလုပ်လုပ်ကြောင်း အတည်ပြုပြီးပါပြီ။"
+        }
+      },
+      {
+        "id": "L14.7.4",
+        "titleMy": "Step 4: Sandbox Teardown လုပ်၍ Clean End-State ကို အတည်ပြုပါ",
+        "setup": "test -d /tmp/lt_ch14_build",
+        "command": "rm -rf /tmp/lt_ch14_build && [ ! -e /tmp/lt_ch14_build ] && echo 'CLEANUP_OK'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`/tmp/lt_ch14_build` sandbox ကို ဖျက်ပြီးနောက် `CLEANUP_OK` ထွက်၍ host တွင် ယာယီဖိုင် မကျန်တော့ကြောင်း အတည်ပြုနိုင်မည်လား။",
+        "stateCarryOverMy": "Guided Build ပြီးဆုံးပြီး `/tmp/lt_ch14_build` sandbox ကို လုံးဝ သန့်ရှင်းဖျက်သိမ်းပြီးဖြစ်သည်။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CLEANUP_OK",
+            "hintMy": "Sandbox directory ဖျက်သိမ်းပြီးကြောင်း `CLEANUP_OK` ထွက်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch14.guided-build",
+        "animation": {
+          "scene": "PrintPipeline",
+          "phases": [
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch14_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (simulated-only; isolated /tmp sandbox)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:CLEANUP_OK",
+          "failHintMy": "/tmp/lt_ch14_build ဖျက်သိမ်းပြီး CLEANUP_OK ထွက်ရမည်။",
+          "passTraceMy": "Gate pass — Sandbox teardown အောင်မြင်ပြီး host filesystem သန့်ရှင်းစွာ ကျန်ရှိနေပါပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L14.8",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident 1): Exposed CUPS Port 631 RCE Surface နှင့် ပျက်နေသော Print Filter ပြင်ဆင်ခြင်း",
+    "scenarioMy": "Rocky Linux print-relay sandbox (`/tmp/lt_ch14_cups_inc`) တွင် security audit failure ၂ ခုနှင့် print pipeline failure ၁ ခု တစ်ပြိုင်နက် ဖြစ်ပွားနေသည်— (၁) `cupsd.conf` သည် `Listen 0.0.0.0:631` နှင့် `Browsing On` ဖွင့်ထား၍ network-wide IPP exposure ဖြစ်နေသည်၊ (၂) `cups-browsed.conf` တွင် `BrowseRemoteProtocols dnssd cups` ဖွင့်ထား၍ remote printer injection (CVE-2024-47176) အန္တရာယ်ရှိနေသည်၊ (၃) `filters/text-to-ps` သည် execute bit မရှိသည့်အပြင် invalid PostScript header (`%!BROKEN`) ထုတ်နေ၍ spool job fail နေသည်။ အဖြေမကြည့်ဘဲ fault ၃ ခုလုံးကို ကိုယ်တိုင်စစ်ဆေးပြင်ဆင်ပြီး verifyCommand ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "14.6.1",
+      "14.6.2",
+      "14.10",
+      "14.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L14.8.1",
+        "titleMy": "CUPS Localhost Hardening, `cups-browsed` ပိတ်ခြင်း နှင့် Print Filter Fault ၃ ခုလုံးကို ပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_ch14_cups_inc && mkdir -p /tmp/lt_ch14_cups_inc/{filters,spool} && printf 'Listen 0.0.0.0:631\\nBrowsing On\\nWebInterface Yes\\n' > /tmp/lt_ch14_cups_inc/cupsd.conf && printf 'BrowseRemoteProtocols dnssd cups\\n' > /tmp/lt_ch14_cups_inc/cups-browsed.conf && printf '#!/usr/bin/env bash\\necho \"%%!BROKEN\"\\ncat \"$1\"\\n' > /tmp/lt_ch14_cups_inc/filters/text-to-ps && chmod 644 /tmp/lt_ch14_cups_inc/filters/text-to-ps && printf 'Invoice #1042 - Rocky Print Test\\n' > /tmp/lt_ch14_cups_inc/spool/invoice.txt",
+        "command": "sed -i -e 's/^Listen 0\\.0\\.0\\.0:631$/Listen localhost:631/' -e 's/^Browsing On$/Browsing Off/' -e 's/^WebInterface Yes$/WebInterface No/' /tmp/lt_ch14_cups_inc/cupsd.conf && printf 'BrowseRemoteProtocols none\\n' > /tmp/lt_ch14_cups_inc/cups-browsed.conf && sed -i 's/%!BROKEN/%!PS-Adobe-3.0/' /tmp/lt_ch14_cups_inc/filters/text-to-ps && chmod 755 /tmp/lt_ch14_cups_inc/filters/text-to-ps",
+        "verifyCommand": "BASE=/tmp/lt_ch14_cups_inc; grep -qx 'Listen localhost:631' \"$BASE/cupsd.conf\" && ! grep -q '0.0.0.0:631' \"$BASE/cupsd.conf\" && grep -qx 'Browsing Off' \"$BASE/cupsd.conf\" && grep -qx 'BrowseRemoteProtocols none' \"$BASE/cups-browsed.conf\" && test -x \"$BASE/filters/text-to-ps\" && \"$BASE/filters/text-to-ps\" \"$BASE/spool/invoice.txt\" | grep -q '^%!PS-Adobe-3.0' && echo 'CUPS_INCIDENT_RESOLVED' || echo 'CUPS_INCIDENT_STILL_BROKEN'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Fault ၃ ခု (`cupsd.conf`, `cups-browsed.conf`, `filters/text-to-ps`) လုံးကို ပြင်ဆင်ပြီးပါက read-only `verifyCommand` က ဘာ status ထုတ်ပေးမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CUPS_INCIDENT_RESOLVED",
+            "hintMy": "cupsd.conf တွင် Listen localhost:631 & Browsing Off, cups-browsed.conf တွင် BrowseRemoteProtocols none, နှင့် executable text-to-ps မှ %!PS-Adobe-3.0 ထွက်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch14.cups-incident",
+        "animation": {
+          "scene": "PrintPipeline",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch14_cups_inc"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (simulated-only; isolated /tmp sandbox)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:CUPS_INCIDENT_RESOLVED",
+          "failHintMy": "Fault ၃ ခုအနက် တစ်ခုကျန်နေသေးသည် — cupsd.conf, cups-browsed.conf နှင့် filters/text-to-ps permission/header ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — CUPS localhost binding, cups-browsed remote discovery disable, နှင့် executable PostScript print filter အားလုံး end-state စစ်ဆေးမှု အောင်မြင်ပါပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L14.9",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident 2): X11 TCP Exposure, Wildcard D-Bus Policy နှင့် Wayland Session Bug ပြင်ဆင်ခြင်း",
+    "scenarioMy": "Workstation config sandbox (`/tmp/lt_ch14_desk_inc`) တွင် လုံခြုံရေးနှင့် session detection ပြဿနာ ၃ ခု ပေါင်းဖြစ်နေသည်— (၁) `xserverrc` သည် Xorg ကို `-listen tcp` ဖြင့် run ထား၍ unencrypted TCP port 6000 ပွင့်နေသည်၊ (၂) `dbus-app.conf` တွင် `<allow send_destination=\"*\"/>` wildcard policy ဖွင့်ထား၍ least-privilege ချိုးဖောက်နေသည်၊ (၃) `session-env.sh` သည် `$DISPLAY` ကို `$WAYLAND_DISPLAY` ထက် အရင်စစ်မိနေ၍ Wayland+Xwayland session ကို `X11` ဟု မှားပြနေပြီး `runtime` directory မှာ world-writable (`0777`) ဖြစ်နေသည်။ Fault ၃ ခုလုံးကို ကိုယ်တိုင်ပြင်ဆင်ပြီး verifyCommand ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "14.2",
+      "14.4.2",
+      "14.9",
+      "14.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L14.9.1",
+        "titleMy": "X11 `-nolisten tcp`, Least-Privilege D-Bus Policy, `0700` Runtime Dir နှင့် Wayland-First Detection ပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_ch14_desk_inc && mkdir -p /tmp/lt_ch14_desk_inc/runtime && chmod 777 /tmp/lt_ch14_desk_inc/runtime && printf 'exec /usr/libexec/Xorg :0 -listen tcp vt7\\n' > /tmp/lt_ch14_desk_inc/xserverrc && cat <<'EOF' > /tmp/lt_ch14_desk_inc/dbus-app.conf\n<busconfig>\n  <policy context=\"default\">\n    <allow send_destination=\"*\"/>\n  </policy>\n</busconfig>\nEOF\ncat <<'EOF' > /tmp/lt_ch14_desk_inc/session-env.sh\n#!/usr/bin/env bash\nif [ -n \"${DISPLAY:-}\" ]; then echo \"X11\"; elif [ -n \"${WAYLAND_DISPLAY:-}\" ]; then echo \"WAYLAND\"; else echo \"HEADLESS\"; fi\nEOF\nchmod 755 /tmp/lt_ch14_desk_inc/session-env.sh",
+        "command": "sed -i 's/-listen tcp/-nolisten tcp/' /tmp/lt_ch14_desk_inc/xserverrc && cat <<'EOF' > /tmp/lt_ch14_desk_inc/dbus-app.conf\n<busconfig>\n  <policy context=\"default\">\n    <deny send_destination=\"*\"/>\n    <allow send_destination=\"org.freedesktop.Notifications\"/>\n  </policy>\n</busconfig>\nEOF\nchmod 700 /tmp/lt_ch14_desk_inc/runtime && cat <<'EOF' > /tmp/lt_ch14_desk_inc/session-env.sh\n#!/usr/bin/env bash\nif [ -n \"${WAYLAND_DISPLAY:-}\" ]; then echo \"WAYLAND\"; elif [ -n \"${DISPLAY:-}\" ]; then echo \"X11\"; else echo \"HEADLESS\"; fi\nEOF\nchmod 755 /tmp/lt_ch14_desk_inc/session-env.sh",
+        "verifyCommand": "BASE=/tmp/lt_ch14_desk_inc; grep -q -- '-nolisten tcp' \"$BASE/xserverrc\" && ! grep -q -- '-listen tcp' \"$BASE/xserverrc\" && grep -q '<deny send_destination=\"\\*\"/>' \"$BASE/dbus-app.conf\" && ! grep -q '<allow send_destination=\"\\*\"/>' \"$BASE/dbus-app.conf\" && grep -q 'org.freedesktop.Notifications' \"$BASE/dbus-app.conf\" && [ \"$(stat -c '%a' \"$BASE/runtime\")\" = \"700\" ] && [ \"$(WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 bash \"$BASE/session-env.sh\")\" = \"WAYLAND\" ] && echo 'DESKTOP_INCIDENT_RESOLVED' || echo 'DESKTOP_INCIDENT_STILL_BROKEN'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Xorg `-nolisten tcp`, D-Bus least-privilege policy, `runtime` mode `700`, နှင့် Wayland-first detection အားလုံး ပြင်ပြီးပါက `verifyCommand` ဘာထုတ်ပေးမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DESKTOP_INCIDENT_RESOLVED",
+            "hintMy": "xserverrc တွင် -nolisten tcp, dbus-app.conf တွင် default deny + Notifications allow, runtime mode 700, နှင့် session-env.sh မှ WAYLAND ထွက်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch14.desktop-incident",
+        "animation": {
+          "scene": "DbusHub",
+          "phases": [
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch14_desk_inc"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (simulated-only; isolated /tmp sandbox)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:DESKTOP_INCIDENT_RESOLVED",
+          "failHintMy": "Fault တစ်ခုခု ကျန်နေသေးသည် — xserverrc, dbus-app.conf, runtime permission (700), နှင့် session-env.sh စစ်ဆေးမှုအစဉ်ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — X11 TCP port 6000 ပိတ်ခြင်း၊ D-Bus least-privilege policy၊ 0700 runtime directory နှင့် Wayland-first session detection အားလုံး အောင်မြင်စွာ ပြင်ဆင်ပြီးပါပြီ။"
+        }
       }
     ]
   }

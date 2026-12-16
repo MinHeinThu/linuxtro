@@ -14,6 +14,20 @@
     ]
   },
   {
+    "id": "trace.ch14.dbus-introspect",
+    "command": "busctl get-property org.freedesktop.hostname1 /org/freedesktop/hostname1 org.freedesktop.hostname1 OperatingSystemPrettyName",
+    "sectionRef": "14.5.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`busctl` client သည် `/run/dbus/system_bus_socket` မှတစ်ဆင့် `org.freedesktop.hostname1` bus name ရှိ object path `/org/freedesktop/hostname1` သို့ `Get` RPC method call ပို့သည်။",
+        "whyMy": "D-Bus service activation နှင့် structured property queries များ CLI မှ တိုက်ရိုက်အလုပ်လုပ်ပုံကို နားလည်ရန်။",
+        "verifyWith": "busctl introspect org.freedesktop.hostname1 /org/freedesktop/hostname1 | head -n 10",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
     "id": "trace.ch14.input-evdev",
     "command": "ls -l /dev/input/event*",
     "sectionRef": "14.3.2",
@@ -34,10 +48,80 @@
     "steps": [
       {
         "layer": "user",
-        "whatMy": "Graphical apps များသည် `$WAYLAND_DISPLAY` (`wayland-0`) နှင့် `$DISPLAY` (`:0`) environment variables များကို စစ်၍ Wayland compositor သို့ Xorg server နှင့် ချိတ်ဆက်သည်။",
-        "whyMy": "Headless VM နှင့် Desktop session အကြား display environment ကွာခြားချက်ကို စစ်ဆေးနိုင်ရန်။",
+        "whatMy": "Graphical apps များသည် `$WAYLAND_DISPLAY` (`wayland-0`) ကို ဦးစွာစစ်ပြီး မရှိမှ `$DISPLAY` (`:0`) ကို စစ်ကာ Wayland compositor သို့ Xorg server နှင့် ချိတ်ဆက်သည်။",
+        "whyMy": "Wayland + Xwayland တွဲ run နေသော desktop နှင့် Headless SSH VM အကြား session detection မှန်ကန်စေရန်။",
         "verifyWith": "env | grep -E 'WAYLAND|DISPLAY|XDG_' || echo HEADLESS",
         "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch14.cups-audit",
+    "command": "systemctl list-unit-files 'cups*' --no-pager; ss -tulnp | grep ':631 ' || echo CUPS_NOT_LISTENING_631",
+    "sectionRef": "14.6.1",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`cupsd` သည် IPP အတွက် TCP 631 တွင် listen လုပ်ပြီး `cups-browsed` သည် remote printer discovery အတွက် UDP 631 တွင် listen လုပ်သည်။ Headless server တွင် နှစ်ခုလုံး ပိတ်ထားသင့်သည်။",
+        "whyMy": "CUPS service readiness နှင့် network-exposed port 631 RCE attack surface (CVE-2024-47176) ကို တစ်ပြိုင်နက် စစ်ဆေးနိုင်ရန်။",
+        "verifyWith": "ss -tulnp | grep ':631 ' || echo CUPS_NOT_LISTENING_631",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch14.headless-security",
+    "command": "systemctl get-default && (ss -tln | grep ':6000 ' || echo X11_TCP_6000_CLOSED)",
+    "sectionRef": "14.13",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`systemd` default target ကို `multi-user.target` တွင် ထားခြင်းဖြင့် headless server ပေါ်တွင် `gdm`/GUI မတက်စေဘဲ၊ `-nolisten tcp` ဖြင့် unencrypted X11 TCP port 6000 ကို အပြီးပိတ်ထားသည်။",
+        "whyMy": "Production server များတွင် မလိုအပ်သော GUI နှင့် unencrypted X11 TCP exposure ကို လျှော့ချနိုင်ရန်။",
+        "verifyWith": "systemctl get-default && ss -tln | grep ':6000 ' || echo X11_TCP_6000_CLOSED",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch14.guided-build",
+    "command": "/tmp/lt_ch14_build/filters/text-to-ps /tmp/lt_ch14_build/spool/job01.txt",
+    "sectionRef": "14.6.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "CUPS print pipeline တွင် input text/PDF ကို executable filter script က PostScript (`%!PS-Adobe-3.0`) သို့မဟုတ် IPP Everywhere raster အဖြစ် ပြောင်းပြီး localhost-only `cupsd.conf` မူဝါဒအောက်တွင် ဘေးကင်းစွာ စီမံသည်။",
+        "whyMy": "Hardened config + executable print filter + `0700` runtime directory တို့ အတူတကွ ချိတ်ဆက်အလုပ်လုပ်ပုံကို လက်တွေ့တည်ဆောက် နားလည်ရန်။",
+        "verifyWith": "head -n 3 /tmp/lt_ch14_build/spool/job01.ps",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch14.cups-incident",
+    "command": "grep -E '^(Listen|Browsing)' /tmp/lt_ch14_cups_inc/cupsd.conf",
+    "sectionRef": "14.13",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`Listen 0.0.0.0:631`, `Browsing On`, နှင့် `BrowseRemoteProtocols dnssd cups` တို့ကို `Listen localhost:631`, `Browsing Off`, `BrowseRemoteProtocols none` သို့ ပြောင်းလိုက်ပြီး filter script ကို `0755` + `%!PS-Adobe-3.0` ပြင်လိုက်ခြင်းဖြင့် CUPS RCE exposure နှင့် print failure နှစ်ခုလုံးကို တစ်ပြိုင်နက် ဖြေရှင်းသည်။",
+        "whyMy": "Production incident တစ်ခုတွင် security hardening နှင့် service functionality နှစ်ခုလုံးကို end-state verification ဖြင့် အတည်ပြုတတ်စေရန်။",
+        "verifyWith": "grep -E '^(Listen|Browsing)' /tmp/lt_ch14_cups_inc/cupsd.conf",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch14.desktop-incident",
+    "command": "WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 bash /tmp/lt_ch14_desk_inc/session-env.sh",
+    "sectionRef": "14.13",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Xorg launcher တွင် `-nolisten tcp` သတ်မှတ်ခြင်း၊ D-Bus policy တွင် wildcard allow ဖျက်၍ default-deny + scoped allow ထားခြင်း၊ `$WAYLAND_DISPLAY` ကို `$DISPLAY` ထက် ဦးစားပေးစစ်ခြင်း နှင့် `$XDG_RUNTIME_DIR` ကို `0700` သတ်မှတ်ခြင်းတို့က desktop stack security ကို ပြန်လည်တည်ဆောက်ပေးသည်။",
+        "whyMy": "Wayland/X11/D-Bus config fault များ ပေါင်းဖြစ်သည့်အခါ အလွှာတိုင်းကို စနစ်တကျ စစ်ဆေးပြင်ဆင်တတ်စေရန်။",
+        "verifyWith": "stat -c '%a' /tmp/lt_ch14_desk_inc/runtime && grep -o -- '-nolisten tcp' /tmp/lt_ch14_desk_inc/xserverrc",
+        "beyondBook": true
       }
     ]
   }
