@@ -147,5 +147,160 @@
         "beyondBook": true
       }
     ]
+  },
+  {
+    "id": "trace.ch10.build-http-start",
+    "command": "python3 -m http.server 18090 --bind 127.0.0.1 --directory /tmp/lt_ch10_build/www >/tmp/lt_ch10_build/http.log 2>&1 & echo $! > /tmp/lt_ch10_build/http.pid && sleep 1 && ps -p $(cat /tmp/lt_ch10_build/http.pid) -o pid,comm,args --no-headers && curl -sf http://127.0.0.1:18090/health.txt",
+    "sectionRef": "10.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `python3 -m http.server` ကို background job (`&`) အဖြစ် စတင်ပြီး child PID (`$!`) ကို `/tmp/lt_ch10_build/http.pid` ထဲသို့ သိမ်းဆည်းသည်။",
+        "whyMy": "နောက်ပိုင်း build steps များတွင် socket/process ကို ခြေရာခံနိုင်ရန်နှင့် Step 4 တွင် PID အတိအကျဖြင့် သန့်ရှင်းစွာ ရပ်တန့်နိုင်ရန်။",
+        "verifyWith": "ps -p $(cat /tmp/lt_ch10_build/http.pid) -o pid,comm,args --no-headers",
+        "beyondBook": true
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "Python HTTP server process သည် `socket(AF_INET, SOCK_STREAM)` -> `bind(127.0.0.1:18090)` -> `listen()` syscalls အစဉ်လိုက် ခေါ်ဆိုပြီး loopback interface ပေါ်တွင်သာ ချိတ်ဆက်မှုစောင့်ဆိုင်းသည်။",
+        "whyMy": "`--bind 127.0.0.1` ကြောင့် ပြင်ပ network interface များပေါ် expose မဖြစ်ဘဲ host အတွင်းသာ ဝန်ဆောင်မှုပေးနိုင်ရန်။",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "`curl -sf http://127.0.0.1:18090/health.txt` သည် loopback interface (`lo`) မှတစ်ဆင့် TCP ချိတ်ဆက်ပြီး `STATUS=OK` နှင့် `SERVICE=lt-internal-api` payload ကို ဖတ်ယူသည်။",
+        "whyMy": "Service သည် listening ဖြစ်ရုံသာမက target directory မှ health endpoint ကို မှန်ကန်စွာ serve လုပ်နိုင်ကြောင်း end-to-end အတည်ပြုရန်။",
+        "verifyWith": "curl -sf http://127.0.0.1:18090/health.txt",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch10.build-http-framing",
+    "command": "printf 'HEAD /health.txt HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' | nc -w 2 127.0.0.1 18090 && curl -sv http://127.0.0.1:18090/health.txt",
+    "sectionRef": "10.2",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Raw TCP client (`nc` သို့ bash `/dev/tcp`) သည် `127.0.0.1:18090` ထံ 3-way handshake ဖြင့် byte stream ဖွင့်ပြီး `CRLF` (`\\r\\n\\r\\n`) အဆုံးသတ်ပါသော `HEAD /health.txt HTTP/1.1` text request ကို တိုက်ရိုက်ပို့သည်။",
+        "whyMy": "HTTP သည် TCP stream ပေါ်တွင် တည်ဆောက်ထားသော text framing protocol ဖြစ်ကြောင်း high-level browser/client မပါဘဲ လက်တွေ့မြင်နိုင်ရန်။",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`curl -sv` သည် outgoing request (`> GET /health.txt`), incoming response status/headers (`< HTTP/1.0 200 OK`, `< Content-Length`), နှင့် body (`STATUS=OK`) တို့ကို user-space protocol parser ဖြင့် ခွဲခြားပြသသည်။",
+        "whyMy": "Reverse proxy, API gateway, သို့ health check debugging လုပ်ရာတွင် wire-level headers နှင့် body ကို မြန်မြန်ခွဲခြားစစ်ဆေးနိုင်ရန်။",
+        "verifyWith": "curl -sv http://127.0.0.1:18090/health.txt 2>&1 | grep -E '^(> GET|< HTTP/|< Content-Length|STATUS=)'",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch10.build-socket-audit",
+    "command": "PID=$(cat /tmp/lt_ch10_build/http.pid) && ss -tulnp | grep ':18090' && lsof -nP -p \"$PID\" -a -iTCP:18090",
+    "sectionRef": "10.9",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`ss -tulnp` သည် kernel `NETLINK_SOCK_DIAG` interface မှတစ်ဆင့် `127.0.0.1:18090` `LISTEN` socket entry နှင့် တွဲဖက်ထားသော `python3` process PID/fd ကို ဖတ်ပြသည်။",
+        "whyMy": "Service သည် `0.0.0.0` ပေါ်တွင် မတော်တဆ expose ဖြစ်မနေဘဲ `127.0.0.1` loopback တွင်သာ bind ဖြစ်နေကြောင်း kernel socket table မှ တိုက်ရိုက်အတည်ပြုရန်။",
+        "verifyWith": "ss -tulnp | grep ':18090'",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`lsof -nP -p $PID` (သို့ `/proc/$PID/fd`) သည် process ၏ open file descriptor table ထဲရှိ `socket:[inode]` pseudo-file ကို ဖတ်ရှု၍ socket endpoint နှင့် ချိတ်ဆက်ပြသည်။",
+        "whyMy": "Linux တွင် network socket များကိုလည်း process file descriptor table မှတစ်ဆင့် ခြေရာခံစစ်ဆေးနိုင်ကြောင်း နားလည်ရန်။",
+        "verifyWith": "ls -l /proc/$(cat /tmp/lt_ch10_build/http.pid)/fd | grep socket",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "PID ဖိုင်ထဲမှ process ID နှင့် `ss`/`lsof` မှ တွေ့ရှိသော owning PID ကိုက်ညီကြောင်း `BIND_AUDIT_PID` marker ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "Port ကို တကယ်ကိုင်ထားသော process သည် မိမိစတင်ထားသော service အစစ်ဖြစ်ကြောင်း သေချာစေရန်။",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch10.build-ssh-teardown",
+    "command": "ssh-keygen -t ed25519 -N '' -f /tmp/lt_ch10_build/id_ed25519 -q && sudo sshd -T -f /tmp/lt_ch10_build/sshd_config && kill $(cat /tmp/lt_ch10_build/http.pid) && rm -rf /tmp/lt_ch10_build",
+    "sectionRef": "10.3.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`ssh-keygen -t ed25519` သည် Ed25519 asymmetric key pair ဖန်တီးပြီး `ssh-keygen -lf` က public key ၏ `SHA256:` fingerprint ကို တွက်ထုတ်ပြသည်။",
+        "whyMy": "Password-based login အစား modern cryptographic key authentication ကို လက်တွေ့တည်ဆောက်ရန်။",
+        "verifyWith": "ssh-keygen -lf /tmp/lt_ch10_build/id_ed25519.pub",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`chmod 600` နှင့် `stat -c 'KEY_PERM=%a'` သည် private key inode permission bits ကို owner-only (`0600`) ဖြစ်ကြောင်း အတည်ပြုပြီး `sshd -T -f` က isolated `sshd_config` ဖိုင်ကို ဖတ်၍ effective directives များကို စစ်ဆေးသည်။",
+        "whyMy": "Private key permission လျော့ရဲခြင်းနှင့် SSH daemon misconfiguration နှစ်မျိုးလုံးကို host `/etc/ssh/sshd_config` မထိဘဲ စစ်ဆေးနိုင်ရန်။",
+        "beyondBook": true
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`kill` သည် HTTP server process ထံ `SIGTERM` ပို့၍ listening TCP socket (`127.0.0.1:18090`) ကို kernel table မှ ဖြုတ်သိမ်းစေပြီး `rm -rf /tmp/lt_ch10_build` ဖြင့် sandbox directory ကို အပြီးသတ်ရှင်းလင်းသည်။",
+        "whyMy": "Build lab ပြီးဆုံးသည့်အခါ orphan listening ports နှင့် temporary key/config ဖိုင်များ မကျန်စေရန်။",
+        "verifyWith": "ss -tuln | grep ':18090' || echo 'TEARDOWN_CLEAN_OK'",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch10.inc-http-remediate",
+    "command": "ss -tuln | grep 18091 && curl -sf http://127.0.0.1:18091/healthz",
+    "sectionRef": "10.7",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "Exposed `0.0.0.0:18099` listener process ကို ရပ်တန့်လိုက်သည့်အခါ kernel socket table မှ wildcard bind entry ပျောက်သွားပြီး `127.0.0.1:18091` loopback-only `LISTEN` socket အသစ် ဝင်ရောက်လာသည်။",
+        "whyMy": "Internal service ကို ပြင်ပ interface များမှ ဝင်ရောက်ခွင့်ပိတ်ပြီး monitoring probe မျှော်မှန်းထားသော target port (`18091`) တွင်သာ နားထောင်စေရန်။",
+        "verifyWith": "ss -tuln | grep 1809",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "Read-only verify command သည် `http://127.0.0.1:18091/healthz` ထံ loopback HTTP GET ပို့၍ `STATUS=HEALTHY` နှင့် `ROLE=metrics-exporter` body ကို တိုက်စစ်သည်။",
+        "whyMy": "Port ဖွင့်ထားရုံသာမက application-layer health payload လည်း incident requirements နှင့် ကိုက်ညီကြောင်း သက်သေပြရန်။",
+        "verifyWith": "curl -sf http://127.0.0.1:18091/healthz",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`ps -p $(cat /tmp/lt_ch10_inc_http/service.pid)` သည် PID ဖိုင်ထဲရှိ ID နှင့် လက်ရှိ run နေသော `python3` process ကိုက်ညီကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Service supervisor သို့ cleanup automation များက PID ဖိုင်မှတစ်ဆင့် မှန်ကန်သော process ကို ထိန်းချုပ်နိုင်စေရန်။",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch10.inc-sshd-remediate",
+    "command": "sudo sshd -T -f /tmp/lt_ch10_inc_sshd/sshd_config && stat -c '%a %n' /tmp/lt_ch10_inc_sshd/ops_ed25519",
+    "sectionRef": "10.7",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`sudo sshd -T -f /tmp/lt_ch10_inc_sshd/sshd_config` သည် isolated SSH configuration ကို parse လုပ်ပြီး `permitrootlogin no`, `passwordauthentication no`, နှင့် `allowusers opsadmin` တို့ effective ဖြစ်နေကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Config ဖိုင်ကို မျက်စိဖြင့်သာ ဖတ်ခြင်းထက် `sshd` parser ကိုယ်တိုင်၏ effective evaluation output ဖြင့် compliance ကို သက်သေပြရန်။",
+        "verifyWith": "sudo sshd -T -f /tmp/lt_ch10_inc_sshd/sshd_config | grep -E '^(permitrootlogin|passwordauthentication|allowusers)'",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`stat -c '%a'` သည် `/tmp/lt_ch10_inc_sshd/ops_ed25519` inode ၏ permission mode ကို `644` (group/world readable) မှ `600` (owner-only) သို့ ပြောင်းလဲပြီးကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "OpenSSH client သည် group/other bits ဖွင့်ထားသော private key ကို လုံခြုံရေးအရ ငြင်းပယ်သောကြောင့် `0600` သို့ တင်းကျပ်ရန် လိုအပ်သည်။",
+        "verifyWith": "stat -c '%a %n' /tmp/lt_ch10_inc_sshd/ops_ed25519",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Read-only verify script သည် effective directives 3 ခုနှင့် key permission 1 ခုလုံး အောင်မြင်မှသာ `ROOT_LOGIN=OK`, `PASS_AUTH=OK`, `ALLOW_USERS=OK`, `KEY_MODE_600=OK` markers 4 ခုလုံးကို ထုတ်ပြသည်။",
+        "whyMy": "Multi-fault incident တွင် fault တစ်ခုတည်းသာ ပြင်မိပြီး ကျန် fault များ လွတ်သွားခြင်းမရှိစေရန် end-state အားလုံးကို တစ်ပြိုင်နက် စစ်ဆေးနိုင်ရန်။",
+        "beyondBook": true
+      }
+    ]
   }
 ]

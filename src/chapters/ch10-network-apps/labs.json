@@ -484,5 +484,373 @@
         }
       }
     ]
+  },
+  {
+    "id": "L10.9",
+    "kind": "guided-build",
+    "titleMy": "Part 1 (Guided Build): Loopback HTTP Service တည်ဆောက်ခြင်း၊ Raw Protocol/Socket စစ်ဆေးခြင်းနှင့် Isolated SSH Hardening",
+    "scenarioMy": "Internal Linux microservice node တစ်ခုအတွက် `/tmp/lt_ch10_build` isolated workspace အတွင်း အဆင့် ၄ ဆင့် ဆက်တိုက် တည်ဆောက်ရမည် — (1) Loopback-only (`127.0.0.1:18090`) Python HTTP health service စတင်ခြင်း၊ (2) Raw TCP (`nc` သို့ `/dev/tcp`) နှင့် `curl -sv` ဖြင့် HTTP request/response framing စစ်ဆေးခြင်း၊ (3) `ss -tulnp` နှင့် `lsof`/`/proc` ဖြင့် kernel listening socket နှင့် owning process PID ကို တိုက်စစ်ခြင်း၊ (4) Ed25519 key pair နှင့် hardened isolated `sshd_config` တည်ဆောက်ကာ `sshd -T -f` ဖြင့် validate လုပ်ပြီး service PID နှင့် sandbox ဖိုင်များအားလုံးကို သန့်ရှင်းစွာ teardown လုပ်ခြင်း။",
+    "sectionRefs": [
+      "10.1",
+      "10.2",
+      "10.3.2",
+      "10.5.1",
+      "10.7",
+      "10.9"
+    ],
+    "tier": "B",
+    "requires": [
+      "root",
+      "ssh"
+    ],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L10.9.1",
+        "titleMy": "Step 1: /tmp/lt_ch10_build တွင် Loopback HTTP Health Service (127.0.0.1:18090) စတင်ခြင်း",
+        "setup": "rm -rf /tmp/lt_ch10_build && mkdir -p /tmp/lt_ch10_build/www && printf 'STATUS=OK\\nSERVICE=lt-internal-api\\n' > /tmp/lt_ch10_build/www/health.txt",
+        "command": "python3 -m http.server 18090 --bind 127.0.0.1 --directory /tmp/lt_ch10_build/www >/tmp/lt_ch10_build/http.log 2>&1 & echo $! > /tmp/lt_ch10_build/http.pid && sleep 1 && ps -p $(cat /tmp/lt_ch10_build/http.pid) -o pid,comm,args --no-headers && curl -sf http://127.0.0.1:18090/health.txt",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "needsNetwork": false,
+        "predictPromptMy": "[Guided Build Step 1] `/tmp/lt_ch10_build/www` directory ကို `127.0.0.1:18090` loopback-only တွင် Python HTTP server ဖြင့် ဖွင့်ပြီး PID ကို `http.pid` ထဲ သိမ်းလျှင် `ps` နှင့် `curl -sf http://127.0.0.1:18090/health.txt` output ဘယ်လိုထွက်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "python3",
+            "hintMy": "ps output တွင် python3 listener process ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STATUS=OK",
+            "hintMy": "curl output တွင် health.txt ၏ STATUS=OK ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SERVICE=lt-internal-api",
+            "hintMy": "curl output တွင် SERVICE=lt-internal-api ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.build-http-start",
+        "animation": {
+          "scene": "AcceptForkFlow",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`cat /tmp/lt_ch10_build/http.log` ကို ဖတ်ကြည့်၍ `curl` request အတွက် HTTP server က ရေးမှတ်ထားသော access log line (`GET /health.txt HTTP/1.1 200`) ကို စစ်ဆေးပါ။",
+        "stateCarryOverMy": "`/tmp/lt_ch10_build/www` နှင့် running loopback HTTP service (`127.0.0.1:18090`, PID in `/tmp/lt_ch10_build/http.pid`) ကို Step 2 raw HTTP framing test နှင့် Step 3 socket inspection အတွက် ဆက်လက်ထားရှိပြီး Step 4 တွင် အပြီးသတ် teardown လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:python3;contains:STATUS=OK;contains:SERVICE=lt-internal-api",
+          "failHintMy": "`/tmp/lt_ch10_build/http.pid` ရှိ python3 process run နေပြီး `http://127.0.0.1:18090/health.txt` မှ `STATUS=OK` နှင့် `SERVICE=lt-internal-api` ပြန်ရရမည်။",
+          "passTraceMy": "Gate pass — Loopback-only (`127.0.0.1:18090`) Python HTTP service သည် `/tmp/lt_ch10_build/www` ကို serve လုပ်နေပြီး PID ကို `http.pid` တွင် သိမ်းဆည်းကာ `/health.txt` payload ကို အောင်မြင်စွာ ပြန်ပေးသည်။"
+        }
+      },
+      {
+        "id": "L10.9.2",
+        "titleMy": "Step 2: Raw TCP (nc / /dev/tcp) နှင့် curl -sv ဖြင့် HTTP Request/Response Framing စစ်ဆေးခြင်း",
+        "command": "(if command -v nc >/dev/null 2>&1; then printf 'HEAD /health.txt HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' | nc -w 2 127.0.0.1 18090; else (printf 'HEAD /health.txt HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3; cat <&3) 3<>/dev/tcp/127.0.0.1/18090; fi) && echo '---CURL-V---' && curl -sv http://127.0.0.1:18090/health.txt 2>&1 | grep -E '^(> GET|< HTTP/|< Content-Length|STATUS=)'",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "predictPromptMy": "[Guided Build Step 2] Step 1 မှ ဖွင့်ထားသော `127.0.0.1:18090` ထံ raw TCP (`nc` သို့ `/dev/tcp`) ဖြင့် `HEAD /health.txt HTTP/1.1\\r\\n\\r\\n` ပို့ပြီး `curl -sv` ဖြင့် ထပ်စစ်လျှင် request headers (`>`), response headers (`<`), နှင့် body (`STATUS=OK`) ဘယ်လိုခွဲခြားပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "200 OK",
+            "hintMy": "Raw TCP HEAD request မှ HTTP 200 OK status line ပြန်ရရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "> GET /health.txt",
+            "hintMy": "curl -sv output တွင် outgoing request line (> GET /health.txt) ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STATUS=OK",
+            "hintMy": "curl -sv response body တွင် STATUS=OK ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.build-http-framing",
+        "animation": {
+          "scene": "HttpBytestream",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`curl -sv http://127.0.0.1:18090/missing.txt 2>&1 | grep '< HTTP/'` စမ်းကြည့်၍ server က မရှိသော path အတွက် `404 File not found` status code ပြန်ပို့ပုံကို စစ်ဆေးပါ။",
+        "stateCarryOverMy": "Running loopback HTTP service (`127.0.0.1:18090`) နှင့် `/tmp/lt_ch10_build/http.pid` ကို Step 3 socket/process audit နှင့် Step 4 teardown အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": false,
+        "gate": {
+          "validator": "contains:200 OK;contains:> GET /health.txt;contains:STATUS=OK",
+          "failHintMy": "Raw TCP HEAD request မှ `200 OK` နှင့် `curl -sv` မှ `> GET /health.txt`, `STATUS=OK` output များ ထွက်ရမည် (Step 1 service run နေကြောင်း သေချာစစ်ပါ)။",
+          "passTraceMy": "Gate pass — Raw TCP socket မှ `HEAD /health.txt` ပို့၍ `200 OK` response headers ကို တိုက်ရိုက်ဖတ်ယူနိုင်ခဲ့ပြီး `curl -sv` ဖြင့် `> GET`, `< HTTP/`, `Content-Length` နှင့် body (`STATUS=OK`) framing ကို အတည်ပြုနိုင်ခဲ့သည်။"
+        }
+      },
+      {
+        "id": "L10.9.3",
+        "titleMy": "Step 3: ss -tulnp နှင့် lsof ဖြင့် Listening Socket၊ Bind Address နှင့် Owning PID စစ်ဆေးခြင်း",
+        "command": "PID=$(cat /tmp/lt_ch10_build/http.pid) && ss -tulnp | grep ':18090' && (command -v lsof >/dev/null 2>&1 && lsof -nP -p \"$PID\" -a -iTCP:18090 || ls -l /proc/\"$PID\"/fd | grep socket) && echo \"BIND_AUDIT_PID=$PID\"",
+        "runAs": "user",
+        "risk": "safe",
+        "tier": "A",
+        "needsNetwork": false,
+        "predictPromptMy": "[Guided Build Step 3] `ss -tulnp` နှင့် `lsof` (သို့ `/proc/<PID>/fd`) ဖြင့် Step 1 service ကို စစ်ဆေးလျှင် bind address သည် `0.0.0.0:18090` ဖြစ်မလား `127.0.0.1:18090` ဖြစ်မလား၊ owning PID နှင့် socket state ဘယ်လိုပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "127.0.0.1:18090",
+            "hintMy": "ss -tulnp output တွင် loopback-only 127.0.0.1:18090 ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "LISTEN",
+            "hintMy": "TCP socket state သည် LISTEN ဖြစ်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "BIND_AUDIT_PID=",
+            "hintMy": "Owning PID audit marker (BIND_AUDIT_PID=<pid>) ထွက်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.build-socket-audit",
+        "animation": {
+          "scene": "SocketGateway3D",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`ss -tulnp | grep ':18090'` မှ socket inode နှင့် `ls -l /proc/$(cat /tmp/lt_ch10_build/http.pid)/fd` ရှိ `socket:[inode]` တန်ဖိုး ကိုက်ညီပုံကို ယှဉ်ကြည့်ပါ။",
+        "stateCarryOverMy": "`/tmp/lt_ch10_build` workspace နှင့် running HTTP listener (`http.pid`) ကို Step 4 SSH hardening build နှင့်အတူ အပြီးသတ် clean teardown လုပ်ရန် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:127.0.0.1:18090;contains:LISTEN;contains:BIND_AUDIT_PID=",
+          "failHintMy": "`ss -tulnp` output တွင် `127.0.0.1:18090` `LISTEN` socket နှင့် owning PID (`BIND_AUDIT_PID=`) ကို ပြသရမည်။",
+          "passTraceMy": "Gate pass — `ss -tulnp` သည် kernel netlink မှတစ်ဆင့် `127.0.0.1:18090` `LISTEN` socket နှင့် owning `python3` process ကို တွဲဖက်ပြသပြီး `lsof`/`/proc/<PID>/fd` ဖြင့် socket descriptor ကို အတည်ပြုနိုင်ခဲ့သည်။"
+        }
+      },
+      {
+        "id": "L10.9.4",
+        "titleMy": "Step 4: Ed25519 Key နှင့် Hardened Isolated sshd_config တည်ဆောက်စစ်ဆေးပြီး Clean Teardown ပြုလုပ်ခြင်း",
+        "command": "ssh-keygen -t ed25519 -N '' -C 'lt-ch10-build' -f /tmp/lt_ch10_build/id_ed25519 -q && chmod 600 /tmp/lt_ch10_build/id_ed25519 && ssh-keygen -lf /tmp/lt_ch10_build/id_ed25519.pub && printf 'Port 2222\\nListenAddress 127.0.0.1\\nPermitRootLogin no\\nPasswordAuthentication no\\nPubkeyAuthentication yes\\nX11Forwarding no\\nAllowUsers opsadmin\\n' > /tmp/lt_ch10_build/sshd_config && sudo sshd -T -f /tmp/lt_ch10_build/sshd_config | grep -E '^(port|listenaddress|permitrootlogin|passwordauthentication|pubkeyauthentication|allowusers)' && stat -c 'KEY_PERM=%a' /tmp/lt_ch10_build/id_ed25519 && kill $(cat /tmp/lt_ch10_build/http.pid) && sleep 1 && rm -rf /tmp/lt_ch10_build && (ss -tuln | grep ':18090' || echo 'TEARDOWN_CLEAN_OK')",
+        "runAs": "root",
+        "risk": "needs-root",
+        "tier": "B",
+        "needsNetwork": false,
+        "predictPromptMy": "[Guided Build Step 4] `/tmp/lt_ch10_build` ထဲတွင် Ed25519 key (`0600`) နှင့် hardened isolated `sshd_config` တည်ဆောက်ကာ `sudo sshd -T -f` ဖြင့် effective policy စစ်ပြီးနောက် Step 1 HTTP PID ကို ရပ်ကာ sandbox directory ဖျက်လျှင် ဘယ် hardening directives နှင့် teardown marker ထွက်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SHA256:",
+            "hintMy": "Ed25519 public key ၏ SHA256: fingerprint ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "permitrootlogin no",
+            "hintMy": "sshd -T -f effective config တွင် permitrootlogin no ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "passwordauthentication no",
+            "hintMy": "sshd -T -f effective config တွင် passwordauthentication no ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "allowusers opsadmin",
+            "hintMy": "sshd -T -f effective config တွင် allowusers opsadmin ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "KEY_PERM=600",
+            "hintMy": "Private key permission သည် 600 (KEY_PERM=600) ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN_OK",
+            "hintMy": "HTTP listener ပိတ်ပြီး /tmp/lt_ch10_build ရှင်းလင်းပြီးကြောင်း TEARDOWN_CLEAN_OK ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.build-ssh-teardown",
+        "animation": {
+          "scene": "SshKeyHandshake",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "Teardown ပြီးနောက် `ls -d /tmp/lt_ch10_build 2>&1` နှင့် `ss -tuln | grep 18090` ကို ထပ်စစ်၍ orphan process နှင့် temp ဖိုင်များ လုံးဝမကျန်တော့ကြောင်း အတည်ပြုပါ။",
+        "cleanup": [
+          "kill $(cat /tmp/lt_ch10_build/http.pid 2>/dev/null) 2>/dev/null || true",
+          "rm -rf /tmp/lt_ch10_build"
+        ],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:SHA256:;contains:permitrootlogin no;contains:passwordauthentication no;contains:allowusers opsadmin;contains:KEY_PERM=600;contains:TEARDOWN_CLEAN_OK",
+          "failHintMy": "Ed25519 fingerprint (`SHA256:`), `KEY_PERM=600`, `sshd -T -f` ၏ hardened directives (`permitrootlogin no`, `passwordauthentication no`, `allowusers opsadmin`) နှင့် teardown ပြီးနောက် `TEARDOWN_CLEAN_OK` ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Ed25519 key (`0600`) နှင့် isolated hardened `sshd_config` (`PermitRootLogin no`, `PasswordAuthentication no`, `AllowUsers opsadmin`) ကို `sshd -T -f` ဖြင့် အတည်ပြုပြီး HTTP listener PID ကို ရပ်တန့်ကာ `/tmp/lt_ch10_build` ကို သန့်ရှင်းစွာ teardown လုပ်နိုင်ခဲ့သည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L10.10",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident #1): Exposed Internal HTTP Service, Wrong Port & Broken Health Payload",
+    "scenarioMy": "[Incident Ticket INC-1001] Internal monitoring probe က `http://127.0.0.1:18091/healthz` ကို စစ်ဆေးရာ `Connection refused` ဖြစ်နေပြီး Security Scanner alert က `/tmp/lt_ch10_inc_http` မှ Python HTTP service တစ်ခုသည် `0.0.0.0` (all interfaces) ပေါ်တွင် မတော်တဆ expose ဖြစ်နေကြောင်း သတိပေးထားသည်။\n\nTarget Requirements:\n1. `/tmp/lt_ch10_inc_http` မှ misconfigured exposed listener ကို ရှာဖွေရပ်တန့်ပါ (port ဟောင်းတွင် listener မကျန်စေရ)။\n2. `/tmp/lt_ch10_inc_http/www/healthz` ဖိုင်ထဲတွင် `STATUS=HEALTHY` နှင့် `ROLE=metrics-exporter` (တစ်ကြောင်းစီ) ပါဝင်အောင် ပြင်ဆင်ပါ။\n3. `/tmp/lt_ch10_inc_http/www` ကို serve လုပ်သော Python HTTP service ကို loopback-only `127.0.0.1` port `18091` တွင်သာ ပြန်ဖွင့်ပြီး PID အသစ်ကို `/tmp/lt_ch10_inc_http/service.pid` ထဲတွင် သိမ်းဆည်းပါ။\n\nပြင်ဆင်ပြီးလျှင် Verify Command ဖြင့် end-state ကို အတည်ပြုပါ။",
+    "sectionRefs": [
+      "10.1",
+      "10.2",
+      "10.7",
+      "10.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L10.10.1",
+        "titleMy": "[Incident #1] Exposed 0.0.0.0 Listener ကို 127.0.0.1:18091 သို့ ပြင်ဆင်ပြီး /healthz Payload ပြန်လည်ထိန်းညှိခြင်း",
+        "setup": "rm -rf /tmp/lt_ch10_inc_http && mkdir -p /tmp/lt_ch10_inc_http/www && printf 'STATUS=BROKEN_CONFIG\\n' > /tmp/lt_ch10_inc_http/www/healthz && python3 -m http.server 18099 --bind 0.0.0.0 --directory /tmp/lt_ch10_inc_http/www >/tmp/lt_ch10_inc_http/http.log 2>&1 & echo $! > /tmp/lt_ch10_inc_http/service.pid && sleep 1",
+        "command": "kill $(cat /tmp/lt_ch10_inc_http/service.pid 2>/dev/null) 2>/dev/null || true; sleep 1 && printf 'STATUS=HEALTHY\\nROLE=metrics-exporter\\n' > /tmp/lt_ch10_inc_http/www/healthz && { python3 -m http.server 18091 --bind 127.0.0.1 --directory /tmp/lt_ch10_inc_http/www >/tmp/lt_ch10_inc_http/http.log 2>&1 & echo $! > /tmp/lt_ch10_inc_http/service.pid; } && sleep 1",
+        "verifyCommand": "(ss -tuln | grep -q '0.0.0.0:18099' && echo 'OLD_EXPOSED_CLOSED=FAIL' || echo 'OLD_EXPOSED_CLOSED=OK') && (ss -tuln | grep -q '0.0.0.0:18091' && echo 'BIND_LOOPBACK_18091=FAIL' || (ss -tuln | grep -q '127.0.0.1:18091' && echo 'BIND_LOOPBACK_18091=OK' || echo 'BIND_LOOPBACK_18091=FAIL')) && (curl -sf http://127.0.0.1:18091/healthz | grep -qx 'STATUS=HEALTHY' && curl -sf http://127.0.0.1:18091/healthz | grep -qx 'ROLE=metrics-exporter' && echo 'HEALTHZ_PAYLOAD=OK' || echo 'HEALTHZ_PAYLOAD=FAIL') && (ps -p \"$(cat /tmp/lt_ch10_inc_http/service.pid 2>/dev/null)\" -o comm= 2>/dev/null | grep -q 'python' && echo 'PID_FILE_VALID=OK' || echo 'PID_FILE_VALID=FAIL')",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "needsNetwork": false,
+        "predictPromptMy": "[Incident #1 Diagnosis] Setup ကို run ပြီးနောက် `ss -tulnp`, `/tmp/lt_ch10_inc_http/service.pid`, နှင့် `/tmp/lt_ch10_inc_http/www/healthz` ကို ကိုယ်တိုင်စစ်ဆေးပါ။ ဘယ် fault 3 ခုကို တွေ့ရှိရမည်နည်း၊ ပြင်ဆင်ပြီး Verify Command run လျှင် ဘယ် markers 4 ခု `=OK` ဖြစ်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "OLD_EXPOSED_CLOSED=OK",
+            "hintMy": "မူလ exposed 0.0.0.0:18099 listener ကို ပိတ်သိမ်းပြီးဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "BIND_LOOPBACK_18091=OK",
+            "hintMy": "Service သည် 0.0.0.0 မဟုတ်ဘဲ 127.0.0.1:18091 တွင်သာ LISTEN လုပ်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "HEALTHZ_PAYLOAD=OK",
+            "hintMy": "http://127.0.0.1:18091/healthz မှ STATUS=HEALTHY နှင့် ROLE=metrics-exporter ပြန်ရရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PID_FILE_VALID=OK",
+            "hintMy": "/tmp/lt_ch10_inc_http/service.pid ထဲတွင် လက်ရှိ run နေသော python3 PID အသစ် ရှိနေရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.inc-http-remediate",
+        "animation": {
+          "scene": "SocketGateway3D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "kill $(cat /tmp/lt_ch10_inc_http/service.pid 2>/dev/null) 2>/dev/null || true",
+          "rm -rf /tmp/lt_ch10_inc_http"
+        ],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:OLD_EXPOSED_CLOSED=OK;contains:BIND_LOOPBACK_18091=OK;contains:HEALTHZ_PAYLOAD=OK;contains:PID_FILE_VALID=OK",
+          "failHintMy": "`ss -tulnp | grep 1809` ဖြင့် လက်ရှိ bind address နှင့် port ကို စစ်ဆေးပါ။ `/tmp/lt_ch10_inc_http/service.pid` ရှိ process ဟောင်းကို ရပ်တန့်ပြီး `/tmp/lt_ch10_inc_http/www/healthz` အကြောင်းအရာ၊ loopback bind `127.0.0.1:18091` နှင့် PID file အသစ်ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Exposed `0.0.0.0:18099` listener ကို ပိတ်သိမ်းပြီး `127.0.0.1:18091` loopback-only တွင် `/healthz` (`STATUS=HEALTHY`, `ROLE=metrics-exporter`) ကို မှန်ကန်စွာ serve လုပ်နေကြောင်း read-only verify command ဖြင့် အတည်ပြုနိုင်ခဲ့သည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L10.11",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident #2): Hardened OpenSSH Isolated Config & Unprotected Private Key Audit",
+    "scenarioMy": "[Incident Ticket INC-1002] Pre-deployment security compliance audit က `/tmp/lt_ch10_inc_sshd/` ရှိ staging OpenSSH configuration နှင့် operator private key ကို FAILED ဟု ငြင်းပယ်လိုက်သည်။ Staging `sshd_config` တွင် မလုံခြုံသော authentication settings များ ပါဝင်နေပြီး ခွင့်ပြုထားသော user list မကန့်သတ်ထားသည့်အပြင် `/tmp/lt_ch10_inc_sshd/ops_ed25519` private key ကို OpenSSH client က `UNPROTECTED PRIVATE KEY FILE` ဟု ငြင်းပယ်နေသည်။\n\nTarget Requirements (Host `/etc/ssh/sshd_config` ကို မထိဘဲ `/tmp/lt_ch10_inc_sshd/` အတွင်းသာ ပြင်ဆင်ပါ):\n1. `/tmp/lt_ch10_inc_sshd/sshd_config` ၏ effective policy တွင် root login ပိတ်ထားရမည် (`permitrootlogin no`)။\n2. Effective policy တွင် password login ပိတ်ထားရမည် (`passwordauthentication no`)။\n3. Effective policy တွင် `opsadmin` user တစ်ဦးတည်းကိုသာ ခွင့်ပြုထားရမည် (`allowusers opsadmin`)။\n4. `/tmp/lt_ch10_inc_sshd/ops_ed25519` private key ၏ file permissions သည် owner read/write သာ (`0600`) ဖြစ်ရမည်။\n\nပြင်ဆင်ပြီးလျှင် Verify Command ဖြင့် `sshd -T -f` နှင့် `stat` end-state ကို အတည်ပြုပါ။",
+    "sectionRefs": [
+      "10.3.1",
+      "10.3.2",
+      "10.3.4",
+      "10.7"
+    ],
+    "tier": "B",
+    "requires": [
+      "root",
+      "ssh"
+    ],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L10.11.1",
+        "titleMy": "[Incident #2] Isolated sshd_config Hardening (PermitRootLogin, PasswordAuthentication, AllowUsers) နှင့် Key Permission 0600 ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /tmp/lt_ch10_inc_sshd && mkdir -p /tmp/lt_ch10_inc_sshd && printf 'Port 2222\\nPermitRootLogin yes\\nPasswordAuthentication yes\\nPubkeyAuthentication yes\\n' > /tmp/lt_ch10_inc_sshd/sshd_config && ssh-keygen -t ed25519 -N '' -C 'opsadmin@lt' -f /tmp/lt_ch10_inc_sshd/ops_ed25519 -q && chmod 644 /tmp/lt_ch10_inc_sshd/ops_ed25519",
+        "command": "sed -i 's/^PermitRootLogin yes/PermitRootLogin no/; s/^PasswordAuthentication yes/PasswordAuthentication no/' /tmp/lt_ch10_inc_sshd/sshd_config && (grep -q '^AllowUsers ' /tmp/lt_ch10_inc_sshd/sshd_config || echo 'AllowUsers opsadmin' >> /tmp/lt_ch10_inc_sshd/sshd_config) && chmod 600 /tmp/lt_ch10_inc_sshd/ops_ed25519",
+        "verifyCommand": "OUT=$(sudo sshd -T -f /tmp/lt_ch10_inc_sshd/sshd_config 2>&1) && (echo \"$OUT\" | grep -qx 'permitrootlogin no' && echo 'ROOT_LOGIN=OK' || echo 'ROOT_LOGIN=FAIL') && (echo \"$OUT\" | grep -qx 'passwordauthentication no' && echo 'PASS_AUTH=OK' || echo 'PASS_AUTH=FAIL') && (echo \"$OUT\" | grep -qx 'allowusers opsadmin' && echo 'ALLOW_USERS=OK' || echo 'ALLOW_USERS=FAIL') && ([ \"$(stat -c '%a' /tmp/lt_ch10_inc_sshd/ops_ed25519 2>/dev/null)\" = '600' ] && echo 'KEY_MODE_600=OK' || echo 'KEY_MODE_600=FAIL')",
+        "runAs": "root",
+        "risk": "needs-root",
+        "tier": "B",
+        "needsNetwork": false,
+        "predictPromptMy": "[Incident #2 Diagnosis] Setup ကို run ပြီးနောက် `/tmp/lt_ch10_inc_sshd/sshd_config` ကို `sudo sshd -T -f` ဖြင့် စစ်ဆေးပြီး `/tmp/lt_ch10_inc_sshd/ops_ed25519` ကို `stat` ဖြင့် စစ်ဆေးပါ။ Compliance failure 4 ချက်ကို ဘယ်လိုပြင်ဆင်ရမည်နည်း၊ Verify Command တွင် ဘယ် markers 4 ခု `=OK` ဖြစ်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ROOT_LOGIN=OK",
+            "hintMy": "sshd -T -f effective policy တွင် permitrootlogin no ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PASS_AUTH=OK",
+            "hintMy": "sshd -T -f effective policy တွင် passwordauthentication no ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ALLOW_USERS=OK",
+            "hintMy": "sshd -T -f effective policy တွင် allowusers opsadmin ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "KEY_MODE_600=OK",
+            "hintMy": "/tmp/lt_ch10_inc_sshd/ops_ed25519 ၏ permission သည် 600 ဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.inc-sshd-remediate",
+        "animation": {
+          "scene": "SshKeyHandshake",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch10_inc_sshd"
+        ],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:ROOT_LOGIN=OK;contains:PASS_AUTH=OK;contains:ALLOW_USERS=OK;contains:KEY_MODE_600=OK",
+          "failHintMy": "`sudo sshd -T -f /tmp/lt_ch10_inc_sshd/sshd_config | grep -E '^(permitrootlogin|passwordauthentication|allowusers)'` ဖြင့် effective SSH policy ကို စစ်ဆေးပြီး `stat -c '%a %n' /tmp/lt_ch10_inc_sshd/ops_ed25519` ဖြင့် private key mode ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Isolated `/tmp/lt_ch10_inc_sshd/sshd_config` ၏ effective policy တွင် `permitrootlogin no`, `passwordauthentication no`, `allowusers opsadmin` နှင့် `/tmp/lt_ch10_inc_sshd/ops_ed25519` mode `600` တို့ကို `sshd -T -f` နှင့် `stat` ဖြင့် အတည်ပြုနိုင်ခဲ့သည်။"
+        }
+      }
+    ]
   }
 ]
