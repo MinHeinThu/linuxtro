@@ -10,6 +10,12 @@
 | Git | **legacy — in progress** | G.1–G.7 done; G.8 next; G.9–G.10 pending | 3 exams still 2 milestones |
 | Docker, CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
+## Recent Linux cold-review work
+
+- L.9 Understanding Your Network and Its Configuration — ✅ cold-review & hardened `5b68421` (4,994 words, 27 H3, 11 tooltips, 9 labs / 10 steps, 27 quizzes)
+- L.10 Network Applications and Services — ✅ cold-review & hardened `b37d652` (4,263 words, 13 H3, 6 tooltips, 8 labs / 9 steps, 14 quizzes)
+- L.11 Introduction to Shell Scripts — ✅ cold-review & hardened `adfe84a` (3,979 words, 26 H3, 9 tooltips, 9 labs / 9 steps, 26 quizzes)
+
 ## Recent Git work
 
 - G.1 Getting Started — ✅ commit `ef00c71` (cold-review & hardened `0b7bbbd`)
