@@ -18,6 +18,9 @@
 - L.12 Network File Transfer and Sharing — ✅ cold-review & hardened `cb6a963` (3,858 words, 24 H3, 9 tooltips, 11 labs / 14 steps, 23 quizzes)
 - L.13 User Environments — ✅ cold-review & hardened `eac253d` (3,716 words, 10 H3, 6 tooltips, 11 labs / 14 steps, 16 quizzes)
 - L.14 A Brief Survey of the Linux Desktop and Printing — ✅ cold-review & hardened `f7ab971` (4,780 words, 21 H3, 11 tooltips, 9 labs / 14 steps, 14 quizzes)
+- L.15 Development Tools — ✅ cold-review & hardened `5e79499` (4,707 words, 16 H3, 8 tooltips, 10 labs / 14 steps: Part 1 `L15.8`, Part 2 `L15.9`–`L15.10`, 14 quizzes)
+- L.16 Introduction to Compiling Software from C Source Code — ✅ cold-review & hardened `1a01edf` (3,307 words, 13 H3, 5 tooltips, 9 labs / 14 steps: Part 1 `L16.7`, Part 2 `L16.8`–`L16.9`, 12 quizzes)
+- L.17 Virtualization — ✅ cold-review & hardened `fb4d480` (5,187 words, 9 H3, 8 tooltips, 10 labs / 14 steps: Part 1 `L17.8`, Part 2 `L17.9`–`L17.10`, 14 quizzes)
 
 ## Recent Git work
 
