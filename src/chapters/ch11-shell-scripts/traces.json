@@ -1,57 +1,190 @@
 [
   {
     "id": "trace.ch11.quoting",
-    "command": "A='hello world'; echo '$A' \"$A\"",
+    "command": "A='Rocky 10'; printf 'SQ=%s DQ=%s\\n' '$A' \"$A\"",
     "sectionRef": "11.2.3",
     "steps": [
       {
         "layer": "shell",
-        "whatMy": "Shell parser သည် `'$A'` ကို literal `$A` အတိုင်း ထားပြီး `\"$A\"` ကို variable ချဲ့၍ single argument `hello world` အဖြစ် `echo` ထံ ပို့သည်။",
-        "whyMy": "Single quotes vs Double quotes expansion ကွာခြားချက်ကို တိတိကျကျ မြင်နိုင်ရန်။",
-        "verifyWith": "A='hello world'; echo '$A' \"$A\"",
+        "whatMy": "Shell parser သည် single-quoted `'$A'` ကို expansion လုံးဝမလုပ်ဘဲ literal `$A` (argument 1) အဖြစ် ထားပြီး၊ double-quoted `\"$A\"` ကို `Rocky 10` ဟု ချဲ့သော်လည်း word splitting မဖြစ်စေဘဲ single argument (argument 2) အဖြစ် `printf` ထံ ပို့သည်။",
+        "whyMy": "Single quotes vs Double quotes vs unquoted expansion ကွာခြားချက်ကို တိတိကျကျ မြင်နိုင်ရန်။",
+        "verifyWith": "A='Rocky 10'; printf 'SQ=%s DQ=%s\\n' '$A' \"$A\"",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`ls -1 \"$TARGET\"` သည် `execve()` မှတစ်ဆင့် `argv[2]` ထဲသို့ space ပါသော full path `\"/tmp/lt_ch11_q/monthly report.log\"` တစ်ခုတည်း ပို့နိုင်၍ `stat()` အောင်မြင်သည်။ Unquoted `$TARGET` ဖြစ်ခဲ့ပါက `argv[2]` နှင့် `argv[3]` ဟု ၂ ခု ကွဲသွားပြီး `ENOENT` error တက်သည်။",
+        "whyMy": "Space ပါသော filenames များတွင် unquoted variable ကြောင့် ဘာကြောင့် file-not-found error တက်သည်ကို syscall အဆင့်မှ နားလည်ရန်။",
+        "verifyWith": "printf '[%s]\\n' \"/tmp/monthly report.log\" /tmp/monthly report.log",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.special-vars",
+    "command": "./inspect.sh cmd 'hello world' 'rocky linux'",
+    "sectionRef": "11.3.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Script စတင်ချိန်တွင် shell သည် `$0` ကို script path, `$#` ကို `3`, `$1` ကို `cmd`, `$2` ကို `hello world`, `$3` ကို `rocky linux` ဟု positional parameters ထဲ ထည့်ပေးသည်။",
+        "whyMy": "Command-line arguments များကို script ထဲမှ special variables များဖြင့် မည်သို့ဖတ်ယူကြောင်း မြင်ရန်။",
+        "verifyWith": "sh -c 'echo \"COUNT=$# FIRST=$1\"' _ cmd 'hello world' 'rocky linux'",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`shift` ခေါ်လိုက်သည်နှင့် `$1` (`cmd`) ဖယ်ထုတ်ခံရပြီး `$2`/`$3` တို့ ဘယ်ဘက်သို့ ရွှေ့သွားသည်။ ထို့နောက် `for a in \"$@\"` က argument တစ်ခုချင်းစီကို quote မပျက်စေဘဲ `hello world` နှင့် `rocky linux` အဖြစ် ၂ ပတ်တိတိ ပတ်ပေးသည်။",
+        "whyMy": "Unquoted `$@` သည် space ကြောင့် ၄ ခု ကွဲသွားသော်လည်း quoted `\"$@\"` သည် မူလ argument boundaries ကို အပြည့်အဝ ထိန်းသိမ်းကြောင်း သိရန်။",
+        "verifyWith": "sh -c 'shift; for a in \"$@\"; do echo \"ARG=[$a]\"; done' _ cmd 'hello world' 'rocky linux'",
         "beyondBook": false
       }
     ]
   },
   {
     "id": "trace.ch11.cond-loop",
-    "command": "test -d /etc && echo EXISTS || echo MISSING",
-    "sectionRef": "11.5.4",
+    "command": "if [ \"$1\" = \"hi\" ]; then echo MATCH; else echo NO_MATCH; fi && test -d /etc && echo ETC_OK",
+    "sectionRef": "11.5.1",
     "steps": [
       {
         "layer": "shell",
-        "whatMy": "`test -d /etc` (`[ -d /etc ]`) သည် `stat(\"/etc\")` syscall ဖြင့် directory ဟုတ်မဟုတ် စစ်ပြီး exit code `0` ပြန်သဖြင့် `&&` နောက်က `echo EXISTS` ကို run သည်။",
-        "whyMy": "Shell conditionals နှင့် `&&`/`||` short-circuit logic သည် exit codes (`0` vs non-zero) ပေါ် အခြေခံကြောင်း မြင်ရန်။",
-        "verifyWith": "test -d /etc && echo EXISTS || echo MISSING",
+        "whatMy": "`$1` ဗလာဖြစ်နေချိန်တွင် quoted `[ \"$1\" = \"hi\" ]` သည် `[ \"\" = \"hi\" ]` ဟု မှန်ကန်သော argument ၃ ခု ရရှိသဖြင့် syntax error မတက်ဘဲ exit code `1` (false) ပြန်ကာ `else` branch (`NO_MATCH`) သို့ ရောက်သည်။",
+        "whyMy": "Unquoted `[ $1 = hi ]` သည် argument မပါလျှင် `[ = hi ]` ဖြစ်၍ crash ဖြစ်တတ်သော production bug ကို ရှောင်ရန်။",
+        "verifyWith": "sh -c '[ \"$1\" = \"hi\" ] && echo MATCH || echo NO_MATCH'",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`test -d /etc` (`[ -d /etc ]`) သည် `stat(\"/etc\")` syscall ဖြင့် `/etc` သည် directory ဟုတ်မဟုတ် စစ်ပြီး exit code `0` (true) ပြန်သဖြင့် `&&` short-circuit နောက်က `echo ETC_OK` ကို ဆက် run သည်။",
+        "whyMy": "Shell conditionals နှင့် `&&`/`||` short-circuit logic သည် boolean syntax မဟုတ်ဘဲ exit codes (`0` vs non-zero) ပေါ် အခြေခံကြောင်း မြင်ရန်။",
+        "verifyWith": "test -d /etc && echo ETC_OK || echo MISSING",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.case-while",
+    "command": "while IFS= read -r line; do case \"$line\" in ERR*) ... ;; esac; done < events.log",
+    "sectionRef": "11.6.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`while IFS= read -r line` သည် redirected `events.log` မှ တစ်ကြောင်းချင်း ဖတ်ယူပြီး (EOF ရောက်မှ `read` က exit code `1` ပြန်၍ loop ရပ်) leading/trailing spaces နှင့် backslashes ကို မပျက်စေဘဲ `$line` ထဲ သိမ်းသည်။",
+        "whyMy": "`for line in $(cat file)` နှင့်မတူဘဲ စာကြောင်းတစ်ကြောင်းလုံးကို word splitting မဖြစ်ဘဲ ဖတ်နိုင်ရန်။",
+        "verifyWith": "printf 'INFO ok\\nERR disk full\\n' | while IFS= read -r l; do printf '[%s]\\n' \"$l\"; done",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`case \"$line\" in` သည် external process မခေါ်ဘဲ glob patterns (`ERR*`, `INFO*`, `*)`) ဖြင့် ချက်ချင်း dispatch လုပ်ပြီး `ERR*` ကိုက်ညီချိန် `$((ERR_CNT + 1))` built-in arithmetic ဖြင့် counter တိုးကာ `;;` ဖြင့် branch ပိတ်သည်။",
+        "whyMy": "Pattern branching အတွက် `elif` များစွာထက် `case ... esac` နှင့် built-in `$((...))` က ပိုရှင်းပြီး ပိုမြန်ကြောင်း မြင်ရန်။",
+        "verifyWith": "ERR_CNT=0; ERR_CNT=$((ERR_CNT + 1)); echo \"TOTAL_ERR=$ERR_CNT\"",
         "beyondBook": false
       }
     ]
   },
   {
     "id": "trace.ch11.trap-mktemp",
-    "command": "TMP=$(mktemp) && trap 'rm -f \"$TMP\"' EXIT && echo OK > \"$TMP\" && cat \"$TMP\"",
+    "command": "TMP=\"$(mktemp /tmp/lt_ch11_tmp/work.XXXXXX)\" && trap 'rm -f -- \"$TMP\"' EXIT",
     "sectionRef": "11.8",
     "steps": [
       {
         "layer": "syscall",
-        "whatMy": "`mktemp` သည် `O_CREAT|O_EXCL` နှင့် mode `0600` ဖြင့် race-condition ကင်းသော unique temp file ဖန်တီးပြီး `trap ... EXIT` က script ထွက်ချိန်တွင် အလိုအလျောက် ဖျက်ပေးသည်။",
-        "whyMy": "Production scripts များတွင် temp files မကျန်ခဲ့စေရန်နှင့် symlink attacks မှ ကာကွယ်ရန်။",
-        "verifyWith": "TMP=$(mktemp) && ls -l \"$TMP\" && rm -f \"$TMP\"",
+        "whatMy": "`mktemp` သည် `openat(..., O_RDWR|O_CREAT|O_EXCL, 0600)` syscall ဖြင့် random suffix ပါသော owner-only (`0600`) temp file ကို atomic ဖန်တီးသဖြင့် `/tmp` symlink race attack မဖြစ်နိုင်တော့ပါ။",
+        "whyMy": "Predictable `/tmp/work.$$` ဖိုင်များတွင် symlink hijack နှင့် world-readable permission risk ရှိကြောင်း နားလည်ရန်။",
+        "verifyWith": "TMP=$(mktemp) && stat -c '%a %n' \"$TMP\" && rm -f -- \"$TMP\"",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`trap 'rm -f -- \"$TMP\"' EXIT` (နှင့် `INT`/`TERM` exit traps) သည် script ပုံမှန်ပြီးဆုံးချိန်၊ error ဖြင့်ရပ်ချိန် သို့ `Ctrl+C` နှိပ်ချိန်တိုင်းတွင် `$TMP` ကို အလိုအလျောက် ဖျက်ပေးသဖြင့် `[ ! -e \"$P\" ]` သည် exit `0` ဖြစ်သည်။",
+        "whyMy": "Production scripts များတွင် orphan temp files မကျန်ခဲ့စေရန် guaranteed cleanup pattern ကို ကျင့်သုံးရန်။",
+        "verifyWith": "sh -c 'T=$(mktemp); trap \"rm -f -- \\$T\" EXIT; echo \"$T\"' | xargs -r test ! -e && echo CLEANUP_VERIFIED",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.heredoc",
+    "command": "cat <<EOF > expanded.conf ... cat <<'EOF' > literal.conf",
+    "sectionRef": "11.9",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Unquoted `<<EOF` တွင် shell သည် body အတွင်းရှိ `$APP_ENV` ကို `prod` ဟု expand လုပ်ပြီးမှ `cat` ၏ `stdin` ထံ ပို့သဖြင့် `expanded.conf` ထဲသို့ `ENV=prod` ဟု ရေးသွားသည်။",
+        "whyMy": "Dynamic report နှင့် runtime variables ထည့်သွင်းလိုသော config များတွင် `<<EOF` အလုပ်လုပ်ပုံကို မြင်ရန်။",
+        "verifyWith": "APP_ENV=prod; cat <<EOF\nENV=$APP_ENV\nEOF",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Quoted `<<'EOF'` တွင် delimiter ကို single quotes ပိတ်ထား၍ shell expansion အားလုံး ရပ်သွားကာ `literal.conf` ထဲသို့ `ENV=$APP_ENV` စာလုံးအတိုင်း တိုက်ရိုက်ရေးပေးသည်။",
+        "whyMy": "Nested scripts နှင့် template config များတွင် `$VAR` မတော်တဆ expand မဖြစ်စေရန် `<<'EOF'` သုံးရကြောင်း သိရန်။",
+        "verifyWith": "APP_ENV=prod; cat <<'EOF'\nENV=$APP_ENV\nEOF",
         "beyondBook": false
       }
     ]
   },
   {
     "id": "trace.ch11.pipeline-xargs",
-    "command": "find /tmp/lt_xargs -type f -print0 | xargs -0 basename -a",
+    "command": "find /tmp/lt_ch11_pipe -type f -name '*.log' -print0 | xargs -0 -n1 basename -s .log",
     "sectionRef": "11.10.4",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "`find -print0` သည် filenames များကို space/newline အစား NULL byte (`\\0`) ဖြင့် ခွဲထုတ်ပြီး `xargs -0` က space ပါသော filenames များကို မကွဲစေဘဲ `basename` ထံ ပို့သည်။",
-        "whyMy": "Filename တွင် space ပါသည့်အခါ unquoted pipeline/xargs bug မဖြစ်စေရန်။",
-        "verifyWith": "find /etc -maxdepth 1 -name '*.conf' -print0 | xargs -0 basename -a | head -n 5",
+        "whatMy": "`find -print0` သည် filenames များကို space/newline အစား NULL byte (`\\0`) ဖြင့် ခွဲထုတ်ပြီး `xargs -0` က NULL delimiter ဖြင့် ပြန်ဖတ်သဖြင့် `app one.log` နှင့် `app two.log` တို့ မကွဲဘဲ `basename -s .log` ထံ ရောက်သည်။",
+        "whyMy": "Filename တွင် space ပါသည့်အခါ default whitespace-split `xargs` bug မဖြစ်စေရန်။",
+        "verifyWith": "find /etc -maxdepth 1 -name '*.conf' -print0 | xargs -0 -n1 basename -s .conf | head -n 5",
         "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`awk -F:` သည် colon delimiter ဖြင့် UID `$2 >= 1002` ဖြစ်သော `bob` ကို စစ်ထုတ်၍ `bob=ops` ထုတ်ပေးပြီး `sed 's/ops/sre/'` က stream အတိုင်း `bob=sre` သို့ ပြောင်းလဲပေးသည်။",
+        "whyMy": "`find`/`xargs`/`basename`/`awk`/`sed` Unix glue utilities များကို pipeline တစ်ခုတည်းအဖြစ် ပေါင်းစပ်သုံးတတ်ရန်။",
+        "verifyWith": "printf 'alice:1001:dev\\nbob:1002:ops\\n' | awk -F: '$2 >= 1002 {print $1 \"=\" $3}' | sed 's/ops/sre/'",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.subshell-source-exec",
+    "command": "(cd /tmp/lt_ch11_sub/dest && pwd) && . /tmp/lt_ch11_sub/cfg.sh && exec sh -c ...",
+    "sectionRef": "11.11",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`(cd /tmp/lt_ch11_sub/dest && pwd)` သည် `fork()` ဖြင့် subshell အသစ်ဖွင့်၍ directory ပြောင်းသောကြောင့် subshell exit ဖြစ်ပြီးနောက် parent shell ၏ working directory (`$ORIG`) သည် လုံးဝမပြောင်းလဲဘဲ ကျန်နေသည်။",
+        "whyMy": "Subshell isolation သည် parent shell ၏ `pwd` နှင့် environment ကို မထိခိုက်စေကြောင်း မြင်ရန်။",
+        "verifyWith": "ORIG=$(pwd); (cd /tmp && pwd) >/dev/null; [ \"$ORIG\" = \"$(pwd)\" ] && echo UNCHANGED",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`. /tmp/lt_ch11_sub/cfg.sh` (dot/source) သည် subshell မဖွင့်ဘဲ လက်ရှိ shell ထဲ တိုက်ရိုက် run သဖြင့် `ROLE=rocky-sre` ကို ချက်ချင်း ဖတ်သုံးနိုင်သည်။ `exec` သည် `fork()` မလုပ်ဘဲ လက်ရှိ PID ကို process အသစ်ဖြင့် `execve()` အစားထိုးသဖြင့် `SAME_PID=1` ဖြစ်သည်။",
+        "whyMy": "Subshell `(...)`, sourcing `. file`, နှင့် PID-replacing `exec` ၃ မျိုး၏ process lifecycle ကွာခြားချက်ကို ရှင်းရှင်းလင်းလင်း ခွဲခြားနိုင်ရန်။",
+        "verifyWith": "sh -c 'P=$$; exec sh -c \"echo SAME_PID=\\$(( $P == \\$\\$ ))\"'",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.security-hardening",
+    "command": "bash -n cleanup.sh && ./cleanup.sh /tmp/lt_ch11_sec/-rf && bash -c 'set -euo pipefail; false | true'",
+    "sectionRef": "11.14",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`bash -n cleanup.sh` က script မ run မီ syntax မှန်ကန်ကြောင်း စစ်ဆေးပြီး `set -euo pipefail` ကြောင့် `false | true` ကဲ့သို့ pipeline အလယ် failure ကို ဖုံးကွယ်မထားဘဲ non-zero exit code ဖြင့် ချက်ချင်း ဖမ်းမိစေသည်။",
+        "whyMy": "Default shell တွင် pipeline ၏ နောက်ဆုံး command exit code ကိုသာ ပြန်သဖြင့် silent failure ဖြစ်တတ်သော production risk ကို ကာကွယ်ရန်။",
+        "verifyWith": "bash -c 'set -euo pipefail; false | true' || echo PIPEFAIL_CAUGHT",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`rm -f -- \"$TARGET\"` တွင် `--` (end-of-options) ပါဝင်သဖြင့် `-rf` ဟု `-` ဖြင့်စသော filename ကို `rm` က option flag အဖြစ် မှားမဖတ်ဘဲ literal file path အဖြစ် ဘေးကင်းစွာ ဖျက်ပေးကာ `safe.tmp` မထိခိုက်ဘဲ ကျန်နေသည်။",
+        "whyMy": "Untrusted directory ထဲရှိ `-` ဖြင့်စသော filenames များကြောင့် option injection vulnerability မဖြစ်စေရန်။",
+        "verifyWith": "mkdir -p /tmp/lt_dash && touch /tmp/lt_dash/-rf && rm -f -- /tmp/lt_dash/-rf && rmdir /tmp/lt_dash",
+        "beyondBook": true
       }
     ]
   }
