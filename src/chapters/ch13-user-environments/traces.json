@@ -6,9 +6,37 @@
     "steps": [
       {
         "layer": "shell",
-        "whatMy": "Login shell (`-l` သို့ `/bin/login`, SSH) သည် `/etc/profile` ကို အရင်ဖတ်ပြီး `~/.bash_profile` → `~/.bash_login` → `~/.profile` ထဲမှ ပထမဆုံးတွေ့သော ဖိုင်တစ်ခုတည်းကိုသာ run သည်။",
-        "whyMy": "Login shell နှင့် non-login interactive shell (`.bashrc`) ကြား environment မတူညီရခြင်း အကြောင်းရင်းကို မြင်ရန်။",
-        "verifyWith": "bash -l -c 'echo $0 $-'",
+        "whatMy": "Login shell (`-l`, SSH, သို့ `/bin/login`) စတင်ချိန်တွင် `/etc/profile` (`/etc/profile.d/*.sh` အပါအဝင်) ကို အရင်ဖတ်ပြီး `~/.bash_profile` → `~/.bash_login` → `~/.profile` ထဲမှ ပထမဆုံးတွေ့သော ဖိုင်တစ်ခုတည်းကိုသာ run သည်။",
+        "whyMy": "Login shell သည် `~/.bashrc` ကို အလိုအလျောက် မဖတ်သဖြင့် `~/.bash_profile` ထဲမှ `. \"$HOME/.bashrc\"` ချိတ်မထားလျှင် SSH နှင့် GUI terminal ကြား environment မတူညီရခြင်း အကြောင်းရင်းကို မြင်ရန်။",
+        "verifyWith": "bash -l -c 'echo \"argv0=$0 flags=$-\"; shopt login_shell'",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Non-login interactive shell (`bash -i`) သည် `.bash_profile` ကို ကျော်ပြီး `~/.bashrc` ကိုသာ တိုက်ရိုက်ဖတ်သဖြင့် `SRC_LOGIN` မပါဘဲ `SRC_RC=1` သာ ရရှိသည်။",
+        "whyMy": "Login နှင့် non-login နှစ်မျိုးလုံး တူညီစေရန် settings အားလုံးကို `~/.bashrc` တွင် စုစည်းပြီး `.bash_profile` မှ source လုပ်ရခြင်းကို နားလည်ရန်။",
+        "verifyWith": "HOME=/tmp/lt_ch13_order bash --rcfile /tmp/lt_ch13_order/.bashrc -i -c 'echo \"L=${SRC_LOGIN:-0} R=$SRC_RC\"'",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch13.path-security",
+    "command": "case \":$PATH:\" in *:.:*|*::*) echo UNSAFE ;; *) echo SAFE ;; esac",
+    "sectionRef": "13.3.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Bash သည် command ရိုက်ချိန် `$PATH` ကို ဘယ်မှ ညာသို့ `:` ဖြင့် ခွဲ၍ ရှာဖွေသည်။ `:` ကြားတွင် `.` သို့မဟုတ် အလွတ် (`::`, အစ/အဆုံး `:`) ပါနေပါက current working directory ကို ရှာဖွေသည်။",
+        "whyMy": "Untrusted directory (`/tmp` သို့ ဖြည်ချထားသော archive) ထဲတွင် `ls` သို့ `sl` အမည်ရှိ Trojan executable ကို မတော်တဆ run မိနိုင်သော hijacking လမ်းကြောင်းကို နားလည်ရန်။",
+        "verifyWith": "case \":$PATH:\" in *:.:*|*::*) echo UNSAFE ;; *) echo \"SAFE_PATH=$PATH\" ;; esac",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`.` နှင့် empty `::` များကို ဖယ်ရှားပြီး `$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin` အစဉ်အတိုင်း ထားခြင်းဖြင့် command resolution တည်ငြိမ်လုံခြုံသွားသည်။",
+        "whyMy": "Local binary run လိုပါက အမြဲ `./program` ဟု တိတိကျကျ ရိုက်ရမည်ဖြစ်ပြီး `PATH` ထဲ writable/current dirs မပါစေရန်။",
+        "verifyWith": "type -a ls",
         "beyondBook": false
       }
     ]
@@ -20,9 +48,16 @@
     "steps": [
       {
         "layer": "syscall",
-        "whatMy": "`open(..., O_CREAT, 0666)` ခေါ်ချိန်တွင် Linux kernel က `mode & ~umask` (`0666 & ~0077 = 0600`) တွက်ချက်၍ owner-only permission ဖန်တီးပေးသည်။",
-        "whyMy": "`umask` သည် permission bits ကို ပေါင်းထည့်ခြင်းမဟုတ်ဘဲ ဖြုတ်ချ (mask off) ခြင်းဖြစ်ကြောင်း နားလည်ရန်။",
-        "verifyWith": "(umask 077 && mktemp /tmp/u.XXXXXX | xargs stat -c '%a %n')",
+        "whatMy": "`open(..., O_CREAT, 0666)` သို့မဟုတ် `mkdir(..., 0777)` ခေါ်ချိန်တွင် Linux kernel သည် process ၏ `umask` ကို ယူ၍ `mode & ~umask` bitwise operation တွက်ချက်သည်။",
+        "whyMy": "`umask` သည် permission bits ကို ပေါင်းထည့်ခြင်းမဟုတ်ဘဲ ဖြုတ်ချ (mask off) ခြင်းဖြစ်ကြောင်း (`0666 & ~0077 = 0600`, `0777 & ~0027 = 0750`) နားလည်ရန်။",
+        "verifyWith": "(umask 027 && touch /tmp/u_test && stat -c '%a %A' /tmp/u_test && rm -f /tmp/u_test)",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`umask 022` သည် group/other read (`644`/`755`) ပေးပြီး၊ `umask 027` သည် others ကို ပိတ် (`640`/`750`) ကာ၊ `umask 077` သည် owner-only (`600`/`700`) ဖြစ်စေသည်။",
+        "whyMy": "Multi-user production servers နှင့် sensitive accounts များတွင် အသစ်ဆောက်သော ဖိုင်များ အလိုအလျောက် world-readable မဖြစ်စေရန်။",
+        "verifyWith": "umask && umask -S",
         "beyondBook": false
       }
     ]
@@ -34,10 +69,136 @@
     "steps": [
       {
         "layer": "shell",
-        "whatMy": "Startup file ထဲတွင် stdout ထုတ်သော `echo` ပါနေပါက non-interactive/SSH transport (`scp`, `rsync`) ၏ protocol stream ထဲ မမျှော်လင့်သော bytes ဝင်သွားပြီး transfer ကျရှုံးစေသည်။",
-        "whyMy": "`case $- in *i*) ... ;; esac` guard သို့ stdout မထုတ်ခြင်း၏ အရေးပါမှုကို လက်တွေ့မြင်ရန်။",
-        "verifyWith": "grep -E 'echo |LD_LIBRARY_PATH|DISPLAY=' ~/.bashrc || echo CLEAN",
+        "whatMy": "Startup file ထဲတွင် unguarded `echo`/`fortune` ပါနေပါက non-interactive/SSH transport (`scp`, `rsync`, `sftp`) ၏ binary protocol stream ထဲ မမျှော်လင့်သော bytes ဝင်သွားပြီး `protocol version mismatch` ဖြင့် ကျရှုံးစေသည်။",
+        "whyMy": "Startup files များသည် stdout ပေါ် ဘာစာမှ မထုတ်ရဘဲ interactive-only commands များကို `case $- in *i*)` ဖြင့် guard လုပ်ရခြင်းကို နားလည်ရန်။",
+        "verifyWith": "grep -En '^(echo |export (LD_LIBRARY_PATH|DISPLAY|MANPATH)=)' ~/.bashrc || echo CLEAN",
         "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`LD_LIBRARY_PATH` နှင့် `MANPATH` ကို ဖယ်ရှားလိုက်ခြင်းဖြင့် system dynamic linker (`ld.so`) နှင့် `man-db` (`/etc/man_db.conf`) တို့၏ system defaults များ ပုံမှန်အတိုင်း ပြန်အလုပ်လုပ်သည်။",
+        "whyMy": "Global `LD_LIBRARY_PATH` သည် system binaries များကို wrong `.so` load မိစေပြီး crash သို့ hijacking ဖြစ်စေနိုင်သဖြင့် wrapper script တွင်သာ သုံးရန်။",
+        "verifyWith": "printenv LD_LIBRARY_PATH MANPATH DISPLAY || echo ALL_UNSET",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch13.function-vs-alias",
+    "command": "mkcd() { mkdir -p -- \"$1\" && cd -- \"$1\"; }",
+    "sectionRef": "13.3.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell function သည် child subshell အသစ် မဖန်တီးဘဲ လက်ရှိ shell process အတွင်း၌ပင် တိုက်ရိုက် run သောကြောင့် `cd` နှင့် variable ပြောင်းလဲမှုများသည် current shell တွင် ဆက်ကျန်နေသည်။",
+        "whyMy": "Alias သည် positional arguments (`$1`) ကိုင်တွယ်ရခက်ပြီး၊ external script သည် subshell ထဲ run သဖြင့် parent shell ၏ `pwd` ကို မပြောင်းနိုင်ပုံကို ခွဲခြားသိရန်။",
+        "verifyWith": "type mkcd",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch13.ps1-interactive-guard",
+    "command": "case $- in *i*) echo INTERACTIVE ;; *) echo NON_INTERACTIVE ;; esac",
+    "sectionRef": "13.4.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Bash သည် လက်ရှိ active option flags များကို special parameter `$-` ထဲတွင် သိမ်းထားသည်။ Interactive shell တွင် `i` ပါဝင်ပြီး (`himBHs`) non-interactive `bash -c` တွင် `i` မပါဝင်ပါ (`hBc`)။",
+        "whyMy": "`~/.bashrc` ထိပ်တွင် `case $- in *i*) ;; *) return ;; esac` ထည့်ထားခြင်းဖြင့် non-interactive invocations များ ဘေးကင်းစေရန်။",
+        "verifyWith": "bash -c 'echo $-' && bash -i -c 'echo $-' 2>/dev/null",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch13.skel-profiled",
+    "command": "ls -la /etc/skel /etc/profile.d/",
+    "sectionRef": "13.7",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Rocky Linux တွင် `useradd -m` သည် `/etc/skel/` မှ dotfiles များကို user အသစ်၏ home ထဲသို့ ကူးပေးပြီး၊ login shell တိုင်းက `/etc/profile` မှတစ်ဆင့် `/etc/profile.d/*.sh` drop-in scripts များကို source လုပ်သည်။",
+        "whyMy": "`/etc/profile` ကို တိုက်ရိုက်မပြင်ဘဲ `/etc/profile.d/` drop-in (`root:root`, `0644`) သုံးခြင်းက package upgrades နှင့် security နှစ်ခုလုံးအတွက် စံနည်းလမ်းဖြစ်ကြောင်း နားလည်ရန်။",
+        "verifyWith": "stat -c '%a %U:%G %n' /etc/profile.d /etc/skel/.bashrc",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch13.export-child-env",
+    "command": "EDITOR=vi; export EDITOR; sh -c 'echo $EDITOR'",
+    "sectionRef": "13.8",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`export` လုပ်ထားသော variable များကိုသာ Bash က `execve(path, argv, envp)` ခေါ်ချိန် `envp[]` array ထဲ ထည့်၍ child process (`sh`, `man`, `git`, `crontab`) ထံ လွှဲပေးသည်။",
+        "whyMy": "`export` မေ့ကျန်ခဲ့လျှင် shell ထဲ `echo $EDITOR` ပြသော်လည်း child programs များ မမြင်ရခြင်း၏ အကြောင်းရင်းကို နားလည်ရန်။",
+        "verifyWith": "declare -p EDITOR PAGER LESS",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch13.guided-build-env",
+    "command": "HOME=/tmp/lt_ch13_build_env bash -l -c 'umask && printenv EDITOR PAGER'",
+    "sectionRef": "13.13",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Isolated skeleton home (`/tmp/lt_ch13_build_env`) ထဲတွင် `.bash_profile` → `.bashrc` chain၊ interactive guard (`$-`)၊ safe `PATH`၊ safe `PS1`၊ နှင့် hardened `umask 027` တို့ကို အဆင့်လိုက် တည်ဆောက်ချိတ်ဆက်သည်။",
+        "whyMy": "Real user accounts များထံ မဖြန့်မီ test skeleton ဖြင့် login, non-login, နှင့် non-interactive `scp`-style invocation အားလုံးကို စမ်းသပ်အတည်ပြုရန် (§13.5)။",
+        "verifyWith": "bash -n /tmp/lt_ch13_build_env/.bashrc && bash -n /tmp/lt_ch13_build_env/.bash_profile",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Drop-in profile ဖိုင်သည် `0644` ဖြစ်ခြင်း၊ `umask 027` ကြောင့် ဖိုင်အသစ် `640` / dir `750` ဖြစ်ခြင်း၊ နှင့် non-interactive stdout 0 bytes ဖြစ်ခြင်းတို့ကို စစ်ဆေးပြီးနောက် sandbox ကို သန့်ရှင်းစွာ teardown လုပ်သည်။",
+        "whyMy": "Security-by-Default controls များကို build pipeline အတွင်း အလိုအလျောက် verify လုပ်သည့် အလေ့အကျင့် ရရှိရန်။",
+        "verifyWith": "stat -c '%a %n' /tmp/lt_ch13_build_env/profile.d/99-hardening.sh",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch13.incident-scp-path",
+    "command": "bash --rcfile /tmp/lt_ch13_inc1/.bashrc -i -c 'env'",
+    "sectionRef": "13.6",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Incident sandbox တွင် `.bashrc` ၌ unguarded `echo` (stdout pollution), `PATH` ထဲတွင် `.` နှင့် `::` (PATH hijacking), `LD_LIBRARY_PATH` + `MANPATH` overrides, နှင့် `umask 000` (world-writable files) Fault များ စုပေါင်းဖြစ်ပွားနေသည်။",
+        "whyMy": "Production incident များတွင် fault တစ်ခုတည်းမဟုတ်ဘဲ dotfile bug များစွာ တစ်ပြိုင်နက် ဖြစ်တတ်သဖြင့် read-only diagnostics ဖြင့် အားလုံးကို ရှာဖွေပြင်ဆင်တတ်စေရန်။",
+        "verifyWith": "bash -n /tmp/lt_ch13_inc1/.bashrc",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "ပြင်ဆင်ပြီးနောက် non-interactive sourcing တွင် stdout 0 bytes, `PATH` တွင် `.`/`::` မရှိ, `LD_LIBRARY_PATH`/`MANPATH` unset, နှင့် `umask 027` (`640` file) ဖြစ်ကြောင်း end-state verification က အတည်ပြုသည်။",
+        "whyMy": "Command တစ်ခု run ပြီးရုံမဟုတ်ဘဲ true end-state (file mode, silent stdout, clean PATH/env) ကို သက်သေပြနိုင်ရန်။",
+        "verifyWith": "stat -c '%a' /tmp/lt_ch13_inc1/probe.txt",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch13.incident-login-secret",
+    "command": "HOME=/tmp/lt_ch13_inc2 bash -l -c 'printenv EDITOR'",
+    "sectionRef": "13.13",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`.bash_profile` က `.bashrc` ကို မခေါ်သည့်အပြင် `exit 0` ရေးထားခြင်း၊ `PS1` တွင် `>` redirection character ပါနေခြင်း၊ နှင့် `.bashrc` (`0644`) ထဲတွင် plaintext `API_TOKEN` export လုပ်ထားခြင်း Fault ၃ ခုကို စစ်ဆေးဖော်ထုတ်သည်။",
+        "whyMy": "Login chain ပျက်ခြင်း (`exit` vs `return`), prompt redirection bug (`>`), နှင့် world-readable dotfile secret leak တို့ကို တစ်ပြိုင်နက် ပြင်ဆင်တတ်စေရန်။",
+        "verifyWith": "grep -n 'exit' /tmp/lt_ch13_inc2/.bash_profile /tmp/lt_ch13_inc2/.bashrc || echo NO_EXIT",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Plaintext `API_TOKEN` ကို `.bashrc` မှ ဖယ်ရှား၍ `chmod 600` isolated secret file (`/tmp/lt_ch13_inc2/.config/app/token`) သို့ ရွှေ့ပြီး၊ `.bash_profile` မှ `.bashrc` ကို `return` safe ဖြင့် source လုပ်ကာ `PS1` မှ `>` ဖယ်ရှားကြောင်း verify လုပ်သည်။",
+        "whyMy": "Credentials များသည် global shell environment (`/proc/<pid>/environ`) နှင့် world-readable dotfiles ထဲတွင် လုံးဝ မရှိရဘဲ `0600` isolated storage တွင်သာ ရှိရမည်။",
+        "verifyWith": "stat -c '%a' /tmp/lt_ch13_inc2/.config/app/token",
+        "beyondBook": true
       }
     ]
   }

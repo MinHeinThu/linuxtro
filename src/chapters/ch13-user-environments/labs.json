@@ -14,7 +14,7 @@
         "id": "L13.1.1",
         "titleMy": "Isolated HOME Directory ဖြင့် Login vs Non-Login Bash ဖတ်သော Dotfiles ကို တိုက်ရိုက်စစ်ဆေးပါ",
         "setup": "mkdir -p /tmp/lt_ch13_order && printf 'export SRC_LOGIN=1\\n. \"$HOME/.bashrc\"\\n' > /tmp/lt_ch13_order/.bash_profile && printf 'export SRC_RC=1\\n' > /tmp/lt_ch13_order/.bashrc",
-        "command": "HOME=/tmp/lt_ch13_order bash -l -c 'echo \"LOGIN:L=$SRC_LOGIN R=$SRC_RC\"' && HOME=/tmp/lt_ch13_order bash --rcfile /tmp/lt_ch13_order/.bashrc -i -c 'echo \"NONLOGIN:L=${SRC_LOGIN:-0} R=$SRC_RC\"'",
+        "command": "HOME=/tmp/lt_ch13_order bash -l -c 'echo \"LOGIN:L=$SRC_LOGIN R=$SRC_RC\"' && HOME=/tmp/lt_ch13_order bash --rcfile /tmp/lt_ch13_order/.bashrc -i -c 'echo \"NONLOGIN:L=${SRC_LOGIN:-0} R=$SRC_RC\"' 2>/dev/null",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
@@ -48,16 +48,17 @@
         "gate": {
           "validator": "contains:LOGIN:L=1 R=1;contains:NONLOGIN:L=0 R=1",
           "failHintMy": "Login shell သည် .bash_profile နှင့် sourced .bashrc နှစ်ခုလုံး ဖတ်ရမည်။",
-          "passTraceMy": "Gate pass — Login shell (`-l` သို့ `/bin/login`, SSH) သည် `/etc/profile` ကို အရင်ဖတ်ပြီး `~/.bash_profile` → `~/.bash_login` → `~/.profile` ထဲမှ ပထမဆုံးတွေ့သော ဖိုင်တစ်ခုတည်းကိုသာ run သည်။"
+          "passTraceMy": "Gate pass — Login shell (`-l`) သည် `.bash_profile` မှတစ်ဆင့် `.bashrc` ကိုပါ ဖတ်၍ `L=1 R=1` ရပြီး၊ non-login interactive shell သည် `.bashrc` တစ်ခုတည်းသာ ဖတ်၍ `L=0 R=1` ရသည်။"
         }
       }
     ]
   },
   {
     "id": "L13.2",
-    "titleMy": "PATH Security Audit: Dot (.) Trojan Trap ဖယ်ရှားခြင်းနှင့် Precedence စစ်ဆေးခြင်း",
+    "titleMy": "PATH Security Audit: Dot (.) နှင့် Empty (::) Trojan Trap ဖယ်ရှားခြင်း",
     "sectionRefs": [
-      "13.3.1"
+      "13.3.1",
+      "13.13"
     ],
     "tier": "A",
     "requires": [],
@@ -65,21 +66,21 @@
     "steps": [
       {
         "id": "L13.2.1",
-        "titleMy": "PATH ထဲမှ အန္တရာယ်ရှိသော Dot (.) ကို ရှာဖွေဖယ်ရှားပြီး Safe PATH ကို Verify လုပ်ပါ",
-        "setup": "mkdir -p /tmp/lt_ch13_path/bin && printf 'export PATH=\".:/usr/local/bin:/usr/bin:/bin:.\"\\n' > /tmp/lt_ch13_path/bad.env",
-        "command": "sed -i 's|PATH=\"\\.\\:/usr/local/bin:/usr/bin:/bin:\\.\"|PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"|' /tmp/lt_ch13_path/bad.env && sh -c '. /tmp/lt_ch13_path/bad.env; case \":$PATH:\" in *:. :*|*:.:*) echo UNSAFE ;; *) echo \"SAFE_PATH=$PATH\" ;; esac'",
+        "titleMy": "PATH ထဲမှ အန္တရာယ်ရှိသော Dot (.) နှင့် Empty Element (::) ကို ဖယ်ရှားပြီး Safe PATH ကို Verify လုပ်ပါ",
+        "setup": "mkdir -p /tmp/lt_ch13_path/bin && printf 'export PATH=\".:/usr/local/bin::/usr/bin:/bin:.\"\\n' > /tmp/lt_ch13_path/bad.env",
+        "command": "printf 'export PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"\\n' > /tmp/lt_ch13_path/bad.env && sh -c '. /tmp/lt_ch13_path/bad.env; case \":$PATH:\" in *:.:*|*::*) echo UNSAFE ;; *) echo \"SAFE_PATH=$PATH\" ;; esac'",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`.:` နှင့် `:.` ကို `bad.env` မှ ဖယ်ရှားပြီးနောက် `case \":$PATH:\"` စစ်ဆေးချက်က `SAFE_PATH` ထုတ်ပေးမည်လား။",
+        "predictPromptMy": "`.:`၊ `::` နှင့် `:.` ကို `bad.env` မှ ဖယ်ရှားပြီးနောက် `case \":$PATH:\"` စစ်ဆေးချက်က `SAFE_PATH` ထုတ်ပေးမည်လား။",
         "expect": [
           {
             "kind": "contains",
             "value": "SAFE_PATH=",
-            "hintMy": "PATH ထဲတွင် standalone . မကျန်တော့ဘဲ SAFE_PATH ထွက်ရမည်။"
+            "hintMy": "PATH ထဲတွင် standalone . သို့မဟုတ် empty :: မကျန်တော့ဘဲ SAFE_PATH ထွက်ရမည်။"
           }
         ],
-        "traceId": "trace.ch13.startup-order",
+        "traceId": "trace.ch13.path-security",
         "animation": {
           "scene": "PathBuilder",
           "phases": [
@@ -95,8 +96,8 @@
         "beyondBook": false,
         "gate": {
           "validator": "contains:SAFE_PATH=",
-          "failHintMy": "PATH ထဲတွင် standalone . မကျန်တော့ဘဲ SAFE_PATH ထွက်ရမည်။",
-          "passTraceMy": "Gate pass — Login shell (`-l` သို့ `/bin/login`, SSH) သည် `/etc/profile` ကို အရင်ဖတ်ပြီး `~/.bash_profile` → `~/.bash_login` → `~/.profile` ထဲမှ ပထမဆုံးတွေ့သော ဖိုင်တစ်ခုတည်းကိုသာ run သည်။"
+          "failHintMy": "PATH ထဲတွင် standalone . သို့မဟုတ် empty :: မကျန်တော့ဘဲ SAFE_PATH ထွက်ရမည်။",
+          "passTraceMy": "Gate pass — `PATH` ထဲမှ `.` နှင့် empty `::` များကို ဖယ်ရှားပြီး `$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin` သို့ ပြောင်းလိုက်သဖြင့် current-directory Trojan hijacking အန္တရာယ် ကင်းရှင်းသွားသည်။"
         }
       }
     ]
@@ -153,7 +154,7 @@
         "beyondBook": false,
         "gate": {
           "validator": "contains:f022=644;contains:f077=600;contains:d077=700",
-          "failHintMy": "umask 022 တွင် file သည် 644 ဖြစ်ရမည်။",
+          "failHintMy": "umask 022 တွင် file သည် 644, umask 077 တွင် file 600 / dir 700 ဖြစ်ရမည်။",
           "passTraceMy": "Gate pass — `open(..., O_CREAT, 0666)` ခေါ်ချိန်တွင် Linux kernel က `mode & ~umask` (`0666 & ~0077 = 0600`) တွက်ချက်၍ owner-only permission ဖန်တီးပေးသည်။"
         }
       }
@@ -161,6 +162,8 @@
   },
   {
     "id": "L13.4",
+    "kind": "problem-solving",
+    "scenarioMy": "User တစ်ဦး၏ `~/.bashrc` ကို ပြင်ပြီးနောက် `scp`/`rsync` ပျက်သွားပြီး `man` pages နှင့် X11 forwarding ပါ အလုပ်မလုပ်တော့ပါ။ `/tmp/lt_ch13_pit/.bashrc` ထဲရှိ pitfalls ၄ ခု (`echo`, `LD_LIBRARY_PATH`, `DISPLAY`, `MANPATH`) ကို ဖယ်ရှား၍ `EDITOR=vi` ကိုသာ ထိန်းသိမ်းပြင်ဆင်ပါ။",
     "titleMy": "Broken Dotfile Troubleshooting: Stdout Output နှင့် LD_LIBRARY_PATH Pitfall ဖယ်ရှားခြင်း",
     "sectionRefs": [
       "13.6",
@@ -175,6 +178,7 @@
         "titleMy": "scp/rsync ပျက်စေသော .bashrc Pitfalls (echo, LD_LIBRARY_PATH, DISPLAY, MANPATH) ကို ပြင်ဆင်ပါ",
         "setup": "mkdir -p /tmp/lt_ch13_pit && cat <<'EOF' > /tmp/lt_ch13_pit/.bashrc\necho \"Welcome banner!\"\nexport LD_LIBRARY_PATH=/opt/bad/lib\nexport DISPLAY=:0\nexport MANPATH=/tmp/man\nexport EDITOR=vi\nEOF",
         "command": "grep -Ev '^(echo |export (LD_LIBRARY_PATH|DISPLAY|MANPATH)=)' /tmp/lt_ch13_pit/.bashrc > /tmp/lt_ch13_pit/.bashrc.clean && mv /tmp/lt_ch13_pit/.bashrc.clean /tmp/lt_ch13_pit/.bashrc && OUT=\"$(bash --rcfile /tmp/lt_ch13_pit/.bashrc -i -c 'printf \"EDITOR=%s LD=%s\" \"$EDITOR\" \"${LD_LIBRARY_PATH:-UNSET}\"' 2>/dev/null)\" && echo \"$OUT\"",
+        "verifyCommand": "bash -n /tmp/lt_ch13_pit/.bashrc && OUT_BYTES=$(bash -c '. /tmp/lt_ch13_pit/.bashrc' | wc -c | tr -d ' ') && echo \"BYTES=$OUT_BYTES\" && bash --rcfile /tmp/lt_ch13_pit/.bashrc -i -c 'printf \"EDITOR=%s LD=%s DISP=%s MAN=%s\\n\" \"${EDITOR:-UNSET}\" \"${LD_LIBRARY_PATH:-UNSET}\" \"${DISPLAY:-UNSET}\" \"${MANPATH:-UNSET}\"' 2>/dev/null",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
@@ -183,7 +187,7 @@
           {
             "kind": "contains",
             "value": "EDITOR=vi LD=UNSET",
-            "hintMy": "LD_LIBRARY_PATH ဖယ်ရှားပြီး EDITOR=vi ကျန်ရှိရမည်။"
+            "hintMy": "LD_LIBRARY_PATH, DISPLAY, MANPATH, echo ဖယ်ရှားပြီး EDITOR=vi ကျန်ရှိရမည်။"
           }
         ],
         "traceId": "trace.ch13.pitfall-check",
@@ -202,8 +206,8 @@
         "beyondBook": false,
         "gate": {
           "validator": "contains:EDITOR=vi LD=UNSET",
-          "failHintMy": "LD_LIBRARY_PATH ဖယ်ရှားပြီး EDITOR=vi ကျန်ရှိရမည်။",
-          "passTraceMy": "Gate pass — Startup file ထဲတွင် stdout ထုတ်သော `echo` ပါနေပါက non-interactive/SSH transport (`scp`, `rsync`) ၏ protocol stream ထဲ မမျှော်လင့်သော bytes ဝင်သွားပြီး transfer ကျရှုံးစေသည်။"
+          "failHintMy": "LD_LIBRARY_PATH, DISPLAY, MANPATH, echo ဖယ်ရှားပြီး EDITOR=vi ကျန်ရှိရမည်။",
+          "passTraceMy": "Gate pass — Startup file ထဲမှ unguarded `echo`, `LD_LIBRARY_PATH`, `DISPLAY`, `MANPATH` များ ဖယ်ရှားပြီး `EDITOR=vi` ကျန်ရှိကြောင်း အတည်ပြုနိုင်ပြီ။"
         }
       }
     ]
@@ -222,7 +226,7 @@
         "id": "L13.5.1",
         "titleMy": "Environment ပြောင်းပေးပြီး Argument လက်ခံနိုင်သော Shell Function ကို Alias အစား ရေးသားစမ်းသပ်ပါ",
         "setup": "mkdir -p /tmp/lt_ch13_fn",
-        "command": "mkcd() { mkdir -p \"$1\" && cd \"$1\" && pwd; }; mkcd /tmp/lt_ch13_fn/workspace && echo \"CUR=$(pwd)\"",
+        "command": "mkcd() { mkdir -p -- \"$1\" && cd -- \"$1\" && pwd; }; mkcd /tmp/lt_ch13_fn/workspace && echo \"CUR=$(pwd)\"",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
@@ -234,7 +238,7 @@
             "hintMy": "Shell function သည် current shell ထဲ run သဖြင့် pwd ပြောင်းသွားရမည်။"
           }
         ],
-        "traceId": "trace.ch13.startup-order",
+        "traceId": "trace.ch13.function-vs-alias",
         "animation": {
           "scene": "StartupDecisionTree",
           "phases": [
@@ -251,7 +255,7 @@
         "gate": {
           "validator": "contains:CUR=/tmp/lt_ch13_fn/workspace",
           "failHintMy": "Shell function သည် current shell ထဲ run သဖြင့် pwd ပြောင်းသွားရမည်။",
-          "passTraceMy": "Gate pass — Login shell (`-l` သို့ `/bin/login`, SSH) သည် `/etc/profile` ကို အရင်ဖတ်ပြီး `~/.bash_profile` → `~/.bash_login` → `~/.profile` ထဲမှ ပထမဆုံးတွေ့သော ဖိုင်တစ်ခုတည်းကိုသာ run သည်။"
+          "passTraceMy": "Gate pass — Shell function `mkcd()` သည် subshell မဖွင့်ဘဲ current shell ထဲ၌ပင် run သဖြင့် `$1` argument ကို ကိုင်တွယ်ပြီး `pwd` ကိုပါ `/tmp/lt_ch13_fn/workspace` သို့ ပြောင်းပေးနိုင်သည်။"
         }
       }
     ]
@@ -288,7 +292,7 @@
             "hintMy": "bash -i -c သည် $- ထဲတွင် i ပါရမည်။"
           }
         ],
-        "traceId": "trace.ch13.startup-order",
+        "traceId": "trace.ch13.ps1-interactive-guard",
         "animation": {
           "scene": "Ps1Builder",
           "phases": [
@@ -302,20 +306,21 @@
         "beyondBook": false,
         "gate": {
           "validator": "contains:NON_INTERACTIVE;contains:INTERACTIVE",
-          "failHintMy": "bash -c သည် non-interactive ဖြစ်ရမည်။",
-          "passTraceMy": "Gate pass — Login shell (`-l` သို့ `/bin/login`, SSH) သည် `/etc/profile` ကို အရင်ဖတ်ပြီး `~/.bash_profile` → `~/.bash_login` → `~/.profile` ထဲမှ ပထမဆုံးတွေ့သော ဖိုင်တစ်ခုတည်းကိုသာ run သည်။"
+          "failHintMy": "bash -c သည် non-interactive ဖြစ်ပြီး bash -i -c သည် interactive ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — `bash -c` တွင် `$-` ၌ `i` မပါ၍ `NON_INTERACTIVE` ဖြစ်ပြီး `bash -i -c` တွင် `i` ပါ၍ `INTERACTIVE` ဖြစ်ကြောင်း `case $- in *i*)` guard ဖြင့် ခွဲခြားနိုင်သည်။"
         }
       }
     ]
   },
   {
     "id": "L13.7",
-    "titleMy": "Rocky Linux /etc/skel & /etc/profile.d Drop-in Inspection",
+    "titleMy": "Rocky Linux /etc/skel, /etc/shells နှင့် /etc/profile.d Security Inspection",
     "sectionRefs": [
       "13.1",
       "13.2",
       "13.5",
-      "13.5.1"
+      "13.5.1",
+      "13.13"
     ],
     "tier": "A",
     "requires": [],
@@ -323,13 +328,13 @@
     "steps": [
       {
         "id": "L13.7.1",
-        "titleMy": "New User Default Skeleton (/etc/skel) နှင့် Available Login Shells (/etc/shells) ကို စစ်ဆေးပါ",
+        "titleMy": "/etc/skel, /etc/shells နှင့် /etc/profile.d/ Ownership & Permissions ကို စစ်ဆေးပါ",
         "setup": "true",
-        "command": "ls -la /etc/skel && grep -E 'bash|sh$' /etc/shells | head -n 5",
+        "command": "ls -la /etc/skel && grep -E 'bash|sh$' /etc/shells | head -n 5 && stat -c '%a %U:%G %n' /etc/profile.d",
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "`/etc/skel` ထဲတွင် ဘယ် dotfiles များ ရှိပြီး `/etc/shells` ထဲတွင် `/bin/bash` ပါဝင်မည်လား။",
+        "predictPromptMy": "`/etc/skel` ထဲတွင် ဘယ် dotfiles များ ရှိပြီး `/etc/profile.d` သည် `755 root:root` ဖြစ်နေမည်လား။",
         "expect": [
           {
             "kind": "contains",
@@ -340,9 +345,14 @@
             "kind": "contains",
             "value": "bash",
             "hintMy": "/etc/shells ထဲတွင် bash ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "755 root:root /etc/profile.d",
+            "hintMy": "/etc/profile.d သည် 755 root:root ဖြစ်ရမည်။"
           }
         ],
-        "traceId": "trace.ch13.startup-order",
+        "traceId": "trace.ch13.skel-profiled",
         "animation": {
           "scene": "StartupDecisionTree",
           "phases": [
@@ -354,9 +364,9 @@
         "capturedOn": "Rocky Linux 9/10",
         "beyondBook": true,
         "gate": {
-          "validator": "contains:.bashrc;contains:bash",
-          "failHintMy": "/etc/skel ထဲတွင် .bashrc ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — Login shell (`-l` သို့ `/bin/login`, SSH) သည် `/etc/profile` ကို အရင်ဖတ်ပြီး `~/.bash_profile` → `~/.bash_login` → `~/.profile` ထဲမှ ပထမဆုံးတွေ့သော ဖိုင်တစ်ခုတည်းကိုသာ run သည်။"
+          "validator": "contains:.bashrc;contains:bash;contains:755 root:root /etc/profile.d",
+          "failHintMy": "/etc/skel တွင် .bashrc, /etc/shells တွင် bash, နှင့် /etc/profile.d သည် 755 root:root ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Rocky Linux တွင် `/etc/skel` မှ new user dotfiles ကူးပေးပြီး `/etc/profile.d` သည် `755 root:root` ဖြင့် လုံခြုံစွာ ထိန်းသိမ်းထားကြောင်း အတည်ပြုနိုင်ပြီ။"
         }
       }
     ]
@@ -368,7 +378,8 @@
       "13.5.2",
       "13.5.3",
       "13.4.2",
-      "13.7"
+      "13.7",
+      "13.8"
     ],
     "tier": "A",
     "requires": [],
@@ -390,7 +401,7 @@
             "hintMy": "export လုပ်ထားမှသာ child shell ထဲသို့ environment variables ကူးသွားမည်။"
           }
         ],
-        "traceId": "trace.ch13.startup-order",
+        "traceId": "trace.ch13.export-child-env",
         "animation": {
           "scene": "Ps1Builder",
           "phases": [
@@ -405,7 +416,327 @@
         "gate": {
           "validator": "contains:E=vi P=less L=FRX",
           "failHintMy": "export လုပ်ထားမှသာ child shell ထဲသို့ environment variables ကူးသွားမည်။",
-          "passTraceMy": "Gate pass — Login shell (`-l` သို့ `/bin/login`, SSH) သည် `/etc/profile` ကို အရင်ဖတ်ပြီး `~/.bash_profile` → `~/.bash_login` → `~/.profile` ထဲမှ ပထမဆုံးတွေ့သော ဖိုင်တစ်ခုတည်းကိုသာ run သည်။"
+          "passTraceMy": "Gate pass — `export` လုပ်ထားသော variables များကိုသာ Bash က `execve` ခေါ်ချိန် child `sh` process ၏ `envp[]` ထဲသို့ လွှဲပေးသဖြင့် `E=vi P=less L=FRX` ရရှိသည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L13.9",
+    "kind": "guided-build",
+    "scenarioMy": "Rocky Linux 9/10 production server အသစ်တွင် engineering team အတွက် hardened default user environment template ကို `/etc/skel` နှင့် `/etc/profile.d/` ထဲ မဖြန့်မီ isolated sandbox (`/tmp/lt_ch13_build_env`) ၌ အစမှအဆုံး တည်ဆောက်ပြီး security & shell-mode checks အားလုံး စမ်းသပ်အတည်ပြုပါ။",
+    "titleMy": "Part 1 (Guided Build): Hardened Rocky Linux User Environment Skeleton အဆင့်လိုက် တည်ဆောက်စမ်းသပ်ခြင်း",
+    "sectionRefs": [
+      "13.1",
+      "13.3.1",
+      "13.3.5",
+      "13.4.1",
+      "13.5",
+      "13.8",
+      "13.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.9.1",
+        "titleMy": "Step 1 — Isolated Test Home တွင် Clean .bashrc နှင့် .bash_profile Skeleton တည်ဆောက်ပြီး Syntax စစ်ပါ",
+        "setup": "rm -rf /tmp/lt_ch13_build_env && mkdir -p /tmp/lt_ch13_build_env/.local/bin /tmp/lt_ch13_build_env/profile.d /tmp/lt_ch13_build_env/.config/environment.d",
+        "command": "cat <<'EOF' > /tmp/lt_ch13_build_env/.bashrc\n# Hardened user .bashrc template\nPATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"\nEDITOR=vi\nVISUAL=vi\nPAGER=less\nLESS=FRX\nexport PATH EDITOR VISUAL PAGER LESS\numask 027\n\n# Interactive-only settings (non-interactive scp/rsync တွင် ကျော်သွားမည်)\ncase $- in\n  *i*) ;;\n  *) return ;;\nesac\nPS1='\\u@\\h:\\W\\$ '\nmkcd() { mkdir -p -- \"$1\" && cd -- \"$1\"; }\nEOF\ncat <<'EOF' > /tmp/lt_ch13_build_env/.bash_profile\n# Login shell sources .bashrc cleanly\n[ -f \"$HOME/.bashrc\" ] && . \"$HOME/.bashrc\"\nEOF\nbash -n /tmp/lt_ch13_build_env/.bashrc && bash -n /tmp/lt_ch13_build_env/.bash_profile && echo \"STEP1_SYNTAX_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`PATH`, `EDITOR`, `PAGER`, `umask 027` ကို interactive guard အပေါ်တွင် ထားပြီး `PS1` နှင့် `mkcd()` ကို `case $- in *i*)` အောက်တွင် ထားခြင်းဖြင့် `bash -n` syntax check အောင်မြင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP1_SYNTAX_OK",
+            "hintMy": ".bashrc နှင့် .bash_profile နှစ်ခုလုံး syntax error ကင်းရမည်။"
+          }
+        ],
+        "traceId": "trace.ch13.guided-build-env",
+        "animation": {
+          "scene": "StartupDecisionTree",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "stateCarryOverMy": "`/tmp/lt_ch13_build_env` ထဲတွင် `.bashrc` နှင့် `.bash_profile` တို့ တည်ဆောက်ပြီးဖြစ်၍ Step 2 တွင် `/etc/profile.d` drop-in simulation နှင့် PATH/permission security audit ကို ဆက်လုပ်မည်။",
+        "capturedOn": "simulated (Rocky Linux 9/10 target)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:STEP1_SYNTAX_OK",
+          "failHintMy": "bash -n ဖြင့် .bashrc နှင့် .bash_profile syntax check အောင်မြင်ရမည်။",
+          "passTraceMy": "Gate pass — Hardened `.bashrc` နှင့် `.bash_profile` skeleton ကို syntax-clean အဖြစ် တည်ဆောက်နိုင်ပြီ။"
+        }
+      },
+      {
+        "id": "L13.9.2",
+        "titleMy": "Step 2 — Profile.d Hardening Drop-in (0644) နှင့် systemd environment.d Config ထည့်သွင်း၍ Audit လုပ်ပါ",
+        "setup": "test -f /tmp/lt_ch13_build_env/.bashrc",
+        "command": "cat <<'EOF' > /tmp/lt_ch13_build_env/profile.d/99-hardening.sh\n# System-wide drop-in hardening template\numask 027\nexport HISTCONTROL=ignoreboth\nexport HISTIGNORE='*TOKEN*:*PASSWORD*:*SECRET*'\nEOF\nchmod 644 /tmp/lt_ch13_build_env/profile.d/99-hardening.sh\nprintf 'EDITOR=vi\\nPAGER=less\\n' > /tmp/lt_ch13_build_env/.config/environment.d/10-defaults.conf\nchmod 644 /tmp/lt_ch13_build_env/.config/environment.d/10-defaults.conf\nMODE=$(stat -c '%a' /tmp/lt_ch13_build_env/profile.d/99-hardening.sh)\nbash -n /tmp/lt_ch13_build_env/profile.d/99-hardening.sh && echo \"DROPIN_MODE=$MODE\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`99-hardening.sh` drop-in သည် `0644` (world-writable မဟုတ်) နှင့် syntax valid ဖြစ်ပြီး `HISTIGNORE` ဖြင့် secrets ကို history မှ ကာကွယ်ပေးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DROPIN_MODE=644",
+            "hintMy": "profile.d drop-in ဖိုင်သည် 644 permission ဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch13.guided-build-env",
+        "animation": {
+          "scene": "PathBuilder",
+          "phases": [
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "stateCarryOverMy": "`profile.d/99-hardening.sh` (`0644`) နှင့် `.config/environment.d/10-defaults.conf` တို့ အဆင်သင့်ဖြစ်ပြီဖြစ်၍ Step 3 တွင် login, non-login, non-interactive `scp` stdout, နှင့် `umask 027` end-state အားလုံးကို တစ်ပြိုင်နက် စမ်းသပ်မည်။",
+        "capturedOn": "simulated (Rocky Linux 9/10 target)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:DROPIN_MODE=644",
+          "failHintMy": "profile.d drop-in ဖိုင်သည် 644 ဖြစ်ပြီး bash -n အောင်မြင်ရမည်။",
+          "passTraceMy": "Gate pass — `/etc/profile.d` drop-in pattern (`0644`) နှင့် `systemd` `environment.d` config တို့ကို စနစ်တကျ တည်ဆောက်နိုင်ပြီ။"
+        }
+      },
+      {
+        "id": "L13.9.3",
+        "titleMy": "Step 3 — Login, Non-Login, Non-Interactive (scp-safe) နှင့် umask 027 End-State စမ်းသပ်အတည်ပြုပါ",
+        "setup": "test -f /tmp/lt_ch13_build_env/.bash_profile && test -f /tmp/lt_ch13_build_env/profile.d/99-hardening.sh",
+        "command": "SCP_BYTES=$(HOME=/tmp/lt_ch13_build_env bash -c '. \"$HOME/.bashrc\"' | wc -c | tr -d ' ')\nHOME=/tmp/lt_ch13_build_env bash -l -c '\n  . \"$HOME/profile.d/99-hardening.sh\"\n  case \":$PATH:\" in *:.:*|*::*) echo \"PATH_OK=NO\" ;; *) echo \"PATH_OK=YES\" ;; esac\n  touch \"$HOME/sample.conf\" && mkdir -p \"$HOME/sample_dir\"\n  echo \"MODES=$(stat -c %a \"$HOME/sample.conf\")/$(stat -c %a \"$HOME/sample_dir\")\"\n  sh -c \"echo CHILD=\\$EDITOR:\\$PAGER:\\$HISTCONTROL\"\n'\necho \"SCP_STDOUT_BYTES=$SCP_BYTES\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Login shell ထဲတွင် `umask 027` ကြောင့် `sample.conf`/`sample_dir` သည် `640/750` ဖြစ်ပြီး၊ child `sh` က `vi:less:ignoreboth` ရကာ၊ non-interactive stdout သည် `0` bytes ဖြစ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PATH_OK=YES",
+            "hintMy": "PATH ထဲတွင် . သို့မဟုတ် :: မပါဝင်ရ။"
+          },
+          {
+            "kind": "contains",
+            "value": "MODES=640/750",
+            "hintMy": "umask 027 ကြောင့် ဖိုင် 640 နှင့် directory 750 ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CHILD=vi:less:ignoreboth",
+            "hintMy": "export လုပ်ထားသော EDITOR, PAGER, HISTCONTROL များ child sh သို့ ကူးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SCP_STDOUT_BYTES=0",
+            "hintMy": "Non-interactive sourcing တွင် stdout 0 bytes ဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch13.guided-build-env",
+        "animation": {
+          "scene": "UmaskCalculator",
+          "phases": [
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "stateCarryOverMy": "End-to-end verification အားလုံး PASS ဖြစ်ပြီဖြစ်၍ Step 4 တွင် isolated sandbox `/tmp/lt_ch13_build_env` ကို သန့်ရှင်းစွာ teardown လုပ်မည်။",
+        "capturedOn": "simulated (Rocky Linux 9/10 target)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:PATH_OK=YES;contains:MODES=640/750;contains:CHILD=vi:less:ignoreboth;contains:SCP_STDOUT_BYTES=0",
+          "failHintMy": "PATH_OK=YES, MODES=640/750, CHILD=vi:less:ignoreboth, နှင့် SCP_STDOUT_BYTES=0 အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — Login shell chain, hardened `umask 027` (`640/750`), child process exports, နှင့် `scp`-safe silent stdout အားလုံး အောင်မြင်စွာ အတည်ပြုပြီးပြီ။"
+        }
+      },
+      {
+        "id": "L13.9.4",
+        "titleMy": "Step 4 — Isolated Sandbox ကို Clean Teardown လုပ်ပြီး မကျန်ရှိတော့ကြောင်း အတည်ပြုပါ",
+        "setup": "test -d /tmp/lt_ch13_build_env",
+        "command": "rm -rf /tmp/lt_ch13_build_env && [ ! -e /tmp/lt_ch13_build_env ] && echo \"TEARDOWN_CLEAN\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Sandbox directory `/tmp/lt_ch13_build_env` တစ်ခုလုံး ရှင်းလင်းသွားပြီး `TEARDOWN_CLEAN` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "/tmp/lt_ch13_build_env ကို အပြည့်အဝ ဖျက်ပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch13.guided-build-env",
+        "animation": {
+          "scene": "StartupDecisionTree",
+          "phases": [
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch13_build_env"
+        ],
+        "stateCarryOverMy": "Build lab ပြီးဆုံးပြီး sandbox အားလုံး သန့်ရှင်းသွားပြီ။",
+        "capturedOn": "simulated (Rocky Linux 9/10 target)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:TEARDOWN_CLEAN",
+          "failHintMy": "/tmp/lt_ch13_build_env မရှိတော့ကြောင်း TEARDOWN_CLEAN ထွက်ရမည်။",
+          "passTraceMy": "Gate pass — Isolated skeleton sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L13.10",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #1301: Dev server ပေါ်တွင် deploy script ၏ `scp`/`rsync` ချိတ်ဆက်မှုများ `protocol version mismatch` ဖြင့် ကျရှုံးနေပြီး၊ `man ls` အလုပ်မလုပ်တော့သည့်အပြင်၊ အသစ်ဆောက်သော ဖိုင်များ world-writable (`666`) ဖြစ်နေကာ security audit က `$PATH` တွင် `.` နှင့် `::` အပြင် `LD_LIBRARY_PATH` တွေ့ရှိထားသည်။ `/tmp/lt_ch13_inc1/.bashrc` ကို ကိုယ်တိုင်စစ်ဆေးပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "titleMy": "Part 2 (Incident 1): Broken scp/rsync, PATH Hijacking, LD_LIBRARY_PATH နှင့် Permissive Umask Faults ဖြေရှင်းခြင်း",
+    "sectionRefs": [
+      "13.3.1",
+      "13.3.2",
+      "13.3.5",
+      "13.6",
+      "13.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.10.1",
+        "titleMy": "Multi-Fault .bashrc Incident ကို စစ်ဆေးပြင်ဆင်ပြီး Hardened End-State ကို Verify လုပ်ပါ",
+        "setup": "rm -rf /tmp/lt_ch13_inc1 && mkdir -p /tmp/lt_ch13_inc1 && cat <<'EOF' > /tmp/lt_ch13_inc1/.bashrc\necho \"=== WELCOME TO DEV SERVER ===\"\nexport PATH=\".:/usr/local/bin::/usr/bin:/bin:.\"\nexport LD_LIBRARY_PATH=/tmp/rogue_lib\nexport MANPATH=/tmp/empty_man\nexport EDITOR=vi\nexport PAGER=less\numask 000\nEOF",
+        "command": "cat <<'EOF' > /tmp/lt_ch13_inc1/.bashrc\n# Repaired & hardened .bashrc\nexport PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"\nexport EDITOR=vi\nexport PAGER=less\numask 027\nEOF",
+        "verifyCommand": "bash -n /tmp/lt_ch13_inc1/.bashrc && OUT_BYTES=$(bash -c '. /tmp/lt_ch13_inc1/.bashrc' | wc -c | tr -d ' ') && echo \"STDOUT_BYTES=$OUT_BYTES\" && bash --rcfile /tmp/lt_ch13_inc1/.bashrc -i -c 'case \":$PATH:\" in *:.:*|*::*) echo \"PATH_SAFE=NO\" ;; *) echo \"PATH_SAFE=YES\" ;; esac; [ -z \"${LD_LIBRARY_PATH:-}\" ] && [ -z \"${MANPATH:-}\" ] && echo \"ENV_CLEAN=YES\" || echo \"ENV_CLEAN=NO\"; U=$(umask); case \"$U\" in 0027|027|0077|077) echo \"UMASK_HARDENED=YES\" ;; *) echo \"UMASK_HARDENED=NO($U)\" ;; esac; echo \"EDITOR=${EDITOR:-UNSET}\"' 2>/dev/null",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`/tmp/lt_ch13_inc1/.bashrc` ကို ဖတ်စစ်ကြည့်ပြီး faults ဘယ်နှခု တွေ့သလဲ။ ပြင်ဆင်ပြီးနောက် `verifyCommand` က အချက် ၅ ချက်လုံး PASS ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STDOUT_BYTES=0",
+            "hintMy": "Non-interactive sourcing တွင် stdout banner မထွက်ရ (0 bytes)။"
+          },
+          {
+            "kind": "contains",
+            "value": "PATH_SAFE=YES",
+            "hintMy": "PATH ထဲမှ . နှင့် :: များကို ဖယ်ရှားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ENV_CLEAN=YES",
+            "hintMy": "LD_LIBRARY_PATH နှင့် MANPATH နှစ်ခုလုံး unset ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "UMASK_HARDENED=YES",
+            "hintMy": "umask 000 အစား 027 သို့ 077 သတ်မှတ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "EDITOR=vi",
+            "hintMy": "မူလ valid ဖြစ်သော EDITOR=vi ကို မဖျက်ဘဲ ထိန်းသိမ်းရမည်။"
+          }
+        ],
+        "traceId": "trace.ch13.incident-scp-path",
+        "animation": {
+          "scene": "PathBuilder",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch13_inc1"
+        ],
+        "capturedOn": "simulated (Rocky Linux 9/10 target)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:STDOUT_BYTES=0;contains:PATH_SAFE=YES;contains:ENV_CLEAN=YES;contains:UMASK_HARDENED=YES;contains:EDITOR=vi",
+          "failHintMy": "STDOUT_BYTES=0, PATH_SAFE=YES, ENV_CLEAN=YES, UMASK_HARDENED=YES, နှင့် EDITOR=vi အားလုံး အောင်မြင်ရမည်။",
+          "passTraceMy": "Gate pass — Incident #1301 ၏ faults ၅ ခုလုံး (stdout echo, PATH `.`/`::`, LD_LIBRARY_PATH, MANPATH, umask 000) ကို ရှင်းလင်းပြင်ဆင်ပြီး true end-state ကို အတည်ပြုနိုင်ပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L13.11",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #1302: Junior admin တစ်ဦးက `/tmp/lt_ch13_inc2` ရှိ dotfiles များကို ပြင်ပြီးနောက် SSH login shell များ ချက်ချင်းပြုတ်ကျ/environment ပျောက်နေပြီး၊ terminal စာကူးထည့်တိုင်း ဖိုင်ဗလာများ ပေါ်လာနေကာ၊ security scanner က world-readable `.bashrc` (`0644`) ထဲတွင် plaintext `API_TOKEN` တွေ့ရှိထားသည်။ Fault ၃ ခုလုံးကို ပြင်ဆင်ပြီး token ကို `0600` isolated ဖိုင် `/tmp/lt_ch13_inc2/.config/app/token` သို့ ပြောင်းရွှေ့ပါ။",
+    "titleMy": "Part 2 (Incident 2): Broken Login Chain (exit 0), Prompt '>' Bug နှင့် Plaintext Secret Leak ဖြေရှင်းခြင်း",
+    "sectionRefs": [
+      "13.3.3",
+      "13.4.1",
+      "13.9",
+      "13.11",
+      "13.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L13.11.1",
+        "titleMy": "Login Chain, PS1 Redirection Bug နှင့် Plaintext API_TOKEN Leak ကို ပြင်ဆင်၍ Verify လုပ်ပါ",
+        "setup": "rm -rf /tmp/lt_ch13_inc2 && mkdir -p /tmp/lt_ch13_inc2 && cat <<'EOF' > /tmp/lt_ch13_inc2/.bash_profile\n# Broken login profile: forgets .bashrc and calls exit!\nexport LOGIN_MARKER=1\nexit 0\nEOF\ncat <<'EOF' > /tmp/lt_ch13_inc2/.bashrc\nexport EDITOR=vi\nexport API_TOKEN=\"prod_secret_9981\"\nPS1='\\u@\\h> '\numask 022\nEOF\nchmod 644 /tmp/lt_ch13_inc2/.bashrc /tmp/lt_ch13_inc2/.bash_profile",
+        "command": "cat <<'EOF' > /tmp/lt_ch13_inc2/.bash_profile\n# Fixed login profile: no exit, sources .bashrc cleanly\nexport LOGIN_MARKER=1\n[ -f \"$HOME/.bashrc\" ] && . \"$HOME/.bashrc\"\nEOF\nmkdir -p /tmp/lt_ch13_inc2/.config/app && chmod 700 /tmp/lt_ch13_inc2/.config/app && printf '%s\\n' 'prod_secret_9981' > /tmp/lt_ch13_inc2/.config/app/token && chmod 600 /tmp/lt_ch13_inc2/.config/app/token\ncat <<'EOF' > /tmp/lt_ch13_inc2/.bashrc\nexport EDITOR=vi\nPS1='\\u@\\h:\\W\\$ '\numask 027\nEOF",
+        "verifyCommand": "bash -n /tmp/lt_ch13_inc2/.bash_profile && bash -n /tmp/lt_ch13_inc2/.bashrc && HOME=/tmp/lt_ch13_inc2 bash -l -c 'echo \"LOGIN_OK EDITOR=${EDITOR:-UNSET} TOKEN=${API_TOKEN:-UNSET}\"' && (! grep -qE '^PS1=.*>' /tmp/lt_ch13_inc2/.bashrc && echo \"PS1_SAFE=YES\" || echo \"PS1_SAFE=NO\") && (! grep -q 'API_TOKEN' /tmp/lt_ch13_inc2/.bashrc && echo \"RC_NO_SECRET=YES\" || echo \"RC_NO_SECRET=NO\") && echo \"SECRET_MODE=$(stat -c '%a' /tmp/lt_ch13_inc2/.config/app/token 2>/dev/null || echo MISSING)\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`.bash_profile` မှ `exit 0` ဖယ်ပြီး `.bashrc` ကို ချိတ်ဆက်ခြင်း၊ `PS1` မှ `>` ဖယ်ခြင်း၊ နှင့် `API_TOKEN` ကို `0600` isolated file သို့ ရွှေ့ပြီးနောက် `verifyCommand` ရလဒ် ဘာထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LOGIN_OK EDITOR=vi TOKEN=UNSET",
+            "hintMy": "Login shell သည် exit မဖြစ်ဘဲ .bashrc မှ EDITOR=vi ရပြီး API_TOKEN သည် UNSET ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PS1_SAFE=YES",
+            "hintMy": "PS1 ထဲတွင် '>' redirection character မပါဝင်ရ။"
+          },
+          {
+            "kind": "contains",
+            "value": "RC_NO_SECRET=YES",
+            "hintMy": ".bashrc ထဲတွင် plaintext API_TOKEN မကျန်ရ။"
+          },
+          {
+            "kind": "contains",
+            "value": "SECRET_MODE=600",
+            "hintMy": "Token ကို .config/app/token ထဲသို့ 600 (owner-only) permission ဖြင့် ရွှေ့ထားရမည်။"
+          }
+        ],
+        "traceId": "trace.ch13.incident-login-secret",
+        "animation": {
+          "scene": "Ps1Builder",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch13_inc2"
+        ],
+        "capturedOn": "simulated (Rocky Linux 9/10 target)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:LOGIN_OK EDITOR=vi TOKEN=UNSET;contains:PS1_SAFE=YES;contains:RC_NO_SECRET=YES;contains:SECRET_MODE=600",
+          "failHintMy": "LOGIN_OK EDITOR=vi TOKEN=UNSET, PS1_SAFE=YES, RC_NO_SECRET=YES, နှင့် SECRET_MODE=600 အားလုံး PASS ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Incident #1302 ၏ login chain `exit 0` bug, `PS1` `>` redirection trap, နှင့် world-readable `.bashrc` secret leak ၃ ခုလုံးကို ဖြေရှင်းပြီး `0600` secret isolation ကို အတည်ပြုနိုင်ပြီ။"
         }
       }
     ]
