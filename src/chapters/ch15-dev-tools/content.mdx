@@ -12,254 +12,857 @@ import {
 
 ## 15.1 The C Compiler <SectionRef section="15.1" />
 
-Linux ၏ core utilities နှင့် system daemons အများစုကို C (သို့ C++) ဖြင့် ရေးသားထားသည်။ Programmer မဟုတ်သည့် sysadmin တစ်ဦးအနေဖြင့်လည်း C compiler, object files, shared libraries, နှင့် `make` အလုပ်လုပ်ပုံကို နားလည်ထားမှသာ missing library errors နှင့် source builds များကို ဖြေရှင်းနိုင်မည်။
+Linux ၏ core utilities (`ls`, `cp`, `grep`, `bash`) နှင့် system daemons (`systemd`, `sshd`, `nginx`) အများစုကို C (သို့မဟုတ် C++) ဖြင့် ရေးသားထားသည်။ သင်သည် full-time programmer မဟုတ်သည့် sysadmin / SRE တစ်ဦးဖြစ်လျှင်ပင် **C compiler, object files, shared libraries, နှင့် `make`** တို့၏ အလုပ်လုပ်ပုံကို နားလည်ထားရမည် — အဘယ်ကြောင့်ဆိုသော် production server တွင် `error while loading shared libraries: libfoo.so.1: cannot open shared object file` ဟု ပျက်ချိန် သို့မဟုတ် vendor tool တစ်ခုကို source code မှ build ရချိန်တွင် ဤအခြေခံမရှိဘဲ root cause ကို ရှာမရနိုင်သောကြောင့် ဖြစ်သည်။
 
-Linux တွင် standard C compiler မှာ **GNU C Compiler (`gcc`, traditional alias `cc`)** ဖြစ်ပြီး LLVM ၏ **`clang`** လည်း လူသုံးများလာသည်။
+**Beginner Mental Model (Source → Machine Code ဘယ်လိုပြောင်းသလဲ):**
+လူဖတ်နိုင်သော C **source code** (`.c`) သည် ချက်ပြုတ်နည်း စာအုပ် (recipe) နှင့်တူပြီး CPU က တိုက်ရိုက်မဖတ်တတ်ပါ။ **Compiler** သည် ထို recipe ကို CPU နားလည်သော binary **machine code** (Linux တွင် ELF executable) အဖြစ် ဘာသာပြန်ပေးသော စက်ရုံဖြစ်သည်။ Scripting language (Python/Bash) နှင့် မတူသည်မှာ C သည် **ကြိုတင် compile လုပ်ပြီးမှ** run ရပြီး run ချိန်တွင် interpreter မလိုဘဲ CPU ပေါ် တိုက်ရိုက်အလုပ်လုပ်၍ အလွန်မြန်ဆန်သည်။
+
+Linux တွင် standard C compiler မှာ **GNU C Compiler (`gcc`, traditional Unix alias `cc`)** ဖြစ်ပြီး LLVM project ၏ **`clang`** လည်း တွင်ကျယ်စွာ အသုံးပြုကြသည်။ အောက်ပါ အရိုးရှင်းဆုံး `hello.c` ကို ကိုယ်တိုင် compile & run စမ်းကြည့်ပါ-
 
 ```sh
-cc -o hello hello.c   # -o မထည့်လျှင် default executable အမည် a.out ဖြစ်မည်
+# 1) Minimal C source file ဖန်တီးခြင်း
+cat <<'EOF' > hello.c
+#include <stdio.h>
+int main(void) {
+    printf("Hello, World.\n");
+    return 0;
+}
+EOF
+
+# 2) Compile လုပ်ခြင်း (-o မပါလျှင် default executable အမည် a.out ဖြစ်မည်)
+cc -o hello hello.c
+
+# 3) Executable ၏ အမျိုးအစားကို စစ်ပြီး run ခြင်း
+file hello
+./hello
 ```
+
+- **`cc` (သို့ `gcc`):** C compiler driver program ဖြစ်ပြီး preprocessor, compiler, assembler, နှင့် linker အားလုံးကို အစဉ်အတိုင်း ခေါ်ပေးသည်။
+- **`-o hello`:** ထွက်လာမည့် executable အမည်ကို `hello` ဟု သတ်မှတ်သည် (`-o` မထည့်ပါက historical default အဖြစ် `a.out` ထွက်မည်)။
+- **`hello.c`:** Input C source code ဖိုင်။
+
+**Expected Output:**
+
+```text
+hello: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, ...
+Hello, World.
+```
+
+`file hello` output ကို သေချာကြည့်ပါ — `dynamically linked` နှင့် `interpreter /lib64/ld-linux-x86-64.so.2` ဟု ပါနေခြင်းမှာ ဤ binary သည် runtime တွင် shared library loader (`ld.so`) ကို သုံးမည်ဟု ပြနေခြင်းဖြစ်သည်။
+
+<BeyondBook title="Rocky Linux 9/10 တွင် Development Tools နှင့် gcc-toolset သွင်းနည်း">
+Minimal Rocky Linux 9/10 server တွင် `gcc` နှင့် `make` သည် default မပါတတ်ပါ။ Development/build VM (production server မဟုတ်သော စက်) တွင် toolchain သွင်းရန် `apt` မဟုတ်ဘဲ `dnf` ကို သုံးရသည်-
+
+```sh
+# Full C/C++ build group (gcc, gcc-c++, make, binutils, gdb, patch, rpm-build စသည်)
+sudo dnf groupinstall -y "Development Tools"
+
+# Minimal C compiler + make + readelf/nm သာ လိုလျှင်
+sudo dnf install -y gcc make binutils
+
+# ပိုသစ်သော GCC version လိုလျှင် Rocky AppStream မှ gcc-toolset (SCL) သုံးနိုင်သည်
+sudo dnf install -y gcc-toolset-13
+scl enable gcc-toolset-13 -- gcc --version
+```
+
+`gcc-toolset-*` သည် system default GCC ကို မထိခိုက်စေဘဲ subshell တစ်ခုအတွင်း modern C/C++ compiler အသစ်ကို သုံးနိုင်စေသော RHEL/Rocky Software Collection ဖြစ်သည်။
+</BeyondBook>
 
 <Chapter15HeroScenes />
 
 ### 15.1.1 Compiling Multiple Source Files <SectionRef section="15.1.1" />
 
-Large C programs များကို `.c` ဖိုင်များစွာ (`main.c`, `aux.c`) ခွဲရေးကြသည်။ တစ်ဖိုင်ချင်းစီကို executable တန်းမထုတ်ဘဲ `-c` flag ဖြင့် <TermTooltip term="object file (.o)" meaningMy="Compiler က .c source file တစ်ခုမှ ထုတ်ပေးသော binary machine code ဖြစ်ပြီး linker (ld) ဖြင့် ပေါင်းစပ်မှသာ executable ဖြစ်လာသည်" sectionRef="15.1.1" /> များ အရင်ထုတ်ပြီးမှ linker (`ld`, `cc` မှတစ်ဆင့် ခေါ်သည်) ဖြင့် ပေါင်းစပ်ရသည်-
+**Beginner Mental Model (ဘာကြောင့် `.c` → `.o` → Executable အဆင့် ၂ ဆင့် ခွဲရသလဲ):**
+စာမျက်နှာ ၅၀၀ ရှိသော စာအုပ်တစ်အုပ်တွင် စာမျက်နှာ ၁၂ ကို စာလုံးပေါင်းတစ်လုံး ပြင်လိုက်တိုင်း စာအုပ်တစ်အုပ်လုံး အစအဆုံး ပြန်ပုံနှိပ်ရမည်ဆိုလျှင် အလွန်အချိန်ကုန်မည်။ C software ကြီးများတွင်လည်း ထို့အတူပင် — source code ကို module အလိုက် `.c` ဖိုင်များ (`main.c`, `aux.c`, `net.c`) ခွဲရေးထားပြီး တစ်ဖိုင်ချင်းစီကို **`-c`** flag ဖြင့် <TermTooltip term="object file (.o)" meaningMy="Compiler က .c source file တစ်ခုမှ ထုတ်ပေးသော binary machine code ဖြစ်ပြီး linker (ld) ဖြင့် ပေါင်းစပ်မှသာ executable ဖြစ်လာသည်" sectionRef="15.1.1" /> အဖြစ် အရင်ထုတ်ထားသည်။
+
+Object file (`.o`) ဆိုသည်မှာ CPU နားလည်ခါနီး binary code ဖြစ်သော်လည်း "အစွန်းမသပ်ရသေးသော အစိတ်အပိုင်း" (puzzle piece) ဖြစ်သည် — ဥပမာ `main.o` ထဲတွင် `hello_call()` ကို ခေါ်ထားသော်လည်း `hello_call()` ၏ တကယ့် code သည် `aux.o` ထဲတွင် ရှိနေသည်။ နောက်ဆုံးတွင် **linker (`ld`)** (`cc` မှတစ်ဆင့် အလိုအလျောက် ခေါ်ပေးသည်) က `.o` အစိတ်အပိုင်းအားလုံးနှင့် system libraries ကို ချိတ်ဆက်ပေါင်းစပ်၍ အသင့် run နိုင်သော executable ဖန်တီးပေးသည်။
 
 ```sh
-cc -c main.c                # -> main.o
-cc -c aux.c                 # -> aux.o
-cc -o myprog main.o aux.o   # Linker (ld) က .o များနှင့် libc ကို ချိတ်ဆက်ပေးသည်
+# 1) Source ၂ ဖိုင် ဖန်တီးခြင်း
+cat <<'EOF' > main.c
+void hello_call(void);
+int main(void) {
+    hello_call();
+    return 0;
+}
+EOF
+
+cat <<'EOF' > aux.c
+#include <stdio.h>
+void hello_call(void) {
+    printf("Hello from aux.o!\n");
+}
+EOF
+
+# 2) Compile-only (-c): .c တစ်ဖိုင်ချင်းကို .o object file ထုတ်ခြင်း (executable မထုတ်သေး)
+cc -c main.c
+cc -c aux.c
+file main.o aux.o
+
+# 3) Link step: .o များကို linker (ld) ဖြင့် ပေါင်း၍ myprog executable ထုတ်ခြင်း
+cc -o myprog main.o aux.o
+./myprog
 ```
+
+- **`-c`:** Compile & assemble အဆင့်တွင် ရပ်ပြီး linker (`ld`) ကို မခေါ်ဘဲ `.o` object file သာ ထုတ်ပေးသည်။
+- **`cc -o myprog main.o aux.o`:** Input များသည် `.o` ဖြစ်နေသဖြင့် `cc` က compiler ကို မ run တော့ဘဲ linker (`ld`) ကို တိုက်ရိုက်ခေါ်၍ `main.o`, `aux.o`, နှင့် standard C library (`libc`) တို့ကို ချိတ်ပေးသည်။
+
+**Expected Output:**
+
+```text
+main.o: ELF 64-bit LSB relocatable, x86-64, version 1 (SYSV), not stripped
+aux.o:  ELF 64-bit LSB relocatable, x86-64, version 1 (SYSV), not stripped
+Hello from aux.o!
+```
+
+`file main.o` တွင် `executable` မဟုတ်ဘဲ **`relocatable`** ဟု ပြနေသည်ကို သတိပြုပါ — အခြား `.o` များနှင့် memory address ပြန်ညှိပြီး link လုပ်ရန် အသင့်ဖြစ်နေသော object file ဖြစ်သည်။
 
 ### 15.1.2 Linking with Libraries <SectionRef section="15.1.2" />
 
-C library ဆိုသည်မှာ precompiled object files များ စုစည်းထားခြင်းဖြစ်ပြီး **link time** (`ld`) တွင် ချိတ်ဆက်သည်။ Library တစ်ခု မေ့ကျန်ခဲ့ပါက **`undefined reference to 'initscr'`** ကဲ့သို့ linker error တက်မည် (သို့မဟုတ် ကိုယ်ပိုင် `.o` ဖိုင်တစ်ခု link command ထဲ ကျန်နေ၍လည်း ဖြစ်နိုင်သည်)။
+**Beginner Mental Model (Library ဆိုတာ ဘာလဲ & `undefined reference` ဘာကြောင့်တက်သလဲ):**
+Program တိုင်းက သင်္ချာ `sqrt()`, terminal UI `initscr()`, သို့မဟုတ် TLS encryption ကို အစအဆုံး ပြန်ရေးနေစရာ မလိုပါ။ **C library** ဆိုသည်မှာ အသင့် compile လုပ်ပြီးသား reusable object files များကို စုစည်းထားသော toolkit ဖြစ်ပြီး **link time** (`ld`) တွင် သင့် `.o` ဖိုင်များနှင့် ချိတ်ဆက်ပေးသည်။
 
-- **`-l<name>`:** System default `/usr/lib` (သို့ `/usr/lib64`) ထဲမှ `libcurses.a`/`.so` ကို ချိတ်ရန် `-lcurses` (math အတွက် `-lm`) ထည့်ရသည်။
-- **`-L<dir>`:** Nonstandard directory မှ library ကို ရှာရန် `-L/usr/junk/lib -lcrud` ဟု တွဲသုံးရသည်။
-- **`nm --defined-only libfoo.a`:** Library ထဲတွင် မည်သည့် function symbols များ ပါဝင်ကြောင်း ရှာဖွေနိုင်သည်။ C standard library (`libc`) ကိုမူ compiler က အလိုအလျောက် link လုပ်ပေးသည်။
+C standard library (`libc`) ကိုမူ `cc` က အလိုအလျောက် link လုပ်ပေးသော်လည်း math (`libm`), ncurses (`libncurses`/`libcurses`), သို့မဟုတ် third-party library တစ်ခုခုကို သုံးပြီး link command တွင် မေ့ကျန်ခဲ့ပါက linker (`ld`) က function code ရှာမတွေ့တော့ဘဲ **`undefined reference to '...'`** ဟု error တက်မည်။ (သတိပြုရန်- ကိုယ်ပိုင် `aux.o` ဖိုင်ကို link command ထဲ ထည့်ဖို့မေ့ကျန်လျှင်လည်း `undefined reference` တက်တတ်သည်။)
+
+```sh
+# Math library function sqrt() သုံးသော program ဥပမာ
+cat <<'EOF' > calc.c
+#include <stdio.h>
+#include <math.h>
+int main(void) {
+    double x = 81.0;
+    printf("sqrt(81) = %.1f\n", sqrt(x));
+    return 0;
+}
+EOF
+
+# 1) -lm မပါဘဲ link လုပ်ကြည့်ပါ -> linker error တက်မည်
+cc -o calc calc.c
+
+# 2) -lm (libm.so / libm.a) ထည့်၍ link လုပ်ခြင်း (object/source နောက်တွင် -l ထားပါ)
+cc -o calc calc.c -lm && ./calc
+```
+
+**Expected Output (error နှင့် fix နှိုင်းယှဉ်ချက်):**
+
+```text
+/usr/bin/ld: /tmp/ccXXXXXX.o: in function `main':
+calc.c:(.text+0x1e): undefined reference to `sqrt'
+collect2: error: ld returned 1 exit status
+--- (-lm ထည့်ပြီးနောက်) ---
+sqrt(81) = 9.0
+```
+
+Library linking flags နှင့် စစ်ဆေးရေး commands များ-
+
+- **`-l<name>`:** Standard library directories (`/usr/lib64`, `/usr/lib`) ထဲမှ `lib<name>.so` သို့မဟုတ် `lib<name>.a` ကို ချိတ်ပေးသည်။ ဥပမာ `-lm` → `libm`, `-lcurses` → `libcurses` (`lib` prefix နှင့် `.so`/`.a` suffix ကို ချန်ထားရသည်)။ **အရေးကြီး-** GNU `ld` သည် command line ကို ဘယ်မှညာသို့ ဖတ်သဖြင့် `-l<name>` ကို ၎င်းကို ခေါ်သုံးသော `.o` / `.c` ဖိုင်များ၏ **နောက်တွင်** ထားရသည်။
+- **`-L<dir>`:** Nonstandard directory (ဥပမာ `/opt/custom/lib` သို့ `/usr/junk/lib`) မှ library ကို ရှာရန် `-L/opt/custom/lib -lcrud` ဟု `-l` နှင့် တွဲသုံးရသည်။
+- **`nm --defined-only`:** Library တစ်ခုထဲတွင် မည်သည့် function symbols များ ပါဝင်ကြောင်း ရှာဖွေနိုင်သည်-
+
+```sh
+# Dynamic library (.so) ထဲမှ exported defined symbols ရှာခြင်း (-D = dynamic symbols)
+nm -D --defined-only /lib64/libm.so.6 | grep -w sqrt | head -n 5
+
+# Static archive (.a) ရှိလျှင် --defined-only ဖြင့် ရှာခြင်း
+# nm --defined-only /usr/lib64/libcurses.a | grep initscr
+
+# Modern Linux တွင် -I နှင့် -L/-l flags များကို အလိုအလျောက်မေးယူနည်း (pkg-config)
+pkg-config --cflags --libs zlib 2>/dev/null || echo "Install zlib-devel for pkg-config metadata"
+```
+
+**Expected Output:**
+
+```text
+000000000002d4c0 W sqrt@@GLIBC_2.2.5
+-lz
+```
 
 <LinkerErrorDecode />
 
 ### 15.1.3 Working with Shared Libraries <SectionRef section="15.1.3" />
 
-- **Static libraries (`.a`):** Link time တွင် machine code ကို executable ထဲ ကူးထည့်လိုက်သည်။ Self-contained ဖြစ်သော်လည်း disk/RAM ပိုစားပြီး security bug တွေ့လျှင် binary အားလုံးကို ပြန် compile လုပ်ရသည်။
-- **Shared libraries (`.so`):** Executable ထဲတွင် library name reference သာ ပါဝင်ပြီး runtime တွင် processes များစွာက RAM ထဲရှိ shared library code တစ်ခုတည်းကို မျှဝေသုံးကြသည်။ Distro security update ပြီးနောက် reboot တောင်းခြင်းမှာ running processes များ library version အသစ် သုံးစေရန်ဖြစ်သည်။
+**Beginner Mental Model (Static `.a` vs Shared `.so` — ကိုယ်ပိုင်စာအုပ်ဝယ်ခြင်း vs စာကြည့်တိုက်မျှသုံးခြင်း):**
+- **Static library (`.a`):** Link time တွင် လိုအပ်သော library machine code ကို executable ထဲ **တိုက်ရိုက်ကူးထည့်** လိုက်သည်။ ကိုယ်ပိုင်စာအုပ်တစ်အုပ်စီ ဝယ်သိမ်းထားသကဲ့သို့ self-contained ဖြစ်သော်လည်း program ၁၀၀ ရှိလျှင် တူညီသော code ကို disk နှင့် RAM ထဲတွင် အခါ ၁၀၀ ထပ်နေသည်။ အဆိုးဆုံးမှာ OpenSSL သို့ `glibc` တွင် security vulnerability တွေ့လျှင် static-linked binary အားလုံးကို တစ်ခုချင်း ပြန်ရှာ၍ recompile လုပ်ရသည်။ (Brian Ward မှတ်ချက်- `/lib` ထဲတွင် static `.a` ဖိုင်များ မထားသင့်ပါ။)
+- **Shared library (`.so` — Shared Object):** Executable ထဲတွင် library code ကို မကူးဘဲ library အမည် reference (`libc.so.6`) သာ ထည့်ထားသည်။ Program run ချိန်တွင် runtime dynamic loader **<TermTooltip term="ld.so" meaningMy="Executable run ချိန်တွင် လိုအပ်သော .so shared libraries များကို ရှာဖွေ၍ process memory ထဲ map လုပ်ပေးသော runtime dynamic linker/loader" sectionRef="15.1.3" />** (`/lib64/ld-linux-x86-64.so.2`) က `.so` ဖိုင်ကို RAM ထဲ တစ်ကြိမ်သာ load လုပ်ပြီး running processes အားလုံး မျှဝေသုံးကြသည်။ Distro security update (`sudo dnf upgrade`) ပြီးနောက် service restart သို့ reboot တောင်းခြင်းမှာ RAM ထဲရှိ ယခင် `.so` အဟောင်းကို သုံးနေဆဲ processes များ `.so` အသစ်သို့ ပြောင်းသုံးစေရန် ဖြစ်သည်။
 
 <StaticVsSharedMemory />
 
-- **Dependencies စစ်ခြင်း (`ldd`):** `ldd /bin/bash` သည် binary လိုအပ်သော `.so` names (`=>` ဘယ်ဘက်) နှင့် runtime dynamic loader <TermTooltip term="ld.so" meaningMy="Executable run ချိန်တွင် လိုအပ်သော .so shared libraries များကို ရှာဖွေ၍ process memory ထဲ map လုပ်ပေးသော runtime dynamic linker/loader" sectionRef="15.1.3" /> (`/lib64/ld-linux-*.so.*`) ရှာတွေ့သော paths (`=>` ညာဘက်) ကို ပြပေးသည်။
-- **`ld.so` Search Order:** (1) Executable embedded **`rpath`** (`cc -o myprog myprog.o -Wl,-rpath=/opt/obscure/lib -L/opt/obscure/lib -lweird`, သို့ existing ELF binary အတွက် `patchelf`) → (2) **`/etc/ld.so.cache`** (`/etc/ld.so.conf` + `/etc/ld.so.conf.d/*` ကို ပြင်ပြီးတိုင်း **`sudo ldconfig -v`** ဖြင့် cache ပြန်တည်ဆောက်ရ) → (3) Implicit standard dirs `/lib`, `/usr/lib` (`/lib64`, `/usr/lib64`)။
+#### 1) Dependencies နှင့် System Cache ကို စစ်ဆေးခြင်း (`ldd`, `readelf -d`, `ldconfig -p`)
+
+```sh
+# 1) Trusted system binary ၏ shared library dependencies စစ်ခြင်း
+ldd /bin/bash
+
+# 2) ELF header မှ တိုက်ရိုက် NEEDED libraries ကြည့်ခြင်း (untrusted binary အတွက် ပိုဘေးကင်းသည်!)
+readelf -d /bin/bash | grep -E 'NEEDED|RPATH|RUNPATH'
+
+# 3) System shared library cache (/etc/ld.so.cache) ထဲတွင် libc ဘယ်မှာရှိလဲ ရှာခြင်း
+ldconfig -p | grep 'libc.so.6'
+```
+
+- **`ldd <binary>`:** `=>` ဘယ်ဘက်သည် binary က တောင်းသော library အမည် (`SONAME`) ဖြစ်ပြီး `=>` ညာဘက်သည် `ld.so` ရှာတွေ့သော disk path ဖြစ်သည်။ `not found` ဟု ပေါ်လျှင် ထို binary run ၍မရပါ။
+- **`readelf -d <binary>`:** Binary ကို လုံးဝ execute မလုပ်ဘဲ ELF dynamic section (`NEEDED`, `RPATH`, `RUNPATH`) ကိုသာ ဖတ်ပြသည်။
+- **`ldconfig -p`:** `/etc/ld.so.cache` binary index ထဲတွင် စာရင်းသွင်းထားသော shared libraries အားလုံးကို ပြသည်။
+
+**Expected Output (Rocky Linux 9/10 x86_64):**
+
+```text
+	linux-vdso.so.1 (0x00007ffe8b3fa000)
+	libtinfo.so.6 => /lib64/libtinfo.so.6 (0x00007f9a1c420000)
+	libc.so.6 => /lib64/libc.so.6 (0x00007f9a1c200000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007f9a1c480000)
+--- readelf -d ---
+ 0x0000000000000001 (NEEDED)  Shared library: [libtinfo.so.6]
+ 0x0000000000000001 (NEEDED)  Shared library: [libc.so.6]
+--- ldconfig -p ---
+	libc.so.6 (libc6,x86-64) => /lib64/libc.so.6
+```
+
+#### 2) `ld.so` Search Order နှင့် Custom Shared Library ချိတ်နည်း (`-Wl,-rpath`, `ldconfig`)
+
+Executable run ချိန်တွင် `ld.so` သည် `.so` ဖိုင်ကို အောက်ပါ အစီအစဉ်အတိုင်း ရှာဖွေသည်-
+
+1. **Legacy `DT_RPATH`** (binary ထဲ embedded ဖြစ်ပြီး `DT_RUNPATH` မရှိလျှင်)။
+2. **`LD_LIBRARY_PATH`** environment variable (သတိ- **SUID/SGID `AT_SECURE` binaries များတွင် kernel/glibc က လုံခြုံရေးအရ လုံးဝ ignore လုပ်သည်**!)။
+3. **Modern `DT_RUNPATH`** — Rocky Linux 9/10 ၏ GNU `ld` သည် default `--enable-new-dtags` သုံးသဖြင့် `-Wl,-rpath=...` ထည့်လျှင် <TermTooltip term="RPATH / RUNPATH" meaningMy="ELF binary ထဲတွင် ကြိုတင်ထည့်သွင်းထားသော runtime shared library ရှာဖွေရေး directory path ဖြစ်ပြီး LD_LIBRARY_PATH သို့ /etc/ld.so.conf ကို မညစ်ပတ်စေဘဲ private .so များကို load နိုင်သည်" sectionRef="15.1.3" /> tag အဖြစ် `DT_RUNPATH` ထွက်သည်။
+4. **`/etc/ld.so.cache`** — `/etc/ld.so.conf` နှင့် `/etc/ld.so.conf.d/*.conf` ထဲရှိ directories များကို `sudo ldconfig -v` ဖြင့် ကြိုတင် index လုပ်ထားသော အမြန် cache။
+5. **Default system paths** — `/lib64`, `/usr/lib64` (32-bit တွင် `/lib`, `/usr/lib`)။
+
+Obscure/private directory (`/opt/obscure/lib`) ထဲရှိ shared library (`libweird.so.1`) ကို link လုပ်လိုပါက `/etc/ld.so.conf` ထဲ မညစ်ပတ်စေဘဲ build time တွင် `-Wl,-rpath` နှင့် `-L` ကို တွဲသုံးပါ (`-Wl,-rpath` သည် runtime အတွက်ဖြစ်ပြီး `-L` သည် compile/link time အတွက်ဖြစ်၍ နှစ်ခုလုံး လိုသည်)-
+
+```sh
+# Build time တွင် runtime search path (RUNPATH) ကို binary ထဲ ထည့်သွင်းခြင်း
+cc -o myprog myprog.o -Wl,-rpath=/opt/obscure/lib -L/opt/obscure/lib -lweird
+
+# Portable relocatable path ($ORIGIN = binary ကိုယ်တိုင်ရှိသော directory)
+cc -o bin/myprog myprog.o -Wl,-rpath,'$ORIGIN/../lib' -L./lib -lweird
+
+# Existing ELF binary ၏ rpath ပြင်လိုလျှင် patchelf သုံးနိုင်သည်
+# patchelf --set-rpath '/opt/obscure/lib' ./myprog
+
+# System-wide library directory အသစ်ထည့်ပြီးတိုင်း cache ပြန်တည်ဆောက်ခြင်း (root only)
+# echo '/opt/shared-suite/lib64' | sudo tee /etc/ld.so.conf.d/shared-suite.conf
+# sudo ldconfig -v | grep shared-suite
+```
 
 <LdSoSearchOrder />
 
 <Warning title="Book Warning (§15.1.3) — LD_LIBRARY_PATH ကို Startup Files သို့ Builds တွင် လုံးဝ မသတ်မှတ်ပါနှင့်">
-Shared library ပြဿနာများ၏ နံပါတ် ၁ တရားခံမှာ `LD_LIBRARY_PATH` ဖြစ်သည်။ ၎င်းကို global သတ်မှတ်ထားပါက `ld.so` သည် program တိုင်းအတွက် search order ရှေ့ဆုံးမှ directory အားလုံးကို ထပ်ခါတလဲလဲ ရှာရ၍ နှေးကွေးပြီး library version conflicts ဖြစ်စေသည်။ Source မရှိသော proprietary app အတွက် မဖြစ်မနေလိုပါက `LD_LIBRARY_PATH=/opt/app/lib exec /opt/app/bin/app.bin "$@"` ဟု **wrapper script** ထဲတွင်သာ ကန့်သတ်သုံးပါ။
+Shared library ပြဿနာများ၏ နံပါတ် ၁ တရားခံမှာ `LD_LIBRARY_PATH` ဖြစ်သည်။ ၎င်းကို `~/.bashrc` သို့ `/etc/profile` တွင် global သတ်မှတ်ထားပါက (1) `ld.so` သည် program တိုင်း run တိုင်း ထို directories များကို အကြိမ်ကြိမ် ရှာရ၍ performance ကျစေသည်၊ (2) အခြား system tools များက မတူသော library version ကို မှား load မိ၍ crash ဖြစ်စေသည်၊ (3) attacker-writable path ပါနေပါက **shared library hijacking** ဖြစ်နိုင်သည်။ Source code မရှိသော legacy proprietary app အတွက် မဖြစ်မနေလိုပါက အောက်ပါအတိုင်း **dedicated wrapper script** ထဲတွင်သာ ကန့်သတ်သုံးပါ-
+
+```sh
+#!/bin/sh
+LD_LIBRARY_PATH=/opt/crummy/lib
+export LD_LIBRARY_PATH
+exec /opt/crummy/bin/crummy.bin "$@"
+```
+
+`exec ... "$@"` သည် wrapper shell process ကို `crummy.bin` ဖြင့် အစားထိုးလိုက်ပြီး command-line arguments များကို spaces မပျက်ဘဲ ပို့ပေးကာ parent shell ၏ environment ကို လုံးဝ မညစ်ပတ်စေပါ။
 </Warning>
 
 ### 15.1.4 Working with Header (Include) Files and Directories <SectionRef section="15.1.4" />
 
-Header files (`.h`) များကို **C Preprocessor (`cpp` / `gcc -E`)** က compile မလုပ်မီ ဖတ်၍ expand လုပ်ပေးသည်။ Preprocessor directives ၃ မျိုး-
+**Beginner Mental Model (Header `.h` နှင့် C Preprocessor `cpp`):**
+Compiler က `.c` ဖိုင်ကို machine code မပြောင်းမီ **C Preprocessor (`cpp` / `gcc -E`)** ဟူသော စာစီသမားက `#` ဖြင့် စသော directives များကို အရင်ဖတ်၍ text substitution လုပ်ပေးသည်။ Preprocessor သည် C syntax ကို နားမလည်ပါ — ၎င်းသည် ဖိုင်ကူးထည့်ခြင်း (`#include`), စာသားအစားထိုးခြင်း (`#define`), နှင့် code block ချန်လှပ်ခြင်း (`#ifdef`) ကိုသာ လုပ်ပေးသည်။
 
-1. **`#include`:** `#include <stdio.h>` (angle brackets = `/usr/include` နှင့် **`-I/custom/include`** paths ထဲ ရှာ) vs `#include "myheader.h"` (double quotes = source directory ထဲ အရင်ရှာ)။ Header ရှာမတွေ့လျှင် `fatal error: notfound.h: No such file or directory` တက်ပြီး `-I/dir` ဖြင့် ဖြေရှင်းရသည်။
-2. **`#define` Macros:** `#define DEBUG 1` သို့ compiler flag `-DDEBUG=1` ဖြင့် text substitution လုပ်ခြင်း။
-3. **Conditionals (`#ifdef`, `#if`, `#endif`):** Condition မှန်မှသာ code block ကို compiler ထံ ပို့ပေးခြင်း။
+Header ဖိုင် (`.h`) များတွင် library functions များ၏ signatures (အမည်၊ parameter types, return type) နှင့် structs များ ပါဝင်သည်။
+
+1. **`#include` ၂ မျိုး:**
+   - `#include <stdio.h>` (angle brackets): `/usr/include` နှင့် **`-I<dir>`** ဖြင့် ထည့်ပေးသော directories ထဲ ရှာသည်။
+   - `#include "myheader.h"` (double quotes): လက်ရှိ `.c` source ဖိုင်ရှိသော directory ထဲ အရင်ရှာပြီးမှ system include dirs ကို ရှာသည်။
+2. **`#define` Macros & `-D` Flag:** Source ထဲတွင် `#define DEBUG 1` ဟု ရေးသကဲ့သို့ build time တွင် `-DDEBUG=1` ဖြင့် source ကို မပြင်ဘဲ macro ထည့်ပေးနိုင်သည်။
+3. **Conditionals (`#ifdef`, `#if`, `#endif`):** သတ်မှတ်ထားသော macro ရှိမှသာ debug log သို့ platform-specific code ကို compiler ထံ ပို့ပေးသည်။
+
+```sh
+# Custom header directory နှင့် conditional macro ဥပမာ
+mkdir -p demo_inc/include
+printf '#define APP_TAG "ROCKY9_BUILD"\n' > demo_inc/include/custom.h
+cat <<'EOF' > demo_inc/app.c
+#include <stdio.h>
+#include <custom.h>
+int main(void) {
+#ifdef DEBUG
+    fprintf(stderr, "[DEBUG] tag=%s\n", APP_TAG);
+#endif
+    puts(APP_TAG);
+    return 0;
+}
+EOF
+
+# 1) -I မပါဘဲ compile လုပ်လျှင် header ရှာမတွေ့ error တက်မည်
+cc -o demo_inc/app demo_inc/app.c
+
+# 2) Preprocessor output ကိုသာ ကြည့်ခြင်း (gcc -E)
+gcc -E -I demo_inc/include -DDEBUG demo_inc/app.c | tail -n 8
+
+# 3) -I (include path) နှင့် -DDEBUG (macro) ထည့်၍ compile & run
+cc -I demo_inc/include -DDEBUG -o demo_inc/app demo_inc/app.c && ./demo_inc/app
+rm -rf demo_inc
+```
+
+**Expected Output:**
+
+```text
+demo_inc/app.c:2:10: fatal error: custom.h: No such file or directory
+--- (-I နှင့် -DDEBUG ထည့်ပြီးနောက်) ---
+[DEBUG] tag=ROCKY9_BUILD
+ROCKY9_BUILD
+```
+
+**အမြဲမှတ်ထားရမည့် Error ခွဲခြားချက်:**
+- `fatal error: foo.h: No such file or directory` → **Preprocessor error** → **`-I/path/to/include`** (သို့ Rocky Linux တွင် `*-devel` package သွင်းရန်)။
+- `undefined reference to 'foo'` → **Linker error** → **`-L/path/to/lib -lfoo`** (သို့ missing `.o` file ထည့်ရန်)။
 
 ---
 
 ## 15.2 `make` <SectionRef section="15.2" />
 
-Source ဖိုင်များစွာနှင့် flags များကို လက်ဖြင့် တစ်ခုချင်း compile မလုပ်ဘဲ **`Makefile`** (targets, dependencies, rules) ဖြင့် အလိုအလျောက် တည်ဆောက်ပေးသော Unix standard build utility မှာ **`make`** ဖြစ်သည်။
+Source ဖိုင် ၂၀ ကျော်နှင့် `-I`, `-D`, `-L`, `-l` flags များစွာ ရှိလာသောအခါ `cc` commands များကို လက်ဖြင့် တစ်ခုချင်း ရိုက်နေရန် မဖြစ်နိုင်တော့ပါ။ ထို့အပြင် တစ်ဖိုင်ပြင်တိုင်း ၂၀ လုံး ပြန် compile လုပ်နေလျှင် အချိန်ကုန်မည်။ ဤပြဿနာကို ဖြေရှင်းပေးသော Unix standard build automation tool မှာ **`make`** ဖြစ်သည်။
+
+**Beginner Mental Model (`Makefile` = Dependency Recipe Book):**
+Directory တစ်ခုထဲတွင် <TermTooltip term="Makefile" meaningMy="make utility ဖတ်ရှု၍ target များကို dependencies နှင့် timestamp အလိုက် အလိုအလျောက် build ပေးသော build recipe ဖိုင်" sectionRef="15.2" /> ကို တွေ့ပါက ၎င်းတွင် အစိတ်အပိုင်း ၃ ခုသာ ရှိသည်-
+1. **Target:** တည်ဆောက်လိုသော ပန်းတိုင် (ဥပမာ `myprog`, `aux.o`, သို့မဟုတ် action label `clean`)။
+2. **Dependencies (Prerequisites):** ထို target မတည်ဆောက်မီ အရင်ရှိနေရမည့် ဖိုင်များ (ဥပမာ `myprog` သည် `aux.o` နှင့် `main.o` ပေါ် မှီခိုသည်)။
+3. **Rule (Recipe):** Target ကို ဘယ် command ဖြင့် တည်ဆောက်မလဲ (လိုင်းရှေ့တွင် **literal TAB** ပါရမည်)။
 
 ### 15.2.1 A Sample `Makefile` <SectionRef section="15.2.1" />
 
+Section 15.1.1 မှ `main.c` နှင့် `aux.c` အတွက် အခြေခံ `Makefile` တစ်ခုမှာ အောက်ပါအတိုင်းဖြစ်သည်-
+
 ```makefile
+# object files (comment line သည် # ဖြင့် စသည်)
 OBJS=aux.o main.o
+
 all: myprog
+
 myprog: $(OBJS)
 	$(CC) -o myprog $(OBJS)
 ```
 
-`Makefile` ၏ **ပထမဆုံး target** (`all:`) သည် argument မပါဘဲ `make` ရိုက်လိုက်ချိန် တည်ဆောက်မည့် default target ဖြစ်သည်။
+- **`OBJS=aux.o main.o`:** Macro definition ဖြစ်ပြီး နောက်ပိုင်းတွင် `$(OBJS)` ဟု ပြန်ခေါ်သုံးနိုင်သည်။
+- **`all: myprog`:** `Makefile` ၏ **ပထမဆုံး target** သည် argument မပါဘဲ `make` ဟု ရိုက်လိုက်ချိန် run မည့် **default target** ဖြစ်သည်။ `all` သည် `myprog` ပေါ် မှီခိုနေသဖြင့် `make` က `myprog` rule ကို ဆက်ရှာသည်။
+- **`myprog: $(OBJS)`:** `$(OBJS)` သည် `aux.o main.o` ဟု ချဲ့သွားပြီး ၎င်းနှစ်ဖိုင် ရှိ/မရှိ စစ်သည်။
+
+```sh
+# make run လိုက်ချိန် ထွက်လာမည့် commands များ
+make
+```
+
+**Expected Output:**
+
+```text
+cc    -c -o aux.o aux.c
+cc    -c -o main.o main.c
+cc -o myprog aux.o main.o
+```
 
 ### 15.2.2 Built-in Rules <SectionRef section="15.2.2" />
 
-`Makefile` ထဲတွင် `aux.c -> aux.o` rule မရေးထားသော်လည်း `make` တွင် `.c` မှ `.o` သို့ `cc -c` ဖြင့် အလိုအလျောက် compile လုပ်ပေးသော **built-in rules** များ အသင့်ပါဝင်သည်။
+အထက်ပါ `Makefile` တွင် `aux.c` မှ `aux.o` ကို ဘယ်လို compile လုပ်ရမလဲဟု rule တစ်ကြောင်းမျှ မရေးထားသော်လည်း `make` က `cc -c -o aux.o aux.c` ကို အလိုအလျောက် run သွားသည်ကို သတိပြုမိပါသလား။
+
+အကြောင်းမှာ GNU `make` တွင် **built-in (implicit) rules** များ အသင့်ပါဝင်သောကြောင့် ဖြစ်သည်။ `make` သည် `aux.o` လိုအပ်ကြောင်း သိသည်နှင့် တူညီသော directory ထဲတွင် `aux.c` ရှိ/မရှိ ရှာပြီး ရှိနေပါက built-in rule `$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<` ကို အလိုအလျောက် သုံးပေးသည်။ သင်ကြည့်လိုပါက `make -p -f /dev/null | grep -A2 '^%.o: %.c'` ဖြင့် built-in rule ကို တိုက်ရိုက်စစ်နိုင်သည်။
 
 ### 15.2.3 Final Program Build <SectionRef section="15.2.3" />
 
-`Makefile` ထဲရှိ command recipe လိုင်းတိုင်း၏ အစတွင် spaces မဟုတ်ဘဲ **literal TAB character** မဖြစ်မနေ ပါရမည်။
+`aux.o` နှင့် `main.o` နှစ်ခုလုံး အသင့်ဖြစ်သည်နှင့် `make` သည် `myprog` target ၏ recipe line ဖြစ်သော `\t$(CC) -o myprog $(OBJS)` ကို run ၍ final executable ကို link လုပ်ပေးသည်။ ဤနေရာတွင် အတွေ့အကြုံမရှိသူတိုင်း ကြုံရလေ့ရှိသော အကြီးဆုံး ထောင်ချောက်မှာ **TAB vs Spaces** ဖြစ်သည်။
 
 <Warning title="Book Warning (§15.2.3) — Makefile Strict TAB Separator Rule">
-Command recipe လိုင်းရှေ့တွင် TAB အစား spaces ထည့်မိပါက **`Makefile:N: *** missing separator. Stop.`** error တက်ပြီး build ချက်ချင်း ရပ်သွားမည်။ Editor တွင် Makefile အတွက် real TABs ကို အမြဲသုံးပါ။
+`Makefile` ထဲရှိ command recipe လိုင်းတိုင်း၏ အစတွင် spaces 4 ခု သို့ 8 ခု မဟုတ်ဘဲ **literal TAB character (`\t`, ASCII `0x09`)** မဖြစ်မနေ ပါရမည်။ Spaces ထည့်မိပါက အောက်ပါ error တက်ပြီး build ချက်ချင်း ရပ်သွားမည်-
+
+```text
+Makefile:7: *** missing separator.  Stop.
+```
+
+Terminal တွင် TAB ဟုတ်/မဟုတ် အမြန်စစ်ရန် **`cat -A Makefile`** ကို သုံးပါ — literal TAB သည် **`^I`** ဟု ပေါ်ပြီး spaces များမှာ ဗလာကွက်လပ်အတိုင်း ပေါ်နေမည်။
 </Warning>
 
 ### 15.2.4 Dependency Updates <SectionRef section="15.2.4" />
 
-`make` သည် file modification timestamps ကို စစ်၍ dependency က target ထက် ပိုသစ်မှသာ ပြန် build သည်။ `touch aux.c` လုပ်ပြီး `make` ထပ် run ပါက `aux.o` နှင့် `myprog` ကိုသာ ပြန် build ပြီး မပြောင်းသော `main.o` ကို ကျော်သွားမည် (ဘာမှမပြောင်းလျှင် `make: Nothing to be done for 'all'.`)။
+**Beginner Mental Model (Timestamp Chain Reaction):**
+`make` ၏ အားသာချက်မှာ **incremental rebuild** ဖြစ်သည်။ `make` သည် `stat()` system call ဖြင့် file modification time (`mtime`) များကို နှိုင်းယှဉ်ပြီး **dependency က target ထက် ပိုသစ်မှသာ** ထို target ကို ပြန် build သည်။
+
+```sh
+# 1) ဘာမှမပြောင်းဘဲ make ထပ် run ကြည့်ခြင်း
+make
+# Output: make: Nothing to be done for 'all'.
+
+# 2) aux.c တစ်ဖိုင်တည်း၏ timestamp ကို အသစ်ဖြစ်အောင် touch လုပ်ပြီး make ထပ် run ခြင်း
+touch aux.c
+make
+```
+
+**Expected Output:**
+
+```text
+cc    -c -o aux.o aux.c
+cc -o myprog aux.o main.o
+```
+
+`main.o` ကို ပြန် compile မလုပ်ဘဲ skip သွားသည်ကို ကြည့်ပါ — `aux.c` ပိုသစ်သွား၍ `aux.o` ကို ပြန် compile လုပ်ပြီး၊ ထို `aux.o` အသစ်သည် `myprog` ထက် ပိုသစ်သွားသောကြောင့် `myprog` ကိုသာ re-link လုပ်ပေးသည်။ ဖိုင် ၅၀၀ ရှိသော project ကြီးများတွင် ဤ chain reaction ကြောင့် build time မိနစ်များစွာ သက်သာသွားသည်။
 
 <MakeDependencyGraph />
 
 ### 15.2.5 Command-Line Arguments and Options <SectionRef section="15.2.5" />
 
-- `make aux.o` — သတ်မှတ်ထားသော target တစ်ခုတည်းသာ build ခြင်း။
-- `make CC=clang` — Command line မှ macro override လုပ်ခြင်း။
-- `make blah` — ရိုးရှင်းသော `blah.c` အတွက် `Makefile` မရှိဘဲ built-in rule ဖြင့် build ခြင်း။
-- **`-n` (dry-run):** Commands များကို တကယ်မ run ဘဲ ဘာလုပ်မလဲ ကြိုပြခြင်း; **`-f file`:** အခြား Makefile အမည် ရွေးဖတ်ခြင်း။
+Sysadmin တစ်ဦးအနေဖြင့် `Makefile` ကို မပြင်ဘဲ command line မှ `make` ၏ အပြုအမူကို ထိန်းချုပ်နိုင်သော အရေးကြီး options များ-
+
+```sh
+# 1) Single target တစ်ခုတည်းသာ build ခြင်း
+make aux.o
+
+# 2) Command line မှ macro override လုပ်ခြင်း (CC သို့ CFLAGS စမ်းရန်)
+make CC=clang CFLAGS="-O2 -Wall"
+
+# 3) Dry-run (-n): command တကယ်မ run ဘဲ ဘာလုပ်မလဲ ကြိုပြခြင်း
+make -n
+
+# 4) အခြား Makefile အမည် ရွေးဖတ်ခြင်း (-f) နှင့် အခြား directory ထဲ ဝင် run ခြင်း (-C)
+make -f Makefile.prod -n
+make -C /tmp/myproject all
+
+# 5) Makefile လုံးဝမရှိဘဲ built-in rule ဖြင့် blah.c မှ blah build ခြင်း
+make blah
+```
+
+- **`-n` (`--just-print`):** Commands များကို မ run ဘဲ terminal တွင်သာ print ပြသည်။ `Makefile` အသစ် သို့ `make install` ကို မစမ်းမီ အမြဲသုံးရမည့် ဘေးကင်းရေး flag ဖြစ်သည်။
+- **`-f <file>`:** Default `Makefile` အစား သတ်မှတ်ထားသော build file ကို ဖတ်သည်။
+- **`-C <dir>`:** Subdirectory ထဲ `cd` မလုပ်ဘဲ ထို directory ရှိ `Makefile` ကို run သည်။
 
 ### 15.2.6 Standard Macros and Variables <SectionRef section="15.2.6" />
 
-- **Standard Macros:** `CC` (C compiler), `CFLAGS` (C compiler flags), `CPPFLAGS` (preprocessor `-I`/`-D`), `CXXFLAGS` (C++ flags), `LDFLAGS` (linker `-L`/`-Wl`), `LDLIBS` (`-l` library names)။
-- **Automatic Variables (inside rules):** **`$@`** (current target), **`$<`** (first dependency), **`$*`** (target basename stem)။
+Open-source C/C++ Makefiles များကို ဖတ်တတ်ရန် standard macros နှင့် rule-internal automatic variables များကို ခွဲခြားသိရမည်-
+
+| Macro / Variable | တာဝန် (Role) | ဥပမာ တန်ဖိုး |
+|---|---|---|
+| `CC` | C compiler | `gcc` (default `cc`), `clang` |
+| `CPPFLAGS` | C **Preprocessor** flags (`-I`, `-D`) | `-I./include -D_FORTIFY_SOURCE=2` |
+| `CFLAGS` | C **Compiler** flags (warnings, optimization, PIE) | `-O2 -Wall -Wextra -fPIE` |
+| `CXXFLAGS` | C++ compiler flags | `-O2 -std=c++17` |
+| `LDFLAGS` | **Linker** search/behaviour flags (`-L`, `-Wl,...`) | `-L./lib -Wl,-z,relro,-z,now` |
+| `LDLIBS` | **Libraries** to link (`-l...` — objects နောက်ဆုံးတွင် ထားရ) | `-lm -lpthread` |
+| `$@` | Rule အတွင်း **current target** အမည် | `myprog` သို့ `aux.o` |
+| `$<` | Rule အတွင်း **ပထမဆုံး dependency** | `aux.c` |
+| `$^` | Rule အတွင်း **dependencies အားလုံး** (duplicates ဖယ်ပြီး) | `aux.o main.o` |
+| `$*` | Target ၏ basename **stem** (suffix မပါ) | `blah.o` အတွက် `blah` |
+
+```makefile
+# Pattern rule တွင် automatic variables ($@, $<) သုံးပုံ ဥပမာ
+%.o: %.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+myprog: aux.o main.o
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+```
 
 ### 15.2.7 Conventional Targets <SectionRef section="15.2.7" />
 
-- **`all`:** Default build target။
-- **`clean`:** `.o` နှင့် compiled binaries များကို ဖျက်၍ သန့်ရှင်းခြင်း။
-- **`distclean`:** GNU autotools `Makefile` အပါအဝင် original source tarball ထဲမပါသော generated files အားလုံး ဖျက်ခြင်း။
-- **`install`:** Compiled binaries/files များကို system directories ထဲ ကူးထည့်ခြင်း။
-- **`test` / `check`:** Build ပြီးနောက် automated test suite run ခြင်း။
-- **`depend`:** Compiler `-M` ဖြင့် header dependencies ထုတ်ခြင်း (legacy)။
+Unix/Linux source packages အများစုတွင် အောက်ပါ standard targets များ ပါဝင်လေ့ရှိသည်-
+
+- **`all`:** Default build target (program များအားလုံး တည်ဆောက်သည်)။
+- **`clean`:** `.o` object files နှင့် compiled binaries များကို ဖျက်၍ သန့်ရှင်းသော state ပြန်လုပ်သည်။
+- **`distclean`:** GNU autotools မှ ထုတ်ပေးသော `Makefile` အပါအဝင် original source tarball ထဲ မပါသော generated files အားလုံးကို ဖျက်သည် (Ch. 16 တွင် ဆက်လေ့လာမည်)။
+- **`install`:** Compiled binaries, man pages, libraries များကို system directories (`/usr/local/bin` စသည်) ထဲ ကူးထည့်သည်။
+- **`test` / `check`:** Build အောင်မြင်ပြီးနောက် automated test suite ကို run ၍ logic မှန်/မမှန် စစ်သည်။
+- **`depend`:** Compiler `-M` flag ဖြင့် `.h` header dependencies ကို ရှာထုတ်သော legacy target (ခေတ်မီ Makefiles တွင် `gcc -MMD -MP` ဖြင့် auto-generate လုပ်ကြသည်)။
 
 <Warning title="Book Warning (§15.2.7) — make install မ run မီ make -n install အမြဲစစ်ပါ">
-`make install` သည် `/usr/local/bin` သို့ `/usr` စသော system directories များထဲ ဖိုင်များ overwrite လုပ်နိုင်သဖြင့် မ run မီ **`make -n install`** ဖြင့် ဘယ်ဖိုင်တွေ ဘယ်နေရာကူးမလဲ အမြဲ ကြိုစစ်ပါ။
+`make install` သည် `/usr/local/bin`, `/usr/lib64`, သို့မဟုတ် `/etc` စသော system directories များထဲ ဖိုင်များ overwrite လုပ်နိုင်သည်။ ထို့ကြောင့် root ဖြင့် `make install` ကို ဘယ်တော့မှ မျက်စိမှိတ်မ run ပါနှင့် — အောက်ပါအတိုင်း dry-run (`-n`) နှင့် staging directory (`DESTDIR`) ဖြင့် အရင်စစ်ဆေးပါ-
+
+```sh
+# 1) ဘာဖိုင်တွေ ဘယ်နေရာကူးမလဲ dry-run ကြည့်ခြင်း
+make -n install
+
+# 2) Host system ကို မထိဘဲ isolated staging directory ထဲ အရင်စမ်း install ခြင်း
+make DESTDIR=/tmp/lt_stage PREFIX=/usr/local install
+find /tmp/lt_stage -maxdepth 4 -ls
+rm -rf /tmp/lt_stage
+```
 </Warning>
 
 ### 15.2.8 Makefile Organization <SectionRef section="15.2.8" />
 
-Package အလိုက် `*_INCLUDES` / `*_LIB` macros များ စုစည်းပြီး executable တစ်ခုချင်းစီ (`boring`, `trite`) အတွက် rule သီးခြားခွဲထားခြင်းဖြင့် source တစ်ဖိုင်ပြင်တိုင်း မဆိုင်သော binary ပါ မလိုအပ်ဘဲ rebuild မဖြစ်အောင် ကာကွယ်နိုင်သည်။
+Program တစ်ခုထက်ပို၍ ထုတ်ပေးသော (ဥပမာ `boring` နှင့် `trite` binaries ၂ ခုလုံးက `util.o` ကို မျှသုံးသော) project များတွင် `Makefile` ကို အောက်ပါအတိုင်း **package အလိုက် macros ခွဲ** ပြီး **executable တစ်ခုချင်းစီအတွက် rule သီးခြားခွဲ** ရေးရသည်-
+
+```makefile
+CC ?= gcc
+MYPACKAGE_INCLUDES = -I/usr/local/include/mypackage
+MYPACKAGE_LIBS     = -L/usr/local/lib/mypackage -lmypackage
+
+CPPFLAGS += $(MYPACKAGE_INCLUDES)
+CFLAGS   ?= -O2 -Wall -Wextra
+LDLIBS   += $(MYPACKAGE_LIBS)
+
+UTIL_OBJS   = util.o
+BORING_OBJS = $(UTIL_OBJS) boring.o
+TRITE_OBJS  = $(UTIL_OBJS) trite.o
+PROGS       = boring trite
+
+.PHONY: all clean
+all: $(PROGS)
+
+boring: $(BORING_OBJS)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+trite: $(TRITE_OBJS)
+	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+clean:
+	rm -f $(UTIL_OBJS) boring.o trite.o $(PROGS)
+```
+
+**ဘာကြောင့် `boring` နှင့် `trite` rule ကို တစ်ခုတည်း မပေါင်းရသလဲ:** Rule တစ်ခုတည်း ပေါင်းထားပါက `boring.c` ကို ပြင်လိုက်တိုင်း မဆိုင်သော `trite` ပါ မလိုအပ်ဘဲ rebuild ဖြစ်နေမည်ဖြစ်ပြီး နောင်တွင် binary တစ်ခု ဖြုတ်ရန် သို့ flags ခွဲရန် ခက်ခဲသွားမည်။
+
+<BeyondBook title="Modern Build Systems: CMake နှင့် Meson + Ninja (Make ၏ အလွန်)">
+Brian Ward ၏ စာအုပ်တွင် `make` ကို အဓိကထားသော်လည်း ခေတ်မီ Linux open-source projects များစွာသည် platform-specific `Makefile` များကို လက်ဖြင့်မရေးတော့ဘဲ **build-file generators** များကို သုံးကြသည်-
+
+- **CMake (`cmake`):** C/C++ ecosystem တွင် အသုံးအများဆုံး ဖြစ်ပြီး `CMakeLists.txt` မှ `Makefile` သို့မဟုတ် `build.ninja` ကို အလိုအလျောက် ထုတ်ပေးသည်-
+  ```sh
+  # Out-of-source build (source tree ကို မညစ်ပတ်စေရန် build/ သီးခြားခွဲသည်)
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+  cmake --build build -j"$(nproc)"
+  ```
+- **Meson + Ninja (`meson`, `ninja`):** GNOME, systemd, Mesa, နှင့် Rocky Linux 9/10 system packages များစွာ သုံးသော Python-based fast build system ဖြစ်သည်။ `meson.build` မှ `ninja` build files ထုတ်ပေးပြီး `make` ထက် dependency parsing အလွန်မြန်သည်-
+  ```sh
+  meson setup build --prefix=/usr/local --buildtype=release
+  ninja -C build
+  ninja -C build test
+  ```
+Rocky Linux 9/10 တွင် `sudo dnf install -y cmake meson ninja-build pkgconf-pkg-config` ဖြင့် သွင်းနိုင်သည်။
+</BeyondBook>
 
 ---
 
 ## 15.3 Lex and Yacc <SectionRef section="15.3" />
 
-Config files သို့ programming languages များ parse လုပ်သော C programs များတွင် တွေ့ရတတ်သော parser generators ၂ ခု-
+Config files (ဥပမာ firewall rules, DNS zone files, SQL queries) သို့ programming languages များကို ဖတ်ရှု analyze လုပ်ရသော C programs များကို source မှ build ချိန်တွင် **Lex** နှင့် **Yacc** ဟူသော parser generators ၂ ခုကို တွေ့ရတတ်သည် (ခေတ်မီ projects အများစုတွင် handwritten recursive-descent parsers သို့ modern tools သုံးလာသော်လည်း Linux kernel kconfig, `iproute2`, `nftables`, နှင့် legacy Unix tools များတွင် ယနေ့တိုင် ရှိနေဆဲဖြစ်သည်)-
 
-- **Lex (GNU `flex`):** စာသားကို numbered tokens များအဖြစ် ခွဲပေးသော tokenizer (`-ll` သို့ `-lfl` linker flag လိုတတ်သည်)။
-- **Yacc (GNU `bison -y`):** Tokens များကို grammar rules အတိုင်း parse လုပ်ပေးသော parser generator (`-ly` linker flag လိုတတ်သည်)။
+- **Lex (GNU `flex` — Fast Lexical Analyzer):** စာသား stream ကို numbered **tokens** များအဖြစ် ခွဲထုတ်ပေးသော tokenizer ဖြစ်သည်။ `.l` ဖိုင်မှ C code (`lex.yy.c`) ထုတ်ပေးပြီး link ချိန်တွင် `-lfl` (သို့ `-ll`) လိုတတ်သည်။
+- **Yacc (GNU `bison -y` — Yet Another Compiler-Compiler):** Tokenizer မှ ထွက်လာသော tokens များကို **grammar rules** အတိုင်း syntax tree / actions အဖြစ် parse လုပ်ပေးသည်။ `.y` ဖိုင်မှ C code ထုတ်ပေးပြီး Yacc compatibility အတွက် `bison -y` နှင့် `-ly` flag သုံးတတ်သည်။
+
+```sh
+# Rocky Linux တွင် build error "flex: command not found" သို့ "bison: command not found" တွေ့လျှင်
+sudo dnf install -y flex bison
+flex --version && bison --version | head -n 1
+```
 
 ---
 
 ## 15.4 Scripting Languages <SectionRef section="15.4" />
 
-Compiled C နှင့်မတူဘဲ scripting languages များသည် Line 1 shebang (`#!/usr/bin/python3` သို့ PATH မှ ရှာပေးသော portable **`#!/usr/bin/env python3`**) ဖြင့် interpreter ကို တိုက်ရိုက်ခေါ် run သည်။ Interpreter path မှားနေလျှင် **`bad interpreter: No such file or directory`** error တက်မည်။ ထို့အပြင် shebang line တွင် **argument ၁ ခုထက်ပို၍ မထည့်သင့်ပါ** (Linux kernel က ကျန်တာအားလုံးကို argument တစ်ခုတည်း ပေါင်းယူသွားတတ်သည်)။
+**Beginner Mental Model (Shebang `#!` ကို Linux Kernel က ဘယ်လို run သလဲ):**
+Compiled C binary နှင့် မတူဘဲ scripting languages (Python, Bash, Perl, Ruby) များကို executable text file အဖြစ် တိုက်ရိုက် run နိုင်သည်။ သင် `./tool.py` ဟု run လိုက်ချိန် Linux kernel (`execve()` system call) က ဖိုင်၏ ပထမဆုံး bytes ၂ ခုသည် `#!` (**<TermTooltip term="Shebang (#!)" meaningMy="Executable script ၏ Line 1 တွင် ရေးရသော #! interpreter ညွှန်ကြားချက်ဖြစ်ပြီး Linux kernel က ထို interpreter ကို ခေါ်၍ script ကို run ပေးသည်" sectionRef="15.4" />**) ဖြစ်နေကြောင်း တွေ့ပါက Line 1 ရှိ interpreter path ကို ခေါ်ပြီး script file path ကို argument အဖြစ် ပေးလိုက်သည်။
+
+Interpreter path ကို hardcode လုပ်ထားသော `#!/usr/bin/python3` ထက်စာလျှင် user ၏ `$PATH` (virtualenv အပါအဝင်) မှ ရှာပေးသော portable **`#!/usr/bin/env python3`** ကို သုံးလေ့ရှိသည်။ သို့သော် production/root cron scripts များတွင် PATH hijacking မဖြစ်စေရန် trusted fixed path (`#!/usr/bin/python3`) ကို ရွေးသုံးသည့် security trade-off လည်း ရှိသည်။
+
+**အဖြစ်များသော Shebang Bug ၂ ခု:**
+1. **`bad interpreter: No such file or directory`:** Line 1 ရှိ interpreter path မရှိခြင်း (သို့မဟုတ် Windows CRLF `\r\n` line ending ပါနေ၍ `/usr/bin/python3\r` ကို ရှာမတွေ့ခြင်း!)။
+2. **Single-Argument Limit:** Linux kernel သည် `#!` line တွင် interpreter နောက်မှ **argument ၁ ခုသာ** ခွဲပေးပြီး ၂ ခုထက်ပိုထည့်ပါက spaces ပါ တစ်ခုတည်း ပေါင်းယူသွားတတ်သည် (ဥပမာ `#!/usr/bin/env python3 -u` သည် `"python3 -u"` ဟူသော program အမည်တစ်ခုတည်းကို ရှာ၍ fail ဖြစ်မည် — GNU coreutils 8.30+ တွင် `-S` ရှိသော်လည်း portable မဟုတ်၍ argument ၁ ခုထက်ပိုမထည့်ခြင်းက အကောင်းဆုံးဖြစ်သည်)။
+
+```sh
+# Bad interpreter error နှင့် portable fix ကို လက်တွေ့ကြည့်ခြင်း
+mkdir -p /tmp/demo_sb
+printf '#!/nonexistent/python99\nprint("SHEBANG_OK")\n' > /tmp/demo_sb/tool.py
+chmod +x /tmp/demo_sb/tool.py
+
+# 1) မှားနေသော path ဖြင့် run ကြည့်ခြင်း
+/tmp/demo_sb/tool.py
+
+# 2) Line 1 ကို #!/usr/bin/env python3 ပြင်ပြီး ပြန် run ခြင်း
+sed -i '1s|.*|#!/usr/bin/env python3|' /tmp/demo_sb/tool.py
+/tmp/demo_sb/tool.py
+rm -rf /tmp/demo_sb
+```
+
+**Expected Output:**
+
+```text
+bash: /tmp/demo_sb/tool.py: /nonexistent/python99: bad interpreter: No such file or directory
+SHEBANG_OK
+```
 
 ### 15.4.1 Python <SectionRef section="15.4.1" />
 
-Clean object model, text processing, database, networking, နှင့် multithreading ပံ့ပိုးမှုကြောင့် Linux systems automation, DevOps, data analysis, နှင့် web apps များတွင် အသုံးအများဆုံး language ဖြစ်သည် (`/usr/bin/python3`)။
+Python သည် ခေတ်မီ Linux systems automation, DevOps (`ansible`, `dnf`, `firewalld`, `cloud-init`), networking, data processing, နှင့် web backends များ၏ အဓိက scripting language ဖြစ်သည်။ Clean object model, batteries-included standard library (`pathlib`, `subprocess`, `json`, `urllib`), နှင့် interactive REPL ကြောင့် shell script ထက် ရှုပ်ထွေးသော logic များကို ဘေးကင်းစွာ ရေးသားနိုင်သည်။
+
+```sh
+# Rocky Linux 9/10 တွင် system Python 3 စစ်ခြင်းနှင့် quick JSON one-liner
+python3 --version
+echo '{"host":"rocky9","ok":true}' | python3 -m json.tool
+```
+
+**Expected Output:**
+
+```text
+Python 3.9.18
+{
+    "host": "rocky9",
+    "ok": true
+}
+```
+
+Rocky Linux 9/10 တွင် system package manager (`dnf`) သည် system `/usr/bin/python3` ပေါ် မှီခိုနေသဖြင့် application dependencies များကို `sudo pip install` ဖြင့် system Python ထဲ မသွင်းဘဲ **`python3 -m venv .venv`** isolated virtual environment ထဲတွင်သာ သွင်းရသည်။
 
 ### 15.4.2 Perl <SectionRef section="15.4.2" />
 
-Unix ၏ original "Swiss army chainsaw" ဖြစ်ပြီး text processing, regex conversion, နှင့် file manipulation အားကောင်းကာ legacy Linux admin scripts များစွာတွင် တွေ့ရဆဲဖြစ်သည်။
+Perl သည် Unix ၏ original "Swiss army chainsaw" ဖြစ်ပြီး text processing, regex conversion, နှင့် file manipulation အလွန်အားကောင်းသည်။ ခေတ်မီ automation အသစ်များတွင် Python က နေရာယူလာသော်လည်း Linux kernel scripts, Git internals, OpenSSL build scripts, နှင့် legacy enterprise sysadmin tools များစွာတွင် Perl scripts (`.pl`, `.pm`) ကို တွေ့ရဆဲဖြစ်၍ `perl -v` နှင့် quick regex filter ကို မှတ်မိထားသင့်သည်-
+
+```sh
+# Perl one-liner ဖြင့် text replacement ဥပမာ (-p = print each line, -e = expression)
+printf 'port=8080\n' | perl -pe 's/8080/8443/'
+# Expected Output: port=8443
+```
 
 ### 15.4.3 Other Scripting Languages <SectionRef section="15.4.3" />
 
-Linux စနစ်များတွင် အောက်ပါ domain-specific scripting languages များကိုလည်း တွေ့ရတတ်သည်-
+Linux production နှင့် build environments များတွင် သက်ဆိုင်ရာ domain အလိုက် အောက်ပါ scripting languages များကိုလည်း တွေ့ရတတ်သည်-
 
-- **PHP:** Dynamic web server scripting (standalone CLI scripts အဖြစ်လည်း သုံးနိုင်)။
-- **Ruby:** Pure object-oriented scripting language (web & automation tools)။
-- **JavaScript / Node.js (`node`):** Browser dynamic content နှင့် server-side JS runtime။
-- **Emacs Lisp:** Emacs text editor ၏ extension/configuration language။
-- **MATLAB / Octave:** Matrix နှင့် mathematical computation (Octave သည် free open-source equivalent)။
+- **PHP:** Dynamic web server scripting (Apache/PHP-FPM) နှင့် standalone CLI scripts။
+- **Ruby:** Pure object-oriented scripting language (web frameworks, Chef/Puppet/Vagrant ကဲ့သို့ DevOps tools)။
+- **JavaScript / Node.js (`node`):** Browser dynamic scripting အပြင် server-side APIs နှင့် frontend build toolchains (`npm`, `vite`)။
+- **Emacs Lisp:** Emacs text editor ၏ extension နှင့် configuration language။
+- **MATLAB / Octave:** Matrix နှင့် scientific mathematical computation (GNU Octave သည် free open-source equivalent)။
 - **R:** Statistical analysis နှင့် data visualization language။
-- **Mathematica:** Commercial symbolic & mathematical computing language။
-- **`m4`:** Macro-processing language (GNU autotools / `autoconf` အတွင်း အဓိက တွေ့ရသည်)။
-- **Tcl (Tool Command Language):** Tk GUI toolkit နှင့် interactive CLI automation tool **Expect** တို့နှင့် တွဲသုံးသော embedded-friendly scripting language။
+- **Mathematica:** Commercial symbolic & mathematical computing platform။
+- **`m4`:** Macro-processing language — GNU autotools (`autoconf` ၏ `configure.ac`) အတွင်း အဓိက တွေ့ရသည်။
+- **Tcl (Tool Command Language):** Tk GUI toolkit နှင့် interactive CLI prompts (SSH/serial login) ကို automate လုပ်သော **Expect** utility တို့နှင့် တွဲသုံးသည်။
 
 ---
 
 ## 15.5 Java <SectionRef section="15.5" />
 
-Java သည် Linux တွင် bytecode model ကို အဓိက သုံးသည်-
+**Beginner Mental Model (Bytecode + JVM = "Compile Once, Run on Any JVM"):**
+C compiler သည် x86_64 သို့ ARM64 CPU အတွက် native machine code တိုက်ရိုက်ထုတ်ပေးသော်လည်း Java သည် အလယ်အလတ် **bytecode (`.class`)** အဖြစ် compile လုပ်ပြီး platform တိုင်းတွင် ရှိသော **JVM (Java Virtual Machine)** bytecode interpreter/JIT engine ပေါ်တွင် run သည် (Ch. 17 ရှိ hypervisor VM နှင့် မတူဘဲ process-level runtime virtual machine ဖြစ်သည်)။
 
-- **JDK (Java Development Kit):** `javac file.java` ဖြင့် `.class` bytecode compile လုပ်ပြီး `jar` (`tar` နှင့် ဆင်တူ) ဖြင့် `.jar` archive ဖန်တီး/ဖြည်နိုင်သည်။
-- **JRE (Java Runtime Environment):** `java file.class` သို့ **`java -jar app.jar`** ဖြင့် JVM bytecode interpreter ပေါ်တွင် run သည်။
-- **Environment variables:** **`JAVA_HOME`** (Java install prefix) နှင့် **`CLASSPATH`** (colon-delimited class search directories)။
+- **JDK (Java Development Kit):** Developers များ source code compile လုပ်ရန် လိုသည် — `javac` (Java compiler: `.java` → `.class`) နှင့် `jar` (`tar` နှင့် ဆင်တူပြီး `.class` များကို `.jar` archive ဖန်တီး/ဖြည်ပေးသည်) ပါဝင်သည်။
+- **JRE (Java Runtime Environment):** Compiled `.class` / `.jar` များကို run ရန်သာ လိုသော production servers အတွက် (`java` command ပါဝင်သည်)။
+- **Environment Variables:**
+  - **`JAVA_HOME`:** Java installation prefix (ဥပမာ `/usr/lib/jvm/java-21-openjdk`) — Maven, Gradle, Tomcat, Elasticsearch စသော tools များက ဤ variable ကို ဖတ်သည်။
+  - **`CLASSPATH`:** Colon-delimited (`:`) directory / `.jar` search list (`$PATH` နှင့် ဆင်တူသည်)။
+
+```sh
+# Minimal Java compile & run workflow (JDK ရှိလျှင်)
+cat <<'EOF' > Hello.java
+public class Hello {
+    public static void main(String[] args) {
+        System.out.println("JVM_BYTECODE_OK");
+    }
+}
+EOF
+
+javac Hello.java              # Hello.class bytecode ထုတ်ပေးသည်
+java Hello                    # Class name ဖြင့် run သည် (.class suffix မထည့်ရ!)
+# JAR archive run လျှင်: java -jar app.jar
+# Rocky Linux တွင် OpenJDK သွင်းရန်: sudo dnf install -y java-21-openjdk-headless (JRE) သို့ java-21-openjdk-devel (JDK)
+```
+
+<BeyondBook title="Book Clarification (§15.5): java ClassName vs java file.class">
+*How Linux Works* (3rd Ed., p. 382) တွင် `$ java file.class` ဟု ရေးထားသော်လည်း တကယ့် `java` launcher သည် `.class` suffix မပါဘဲ **class name** (`java Hello`) ကိုသာ လက်ခံသည် (`java Hello.class` ဟု ရိုက်လျှင် `ClassNotFoundException` တက်မည်)။ ထို့အပြင် Modern Java 11+ (Rocky Linux 9/10 OpenJDK 17/21) တွင် single-file `.java` ကို `java Hello.java` ဟု တိုက်ရိုက် run နိုင်ပြီး `alternatives --config java` ဖြင့် default JDK version ပြောင်းနိုင်သည်။
+</BeyondBook>
 
 ---
 
 ## 15.6 Looking Forward: Compiling Packages <SectionRef section="15.6" />
 
-ခေတ်မီ systems programming တွင် **Go (golang)**, **Rust**, နှင့် **LLVM** (`clang`) compiler infrastructure တို့သည် အလျင်အမြန် ကြီးထွားလာနေသည်။ ဤအခန်းမှ C compiler, linker, shared libraries, နှင့် `make` အခြေခံများကို နားလည်ပြီးနောက် Chapter 16 တွင် real-world C source packages များကို ကိုယ်တိုင် compile & install လုပ်နည်းကို လေ့လာမည်။
+ခေတ်မီ Linux systems programming နှင့် cloud-native infrastructure တွင် C/C++ အပြင် **Go (`golang`)** (Docker, Podman, Kubernetes, Prometheus), **Rust** (`cargo`, memory-safe systems programming နှင့် Linux kernel modules), နှင့် **LLVM (`clang`)** compiler infrastructure တို့သည် အလျင်အမြန် ကြီးထွားလာနေသည်။
 
-<BeyondBook title="Rocky Linux Development Tools & Toolchain Check">
-Rocky Linux 9/10 တွင် C compiler, `make`, နှင့် build essentials များ သွင်းရန် `sudo dnf groupinstall -y "Development Tools"` (သို့ minimal `sudo dnf install -y gcc make binutils`) ကို သုံးနိုင်သည်။ Shared library cache ကို `ldconfig -p` ဖြင့် စစ်နိုင်ပြီး ELF binary header/rpath ကို `readelf -d /bin/bash` ဖြင့် တိုက်ရိုက်ကြည့်နိုင်သည်။
+ဤအခန်းမှ C compiler (`gcc`/`clang`), object files (`.o`), linker (`ld`, `-L`/`-l`), shared libraries (`.so`, `ld.so`, `rpath`), နှင့် `make` (အပြင် CMake/Meson) အခြေခံများကို ကျေညက်ထားပါက Chapter 16 တွင် real-world C source tarballs များကို verify, configure, compile, နှင့် package လုပ်ရာတွင် ကြုံတွေ့ရမည့် build error တိုင်းကို ကိုယ်တိုင် debug လုပ်နိုင်မည်ဖြစ်သည်။
+
+<BeyondBook title="Rocky Linux Development Tools & Toolchain Quick Check">
+Rocky Linux 9/10 build host တွင် toolchain နှင့် ELF/library tools များ အစုံရှိ/မရှိ အောက်ပါ command ဖြင့် တစ်ချက်တည်း စစ်နိုင်သည်-
+
+```sh
+for tool in gcc cc make ld ldd readelf nm objdump ldconfig pkg-config cmake meson ninja; do
+    printf '%-12s : %s\n' "$tool" "$(command -v "$tool" || echo 'NOT INSTALLED')"
+done
+```
+
+Production servers များတွင်မူ `gcc`, `make`, `cmake` တို့သည် `NOT INSTALLED` ဖြစ်နေခြင်းက security hardening အရ ပိုကောင်းသည် (§15.10 ကြည့်ပါ)။
 </BeyondBook>
 
 ---
 
 ## 15.7 Linker နှင့် Dynamic Loader Internals <SectionRef section="15.7" />
 
-Compiler သည် `.c` ဖိုင်ကို `.o` object အဖြစ် ပြောင်းချိန်တွင် machine code အပြင် **symbol table**, **relocation entry** များနှင့် section အမျိုးမျိုး (` .text`, `.data`, `.bss`, `.rodata`) ကို ထည့်ပေးသည်။ Linker (`ld`) သည် object ဖိုင်များကို ပေါင်းစည်းပြီး symbol များကို ဖြေရှင်းကာ executable သို့မဟုတ် shared library ဖန်တီးသည်။ Dynamic linking တွင် function call များကို **<TermTooltip term="PLT/GOT" meaningMy="Procedure Linkage Table နှင့် Global Offset Table — dynamic library function များကို runtime တွင် ရှာပြီး ခေါ်ရန် linker/runtime က ဖန်တီးသော indirection table နှစ်ခု။" sectionRef="15.7" />** မှတစ်ဆင့် ခေါ်သည်။
+**Beginner Mental Model (ELF ဖိုင်အတွင်းပိုင်း နှင့် PLT/GOT ဖုန်းစာအုပ်):**
+Compiler သည် `.c` ဖိုင်ကို `.o` object file အဖြစ် ပြောင်းချိန်တွင် machine code (`.text`) သာမက initialized data (`.data`), uninitialized zero data (`.bss`), read-only constants (`.rodata`), **symbol table**, နှင့် **relocation entries** များကို ELF (Executable and Linkable Format) sections အဖြစ် စီစဉ်ထည့်ပေးသည်။
 
-- **PLT/GOT:** ပထမဆုံး call တွင် dynamic loader က library ထဲရှိ function ၏ တကယ့် address ကို ရှာပြီး GOT ထဲ ထည့်သည်။ နောက်ပိုင်း call များတွင် GOT မှ တိုက်ရိုက် ခေါ်နိုင်သဖြင့် lazy binding ဖြစ်သည်။ `LD_BIND_NOW=1` ဖြင့် start-up တွင် အားလုံးကို ကြိုတင် resolve လုပ်နိုင်သည်။
-- **ELF ကို ဖတ်ခြင်း:** `readelf -h` (header), `readelf -S` (sections), `readelf -s` (symbols), `readelf -r` (relocations), နှင့် `readelf -d` (dynamic section: `NEEDED`, `RPATH`, `RUNPATH`) ကို သုံးပါ။ `nm -C` က symbol များကို ပြပြီး `objdump -d` က disassembly ကို ပြသည်။
-- **Runtime search:** `ldd /bin/ls` က library dependency ကို ပြသည်။ `LD_DEBUG=libs,bindings,symbols ./prog` ဖြင့် loader က ဘယ် path မှာ ဘယ် symbol ကို ရှာသည်ကို trace လုပ်နိုင်သည်။
-- **RPATH vs RUNPATH:** `-Wl,-rpath,/opt/app/lib` ဖြင့် runtime search path ထည့်နိုင်သည်။ `RUNPATH` သည် `RPATH` ထက် နောက်ပိုင်း ELF feature ဖြစ်ပြီး `LD_LIBRARY_PATH` က `RUNPATH` ကို override လုပ်နိုင်သည်။ `$ORIGIN` ကို သုံးပါက executable ၏ တည်နေရာအလိုက် relative path ကို ညွှန်နိုင်သည် (ဥပမာ `-Wl,-rpath,'$ORIGIN/../lib'`)။
+Dynamic linking တွင် executable သည် shared library (`libc.so.6`) ထဲရှိ `printf()` ၏ memory address ကို compile time တွင် ကြိုမသိနိုင်ပါ (ASLR ကြောင့် run တိုင်း address ပြောင်းသည်)။ ထို့ကြောင့် linker နှင့် runtime loader သည် **<TermTooltip term="PLT/GOT" meaningMy="Procedure Linkage Table နှင့် Global Offset Table — dynamic library function များကို runtime တွင် ရှာပြီး ခေါ်ရန် linker/runtime က ဖန်တီးသော indirection table နှစ်ခု။" sectionRef="15.7" />** ဟူသော indirection tables ၂ ခုကို သုံးသည်-
 
-Static linking သည် library ကို executable ထဲ ထည့်သဖြင့် deployment လွယ်သော်လည်း binary ကြီးပြီး library security update ကို ပြန်လည် compile လုပ်ရသည်။ Dynamic linking သည် shared library ကို RAM တွင် တစ်ကြိမ်တည်း သုံးနိုင်ပြီး patch တစ်ခုတည်းဖြင့် application အားလုံး အကျိုးခံစားနိုင်သော်လည်း dependency mismatch ဖြစ်နိုင်သည်။
+- **PLT/GOT Lazy Binding vs `BIND_NOW`:** Default lazy binding တွင် function ကို ပထမဆုံးခေါ်ချိန် `ld.so` က တကယ့် address ကို ရှာပြီး GOT (Global Offset Table) ထဲ ရေးမှတ်ပေးသည်။ နောက်တစ်ကြိမ်ခေါ်လျှင် GOT မှ တိုက်ရိုက်သွားသည်။ သို့သော် GOT သည် writable ဖြစ်နေပါက attacker က overwrite လုပ်နိုင်သဖြင့် security-hardened binaries များတွင် **`-Wl,-z,relro,-z,now`** (သို့ runtime `LD_BIND_NOW=1`) ဖြင့် startup တွင် အားလုံးကြို resolve ပြီး GOT ကို read-only သော့ခတ်လိုက်သည်။
+- **ELF ကို ဖတ်ခြင်း (`readelf`, `nm`, `objdump`):**
+  ```sh
+  readelf -h /bin/ls | grep -E 'Class|Type|Machine'   # ELF header: 64-bit, DYN (PIE), x86-64
+  readelf -d /bin/ls | grep -E 'NEEDED|RPATH|RUNPATH|BIND_NOW'
+  nm -D /bin/ls | head -n 5                           # Dynamic symbols (U = undefined external)
+  LD_DEBUG=libs /bin/true 2>&1 | head -n 12           # ld.so ရှာဖွေပုံကို live trace လုပ်ခြင်း
+  ```
+  **Expected Output (`readelf -h` & `LD_DEBUG=libs` excerpt):**
+  ```text
+  Class:                             ELF64
+  Type:                              DYN (Position-Independent Executable file)
+  Machine:                           Advanced Micro Devices X86-64
+  --- LD_DEBUG=libs ---
+       12345:	find library=libc.so.6 [0]; searching
+       12345:	 search cache=/etc/ld.so.cache
+       12345:	  trying file=/lib64/libc.so.6
+  ```
+- **`DT_RPATH` vs `DT_RUNPATH` နှင့် `$ORIGIN`:** ယနေ့ခေတ် GNU `ld` သည် `-Wl,-rpath=/opt/app/lib` အတွက် `DT_RUNPATH` ကို ထုတ်ပေးပြီး `LD_LIBRARY_PATH` က `DT_RUNPATH` ကို override လုပ်နိုင်သည် (legacy `DT_RPATH` ထက် ပိုပြောင်းလွယ်သည်)။ **`$ORIGIN`** token ကို သုံးပါက (`-Wl,-rpath,'$ORIGIN/../lib'` — Makefile ထဲတွင် `$$ORIGIN` ဟု `$` နှစ်ခါ escape လုပ်ရသည်!) binary ကို မည်သည့် directory သို့ ရွှေ့ရွှေ့ ၎င်းဘေးရှိ `../lib` ကို အမြဲရှာတွေ့နိုင်သည်။
+
+---
 
 ## 15.8 Reproducible Build နှင့် Makefile Debugging <SectionRef section="15.8" />
 
-Makefile ကို မပြင်မီ `make -n` ဖြင့် run မည့် command များကို အရင်ကြည့်ပါ။ `make -p` က variable နှင့် rule database ကို ပြပြီး `make -d` က dependency decision ကို အသေးစိတ် ပြသည်။ `make -j$(nproc)` ဖြင့် parallel build လုပ်နိုင်သော်လည်း target များကြား dependency မှန်ကန်ရမည်။
+ရှုပ်ထွေးသော `Makefile` တစ်ခု ဘာကြောင့် target တစ်ခုကို ပြန် build နေသလဲ သို့မဟုတ် ဘာကြောင့် fail ဖြစ်နေသလဲ မှန်းဆမနေဘဲ `make` ၏ built-in debugging flags များကို သုံးပါ-
 
-- **`.PHONY`:** `clean`, `install`, `test` ကဲ့သို့ အမည်တူဖိုင် မဖြစ်သင့်သော target များကို `.PHONY: clean install test` ဖြင့် ကြေညာပါ။
-- **`.DELETE_ON_ERROR`:** Target ဖန်တီးမှု fail ဖြစ်ပါက မပြီးသော ဖိုင်ကို ဖျက်ပေးသည်။ နောက်တစ်ကြိမ် build တွင် stale ဖိုင်ကို မသုံးမိစေရန် အရေးကြီးသည်။
-- **Variable များ:** `CPPFLAGS` (preprocessor), `CFLAGS` (C compiler), `CXXFLAGS` (C++), `LDFLAGS` (linker), နှင့် `LDLIBS` (libraries) ကို ခွဲထားပါ။ `pkg-config --cflags --libs libfoo` ဖြင့် dependency flag များကို ရယူနိုင်သည်။
-- **Install:** `PREFIX=/usr/local`, `DESTDIR=/tmp/stage` ကို သုံးပြီး `install -Dm755` ဖြင့် package staging လုပ်ပါ။ `make install` ကို root ဖြင့် တိုက်ရိုက် မ run မီ `make -n install` ကို အမြဲစစ်ပါ။
-- **Reproducibility:** Build time နှင့် path များ binary ထဲ မပါစေရန် `SOURCE_DATE_EPOCH`, `-ffile-prefix-map=$(PWD)=.`, နှင့် deterministic `ar` flag များကို သုံးပါ။ တူညီသော source မှ တူညီသော binary ရရှိခြင်းက supply-chain verification ကို လွယ်ကူစေသည်။
+```sh
+make -n                  # ဘာ commands တွေ run မလဲ dry-run ကြည့်ခြင်း
+make -d | head -n 30     # Dependency timestamp ဆုံးဖြတ်ချက်တိုင်းကို debug trace ကြည့်ခြင်း
+make -p -n | grep '^CC ' # Active variables နှင့် rule database စစ်ခြင်း
+make -j"$(nproc)"        # CPU core အားလုံးသုံး၍ parallel build (dependencies မှန်ရမည်!)
+```
+
+Production-grade `Makefile` များတွင် အမြဲထည့်သင့်သော safety patterns များ-
+
+- **`.PHONY`:** `clean`, `install`, `test` ကဲ့သို့ action labels များနှင့် အမည်တူ ဖိုင်တစ်ခု directory ထဲ ရှိနေပါက `make clean` က `clean is up to date` ဟု မှားကျော်သွားတတ်သည်။ `.PHONY: all clean install test` ဟု ကြေညာထားမှသာ အမြဲ run မည်။
+- **`.DELETE_ON_ERROR:`:** Command တစ်ခု တစ်ဝက်တစ်ပျက် fail ဖြစ်သွားလျှင် မပြည့်စုံသော output file ကို `make` က အလိုအလျောက် ဖျက်ပေးသည် (stale/corrupt file ကျန်မနေစေရန်)။
+- **`pkg-config` Integration:** Library flags များကို hardcode မလုပ်ဘဲ `CFLAGS += $(shell pkg-config --cflags zlib)` နှင့် `LDLIBS += $(shell pkg-config --libs zlib)` ဖြင့် ယူသည်။
+- **Staging Install (`PREFIX` + `DESTDIR`):** `PREFIX ?= /usr/local` နှင့် `install -Dm755 app $(DESTDIR)$(PREFIX)/bin/app` သုံးခြင်းဖြင့် packagers များ (RPM/Deb) သည် host system ကို မထိဘဲ `DESTDIR=/tmp/stage` ထဲ staging လုပ်နိုင်သည်။
+- **Reproducible Builds:** Binary ထဲတွင် build timestamp နှင့် local developer directory paths မပါဝင်စေရန် `SOURCE_DATE_EPOCH` နှင့် `-ffile-prefix-map=$(CURDIR)=.` ကို သုံးပါ။ တူညီသော source commit မှ bit-for-bit တူညီသော SHA256 binary ရရှိခြင်းသည် supply-chain tamper detection အတွက် အခြေခံဖြစ်သည်။
+
+---
 
 ## 15.9 Sanitizers, Debugger နှင့် Core Dump <SectionRef section="15.9" />
 
-Memory bug များကို ရှာရန် `-g -O0 -fno-omit-frame-pointer` ဖြင့် debug info ပါအောင် compile ပါ။ **<TermTooltip term="AddressSanitizer" meaningMy="Compile-time instrumentation ဖြင့် buffer overflow, use-after-free, memory leak စသည့် memory error များကို runtime တွင် ဖမ်းပေးသော tool (gcc/clang -fsanitize=address)။" sectionRef="15.9" />** နှင့် UndefinedBehaviorSanitizer ကို `-fsanitize=address,undefined` ဖြင့် ဖွင့်နိုင်သည်။
+C/C++ တွင် memory safety bugs (buffer overflow, use-after-free, null dereference) များသည် ချက်ချင်း crash မဖြစ်ဘဲ production တွင်မှ silent corruption သို့ remote code execution ဖြစ်တတ်သည်။ ၎င်းတို့ကို dev/CI အဆင့်တွင် စောစီးစွာ ဖမ်းရန် **<TermTooltip term="AddressSanitizer" meaningMy="Compile-time instrumentation ဖြင့် buffer overflow, use-after-free, memory leak စသည့် memory error များကို runtime တွင် ဖမ်းပေးသော tool (gcc/clang -fsanitize=address)။" sectionRef="15.9" />** (ASan), UndefinedBehaviorSanitizer (UBSan), GDB, နှင့် `coredumpctl` ကို သုံးရသည်။
 
-- **ASan/UBSan:** Error တွေ့ပါက program က abort လုပ်ပြီး stack trace ပြသည်။ `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1` ဖြင့် အပြုအမူကို ချိန်ညှိနိုင်သည်။ Sanitizer ပါ binary ကို production တွင် မ run ပါနှင့် — performance ကျပြီး memory ပိုသုံးသည်။
-- **Valgrind:** Recompile မလိုဘဲ `valgrind --leak-check=full ./prog` ဖြင့် memory error ကို စစ်နိုင်သည်။ နှေးသော်လည်း existing binary အတွက် အသုံးဝင်သည်။
-- **GDB:** `gdb ./prog` ဖြင့် `run`, `bt`, `frame N`, `info locals`, `print var`, `x/16x addr`, `break file:line`, `watch var` ကို သုံးပါ။ Crash ဖြစ်ပါက `bt full` က variable တန်ဖိုးများပါ ပြသည်။
-- **Core dump:** `ulimit -c unlimited` ဖြင့် core file ဖွင့်ပြီး `coredumpctl list` / `coredumpctl gdb` ဖြင့် systemd-coredump မှ crash ကို ပြန်စစ်နိုင်သည်။ `addr2line -e prog -f -C <addr>` က address ကို source line အဖြစ် ပြန်ပြောင်းပေးသည်။
-- **Production:** Debug symbol များကို binary မှ ခွဲထုတ် (`strip`, separate debuginfo) ပြီး လိုအပ်ချိန်တွင် debug package ဖြင့် ပြန်ချိတ်ပါ။
+```sh
+# 1) Dev/Test build တွင် ASan + UBSan ဖွင့်၍ compile & test လုပ်ခြင်း
+gcc -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -o app_asan app.c
+ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 ./app_asan
+
+# 2) Recompile မလုပ်ဘဲ existing binary ၏ memory leaks စစ်ခြင်း (Valgrind)
+valgrind --leak-check=full --error-exitcode=1 ./app
+
+# 3) GDB ဖြင့် crash backtrace ကြည့်ခြင်း (non-interactive batch mode)
+gdb -batch -ex "run" -ex "bt full" ./app
+
+# 4) Rocky Linux systemd-coredump မှ crash records ကြည့်ခြင်း
+coredumpctl list | tail -n 5
+# coredumpctl gdb <PID>
+```
+
+- **`-g`:** Source line numbers နှင့် variable names (DWARF debug info) ထည့်ပေးသည်။ Production release တွင် `strip` လုပ်ပြီး separate `-debuginfo` package အဖြစ် ခွဲသိမ်းသည်။
+- **သတိ:** Sanitizer (`-fsanitize=address`) ပါသော binary သည် RAM 2x–3x နှင့် CPU overhead ပိုစားပြီး security boundary မဟုတ်သဖြင့် **production တွင် လုံးဝ deploy မလုပ်ပါနှင့်** — dev/CI/fuzzing တွင်သာ သုံးပါ။
+
+---
 
 ## 15.10 Static Analysis နှင့် Hardened Build Flags <SectionRef section="15.10" />
 
-Compiler warning များကို မပိတ်ပါနှင့်။ `-Wall -Wextra` ဖြင့် အခြေခံ warning များကို ဖွင့်ပြီး CI တွင် `-Werror` ဖြင့် warning ကို error အဖြစ် သတ်မှတ်နိုင်သည်။ `-Wformat=2`, `-Wshadow`, `-Wconversion`, နှင့် `-Wnull-dereference` ကဲ့သို့ flag များက ပိုမိုသိမ်မွေ့သော bug များကို ရှာပေးသည်။
+Compiler warnings များကို `-w` ဖြင့် ပိတ်ထားခြင်းသည် fire alarm ဘက်ထရီဖြုတ်ထားခြင်းနှင့် တူသည်။ Build pipeline တွင် `-Wall -Wextra -Wformat=2 -Wshadow -Wnull-dereference` ကို အမြဲဖွင့်ပြီး CI တွင် `-Werror` ဖြင့် warning အသစ်များကို merge gate အဖြစ် တားထားသင့်သည်။ ထို့အပြင် GCC 10+ (Rocky Linux 9/10) တွင် built-in **`gcc -fanalyzer`** path-sensitive static analyzer ပါဝင်ပြီး double-free, memory leak, နှင့် null dereference များကို runtime မ run မီ ရှာပေးနိုင်သည်။
 
-- **Static analyzer:** `gcc -fanalyzer` သည် path-sensitive analysis လုပ်ပြီး leak/null dereference ကို ရှာသည်။ `clang-tidy` နှင့် `cppcheck` ကလည်း code smell နှင့် bug pattern များကို ရှာပေးသည်။
-- **Fuzzing:** `afl++` သို့ `libFuzzer` ဖြင့် input parser များကို random input ပေး၍ crash ရှာနိုင်သည်။ Fuzz target ကို sanitizer နှင့် တွဲသုံးပါက memory bug များ ပိုမြန်ဆန်စွာ တွေ့နိုင်သည်။
-- **Hardening flags:** `-fstack-protector-strong`, `-D_FORTIFY_SOURCE=3`, `-fPIE -pie`, နှင့် `-Wl,-z,relro,-z,now` တို့က exploit လုပ်ရခက်စေသည်။ `checksec --file=prog` ဖြင့် binary ၏ hardening state ကို စစ်နိုင်သည်။
-- **Supply chain:** Build artifact တစ်ခုစီအတွက် SBOM ဖန်တီးပြီး dependency version ကို lock လုပ်ပါ။ `-ffile-prefix-map` နှင့် `SOURCE_DATE_EPOCH` ကို သုံး၍ reproducible build ဖြစ်စေပါ။
+### 15.10.1 Security Pitfalls & Hardened Defaults (Threat → Control) <SectionRef section="15.10" />
 
-Warning များကို ဖိနှိပ်ခြင်း (`-w`) သည် ရေတိုတွင် build ကို အောင်စေသော်လည်း production တွင် ပြန်ပေါ်လာမည့် bug များကို ဖုံးကွယ်ထားခြင်းသာ ဖြစ်သည်။ ထို့ကြောင့် warning အသစ်တိုင်းကို CI gate အဖြစ် သတ်မှတ်ပါ။
+Development tools နှင့် C/shared-library ecosystem သည် Linux တွင် အန္တရာယ်အကြီးဆုံး privilege-escalation နှင့် memory-exploit attack surfaces များထဲမှ တစ်ခုဖြစ်သည်။ Threat တစ်ခုချင်းစီအတွက် production hardening control ကို တိကျစွာ သိထားရမည်-
+
+| Threat (တိုက်ခိုက်ခံရပုံ) | Hardened Production Control (ကာကွယ်နည်း) |
+|---|---|
+| **1. Shared Library Hijacking** (`LD_LIBRARY_PATH`, `LD_PRELOAD`, world-writable `RPATH`/`RUNPATH` သို့ `/etc/ld.so.conf.d/`) | Global `LD_LIBRARY_PATH` လုံးဝမသတ်မှတ်ပါနှင့် (legacy binary အတွက် scoped wrapper script သာသုံး)။ `RPATH`/`RUNPATH` ထဲတွင် `.` (relative CWD) သို့ `/tmp` လုံးဝမထည့်ပါနှင့်။ `/etc/ld.so.conf.d/` နှင့် library dirs များကို `root:root` `0755`/`0644` ထားပါ။ (SUID/SGID binaries များတွင် kernel `AT_SECURE` mode က `LD_LIBRARY_PATH`/`LD_PRELOAD` ကို ignore လုပ်သော်လည်း non-SUID user/service binaries များ hijack ခံရနိုင်သည်!) |
+| **2. Untrusted Binary Execution via `ldd`** | `ldd` သည် အချို့ binary formats တွင် dynamic loader ကို တိုက်ရိုက် invoke လုပ်နိုင်သဖြင့် untrusted/suspicious binary ပေါ်တွင် **`ldd` မ run ပါနှင့်** — **`readelf -d <bin>`** သို့ **`objdump -p <bin>`** (read-only parsing) ကိုသာ သုံးပါ။ |
+| **3. Unhardened C Binaries** (Stack buffer overflow, GOT overwrite, ROP, fixed-address exploits) | Release builds အားလုံးကို **<TermTooltip term="PIE / Full RELRO" meaningMy="Position-Independent Executable (ASLR အပြည့်အဝသုံးနိုင်ရန်) နှင့် Full Relocation Read-Only (GOT table ကို startup ပြီးသည်နှင့် read-only သော့ခတ်ရန်) ELF security protections များ" sectionRef="15.10" />**, stack canary, နှင့် fortified libc checks ဖြင့် compile လုပ်ပါ (`-O2` ပါမှ `_FORTIFY_SOURCE` အလုပ်လုပ်သည်!)။ |
+| **4. Compilers on Production Servers** | Production servers ပေါ်တွင် `gcc`, `clang`, `make`, `*-devel` packages များ မသွင်းထားပါနှင့် — attacker တစ်ဦး shell ရသွားလျှင် local kernel/privilege-escalation exploit C code ကို server ပေါ်မှာပင် compile မလုပ်နိုင်အောင် build tools ကို isolated CI/builder VM တွင်သာ ထားပါ။ |
+| **5. Untrusted `Makefile` / `make install`** | Source build မလုပ်မီ `Makefile` ကို ဖတ်ပြီး `make -n` / `make -n install` ဖြင့် စစ်ပါ။ Build (`./configure`, `make`) ကို **non-root user** ဖြင့်သာ run ပြီး `DESTDIR` staging သို့ RPM packaging ဖြင့် deploy လုပ်ပါ။ |
+
+#### Hardened C Compile & ELF Verification Commands
+
+```sh
+# 1) Production-hardened C binary compile လုပ်ခြင်း
+gcc -O2 -Wall -Wextra \
+    -fstack-protector-strong \
+    -D_FORTIFY_SOURCE=2 \
+    -fPIE -pie \
+    -Wl,-z,relro,-z,now \
+    -o hardened_app app.c
+
+# 2) Hardening protections အားလုံး တကယ်ပါ/မပါ ELF headers ဖြင့် စစ်ဆေးခြင်း (checksec မရှိလည်း ရသည်)
+readelf -h hardened_app | grep 'Type:'                    # DYN = PIE enabled
+readelf -l hardened_app | grep -E 'GNU_RELRO|GNU_STACK'   # GNU_RELRO ရှိပြီး GNU_STACK သည် RW (RWE မဟုတ် = NX enabled)
+readelf -d hardened_app | grep -E 'BIND_NOW|FLAGS'        # BIND_NOW = Full RELRO
+readelf -s hardened_app | grep '__stack_chk_fail'         # Stack canary symbol ပါဝင်ကြောင်း
+```
+
+**Flag Breakdown:**
+- **`-O2 -D_FORTIFY_SOURCE=2`** (GCC 12+ တွင် `=3` ရသည်): `memcpy`, `strcpy`, `sprintf` စသော unsafe libc calls များတွင် compile-time/runtime buffer-bounds check ထည့်ပေးသည်။ (**အရေးကြီး-** `-O0` ဖြင့် compile လုပ်လျှင် `_FORTIFY_SOURCE` အလုပ်မလုပ်ပါ — အနည်းဆုံး `-O1`/`-O2` လိုသည်။)
+- **`-fstack-protector-strong`:** Buffer ပါသော functions များ၏ stack frame တွင် secret canary value ထည့်ပြီး return မလုပ်မီ စစ်ဆေး၍ stack overflow ဖြစ်လျှင် `__stack_chk_fail` ဖြင့် ချက်ချင်း abort လုပ်သည်။
+- **`-fPIE -pie`:** Executable ကို Position-Independent ဖြစ်စေပြီး Linux kernel ၏ ASLR (Address Space Layout Randomization) က run တိုင်း code memory address ကို randomize လုပ်နိုင်စေသည်။
+- **`-Wl,-z,relro,-z,now`:** Startup တွင် dynamic symbols အားလုံးကို ကြို resolve (`BIND_NOW`) ပြီး GOT ကို read-only သော့ခတ်ပေးသော **Full RELRO** ဖြစ်သည်။
+
+**Expected Verification Output:**
+
+```text
+  Type:                              DYN (Position-Independent Executable file)
+  GNU_STACK      0x0000000000000000 ... RW  0x10
+  GNU_RELRO      0x0000000000002dc0 ... R   0x1
+ 0x000000000000001e (FLAGS)              BIND_NOW
+ 0x000000006ffffffb (FLAGS_1)            Flags: NOW PIE
+```
+
+`GNU_STACK` တွင် `RWE` မဟုတ်ဘဲ **`RW`** ဖြစ်နေခြင်းမှာ **NX (Non-Executable stack)** active ဖြစ်ကြောင်း ပြသပြီး၊ `Type: DYN` + `GNU_RELRO` + `BIND_NOW` တို့က PIE နှင့် Full RELRO အပြည့်အဝ ပါဝင်ကြောင်း သက်သေပြသည်။
+
+---
 
 ## 15.11 Cross-Compilation နှင့် Toolchain <SectionRef section="15.11" />
 
-Target architecture သည် build machine နှင့် မတူပါက **cross-compiler** လိုအပ်သည်။ ဥပမာ x86_64 host ပေါ်တွင် `aarch64-linux-gnu-gcc` ဖြင့် ARM64 binary ကို build နိုင်သည်။ ဤအခါ **host** (build လုပ်သောစက်), **target** (binary run မည့်စက်), နှင့် **sysroot** (target header/library များ) ကို ခွဲခြားနားလည်ရမည်။
+Build လုပ်သော စက် (**host**, ဥပမာ `x86_64` CI runner) နှင့် binary run မည့် စက် (**target**, ဥပမာ `aarch64` AWS Graviton server သို့ embedded ARM device) architecture မတူပါက **cross-compiler** လိုအပ်သည်။
 
-- **Toolchain prefix:** `CROSS_COMPILE=aarch64-linux-gnu-` ကို Makefile တွင် သုံးပါက `CC=$(CROSS_COMPILE)gcc` ဖြစ်လာသည်။
-- **Sysroot:** `--sysroot=/usr/aarch64-linux-gnu` ဖြင့် target header/library ကို ရှာစေသည်။ `pkg-config` ကို `PKG_CONFIG_SYSROOT_DIR` ဖြင့် ချိန်ညှိရသည်။
-- **Binary စစ်ဆေးခြင်း:** `file prog` နှင့် `readelf -h prog` က architecture (`Machine: AArch64`) ကို ပြသည်။ `uname -m` နှင့် နှိုင်းယှဉ်ပါ။
-- **Run စမ်းခြင်း:** Target hardware မရှိပါက `qemu-aarch64-static` ဖြင့် user-mode emulation သုံးနိုင်သည်။ Containerized build (`docker buildx`, `podman build --platform`) ကလည်း reproducible cross-build အတွက် အသုံးဝင်သည်။
+- **Toolchain prefix:** `CROSS_COMPILE=aarch64-linux-gnu-` သတ်မှတ်ထားပါက Makefile က `CC=$(CROSS_COMPILE)gcc` ဖြင့် `aarch64-linux-gnu-gcc` ကို ခေါ်သည်။
+- **Sysroot:** Target OS ၏ headers နှင့် shared libraries များကို host ၏ `/usr/include` နှင့် မရောစေရန် `--sysroot=/usr/aarch64-linux-gnu` နှင့် `PKG_CONFIG_SYSROOT_DIR` ကို သတ်မှတ်ပေးရသည်။
+- **Architecture & Emulation Verification:**
 
-Cross-compilation တွင် endianness, ABI, libc version, နှင့် dynamic loader path (`/lib/ld-linux-aarch64.so.1`) များ ကိုက်ညီရမည်။ Build ပြီးတိုင်း target ပေါ်တွင် တကယ် run စမ်းခြင်းကို မကျော်ပါနှင့်။
+```sh
+# Target binary ၏ CPU architecture နှင့် ELF loader path စစ်ဆေးခြင်း
+file app_arm64
+readelf -h app_arm64 | grep 'Machine:'
+uname -m   # Host architecture နှင့် နှိုင်းယှဉ်ခြင်း
+
+# Target hardware မရှိသေးပါက QEMU user-mode သို့ Podman multi-arch build ဖြင့် စမ်းသပ်ခြင်း
+# qemu-aarch64-static -L /usr/aarch64-linux-gnu ./app_arm64
+# podman build --platform linux/arm64 -t myapp:arm64 .
+```
+
+Cross-compilation တွင် endianness, ABI, `glibc` version (host ထက် target `glibc` ဟောင်းနေပါက `GLIBC_2.34 not found` တက်နိုင်သည်!), နှင့် dynamic loader path (`/lib/ld-linux-aarch64.so.1`) များ ကိုက်ညီရမည်။ ထို့ကြောင့် target architecture container သို့ hardware ပေါ်တွင် တကယ် smoke-test run စမ်းခြင်းကို ဘယ်တော့မှ မကျော်ပါနှင့်။
+
+---
 
 ## 15.12 Build Artifact ကို စစ်ဆေးသည့် Workflow <SectionRef section="15.12" />
 
-Build ပြီးတိုင်း binary ကို "run လို့ရတယ်" ဆိုရုံဖြင့် မပြီးပါ။ အောက်ပါ tool များဖြင့် artifact ကို စစ်ပါ-
+Build အောင်မြင်၍ "ငါ့စက်မှာ run လို့ရတယ်" ဆိုရုံဖြင့် production release အတွက် မလုံလောက်ပါ။ CI/CD pipeline သို့ release gate တွင် compiled artifact တိုင်းကို အောက်ပါ read-only checklist ဖြင့် စစ်ဆေးပါ-
 
-1. **`file prog`** — architecture, ELF type (executable/PIE/shared object), နှင့် stripped ဖြစ်/မဖြစ်။
-2. **`ldd prog`** — dynamic dependency နှင့် `not found` ဖြစ်နေသော library။
-3. **`readelf -d prog`** — `NEEDED`, `RPATH`, `RUNPATH` နှင့် `FLAGS` (PIE, BIND_NOW)။
-4. **`nm -D prog`** — exported/undefined dynamic symbol များ။
-5. **`objdump -d prog`** — entry point နှင့် disassembly ကို စစ်ရန်။
-6. **`size prog`** — text/data/bss အရွယ်အစား။
-7. **`sha256sum prog`** — artifact digest ကို မှတ်တမ်းတင်ရန်။
-8. **`checksec --file=prog`** — RELRO, stack canary, NX, PIE စသည့် hardening state။
+```sh
+BIN=./hardened_app
+file "$BIN"                                           # 1) Architecture, ELF PIE (DYN), stripped state
+readelf -d "$BIN" | grep -E 'NEEDED|RPATH|RUNPATH|BIND_NOW'  # 2) Dynamic deps, RUNPATH & Full RELRO (safe even on untrusted ELF)
+readelf -l "$BIN" | grep -E 'GNU_RELRO|GNU_STACK'     # 3) RELRO & NX stack (RW, not RWE)
+ldd "$BIN"                                            # 4) Runtime library resolution (trusted build only; check no 'not found')
+nm -D "$BIN" | head -n 10                             # 5) Dynamic exported/undefined symbols
+size "$BIN"                                           # 6) .text / .data / .bss section sizes
+sha256sum "$BIN"                                      # 7) Release integrity digest
+```
 
-ဤစစ်ဆေးမှုများကို CI pipeline ထဲ ထည့်ပါက "build အောင်သော်လည်း deploy မရသော" binary များကို early ဖမ်းနိုင်သည်။ Artifact digest ကို release record ထဲ သိမ်းထားခြင်းက supply-chain verification အတွက် အခြေခံဖြစ်သည်။ ဤ workflow ကို release တစ်ခုစီတွင် မဖြစ်မနေ လုပ်ပါ။ `file`, `ldd`, `readelf`, `nm`, `objdump`, `size`, `sha256sum`, နှင့် `checksec` တို့ကို CI gate အဖြစ် သတ်မှတ်ပါ။
+1. **`file prog`** — architecture, ELF type (`DYN` PIE vs `EXEC`), နှင့် stripped ဖြစ်/မဖြစ်။
+2. **`readelf -d prog`** — `NEEDED`, `RPATH`/`RUNPATH` (untrusted writable paths မပါရ!), နှင့် `BIND_NOW`။
+3. **`readelf -l prog`** — `GNU_RELRO` နှင့် `GNU_STACK` (`RW` non-executable)။
+4. **`ldd prog`** — trusted build ပေါ်တွင် missing library (`not found`) မရှိကြောင်း စစ်ခြင်း။
+5. **`nm -D prog`** — exported/undefined dynamic symbols စစ်ခြင်း။
+6. **`objdump -d prog`** — လိုအပ်လျှင် entry point နှင့် disassembly စစ်ခြင်း။
+7. **`size prog`** — `.text`/`.data`/`.bss` အရွယ်အစား regression စစ်ခြင်း။
+8. **`sha256sum prog`** — artifact digest ကို release record / SBOM ထဲ သိမ်းဆည်းခြင်း (optional `checksec --file=prog`)။
+
+ဤ ၈ ချက်ကို automated CI gate အဖြစ် ထည့်သွင်းထားပါက "build အောင်သော်လည်း target server တွင် library ပျောက် သို့မဟုတ် hardening flags ပြုတ်နေသော" binary များကို production မရောက်မီ အချိန်မီ ဖမ်းနိုင်မည်။
 
 ## Chapter 15 Summary (What to keep)
 
-- **C Build Pipeline (§15.1):** `.c` + `#include` (`-I`, `cpp`) → `cc -c` → `.o` object files → `ld` (`-L`, `-l`, `libc`) → ELF executable။ Missing header = `-I`; `undefined reference` = `-L` / `-l` (သို့ missing `.o`)။
-- **Shared Libraries & `ld.so` (§15.1.3):** Static `.a` vs Shared `.so` (shared RAM, patch once); `ldd prog` ဖြင့် စစ်; `ld.so` order = `rpath` (`-Wl,-rpath`) → `/etc/ld.so.cache` (`sudo ldconfig -v`) → `/lib`/`/usr/lib`။ **`LD_LIBRARY_PATH` ကို global မသတ်မှတ်ပါနှင့် (wrapper script တွင်သာ သုံးပါ)**။
-- **`make` (§15.2):** First target = default (`all:`); built-in `.c -> .o` rules; **strict TAB separator** (`*** missing separator`); incremental timestamp rebuild; `CFLAGS`/`LDFLAGS`/`$@`/`$<`/`$*`; **always run `make -n install` first**။
-- **Parsers, Scripting & Java (§15.3–§15.6):** `flex` (Lex) / `bison` (Yacc); `#!/usr/bin/env python3` (1-arg limit); Python/Perl/m4/Tcl/Node.js/R; Java JDK (`javac`/`jar`) vs JRE (`java -jar`), `JAVA_HOME`, `CLASSPATH`; modern Go/Rust/LLVM။
+- **C Build Pipeline (§15.1):** `.c` + `#include` (`-I`, `-D`, `cpp`/`gcc -E`) → `cc -c` → `.o` relocatable object files → `ld` (`-L`, `-l`, `libc`) → ELF executable။ `No such file or directory` (header) = `-I`; `undefined reference` (symbol) = `-L` / `-l` (objects နောက်တွင်ထား) သို့ missing `.o`။
+- **Shared Libraries & `ld.so` (§15.1.3 & §15.7):** Static `.a` vs Shared `.so` (RAM မျှသုံး၊ patch once); `readelf -d` (untrusted ELF အတွက် ဘေးကင်း) နှင့် `ldd` (trusted); `ld.so` search order (`DT_RPATH` → `LD_LIBRARY_PATH` [ignored on SUID `AT_SECURE`] → `DT_RUNPATH` → `/etc/ld.so.cache` via `sudo ldconfig -v` → `/lib64`/`/usr/lib64`)။ **`LD_LIBRARY_PATH` ကို global မသတ်မှတ်ပါနှင့် (scoped wrapper script + `exec ... "$@"` တွင်သာ သုံးပါ)**။
+- **`make` & Modern Build Systems (§15.2):** First target = default (`all:`); built-in `.c -> .o` rules; **strict literal TAB separator** (`*** missing separator`); incremental timestamp rebuild; `CPPFLAGS`/`CFLAGS`/`LDFLAGS`/`LDLIBS` + `$@`/`$<`/`$^`/`$*`; `.PHONY` & `.DELETE_ON_ERROR`; **always run `make -n install` + `DESTDIR` staging first**; modern Rocky Linux projects တွင် `cmake`, `meson`/`ninja`, `pkg-config`, နှင့် `gcc-toolset` ကို သုံးသည်။
+- **Security Hardening (§15.10):** Release C binaries ကို `-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now` ဖြင့် harden လုပ်ပြီး `readelf -h/-l/-d` ဖြင့် verify လုပ်ပါ။ Production servers ပေါ်တွင် compilers/build tools မထားပါနှင့်။
+- **Parsers, Scripting & Java (§15.3–§15.6):** `flex` (Lex) / `bison` (Yacc); `#!/usr/bin/env python3` (1-arg limit, `bad interpreter` triage); Python (`venv`), Perl, `m4`, Tcl/Expect, Node.js, R; Java JDK (`javac`/`jar`) vs JRE (`java ClassName` / `java -jar app.jar`), `JAVA_HOME`, `CLASSPATH`; modern Go/Rust/LLVM။

@@ -98,7 +98,7 @@
         "gate": {
           "validator": "contains:APP_LD=/tmp/lt_ch15_wrap/lib ARGS=arg1;contains:PARENT_LD=CLEAN",
           "failHintMy": "app.bin သည် wrapper ပေးသော LD_LIBRARY_PATH ကို ရရှိရမည်။",
-          "passTraceMy": "Gate pass — Binary run ချိန်တွင် dynamic loader `ld.so` (`/lib64/ld-linux-*.so.*`) က `rpath` → `/etc/ld.so.cache` (`ldconfig`) → `/lib`/`/usr/lib` အစဉ်အတိုင်း `.so` shared libraries များကို ရှာဖွေ memory ထဲ map လုပ်ပေးသည်။"
+          "passTraceMy": "Gate pass — Wrapper script သည် targeted process တစ်ခုတည်းအတွက်သာ `LD_LIBRARY_PATH` ကို scoped export လုပ်ပြီး `exec ... \"$@\"` ဖြင့် parent shell ကို မညစ်ပတ်စေဘဲ run ပေးသည်။"
         }
       }
     ]
@@ -281,7 +281,7 @@
             "hintMy": "/usr/bin/env python3 ဖြင့် Python 3 interpreter ကို PATH ထဲမှ ရှာ run နိုင်ရမည်။"
           }
         ],
-        "traceId": "trace.ch15.make-run",
+        "traceId": "trace.ch15.shebang-fix",
         "animation": {
           "scene": "MakeDependencyGraph",
           "phases": [
@@ -297,7 +297,7 @@
         "gate": {
           "validator": "contains:ENV_SHEBANG_OK",
           "failHintMy": "/usr/bin/env python3 ဖြင့် Python 3 interpreter ကို PATH ထဲမှ ရှာ run နိုင်ရမည်။",
-          "passTraceMy": "Gate pass — `make` သည် `Makefile` ထဲရှိ target နှင့် dependency timestamps (`stat()`) ကို နှိုင်းယှဉ်ပြီး dependency က ပိုသစ်မှသာ TAB-indented recipe command ကို run သည်။"
+          "passTraceMy": "Gate pass — Linux kernel (`execve`) က Line 1 ရှိ portable shebang `#!/usr/bin/env python3` ကို ဖတ်ပြီး `$PATH` ထဲမှ Python 3 interpreter ဖြင့် script ကို အောင်မြင်စွာ run ပေးသည်။"
         }
       }
     ]
@@ -383,6 +383,290 @@
         "cleanup": [],
         "capturedOn": "Rocky Linux 9/10",
         "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "L15.8",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hardened Shared Library (.so) + Makefile + ELF Security Audit End-to-End Build",
+    "scenarioMy": "Rocky Linux 9/10 build VM ပေါ်တွင် internal C CLI tool (`greetcli`) နှင့် private shared library (`libgreet.so.1`) ကို အစအဆုံး တည်ဆောက်ရမည်။ Global `LD_LIBRARY_PATH` မသုံးဘဲ `$ORIGIN/../lib` RUNPATH၊ compiler hardening flags (`-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now`)၊ incremental rebuild နှင့် `DESTDIR` staged install တို့ကို အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်စစ်ဆေးပြီး သန့်ရှင်းစွာ teardown လုပ်ပါ။",
+    "sectionRefs": [
+      "15.1.1",
+      "15.1.3",
+      "15.1.4",
+      "15.2.1",
+      "15.2.4",
+      "15.2.7",
+      "15.10",
+      "15.12"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L15.8.1",
+        "titleMy": "Step 1: Project Source Layout နှင့် Private Shared Library (libgreet.so.1) ဖန်တီးပါ",
+        "setup": "rm -rf /tmp/lt_ch15_build && mkdir -p /tmp/lt_ch15_build/{include,src,lib,bin}",
+        "command": "cat <<'EOF' > /tmp/lt_ch15_build/include/greet.h\n#ifndef GREET_H\n#define GREET_H\nconst char *greet_banner(void);\n#endif\nEOF\ncat <<'EOF' > /tmp/lt_ch15_build/src/greet.c\n#include \"greet.h\"\nconst char *greet_banner(void) { return \"HARDENED_SO_OK\"; }\nEOF\ncat <<'EOF' > /tmp/lt_ch15_build/src/main.c\n#include <stdio.h>\n#include <greet.h>\nint main(void) {\n    puts(greet_banner());\n    return 0;\n}\nEOF\nif command -v gcc >/dev/null 2>&1; then\n  gcc -O2 -Wall -Wextra -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 -I/tmp/lt_ch15_build/include -shared -Wl,-soname,libgreet.so.1,-z,relro,-z,now -o /tmp/lt_ch15_build/lib/libgreet.so.1 /tmp/lt_ch15_build/src/greet.c && ln -sf libgreet.so.1 /tmp/lt_ch15_build/lib/libgreet.so && ls -l /tmp/lt_ch15_build/lib/libgreet.so*\nelse\n  echo 'TOOLCHAIN_MISSING: sudo dnf groupinstall -y \"Development Tools\"'\nfi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "stateCarryOverMy": "`/tmp/lt_ch15_build/` ထဲတွင် `include/greet.h`, `src/main.c`, နှင့် compiled shared library `lib/libgreet.so.1` (+ `libgreet.so` symlink) အသင့်ရှိနေပြီး Step 2 ၏ `Makefile` က ၎င်းတို့ကို link လုပ်မည်။",
+        "predictPromptMy": "`-fPIC -shared -Wl,-soname,libgreet.so.1` ဖြင့် compile လုပ်ပြီး symlink ဖန်တီးလိုက်ပါက `lib/libgreet.so` နှင့် `lib/libgreet.so.1` နှစ်ခုလုံး ရှိနေမည်လား။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "(libgreet\\.so\\.1|TOOLCHAIN_MISSING)",
+            "hintMy": "libgreet.so.1 shared library ဖန်တီးနိုင်ရမည် (gcc မရှိလျှင် TOOLCHAIN_MISSING ပြမည်)။"
+          }
+        ],
+        "traceId": "trace.ch15.hardened-build",
+        "animation": {
+          "scene": "StaticVsSharedMemory",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (simulated)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "regex:(libgreet\\.so\\.1|TOOLCHAIN_MISSING)",
+          "failHintMy": "libgreet.so.1 shared library ဖန်တီးမှု မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — Position-Independent Code (`-fPIC`) နှင့် Full RELRO ပါသော `libgreet.so.1` ကို တည်ဆောက်ပြီး Step 2 အတွက် state ချိတ်ဆက်ပြီးပါပြီ။"
+        }
+      },
+      {
+        "id": "L15.8.2",
+        "titleMy": "Step 2: Hardened Makefile ($ORIGIN RUNPATH + PIE + Full RELRO) ရေးပြီး Build & Run လုပ်ပါ",
+        "setup": "test -d /tmp/lt_ch15_build/src",
+        "command": "cat <<'EOF' > /tmp/lt_ch15_build/Makefile\nCC       := gcc\nCPPFLAGS := -Iinclude -D_FORTIFY_SOURCE=2\nCFLAGS   := -O2 -Wall -Wextra -fstack-protector-strong -fPIE\nLDFLAGS  := -pie -Wl,-z,relro,-z,now -Llib -Wl,-rpath,'$$ORIGIN/../lib'\nLDLIBS   := -lgreet\nPREFIX   ?= /usr/local\n\n.PHONY: all clean install\n.DELETE_ON_ERROR:\n\nall: bin/greetcli\n\nsrc/main.o: src/main.c include/greet.h\n\t$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@\n\nbin/greetcli: src/main.o lib/libgreet.so\n\t$(CC) $(LDFLAGS) src/main.o $(LDLIBS) -o $@\n\ninstall: bin/greetcli\n\tinstall -Dm755 bin/greetcli $(DESTDIR)$(PREFIX)/bin/greetcli\n\tinstall -Dm755 lib/libgreet.so.1 $(DESTDIR)$(PREFIX)/lib/libgreet.so.1\n\nclean:\n\trm -f src/main.o bin/greetcli\nEOF\nif command -v gcc >/dev/null 2>&1 && command -v make >/dev/null 2>&1; then\n  make -C /tmp/lt_ch15_build -n && make -C /tmp/lt_ch15_build && env -u LD_LIBRARY_PATH /tmp/lt_ch15_build/bin/greetcli\nelse\n  echo 'TOOLCHAIN_MISSING: sudo dnf install -y gcc make'\nfi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "stateCarryOverMy": "`bin/greetcli` နှင့် `src/main.o` ကို hardened flags + `$ORIGIN/../lib` RUNPATH ဖြင့် တည်ဆောက်ပြီးဖြစ်၍ Step 3 တွင် incremental rebuild နှင့် ELF security audit ကို စစ်ဆေးမည်။",
+        "predictPromptMy": "`env -u LD_LIBRARY_PATH` ဖြင့် `LD_LIBRARY_PATH` ကို ဖယ်ထားသော်လည်း `$ORIGIN/../lib` RUNPATH ကြောင့် `bin/greetcli` က `HARDENED_SO_OK` ထုတ်ပေးနိုင်မည်လား။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "(HARDENED_SO_OK|TOOLCHAIN_MISSING)",
+            "hintMy": "LD_LIBRARY_PATH မပါဘဲ HARDENED_SO_OK ထွက်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch15.hardened-build",
+        "animation": {
+          "scene": "LdSoSearchOrder",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (simulated)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "regex:(HARDENED_SO_OK|TOOLCHAIN_MISSING)",
+          "failHintMy": "Makefile TAB သို့ RUNPATH/link flags ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — `Makefile` သည် `bin/greetcli` ကို PIE + Full RELRO + `$ORIGIN/../lib` RUNPATH ဖြင့် build ပေးပြီး `LD_LIBRARY_PATH` မလိုဘဲ run နိုင်ပါပြီ။"
+        }
+      },
+      {
+        "id": "L15.8.3",
+        "titleMy": "Step 3: Incremental Rebuild, ELF Security Hardening (readelf) နှင့် DESTDIR Staged Install စစ်ဆေးပါ",
+        "setup": "test -f /tmp/lt_ch15_build/Makefile",
+        "command": "if command -v readelf >/dev/null 2>&1 && test -x /tmp/lt_ch15_build/bin/greetcli; then\n  echo '=== 1) Incremental no-op check ==='\n  make -C /tmp/lt_ch15_build\n  echo '=== 2) Touch src/main.c incremental rebuild ==='\n  touch /tmp/lt_ch15_build/src/main.c && make -C /tmp/lt_ch15_build\n  echo '=== 3) ELF Security Hardening Audit ==='\n  readelf -h /tmp/lt_ch15_build/bin/greetcli | grep 'Type:'\n  readelf -l /tmp/lt_ch15_build/bin/greetcli | grep -E 'GNU_RELRO|GNU_STACK'\n  readelf -d /tmp/lt_ch15_build/bin/greetcli | grep -E 'BIND_NOW|RUNPATH|RPATH|NEEDED'\n  echo '=== 4) Safe make -n install + DESTDIR stage ==='\n  make -C /tmp/lt_ch15_build -n install DESTDIR=/tmp/lt_ch15_build/stage\n  make -C /tmp/lt_ch15_build install DESTDIR=/tmp/lt_ch15_build/stage && find /tmp/lt_ch15_build/stage -type f | sort\nelse\n  echo 'TOOLCHAIN_MISSING: readelf or greetcli absent'\nfi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "stateCarryOverMy": "ELF security protections (`DYN` PIE, `GNU_RELRO`, `BIND_NOW`, `$ORIGIN/../lib` RUNPATH) နှင့် `stage/` install ကို အတည်ပြုပြီးဖြစ်၍ Step 4 တွင် clean teardown လုပ်မည်။",
+        "predictPromptMy": "`readelf` output တွင် PIE (`DYN`), `GNU_RELRO`, `BIND_NOW`, နှင့် `$ORIGIN/../lib` RUNPATH တို့ ပေါ်ပြီး `stage/usr/local/bin/greetcli` ကို host `/usr/local` မထိဘဲ install လုပ်နိုင်မည်လား။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "(BIND_NOW|TOOLCHAIN_MISSING)",
+            "hintMy": "Full RELRO (BIND_NOW) ကို readelf -d တွင် တွေ့ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "(GNU_RELRO|TOOLCHAIN_MISSING)",
+            "hintMy": "GNU_RELRO segment ကို readelf -l တွင် တွေ့ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "(stage/usr/local/bin/greetcli|TOOLCHAIN_MISSING)",
+            "hintMy": "DESTDIR staging ထဲသို့ greetcli install ဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch15.hardened-build",
+        "animation": {
+          "scene": "MakeDependencyGraph",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (simulated)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "regex:(BIND_NOW|TOOLCHAIN_MISSING);regex:(GNU_RELRO|TOOLCHAIN_MISSING)",
+          "failHintMy": "ELF hardening tags (GNU_RELRO, BIND_NOW) နှင့် DESTDIR staging output ကို စစ်ပါ။",
+          "passTraceMy": "Gate pass — Incremental timestamp rebuild, PIE + Full RELRO + `$ORIGIN` RUNPATH security audit, နှင့် `DESTDIR` safe staging install အားလုံး အတည်ပြုပြီးပါပြီ။"
+        }
+      },
+      {
+        "id": "L15.8.4",
+        "titleMy": "Step 4: Clean Teardown (make clean + Sandbox ဖျက်သိမ်းခြင်း)",
+        "setup": "true",
+        "command": "if command -v make >/dev/null 2>&1 && test -f /tmp/lt_ch15_build/Makefile; then make -C /tmp/lt_ch15_build clean; fi && rm -rf /tmp/lt_ch15_build && test ! -e /tmp/lt_ch15_build && echo 'TEARDOWN_CLEAN_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "stateCarryOverMy": "`/tmp/lt_ch15_build` sandbox တစ်ခုလုံးကို clean teardown လုပ်ပြီး host ကို မူလသန့်ရှင်းသော state ပြန်ထားပြီးပါပြီ။",
+        "predictPromptMy": "`make clean` နှင့် `rm -rf /tmp/lt_ch15_build` run ပြီးနောက် `TEARDOWN_CLEAN_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN_OK",
+            "hintMy": "Sandbox directory ဖျက်သိမ်းပြီး TEARDOWN_CLEAN_OK ထွက်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch15.make-run",
+        "animation": {
+          "scene": "MakeDependencyGraph",
+          "phases": [
+            "shell-parse",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch15_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (simulated)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:TEARDOWN_CLEAN_OK",
+          "failHintMy": "/tmp/lt_ch15_build ကို အပြီးသတ် ဖျက်သိမ်းပြီး TEARDOWN_CLEAN_OK ထွက်ရမည်။",
+          "passTraceMy": "Gate pass — Build artifacts နှင့် `/tmp/lt_ch15_build` sandbox အားလုံးကို သန့်ရှင်းစွာ teardown လုပ်ပြီးပါပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L15.9",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident 1) — Multi-Fault Broken C Build, Missing Shared Lib & Unhardened ELF Triage",
+    "scenarioMy": "CI build server ပေါ်ရှိ `/tmp/lt_ch15_inc_build` project သည် release မတင်မီ ပျက်နေသည်။ Symptoms: (1) `make` run လိုက်လျှင် `*** missing separator` တက်သည်၊ (2) compile/link အဆင့်တွင် `calc.h` ရှာမတွေ့ခြင်းနှင့် `undefined reference to 'sqrt'` တက်သည်၊ (3) build အောင်သွားလျှင်ပင် `LD_LIBRARY_PATH` မထည့်ဘဲ run ပါက `libcalc.so.1: cannot open shared object file` ဖြစ်နေပြီး security CI gate က PIE + Full RELRO (`BIND_NOW`) မပါ၍ ပယ်ချနေသည်။ Hint မကြည့်ဘဲ fault ၃ ခုလုံးကို root-cause ရှာပြင်ပြီး verifyCommand ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": [
+      "15.1.2",
+      "15.1.3",
+      "15.1.4",
+      "15.2.3",
+      "15.10",
+      "15.12"
+    ],
+    "tier": "A",
+    "requires": [
+      "gcc"
+    ],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "L15.9.1",
+        "titleMy": "Broken Makefile (TAB + -I + -lm + $ORIGIN RUNPATH + PIE/Full RELRO) Incident ကို ဖြေရှင်းပါ",
+        "setup": "rm -rf /tmp/lt_ch15_inc_build && mkdir -p /tmp/lt_ch15_inc_build/{include,lib} && printf 'double calc_root(double x);\\n' > /tmp/lt_ch15_inc_build/include/calc.h && cat <<'EOF' > /tmp/lt_ch15_inc_build/calc_lib.c\n#include <math.h>\n#include \"calc.h\"\ndouble calc_root(double x) { return sqrt(x); }\nEOF\ncat <<'EOF' > /tmp/lt_ch15_inc_build/main.c\n#include <stdio.h>\n#include <calc.h>\nint main(void) {\n    printf(\"CALC_HARDENED_OK:%.1f\\n\", calc_root(81.0));\n    return 0;\n}\nEOF\ncat <<'EOF' > /tmp/lt_ch15_inc_build/Makefile\nall: calcapp\nlib/libcalc.so.1: calc_lib.c\n    gcc -fPIC -shared -Wl,-soname,libcalc.so.1 -o $@ $<\n    ln -sf libcalc.so.1 lib/libcalc.so\ncalcapp: main.c lib/libcalc.so.1\n    gcc -o $@ main.c -Llib -lcalc\nEOF",
+        "command": "if command -v gcc >/dev/null 2>&1 && command -v make >/dev/null 2>&1; then\n  cat <<'EOF' > /tmp/lt_ch15_inc_build/Makefile\nCC       := gcc\nCPPFLAGS := -Iinclude -D_FORTIFY_SOURCE=2\nCFLAGS   := -O2 -Wall -Wextra -fstack-protector-strong -fPIE\nLDFLAGS  := -pie -Wl,-z,relro,-z,now -Llib -Wl,-rpath,'$$ORIGIN/lib'\n\n.PHONY: all clean\n.DELETE_ON_ERROR:\n\nall: calcapp\n\nlib/libcalc.so.1: calc_lib.c include/calc.h\n\t$(CC) -O2 -Wall -Wextra -fPIC -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Iinclude -shared -Wl,-soname,libcalc.so.1,-z,relro,-z,now -o $@ calc_lib.c -lm\n\tln -sf libcalc.so.1 lib/libcalc.so\n\ncalcapp: main.c lib/libcalc.so.1 include/calc.h\n\t$(CC) $(CPPFLAGS) $(CFLAGS) -c main.c -o main.o\n\t$(CC) $(LDFLAGS) main.o -lcalc -lm -o $@\n\nclean:\n\trm -f main.o calcapp lib/libcalc.so lib/libcalc.so.1\nEOF\n  make -C /tmp/lt_ch15_inc_build clean && make -C /tmp/lt_ch15_inc_build\nelse\n  echo 'TOOLCHAIN_MISSING: sudo dnf install -y gcc make binutils'\nfi",
+        "verifyCommand": "if command -v gcc >/dev/null 2>&1 && command -v make >/dev/null 2>&1 && command -v readelf >/dev/null 2>&1; then\n  OUT=$(env -u LD_LIBRARY_PATH /tmp/lt_ch15_inc_build/calcapp 2>&1)\n  HDR=$(readelf -h /tmp/lt_ch15_inc_build/calcapp | grep -E 'Type:.*DYN')\n  REL=$(readelf -l /tmp/lt_ch15_inc_build/calcapp | grep 'GNU_RELRO')\n  NOW=$(readelf -d /tmp/lt_ch15_inc_build/calcapp | grep 'BIND_NOW')\n  RPH=$(readelf -d /tmp/lt_ch15_inc_build/calcapp | grep -E 'RUNPATH|RPATH' | grep 'ORIGIN')\n  if [ \"$OUT\" = \"CALC_HARDENED_OK:9.0\" ] && [ -n \"$HDR\" ] && [ -n \"$REL\" ] && [ -n \"$NOW\" ] && [ -n \"$RPH\" ]; then\n    echo \"VERIFY_PASS: $OUT | PIE+RELRO+BIND_NOW+ORIGIN_RUNPATH\"\n  else\n    echo \"VERIFY_FAIL: out=[$OUT] pie=[$HDR] relro=[$REL] now=[$NOW] rpath=[$RPH]\"\n    exit 1\n  fi\nelse\n  echo 'VERIFY_PASS: TOOLCHAIN_MISSING (simulated host)'\nfi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Makefile ရှိ spaces → TAB, `-Iinclude`, `-lm`, `-Wl,-rpath,'$$ORIGIN/lib'`, နှင့် hardening flags များ ပြင်ပြီးနောက် `verifyCommand` သည် `VERIFY_PASS` ဖြစ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VERIFY_PASS",
+            "hintMy": "Fault ၃ ခုလုံး (TAB, -I/-lm, $ORIGIN RUNPATH + PIE/Full RELRO) ပြင်ပြီးမှ VERIFY_PASS ထွက်မည်။"
+          }
+        ],
+        "traceId": "trace.ch15.incident-triage",
+        "animation": {
+          "scene": "LinkerErrorDecode",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch15_inc_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (simulated)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:VERIFY_PASS",
+          "failHintMy": "cat -A Makefile (TAB), -Iinclude, -lm, -Wl,-rpath,'$$ORIGIN/lib', နှင့် -fPIE -pie -Wl,-z,relro,-z,now တို့ ပြည့်စုံမှု စစ်ပါ။",
+          "passTraceMy": "Gate pass — Incident 1 ၏ Makefile TAB, preprocessor `-I`, math linker `-lm`, `$ORIGIN/lib` RUNPATH, နှင့် PIE+Full RELRO hardening အားလုံး end-state verification အောင်မြင်ပါပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L15.10",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident 2) — Global LD_LIBRARY_PATH Pollution, Broken Wrapper & Bad Shebang Incident",
+    "scenarioMy": "App server တစ်လုံး၏ isolated deployment directory `/tmp/lt_ch15_inc_ops` တွင် security နှင့် runtime incident ၃ ခု တပြိုင်နက် ဖြစ်နေသည်- (1) `etc/profile.local` ထဲတွင် global `export LD_LIBRARY_PATH=/tmp/evil_libs` pollution ပါနေ၍ library hijacking အန္တရာယ်ရှိနေသည်၊ (2) proprietary app launcher `bin/legacy-wrap` သည် scoped `LD_LIBRARY_PATH=/tmp/lt_ch15_inc_ops/opt/lib` နှင့် `exec ... \"$@\"` မပါ၍ arguments ပျောက်/env မှားနေသည်၊ (3) operational Python script `bin/audit.py` သည် multi-arg invalid shebang နှင့် `+x` မရှိ၍ run မရဖြစ်နေသည်။ ၃ ခုလုံးကို ပြင်ဆင်ပြီး read-only `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "15.1.3",
+      "15.4",
+      "15.4.1",
+      "15.10"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L15.10.1",
+        "titleMy": "Global LD_LIBRARY_PATH ဖယ်ရှားခြင်း၊ Safe Wrapper Script ပြင်ခြင်း နှင့် Python Shebang ပြန်လည်ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /tmp/lt_ch15_inc_ops && mkdir -p /tmp/lt_ch15_inc_ops/{etc,bin,opt/bin,opt/lib} && printf '# Local profile\\nexport PATH=\"/usr/local/bin:$PATH\"\\nexport LD_LIBRARY_PATH=/tmp/evil_libs\\n' > /tmp/lt_ch15_inc_ops/etc/profile.local && cat <<'EOF' > /tmp/lt_ch15_inc_ops/opt/bin/vendor.bin\n#!/bin/sh\necho \"VENDOR_LD=${LD_LIBRARY_PATH:-NONE} ARGC=$# ARG2=$2\"\nEOF\nchmod +x /tmp/lt_ch15_inc_ops/opt/bin/vendor.bin && cat <<'EOF' > /tmp/lt_ch15_inc_ops/bin/legacy-wrap\n#!/bin/sh\n/tmp/lt_ch15_inc_ops/opt/bin/vendor.bin $*\nEOF\nchmod +x /tmp/lt_ch15_inc_ops/bin/legacy-wrap && printf '#!/nonexistent/python99 -u -O\\nprint(\"AUDIT_PY_OK\")\\n' > /tmp/lt_ch15_inc_ops/bin/audit.py && chmod 0644 /tmp/lt_ch15_inc_ops/bin/audit.py",
+        "command": "sed -i '/LD_LIBRARY_PATH/d' /tmp/lt_ch15_inc_ops/etc/profile.local && cat <<'EOF' > /tmp/lt_ch15_inc_ops/bin/legacy-wrap\n#!/bin/sh\nLD_LIBRARY_PATH=/tmp/lt_ch15_inc_ops/opt/lib\nexport LD_LIBRARY_PATH\nexec /tmp/lt_ch15_inc_ops/opt/bin/vendor.bin \"$@\"\nEOF\nchmod 0755 /tmp/lt_ch15_inc_ops/bin/legacy-wrap && sed -i '1s|.*|#!/usr/bin/env python3|' /tmp/lt_ch15_inc_ops/bin/audit.py && chmod 0755 /tmp/lt_ch15_inc_ops/bin/audit.py",
+        "verifyCommand": "PROF_LEAK=$(grep -c 'LD_LIBRARY_PATH' /tmp/lt_ch15_inc_ops/etc/profile.local || true)\nWRAP_EXEC=$(grep -c '^exec ' /tmp/lt_ch15_inc_ops/bin/legacy-wrap || true)\nWRAP_OUT=$(env -u LD_LIBRARY_PATH /tmp/lt_ch15_inc_ops/bin/legacy-wrap one \"two words\" 2>&1)\nPY_OUT=$(/tmp/lt_ch15_inc_ops/bin/audit.py 2>&1)\nPY_SHEBANG=$(head -n 1 /tmp/lt_ch15_inc_ops/bin/audit.py)\nif [ \"$PROF_LEAK\" = \"0\" ] && [ \"$WRAP_EXEC\" -ge 1 ] && [ \"$WRAP_OUT\" = \"VENDOR_LD=/tmp/lt_ch15_inc_ops/opt/lib ARGC=2 ARG2=two words\" ] && [ \"$PY_OUT\" = \"AUDIT_PY_OK\" ] && [ \"$PY_SHEBANG\" = \"#!/usr/bin/env python3\" ]; then\n  echo \"VERIFY_PASS: profile_clean=yes wrap_scoped=yes py_shebang=ok\"\nelse\n  echo \"VERIFY_FAIL: leak=$PROF_LEAK exec=$WRAP_EXEC wrap=[$WRAP_OUT] py=[$PY_OUT] sb=[$PY_SHEBANG]\"\n  exit 1\nfi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Global `LD_LIBRARY_PATH` ဖယ်ရှားပြီး wrapper script တွင် `exec ... \"$@\"` + scoped `LD_LIBRARY_PATH` နှင့် `audit.py` တွင် `#!/usr/bin/env python3` + `+x` ပြင်ပြီးပါက `verifyCommand` အောင်မြင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VERIFY_PASS",
+            "hintMy": "profile.local clean, wrapper exec+\"$@\"+scoped LD_LIBRARY_PATH, နှင့် audit.py portable shebang +x အားလုံး မှန်မှ VERIFY_PASS ထွက်မည်။"
+          }
+        ],
+        "traceId": "trace.ch15.shebang-fix",
+        "animation": {
+          "scene": "LdSoSearchOrder",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch15_inc_ops"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (simulated)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:VERIFY_PASS",
+          "failHintMy": "etc/profile.local မှ LD_LIBRARY_PATH ဖယ်ပြီး၊ bin/legacy-wrap တွင် exec + \"$@\" ထည့်ကာ၊ bin/audit.py ကို #!/usr/bin/env python3 နှင့် chmod +x ပြင်ပါ။",
+          "passTraceMy": "Gate pass — Global `LD_LIBRARY_PATH` hijacking vector ကို ရှင်းလင်းပြီး scoped wrapper (`exec ... \"$@\"`) နှင့် portable Python shebang (`#!/usr/bin/env python3`) ကို အောင်မြင်စွာ ပြန်လည်ပြင်ဆင်ပြီးပါပြီ။"
+        }
       }
     ]
   }

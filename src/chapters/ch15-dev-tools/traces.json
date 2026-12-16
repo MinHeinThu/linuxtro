@@ -47,5 +47,54 @@
         "beyondBook": false
       }
     ]
+  },
+  {
+    "id": "trace.ch15.shebang-fix",
+    "command": "head -n 1 tool.py && ./tool.py",
+    "sectionRef": "15.4",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "Executable text file ကို `execve()` ခေါ်ချိန် Linux kernel က Line 1 ရှိ `#!` shebang ကို ဖတ်ပြီး interpreter path (`/usr/bin/env`) နှင့် argument ၁ ခု (`python3`) ကို ခေါ်ကာ script file path ကို ပေးပို့ run သည်။",
+        "whyMy": "Invalid interpreter path ကြောင့် `bad interpreter: No such file or directory` ဖြစ်ခြင်းနှင့် shebang တွင် argument ၁ ခုထက်ပိုထည့်မိသည့် bug ကို ရှင်းနိုင်ရန်။",
+        "verifyWith": "head -n 1 /tmp/lt_ch15_py/tool.py",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch15.hardened-build",
+    "command": "gcc -O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie -Wl,-z,relro,-z,now -Wl,-rpath,'$ORIGIN/../lib' ...",
+    "sectionRef": "15.10",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Compiler သည် stack canary (`__stack_chk_fail`), fortified libc checks (`-D_FORTIFY_SOURCE=2` with `-O2`), နှင့် position-independent code (`-fPIE`) ထည့်သွင်း၍ `.o` object files ထုတ်ပေးသည်။",
+        "whyMy": "Buffer overflow နှင့် memory-corruption exploit များကို compile-time hardening ဖြင့် ကာကွယ်ရန်။",
+        "verifyWith": "readelf -h app | grep Type",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "Linker (`ld`) သည် `-pie`, `-z,relro`, `-z,now` (Full RELRO + BIND_NOW), နှင့် `$ORIGIN`-relative `RUNPATH` တို့ကို ELF dynamic/program headers ထဲ ရေးသွင်းပေးသည်။",
+        "whyMy": "ASLR အပြည့်အဝ အလုပ်လုပ်စေရန်၊ GOT overwrite ကို ပိတ်ရန်၊ နှင့် `LD_LIBRARY_PATH` မလိုဘဲ private `.so` ကို ဘေးကင်းစွာ load လုပ်နိုင်ရန်။",
+        "verifyWith": "readelf -l app | grep -E 'GNU_RELRO|GNU_STACK' && readelf -d app | grep -E 'BIND_NOW|RUNPATH|RPATH'",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch15.incident-triage",
+    "command": "make -n && readelf -d ./app && ./app",
+    "sectionRef": "15.12",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Build incident တစ်ခုကို ဖြေရှင်းရာတွင် `make -n` ဖြင့် Makefile syntax/TAB စစ်ခြင်း → preprocessor (`-I`) နှင့် linker (`-L`, `-l`) errors ခွဲခြားခြင်း → ELF dynamic tags (`readelf -d`) ဖြင့် `RUNPATH`/`NEEDED`/hardening စစ်ခြင်း အဆင့်လိုက် ဆောင်ရွက်သည်။",
+        "whyMy": "Compile-time, link-time, နှင့် runtime loader faults များကို မရောထွေးဘဲ တိကျစွာ root-cause ရှာဖွေပြင်ဆင်နိုင်ရန်။",
+        "verifyWith": "readelf -d ./app | grep -E 'NEEDED|RUNPATH|RPATH|BIND_NOW'",
+        "beyondBook": true
+      }
+    ]
   }
 ]
