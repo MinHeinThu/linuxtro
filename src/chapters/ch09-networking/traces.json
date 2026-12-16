@@ -74,5 +74,66 @@
         "beyondBook": false
       }
     ]
+  },
+  {
+    "id": "trace.ch09.netns-isolation",
+    "command": "sudo ip netns add linuxtro-lab && sudo ip netns exec linuxtro-lab ip link set lo up && sudo ip netns exec linuxtro-lab ip addr add 10.99.0.1/24 dev lo && sudo ip netns exec linuxtro-lab ping -c 2 10.99.0.1 && sudo ip netns del linuxtro-lab",
+    "sectionRef": "9.11.1",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`ip netns add` သည် kernel တွင် သီးခြား interfaces, routing table နှင့် firewall rules ပါသော isolated network namespace အသစ် ဖန်တီးပေးသည်။",
+        "whyMy": "Host SSH session နှင့် production NIC ကို လုံးဝမထိခိုက်ဘဲ manual IP/routing/firewall များကို ဘေးကင်းစွာ စမ်းသပ်နိုင်ရန်။",
+        "verifyWith": "ip netns list",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "Namespace အသစ်ထဲတွင် `lo` သည် default DOWN ဖြစ်နေ၍ `ip link set lo up` တင်ပြီးမှ `10.99.0.1/24` ping Reply ရရှိသည်။",
+        "whyMy": "IP address ထည့်ရုံဖြင့် traffic မသွားဘဲ interface link UP ဖြစ်ရန် လိုအပ်ကြောင်း လက်တွေ့အတည်ပြုရန်။",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch09.link-down-fix",
+    "command": "sudo ip netns exec lt-down ping -c 1 10.77.0.1 2>&1; sudo ip -n lt-down link set lo up && sudo ip netns exec lt-down ping -c 1 10.77.0.1",
+    "sectionRef": "9.11.1",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "IP `10.77.0.1/24` ထည့်ထားသော်လည်း interface administrative state သည် `DOWN` ဖြစ်နေသဖြင့် kernel က local route မဖွင့်ဘဲ `Network is unreachable` ပြန်ပေးသည်။",
+        "whyMy": "IP ရှိနေသော်လည်း interface link DOWN ဖြစ်နေခြင်းသည် production troubleshooting တွင် အဖြစ်များသော အမှားတစ်ခုဖြစ်ကြောင်း သိစေရန်။",
+        "verifyWith": "sudo ip -n lt-down -br link show",
+        "beyondBook": true
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`ip link set lo up` လုပ်လိုက်သည်နှင့် kernel က loopback interface နှင့် local subnet route ကို activate လုပ်ပေး၍ ping `0% packet loss` အောင်မြင်သွားသည်။",
+        "whyMy": "Link state (`UP`) ပြန်တင်ခြင်းဖြင့် end-to-end reachability ချက်ချင်းပြန်ကောင်းလာကြောင်း အတည်ပြုရန်။",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch09.security-hardening-netns",
+    "command": "sudo ip netns exec lt-sec sysctl -w net.ipv4.ip_forward=0 && sudo ip netns exec lt-sec nft list ruleset",
+    "sectionRef": "9.25.3",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "Isolated namespace ထဲတွင် `net.ipv4.ip_forward=0` ပြန်ပိတ်ခြင်းဖြင့် non-router server က subnets ကြား packet forwarding (lateral pivoting) မလုပ်နိုင်အောင် ကာကွယ်သည်။",
+        "whyMy": "Router မဟုတ်သော Linux servers များတွင် IP forwarding ပိတ်ထားခြင်းသည် အခြေခံ network hardening rule ဖြစ်သည်။",
+        "verifyWith": "sudo ip netns exec lt-sec sysctl net.ipv4.ip_forward",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "Atomic `nft` ruleset ဖြင့် `input` chain default `policy drop` ချပြီး `iif \"lo\" accept`, `ct state established,related accept`, နှင့် `tcp dport 22 accept` ကိုသာ least-privilege allowlist ဖွင့်ထားသည်။",
+        "whyMy": "Host SSH ကို lockout မဖြစ်စေဘဲ modern Rocky Linux 9/10 ၏ `nftables` stateful default-deny firewall တည်ဆောက်ပုံကို လက်တွေ့စစ်ဆေးနိုင်ရန်။",
+        "verifyWith": "sudo ip netns exec lt-sec nft list ruleset",
+        "beyondBook": true
+      }
+    ]
   }
 ]

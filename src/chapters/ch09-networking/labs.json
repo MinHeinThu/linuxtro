@@ -146,7 +146,7 @@
             "evidence"
           ]
         },
-        "breakItMy": "`ss -tn` ဖြင့် လက်ရှိ established SSH/client ephemeral ports များကို ကြည့်ပါ။",
+        "breakItMy": "`sudo ss -tulnp` ဖြင့် ဘယ် process က `0.0.0.0` (public) တွင် listen နေပြီး ဘယ် process က `127.0.0.1` (local-only) တွင် listen နေသလဲ security audit လုပ်ကြည့်ပါ။",
         "cleanup": [],
         "capturedOn": "Rocky Linux 9/10 VM",
         "beyondBook": true,
@@ -295,7 +295,7 @@
             "hintMy": "Ping 2 packets လုံး 0% packet loss ဖြင့် အောင်မြင်ရမည်။"
           }
         ],
-        "traceId": "trace.ch09.ip-addr-route",
+        "traceId": "trace.ch09.netns-isolation",
         "animation": {
           "scene": "NetnsTopology",
           "phases": [
@@ -313,7 +313,7 @@
         "gate": {
           "validator": "contains:10.99.0.1;contains:0% packet loss",
           "failHintMy": "Isolated namespace ထဲမှ 10.99.0.1 ping reply ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — `ip` utility သည် netlink socket မှတစ်ဆင့် kernel networking stack ထံ interfaces (`lo`, `ens*`/`enp*`) ၏ IPv4/IPv6 CIDR addresses နှင့် routing table ကို တောင်းယူသည်။"
+          "passTraceMy": "Gate pass — သီးခြား `linuxtro-lab` network namespace ထဲတွင် `lo` link UP တင်၍ `10.99.0.1/24` ကို host network မထိခိုက်ဘဲ 0% packet loss ဖြင့် အတည်ပြုပြီး namespace ကို သန့်ရှင်းစွာ ဖျက်ပြီးဖြစ်သည်။"
         }
       }
     ]
@@ -372,7 +372,7 @@
         "gate": {
           "validator": "contains:0% packet loss;contains:lladdr",
           "failHintMy": "ns1 -> ns2 ping 0% packet loss ဖြစ်ရမည်။",
-          "passTraceMy": "Gate pass — `ip neigh` သည် kernel ၏ IPv4 ARP cache နှင့် IPv6 NDP neighbor table (IP → 48-bit MAC address `lladdr`) ကို ဖော်ပြသည်။"
+          "passTraceMy": "Gate pass — `lt-ns1` သည် `veth` virtual Ethernet pair ဖြတ်၍ `10.88.0.2` အတွက် ARP broadcast မေးမြန်းပြီး `lladdr` (48-bit MAC) ကို kernel neighbor cache ထဲ မှတ်သားကာ ping 0% packet loss အောင်မြင်သည်။"
         }
       }
     ]
@@ -407,7 +407,7 @@
             "hintMy": "Link UP ပြန်တင်ပြီးနောက် 0% packet loss ဖြစ်ရမည်။"
           }
         ],
-        "traceId": "trace.ch09.ip-addr-route",
+        "traceId": "trace.ch09.link-down-fix",
         "animation": {
           "scene": "RoutingTableLookup",
           "phases": [
@@ -424,7 +424,109 @@
         "gate": {
           "validator": "contains:0% packet loss",
           "failHintMy": "Link UP ပြန်တင်ပြီးနောက် 0% packet loss ဖြစ်ရမည်။",
-          "passTraceMy": "Gate pass — `ip` utility သည် netlink socket မှတစ်ဆင့် kernel networking stack ထံ interfaces (`lo`, `ens*`/`enp*`) ၏ IPv4/IPv6 CIDR addresses နှင့် routing table ကို တောင်းယူသည်။"
+          "passTraceMy": "Gate pass — Interface link DOWN ဖြစ်နေ၍ `Network is unreachable` ဖြစ်နေသော broken state ကို `ip link set lo up` ဖြင့် ပြင်ဆင်ပြီး 0% packet loss ဖြစ်ကြောင်း အတည်ပြုနိုင်ခဲ့သည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L9.9",
+    "titleMy": "Security Hardening Lab: Disable Accidental IP Forwarding & Apply Default-Deny nftables (ip netns)",
+    "sectionRefs": [
+      "9.21",
+      "9.25.1",
+      "9.25.3"
+    ],
+    "tier": "B",
+    "requires": [
+      "root",
+      "netns"
+    ],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.9.1",
+        "titleMy": "[Setup → Harden → Verify] Non-router namespace တွင် မတော်တဆ ပွင့်နေသော ip_forward=1 ကို ရှာဖွေပိတ်သိမ်းခြင်း",
+        "setup": "sudo ip netns add lt-sec && sudo ip -n lt-sec link set lo up && sudo ip netns exec lt-sec sysctl -w net.ipv4.ip_forward=1 >/dev/null",
+        "command": "sudo ip netns exec lt-sec sysctl net.ipv4.ip_forward && sudo ip netns exec lt-sec sysctl -w net.ipv4.ip_forward=0 && sudo ip netns exec lt-sec sysctl net.ipv4.ip_forward",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "[Security Audit] `lt-sec` namespace သည် router မဟုတ်သော web server ဖြစ်သော်လည်း `net.ipv4.ip_forward = 1` ပွင့်နေသည်။ `0` သို့ ပြန်ပိတ်ပြီး end-state ကို အတည်ပြုပါ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "net.ipv4.ip_forward = 0",
+            "hintMy": "Hardening ပြီးနောက် net.ipv4.ip_forward = 0 ဖြစ်နေရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.security-hardening-netns",
+        "animation": {
+          "scene": "NetnsTopology",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "sudo ip netns del lt-sec 2>/dev/null || true"
+        ],
+        "capturedOn": "Simulated (Rocky Linux 9/10 ip netns target)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:net.ipv4.ip_forward = 0",
+          "failHintMy": "Hardening ပြီးနောက် net.ipv4.ip_forward = 0 ဖြစ်နေရမည်။",
+          "passTraceMy": "Gate pass — Isolated `lt-sec` namespace ထဲရှိ မလိုအပ်သော IPv4 forwarding (`1`) ကို `0` သို့ ပြန်ပိတ်၍ lateral packet pivoting ကို ကာကွယ်ပြီးဖြစ်သည်။"
+        }
+      },
+      {
+        "id": "L9.9.2",
+        "titleMy": "[Setup → Harden → Clean] Isolated netns တွင် Default-Deny Stateful nftables Input Policy တည်ဆောက်စစ်ဆေးခြင်း",
+        "setup": "sudo ip netns add lt-sec 2>/dev/null || true; sudo ip -n lt-sec link set lo up",
+        "command": "sudo ip netns exec lt-sec nft -f - <<'EOF'\nflush ruleset\ntable inet filter {\n  chain input {\n    type filter hook input priority 0; policy drop;\n    iif \"lo\" accept\n    ct state established,related accept\n    tcp dport 22 accept\n  }\n  chain forward {\n    type filter hook forward priority 0; policy drop;\n  }\n  chain output {\n    type filter hook output priority 0; policy accept;\n  }\n}\nEOF\nsudo ip netns exec lt-sec nft list ruleset",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "[Security Hardening] Host SSH lockout အန္တရာယ်မရှိဘဲ `lt-sec` namespace ထဲတွင် atomic `nft -f` ဖြင့် default-deny (`policy drop`) + loopback + stateful `ct state established,related accept` + SSH (`tcp dport 22`) allowlist ဖွင့်ပြီး `nft list ruleset` ဖြင့် စစ်ဆေးပါ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "policy drop",
+            "hintMy": "input နှင့် forward chains တွင် policy drop ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ct state established,related accept",
+            "hintMy": "Stateful connection tracking rule (ct state established,related accept) ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "tcp dport 22 accept",
+            "hintMy": "SSH lockout မဖြစ်စေရန် tcp dport 22 accept ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.security-hardening-netns",
+        "animation": {
+          "scene": "NetnsTopology",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`sudo ip netns exec lt-sec ping -c 1 127.0.0.1` စမ်းကြည့်ပါ — `iif \"lo\" accept` rule ကြောင့် default-deny ထဲတွင် loopback ဆက်အလုပ်လုပ်နေကြောင်း တွေ့ရမည်။",
+        "cleanup": [
+          "sudo ip netns del lt-sec 2>/dev/null || true"
+        ],
+        "capturedOn": "Simulated (Rocky Linux 9/10 ip netns target)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:policy drop;contains:ct state established,related accept;contains:tcp dport 22 accept",
+          "failHintMy": "nftables ruleset တွင် policy drop, ct state established,related accept နှင့် tcp dport 22 accept ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Isolated `lt-sec` namespace ထဲတွင် atomic `nft -f` ဖြင့် stateful default-deny firewall ruleset ကို အောင်မြင်စွာ apply ပြီး end-state ကို `nft list ruleset` ဖြင့် အတည်ပြုနိုင်ခဲ့သည်။"
         }
       }
     ]
