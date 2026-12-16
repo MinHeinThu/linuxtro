@@ -50,15 +50,15 @@
         "setup": "python3 -m http.server 18080 --bind 127.0.0.1 >/dev/null 2>&1 & echo $! > /tmp/lt_http_pid; sleep 1",
         "gate": {
           "validator": "contains:18080;contains:200 OK",
-          "failHintMy": "ss -tulnp output တွင် port 18080 LISTEN socket ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — `curl` သည် `127.0.0.1:18080` ထံ TCP `SOCK_STREAM` ချိတ်ဆက်ပြီး `HEAD / HTTP/1.1` text request ပို့သည်။"
+          "failHintMy": "ss -tulnp output တွင် port 18080 LISTEN socket နှင့် curl output တွင် 200 OK ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — `ss -tulnp` တွင် `127.0.0.1:18080` `LISTEN` socket ကို တွေ့ရပြီး `curl -sI` က `HEAD / HTTP/1.1` ပို့၍ `200 OK` response header ရရှိသည်။"
         }
       }
     ]
   },
   {
     "id": "L10.2",
-    "titleMy": "Red Hat 3-Phase Lab: Broken SSH Private Key Permissions (0644) Troubleshooting & sshd Audit",
+    "titleMy": "Red Hat 3-Phase Lab: Broken SSH Private Key Permissions (0644) Troubleshooting",
     "sectionRefs": [
       "10.3.1",
       "10.3.2"
@@ -71,12 +71,12 @@
     "steps": [
       {
         "id": "L10.2.1",
-        "titleMy": "[Setup → Solve → Clean] World-readable private key ကို 0600 ပြန်ပြင်ပြီး sshd effective config စစ်ခြင်း",
+        "titleMy": "[Setup → Solve → Clean] World-readable private key (0644) ကို 0600 ပြန်ပြင်ပြီး stat ဖြင့် အတည်ပြုခြင်း",
         "command": "ls -l /tmp/lt_key && chmod 600 /tmp/lt_key && stat -c '%a %n' /tmp/lt_key",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "[Problem Prompt] Test SSH private key `/tmp/lt_key` ကို `0644` (world-readable) ဖြစ်အောင် တမင်ဖျက်ထားသည်။ SSH client က ဘာကြောင့် ငြင်းပယ်မလဲ၊ `chmod 600` ပြန်ပြင်ပြီး `stat -c '%a %n'` စစ်လျှင် ဘာထွက်မလဲ။",
+        "predictPromptMy": "[Problem Prompt] Test SSH private key `/tmp/lt_key` ကို `0644` (world-readable) ဖြစ်အောင် တမင်ဖျက်ထားသည်။ SSH client က ဘာကြောင့် `UNPROTECTED PRIVATE KEY FILE` ဟု ငြင်းပယ်မလဲ၊ `chmod 600` ပြန်ပြင်ပြီး `stat -c '%a %n'` စစ်လျှင် ဘာထွက်မလဲ။",
         "expect": [
           {
             "kind": "contains",
@@ -98,7 +98,7 @@
             "evidence"
           ]
         },
-        "breakItMy": "`sudo sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication)'` ဖြင့် သင့် VM ၏ effective sshd policy ကို စစ်ကြည့်ပါ။",
+        "breakItMy": "`chmod 644 /tmp/lt_key && ssh -o BatchMode=yes -o ConnectTimeout=2 -i /tmp/lt_key 127.0.0.1` စမ်းရိုက်ကြည့်၍ OpenSSH ၏ `WARNING: UNPROTECTED PRIVATE KEY FILE!` error ကို ကိုယ်တိုင်မြင်အောင် ကြည့်ပါ (ပြီးလျှင် cleanup လုပ်ပါ)။",
         "cleanup": [
           "rm -f /tmp/lt_key /tmp/lt_key.pub"
         ],
@@ -107,8 +107,8 @@
         "setup": "rm -f /tmp/lt_key /tmp/lt_key.pub && ssh-keygen -t ed25519 -N '' -f /tmp/lt_key -q && chmod 644 /tmp/lt_key",
         "gate": {
           "validator": "contains:-rw-r--r--;contains:600 /tmp/lt_key",
-          "failHintMy": "Setup phase တွင် broken 0644 (-rw-r--r--) permission ကို အရင်မြင်ရမည်။",
-          "passTraceMy": "Gate pass — `sshd -T` သည် `/etc/ssh/sshd_config` နှင့် `/etc/ssh/sshd_config.d/*.conf` drop-ins အားလုံးကို ပေါင်းစည်း၍ effective SSH server config ကို ပြသည်။"
+          "failHintMy": "Setup phase တွင် broken 0644 (-rw-r--r--) permission နှင့် Solve ပြီးနောက် 600 /tmp/lt_key ကို မြင်ရမည်။",
+          "passTraceMy": "Gate pass — Broken `0644` (`-rw-r--r--`) SSH private key ကို `chmod 600` ဖြင့် owner-only read/write ပြန်ပြင်ပြီး `stat -c '%a %n'` ဖြင့် end-state `600 /tmp/lt_key` ကို အတည်ပြုနိုင်ခဲ့သည်။"
         }
       }
     ]
@@ -215,7 +215,7 @@
         "gate": {
           "validator": "contains:srwx;regex:(dbus|journal)",
           "failHintMy": "Unix domain socket file သည် 's' type character (srwxrwxrwx) ဖြင့် စတင်ရမည်။",
-          "passTraceMy": "Gate pass — `ss -tulnp` သည် TCP/UDP listening sockets နှင့် PIDs များကို ပြပြီး `ss -xln` သည် `/run/dbus/system_bus_socket` ကဲ့သို့ Unix domain listening sockets များကို ပြသည်။"
+          "passTraceMy": "Gate pass — `ss -tuln` သည် TCP/UDP network listening sockets များကို ပြပြီး `ls -l` + `ss -xln` သည် `/run/dbus/system_bus_socket` ကဲ့သို့ Unix domain (`AF_UNIX`) listening sockets များကို ပြသည်။"
         }
       }
     ]
@@ -239,7 +239,7 @@
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "[Problem Prompt] `curl --trace-ascii -` ဖြင့် local HTTP server ထံ request ပို့လျှင် `Send header` (`GET /`) နှင့် `Recv header` (`200 OK`) ဘယ်လိုပေါ်မည်ထင်သလဲ။",
+        "predictPromptMy": "[Problem Prompt] `curl --trace-ascii -` ဖြင့် local HTTP server (`127.0.0.1:18081`) ထံ request ပို့လျှင် `Send header` (`GET /`) နှင့် `Recv header` (`200 OK`) ဘယ်လိုပေါ်မည်ထင်သလဲ။",
         "expect": [
           {
             "kind": "contains",
@@ -252,7 +252,7 @@
             "hintMy": "Recv header ထဲတွင် 200 OK ပါဝင်ရမည်။"
           }
         ],
-        "traceId": "trace.ch10.http-curl",
+        "traceId": "trace.ch10.http-trace-ascii",
         "animation": {
           "scene": "HttpBytestream",
           "phases": [
@@ -269,18 +269,19 @@
         "beyondBook": false,
         "gate": {
           "validator": "contains:GET /;contains:200 OK",
-          "failHintMy": "Send header ထဲတွင် GET / HTTP/1.1 ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — `curl` သည် `127.0.0.1:18080` ထံ TCP `SOCK_STREAM` ချိတ်ဆက်ပြီး `HEAD / HTTP/1.1` text request ပို့သည်။"
+          "failHintMy": "Send header ထဲတွင် GET / HTTP/1.1 နှင့် Recv header ထဲတွင် 200 OK ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — `curl --trace-ascii -` သည် `127.0.0.1:18081` ထံ raw `GET / HTTP/1.1` request ပို့ပြီး `200 OK` headers နှင့် blank line နောက်မှ data stream ကို ခွဲခြားပြသည်။"
         }
       }
     ]
   },
   {
     "id": "L10.6",
-    "titleMy": "Red Hat 3-Phase Lab: SSH Host Key Fingerprint & Effective sshd_config Audit",
+    "titleMy": "Red Hat 3-Phase Lab: SSH Host Key Fingerprint & Isolated sshd Hardening Audit",
     "sectionRefs": [
       "10.3.2",
-      "10.3.4"
+      "10.3.4",
+      "10.7"
     ],
     "tier": "B",
     "requires": [
@@ -323,8 +324,50 @@
         "beyondBook": true,
         "gate": {
           "validator": "contains:SHA256:;contains:port",
-          "failHintMy": "ssh-keygen -lf output တွင် SHA256: fingerprint ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — `sshd -T` သည် `/etc/ssh/sshd_config` နှင့် `/etc/ssh/sshd_config.d/*.conf` drop-ins အားလုံးကို ပေါင်းစည်း၍ effective SSH server config ကို ပြသည်။"
+          "failHintMy": "ssh-keygen -lf output တွင် SHA256: fingerprint နှင့် sshd -T output တွင် port directive ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — `ssh-keygen -lf` သည် Ed25519 host key fingerprint ကို ပြပြီး `sshd -T` သည် `/etc/ssh/sshd_config` နှင့် drop-ins ပေါင်းစည်းထားသော effective SSH server policy ကို ပြသည်။"
+        }
+      },
+      {
+        "id": "L10.6.2",
+        "titleMy": "[Setup → Solve → Clean] Broken/Insecure isolated sshd config ကို Harden လုပ်ပြီး sshd -T -f ဖြင့် စစ်ဆေးခြင်း",
+        "setup": "printf 'Port 2222\\nPermitRootLogin yes\\nPasswordAuthentication yes\\nX11Forwarding yes\\n' > /tmp/lt_ch10_sshd.conf",
+        "command": "sed -i 's/PermitRootLogin yes/PermitRootLogin no/; s/PasswordAuthentication yes/PasswordAuthentication no/; s/X11Forwarding yes/X11Forwarding no/' /tmp/lt_ch10_sshd.conf && sudo sshd -T -f /tmp/lt_ch10_sshd.conf | grep -E '^(port|permitrootlogin|passwordauthentication|x11forwarding)'",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "[Problem Prompt] Host `/etc/ssh/sshd_config` ကို မထိဘဲ isolated `/tmp/lt_ch10_sshd.conf` ထဲတွင် `PermitRootLogin yes`, `PasswordAuthentication yes`, `X11Forwarding yes` ဟု မလုံခြုံအောင် ဖန်တီးထားသည်။ အားလုံး `no` ပြောင်းပြီး `sudo sshd -T -f` ဖြင့် စစ်လျှင် ဘယ် effective directives များ ထွက်မလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "permitrootlogin no",
+            "hintMy": "sshd -T -f output တွင် permitrootlogin no ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "passwordauthentication no",
+            "hintMy": "sshd -T -f output တွင် passwordauthentication no ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch10.sec-hardening",
+        "animation": {
+          "scene": "SshKeyHandshake",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "Port 2222 ကို တကယ်သုံးလိုပါက SELinux enforcing mode တွင် `sudo semanage port -l | grep ssh_port_t` ဖြင့် လက်ရှိခွင့်ပြုထားသော SSH ports များကို စစ်ကြည့်ပါ။",
+        "cleanup": [
+          "rm -f /tmp/lt_ch10_sshd.conf"
+        ],
+        "capturedOn": "pending live capture (Rocky Linux 9/10)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:permitrootlogin no;contains:passwordauthentication no",
+          "failHintMy": "Hardened config တွင် permitrootlogin no နှင့် passwordauthentication no နှစ်ခုလုံး ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Host `/etc/ssh/sshd_config` ကို မထိခိုက်စေဘဲ isolated config တွင် `PermitRootLogin no`, `PasswordAuthentication no`, `X11Forwarding no` ကို `sshd -T -f` ဖြင့် အတည်ပြုနိုင်ခဲ့သည်။"
         }
       }
     ]
@@ -356,7 +399,7 @@
             "hintMy": "Raw TCP socket မှ HTTP/1.0 200 OK ပြန်ရရမည်။"
           }
         ],
-        "traceId": "trace.ch10.http-curl",
+        "traceId": "trace.ch10.raw-tcp",
         "animation": {
           "scene": "AcceptForkFlow",
           "phases": [
@@ -365,6 +408,7 @@
             "evidence"
           ]
         },
+        "breakItMy": "`nc` (`nmap-ncat`) တပ်ဆင်ထားပါက `nc -zv -w 2 127.0.0.1 18082` ဖြင့်လည်း zero-I/O port probe ကို စမ်းကြည့်ပါ။",
         "cleanup": [
           "kill $(cat /tmp/lt_nc_pid 2>/dev/null) 2>/dev/null || true",
           "rm -f /tmp/lt_nc_pid"
@@ -374,14 +418,14 @@
         "gate": {
           "validator": "contains:200 OK",
           "failHintMy": "Raw TCP socket မှ HTTP/1.0 200 OK ပြန်ရရမည်။",
-          "passTraceMy": "Gate pass — `curl` သည် `127.0.0.1:18080` ထံ TCP `SOCK_STREAM` ချိတ်ဆက်ပြီး `HEAD / HTTP/1.1` text request ပို့သည်။"
+          "passTraceMy": "Gate pass — Bash `/dev/tcp/127.0.0.1/18082` raw `SOCK_STREAM` socket ဖြင့် `HEAD / HTTP/1.0` ပို့၍ `HTTP/1.0 200 OK` status line ကို တိုက်ရိုက်ဖတ်ယူနိုင်ခဲ့သည်။"
         }
       }
     ]
   },
   {
     "id": "L10.8",
-    "titleMy": "Red Hat 3-Phase Lab: Security Audit — Exposed Listening Ports & Deprecated Cleartext Services",
+    "titleMy": "Red Hat 3-Phase Lab: Security Hardening — Remediate Exposed 0.0.0.0 Listener & Audit Cleartext Ports",
     "sectionRefs": [
       "10.6",
       "10.7",
@@ -393,35 +437,50 @@
     "steps": [
       {
         "id": "L10.8.1",
-        "titleMy": "[Setup → Solve → Clean] 0.0.0.0 / [::] ပေါ်တွင် expose ဖြစ်နေသော ports နှင့် cleartext services (21/23) မရှိကြောင်း audit လုပ်ခြင်း",
-        "setup": "echo 'Auditing listening sockets for security exposure (read-only)'",
-        "command": "ss -tuln && (ss -tuln | grep -E ':(21|23)\\b' || echo 'NO_CLEARTEXT_FTP_TELNET_OPEN')",
+        "titleMy": "[Setup → Solve → Clean] 0.0.0.0:18088 exposed listener ကို 127.0.0.1:18088 သို့ restrict လုပ်ပြီး cleartext ports (21/23) မရှိကြောင်း အတည်ပြုခြင်း",
+        "setup": "python3 -m http.server 18088 --bind 0.0.0.0 >/dev/null 2>&1 & echo $! > /tmp/lt_sec_pid; sleep 1",
+        "command": "ss -tuln | grep '0.0.0.0:18088' && kill $(cat /tmp/lt_sec_pid) && sleep 1 && { python3 -m http.server 18088 --bind 127.0.0.1 >/dev/null 2>&1 & echo $! > /tmp/lt_sec_pid; } && sleep 1 && ss -tuln | grep '127.0.0.1:18088' && (ss -tuln | grep -E ':(21|23)\\b' || echo 'NO_CLEARTEXT_FTP_TELNET_OPEN')",
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "[Problem Prompt] Hardened Rocky Linux VM တွင် deprecated cleartext ports (`21` FTP, `23` Telnet) ဖွင့်ထားခြင်း ရှိမည်လား။ `ss -tuln` ဖြင့် audit လုပ်ပါ။",
+        "predictPromptMy": "[Problem Prompt] Internal test service တစ်ခုကို မတော်တဆ `0.0.0.0:18088` (all interfaces) ပေါ်တွင် expose လုပ်ထားမိသည်။ `ss -tuln` ဖြင့် ထို broken exposure ကို တွေ့ရှိပြီး `127.0.0.1:18088` (loopback-only) သို့ ပြန် bind ကာ deprecated cleartext ports (`21` FTP, `23` Telnet) ပိတ်နေကြောင်း အတည်ပြုပါ။",
         "expect": [
+          {
+            "kind": "contains",
+            "value": "0.0.0.0:18088",
+            "hintMy": "Broken state တွင် exposed 0.0.0.0:18088 listener ကို အရင် detect လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "127.0.0.1:18088",
+            "hintMy": "Remediation ပြီးလျှင် listener သည် 127.0.0.1:18088 တွင်သာ bind ဖြစ်နေရမည်။"
+          },
           {
             "kind": "contains",
             "value": "NO_CLEARTEXT_FTP_TELNET_OPEN",
             "hintMy": "Port 21 (FTP) နှင့် 23 (Telnet) ပိတ်ထားကြောင်း NO_CLEARTEXT_FTP_TELNET_OPEN တွေ့ရမည်။"
           }
         ],
-        "traceId": "trace.ch10.ss-unix",
+        "traceId": "trace.ch10.sec-hardening",
         "animation": {
           "scene": "SocketGateway3D",
           "phases": [
             "shell-parse",
+            "state-diff",
             "evidence"
           ]
         },
-        "cleanup": [],
-        "capturedOn": "Rocky Linux 9/10 VM",
+        "breakItMy": "`ss -tuln | grep -E ':(111|21|23)\\b'` ဖြင့် `rpcbind` (111) သို့မဟုတ် deprecated cleartext ports များ ဖွင့်မိနေခြင်း ရှိ-မရှိ စစ်ကြည့်ပါ။",
+        "cleanup": [
+          "kill $(cat /tmp/lt_sec_pid 2>/dev/null) 2>/dev/null || true",
+          "rm -f /tmp/lt_sec_pid"
+        ],
+        "capturedOn": "pending live capture (Rocky Linux 9/10)",
         "beyondBook": true,
         "gate": {
-          "validator": "contains:NO_CLEARTEXT_FTP_TELNET_OPEN",
-          "failHintMy": "Port 21 (FTP) နှင့် 23 (Telnet) ပိတ်ထားကြောင်း NO_CLEARTEXT_FTP_TELNET_OPEN တွေ့ရမည်။",
-          "passTraceMy": "Gate pass — `ss -tulnp` သည် TCP/UDP listening sockets နှင့် PIDs များကို ပြပြီး `ss -xln` သည် `/run/dbus/system_bus_socket` ကဲ့သို့ Unix domain listening sockets များကို ပြသည်။"
+          "validator": "contains:0.0.0.0:18088;contains:127.0.0.1:18088;contains:NO_CLEARTEXT_FTP_TELNET_OPEN",
+          "failHintMy": "Exposed 0.0.0.0:18088 ကို detect လုပ်ပြီး 127.0.0.1:18088 သို့ restrict လုပ်ထားကြောင်းနှင့် cleartext ports 21/23 မရှိကြောင်း ပြရမည်။",
+          "passTraceMy": "Gate pass — Exposed `0.0.0.0:18088` listener ကို detect လုပ်ပြီး `127.0.0.1:18088` loopback-only သို့ အောင်မြင်စွာ harden လုပ်နိုင်ခဲ့ကာ ports `21`/`23` ပိတ်ထားကြောင်း အတည်ပြုနိုင်ခဲ့သည်။"
         }
       }
     ]

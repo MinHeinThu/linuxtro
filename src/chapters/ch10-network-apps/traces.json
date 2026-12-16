@@ -1,33 +1,67 @@
 [
   {
     "id": "trace.ch10.http-curl",
-    "command": "curl -I http://127.0.0.1:18080",
+    "command": "ss -tulnp | grep 18080 && curl -sI http://127.0.0.1:18080 | head -n 3",
     "sectionRef": "10.2",
     "steps": [
       {
+        "layer": "kernel",
+        "whatMy": "`ss -tulnp` သည် kernel netlink socket table မှတစ်ဆင့် `127.0.0.1:18080` တွင် `LISTEN` ဖြစ်နေသော `python3` TCP socket ကို တိုက်ရိုက်ဖတ်ပြသည်။",
+        "whyMy": "Client request မပို့မီ server process က loopback port ကို မှန်ကန်စွာ bind/listen လုပ်ထားကြောင်း အတည်ပြုရန်။",
+        "verifyWith": "ss -tulnp | grep 18080",
+        "beyondBook": true
+      },
+      {
         "layer": "user",
-        "whatMy": "`curl` သည် `127.0.0.1:18080` ထံ TCP `SOCK_STREAM` ချိတ်ဆက်ပြီး `HEAD / HTTP/1.1` text request ပို့သည်။",
-        "whyMy": "Application-layer HTTP headers နှင့် status code (`200 OK`) ကို တိုက်ရိုက်စစ်ဆေးနိုင်ရန်။",
-        "verifyWith": "curl -I http://127.0.0.1:18080",
+        "whatMy": "`curl -sI` သည် `127.0.0.1:18080` ထံ TCP `SOCK_STREAM` ချိတ်ဆက်ပြီး `HEAD / HTTP/1.1` request ပို့သည်။",
+        "whyMy": "HTML body မဆွဲဘဲ application-layer HTTP status code (`200 OK`) နှင့် response headers ကို မြန်မြန်စစ်ဆေးရန်။",
+        "verifyWith": "curl -sI http://127.0.0.1:18080 | head -n 3",
         "beyondBook": false
       },
       {
         "layer": "network",
-        "whatMy": "Local HTTP server က `accept()` ဖြင့် connection လက်ခံပြီး `HTTP/1.0 200 OK` response header ပြန်ပို့သည်။",
-        "whyMy": "Client-server TCP byte stream အလုပ်လုပ်ပုံကို local loopback ပေါ်တွင် ဘေးကင်းစွာ မြင်ရန်။",
+        "whatMy": "Local HTTP server က `accept()` ဖြင့် dedicated socket ဖန်တီးပြီး `HTTP/1.0 200 OK` headers ပြန်ပို့၍ connection ကို ပိတ်သည်။",
+        "whyMy": "Client-server TCP byte stream အလုပ်လုပ်ပုံကို loopback ပေါ်တွင် ဘေးကင်းစွာ မြင်နိုင်ရန်။",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch10.http-trace-ascii",
+    "command": "curl -s --trace-ascii - http://127.0.0.1:18081 -o /dev/null | grep -E '(Send header|Recv header|GET /|200 OK)' | head -n 8",
+    "sectionRef": "10.2",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`curl` သည် ဦးစွာ `127.0.0.1:18081` ထံ TCP 3-way handshake ဖြင့် bidirectional byte stream ဖွင့်သည်။",
+        "whyMy": "Application-layer HTTP bytes များ မပို့မီ transport-layer TCP connection ပြီးမြောက်ရန် လိုအပ်သည်။",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`=> Send header` (`GET / HTTP/1.1`) နှင့် `<= Recv header` (`200 OK`) တို့ကို raw bytes အတိုင်း ထုတ်ပြပြီး blank line (`\\r\\n\\r\\n`) တွေ့မှ body (`Recv data`) ဟု user-space `curl` က ခွဲခြားသည်။",
+        "whyMy": "OS kernel က HTTP header နှင့် body ကို မခွဲခြားဘဲ user-space client/server နှစ်ဖက်ကသာ protocol စည်းမျဉ်းအတိုင်း နားလည်ကြောင်း သက်သေပြရန်။",
+        "verifyWith": "curl -s --trace-ascii - http://127.0.0.1:18081 -o /dev/null | head -n 20",
         "beyondBook": false
       }
     ]
   },
   {
     "id": "trace.ch10.ssh-audit",
-    "command": "sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication)'",
+    "command": "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub && sudo sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication)'",
     "sectionRef": "10.3.2",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "`sshd -T` သည် `/etc/ssh/sshd_config` နှင့် `/etc/ssh/sshd_config.d/*.conf` drop-ins အားလုံးကို ပေါင်းစည်း၍ effective SSH server config ကို ပြသည်။",
-        "whyMy": "SSH config ပြင်ဆင်ပြီးနောက် syntax error မရှိကြောင်းနှင့် တကယ်သက်ရောက်မည့် policy ကို စစ်ဆေးရန်။",
+        "whatMy": "`ssh-keygen -lf` သည် server ၏ Ed25519 public host key မှ `SHA256:` fingerprint ကို တွက်ထုတ်ပြသည်။",
+        "whyMy": "Client ဘက်တွင် `known_hosts` warning တက်ပါက MITM ဟုတ်-မဟုတ် out-of-band တိုက်စစ်ရန် ဤ fingerprint ကို သုံးသည်။",
+        "verifyWith": "ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`sshd -T` သည် `/etc/ssh/sshd_config` နှင့် `/etc/ssh/sshd_config.d/*.conf` drop-ins အားလုံးကို first-match-wins စည်းမျဉ်းဖြင့် ပေါင်းစည်း၍ effective SSH server policy ကို ပြသည်။",
+        "whyMy": "Drop-in ဖိုင်တစ်ခုက နောက်ပိုင်း setting ကို override လုပ်မထားကြောင်းနှင့် syntax error မရှိကြောင်း reload မလုပ်မီ သေချာစစ်ဆေးရန်။",
         "verifyWith": "sudo sshd -T | grep -E '^(port|permitrootlogin|passwordauthentication)'",
         "beyondBook": true
       }
@@ -35,15 +69,22 @@
   },
   {
     "id": "trace.ch10.ss-unix",
-    "command": "ss -tulnp && ss -xln | head -n 12",
+    "command": "ss -tuln | head -n 10 && ls -l /run/dbus/system_bus_socket && ss -xln | grep -E 'dbus|journal' | head -n 6",
     "sectionRef": "10.10",
     "steps": [
       {
         "layer": "network",
-        "whatMy": "`ss -tulnp` သည် TCP/UDP listening sockets နှင့် PIDs များကို ပြပြီး `ss -xln` သည် `/run/dbus/system_bus_socket` ကဲ့သို့ Unix domain listening sockets များကို ပြသည်။",
-        "whyMy": "Network sockets (`AF_INET`/`AF_INET6`) နှင့် local Unix domain sockets (`AF_UNIX`) ကို ခွဲခြားစစ်ဆေးရန်။",
-        "verifyWith": "ss -tulnp && ss -xln | head -n 12",
+        "whatMy": "`ss -tuln` သည် TCP/UDP network listening sockets (`AF_INET`/`AF_INET6`) များနှင့် bind addresses (`0.0.0.0` vs `127.0.0.1`) ကို ပြသည်။",
+        "whyMy": "Network stack ကို ဖြတ်သန်းသော listening ports များကို စာရင်းပြုစုရန်။",
+        "verifyWith": "ss -tuln",
         "beyondBook": true
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`ls -l` တွင် `s` (`srwxrwxrwx`) ဖြင့် စသော `/run/dbus/system_bus_socket` နှင့် `ss -xln` output သည် network stack မဖြတ်ဘဲ kernel memory မှတစ်ဆင့် ဆက်သွယ်သော Unix domain sockets (`AF_UNIX`) များကို ပြသည်။",
+        "whyMy": "Local IPC အတွက် filesystem permissions ဖြင့် ထိန်းချုပ်နိုင်ပြီး TCP/IP overhead မရှိသော Unix sockets နှင့် network sockets ကို ခွဲခြားသိမြင်ရန်။",
+        "verifyWith": "ss -xln | grep -E 'dbus|journal'",
+        "beyondBook": false
       }
     ]
   },
@@ -54,10 +95,56 @@
     "steps": [
       {
         "layer": "kernel",
-        "whatMy": "`tcpdump` သည် BPF filter (`icmp`) ကို kernel ထဲ load ပြီး `lo` interface ပေါ်မှ ICMP packets 4 ခုကို numeric (`-nn`) ဖြင့် capture လုပ်ပြသည်။",
-        "whyMy": "အခြား network ကို မထိခိုက်ဘဲ မိမိ loopback interface ပေါ်တွင် packet capture လက်တွေ့စမ်းသပ်ရန်။",
-        "verifyWith": "sudo tcpdump -i lo -c 4 -nn icmp",
+        "whatMy": "`tcpdump` သည် `icmp` BPF filter program ကို kernel packet filter ထဲ load လုပ်ပြီး `lo` interface ပေါ်မှ matching packets 4 ခု (`-c 4`) ကိုသာ user space သို့ ကူးပေးသည်။",
+        "whyMy": "Kernel-level BPF filtering ကြောင့် မလိုအပ်သော traffic များကို လျစ်လျူရှုပြီး numeric mode (`-nn`) ဖြင့် DNS delay မရှိဘဲ capture လုပ်နိုင်ရန်။",
         "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "`ping -c 2 127.0.0.1` မှ `ICMP echo request` 2 ခုနှင့် `ICMP echo reply` 2 ခု (စုစုပေါင်း 4 packets) ကို timestamp နှင့်တကွ ဖမ်းပြပြီး အလိုအလျောက် ရပ်သည်။",
+        "whyMy": "အခြား network ကို မထိခိုက်ဘဲ မိမိ authorized loopback interface ပေါ်တွင် wire-level packet capture လက်တွေ့စမ်းသပ်ရန်။",
+        "verifyWith": "(sleep 1; ping -c 2 127.0.0.1 >/dev/null 2>&1) & sudo tcpdump -i lo -c 4 -nn icmp",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch10.raw-tcp",
+    "command": "(echo -e 'HEAD / HTTP/1.0\\r\\n\\r\\n' >&3; head -n 1 <&3) 3<>/dev/tcp/127.0.0.1/18082",
+    "sectionRef": "10.5.3",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "Bash ၏ `/dev/tcp/127.0.0.1/18082` redirect သည် file descriptor `3` အတွက် TCP `SOCK_STREAM` socket ဖွင့်၍ loopback port `18082` သို့ `connect()` syscall ခေါ်သည်။",
+        "whyMy": "`nc` သို့မဟုတ် `curl` မပါသော minimal Linux container/VM တွင်ပင် TCP port connectivity ကို စမ်းသပ်နိုင်ရန်။",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "Raw `HEAD / HTTP/1.0\\r\\n\\r\\n` text ကို socket fd 3 ထဲ ရေးထည့်ပြီး server ပြန်ပို့သော `HTTP/1.0 200 OK` status line ကို ဖတ်ယူသည်။",
+        "whyMy": "Application protocol သည် TCP byte stream ပေါ်ရှိ ရိုးရှင်းသော text exchange ဖြစ်ကြောင်း လက်တွေ့သက်သေပြရန်။",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch10.sec-hardening",
+    "command": "ss -tuln | grep '127.0.0.1:18088' && sudo sshd -T -f /tmp/lt_ch10_sshd.conf",
+    "sectionRef": "10.7",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Internal test service ကို `0.0.0.0:18088` (all interfaces) မှ `127.0.0.1:18088` (loopback-only) သို့ ပြောင်း bind ခြင်းဖြင့် ပြင်ပ NIC များမှ တိုက်ရိုက်ချိတ်ဆက်ခွင့်ကို ဖြတ်တောက်လိုက်သည်။",
+        "whyMy": "Firewall rule တစ်ခုတည်းကို မမှီခိုဘဲ defense-in-depth အနေဖြင့် internal services များကို loopback သို့မဟုတ် Unix domain socket တွင်သာ နားထောင်စေရန်။",
+        "verifyWith": "ss -tuln | grep 18088",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "Isolated `/tmp/lt_ch10_sshd.conf` တွင် `PermitRootLogin no`, `PasswordAuthentication no`, `X11Forwarding no` ပြင်ပြီး `sshd -T -f` ဖြင့် parser validation လုပ်သည်။",
+        "whyMy": "Production `/etc/ssh/sshd_config` ကို မထိခိုက်စေဘဲ SSH hardening directives များ၏ effective ရလဒ်ကို ဘေးကင်းစွာ စမ်းသပ်အတည်ပြုရန်။",
+        "verifyWith": "sudo sshd -T -f /tmp/lt_ch10_sshd.conf | grep -E '^(permitrootlogin|passwordauthentication|x11forwarding)'",
+        "beyondBook": true
       }
     ]
   }
