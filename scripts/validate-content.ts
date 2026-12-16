@@ -504,12 +504,15 @@ export function validateChapterContent(
           }
         }
 
-        // Rule 5: Validate ALL executable command fields (setup, command, cleanup) regardless of risk label
+        // Rule 5: Validate ALL executable command fields (setup, command, verifyCommand, cleanup) regardless of risk label
         const cmdEntries: Array<[string, string]> = [];
         if (step.setup) {
           cmdEntries.push(["setup", step.setup]);
         }
         cmdEntries.push(["command", step.command]);
+        if (step.verifyCommand) {
+          cmdEntries.push(["verifyCommand", step.verifyCommand]);
+        }
         step.cleanup.forEach((cleanupCmd, idx) => {
           cmdEntries.push([`cleanup[${idx}]`, cleanupCmd]);
         });

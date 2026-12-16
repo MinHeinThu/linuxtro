@@ -35,10 +35,13 @@ For Advanced chapters (2,500+ words), split into **2 fresh sessions** (**Task A*
 ## Task B — Labs, Traces, Quiz & Commit (`labs.json`, `traces.json`, `quiz.json`, `concepts.ts`)
 
 1. Read ONLY the chapter's finished `content.mdx`, its existing JSON files, and the relevant lines of `docs/content-and-exams.md`.
-2. **Broken-State Labs (`labs.json` + `traces.json`):**
-   - Every lab teaches diagnosis: realistic `setup` (broken or pre-configured state) → learner `predictPromptMy` → state-based `expect` checks → complete safe `cleanup` (obey `AGENTS.md` §6 safety rules; never fabricate `capturedOn`).
+2. **2-Part Practical Labs (`labs.json` + `traces.json`):**
+   - Never rely only on passive 1-command read-only inspection labs. Structure chapter labs into two clear practical parts:
+     - **Part 1 — Hands-On Build (`kind: "guided-build"`):** Include ≥1 connected multi-step lab (3–4 steps with `scenarioMy` and `stateCarryOverMy` across steps + clean teardown on the final step) where the learner actually builds, configures, and tests a real working system from scratch.
+     - **Part 2 — Problem-Solving Incident (`kind: "problem-solving"`):** Include ≥1–2 unguided multi-fault troubleshooting labs with `scenarioMy` (Incident Ticket + goal), `setup` (injects 2–3 realistic faults in an isolated sandbox), reference fix in `command` (hidden by default in Challenge Mode), and a visible read-only `verifyCommand` that checks true end-state.
    - **Security Lab Requirement:** Include at least **1 security hardening or insecure-config remediation step** per chapter (e.g., fix a vulnerable config/permission/hook/policy and verify the unsafe path is blocked).
-   - Register every `traceId` in `traces.json` with clear `whatMy` / `whyMy` so LabRunner's prediction reveal teaches the mechanism.
+   - Obey `AGENTS.md` §6 safety rules across `setup`, `command`, `verifyCommand`, and `cleanup`; never fabricate `capturedOn`.
+   - Register every `traceId` in `traces.json` with clear `whatMy` / `whyMy` so LabRunner's prediction reveal and post-pass replay teach the mechanism.
 3. **Diagnostic Quizzes (`quiz.json` + `src/courses/concepts.ts`):**
    - Register all chapter `conceptIds` in `src/courses/concepts.ts` under the chapter's own course.
    - Mix `≥3` question types, `≥1` `output-interpret`, `≥1` `command-fill` or `spot-the-bug`, `≥2` `core`, `≥1` `deep`, and **≥1 security decision / vulnerability `spot-the-bug` question**. Every MCQ must include `distractorWhyMy` exposing real misconceptions.

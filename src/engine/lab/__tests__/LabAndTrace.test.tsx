@@ -199,4 +199,101 @@ describe("OutputValidator & LabRunner", () => {
     fireEvent.click(screen.getByRole("button", { name: "Validate Output" }));
     expect(screen.getByRole("status")).toHaveTextContent("solved independently");
   });
+
+  it("renders Part 1 guided-build badge and scenarioMy in guided mode by default", () => {
+    const buildLab: Lab = {
+      ...sampleLab,
+      kind: "guided-build",
+      scenarioMy: "Isolated sandbox ထဲတွင် ကိုယ်တိုင် အစမှအဆုံး ဆောက်ပြီး စမ်းသပ်ပါ။",
+    };
+
+    render(
+      <LabRunner
+        lab={buildLab}
+        tracesById={new Map([[sampleTrace.id, sampleTrace]])}
+      />
+    );
+
+    expect(screen.getByTestId("lab-part-badge")).toHaveTextContent(
+      "PART 1 · HANDS-ON BUILD"
+    );
+    expect(screen.getByTestId("lab-scenario")).toHaveTextContent(
+      "Hands-On Build Goal"
+    );
+    expect(screen.queryByTestId("exam-hidden-cmd")).not.toBeInTheDocument();
+  });
+
+  it("opens Part 2 problem-solving labs in challenge mode with hidden solution, progressive hint, and visible verifyCommand", () => {
+    const incidentLab: Lab = {
+      ...sampleLab,
+      id: "L12.incident",
+      kind: "problem-solving",
+      scenarioMy:
+        "Backup rsync target ပျက်နေသည်။ Permission နှင့် trailing slash ပြဿနာကို ကိုယ်တိုင် ရှာပြင်ပါ။",
+      steps: [
+        {
+          ...sampleLab.steps[0],
+          id: "L12.incident.1",
+          setup: "mkdir -p /tmp/lt_inc_src /tmp/lt_inc_dst && chmod 000 /tmp/lt_inc_dst",
+          command: "chmod 755 /tmp/lt_inc_dst && rsync -a /tmp/lt_inc_src/ /tmp/lt_inc_dst/",
+          verifyCommand: "test -w /tmp/lt_inc_dst && echo SYNC_OK",
+          risk: "modifies-files",
+          runAs: "user",
+          expect: [
+            {
+              kind: "contains",
+              value: "SYNC_OK",
+              hintMy: "Verify command output တွင် SYNC_OK ပါဝင်ရမည်။",
+            },
+          ],
+          gate: {
+            validator: "contains:SYNC_OK",
+            failHintMy: "Destination directory permission (ls -ld /tmp/lt_inc_dst) ကို စစ်ပါ။",
+            passTraceMy: "Gate pass — destination permission ပြန်ကောင်းပြီး sync အောင်မြင်သည်။",
+          },
+          cleanup: ["rm -rf /tmp/lt_inc_src /tmp/lt_inc_dst"],
+        },
+      ],
+    };
+
+    render(
+      <LabRunner
+        lab={incidentLab}
+        tracesById={new Map([[sampleTrace.id, sampleTrace]])}
+      />
+    );
+
+    expect(screen.getByTestId("lab-part-badge")).toHaveTextContent(
+      "PART 2 · PROBLEM SOLVING"
+    );
+    expect(screen.getByTestId("lab-scenario")).toHaveTextContent(
+      "Incident Ticket & Objective"
+    );
+    // Solution command hidden by default, verifyCommand visible
+    expect(screen.getByTestId("exam-hidden-cmd")).toBeInTheDocument();
+    expect(screen.getByTestId("lab-verify-cmd")).toHaveTextContent(
+      "test -w /tmp/lt_inc_dst && echo SYNC_OK"
+    );
+    expect(screen.queryByText(/chmod 755 \/tmp\/lt_inc_dst/)).not.toBeInTheDocument();
+
+    // Progressive diagnostic hint appears without exposing full reference solution
+    fireEvent.click(screen.getByRole("button", { name: "Show Hint" }));
+    expect(screen.getByTestId("lab-diagnostic-hint")).toHaveTextContent(
+      "Destination directory permission"
+    );
+    expect(screen.queryByText(/chmod 755 \/tmp\/lt_inc_dst/)).not.toBeInTheDocument();
+
+    // Can validate output directly without prediction gate blocker
+    fireEvent.change(screen.getByPlaceholderText(/Rocky Linux VM/i), {
+      target: { value: "SYNC_OK" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Validate Output" }));
+    expect(screen.getByRole("status")).toHaveTextContent("solved independently");
+
+    // Reference solution only appears when explicitly requested
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reveal Reference Solution" })
+    );
+    expect(screen.getByText(/chmod 755 \/tmp\/lt_inc_dst/)).toBeInTheDocument();
+  });
 });

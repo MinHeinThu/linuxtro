@@ -25,7 +25,7 @@ Do NOT read other chapters or full docs unless checking a specific rule.
 2. **Inline Commands While Reading:** Does every actionable concept include its runnable command, flag meanings, and expected output right inside the reading prose?
 3. **Technical & Modern Accuracy:** Flag any outdated book advice, wrong syntax, Linux distro mismatch (must target Rocky Linux 9/10), or unsafe command (`AGENTS.md` §6).
 4. **Security-by-Default:** Does the chapter explain the real attack/breach pattern for its topic, show hardened production defaults (never `:latest`, `0.0.0.0/0`, static keys, `--privileged`, or untrusted hook/script execution), and include ≥1 security lab check + ≥1 security quiz?
-5. **Lab Diagnosis Quality:** Do labs start from a realistic broken/testable state, verify actual end-state (not trivial `echo`), reveal helpful `traces.json` explanations, and clean up safely?
+5. **2-Part Practical Lab Quality:** Do labs go beyond passive 1-command copy-paste inspections? Ensure the chapter includes **Part 1 (`kind: "guided-build"`, `scenarioMy`)** connected multi-step hands-on build practice AND **Part 2 (`kind: "problem-solving"`, `scenarioMy`, `setup`, hidden reference `command`, visible read-only `verifyCommand`)** unguided multi-fault troubleshooting incidents, with real end-state verification, dedicated `traces.json` explanations, and safe cleanup.
 6. **Quiz Misconception Quality:** Do quizzes test reasoning and real production traps (not trivial memorization), with accurate `distractorWhyMy` and course-scoped `conceptIds`?
 
 ## Output & Fix Procedure

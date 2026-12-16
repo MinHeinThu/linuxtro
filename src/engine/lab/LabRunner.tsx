@@ -43,6 +43,7 @@ function LabStepCard({
   const [unlocked, setUnlocked] = useState(Boolean(saved));
   const [predictedFlag, setPredictedFlag] = useState(saved?.predicted ?? false);
   const [pastedOutput, setPastedOutput] = useState(saved?.lastOutput ?? "");
+  const [diagHintRevealed, setDiagHintRevealed] = useState(false);
   const [hintRevealed, setHintRevealed] = useState(false);
   const [validation, setValidation] = useState<{
     passed: boolean;
@@ -50,11 +51,13 @@ function LabStepCard({
   } | null>(null);
   const [copied, setCopied] = useState(false);
   const [setupCopied, setSetupCopied] = useState(false);
+  const [verifyCopied, setVerifyCopied] = useState(false);
   const [cleanCopied, setCleanCopied] = useState(false);
 
   const effectiveTier = step.tier ?? lab.tier;
   const promptChar = step.runAs === "root" ? "#" : "$";
   const isExam = mode === "exam";
+  const isProblemSolving = lab.kind === "problem-solving";
   const canSubmitOutput = !locked && (isExam || unlocked);
 
   const handleConfirmPredict = () => {
@@ -83,6 +86,15 @@ function LabStepCard({
     }
     setSetupCopied(true);
     window.setTimeout(() => setSetupCopied(false), 1200);
+  };
+
+  const handleCopyVerify = () => {
+    if (!step.verifyCommand) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(step.verifyCommand);
+    }
+    setVerifyCopied(true);
+    window.setTimeout(() => setVerifyCopied(false), 1200);
   };
 
   const handleCopyClean = () => {
@@ -152,7 +164,9 @@ function LabStepCard({
           <span className="pill warn">simulated-only</span>
         ) : null}
         {isExam ? (
-          <span className="pill danger">EXAM MODE · No Command</span>
+          <span className="pill danger">
+            {isProblemSolving ? "PROBLEM SOLVING · No Spoiler" : "EXAM MODE · No Command"}
+          </span>
         ) : null}
       </div>
 
@@ -254,12 +268,18 @@ function LabStepCard({
         </div>
       ) : (
         <div className="callout" style={{ marginTop: 8, marginBottom: 12 }}>
-          <div className="callout-title">Hands-On Exam Objective (Command Hidden)</div>
+          <div className="callout-title">
+            {isProblemSolving
+              ? "Phase 2 · Diagnose & Fix Yourself (Solution Hidden)"
+              : "Hands-On Exam Objective (Command Hidden)"}
+          </div>
           <p style={{ margin: "4px 0 0" }}>
             {step.predictPromptMy}
           </p>
           <p style={{ margin: "6px 0 0", fontSize: "0.84rem", color: "var(--fg-2)" }}>
-            Command အပြည့်အစုံ မကြည့်ဘဲ သင့် Rocky Linux VM ပေါ်တွင် ကိုယ်တိုင်စဉ်းစား run ပြီး ရလာသော terminal output ကို အောက်တွင် paste လုပ်ကာ Validate Output နှိပ်၍ စစ်ဆေးပါ။
+            {step.verifyCommand
+              ? "အဖြေ command ကို မကြည့်ဘဲ သင့် Rocky Linux VM တွင် ကိုယ်တိုင် diagnose နှင့် fix လုပ်ပြီးနောက် အောက်ပါ Verify Command ကို run ၍ output ကို paste လုပ်ပါ။"
+              : "Command အပြည့်အစုံ မကြည့်ဘဲ သင့် Rocky Linux VM ပေါ်တွင် ကိုယ်တိုင်စဉ်းစား run ပြီး ရလာသော terminal output ကို အောက်တွင် paste လုပ်ကာ Validate Output နှိပ်၍ စစ်ဆေးပါ။"}
           </p>
         </div>
       )}
@@ -281,19 +301,69 @@ function LabStepCard({
             </button>
           </div>
         ) : (
-          <div className="code-line" data-testid="exam-hidden-cmd">
-            <code style={{ color: "var(--fg-2)" }}>
-              {promptChar} [Command hidden in Exam Mode — solve on your Rocky Linux VM]
-            </code>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => setHintRevealed(true)}
-            >
-              Reveal Command Hint
-            </button>
+          <div style={{ display: "grid", gap: 8 }}>
+            <div className="code-line" data-testid="exam-hidden-cmd">
+              <code style={{ color: "var(--fg-2)" }}>
+                {promptChar}{" "}
+                {isProblemSolving
+                  ? "[Reference solution hidden — diagnose & fix in your VM first]"
+                  : "[Command hidden in Exam Mode — solve on your Rocky Linux VM]"}
+              </code>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setDiagHintRevealed((v) => !v)}
+                >
+                  {diagHintRevealed ? "Hide Hint" : "Show Hint"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setHintRevealed(true)}
+                >
+                  {isProblemSolving ? "Reveal Reference Solution" : "Reveal Command Hint"}
+                </button>
+              </div>
+            </div>
+            {diagHintRevealed ? (
+              <div
+                className="callout good-to-know"
+                data-testid="lab-diagnostic-hint"
+                style={{ margin: 0, padding: "10px 12px", fontSize: "0.86rem" }}
+              >
+                <strong>Diagnostic Hint:</strong> {step.gate.failHintMy}
+              </div>
+            ) : null}
           </div>
         )}
+
+        {step.verifyCommand ? (
+          <div style={{ marginTop: 10 }} data-testid="lab-verify-cmd">
+            <div
+              style={{
+                fontFamily: "var(--mono)",
+                fontSize: "0.76rem",
+                color: "var(--ok)",
+                marginBottom: 4,
+              }}
+            >
+              VERIFY END-STATE (ပြင်ပြီးနောက် ဤ command ကို run ၍ output ကို အောက်တွင် paste လုပ်ပါ)
+            </div>
+            <div className="code-line">
+              <code>
+                {promptChar} {step.verifyCommand}
+              </code>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={handleCopyVerify}
+              >
+                {verifyCopied ? "Copied" : "Copy Verify"}
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {step.installHintMy ? (
           <p style={{ fontSize: "0.84rem", color: "var(--fg-2)", margin: "6px 0 0" }}>
@@ -412,7 +482,9 @@ function LabStepCard({
  * and Certification-Style Exam Mode (hides commands so learners solve independently).
  */
 export function LabRunner({ lab, tracesById, renderScene }: LabRunnerProps) {
-  const [mode, setMode] = useState<LabMode>("guided");
+  const [mode, setMode] = useState<LabMode>(
+    lab.kind === "problem-solving" ? "exam" : "guided"
+  );
   const labSteps = useProgressStore((s) => s.labSteps);
 
   // Sequential checkpoints: the first step without a passed gate is the active one.
@@ -437,6 +509,15 @@ export function LabRunner({ lab, tracesById, renderScene }: LabRunnerProps) {
       >
         <div className="pill-row" style={{ marginBottom: 0 }}>
           <span className="pill accent">Lab {lab.id}</span>
+          {lab.kind === "guided-build" ? (
+            <span className="pill ok" data-testid="lab-part-badge">
+              PART 1 · HANDS-ON BUILD
+            </span>
+          ) : lab.kind === "problem-solving" ? (
+            <span className="pill warn" data-testid="lab-part-badge">
+              PART 2 · PROBLEM SOLVING
+            </span>
+          ) : null}
           {lab.sectionRefs.map((ref) => (
             <SectionRef key={ref} section={ref} />
           ))}
@@ -459,12 +540,28 @@ export function LabRunner({ lab, tracesById, renderScene }: LabRunnerProps) {
             className={`btn btn-ghost${mode === "exam" ? " active-toggle" : ""}`}
             onClick={() => setMode("exam")}
           >
-            Exam Mode (No Command)
+            {lab.kind === "problem-solving"
+              ? "Challenge Mode (No Solution)"
+              : "Exam Mode (No Command)"}
           </button>
         </div>
       </div>
 
       <h3>{lab.titleMy}</h3>
+      {lab.scenarioMy ? (
+        <div
+          className={`callout ${lab.kind === "problem-solving" ? "warning" : "good-to-know"}`}
+          data-testid="lab-scenario"
+          style={{ marginTop: 6, marginBottom: 14 }}
+        >
+          <div className="callout-title">
+            {lab.kind === "problem-solving"
+              ? "Incident Ticket & Objective"
+              : "Hands-On Build Goal"}
+          </div>
+          <p style={{ margin: "4px 0 0" }}>{lab.scenarioMy}</p>
+        </div>
+      ) : null}
       <div style={{ display: "grid", gap: 16 }}>
         {lab.steps.map((step, index) => (
           <LabStepCard

@@ -25,6 +25,14 @@ export const LabEnvTier = z.enum([
 export type LabEnvTier = z.infer<typeof LabEnvTier>;
 
 /**
+ * 2-Part Practical Lab classification:
+ * - guided-build: Part 1 — multi-step hands-on build from scratch
+ * - problem-solving: Part 2 — unguided multi-fault incident troubleshooting (solution hidden by default)
+ */
+export const LabKind = z.enum(["guided-build", "problem-solving"]);
+export type LabKind = z.infer<typeof LabKind>;
+
+/**
  * Allowed capability/package tokens in Lab.requires (§5.5 #4).
  */
 export const ALLOWED_LAB_REQUIRES = [
@@ -117,7 +125,8 @@ export const LabStep = z.object({
   id: z.string().min(1),
   titleMy: z.string().min(1),
   setup: z.string().min(1).optional(), // Phase 1 (Red Hat style): breaks or prepares VM state
-  command: z.string().min(1), // Phase 2: solve & verify command
+  command: z.string().min(1), // Phase 2: solve & verify command (hidden as reference solution in problem-solving mode)
+  verifyCommand: z.string().min(1).optional(), // Read-only end-state verification command shown in problem-solving mode
   runAs: z.enum(["user", "root"]),
   risk: Risk,
   tier: LabEnvTier.optional(), // Inherits Lab.tier when omitted
@@ -150,6 +159,8 @@ export type LabStep = z.infer<typeof LabStep>;
 export const Lab = z.object({
   id: z.string().min(1),
   titleMy: z.string().min(1),
+  kind: LabKind.optional(),
+  scenarioMy: z.string().min(1).optional(),
   sectionRefs: z.array(z.string().min(1)).min(1),
   tier: LabEnvTier, // Highest tier among all steps
   requires: z.array(LabRequirement),
