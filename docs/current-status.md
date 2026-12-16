@@ -12,9 +12,9 @@
 
 ## Recent Linux cold-review work
 
-- L.9 Understanding Your Network and Its Configuration — ✅ cold-review & hardened `5b68421` (4,994 words, 27 H3, 11 tooltips, 9 labs / 10 steps, 27 quizzes)
-- L.10 Network Applications and Services — ✅ cold-review & hardened `b37d652` (4,263 words, 13 H3, 6 tooltips, 8 labs / 9 steps, 14 quizzes)
-- L.11 Introduction to Shell Scripts — ✅ cold-review & hardened `adfe84a` (3,979 words, 26 H3, 9 tooltips, 9 labs / 9 steps, 26 quizzes)
+- L.9 Understanding Your Network and Its Configuration — ✅ cold-review & hardened `5b68421`; 2-part practical labs upgraded `ac5c658` (4,994 words, 27 H3, 11 tooltips, 12 labs / 16 steps: Part 1 `L9.10`, Part 2 `L9.11`–`L9.12`, 27 quizzes)
+- L.10 Network Applications and Services — ✅ cold-review & hardened `b37d652`; 2-part practical labs upgraded `01133b6` (4,263 words, 13 H3, 6 tooltips, 11 labs / 15 steps: Part 1 `L10.9`, Part 2 `L10.10`–`L10.11`, 14 quizzes)
+- L.11 Introduction to Shell Scripts — ✅ cold-review & hardened `adfe84a`; 2-part practical labs upgraded `0b338ed` (3,979 words, 26 H3, 9 tooltips, 12 labs / 15 steps: Part 1 `L11.10`, Part 2 `L11.11`–`L11.12`, 26 quizzes)
 - L.12 Network File Transfer and Sharing — ✅ cold-review & hardened `cb6a963` (3,858 words, 24 H3, 9 tooltips, 11 labs / 14 steps, 23 quizzes)
 - L.13 User Environments — ✅ cold-review & hardened `eac253d` (3,716 words, 10 H3, 6 tooltips, 11 labs / 14 steps, 16 quizzes)
 - L.14 A Brief Survey of the Linux Desktop and Printing — ✅ cold-review & hardened `f7ab971` (4,780 words, 21 H3, 11 tooltips, 9 labs / 14 steps, 14 quizzes)
