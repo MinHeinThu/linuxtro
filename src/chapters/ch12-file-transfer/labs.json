@@ -43,7 +43,7 @@
         "gate": {
           "validator": "contains:ROCKY_QUICK_COPY_OK",
           "failHintMy": "HTTP server က hello.txt content ကို ပြန်ပေးရမည်။",
-          "passTraceMy": "Gate pass — Python `http.server` သည် TCP port 8000 တွင် socket bind/listen လုပ်ပြီး HTTP GET request လာတိုင်း လက်ရှိ directory မှ ဖိုင်များကို serve ပေးသည်။"
+          "passTraceMy": "Gate pass — Python `http.server` သည် loopback `127.0.0.1:18080` တွင်သာ socket bind/listen လုပ်ပြီး `/tmp/lt_ch12_http/hello.txt` ကို serve ပေး၍ ပြီးသည်နှင့် process ကို ပိတ်သွားသည်။"
         }
       }
     ]
@@ -99,7 +99,7 @@
         "gate": {
           "validator": "contains:NO_SLASH=/tmp/lt_ch12_slash/dst_no_slash/src/a;contains:WITH_SLASH=/tmp/lt_ch12_slash/dst_with_slash/a",
           "failHintMy": "Trailing slash မပါ၍ src/ subdirectory ဖန်တီးပေးရမည်။",
-          "passTraceMy": "Gate pass — Trailing slash `/tmp/src/` ကြောင့် `rsync` သည် `src` directory ကိုယ်တိုင်မဟုတ်ဘဲ ၎င်းအတွင်းရှိ ဖိုင်များကို `/tmp/dst/` နှင့် တိုက်စစ်သည်။"
+          "passTraceMy": "Gate pass — Trailing slash မပါသော `src` က `dst_no_slash/src/a` ကို ဖန်တီးပြီး trailing slash ပါသော `src/` က `dst_with_slash/a` ထဲ တိုက်ရိုက်ကူးပေးသည်။"
         }
       }
     ]
@@ -153,7 +153,7 @@
         "gate": {
           "validator": "contains:DRYRUN_SAFE;contains:MIRROR_EXACT",
           "failHintMy": "-n dry-run သည် ဖိုင်ကို မဖျက်ဘဲ ကြိုပြရုံသာ လုပ်ရမည်။",
-          "passTraceMy": "Gate pass — Trailing slash `/tmp/src/` ကြောင့် `rsync` သည် `src` directory ကိုယ်တိုင်မဟုတ်ဘဲ ၎င်းအတွင်းရှိ ဖိုင်များကို `/tmp/dst/` နှင့် တိုက်စစ်သည်။"
+          "passTraceMy": "Gate pass — `-nva --delete` dry-run သည် `stale.txt` ကို မဖျက်ဘဲ `deleting stale.txt` ဟု ကြိုပြပေးပြီး `-n` ဖြုတ်၍ တကယ် run မှသာ exact mirror အဖြစ် ဖယ်ရှားပေးသည်။"
         }
       }
     ]
@@ -201,7 +201,7 @@
         "gate": {
           "validator": "contains:EXCLUDE_OK",
           "failHintMy": "app.py သာ ကူးသွားပြီး .git နှင့် cache/ ချန်ထားခဲ့ရမည်။",
-          "passTraceMy": "Gate pass — Trailing slash `/tmp/src/` ကြောင့် `rsync` သည် `src` directory ကိုယ်တိုင်မဟုတ်ဘဲ ၎င်းအတွင်းရှိ ဖိုင်များကို `/tmp/dst/` နှင့် တိုက်စစ်သည်။"
+          "passTraceMy": "Gate pass — `--exclude-from` ရှိ `.git` နှင့် directory-only pattern `cache/` ကြောင့် `app.py` တစ်ခုတည်းသာ destination သို့ ကူးသွားသည်။"
         }
       }
     ]
@@ -257,14 +257,14 @@
         "gate": {
           "validator": "contains:AFTER_QUICK=BBBB;contains:AFTER_CKSUM=AAAA BAK=BBBB",
           "failHintMy": "Default quick check သည် size+mtime တူနေ၍ skip လုပ်သွားမည်။",
-          "passTraceMy": "Gate pass — Trailing slash `/tmp/src/` ကြောင့် `rsync` သည် `src` directory ကိုယ်တိုင်မဟုတ်ဘဲ ၎င်းအတွင်းရှိ ဖိုင်များကို `/tmp/dst/` နှင့် တိုက်စစ်သည်။"
+          "passTraceMy": "Gate pass — Default quick check (size+mtime) က `BBBB` ကို skip လုပ်သွားသော်လည်း `-c` (`--checksum`) က content hash ကွဲနေကြောင်း ဖမ်းမိပြီး `-b --suffix=.bak` က ဖိုင်ဟောင်းကို `.bak` သိမ်းပေးသည်။"
         }
       }
     ]
   },
   {
     "id": "L12.6",
-    "titleMy": "Samba smb.conf Security Audit & Hardening (guest ok + writable & unix password sync)",
+    "titleMy": "Samba smb.conf Security Audit & Hardening (SMB3 Encryption, guest ok & unix password sync)",
     "sectionRefs": [
       "12.4",
       "12.4.1",
@@ -280,18 +280,28 @@
     "steps": [
       {
         "id": "L12.6.1",
-        "titleMy": "လုံခြုံရေးအားနည်းနေသော smb.conf ကို Hardening ပြင်ဆင်ပြီး Security Rules စစ်ဆေးပါ",
-        "setup": "mkdir -p /tmp/lt_ch12_smb && cat <<'EOF' > /tmp/lt_ch12_smb/smb.conf\n[global]\nworkgroup = MYNETWORK\nsecurity = user\npassdb backend = tdbsam\nunix password sync = yes\n[team]\npath = /srv/samba/team\nguest ok = yes\nwritable = yes\nprintable = no\nEOF",
-        "command": "sed -i -e 's/unix password sync = yes/unix password sync = no/' -e 's/guest ok = yes/guest ok = no/' /tmp/lt_ch12_smb/smb.conf && printf 'valid users = @ops\\nveto files = /*.o/bin/\\n' >> /tmp/lt_ch12_smb/smb.conf && grep -E 'unix password sync|guest ok|valid users|veto files' /tmp/lt_ch12_smb/smb.conf",
+        "titleMy": "လုံခြုံရေးအားနည်းနေသော smb.conf ကို SMB3 Encryption နှင့် Access Control Hardening ပြင်ဆင်စစ်ဆေးပါ",
+        "setup": "mkdir -p /tmp/lt_ch12_smb && cat <<'EOF' > /tmp/lt_ch12_smb/smb.conf\n[global]\nworkgroup = MYNETWORK\nsecurity = user\npassdb backend = tdbsam\nunix password sync = yes\nserver min protocol = NT1\nsmb encrypt = off\n[team]\npath = /srv/samba/team\nguest ok = yes\nwritable = yes\nprintable = no\nEOF",
+        "command": "sed -i -e 's/unix password sync = yes/unix password sync = no/' -e 's/server min protocol = NT1/server min protocol = SMB3/' -e 's/smb encrypt = off/smb encrypt = required/' -e 's/guest ok = yes/guest ok = no/' /tmp/lt_ch12_smb/smb.conf && printf 'valid users = @ops\\nveto files = /*.o/bin/\\n' >> /tmp/lt_ch12_smb/smb.conf && grep -E 'unix password sync|server min protocol|smb encrypt|guest ok|valid users|veto files' /tmp/lt_ch12_smb/smb.conf",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "မူလ `smb.conf` ထဲတွင် ဘာ security pitfalls ၂ ခု ပါနေသနည်း (`unix password sync` နှင့် `guest ok + writable`)။ ပြင်ဆင်ပြီးနောက် output ကို ခန့်မှန်းပါ။",
+        "predictPromptMy": "မူလ `smb.conf` ထဲတွင် ဘာ security pitfalls များ ပါနေသနည်း (`NT1`, `smb encrypt = off`, `unix password sync`, `guest ok + writable`)။ Hardening ပြင်ဆင်ပြီးနောက် output ကို ခန့်မှန်းပါ။",
         "expect": [
           {
             "kind": "contains",
             "value": "unix password sync = no",
             "hintMy": "Linux login password မထိခိုက်စေရန် unix password sync = no ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "server min protocol = SMB3",
+            "hintMy": "Legacy SMB1/SMB2 ကို ပိတ်ရန် server min protocol = SMB3 ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "smb encrypt = required",
+            "hintMy": "Plaintext SMB traffic တားရန် smb encrypt = required ထားရမည်။"
           },
           {
             "kind": "contains",
@@ -316,12 +326,12 @@
         "cleanup": [
           "rm -rf /tmp/lt_ch12_smb"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "simulated (pending Rocky Linux 9/10 capture)",
         "beyondBook": true,
         "gate": {
-          "validator": "contains:unix password sync = no;contains:guest ok = no;contains:veto files = /*.o/bin/",
-          "failHintMy": "Linux login password မထိခိုက်စေရန် unix password sync = no ထားရမည်။",
-          "passTraceMy": "Gate pass — `testparm` (သို့ Samba parser) သည် `[global]`, `[homes]`, `[share]` sections များ၏ syntax, `security = user`, `valid users`, နှင့် `veto files` rules များကို စစ်ဆေးသည်။"
+          "validator": "contains:unix password sync = no;contains:server min protocol = SMB3;contains:smb encrypt = required;contains:guest ok = no;contains:veto files = /*.o/bin/",
+          "failHintMy": "SMB3 encryption, guest ok = no နှင့် unix password sync = no အားလုံး မှန်ကန်စွာ သတ်မှတ်ရမည်။",
+          "passTraceMy": "Gate pass — Hardened `smb.conf` သည် SMB3 encryption (`server min protocol = SMB3`, `smb encrypt = required`), `guest ok = no`, `valid users = @ops`, `unix password sync = no`, နှင့် `veto files` စည်းမျဉ်းအားလုံးကို ပြည့်မီသည်။"
         }
       }
     ]
@@ -410,7 +420,7 @@
             "hintMy": "Random small-files folder တွင် regular files 500 ခု ရှိရမည်။"
           }
         ],
-        "traceId": "trace.ch12.rsync-sync",
+        "traceId": "trace.ch12.rsync-perf",
         "animation": {
           "scene": "LatencyVsThroughput",
           "phases": [
@@ -427,7 +437,274 @@
         "gate": {
           "validator": "contains:Number of regular files transferred: 1;contains:Number of regular files transferred: 500",
           "failHintMy": "Sequential folder တွင် regular file 1 ခုသာ ရှိရမည်။",
-          "passTraceMy": "Gate pass — Trailing slash `/tmp/src/` ကြောင့် `rsync` သည် `src` directory ကိုယ်တိုင်မဟုတ်ဘဲ ၎င်းအတွင်းရှိ ဖိုင်များကို `/tmp/dst/` နှင့် တိုက်စစ်သည်။"
+          "passTraceMy": "Gate pass — 2 MB ဖိုင် ၁ ဖိုင်သည် metadata/open lookup ၁ ကြိမ်သာ လိုသော်လည်း 1-byte ဖိုင် 500 ဖိုင်သည် lookup 500 ကြိမ် လိုသဖြင့် network latency ရှိသော share ပေါ်တွင် random small-file I/O က အဆများစွာ နှေးကွေးသည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L12.9",
+    "kind": "guided-build",
+    "titleMy": "Part 1 (Guided Build): Hard-Link Snapshot Backup Pipeline & Verified Restore Drill",
+    "scenarioMy": "Production web app တစ်ခုအတွက် disk space ချွေတာနိုင်သော နေ့စဉ် `rsync --link-dest` snapshot backup pipeline တစ်ခုကို အစမှအဆုံး တည်ဆောက်ရမည် — Day 1 baseline sync (exclude rules ဖြင့်) → Day 2 hard-link deduplicated snapshot + dry-run `--delete` → silent same-size corruption ကို `-c` ဖြင့် ဖမ်းပြီး `sha256sum` verified restore drill → sandbox teardown။",
+    "sectionRefs": [
+      "12.2.2",
+      "12.2.4",
+      "12.2.5",
+      "12.2.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.9.1",
+        "titleMy": "Step 1: Source App Directory, Exclude Rules နှင့် Day-1 Baseline Snapshot တည်ဆောက်ပါ",
+        "setup": "rm -rf /tmp/lt_ch12_pipe && mkdir -p /tmp/lt_ch12_pipe/src/.git /tmp/lt_ch12_pipe/src/cache /tmp/lt_ch12_pipe/snap_day1 && printf 'PORT=8080\\nENV=prod\\n' > /tmp/lt_ch12_pipe/src/app.conf && printf 'DBV1' > /tmp/lt_ch12_pipe/src/db.bin && printf 'old_release\\n' > /tmp/lt_ch12_pipe/src/old.txt && printf 'ref: refs/heads/main\\n' > /tmp/lt_ch12_pipe/src/.git/HEAD && printf 'tmp\\n' > /tmp/lt_ch12_pipe/src/cache/temp.log",
+        "command": "printf '.git/\\ncache/\\n*.tmp\\n' > /tmp/lt_ch12_pipe/exclude.txt && rsync -a --exclude-from=/tmp/lt_ch12_pipe/exclude.txt /tmp/lt_ch12_pipe/src/ /tmp/lt_ch12_pipe/snap_day1/ && [ -f /tmp/lt_ch12_pipe/snap_day1/app.conf ] && [ ! -e /tmp/lt_ch12_pipe/snap_day1/.git ] && [ ! -e /tmp/lt_ch12_pipe/snap_day1/cache ] && echo 'DAY1_BASELINE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Day-1 snapshot တွင် `.git/` နှင့် `cache/` ချန်ထားခဲ့ပြီး `app.conf`, `db.bin`, `old.txt` တို့သာ ပါလာမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DAY1_BASELINE_OK",
+            "hintMy": "Day-1 snapshot ထဲတွင် app.conf ရှိပြီး .git နှင့် cache မပါရပါ။"
+          }
+        ],
+        "traceId": "trace.ch12.rsync-backup-pipeline",
+        "animation": {
+          "scene": "RsyncQuickCheck",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "simulated (pending Rocky Linux 9/10 capture)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:DAY1_BASELINE_OK",
+          "failHintMy": "exclude.txt နှင့် Day-1 baseline snapshot ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Day-1 baseline snapshot တွင် production ဖိုင်များသာ ပါဝင်ပြီး `.git/` နှင့် `cache/` ကို exclude လုပ်ပြီးဖြစ်သည်။"
+        }
+      },
+      {
+        "id": "L12.9.2",
+        "titleMy": "Step 2: Dry-Run စစ်ပြီး --link-dest ဖြင့် Day-2 Hard-Link Snapshot ဖန်တီး၍ Inode တူညီမှု စစ်ဆေးပါ",
+        "stateCarryOverMy": "Step 1 မှ `/tmp/lt_ch12_pipe/src`, `exclude.txt`, နှင့် `snap_day1/` state ကို ဆက်သုံးမည်။",
+        "setup": "rm -f /tmp/lt_ch12_pipe/src/old.txt && printf 'v2.0\\n' > /tmp/lt_ch12_pipe/src/release.txt && mkdir -p /tmp/lt_ch12_pipe/snap_day2",
+        "command": "rsync -nva --delete --exclude-from=/tmp/lt_ch12_pipe/exclude.txt --link-dest=/tmp/lt_ch12_pipe/snap_day1 /tmp/lt_ch12_pipe/src/ /tmp/lt_ch12_pipe/snap_day2/ >/dev/null && rsync -a --delete --exclude-from=/tmp/lt_ch12_pipe/exclude.txt --link-dest=/tmp/lt_ch12_pipe/snap_day1 /tmp/lt_ch12_pipe/src/ /tmp/lt_ch12_pipe/snap_day2/ && INO1=$(stat -c '%i' /tmp/lt_ch12_pipe/snap_day1/app.conf) && INO2=$(stat -c '%i' /tmp/lt_ch12_pipe/snap_day2/app.conf) && [ \"$INO1\" = \"$INO2\" ] && [ ! -e /tmp/lt_ch12_pipe/snap_day2/old.txt ] && [ -f /tmp/lt_ch12_pipe/snap_day2/release.txt ] && echo \"HARDLINK_DEDUP_OK INODE=$INO1\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`app.conf` မပြောင်းလဲသဖြင့် `--link-dest` သုံးသောအခါ `snap_day1/app.conf` နှင့် `snap_day2/app.conf` တို့၏ inode number တူညီမည်လား။ `snap_day1/old.txt` ကော ဆက်ရှိနေဦးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "HARDLINK_DEDUP_OK",
+            "hintMy": "snap_day1 နှင့် snap_day2 ရှိ app.conf inode နံပါတ် တူညီရမည်ဖြစ်ပြီး snap_day2 တွင် old.txt မရှိရပါ။"
+          }
+        ],
+        "traceId": "trace.ch12.rsync-backup-pipeline",
+        "animation": {
+          "scene": "RsyncQuickCheck",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "simulated (pending Rocky Linux 9/10 capture)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:HARDLINK_DEDUP_OK",
+          "failHintMy": "`--link-dest=/tmp/lt_ch12_pipe/snap_day1` path သည် absolute path ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — မပြောင်းလဲသော `app.conf` သည် disk space အသစ်မယူဘဲ `snap_day1` နှင့် တူညီသော inode ကို hard link ချိတ်သွားပြီး `snap_day2` တွင် `old.txt` မပါဘဲ `release.txt` ပါဝင်လာသည်။"
+        }
+      },
+      {
+        "id": "L12.9.3",
+        "titleMy": "Step 3: Same-Size/Same-Mtime Drift ကို -c ဖြင့် ဖမ်းပြီး Verified Restore Drill (`sha256sum`) လုပ်ပါ",
+        "stateCarryOverMy": "Step 2 မှ `src/` နှင့် `snap_day2/` ကို ဆက်သုံး၍ silent content drift နှင့် restore verification စမ်းမည်။",
+        "setup": "printf 'DBV2' > /tmp/lt_ch12_pipe/src/db.bin && touch -r /tmp/lt_ch12_pipe/snap_day2/db.bin /tmp/lt_ch12_pipe/src/db.bin && mkdir -p /tmp/lt_ch12_pipe/restore_test",
+        "command": "rsync -acb --suffix=.bak --exclude-from=/tmp/lt_ch12_pipe/exclude.txt /tmp/lt_ch12_pipe/src/ /tmp/lt_ch12_pipe/snap_day2/ && rsync -a --exclude='*.bak' /tmp/lt_ch12_pipe/snap_day2/ /tmp/lt_ch12_pipe/restore_test/ && H_SRC=$(sha256sum /tmp/lt_ch12_pipe/src/db.bin | awk '{print $1}') && H_RST=$(sha256sum /tmp/lt_ch12_pipe/restore_test/db.bin | awk '{print $1}') && [ \"$H_SRC\" = \"$H_RST\" ] && [ \"$(cat /tmp/lt_ch12_pipe/snap_day2/db.bin.bak)\" = \"DBV1\" ] && echo 'RESTORE_VERIFIED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`db.bin` သည် size (4 bytes) နှင့် mtime တူနေသော်လည်း `-c` ကြောင့် `DBV2` သို့ update ဖြစ်ပြီး `restore_test/db.bin` ၏ `sha256sum` က source နှင့် တူညီမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "RESTORE_VERIFIED_OK",
+            "hintMy": "src/db.bin နှင့် restore_test/db.bin တို့၏ SHA-256 hash တူညီပြီး db.bin.bak တွင် DBV1 သိမ်းထားရမည်။"
+          }
+        ],
+        "traceId": "trace.ch12.rsync-backup-pipeline",
+        "animation": {
+          "scene": "RsyncQuickCheck",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "simulated (pending Rocky Linux 9/10 capture)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:RESTORE_VERIFIED_OK",
+          "failHintMy": "`-acb --suffix=.bak` ဖြင့် checksum sync လုပ်ပြီး restore_test ကို sha256sum တိုက်စစ်ပါ။",
+          "passTraceMy": "Gate pass — `-c` သည် same-size/same-mtime silent drift (`DBV1` -> `DBV2`) ကို ဖမ်းမိပြီး `-b --suffix=.bak` က rollback backup သိမ်းကာ restore drill SHA-256 ကိုက်ညီကြောင်း အတည်ပြုပြီးဖြစ်သည်။"
+        }
+      },
+      {
+        "id": "L12.9.4",
+        "titleMy": "Step 4: Sandbox Teardown & Clean State Verification",
+        "stateCarryOverMy": "Steps 1–3 တွင် ဖန်တီးခဲ့သော `/tmp/lt_ch12_pipe` sandbox တစ်ခုလုံးကို သန့်ရှင်းစွာ ဖျက်သိမ်းမည်။",
+        "setup": "true",
+        "command": "rm -rf /tmp/lt_ch12_pipe && [ ! -e /tmp/lt_ch12_pipe ] && echo 'PIPELINE_TEARDOWN_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Teardown ပြီးနောက် `/tmp/lt_ch12_pipe` directory ကျန်ရှိနေဦးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PIPELINE_TEARDOWN_OK",
+            "hintMy": "/tmp/lt_ch12_pipe လုံးဝ မကျန်တော့ကြောင်း စစ်ဆေးရမည်။"
+          }
+        ],
+        "traceId": "trace.ch12.rsync-backup-pipeline",
+        "animation": {
+          "scene": "RsyncTrailingSlash",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch12_pipe"
+        ],
+        "capturedOn": "simulated (pending Rocky Linux 9/10 capture)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:PIPELINE_TEARDOWN_OK",
+          "failHintMy": "`rm -rf /tmp/lt_ch12_pipe` run ၍ sandbox ရှင်းလင်းပါ။",
+          "passTraceMy": "Gate pass — Backup pipeline sandbox တစ်ခုလုံး သန့်ရှင်းစွာ teardown ပြီးဆုံးသည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L12.10",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident 1): Broken rsync Release Sync — Trailing Slash, Secret Leak & Silent Checksum Drift",
+    "scenarioMy": "Production release sync တွင် ပြဿနာ ၃ ခု တစ်ပြိုင်နက် ဖြစ်နေသည် (`/tmp/lt_ch12_inc1/`) — (1) ယခင် sync တွင် source trailing slash ကျန်ခဲ့၍ `dst/src/` nested folder အမှား ဖြစ်နေခြင်း၊ (2) `exclude.txt` တွင် `.env.secret` နှင့် `build_cache/` မပါသဖြင့် secrets နှင့် cache ဖိုင်များ `dst/` ထဲ ပေါက်ကြားနေခြင်း၊ (3) `license.dat` သည် 4-byte fixed-size + same mtime ဖြစ်၍ default quick check က `V1NO` မှ `V2OK` သို့ update မလုပ်ဘဲ လွတ်နေခြင်း။ `exclude.txt` ကို ပြင်ပြီး `dst/` ကို သန့်ရှင်းတိကျသော end-state သို့ ပြန်လည် sync လုပ်ပါ။",
+    "sectionRefs": [
+      "12.2.2",
+      "12.2.3",
+      "12.2.4",
+      "12.2.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.10.1",
+        "titleMy": "Multi-Fault Release Sync Incident ကို Diagnose လုပ်၍ Exclude Rules, Trailing Slash & Checksum Sync ဖြင့် ဖြေရှင်းပါ",
+        "setup": "rm -rf /tmp/lt_ch12_inc1 && mkdir -p /tmp/lt_ch12_inc1/src/build_cache /tmp/lt_ch12_inc1/dst/src /tmp/lt_ch12_inc1/dst/build_cache && printf 'print(\"ok\")\\n' > /tmp/lt_ch12_inc1/src/app.py && printf 'V2OK' > /tmp/lt_ch12_inc1/src/license.dat && printf 'API_KEY=TOPSECRET\\n' > /tmp/lt_ch12_inc1/src/.env.secret && printf 'junk\\n' > /tmp/lt_ch12_inc1/src/build_cache/temp.o && printf 'stale_nested\\n' > /tmp/lt_ch12_inc1/dst/src/app.py && printf 'API_KEY=TOPSECRET\\n' > /tmp/lt_ch12_inc1/dst/.env.secret && printf 'junk\\n' > /tmp/lt_ch12_inc1/dst/build_cache/temp.o && printf 'V1NO' > /tmp/lt_ch12_inc1/dst/license.dat && touch -r /tmp/lt_ch12_inc1/src/license.dat /tmp/lt_ch12_inc1/dst/license.dat && printf '*.log\\n' > /tmp/lt_ch12_inc1/exclude.txt",
+        "command": "printf '.env.secret\\nbuild_cache/\\n*.log\\n' > /tmp/lt_ch12_inc1/exclude.txt && rsync -nva --delete --delete-excluded --checksum --exclude-from=/tmp/lt_ch12_inc1/exclude.txt /tmp/lt_ch12_inc1/src/ /tmp/lt_ch12_inc1/dst/ >/dev/null && rsync -ac --delete --delete-excluded --exclude-from=/tmp/lt_ch12_inc1/exclude.txt /tmp/lt_ch12_inc1/src/ /tmp/lt_ch12_inc1/dst/ && [ -f /tmp/lt_ch12_inc1/dst/app.py ] && [ ! -e /tmp/lt_ch12_inc1/dst/src ] && [ ! -e /tmp/lt_ch12_inc1/dst/.env.secret ] && [ ! -e /tmp/lt_ch12_inc1/dst/build_cache ] && [ \"$(cat /tmp/lt_ch12_inc1/dst/license.dat)\" = \"V2OK\" ] && echo 'INC1_FIXED'",
+        "verifyCommand": "[ -f /tmp/lt_ch12_inc1/dst/app.py ] && [ ! -e /tmp/lt_ch12_inc1/dst/src ] && [ ! -e /tmp/lt_ch12_inc1/dst/.env.secret ] && [ ! -e /tmp/lt_ch12_inc1/dst/build_cache ] && [ \"$(cat /tmp/lt_ch12_inc1/dst/license.dat)\" = \"V2OK\" ] && grep -qx '.env.secret' /tmp/lt_ch12_inc1/exclude.txt && grep -qx 'build_cache/' /tmp/lt_ch12_inc1/exclude.txt && echo 'INC1_FIXED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fault ၃ ခုလုံးကို တစ်ခါတည်း ရှင်းရန် `src/` (trailing slash), `-c` (`--checksum`), `--delete-excluded`, နှင့် `exclude.txt` တို့ ဘာကြောင့် အားလုံး လိုအပ်သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_FIXED",
+            "hintMy": "dst/app.py ရှိရမည်, dst/src + .env.secret + build_cache ပျောက်ရမည်, license.dat သည် V2OK ဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch12.rsync-incident",
+        "animation": {
+          "scene": "RsyncTrailingSlash",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch12_inc1"
+        ],
+        "capturedOn": "simulated (pending Rocky Linux 9/10 capture)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:INC1_FIXED",
+          "failHintMy": "trailing slash (`src/`), `--delete-excluded` (leaked `.env.secret` & `build_cache/` ဖယ်ရန်), နှင့် `-c` (`license.dat` same-size drift ဖမ်းရန်) အားလုံး ပါဝင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Fault ၃ ခုလုံး (nested `dst/src/`, leaked `.env.secret`/`build_cache/`, နှင့် same-size/same-mtime `license.dat` drift) ကို အပြည့်အဝ ဖြေရှင်းပြီးဖြစ်သည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L12.11",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident 2 — Security): Hardening Insecure Samba SMB3, CIFS Creds & NFSv4.2 Exports",
+    "scenarioMy": "Security audit တွင် staging file server ၏ config files များ (`/tmp/lt_ch12_inc2/`) ၌ critical security defects ၄ ခု တွေ့ရှိထားသည် — (1) `smb.conf` တွင် `server min protocol = NT1`, `smb encrypt = off`, `unix password sync = yes`, နှင့် writable share ပေါ်တွင် `guest ok = yes` ဖွင့်ထားခြင်း၊ (2) `smb.creds` ဖိုင်သည် `0644` (world-readable) ဖြစ်နေခြင်း၊ (3) NFS `exports` ဖိုင်တွင် wildcard `*` နှင့် `no_root_squash` (`*(rw,sync,no_root_squash)`) ဖွင့်ထား၍ client root privilege escalation အန္တရာယ် ရှိနေခြင်း။ Production-hardened defaults သို့ ပြင်ဆင်ပါ (`10.10.20.0/24`, `root_squash`, SMB3 encryption, `0600` creds)။",
+    "sectionRefs": [
+      "12.3.2",
+      "12.4.2",
+      "12.4.3",
+      "12.4.6",
+      "12.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L12.11.1",
+        "titleMy": "Samba SMB3 Encryption, 0600 Credentials File နှင့် NFSv4.2 root_squash Exports များကို Hardening ပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_ch12_inc2 && mkdir -p /tmp/lt_ch12_inc2 && cat <<'EOF' > /tmp/lt_ch12_inc2/smb.conf\n[global]\nworkgroup = PRODNET\nsecurity = user\npassdb backend = tdbsam\nserver min protocol = NT1\nsmb encrypt = off\nunix password sync = yes\ninterfaces = lo enp0s31f6\nbind interfaces only = no\n\n[finance]\npath = /srv/samba/finance\nguest ok = yes\nwritable = yes\nprintable = no\nEOF\nprintf 'username=alice\\npassword=LabOnlyChangeMe\\n' > /tmp/lt_ch12_inc2/smb.creds && chmod 644 /tmp/lt_ch12_inc2/smb.creds && printf '/srv/nfs/shared *(rw,sync,no_root_squash,no_subtree_check)\\n' > /tmp/lt_ch12_inc2/exports",
+        "command": "sed -i -e 's/server min protocol = NT1/server min protocol = SMB3/' -e 's/smb encrypt = off/smb encrypt = required/' -e 's/unix password sync = yes/unix password sync = no/' -e 's/bind interfaces only = no/bind interfaces only = yes/' -e 's/guest ok = yes/guest ok = no/' /tmp/lt_ch12_inc2/smb.conf && printf 'valid users = @finance\\n' >> /tmp/lt_ch12_inc2/smb.conf && chmod 600 /tmp/lt_ch12_inc2/smb.creds && printf '/srv/nfs/shared 10.10.20.0/24(rw,sync,root_squash,no_subtree_check)\\n' > /tmp/lt_ch12_inc2/exports && grep -q '^server min protocol = SMB3$' /tmp/lt_ch12_inc2/smb.conf && grep -q '^smb encrypt = required$' /tmp/lt_ch12_inc2/smb.conf && grep -q '^guest ok = no$' /tmp/lt_ch12_inc2/smb.conf && grep -q '^unix password sync = no$' /tmp/lt_ch12_inc2/smb.conf && grep -q '^bind interfaces only = yes$' /tmp/lt_ch12_inc2/smb.conf && [ \"$(stat -c '%a' /tmp/lt_ch12_inc2/smb.creds)\" = \"600\" ] && grep -q '10\\.10\\.20\\.0/24' /tmp/lt_ch12_inc2/exports && grep -q 'root_squash' /tmp/lt_ch12_inc2/exports && ! grep -q 'no_root_squash' /tmp/lt_ch12_inc2/exports && ! grep -q '\\*(' /tmp/lt_ch12_inc2/exports && echo 'INC2_HARDENED'",
+        "verifyCommand": "grep -q '^server min protocol = SMB3$' /tmp/lt_ch12_inc2/smb.conf && grep -q '^smb encrypt = required$' /tmp/lt_ch12_inc2/smb.conf && grep -q '^guest ok = no$' /tmp/lt_ch12_inc2/smb.conf && grep -q '^unix password sync = no$' /tmp/lt_ch12_inc2/smb.conf && grep -q '^bind interfaces only = yes$' /tmp/lt_ch12_inc2/smb.conf && grep -q '^valid users = ' /tmp/lt_ch12_inc2/smb.conf && [ \"$(stat -c '%a' /tmp/lt_ch12_inc2/smb.creds)\" = \"600\" ] && grep -q '10\\.10\\.20\\.0/24' /tmp/lt_ch12_inc2/exports && grep -q 'root_squash' /tmp/lt_ch12_inc2/exports && ! grep -q 'no_root_squash' /tmp/lt_ch12_inc2/exports && ! grep -q '\\*(' /tmp/lt_ch12_inc2/exports && echo 'INC2_HARDENED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Samba `smb.conf`, `smb.creds`, နှင့် NFS `exports` တို့တွင် ဘာ vulnerabilities များ ပါနေပြီး hardened end-state တွင် တစ်ခုချင်းစီ ဘယ်လို ဖြစ်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_HARDENED",
+            "hintMy": "SMB3 encryption + guest ok = no + unix password sync = no + bind interfaces only = yes + valid users, 0600 smb.creds, နှင့် NFS 10.10.20.0/24 + root_squash (no_root_squash မပါ) အားလုံး မှန်ကန်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch12.sharing-hardening",
+        "animation": {
+          "scene": "FuseRequestFlow",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch12_inc2"
+        ],
+        "capturedOn": "simulated (pending Rocky Linux 9/10 capture)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:INC2_HARDENED",
+          "failHintMy": "`smb.conf` (SMB3 + encrypt required + guest ok = no + valid users), `chmod 600 smb.creds`, နှင့် `exports` (`10.10.20.0/24` + `root_squash`, no `*(` / `no_root_squash`) တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — SMB3 wire encryption, access control, `0600` credentials ဖိုင် နှင့် NFSv4.2 `root_squash` subnet restriction အားလုံး production-hardened state သို့ ရောက်ရှိပြီဖြစ်သည်။"
         }
       }
     ]

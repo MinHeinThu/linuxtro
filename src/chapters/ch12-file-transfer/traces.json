@@ -50,7 +50,7 @@
   },
   {
     "id": "trace.ch12.fuse-mount",
-    "command": "sshfs user@host:/data /mnt/remote && fusermount -u /mnt/remote",
+    "command": "sshfs user@host:/data /mnt/remote && fusermount3 -u /mnt/remote",
     "sectionRef": "12.5",
     "steps": [
       {
@@ -59,6 +59,83 @@
         "whyMy": "SSHFS နှင့် Cloud FUSE filesystems များသည် kernel code မပါဘဲ user space တွင် authentication/encryption လုပ်နိုင်ပုံကို နားလည်ရန်။",
         "verifyWith": "grep -E 'fuse|nfs|cifs' /proc/filesystems",
         "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch12.rsync-perf",
+    "command": "rsync -a --stats /tmp/src/ /tmp/dst/",
+    "sectionRef": "12.3.1",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "ဖိုင်တစ်ခုချင်းစီအတွက် kernel သည် `openat()`, `statx()`, `read()`, `write()`, `close()` syscalls အစုံကို ခေါ်ရသည်။ 2 MB ဖိုင် ၁ ဖိုင်အတွက် metadata lookup ၁ ကြိမ်သာ လိုသော်လည်း 1-byte ဖိုင် 500 ဖိုင်အတွက် lookup 500 ကြိမ် လိုသည်။",
+        "whyMy": "Network file share ပေါ်တွင် sequential streaming က မြန်ပြီး random small-file I/O (Git/compile) က RTT latency ကြောင့် အဆများစွာ နှေးကွေးရသည့် အကြောင်းရင်းကို လက်တွေ့မြင်ရန်။",
+        "verifyWith": "rsync -a --stats /tmp/src/ /tmp/dst/ | grep 'Number of regular files'",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch12.rsync-backup-pipeline",
+    "command": "rsync -a --delete --link-dest=/tmp/lt_ch12_pipe/snap_day1 --exclude-from=/tmp/lt_ch12_pipe/exclude.txt /tmp/lt_ch12_pipe/src/ /tmp/lt_ch12_pipe/snap_day2/",
+    "sectionRef": "12.2.9",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Exclude rules ဖြင့် `.git/` နှင့် `*.tmp` များကို ချန်ထားပြီး `-nva --delete` dry-run ဖြင့် အရင်စစ်ပြီးမှ တကယ် sync run သည်။",
+        "whyMy": "Production backup pipeline တွင် unintended deletion နှင့် build artifact bloat ကို ကြိုတင်ကာကွယ်ရန်။",
+        "verifyWith": "rsync -nva --delete --exclude-from=/tmp/lt_ch12_pipe/exclude.txt /tmp/lt_ch12_pipe/src/ /tmp/lt_ch12_pipe/snap_day2/",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`--link-dest` သည် မပြောင်းလဲသော ဖိုင်များအတွက် byte အသစ် မကူးဘဲ `link()` syscall ဖြင့် ယခင် snapshot inode ကို hard link ချိတ်ပေးပြီး ပြောင်းလဲသော ဖိုင်များကိုသာ inode အသစ်ဖြင့် ရေးသည်။",
+        "whyMy": "Disk space မပွားဘဲ point-in-time snapshot များစွာ သိမ်းနိုင်ပြီး restore drill တွင် checksum (`sha256sum`) ဖြင့် အပြည့်အဝ ပြန်စစ်နိုင်ရန်။",
+        "verifyWith": "stat -c '%i %n' /tmp/lt_ch12_pipe/snap_day1/app.conf /tmp/lt_ch12_pipe/snap_day2/app.conf",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch12.rsync-incident",
+    "command": "rsync -acb --suffix=.bak --exclude-from=/tmp/lt_ch12_inc1/exclude.txt /tmp/lt_ch12_inc1/src/ /tmp/lt_ch12_inc1/dst/",
+    "sectionRef": "12.2.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Source path တွင် trailing slash (`/`) မှန်ကန်စွာ ထည့်ခြင်းဖြင့် nested `dst/src/` duplicate folder မဖြစ်စေဘဲ `dst/` ထဲ တိုက်ရိုက် sync ဖြစ်စေသည်။",
+        "whyMy": "Trailing slash trap ကြောင့် deployment/backup path လွဲသွားခြင်းကို ပြင်ဆင်ရန်။",
+        "verifyWith": "find /tmp/lt_ch12_inc1/dst -maxdepth 2 -type f | sort",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`-c` (`--checksum`) သည် size နှင့် mtime တူနေသော fixed-size config/data ဖိုင်များ၏ content hash ကွာခြားချက်ကို ဖမ်းမိပြီး `-b --suffix=.bak` က ဖိုင်ဟောင်းကို backup သိမ်းပေးသည်။",
+        "whyMy": "Default quick check က လွတ်သွားသော silent content drift ကို ဖမ်းယူပြီး rollback safety ရှိစေရန်။",
+        "verifyWith": "sha256sum /tmp/lt_ch12_inc1/src/license.dat /tmp/lt_ch12_inc1/dst/license.dat",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch12.sharing-hardening",
+    "command": "testparm -s /tmp/lt_ch12_inc2/smb.conf && grep -v '^#' /tmp/lt_ch12_inc2/exports",
+    "sectionRef": "12.3.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Samba config တွင် `server min protocol = SMB3`, `smb encrypt = required`, `guest ok = no`, `unix password sync = no`, နှင့် `bind interfaces only = yes` တို့ကို စစ်ဆေးအတည်ပြုပြီး CIFS credentials ဖိုင်ကို `chmod 600` ကန့်သတ်သည်။",
+        "whyMy": "Plaintext SMB1/SMB2 traffic, anonymous write exposure နှင့် CLI/world-readable password leak များကို တားဆီးရန်။",
+        "verifyWith": "stat -c '%a' /tmp/lt_ch12_inc2/smb.creds",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "NFSv4.2 `/etc/exports` တွင် wildcard `*` နှင့် `no_root_squash` ကို ဖယ်ရှား၍ သတ်မှတ်ထားသော LAN subnet CIDR (`10.10.20.0/24`) နှင့် `root_squash` (TCP 2049 only) သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Untrusted host မှ mount ချိတ်ခြင်းနှင့် compromised client root user က SUID root binary ဖန်တီး၍ server privilege escalation လုပ်ခြင်းကို ကာကွယ်ရန်။",
+        "verifyWith": "grep -E 'root_squash|10\\.10\\.20\\.0/24' /tmp/lt_ch12_inc2/exports",
+        "beyondBook": true
       }
     ]
   }

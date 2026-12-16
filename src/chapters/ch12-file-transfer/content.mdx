@@ -12,272 +12,579 @@ import {
 
 ## 12.1 Quick Copy <SectionRef section="12.1" />
 
-ကွန်ရက်ပေါ်ရှိ စက်များကြား ဖိုင်လွှဲပြောင်းခြင်း (file transfer) နှင့် မျှဝေခြင်း (file sharing) အတွက် နည်းလမ်းများစွာ ရှိသဖြင့် Brian Ward က အခြေအနေအလိုက် ရွေးချယ်ရန် အောက်ပါလမ်းညွှန်ဇယားဖြင့် စတင်ထားသည်-
+ကွန်ရက်ပေါ်ရှိ စက်များကြား ဖိုင်လွှဲပြောင်းခြင်း (**file transfer** — ဖိုင်ကို အခြားစက်သို့ ကူးယူပေးပို့ခြင်း) နှင့် ဖိုင်မျှဝေခြင်း (**file sharing** — အခြားစက်ပေါ်ရှိ directory ကို မိမိစက်ပေါ် တိုက်ရိုက် mount ချိတ်သုံးခြင်း) အတွက် နည်းလမ်းများစွာ ရှိသည်။ စတင်လေ့လာသူများ အရင်ဆုံး မေးရမည့်မေးခွန်းမှာ *"တစ်ခါတည်း ကူးပေးလိုက်ရုံလား၊ ပုံမှန် sync လုပ်မှာလား၊ ဒါမှမဟုတ် drive တစ်ခုလို တိုက်ရိုက်ချိတ်သုံးမှာလား"* ဟူ၍ဖြစ်သည်။ Brian Ward က အခြေအနေအလိုက် ရွေးချယ်ရန် အောက်ပါလမ်းညွှန်ဇယားဖြင့် စတင်ထားသည်-
 
 | Scenario | Recommended Tool | Section |
 |---|---|---|
 | Linux မှ ဖိုင်/directory ကို ခေတ္တအမြန် မျှဝေကူးယူရန် | `python3 -m http.server` | §12.1 |
 | စက်များကြား ဖိုင်များကို ပုံမှန် sync / backup ကူးရန် | `rsync` | §12.2 |
-| Linux ဖိုင်များကို Windows စက်များသို့ မျှဝေရန် | **Samba** (SMB server) | §12.4 |
+| Linux ဖိုင်များကို Windows စက်များသို့ မျှဝေရန် | **Samba** (SMB3 server) | §12.4 |
 | Windows shares များကို Linux ပေါ် mount ချိတ်ရန် | **CIFS** (`mount -t cifs`) | §12.4.9 |
 | Linux အချင်းချင်း minimal setup ဖြင့် အသေးစား မျှဝေရန် | **SSHFS** | §12.5 |
-| Trusted LAN ပေါ်ရှိ NAS / server မှ ဖိုင်စနစ်ကြီးများ mount ချိတ်ရန် | **NFS** (`mount -t nfs`) | §12.6 |
+| Trusted LAN ပေါ်ရှိ NAS / server မှ ဖိုင်စနစ်ကြီးများ mount ချိတ်ရန် | **NFSv4.2** (`mount -t nfs4`) | §12.6 |
 | Cloud storage (S3, GCS) ကို Linux ပေါ် mount ချိတ်ရန် | **FUSE** filesystems | §12.7 |
 
-Trusted local network ပေါ်တွင် ဖိုင်အနည်းငယ်ကို အခြားစက်သို့ ခေတ္တအမြန် ကူးပေးလိုပါက ဖိုင်ရှိသော directory ထဲသွား၍ Python built-in web server ကို port `8000` တွင် တစ်ကြောင်းတည်းဖြင့် ဖွင့်နိုင်သည်-
+### Mental Model — ခေတ္တ HTTP Server ဖြင့် အမြန်ကူးခြင်း
+
+Trusted local network ပေါ်တွင် ဖိုင်အနည်းငယ်ကို အခြားစက်သို့ ခေတ္တအမြန် ကူးပေးလိုပါက SSH/Samba setup မလုပ်ဘဲ Python built-in web server ကို တစ်ကြောင်းတည်းဖြင့် ဖွင့်နိုင်သည်။ ၎င်းသည် သတ်မှတ်ထားသော directory ကို read-only website တစ်ခုလို ခေတ္တပြသပေးပြီး `Ctrl+C` နှိပ်လိုက်သည်နှင့် ချက်ချင်း ပိတ်သွားသည်-
 
 ```sh
-# Rocky Linux (Python 3) — စာအုပ်တွင် Python 2 syntax `python -m SimpleHTTPServer` ဟု ဖော်ပြထားသည်
-python3 -m http.server 8000
+# စာအုပ်တွင် Python 2 syntax `python -m SimpleHTTPServer` ဟု ဖော်ပြထားသည်
+# Rocky Linux 9/10 (Python 3): local စမ်းသပ်မှုအတွက် --bind 127.0.0.1 ဖြင့် loopback တွင်သာ ကန့်သတ်ဖွင့်ပါ
+python3 -m http.server 8000 --bind 127.0.0.1 --directory /tmp/share_box
+
+# Expected output:
+# Serving HTTP on 127.0.0.1 port 8000 (http://127.0.0.1:8000/) ...
 ```
 
-ထို့နောက် တစ်ဖက်စက်၏ browser (သို့ `curl`/`wget`) မှ `http://10.1.2.4:8000` သို့ ဝင်၍ တိုက်ရိုက် download ဆွဲနိုင်သည်။
+- **`-m http.server`:** Python ၏ built-in HTTP server module ကို run သည်။
+- **`8000`:** နားထောင်မည့် TCP port (1024 အထက်ဖြစ်၍ root မလိုပါ)။
+- **`--bind 127.0.0.1`:** Localhost ပေါ်တွင်သာ bind လုပ်သဖြင့် ပြင်ပ interface များသို့ မပွင့်စေပါ (trusted private LAN တွင် အခြားစက်မှ ဆွဲလိုမှသာ သီးခြား LAN IP ဥပမာ `--bind 10.1.2.4` ကို တိကျစွာ သတ်မှတ်ပါ — `0.0.0.0` ကို ရှောင်ပါ)။
+- **`--directory /tmp/share_box`:** လက်ရှိ working directory တစ်ခုလုံးကို မပေါက်ကြားစေဘဲ သတ်မှတ်ထားသော folder တစ်ခုတည်းကိုသာ serve လုပ်သည်။
+
+တစ်ဖက်စက် (သို့မဟုတ် loopback test တွင် ဒုတိယ terminal) မှ browser သို့မဟုတ် `curl` ဖြင့် တိုက်ရိုက် ဆွဲယူနိုင်သည်-
+
+```sh
+curl -fsS http://127.0.0.1:8000/report.txt -o /tmp/report.txt
+# -f: HTTP 404/500 error ဖြစ်လျှင် fail exit code ပြန်
+# -sS: progress bar ဖျောက်သော်လည်း error ရှိလျှင် ပြ
+# -o: output ဖိုင်အမည် သတ်မှတ်
+```
+
+<BeyondBook title="Rocky Linux 9/10: OpenSSH 9+ တွင် scp သည် SFTP Protocol ကို Default သုံးသည်">
+စာအုပ်တွင် `scp` နှင့် `sftp` ကို အခန်း ၁၀ မှ ဆက်စပ်ဖော်ပြထားသည်။ Rocky Linux 9/10 ရှိ **OpenSSH 9+** တွင် `scp` သည် ရှေး legacy RCP/SCP protocol ၏ security bugs များကို ရှောင်ရှားရန် **SFTP protocol** ကို default အဖြစ် ပြောင်းသုံးထားသည်။ ဥပမာ `scp file.txt user@host:/tmp/` သည် အတွင်း၌ SFTP ဖြင့် အလုပ်လုပ်ပြီး၊ ရှေး network appliance များနှင့် ချိတ်ရန် လိုအပ်မှသာ `-O` (`scp -O`) ဖြင့် legacy protocol ကို ပြန်ခေါ်နိုင်သည်။ Interactive upload/download အတွက် `sftp user@host` ကိုလည်း တိုက်ရိုက်သုံးနိုင်သည်။
+</BeyondBook>
 
 <Warning title="Book Warning (§12.1) — Public / Untrusted Network ပေါ်တွင် လုံးဝ မ run ပါနှင့်">
-`python3 -m http.server` သည် encryption (HTTPS) နှင့် authentication လုံးဝမပါသောကြောင့် လက်ရှိ directory နှင့် subdirectories အားလုံးကို မည်သူမဆို ဖတ်သွားနိုင်သည်။ Public Wi-Fi သို့မဟုတ် မယုံကြည်ရသော network များပေါ်တွင် လုံးဝ မ run ပါနှင့်။
+`python3 -m http.server` သည် encryption (TLS/HTTPS) နှင့် authentication လုံးဝမပါသောကြောင့် served directory နှင့် subdirectories အားလုံးကို ကွန်ရက်ပေါ်ရှိ မည်သူမဆို ဖတ်သွားနိုင်သည်။ `--bind` မထည့်ဘဲ run ပါက default အားဖြင့် interface အားလုံး (`0.0.0.0`) ပေါ် ပွင့်သွားတတ်သဖြင့် Public Wi-Fi သို့မဟုတ် မယုံကြည်ရသော network များပေါ်တွင် လုံးဝ မ run ပါနှင့်။
 </Warning>
 
 ---
 
 ## 12.2 `rsync` <SectionRef section="12.2" />
 
-`scp -r directory user@remote_host:dest_dir` ဖြင့် directory ကူးနိုင်သော်လည်း flexibility နည်းသည် — destination တွင် အပိုကျန်နေသော ဖိုင်ဟောင်းများကို မဖယ်ရှားပေးသလို ဖိုင်အားလုံးကို အစအဆုံး ထပ်ခါတလဲလဲ ကူးနေတတ်သည်။ ပုံမှန် sync လုပ်ရန်နှင့် automation အတွက် Linux ၏ standard synchronizer မှာ <TermTooltip term="rsync" meaningMy="Source နှင့် destination ကြား ကွာခြားသော ဖိုင်/blocks များကိုသာ စစ်ဆေးကူးယူပေးသော incremental file synchronizer" sectionRef="12.2" /> ဖြစ်သည်။
+`scp -r directory user@remote_host:dest_dir` ဖြင့် directory တစ်ခုလုံး ကူးနိုင်သော်လည်း ပုံမှန် sync နှင့် backup အတွက် အားနည်းချက်ကြီး ၂ ခု ရှိသည် — (၁) ဖိုင် ၁ ဖိုင်သာ ပြောင်းလဲသော်လည်း ဖိုင်အားလုံးကို အစအဆုံး ထပ်ကူးနေတတ်ခြင်း၊ (၂) Source တွင် ဖျက်လိုက်သော ဖိုင်ဟောင်းများကို destination မှ ဖယ်ရှားမပေးနိုင်ခြင်း ဖြစ်သည်။ ဤပြဿနာများကို ဖြေရှင်းပေးသော Linux ၏ standard synchronizer မှာ <TermTooltip term="rsync" meaningMy="Source နှင့် destination ကြား ကွာခြားသော ဖိုင်/blocks များကိုသာ စစ်ဆေးကူးယူပေးသော incremental file synchronizer" sectionRef="12.2" /> ဖြစ်သည်။
 
 ### 12.2.1 Getting Started with `rsync` <SectionRef section="12.2.1" />
 
-Host ၂ ခုကြား `rsync` သုံးရန် **source နှင့် destination နှစ်ဖက်လုံးတွင် `rsync` install လုပ်ထားရမည်** ဖြစ်ပြီး ခေတ်မီ Linux များတွင် transport အဖြစ် SSH ကို default သုံးသည်။
+`rsync` ကို host ၂ ခုကြား သုံးရန် **source နှင့် destination နှစ်ဖက်လုံးတွင် `rsync` install လုပ်ထားရမည်** ဖြစ်ပြီး ခေတ်မီ Linux များတွင် transport အဖြစ် SSH (encrypted) ကို default သုံးသည်။
 
 ```sh
+# 1) ဖိုင်တစ်ခုချင်း ကူးခြင်း (scp နှင့် syntax ဆင်တူ)
 rsync file1 file2 user@host:
-rsync -a dir user@host:dest_dir      # -a (archive): recursive + symlinks, perms, modes, timestamps, devices
-rsync -nva dir user@host:dest_dir    # -n (dry-run) + -v (verbose): မကူးမီ ကြိုစစ်
+
+# 2) Directory hierarchy တစ်ခုလုံးကို archive mode (-a) ဖြင့် ကူးခြင်း
+rsync -a dir user@host:dest_dir
+
+# 3) မကူးမီ ဘာတွေလုပ်မလဲ ကြိုစစ်ခြင်း (Dry-run + Verbose)
+rsync -nva dir user@host:dest_dir
+
+# Expected output (-nva dry-run):
+# sending incremental file list
+# dir/
+# dir/app.conf
+# dir/index.html
+#
+# sent 142 bytes  received 27 bytes  338.00 bytes/sec
+# total size is 4,096  speedup is 24.24 (DRY RUN)
 ```
 
-- **`rsync not found` (code 12):** Remote host တွင် `rsync` မရှိလျှင် သို့မဟုတ် `$PATH` ထဲ မပါလျှင် `--rsync-path=/usr/local/bin/rsync` ဖြင့် path ကို တိုက်ရိုက်ညွှန်ပေးနိုင်သည်။
-- **`skipping directory dir`:** `-a` (သို့ `-r`) မထည့်ဘဲ directory ပေးပါက `rsync` သည် directory ကို ကျော်သွားမည်။
+**အဓိက flags များကို နားလည်ရန်:**
+- **`-a` (`--archive`):** `-rlptgoD` နှင့် ညီမျှသည် — **r**ecursive (subdirectories ပါ), symlinks (**l**), **p**ermissions, **t**imes (mtime), **g**roup, **o**wner, **D**evices/special files အားလုံးကို မပျက်စီးဘဲ ထိန်းကူးပေးသည်။
+- **`-n` (`--dry-run`):** ဖိုင်တစ်ခုမှ တကယ်မကူး/မဖျက်ဘဲ simulation လုပ်ပြသည် (output အဆုံးတွင် `(DRY RUN)` ဟု ပေါ်သည်)။
+- **`-v` (`--verbose`):** ကူးမည့်/ဖျက်မည့် ဖိုင်အမည်များကို တစ်ကြောင်းချင်း ဖော်ပြသည်။
+
+**အတွေ့များသော အမှား ၂ ခု:**
+- **`rsync not found` (code 12):** Remote host တွင် `rsync` မရှိလျှင် သို့မဟုတ် remote user ၏ `$PATH` ထဲ မပါလျှင် တက်သည်။ Remote တွင် `dnf install -y rsync` သွင်းခြင်း သို့မဟုတ် path ကို တိုက်ရိုက်ညွှန်ခြင်း (`rsync -a --rsync-path=/usr/local/bin/rsync dir user@host:dest_dir`) ဖြင့် ဖြေရှင်းရသည်။
+- **`skipping directory dir`:** `-a` (သို့ `-r`) မထည့်ဘဲ directory argument ပေးမိပါက `rsync` သည် directory ကို ကျော်သွားမည်။
 
 ### 12.2.2 Making Exact Copies of a Directory Structure <SectionRef section="12.2.2" />
 
-Default အားဖြင့် `rsync` သည် destination တွင် ရှိပြီးသား အပိုဖိုင်များကို မဖျက်ပါ။ Source နှင့် destination ကို **အတိအကျ mirror (exact replica)** ဖြစ်စေလိုပါက `--delete` ကို ထည့်သုံးရသည်-
+Default အားဖြင့် `rsync` သည် source မှ ဖိုင်အသစ်များကိုသာ ပေါင်းထည့်/overwrite လုပ်ပြီး destination တွင် ရှိပြီးသား အပိုဖိုင် (extraneous files) များကို မဖျက်ပါ။ ဥပမာ source `d/` တွင် `a`, `b` သာရှိပြီး destination `d/` တွင် `c` ကျန်နေပါက default `rsync -a` ပြီးနောက် `a, b, c` သုံးခုလုံး ရှိနေဦးမည်။ Source နှင့် destination ကို **အတိအကျ mirror (exact replica)** ဖြစ်စေလိုပါက `--delete` ကို ထည့်သုံးရသည်-
 
 ```sh
-rsync -a --delete dir user@host:dest_dir
+# အဆင့် ၁ — အမြဲ dry-run (-nv) အရင် run ၍ deleting lines ကို စစ်ပါ
+rsync -nva --delete /tmp/src/ /tmp/dst/
+
+# Expected output:
+# sending incremental file list
+# deleting stale.txt
+# ./
+# keep.txt
+# ... (DRY RUN)
+
+# အဆင့် ၂ — deleting စာရင်း မှန်ကန်ကြောင်း သေချာမှ -n ဖြုတ်၍ တကယ် run ပါ
+rsync -a --delete /tmp/src/ /tmp/dst/
 ```
 
 <Warning title="Book Warning (§12.2.2) — --delete မ run မီ -nv Dry-Run အမြဲစစ်ပါ">
-`--delete` သည် source တွင် မရှိသော destination ဖိုင်များကို အမှန်တကယ် ဖျက်ပစ်သည်။ မရည်ရွယ်သော data များ မဆုံးရှုံးစေရန် destination ကို ကြိုစစ်ပြီး `rsync -nva --delete ...` ဖြင့် ဘယ်ဖိုင်တွေ ဖျက်ခံရမလဲ အမြဲ ကြိုတင်စမ်းသပ်ပါ။
+`--delete` သည် source တွင် မရှိသော destination ဖိုင်များကို အမှန်တကယ် ဖျက်ပစ်သည်။ Destination path တစ်လုံးမှားရုံ သို့မဟုတ် trailing slash မှားရုံဖြင့် production data များ ပျောက်ဆုံးနိုင်သဖြင့် `rsync -nva --delete ...` ဖြင့် `deleting ...` စာရင်းကို အမြဲ ကြိုတင်စစ်ဆေးပါ။
 </Warning>
 
 ### 12.2.3 Using the Trailing Slash <SectionRef section="12.2.3" />
 
-`rsync` တွင် source directory အနောက်၌ **trailing slash (`/`) ပါခြင်း vs မပါခြင်း** သည် ရလဒ်ကို လုံးဝပြောင်းလဲစေသည်-
+`rsync` တွင် beginner များသာမက senior admin များပါ အမှားအများဆုံး ထောင်ချောက်မှာ source directory အနောက်၌ **trailing slash (`/`) ပါခြင်း vs မပါခြင်း** ဖြစ်သည်-
 
-- **`rsync -a dir host:dest_dir` (Slash မပါ):** `dest_dir` အတွင်း `dir` folder ကိုယ်တိုင်ကို ဖန်တီး၍ `dest_dir/dir/a`, `dest_dir/dir/b` ဖြစ်လာသည်။
-- **`rsync -a dir/ host:dest_dir` (Trailing `/` ပါ):** `dir` ကိုယ်တိုင် မဖန်တီးဘဲ `dir` အတွင်းရှိ contents များကိုသာ `dest_dir/a`, `dest_dir/b` အဖြစ် တိုက်ရိုက်ထည့်ပေးသည် (`cp dir/* dest_dir` နှင့် ဆင်တူသည်)။
+- **Slash မပါ (`rsync -a dir host:dest_dir`):** `dir` folder ကိုယ်တိုင်ကို `dest_dir` ထဲ သွားဖန်တီးသည် → ရလဒ် `dest_dir/dir/a`, `dest_dir/dir/b`။
+- **Trailing `/` ပါ (`rsync -a dir/ host:dest_dir`):** `dir` folder ကိုယ်တိုင် မဖန်တီးဘဲ `dir` အတွင်းရှိ contents များကိုသာ `dest_dir` ထဲ တိုက်ရိုက်ထည့်သည် (`cp dir/* dest_dir` နှင့် ဆင်တူသည်) → ရလဒ် `dest_dir/a`, `dest_dir/b`။
+
+```sh
+# Local တွင် နှစ်မျိုးလုံး ယှဉ်စမ်းကြည့်နည်း
+mkdir -p /tmp/demo_src /tmp/dst_no_slash /tmp/dst_with_slash
+touch /tmp/demo_src/{a,b}
+
+rsync -a /tmp/demo_src  /tmp/dst_no_slash      # -> /tmp/dst_no_slash/demo_src/{a,b}
+rsync -a /tmp/demo_src/ /tmp/dst_with_slash    # -> /tmp/dst_with_slash/{a,b}
+```
 
 <RsyncTrailingSlash />
 
 <Warning title="Book Warning (§12.2.3) — Shell TAB Completion & Trailing Slash + --delete Trap">
-Bash/Zsh ၏ TAB autocomplete သည် directory အမည်နောက်တွင် `/` ကို အလိုအလျောက် ကပ်ထည့်ပေးတတ်သည်။ Trailing slash `dir/` နှင့် `--delete` မတော်တဆ တွဲမိသွားပါက `dest_dir` ထဲရှိ မဆိုင်သော ဖိုင်များအားလုံး ဖျက်ခံရနိုင်သဖြင့် အထူးသတိထားပါ။
+Bash/Zsh ၏ TAB autocomplete သည် directory အမည်နောက်တွင် `/` ကို အလိုအလျောက် ကပ်ထည့်ပေးတတ်သည်။ ဥပမာ `rsync -a --delete mydir backup:/srv/backups` ဟု ရည်ရွယ်သော်လည်း TAB နှိပ်မိ၍ `mydir/` ဖြစ်သွားပါက `/srv/backups/` ထဲရှိ အခြားမဆိုင်သော project folders များအားလုံး ဖျက်ခံရမည်။
 </Warning>
 
 ### 12.2.4 Excluding Files and Directories <SectionRef section="12.2.4" />
 
-မကူးလိုသော ဖိုင်/directory များကို `--exclude` pattern များဖြင့် ချန်ထားနိုင်သည်-
+Build artifacts, `.git` history, temporary cache များကို မကူးဘဲ ချန်ထားရန် `--exclude` pattern များကို သုံးနိုင်သည်-
 
 ```sh
-rsync -a --exclude=.git src host:                 # မည်သည့်အဆင့်ရှိ .git မဆို အားလုံးချန်
+rsync -a --exclude=.git src host:                 # မည်သည့်အဆင့်ရှိ .git ဖိုင်/folder မဆို အားလုံးချန်
 rsync -a --exclude=/src/.git src host:            # transfer base directory အောက်ရှိ /src/.git တစ်ခုတည်းသာ ချန်
-rsync -a --exclude=item/ src host:                # trailing / ကြောင့် item အမည်ရှိ directory ကိုသာ ချန် (file မချန်)
+rsync -a --exclude=item/ src host:                # trailing / ကြောင့် item အမည်ရှိ directory ကိုသာ ချန် (item ဖိုင်ကို မချန်)
 rsync -a --exclude-from=ignore.txt src host:      # pattern များကို ဖိုင်တစ်ခုထဲ တစ်ကြောင်းချင်း ရေးသုံး
 ```
 
-- **အစ `/` ၏ အဓိပ္ပာယ်:** `--exclude=/src/.git` ရှိ အစ `/` သည် system root `/` မဟုတ်ဘဲ **transfer base directory** ကို ရည်ညွှန်းသည်။
-- Pattern သည် full path component နှင့် တိုက်စစ်ပြီး simple globs (`t*s` သည် `this` နှင့် ကိုက်ညီသော်လည်း `ethers` နှင့် မကိုက်ညီ) ကို လက်ခံသည်။ `--exclude` ကျယ်လွန်းပါက `--include` ဖြင့် ပြန်ဖွင့်ပေးနိုင်သည်။
+**Exclude pattern စည်းမျဉ်း ၃ ချက်:**
+1. **အစ `/` သည် system root မဟုတ်:** `--exclude=/src/.git` ရှိ အစ `/` သည် `/` (Linux root) မဟုတ်ဘဲ **transfer base directory** ကို anchor လုပ်ခြင်းဖြစ်သည်။
+2. **Full path component + simple globs:** Pattern သည် filename/directory component အပြည့်နှင့် တိုက်စစ်သည်။ ဥပမာ `t*s` သည် `this` နှင့် ကိုက်ညီသော်လည်း `ethers` နှင့် မကိုက်ညီပါ။
+3. **Order matters (`--include` before `--exclude`):** Pattern ကျယ်လွန်း၍ ဖိုင်တချို့ ပြန်ထည့်လိုပါက `--include` ကို `--exclude` ရှေ့တွင် ရေးရသည် (ဥပမာ `--include='*.conf' --exclude='*'`)။
 
 ### 12.2.5 Checking Transfers, Adding Safeguards, and Using Verbose Mode <SectionRef section="12.2.5" />
 
-`rsync` သည် မြန်ဆန်စေရန် default အားဖြင့် <TermTooltip term="quick check" meaningMy="ဖိုင် content တစ်ခုလုံး မဖတ်ဘဲ file size နှင့် modification timestamp (mtime) တူညီလျှင် skip လုပ်သော rsync ၏ default စစ်ဆေးနည်း" sectionRef="12.2.5" /> (**file size + mtime**) ကို သုံးသည်။ ပိုမိုတိကျစေရန် သို့မဟုတ် overwrite ကာကွယ်ရန် အောက်ပါ options များကို သုံးနိုင်သည်-
+`rsync` သည် ဖိုင်ထောင်ချီကို မြန်မြန်ဆန်ဆန် စစ်နိုင်စေရန် default အားဖြင့် <TermTooltip term="quick check" meaningMy="ဖိုင် content တစ်ခုလုံး မဖတ်ဘဲ file size နှင့် modification timestamp (mtime) တူညီလျှင် skip လုပ်သော rsync ၏ default စစ်ဆေးနည်း" sectionRef="12.2.5" /> (**file size + mtime**) ကို သုံးသည်။ ပထမအကြိမ် ကူးပြီးနောက် ဒုတိယအကြိမ် `rsync -av` ထပ် run ပါက size နှင့် mtime တူနေသော ဖိုင်များကို လုံးဝ skip လုပ်သွားသဖြင့် transfer list ဗလာဖြစ်နေမည်။
 
-- **`--checksum` (`-c`):** Size/mtime အစား နှစ်ဖက်လုံးရှိ ဖိုင် content ကို checksum တွက်စစ်သည် (I/O & CPU ပိုကုန်သော်လည်း fixed-size ဖိုင်များနှင့် sensitive data အတွက် မဖြစ်မနေလို)။
-- **`--ignore-existing`:** Destination တွင် ရှိပြီးသား ဖိုင်များကို လုံးဝ overwrite မလုပ်ဘဲ ချန်ထားသည်။
-- **`--backup` (`-b`) & `--suffix=s`:** Overwrite မလုပ်မီ ရှိပြီးသား target ဖိုင်ကို `~` suffix (သို့ `--suffix=.bak`) တပ်၍ backup rename လုပ်ပေးသည်။
-- **`--update` (`-u`):** Target ဖိုင်၏ timestamp က source ထက် ပိုသစ်နေပါက overwrite မလုပ်ဘဲ ကျော်သွားသည်။
-- **`-v` / `-vv` & `--stats`:** Verbose detail နှင့် transfer အပြီး summary statistics ကြည့်ရန်။
+သို့သော် fixed-size database header သို့မဟုတ် timestamp ပြန်ညှိထားသော ဖိုင်များတွင် content ပြောင်းသော်လည်း size + mtime တူနေနိုင်သည်။ ထိုအခြေအနေနှင့် overwrite ကာကွယ်မှုများအတွက် အောက်ပါ safeguards များကို သုံးရသည်-
+
+```sh
+# 1) -c (--checksum): size+mtime အစား content hash ဖြင့် စစ် + -b (--backup) ဖြင့် ဖိုင်ဟောင်းကို .bak သိမ်း
+rsync -acb --suffix=.bak /tmp/src/ /tmp/dst/
+
+# 2) -u (--update): destination ဖိုင်က source ထက် ပိုသစ်နေလျှင် overwrite မလုပ်ဘဲ skip
+rsync -au /tmp/src/ /tmp/dst/
+
+# 3) --ignore-existing: destination တွင် ရှိပြီးသား ဖိုင်အားလုံးကို လုံးဝ မထိဘဲ ဖိုင်အသစ်များသာ ကူး
+rsync -a --ignore-existing /tmp/src/ /tmp/dst/
+
+# 4) --itemize-changes (-i) နှင့် --stats ဖြင့် ဘာကြောင့် ကူးရသလဲ အတိအကျ ကြည့်ခြင်း
+rsync -avi --stats /tmp/src/ /tmp/dst/
+
+# Expected output (--itemize-changes):
+# >f+++++++++ newfile.txt       # >f = ဖိုင်အသစ် ပို့ခြင်း, +++ = အသစ်ဖန်တီး
+# >fc........ data.bin          # c = checksum မတူ၍ ပြန်ပို့ခြင်း (size/time တူနေသော်လည်း)
+# Number of files: 3 (reg: 2, dir: 1)
+# Number of regular files transferred: 2
+```
+
+- **`--checksum` (`-c`):** နှစ်ဖက်လုံးရှိ ဖိုင် content ကို checksum တွက်စစ်သည် (I/O & CPU ပိုကုန်သော်လည်း fixed-size ဖိုင်များနှင့် sensitive data အတွက် မဖြစ်မနေလို)။
+- **`--backup` (`-b`) & `--suffix=.bak`:** Overwrite မလုပ်မီ ရှိပြီးသား target ဖိုင်ကို default `~` (သို့ `.bak`) suffix တပ်၍ rename သိမ်းပေးသည်။
+- **`-v` / `-vv`:** Verbose detail (`-vv` သည် skip လုပ်သွားသော ဖိုင်များကိုပါ ဖော်ပြသည်)။
 
 <RsyncQuickCheck />
 
 ### 12.2.6 Compressing Data <SectionRef section="12.2.6" />
 
-`-z` (`rsync -az dir host:dest_dir`) သည် network ပေါ်မပို့မီ data ကို compress လုပ်ပေးသည်။ နှေးကွေးသော WAN uplink သို့ latency များသော link တွင် ပိုမြန်စေသော်လည်း **မြန်ဆန်သော local LAN** ပေါ်တွင် compress/decompress လုပ်ရသော CPU time ကြောင့် `-z` မပါဘဲ ကူးခြင်းက ပိုမြန်တတ်သည်။
+`-z` (`--compress`) သည် network ပေါ်မပို့မီ data ကို stream compress လုပ်ပေးသည်-
+
+```sh
+# နှေးကွေးသော WAN / high-latency internet uplink အတွက်
+rsync -az --stats /var/log/app/ ops@backup.example.com:/srv/logs/
+
+# မြန်ဆန်သော 1GbE/10GbE LAN သို့မဟုတ် already-compressed ဖိုင်များ (.jpg, .mp4, .gz) အတွက် -z မထည့်ပါနှင့်
+rsync -a --stats /srv/media/ ops@nas.lan:/srv/media/
+```
+
+**Mental Model (CPU vs Bandwidth Trade-off):** နှေးကွေးသော WAN link တွင် network bandwidth က bottleneck ဖြစ်၍ `-z` ဖြင့် bytes လျှော့ပို့ခြင်းက မြန်စေသည်။ သို့သော် **မြန်ဆန်သော LAN** ပေါ်တွင် သို့မဟုတ် ကြိုတင် compress လုပ်ပြီးသား ဖိုင်များ (`.tar.gz`, `.zst`, `.mp4`) ကို ပို့ချိန်တွင် endpoint CPU နှစ်ဖက်က compress/decompress လုပ်နေရသော အချိန်ကြောင့် `-z` မပါဘဲ ကူးခြင်းက ပိုမြန်တတ်သည်။
 
 ### 12.2.7 Limiting Bandwidth <SectionRef section="12.2.7" />
 
-ဖိုင်ကြီးများ upload တင်နေချိန် uplink တစ်ခုလုံး ပြည့်သွားပါက အခြား interactive TCP packets (SSH, HTTP requests) များပါ နှေးကွေးသွားတတ်သည်။ `--bwlimit` ဖြင့် rate limit ကန့်သတ်၍ uplink နေရာ ချန်ထားနိုင်သည်-
+Production server မှ ဖိုင်ကြီးများ upload တင်နေချိန် uplink တစ်ခုလုံး ပြည့်သွားပါက အခြား interactive TCP packets (SSH sessions, API/HTTP responses, health checks) များပါ queue စောင့်ရပြီး နှေးကွေးသွားတတ်သည်။ `--bwlimit` ဖြင့် rate limit ကန့်သတ်၍ uplink နေရာ ချန်ထားနိုင်သည်-
 
 ```sh
-rsync --bwlimit=10000 -a dir user@host:dest_dir   # ~10 MB/s (KB/s units)
+# 10 MB/s ခန့် ကန့်သတ်ခြင်း (rsync default unit သည် KiB/s ဖြစ်ပြီး ခေတ်မီ rsync တွင် 10M ဟုလည်း ရေးနိုင်)
+rsync -a --bwlimit=10000 /srv/backups/ ops@offsite.example.com:/srv/backups/
+# သို့မဟုတ် explicit unit ဖြင့်:
+rsync -a --bwlimit=10M /srv/backups/ ops@offsite.example.com:/srv/backups/
 ```
+
+*(မှတ်ချက် — စာအုပ်တွင် `--bwlimit=100000` ကို `100,000Kbps` ဟု အလွယ်ရေးထားသော်လည်း `rsync(1)` man page အရ default unit မှာ **KiB/s** ဖြစ်သဖြင့် `10000` ≈ 10 MiB/s ဖြစ်သည်။ ရှုပ်ထွေးမှုမရှိစေရန် `10M` သို့ `500K` ကဲ့သို့ unit suffix တပ်ရေးခြင်းက ပိုရှင်းလင်းသည်။)*
 
 ### 12.2.8 Transferring Files to Your Computer <SectionRef section="12.2.8" />
 
-Remote မှ local သို့ **pull** ကူးလိုပါက remote argument ကို ရှေ့ဆုံးထားရသည်-
+`rsync` သည် push (local → remote) သာမက **pull** (remote → local) နှင့် **local-to-local** sync အတွက်လည်း တူညီသော syntax ကို သုံးသည်-
 
 ```sh
-rsync -a user@host:src_dir dest_dir
-```
+# 1) Pull transfer: remote argument ကို ရှေ့ဆုံးထားပါ
+rsync -av user@srv1:/var/backups/ /var/tmp/local_bak/
 
-နှစ်ဖက်လုံးတွင် `host:` ဖြုတ်လိုက်ပါက (`rsync -a /src/ /dst/`) စက်တစ်လုံးတည်းပေါ်ရှိ local filesystems ၂ ခုကြား sync လုပ်နိုင်သည်။
+# 2) Local-to-local sync: host: ဖြုတ်လိုက်ရုံသာ (SSH မသုံးဘဲ local disk/mount ၂ ခုကြား sync)
+rsync -a /srv/data/ /mnt/usb_backup/data/
+```
 
 ### 12.2.9 Further `rsync` Topics <SectionRef section="12.2.9" />
 
-Host အများအပြားသို့ တူညီသော ဖိုင်အစုကို ဖြန့်ဝေရန် **batch mode** (`--write-batch` / `--read-batch`) သည် interrupted transfer များကို resume လုပ်နိုင်ပြီး အလွန်မြန်ဆန်သည်။ ထို့အပြင် cloud storage (ဥပမာ S3) ကို mount ချိတ်ပြီး `rsync --delete` ဖြင့် periodic backup စနစ် တည်ဆောက်နိုင်သည်။
+Host အများအပြားသို့ တူညီသော diff ကို ဖြန့်ဝေလိုပါက **batch mode** ကို သုံးနိုင်သည် — ပထမတစ်ကြိမ် diff ကို ဖိုင်အဖြစ် ထုတ်ယူပြီး ကျန် host များသို့ ပြန် replay လုပ်ခြင်းဖြစ်၍ interrupted transfer များကို resume လုပ်နိုင်ပြီး server load သက်သာသည်-
+
+```sh
+# Host A နှင့် နှိုင်းယှဉ်၍ batch diff ဖိုင် (update_batch + update_batch.sh) ထုတ်ယူခြင်း
+rsync -a --write-batch=/tmp/update_batch /srv/release/ hostA:/srv/app/
+
+# တူညီသော batch ကို Host B သို့ ပြန် apply လုပ်ခြင်း
+rsync -a --read-batch=/tmp/update_batch hostB:/srv/app/
+```
+
+ထို့အပြင် cloud storage (ဥပမာ FUSE ဖြင့် mount ချိတ်ထားသော S3) သို့မဟုတ် NAS ပေါ်သို့ `rsync -a --delete` ဖြင့် periodic backup စနစ် တည်ဆောက်နိုင်သည်။ အသေးစိတ် flags အားလုံးအတွက် `rsync --help` နှင့် `man 1 rsync` တွင် ကြည့်ရှုနိုင်သည်။
 
 ---
 
 ## 12.3 Introduction to File Sharing <SectionRef section="12.3" />
 
-File transfer (`scp`, `rsync`) သည် ဖိုင်ကို ကူးယူခြင်းဖြစ်ပြီး **File sharing** သည် remote machine ပေါ်ရှိ directory ကို မိမိ Linux directory tree ပေါ် တိုက်ရိုက် **mount ချိတ်၍** local ဖိုင်ကဲ့သို့ သုံးစွဲခြင်း ဖြစ်သည်။
+File transfer (`scp`, `rsync`) သည် ဖိုင်၏ copy တစ်စုံကို အခြားစက်သို့ ပို့ပေးခြင်းဖြစ်ပြီး **File sharing** သည် remote machine ပေါ်ရှိ directory ကို မိမိ Linux directory tree (ဥပမာ `/mnt/nas`) ပေါ် တိုက်ရိုက် **mount ချိတ်၍** local ဖိုင်ကဲ့သို့ `open()`, `read()`, `write()` လုပ်သုံးခြင်း ဖြစ်သည်။
 
 <Chapter12HeroScenes />
 
 ### 12.3.1 File Sharing Usage and Performance <SectionRef section="12.3.1" />
 
-Network file sharing ကို မသုံးမီ **"ဘာကြောင့် သုံးချင်တာလဲ"** ကို အမြဲမေးရမည်။ Traditional Unix တွင် centralized storage နှင့် multi-machine convenience အတွက် သုံးခဲ့ကြသော်လည်း network storage သည် local disk ထက် performance နှေးသည်-
+Network file sharing ကို မသုံးမီ **"ဘာကြောင့် network mount လိုတာလဲ"** ဟု အမြဲမေးရမည်။ Traditional Unix တွင် centralized home directories နှင့် storage ချွေတာရန် သုံးခဲ့ကြသော်လည်း network storage သည် local NVMe/SSD ထက် အမြဲတမ်း latency ပိုများသည်-
 
-- **Sequential streaming (အဆင်ပြေ):** Video/audio streaming နှင့် large archive read များသည် predictable ဖြစ်၍ server/client က data ကို ကြိုတင် prefetch/buffer လုပ်နိုင်သဖြင့် အဆင်ပြေသည်။
-- **Random small-file access (နှေးကွေး):** Software compilation, Git repos, video editing ကဲ့သို့ ဖိုင်သေးများစွာကို random ဖွင့်ဖတ်ရသည့်အခါ ဖိုင်အသစ်တိုင်းအတွက် **network latency** (request decode → disk lookup → reply) ကို CPU က ထိုင်စောင့်နေရသဖြင့် **local storage တွင်သာ ထားသင့်သည်**။
+- **Sequential streaming (အဆင်ပြေ — Throughput-bound):** Video/audio streaming, large ISO/archive read များသည် access pattern ကြိုတင်ခန့်မှန်းနိုင် (predictable) သဖြင့် server နှင့် kernel client က data ကို ကြိုတင် prefetch/buffer (read-ahead) လုပ်ထားနိုင်သည်။
+- **Random small-file access (နှေးကွေး — Latency-bound):** Software compilation (`gcc`/`make`), Git repositories, `node_modules`, video editing ကဲ့သို့ ဖိုင်သေးထောင်ချီကို random ဖွင့်ဖတ်ရသည့်အခါ ဖိုင်အသစ်တိုင်းအတွက် **network RTT latency** (`open` request → server decode → disk lookup → reply) ကို CPU က ထိုင်စောင့်နေရသည်။ ဥပမာ 10 ms RTT ရှိသော network ပေါ်တွင် ဖိုင် 500 ဖိုင်ကို sequential metadata lookup လုပ်ရုံဖြင့် 5 စက္ကန့်ကျော် ကုန်သွားမည်။ ထို့ကြောင့် codebases နှင့် build directories များကို **local disk တွင်သာ ထားသင့်သည်**။
 
 <LatencyVsThroughput />
 
 ### 12.3.2 File Sharing Security <SectionRef section="12.3.2" />
 
-Traditional file sharing protocols များသည် security ကို ဦးစားပေးတည်ဆောက်ခဲ့ခြင်း မဟုတ်ပါ။ မယုံကြည်ရသော network ပေါ်တွင် share လုပ်မည်ဆိုပါက အချက် ၂ ချက် လိုအပ်သည်-
+Traditional file sharing protocols (SMB1, NFSv3) များသည် ယုံကြည်ရသော office LAN အတွင်းသာ သုံးရန် ဒီဇိုင်းဆွဲခဲ့သဖြင့် security ကို ဦးစားမပေးခဲ့ပါ။ မယုံကြည်ရသော network ပေါ်တွင် share လုပ်မည်ဆိုပါက အချက် ၂ ချက် မဖြစ်မနေ လိုအပ်သည်-
 
-1. **Authentication & Authorization:** ခွင့်ပြုထားသူသာ ဝင်နိုင်ပြီး server သည်လည်း အစစ်အမှန်ဖြစ်ကြောင်း အတည်ပြုခြင်း။
-2. **Encryption:** Network wire ပေါ်ဖြတ်သန်းစဉ် ဖိုင် data များကို မခိုးယူနိုင်အောင် ကာကွယ်ခြင်း။
+1. **Authentication & Authorization:** ခွင့်ပြုထားသော user/host သာ ဝင်နိုင်ပြီး client ဘက်ကလည်း ချိတ်နေသည့် server သည် အစစ်အမှန်ဖြစ်ကြောင်း အတည်ပြုခြင်း။
+2. **Encryption in Transit:** Network wire ပေါ်ဖြတ်သန်းစဉ် packet sniffer ဖြင့် ဖိုင် data နှင့် credentials များကို မခိုးယူနိုင်အောင် ကာကွယ်ခြင်း။
 
-Protocol ကိုယ်တိုင်တွင် security အားနည်းပါက အောက်လွှာတွင် **stunnel**, **IPsec**, သို့မဟုတ် **VPN** ဖြင့် ထပ်မံကာကွယ်နိုင်သည်။
+Protocol ကိုယ်တိုင်တွင် encryption မပါပါက အောက်လွှာတွင် **stunnel**, **IPsec**, သို့မဟုတ် **WireGuard/VPN** ဖြင့် tunnel ထပ်အုပ်၍ ကာကွယ်နိုင်သည်။
+
+### Security Pitfalls & Production Hardening (Threat → Control)
+
+Production Linux environment (Rocky Linux 9/10) တွင် file transfer နှင့် file sharing ကြောင့် ဖြစ်တတ်သော အမှန်တကယ် breach patterns နှင့် hardened defaults များမှာ-
+
+| Real Attack / Breach Pattern | Dangerous Default / Mistake | Hardened Production Control |
+|---|---|---|
+| **Plaintext SMB sniffing & NetBIOS spoofing (Responder)** | SMB1/SMB2 (`NT1`) ဖွင့်ထားခြင်း၊ `smb encrypt` မထည့်ခြင်း၊ legacy `nmb` (UDP 137/138) ဖွင့်ထားခြင်း | `server min protocol = SMB3`, `smb encrypt = required`, `systemctl disable --now nmb` (TCP 445 `smb` သာသုံး) |
+| **Anonymous SMB write / ransomware spread** | `writable = yes` နှင့် `guest ok = yes` တွဲဖွင့်ခြင်း | `guest ok = no`, `valid users = @group`, `interfaces` + `bind interfaces only = yes` |
+| **CIFS password leak in `ps aux` / history** | `mount -t cifs ... -o user=alice,pass=Secret123` | `credentials=/root/.smbcreds` (`chmod 600`), `vers=3.0,seal` |
+| **NFS `no_root_squash` Privilege Escalation** | `/etc/exports` တွင် `*(rw,no_root_squash)` ထားခြင်း — compromised client ၏ root က SUID-root binary တင်ပြီး server ပေါ်တွင် root ရယူနိုင် | Subnet CIDR ကန့်သတ် (`10.10.20.0/24`), **`root_squash`** (default) အမြဲထား, **NFSv4.2** (TCP 2049 only) + `sec=krb5p` |
+| **Unintended `rsync --delete` data wipe** | Trailing slash `dir/` + `--delete` ကို dry-run မလုပ်ဘဲ run ခြင်း | အမြဲ `rsync -nva --delete` အရင်စစ် + `--backup --backup-dir=...` |
+| **Unintended HTTP file exposure** | `python3 -m http.server 8000` (binds `0.0.0.0`) | Loopback/local lab တွင် `--bind 127.0.0.1 --directory ...` သာသုံး |
+| **SELinux bypass via `setenforce 0`** | Share access denial ဖြစ်ချိန် SELinux တစ်ခုလုံး ပိတ်ပစ်ခြင်း | Scoped contexts & booleans သာသုံး: `samba_share_t`, `setsebool -P samba_enable_home_dirs on`, `use_nfs_home_dirs on` |
 
 ---
 
 ## 12.4 Sharing Files with Samba <SectionRef section="12.4" />
 
-Linux နှင့် Windows (နှင့် macOS) စက်များကြား Windows standard **SMB (Server Message Block)** protocol ဖြင့် files နှင့် printers မျှဝေရန် Unix ၏ standard suite မှာ <TermTooltip term="Samba" meaningMy="Linux ပေါ်တွင် Windows SMB/CIFS file နှင့် printer sharing server (smbd/nmbd) နှင့် client (smbclient) ပံ့ပိုးပေးသော software suite" sectionRef="12.4" /> ဖြစ်သည်။ Samba server တည်ဆောက်ပုံ ၄ ဆင့်- (1) `smb.conf` ဖန်တီး → (2) File share sections ထည့် → (3) Printer share sections ထည့် → (4) `nmbd` နှင့် `smbd` daemons စတင်။
+Linux နှင့် Windows (နှင့် macOS) စက်များကြား Windows standard **SMB (Server Message Block)** protocol ဖြင့် files နှင့် printers မျှဝေရန် Unix ၏ standard suite မှာ <TermTooltip term="Samba" meaningMy="Linux ပေါ်တွင် Windows SMB/CIFS file နှင့် printer sharing server (smbd) နှင့် client (smbclient) ပံ့ပိုးပေးသော software suite" sectionRef="12.4" /> ဖြစ်သည်။ Samba server တည်ဆောက်ပုံ အဆင့် ၄ ဆင့်- (1) `/etc/samba/smb.conf` ဖန်တီး/ပြင်ဆင် → (2) File share sections ထည့် → (3) လိုအပ်လျှင် Printer share sections ထည့် → (4) Samba daemon (`smb`) စတင်၍ `testparm` ဖြင့် စစ်ဆေး။
 
 ### 12.4.1 Server Configuration <SectionRef section="12.4.1" />
 
-Samba ၏ အဓိက config ဖိုင်မှာ `/etc/samba/smb.conf` ဖြစ်ပြီး XDG/INI ပုံစံ `[section]` များဖြင့် ရေးသားသည်-
+Samba ၏ အဓိက config ဖိုင်မှာ `/etc/samba/smb.conf` ဖြစ်ပြီး systemd unit များကဲ့သို့ XDG/INI ပုံစံ `[section]` များဖြင့် ရေးသားသည်-
 
 ```ini
 [global]
-netbios name = ROCKY-SRV
-server string = My server via Samba
-workgroup = MYNETWORK
+    netbios name = ROCKY-SRV
+    server string = Rocky File Server via Samba
+    workgroup = MYNETWORK
+    # Production SMB3 hardening (Rocky Linux 9/10)
+    server min protocol = SMB3
+    smb encrypt = required
 ```
 
 - **`netbios name`:** SMB network ပေါ်တွင် မြင်ရမည့် server အမည် (မထည့်ပါက Unix hostname ကို သုံးသည်)။
-- **`server string`:** Server description အတို (default မှာ Samba version)။
+- **`server string`:** Server description အတို (default မှာ Samba version ဖြစ်၍ version fingerprint မပေါ်စေရန် ပြောင်းထားသင့်)။
 - **`workgroup`:** Windows workgroup သို့ domain အမည်။
+- **`server min protocol = SMB3` & `smb encrypt = required`:** <TermTooltip term="SMB3 encryption" meaningMy="SMB version 3 တွင် ပါဝင်သော wire-level encryption ဖြစ်ပြီး plaintext SMB1/SMB2 downgrade နှင့် packet sniffing ကို တားဆီးပေးသည်" sectionRef="12.4.2" /> ကို မဖြစ်မနေ enforce လုပ်သဖြင့် legacy SMB1 (WannaCry/EternalBlue vector) နှင့် plaintext traffic ကို ပိတ်ပေးသည်။
 
 ### 12.4.2 Server Access Control <SectionRef section="12.4.2" />
 
-`[global]` သို့ share section အတွင်း access control parameters များ သတ်မှတ်နိုင်သည်-
+`[global]` သို့မဟုတ် individual share section အတွင်း access control parameters များ သတ်မှတ်၍ network နှင့် user level ကန့်သတ်နိုင်သည်-
 
-- **`interfaces` & `bind interfaces only = yes`:** သတ်မှတ်ထားသော subnet (`10.23.2.0/255.255.255.0`) သို့ NIC (`enp0s31f6`) ပေါ်မှသာ connections လက်ခံစေခြင်း။
-- **`valid users = jruser, bill`:** ဝင်ခွင့်ရှိသော users စာရင်း ကန့်သတ်ခြင်း။
-- **`guest ok = yes/no`:** Anonymous access ခွင့်ပြု/ပိတ် (private trusted LAN တွင်သာ သတိထားသုံးရမည်)။
-- **`browseable = yes/no`:** Network browser တွင် share အမည် မြင်/မမြင် ထိန်းချုပ်ခြင်း (`no` ထားလျှင်လည်း share name အတိအကျသိသူက တိုက်ရိုက်ဝင်နိုင်သည်)။
+```ini
+[global]
+    interfaces = lo enp0s31f6 10.23.2.0/24
+    bind interfaces only = yes
+    map to guest = never
+```
+
+- **`interfaces` & `bind interfaces only = yes`:** သတ်မှတ်ထားသော NIC (`enp0s31f6`) သို့ subnet (`10.23.2.0/24`) ပေါ်မှ တိုက်ရိုက်ချိတ်ဆက်သော စက်များကိုသာ လက်ခံစေခြင်း (`lo` ထည့်ထားခြင်းဖြင့် local `smbclient` စမ်းသပ်မှု အဆင်ပြေသည်)။
+- **`valid users = jruser, @ops`:** ဝင်ခွင့်ရှိသော users သို့ `@group` စာရင်း ကန့်သတ်ခြင်း။
+- **`guest ok = no`:** Anonymous access ပိတ်ထားခြင်း (private trusted LAN ရှိ read-only share တွင်သာ `yes` ကို ချွင်းချက်အဖြစ် စဉ်းစားရမည်)။
+- **`browseable = yes/no`:** Network browser တွင် share အမည် မြင်/မမြင် ထိန်းချုပ်ခြင်း (`no` ထားလျှင်လည်း share name အတိအကျသိသူက တိုက်ရိုက်ချိတ်နိုင်သဖြင့် security control အစစ်မဟုတ် — `valid users` ဖြင့်သာ ထိန်းရမည်)။
 
 ### 12.4.3 Passwords <SectionRef section="12.4.3" />
 
-Linux password hashing (`/etc/shadow`) နှင့် Windows SMB auth မတူညီသောကြောင့် Samba သည် ကိုယ်ပိုင် **TDB (Trivial Database)** backend (`tdbsam`) ကို သုံးသည်-
+Linux password hashing (`/etc/shadow`) နှင့် Windows SMB authentication hash မတူညီသောကြောင့် Samba သည် ကိုယ်ပိုင် **TDB (Trivial Database)** backend (`tdbsam`) ကို သုံးသည်-
 
 ```ini
-security = user
-passdb backend = tdbsam
-obey pam restrictions = yes
+[global]
+    security = user
+    passdb backend = tdbsam
+    obey pam restrictions = yes
+    unix password sync = no
 ```
 
-- **User management (`smbpasswd`):** Linux system တွင် ရှိပြီးသား username အတွက် Samba password ထည့်ရန် `sudo smbpasswd -a username`, ဖျက်ရန် `-x`, ခေတ္တပိတ်ရန် `-d`, ပြန်ဖွင့်ရန် `-e`, password ပြောင်းရန် `smbpasswd username` သုံးရသည်။
-- **`unix password sync = yes` သတိထားရန်:** ဤ option ဖွင့်ထားပါက `smbpasswd` ပြောင်းတိုင်း user ၏ Linux login password ကိုပါ ပြောင်းပစ်သဖြင့် Linux login မဝင်နိုင်ဖြစ်တတ်သည်။
+Samba user များကို `smbpasswd` ဖြင့် စီမံရပြီး ထည့်သွင်းမည့် username သည် Linux system (`/etc/passwd`) တွင် ရှိပြီးသား ဖြစ်ရမည်-
+
+```sh
+sudo smbpasswd -a alice     # ရှိပြီးသား Linux user `alice` ကို Samba tdbsam DB ထဲ ထည့် (password ၂ ကြိမ်ရိုက်ရ)
+sudo pdbedit -L -v          # လက်ရှိ Samba users စာရင်း စစ်ဆေးရန်
+sudo smbpasswd -d alice     # ခေတ္တပိတ် (disable)
+sudo smbpasswd -e alice     # ပြန်ဖွင့် (enable)
+sudo smbpasswd -x alice     # Samba DB မှ ဖျက် (delete)
+sudo smbpasswd alice        # Password ပြောင်းရန် (normal user သည် မိမိအတွက် `smbpasswd` ဟုသာ ရိုက်နိုင်)
+```
+
+- **`unix password sync = yes` သတိထားရန်:** တချို့ distribution packages များတွင် default ဖွင့်ထားတတ်သည်။ ၎င်းဖွင့်ထားပါက user က `smbpasswd` ပြောင်းတိုင်း Linux login password ကိုပါ ပြောင်းပစ်သဖြင့် Linux SSH/console login ဝင်မရဖြစ်တတ်သည်။ Production တွင် `unix password sync = no` ထားခြင်းက ပိုဘေးကင်းသည်။
 
 ### 12.4.4 Manual Server Startup <SectionRef section="12.4.4" />
 
-Samba တွင် daemon ၂ ခု ရှိသည် — **`nmbd`** (NetBIOS name server) နှင့် **`smbd`** (file/print share requests ကိုင်တွယ်သူ) ဖြစ်သည်။ Source မှ သွင်းပါက `nmbd -D -s smb.conf` / `smbd -D -s smb.conf` ဖြင့် run ပြီး `HUP` signal ဖြင့် reload လုပ်နိုင်သော်လည်း Rocky Linux တွင် **`systemd` (`systemctl enable --now smb nmb`)** ဖြင့် စီမံခြင်းက အကောင်းဆုံးဖြစ်သည်။
+Samba တွင် daemon ၂ ခု ရှိသည် — **`smbd`** (TCP 445 ပေါ်တွင် file/print share requests များကို ကိုင်တွယ်သူ) နှင့် **`nmbd`** (UDP 137/138 legacy NetBIOS name server) ဖြစ်သည်။ Source မှ compile သွင်းထားသော ရှေးစနစ်များတွင် `nmbd -D -s /etc/samba/smb.conf` / `smbd -D -s /etc/samba/smb.conf` (`-D` = daemon mode) ဖြင့် run ပြီး `kill -HUP <pid>` ဖြင့် reload လုပ်ခဲ့ကြသည်။
+
+သို့သော် **Rocky Linux 9/10** တွင် `systemd` ဖြင့် စီမံရပြီး modern SMB3 သည် DNS + TCP port 445 ဖြင့် တိုက်ရိုက်အလုပ်လုပ်သဖြင့် **legacy NetBIOS `nmb` ကို မဖွင့်ဘဲ `smb` တစ်ခုတည်းကိုသာ enable လုပ်ခြင်း** က security best practice ဖြစ်သည်-
+
+```sh
+sudo systemctl enable --now smb          # TCP 445 SMB3 service စတင်
+sudo systemctl disable --now nmb         # Legacy NetBIOS broadcast (UDP 137/138) ပိတ်ထား
+sudo systemctl reload smb                # smb.conf ပြင်ပြီးနောက် connection မပြတ်ဘဲ reload
+sudo ss -tlnp | grep smbd                # TCP 445 နားထောင်နေကြောင်း စစ်ဆေး
+
+# Expected output:
+# LISTEN 0  50  10.23.2.10:445  0.0.0.0:*  users:(("smbd",pid=2144,fd=31))
+```
 
 ### 12.4.5 Diagnostics and Logfiles <SectionRef section="12.4.5" />
 
-Startup error များ command line တွင် ပေါ်သော်လည်း runtime diagnostic logs များကို `/var/log/samba/log.smbd`, `/var/log/samba/log.nmbd` နှင့် client တစ်ခုချင်းစီအတွက် သီးခြား logs များတွင် စစ်ဆေးရသည်။
+`smb.conf` ကို ပြင်ဆင်ပြီးတိုင်း `smb` ကို reload မလုပ်မီ **`testparm -s`** ဖြင့် syntax error နှင့် effective parameters များကို အမြဲစစ်ဆေးရသည်-
+
+```sh
+testparm -s /etc/samba/smb.conf
+# Expected output:
+# Load smb config files from /etc/samba/smb.conf
+# Loaded services file OK.
+# Weak crypto is allowed by GnuTLS (e.g. NTLM as a compatibility fallback)
+# Server role: ROLE_STANDALONE
+```
+
+Runtime errors နှင့် client connection ပြဿနာများကို အောက်ပါ command နှင့် log ဖိုင်များတွင် စစ်ဆေးရသည်-
+
+```sh
+sudo smbstatus                           # လက်ရှိချိတ်ထားသော clients, SMB protocol version နှင့် encryption စစ်ရန်
+sudo tail -n 30 /var/log/samba/log.smbd  # smbd runtime diagnostic log (client တစ်ခုချင်းစီအတွက် log.<client> လည်းရှိ)
+sudo journalctl -u smb --since "10 min ago"
+```
 
 ### 12.4.6 File Share Configuration <SectionRef section="12.4.6" />
 
-Directory တစ်ခုကို SMB client များထံ export လုပ်ရန် `[label]` section ထည့်ရေးရသည်-
+Directory တစ်ခုကို SMB clients များထံ export လုပ်ရန် `[label]` section ထည့်ရေးရသည်-
 
 ```ini
 [mydocuments]
-path = /srv/samba/docs
-comment = Team documents
-guest ok = no
-writable = yes
-printable = no
-veto files = /*.o/bin/
+    path = /srv/samba/docs
+    comment = Team documents
+    valid users = @ops
+    guest ok = no
+    writable = yes
+    printable = no
+    create mask = 0660
+    directory mask = 0770
+    veto files = /*.o/bin/
 ```
 
-- **`writable = yes`** (read-write share) တွင် **`guest ok = yes`** (`public = yes`) ကို **လုံးဝ တွဲမဖွင့်ပါနှင့်**။
-- **`veto files = /*.o/bin/`:** Pattern တစ်ခုချင်းစီကို `/` ဖြင့် ညှပ်ရေး၍ export မလုပ်လိုသော ဖိုင်/folder များကို ပိတ်ထားနိုင်သည်။
+- **`writable = yes` + `guest ok = yes` လုံးဝ တွဲမဖွင့်ပါနှင့်:** Read-write share တွင် anonymous guest access (`guest ok = yes` သို့ synonym `public = yes`) ဖွင့်မိပါက ကွန်ရက်ပေါ်ရှိ မည်သူမဆို malware တင်ခြင်း၊ ဖိုင်အားလုံး ဖျက်ခြင်း လုပ်နိုင်သွားမည်။
+- **`printable = no`:** Directory share တွင် printer မဟုတ်ကြောင်း အတိအကျ ပိတ်ထားရသည်။
+- **`veto files = /*.o/bin/`:** Export မလုပ်လိုသော ဖိုင်/folder pattern တစ်ခုချင်းစီကို `/` ဖြင့် ညှပ်ရေး၍ clients များ မမြင်ရ/မဝင်နိုင်အောင် ပိတ်ထားနိုင်သည်။
 
 ### 12.4.7 Home Directories <SectionRef section="12.4.7" />
 
-`[homes]` section သည် login ဝင်လာသော user ၏ `/etc/passwd` home directory ကို အလိုအလျောက် export လုပ်ပေးသည် (`browseable = no`, `writable = yes`)။ Linux home မဟုတ်ဘဲ သီးခြားနေရာ သုံးလိုပါက `path = /u/%S` (`%S` = current username) ဟု substitution သုံးနိုင်သည်။
+`[homes]` သည် special section ဖြစ်ပြီး login ဝင်လာသော user ၏ `/etc/passwd` home directory ကို အလိုအလျောက် export လုပ်ပေးသည်-
+
+```ini
+[homes]
+    comment = Home Directories
+    browseable = no
+    writable = yes
+    valid users = %S
+    # Linux home မဟုတ်ဘဲ သီးခြားနေရာ သုံးလိုပါက %S (current username) ဖြင့် အစားထိုးနိုင်:
+    # path = /u/%S
+```
+
+- `browseable = no` ထားခြင်းဖြင့် အခြား user များ၏ share စာရင်းတွင် `[homes]` မပေါ်စေဘဲ login ဝင်သူက မိမိ username share (`\\SERVER\alice`) ကိုသာ မြင်ရမည်။
+- Rocky Linux 9/10 တွင် SELinux enforcing ဖြစ်နေသဖြင့် `[homes]` အလုပ်လုပ်ရန် `sudo setsebool -P samba_enable_home_dirs on` ဖွင့်ပေးရန် လိုအပ်သည်။
 
 ### 12.4.8 Printer Sharing <SectionRef section="12.4.8" />
 
-CUPS printing system နှင့် ချိတ်ဆက်၍ Windows clients များသို့ printer မျှဝေရန် `[printers]` section တွင် `printing = CUPS`, `path = cups`, `printable = yes`, `writable = no` ဟု သတ်မှတ်ရသည်။
+CUPS printing system နှင့် ချိတ်ဆက်၍ Windows clients များသို့ printer မျှဝေရန် `[printers]` section ကို အောက်ပါအတိုင်း သတ်မှတ်ရသည်-
+
+```ini
+[printers]
+    comment = All Printers
+    browseable = yes
+    printing = CUPS
+    path = /var/spool/samba
+    printable = yes
+    writable = no
+```
+
+- `printable = yes` နှင့် `writable = no` ကို တွဲသတ်မှတ်ရပြီး Samba package သည် CUPS library နှင့် link လုပ်ထားရမည် (Rocky Linux ၏ `samba` package တွင် ပါဝင်ပြီးဖြစ်)။ စာအုပ် §12.4.8 တွင် `path = cups` ဟု ဖော်ပြထားသော်လည်း Rocky Linux တွင် spool directory `/var/spool/samba` (mode `1777`) ကို သုံးလေ့ရှိသည်။
 
 ### 12.4.9 The Samba Client <SectionRef section="12.4.9" />
 
 Linux မှ Windows/Samba server ရှိ shares များကို ဝင်သုံးရန် နည်းလမ်း ၂ မျိုး ရှိသည်-
 
-1. **`smbclient` (FTP-style casual access):**
-   - Shares စာရင်းကြည့်ရန် (`Disk`, `Printer`, `IPC$`): `smbclient -L -U username SERVER`
-   - Interactive ဝင်ရန်: `smbclient -U username '\\SERVER\sharename'` → `smb: \>` prompt တွင် `get`, `put`, `cd`, `lcd`, `pwd`, `!ls`, `!pwd`, `help` တို့ကို သုံးနိုင်သည်။
-2. **CIFS Kernel Mount (Local directory လို တိုက်ရိုက်သုံးရန်):**
-   - `mount -t cifs //SERVER/sharename /mnt/win -o user=username,pass=password` (စာအုပ်တွင် `SERVER:sharename` ပုံစံကိုလည်း ဖော်ပြထားပြီး Rocky Linux တွင် `cifs-utils` package လိုအပ်သည်)။
+#### 1) `smbclient` (FTP-style casual access & share discovery)
+
+```sh
+# Server ပေါ်ရှိ shares စာရင်းကြည့်ခြင်း (-L = list, -U = username)
+smbclient -L //SERVER -U alice
+
+# Expected output:
+# Sharename       Type      Comment
+# ---------       ----      -------
+# Software        Disk      Software distribution
+# IPC$            IPC       IPC Service (remote management only — mount မလုပ်ရ)
+# Printer1        Printer   Room 231A
+```
+
+Interactive file transfer အတွက် share ထဲ တိုက်ရိုက်ဝင်နိုင်သည်-
+
+```sh
+smbclient -U alice '//SERVER/Software'
+# smb: \> ls             # remote directory ကြည့်
+# smb: \> get report.pdf # remote -> local download
+# smb: \> put notes.txt  # local -> remote upload
+# smb: \> lcd /tmp       # local directory ပြောင်း
+# smb: \> !ls            # local shell command run
+# smb: \> help           # command အားလုံးကြည့်
+```
+
+#### 2) CIFS Kernel Mount (Local directory လို တိုက်ရိုက်သုံးခြင်း)
+
+စာအုပ်တွင် `mount -t cifs SERVER:sharename /mnt/win -o user=username,pass=password` ဟု အခြေခံ syntax ပြထားသော်လည်း **production တွင် `-o pass=...` ကို command line ၌ ဘယ်တော့မှ မရေးရပါ** (အခြား user များက `ps aux` ဖြင့် password ကို မြင်နိုင်ပြီး shell history ထဲ ကျန်ခဲ့မည်)။ Rocky Linux 9/10 (`cifs-utils` package) တွင် `0600` credentials ဖိုင်နှင့် SMB3 encryption (`vers=3.0,seal`) ကို သုံးရသည်-
+
+```sh
+# 1) Root-only credentials ဖိုင် ဖန်တီးခြင်း
+cat <<'EOF' | sudo tee /root/.smbcreds >/dev/null
+username=alice
+password=StrongLabPassword
+EOF
+sudo chmod 600 /root/.smbcreds
+
+# 2) Encrypted SMB3 mount ချိတ်ခြင်း (seal = SMB3 packet encryption)
+sudo mount -t cifs //SERVER/Software /mnt/win \
+  -o credentials=/root/.smbcreds,vers=3.0,seal,uid=1000,gid=1000
+
+# 3) Mount နှင့် protocol version အတည်ပြုခြင်း
+findmnt -t cifs -o TARGET,SOURCE,OPTIONS
+```
 
 ---
 
 ## 12.5 SSHFS <SectionRef section="12.5" />
 
-Linux စက်အချင်းချင်း minimal setup ဖြင့် လုံခြုံစွာ ဖိုင်မျှဝေရန် <TermTooltip term="SSHFS" meaningMy="Remote host ၏ SSH/SFTP ချိတ်ဆက်မှုကို FUSE user-space filesystem အဖြစ် local mountpoint ပေါ် တင်ပေးသော tool" sectionRef="12.5" /> သည် အလွယ်ကူဆုံးဖြစ်သည်။
+Linux စက်အချင်းချင်း server config ရှုပ်ရှုပ်ထွေးထွေး မလုပ်ဘဲ လုံခြုံစွာ ဖိုင်မျှဝေရန် <TermTooltip term="SSHFS" meaningMy="Remote host ၏ SSH/SFTP ချိတ်ဆက်မှုကို FUSE user-space filesystem အဖြစ် local mountpoint ပေါ် တင်ပေးသော tool" sectionRef="12.5" /> သည် အလွယ်ကူဆုံးဖြစ်သည်။ Remote server ဘက်တွင် SSH နှင့် SFTP subsystem ဖွင့်ထားရုံသာ လိုအပ်သည်-
 
 ```sh
-sshfs username@host:/remote/dir /mnt/remote
-fusermount -u /mnt/remote   # regular user အနေဖြင့် unmount လုပ်နည်း (root သည် umount သုံးနိုင်)
+# Mount ချိတ်ခြင်း (regular user အနေဖြင့် run ခြင်းက ownership နှင့် security အကောင်းဆုံး)
+mkdir -p ~/mnt_remote
+sshfs -o reconnect,ServerAliveInterval=15 alice@app1.example.com:/srv/reports ~/mnt_remote
+
+# Mount အခြေအနေ စစ်ဆေးခြင်း
+findmnt -t fuse.sshfs
+# Expected output:
+# TARGET            SOURCE                            FSTYPE     OPTIONS
+# /home/alice/mnt_remote alice@app1.example.com:/srv/reports fuse.sshfs rw,nosuid,nodev,relatime
+
+# Regular user အနေဖြင့် unmount လုပ်နည်း (Rocky Linux 9/10 တွင် fusermount3 -u လည်းသုံးသည်)
+fusermount -u ~/mnt_remote      # သို့ fusermount3 -u ~/mnt_remote (root သည် umount သုံးနိုင်)
 ```
 
-- **အားသာချက်များ:** Remote host တွင် SFTP ဖွင့်ထားရုံသာ လိုအပ်သည် (setup မရှုပ်); SSH ချိတ်နိုင်သည့် မည်သည့် untrusted network ပေါ်တွင်မဆို encrypted အဖြစ် အလုပ်လုပ်သည်။
-- **အားနည်းချက်များ:** Encryption နှင့် user-space translation overhead ကြောင့် performance ကျသည်; multi-user setup အတွက် ကန့်သတ်ချက်ရှိသည်။
+- **`-o reconnect,ServerAliveInterval=15`:** Network ခဏပြတ်သွားလျှင် အလိုအလျောက် ပြန်ချိတ်ပေးပြီး stale hang မဖြစ်စေရန် keepalive ပို့သည်။
+- **အားသာချက်များ:** Setup အလွန်လွယ်ကူသည်; SSH ချိတ်နိုင်သည့် မည်သည့် untrusted network ပေါ်တွင်မဆို end-to-end encrypted အဖြစ် အလုပ်လုပ်သည်; root privilege မလိုပါ။
+- **အားနည်းချက်များ:** SSH encryption + FUSE user-space context switch overhead ကြောင့် high-throughput workloads တွင် performance ကျသည်; multi-user shared workstation setup အတွက် ကန့်သတ်ချက်ရှိသည်။
 
 ---
 
 ## 12.6 NFS <SectionRef section="12.6" />
 
-Unix/Linux အချင်းချင်းနှင့် NAS devices များအတွက် traditional standard file sharing protocol မှာ **NFS (Network File System)** ဖြစ်ပြီး TCP/UDP နှစ်မျိုးလုံး ပံ့ပိုးသည်။
+Unix/Linux အချင်းချင်းနှင့် NAS devices များအတွက် traditional standard file sharing protocol မှာ **NFS (Network File System)** ဖြစ်သည်။ ရှေး NFSv3 သည် UDP/TCP port များစွာ (`rpcbind` 111, `mountd`, `statd`, `lockd`) ဖွင့်ရ၍ firewall နှင့် security စီမံရခက်ခဲခဲ့သည်။ Rocky Linux 9/10 တွင် <TermTooltip term="NFSv4.2" meaningMy="TCP port 2049 တစ်ခုတည်းသုံး၍ legacy rpcbind/mountd မလိုအပ်ဘဲ stateful locking နှင့် SELinux labeled NFS ပံ့ပိုးသော ခေတ်မီ NFS version" sectionRef="12.6" /> ကို default သုံးသင့်သည်-
+
+### Server ဘက် Hardened Export (`/etc/exports`)
 
 ```sh
-sudo mount -t nfs server:/exported/dir /mnt/nas
+# /etc/exports — wildcard (*) နှင့် no_root_squash ကို လုံးဝ ရှောင်ပါ!
+# Format: <export_dir>  <allowed_cidr>(options)
+/srv/nfs/shared  10.10.20.0/24(rw,sync,root_squash,no_subtree_check)
 ```
 
-- **Security (`sec=`):** Default NFS security နည်းပါးပြီး LAN ငယ်များတွင် host-based access control သုံးကြကာ enterprise တွင် **Kerberos** authentication ဖြင့် တွဲသုံးရသည်။
-- **Automounting:** Boot တက်ချိန် network/NFS server မရသေး၍ boot hang မဖြစ်စေရန် အမှန်တကယ် ဝင်သုံးမှ mount ချိတ်ပေးသော **systemd automount unit** (ရှေး `automount`/`amd` အစား) ကို သုံးသင့်သည်။
-- **NFS Servers:** Server ဘက်တွင် `mountd`, `nfsd` daemons နှင့် `/etc/exports` ကို ပြင်ဆင်ရပြီး home/office များတွင် Linux-based NAS appliance သုံးခြင်းက RAID/backup စီမံရ ပိုလွယ်ကူသည်။
+- **`10.10.20.0/24`:** သတ်မှတ်ထားသော LAN subnet ကိုသာ ခွင့်ပြုခြင်း (`*` မထားရ)။
+- **`root_squash` (အရေးကြီးဆုံး security control):** <TermTooltip term="root_squash" meaningMy="NFS client ပေါ်ရှိ root (UID 0) requests များကို server ပေါ်တွင် unprivileged nobody user သို့ ပြောင်းပေး၍ privilege escalation ကို ကာကွယ်သော NFS export option" sectionRef="12.6" /> ဖြစ်သည်။ အကယ်၍ `no_root_squash` ဖွင့်ထားမိပါက compromised client ၏ root user သည် NFS share ပေါ်တွင် SUID-root binary ဖန်တီး၍ server ပေါ်၌ root privilege ရယူသွားနိုင်သည်။
+- **`sync`:** Disk ပေါ် တကယ်ရေးပြီးမှ client ကို ACK ပြန်ပေးသဖြင့် server crash ဖြစ်လျှင် data corruption ကာကွယ်သည်။
+
+```sh
+# Export table reload နှင့် verify လုပ်ခြင်း (Rocky Linux 9/10)
+sudo exportfs -rav
+sudo exportfs -v
+
+# Expected output:
+# /srv/nfs/shared  10.10.20.0/24(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,no_all_squash)
+
+# NFSv4-only firewall rule (TCP 2049 တစ်ခုတည်း — rpc-bind / mountd မလို!)
+sudo firewall-cmd --add-service=nfs --permanent && sudo firewall-cmd --reload
+```
+
+### Client ဘက် NFSv4.2 Mount & `systemd.automount`
+
+```sh
+# Manual NFSv4.2 mount (Kerberos ရှိသော enterprise တွင် sec=krb5p ထည့်၍ encryption+auth ဖွင့်ပါ)
+sudo mount -t nfs4 -o vers=4.2,proto=tcp,sec=sys 10.10.20.5:/srv/nfs/shared /mnt/nas
+
+# Mount အတည်ပြုခြင်း
+findmnt -t nfs4 -o TARGET,SOURCE,OPTIONS
+# Expected output:
+# TARGET    SOURCE                        FSTYPE OPTIONS
+# /mnt/nas  10.10.20.5:/srv/nfs/shared    nfs4   rw,relatime,vers=4.2,rsize=1048576,wsize=1048576,proto=tcp,sec=sys
+```
+
+**Boot Hang ကာကွယ်ရန် `systemd.automount`:** Boot တက်ချိန် NFS server မရသေးပါက static mount ကြောင့် boot hang ဖြစ်နိုင်သည်။ Brian Ward §12.6 အရ ရှေး `automount`/`amd` အစား `systemd` automount (`x-systemd.automount,_netdev,nofail` သို့ `.automount` unit) ကို သုံးခြင်းဖြင့် user/app က `/mnt/nas` ထဲ အမှန်တကယ် ဝင်သုံးချိန်မှသာ on-demand mount ချိတ်ပေးပြီး idle ဖြစ်လျှင် ပြန်ဖြုတ်ပေးနိုင်သည်။
+
+*(Home/small office များအတွက် စာအုပ်တွင် Linux-based NAS appliance ဝယ်သုံးခြင်းက RAID နှင့် cloud backup ပါ တစ်ပါတည်း စီမံရလွယ်ကြောင်း မှတ်ချက်ပြုထားသည်။)*
 
 ---
 
 ## 12.7 Cloud Storage <SectionRef section="12.7" />
 
-AWS S3, Google Cloud Storage ကဲ့သို့ cloud storage များသည် local LAN storage ထက် နှေးသော်လည်း hardware maintenance နှင့် backup စိတ်ပူစရာမလိုသည့် အားသာချက်ရှိသည်။ ၎င်းတို့ကို Linux directory tree ပေါ် mount ချိတ်ရန် **FUSE (Filesystem in Userspace)** daemons များကို အသုံးပြုကြသည်။
+AWS S3, Google Cloud Storage, Cloudflare R2 ကဲ့သို့ object/cloud storage များသည် local LAN storage ထက် latency ပိုများသော်လည်း အားသာချက်ကြီး ၂ ခု ရှိသည် — (၁) hardware/disk maintenance လုံးဝစိတ်ပူစရာမလိုခြင်း၊ (၂) durability နှင့် replication ကို provider က တာဝန်ယူပေးခြင်း ဖြစ်သည်။
+
+Web console နှင့် REST API/CLI (`aws s3`, `rclone`) အပြင် cloud bucket များကို Linux directory tree ပေါ် mount ချိတ်ရန် <TermTooltip term="FUSE" meaningMy="Filesystem in Userspace — kernel module အသစ်မရေးဘဲ /dev/fuse မှတစ်ဆင့် user-space daemon က filesystem requests များကို ကိုင်တွယ်နိုင်စေသော Linux architecture" sectionRef="12.7" /> daemons (`s3fs`, `gcsfuse`, `rclone mount`) ကို အသုံးပြုကြသည်။
+
+**Mental Model — `/dev/fuse` တံတား:** App တစ်ခုက `/mnt/s3/report.csv` ကို `open()`/`read()` ခေါ်လိုက်သောအခါ Linux Kernel VFS သည် disk driver ဆီ မသွားဘဲ `/dev/fuse` character device မှတစ်ဆင့် user-space daemon (`s3fs` သို့ `sshfs`) ထံ request ပို့ပေးသည်။ Daemon က HTTPS/TLS API call ဖြင့် cloud မှ data ဆွဲယူပြီး `/dev/fuse` → VFS မှတစ်ဆင့် app ထံ ပြန်ပေးသည်။
+
+```sh
+# Rocky Linux 9/10 တွင် FUSE device နှင့် kernel network filesystems ပံ့ပိုးမှု စစ်ဆေးခြင်း
+ls -l /dev/fuse
+# Expected output:
+# crw-rw-rw-. 1 root root 10, 229 ... /dev/fuse
+
+grep -E 'fuse|nfs|cifs' /proc/filesystems
+# Expected output (loaded modules ပေါ်မူတည်၍):
+# nodev   fuse
+# nodev   fusectl
+# nodev   nfs4
+```
 
 <FuseRequestFlow />
 
@@ -285,55 +592,91 @@ AWS S3, Google Cloud Storage ကဲ့သို့ cloud storage များသ
 
 ## 12.8 The State of Network File Sharing <SectionRef section="12.8" />
 
-Brian Ward က ဤအခန်းကို အရေးကြီးသော architectural သုံးသပ်ချက်ဖြင့် နိဂုံးချုပ်ထားသည် — **"Linux/Unix တွင် universal standard network file sharing တစ်ခုတည်း ဘာကြောင့် မရှိသေးတာလဲ?"**
+Brian Ward က ဤအခန်းကို အရေးကြီးသော architectural သုံးသပ်ချက်ဖြင့် နိဂုံးချုပ်ထားသည် — **"Linux/Unix တွင် နေရာတိုင်းသုံးနိုင်သော universal standard network file sharing တစ်ခုတည်း ဘာကြောင့် မရှိသေးတာလဲ?"**
 
-- **AFS (Andrew File System) နှင့် Kerberos ကန့်သတ်ချက်:** AFS သည် security နှင့် scalability ကို ဖြေရှင်းရန် ကြိုးစားခဲ့သော်လည်း **Kerberos** server setup/maintenance ခက်ခဲသဖြင့် တက္ကသိုလ်ကြီးများနှင့် ဘဏ်ကြီးများတွင်သာ အောင်မြင်ပြီး small networks များက NFS/CIFS ကိုသာ ရွေးကြသည်။
-- **Kernel-Space Client ပြဿနာ:** NFS ကဲ့သို့ network filesystem client ကို kernel code ထဲ ရေးရခြင်းသည် authentication logic နှင့် ရှုပ်ထွေးသော network error handling များအတွက် မသင့်တော်ဘဲ developer base ကိုပါ ကျဉ်းမြောင်းစေသည်။
-- **User-Space FUSE + TLS အနာဂတ်:** Cloud storage ခေတ်တွင် Kerberos မလိုဘဲ **TLS** နှင့် **FUSE** user-space daemons များဖြင့် kernel ကို မမှီခိုဘဲ authentication, encryption, နှင့် filename translation များကို ပိုမိုပြောင်းလွယ်ပြင်လွယ် တည်ဆောက်နိုင်လာပြီဖြစ်သည်။
+1. **NFS နှင့် CIFS ၏ Trade-off:** NFS သည် Unix-native ဖြစ်သော်လည်း default security (`sec=sys`) အားနည်းပြီး encryption/Kerberos ထပ်တပ်ရန် အလုပ်ရှုပ်သည်။ SMB3/CIFS တွင် built-in encryption ပါသော်လည်း network storage ပြတ်တောက်ချိန် hang/performance issues များ ရှိနေဆဲဖြစ်သည်။
+2. **AFS (Andrew File System) နှင့် Kerberos ကန့်သတ်ချက်:** 1980s ကတည်းက AFS သည် security နှင့် global scalability ကို ဖြေရှင်းရန် ကြိုးစားခဲ့သော်လည်း **Kerberos** authentication server တည်ဆောက်/ထိန်းသိမ်းရန် ခက်ခဲသဖြင့် တက္ကသိုလ်ကြီးများနှင့် ဘဏ်ကြီးများတွင်သာ အောင်မြင်ခဲ့ပြီး small networks များက ရိုးရှင်းသော NFS/Samba ကိုသာ ရွေးကြသည်။
+3. **Kernel-Space Client ပြဿနာ:** NFS ကဲ့သို့ network filesystem client ကို kernel code ထဲ ရေးရခြင်းသည် complex authentication, TLS handshake, နှင့် network retry logic များအတွက် မသင့်တော်ဘဲ kernel crash risk များကာ developer base ကိုပါ ကျဉ်းမြောင်းစေသည်။
+4. **User-Space FUSE + TLS အနာဂတ်:** Cloud storage ခေတ်တွင် Kerberos server ကြီး မလိုဘဲ **TLS + OAuth/IAM tokens** နှင့် **FUSE** user-space daemons များဖြင့် kernel ကို မမှီခိုဘဲ authentication, encryption, caching, နှင့် filename translation များကို ပိုမိုလုံခြုံပြောင်းလွယ်ပြင်လွယ် တည်ဆောက်နိုင်လာပြီဖြစ်သည်။
 
-<BeyondBook title="Rocky Linux Tools & SELinux/Firewalld Awareness">
-Rocky Linux 9/10 တွင် `sudo dnf install -y rsync samba-client cifs-utils nfs-utils` ဖြင့် client utilities များ သွင်းနိုင်ပြီး Samba server run ပါက `firewall-cmd --add-service=samba --permanent` နှင့် SELinux booleans (`setsebool -P samba_enable_home_dirs on`) တို့ကိုပါ သတိပြုရမည်။ `python3 -m http.server 8000 --bind 127.0.0.1` ဟု `--bind 127.0.0.1` ထည့်ခြင်းဖြင့် loopback-only lab စမ်းသပ်မှုကို လုံခြုံစွာ ပြုလုပ်နိုင်သည်။
+<BeyondBook title="Rocky Linux 9/10 Packages, Firewalld & SELinux Booleans">
+Rocky Linux 9/10 တွင် client/server utilities များကို `sudo dnf install -y rsync samba samba-client cifs-utils nfs-utils fuse3` ဖြင့် သွင်းနိုင်သည်။
+- **Firewalld:** Samba အတွက် `firewall-cmd --add-service=samba --permanent` (TCP 445)၊ NFSv4.2 အတွက် `firewall-cmd --add-service=nfs --permanent` (TCP 2049 တစ်ခုတည်း — legacy `rpc-bind`/`mountd` မလို)။
+- **SELinux (Enforcing ကို မပိတ်ဘဲ scoped rules သုံးပါ):**
+  - Custom Samba share directory: `sudo semanage fcontext -a -t samba_share_t '/srv/samba(/.*)?' && sudo restorecon -Rv /srv/samba`
+  - Samba home dirs: `sudo setsebool -P samba_enable_home_dirs on`
+  - NFS home dirs: `sudo setsebool -P use_nfs_home_dirs on`
+  - Denial စစ်ရန်: `sudo ausearch -m avc -ts recent`
 </BeyondBook>
 
 ---
 
 ## 12.9 rsync Algorithm & Delta Transfer <SectionRef section="12.9" />
 
-`rsync` သည် ဖိုင်တစ်ခုလုံးကို နှိုင်းယှဉ်ပြီး အကုန်ပြန်ပို့ခြင်းမဟုတ်ပါ။ Destination တွင်ရှိပြီးသား ဖိုင်၏ block checksum များကို အသုံးပြု၍ source ဖိုင်၏ block များနှင့် ကိုက်ညီမှုကို ရှာသည်။ မတူသော block များကိုသာ ပို့သဖြင့် WAN ပေါ်တွင် data ပမာဏကို သိသိသာသာ လျှော့ချနိုင်သည်။ ဤနည်းလမ်းကို **delta transfer** ဟုခေါ်ပြီး ကြီးမားသော log ဖိုင် သို့မဟုတ် database dump များကို နေ့စဉ် backup လုပ်ရာတွင် အလွန်အသုံးဝင်သည်။
+`rsync` သည် ဖိုင်တစ်ခု ပြောင်းလဲသွားတိုင်း ဖိုင်တစ်ခုလုံးကို အစအဆုံး ပြန်ပို့ခြင်းမဟုတ်ပါ။ Destination တွင် ရှိပြီးသား ဖိုင်ကို fixed-size blocks များခွဲ၍ rolling checksum + strong hash တွက်ယူပြီး source ဖိုင်နှင့် နှိုင်းယှဉ်သည်။ မတူသော blocks များကိုသာ ကွန်ရက်ပေါ် ပို့သဖြင့် WAN ပေါ်တွင် data ပမာဏကို သိသိသာသာ လျှော့ချနိုင်သည်။ ဤနည်းလမ်းကို <TermTooltip term="delta transfer" meaningMy="ဖိုင်တစ်ခုလုံး ပြန်မပို့ဘဲ source နှင့် destination ကြား ကွာခြားသော data blocks များကိုသာ တွက်ချက်ပို့ဆောင်ပေးသော rsync algorithm" sectionRef="12.9" /> ဟုခေါ်ပြီး ကြီးမားသော log ဖိုင် သို့မဟုတ် database dump များကို နေ့စဉ် backup လုပ်ရာတွင် အလွန်အသုံးဝင်သည်။
 
-- `rsync -a --partial --append-verify src/ dest/` ကဲ့သို့သော ရွေးချယ်မှုများဖြင့် ကြီးမားသော ဖိုင်များကို ပြတ်တောက်မှုရှိသော်လည်း ပြန်လည်ဆက်လုပ်နိုင်သည်။
-- `--checksum` သည် size/mtime အစား content hash ကို နှိုင်းယှဉ်သဖြင့် ပိုမှန်ကန်သော်လည်း CPU ပိုကုန်သည်။
-- `--whole-file` သည် delta algorithm ကို ပိတ်ပြီး ဖိုင်တစ်ခုလုံးကို ပို့သည် — local disk များကြား ပိုမြန်နိုင်သည်။
-- `-H` (hard links), `-A` (ACLs), `-X` (xattrs), `-S` (sparse files) ကဲ့သို့သော option များသည် metadata နှင့် special file များကို ထိန်းသိမ်းရန် လိုအပ်သည်။
+```sh
+# ဖိုင်ကြီးများ network ပြတ်တောက်မှုခံနိုင်စေရန် resume + progress + metadata flags
+rsync -aHAX --partial --progress /srv/vm_images/ ops@dr-srv:/srv/vm_images/
+```
+
+- **`--partial` (သို့ `-P` = `--partial --progress`):** Network ပြတ်သွားလျှင် တစ်ဝက်ကူးထားသော ဖိုင်ကို မဖျက်ဘဲ နောက်တစ်ကြိမ် ဆက်ကူးနိုင်စေသည်။
+- **`--whole-file` (`-W`):** Delta algorithm ကို ပိတ်ပြီး ဖိုင်တစ်ခုလုံးကို တိုက်ရိုက်ပို့သည် — local disk ၂ ခုကြား sync လုပ်ချိန် `rsync` က default ဖွင့်ပေးပြီး CPU သက်သာ၍ ပိုမြန်သည်။
+- **`-H` (hard links), `-A` (ACLs), `-X` (SELinux xattrs), `-S` (sparse files):** `-a` ထဲ မပါသော extended metadata များကို ထိန်းသိမ်းလိုပါက ထပ်ပေါင်းထည့်ရသည်။
 
 ## 12.10 Backup Safety & Restore Drill <SectionRef section="12.10" />
 
-Backup တစ်ခုကို "run ပြီးပြီ" ဟု မှတ်ချင်ပါက restore ကို တကယ်စမ်းပြီးမှသာ မှတ်ပါ။ လုံခြုံသော workflow မှာ-
+Backup တစ်ခုကို "အလုပ်လုပ်နေပြီ" ဟု သတ်မှတ်နိုင်သည့် တစ်ခုတည်းသော သက်သေမှာ **restore ကို အမှန်တကယ် စမ်းသပ်အောင်မြင်ပြီးခြင်း (verified restore)** ဖြစ်သည်။ Production-grade workflow မှာ အဆင့် ၄ ဆင့် ဖြစ်သည်-
 
-1. **Dry-run:** `rsync -a --delete --dry-run --itemize-changes src/ /backup/` ဖြင့် ဘာဖိုင်များ ဖျက်ခံရမည်၊ ဘာဖိုင်များ ကူးမည်ကို အရင်စစ်ပါ။ `--delete` ကို မစမ်းမီ dry-run မဖြစ်မနေ လုပ်ပါ။
-2. **Snapshot/versioned backup:** `--backup --backup-dir=/backup/$(date +%F)` ဖြင့် ဖျက်ခံရသော ဖိုင်များကို သီးခြား directory ထဲ သိမ်းထားပါ။ ထိုသို့ထားခြင်းက "မှားဖျက်မိခြင်း" မှ ပြန်လည်ကယ်နိုင်စေသည်။
-3. **Restore drill:** သီးခြား directory တစ်ခုသို့ `rsync -a /backup/ /var/tmp/restore-test/` ဖြင့် ပြန်ကူးပြီး ဖိုင်အရေအတွက်၊ checksum နှင့် application start ကို စစ်ပါ။
-4. **Verification:** `find /backup -type f | wc -l`, `du -sh`, နှင့် sample ဖိုင်များ၏ `sha256sum` ကို source နှင့် နှိုင်းယှဉ်ပါ။
+1. **Dry-run with itemize:** `rsync -a --delete --dry-run --itemize-changes /srv/app/ /backup/latest/` ဖြင့် ဘာဖိုင်များ ဖျက်ခံရမည် (`*deleting`), ဘာဖိုင်များ ကူးမည် (`>f`) ကို အရင်စစ်ပါ။
+2. **Versioned / Hard-link snapshots (`--link-dest`):** မပြောင်းလဲသော ဖိုင်များကို disk space မပွားဘဲ ယခင် snapshot inode နှင့် hard link ချိတ်၍ နေ့စဉ် point-in-time snapshot ဖန်တီးပါ-
 
-Hard-link snapshot နည်းလမ်းကို သုံးပါက `rsync -a --delete --link-dest=/backup/latest src/ /backup/$(date +%F)/` ဖြင့် မပြောင်းလဲသော ဖိုင်များကို disk space မပွားဘဲ snapshot အသစ်တစ်ခု ဖန်တီးနိုင်သည်။ `--link-dest` သည် ယခင် snapshot ထဲရှိ တူညီသော ဖိုင်များကို hard link ပြန်ချိတ်ပေးသဖြင့် နေ့စဉ် full backup ထားသလို ပြန်လည်ကြည့်နိုင်ပြီး သိုလှောင်မှု ပမာဏကို သက်သာစေသည်။ ဤနည်းလမ်းကို နေ့စဉ် backup နှင့် လစဉ် archive နှစ်မျိုးလုံးအတွက် အသုံးပြုနိုင်သည်။ Restore လုပ်ရာတွင်လည်း လိုအပ်သော snapshot ကို ရွေးချယ်နိုင်သည်။ ထို့ကြောင့် နေ့စဉ် backup နှင့် ရေရှည် archive ကို သီးခြားစီ စီမံနိုင်သည်။ ဤအလေ့အကျင့်သည် disaster recovery အတွက် အလွန် အခြေခံအုတ်မြစ် ဖြစ်သည်။ Backup ၏ တစ်ခုတည်းသော တရားဝင် metric မှာ အမြဲ verified restore ဖြစ်သည်။
+```sh
+# နေ့စဉ် space-efficient snapshot (မပြောင်းသော ဖိုင်များ inode တူ hard link ဖြစ်မည်)
+rsync -a --delete --link-dest=/backup/day1 /srv/app/ /backup/day2/
 
-NFS/Samba share ကို backup destination အဖြစ် သုံးပါက network ပြတ်တောက်ချိန် partial file များ မကျန်စေရန် `--partial-dir` ကို share ပေါ်တွင် မထားဘဲ local disk တွင် ထားပါ။ Backup သည် application ကို ရပ်မထားဘဲ run ပါက database ကဲ့သို့သော stateful service များအတွက် application-consistent snapshot (ဥပမာ database dump) ကို အရင်ယူပါ။
+# Inode တူညီကြောင်း စစ်ဆေးခြင်း
+stat -c '%i %n' /backup/day1/app.conf /backup/day2/app.conf
+# Expected output (inode number တူနေမည်):
+# 524301 /backup/day1/app.conf
+# 524301 /backup/day2/app.conf
+```
+
+3. **Safety backup dir for deleted/overwritten files:** `--backup --backup-dir=/backup/trash-$(date +%F)` ဖြင့် မှားဖျက်မိသော ဖိုင်များကို ပြန်ကယ်နိုင်အောင် သီးခြားသိမ်းထားပါ။
+4. **Restore drill & Checksum verification:** သီးခြား directory သို့ restore ပြန်ကူးပြီး ဖိုင်အရေအတွက်နှင့် `sha256sum` ကို source နှင့် တိုက်စစ်ပါ-
+
+```sh
+rsync -a /backup/day2/ /var/tmp/restore-test/
+sha256sum /srv/app/app.conf /var/tmp/restore-test/app.conf
+```
+
+NFS/Samba share ကို backup destination အဖြစ် သုံးပါက network ပြတ်တောက်ချိန် partial file များ မကျန်စေရန် `--partial-dir` ကို local disk သို့မဟုတ် သီးခြား staging directory တွင် ထားပါ။ Database ကဲ့သို့ stateful service များအတွက် live data directory ကို တိုက်ရိုက် `rsync` မလုပ်ဘဲ application-consistent dump (`pg_dump`, `mysqldump`) ယူပြီးမှ sync လုပ်ပါ။
 
 ## 12.11 NFS & Samba Troubleshooting Checklist <SectionRef section="12.11" />
 
-Network file sharing ပြဿနာများသည် တူညီသော အလွှာ ၄ ခုတွင် ဖြစ်တတ်သည် — name resolution, port/service availability, export/share permission, နှင့် filesystem/LSM permission။ အဆင့်လိုက် စစ်ပါ-
+Network file sharing ပြဿနာများသည် အလွှာ ၄ ခုတွင် ဖြစ်တတ်သည် — **(1) Name resolution & reachability, (2) Port/firewall & daemon status, (3) Export/share config & auth, (4) Unix permission & SELinux**။ အဆင့်လိုက် စစ်ဆေးပါ-
 
-- **NFS client:** `showmount -e <server>` ဖြင့် export list ကို စစ်ပါ။ `rpcinfo -p <server>` ဖြင့် `nfs`, `mountd`, `rpcbind` service များ ရနေကြောင်း စစ်ပါ။ mount မရပါက `mount -t nfs -o vers=4.2 <server>:/export /mnt/test` ဖြင့် version ကို တိုက်ရိုက် သတ်မှတ်ကြည့်ပါ။
-- **NFS server:** `/etc/exports` တွင် client subnet နှင့် option (`rw,sync,no_subtree_check`) မှန်ကန်ကြောင်း စစ်ပြီး `exportfs -rav` ဖြင့် reload လုပ်ပါ။ `firewall-cmd --add-service=nfs` နှင့် `rpc-bind`, `mountd` ကို ဖွင့်ထားရမည်။
-- **Samba client:** `smbclient -L //server -U user` ဖြင့် share list ကို စစ်ပါ။ `mount -t cifs //server/share /mnt/test -o username=user,uid=1000,gid=1000` ဖြင့် mount စမ်းပါ။ `NT_STATUS_ACCESS_DENIED` ဆိုပါက share permission နှင့် Samba user (`smbpasswd -a`) ကို စစ်ပါ။
-- **Samba server:** `testparm -s` ဖြင့် effective config ကို စစ်ပြီး `systemctl status smb nmb` နှင့် `journalctl -u smb` ကို ကြည့်ပါ။ SELinux က `samba_share_t` context မရှိသော directory များကို ပိတ်နိုင်သဖြင့် `ls -Z` နှင့် `ausearch -m avc -ts recent` ကို စစ်ပါ။
-
-Filesystem permission ကို နောက်ဆုံးမှ စစ်ပါ — network service က အလုပ်လုပ်နေသော်လည်း Unix mode (`rwx`) သို့မဟုတ် ACL ကြောင့် ဖတ်/ရေး မရဖြစ်နိုင်သည်။ `namei -l /path/to/share` ဖြင့် လမ်းကြောင်းတစ်လျှောက် permission ကို တစ်ခါတည်း စစ်နိုင်သည်။
+- **NFSv4.2 Server (Rocky Linux 9/10):**
+  - `exportfs -v` ဖြင့် client subnet, `rw`, နှင့် `root_squash` မှန်ကန်ကြောင်း စစ်ပါ (ပြင်ပြီးလျှင် `exportfs -rav`)။
+  - `systemctl status nfs-server` နှင့် `ss -tlnp | grep 2049` ဖြင့် TCP 2049 နားထောင်နေကြောင်း စစ်ပါ။
+  - `firewall-cmd --list-services` တွင် `nfs` ပါဝင်ကြောင်း စစ်ပါ (NFSv4.2 အတွက် TCP 2049 တစ်ခုတည်းသာ လိုသည်; `rpcinfo -p`, `showmount -e`, `rpc-bind`, `mountd` တို့သည် legacy NFSv3 compatibility အတွက်သာ လိုအပ်သည်)။
+- **NFSv4.2 Client:**
+  - `mount -t nfs4 -o vers=4.2 <server>:/export /mnt/test` ဖြင့် version ကို တိုက်ရိုက်သတ်မှတ် စမ်းပါ။
+  - Home directory mount တွင် SELinux denial ရှိပါက `getsebool use_nfs_home_dirs` စစ်ပြီး `setsebool -P use_nfs_home_dirs on` ဖွင့်ပါ။
+- **Samba Server (Rocky Linux 9/10):**
+  - `testparm -s` ဖြင့် effective config နှင့် `server min protocol = SMB3`, `smb encrypt = required` ကို စစ်ပါ။
+  - `systemctl status smb` (legacy `nmb` ကို ပိတ်ထားနိုင်) နှင့် `journalctl -u smb --since "15 min ago"` / `/var/log/samba/log.smbd` ကို ကြည့်ပါ။
+  - SELinux context (`samba_share_t`) မရှိသော directory များကို `ls -Zd /srv/samba/docs` နှင့် `ausearch -m avc -ts recent` ဖြင့် စစ်၍ `semanage fcontext` + `restorecon -Rv` ဖြင့် ပြင်ပါ။
+- **Samba Client:**
+  - `smbclient -L //server -U user` ဖြင့် share list ကို စစ်ပါ။
+  - `NT_STATUS_ACCESS_DENIED` တက်ပါက `valid users`, Samba password DB (`pdbedit -L`), နှင့် `credentials` ဖိုင် permission (`chmod 600`) ကို စစ်ပါ။
+- **Filesystem Path Permission (အမြဲ နောက်ဆုံးအလွှာ စစ်ပါ):**
+  - Service နှင့် SELinux မှန်နေသော်လည်း parent directory တစ်ခုခုတွင် `+x` (traverse) မရှိပါက ဝင်မရဖြစ်နိုင်သည်။ `namei -l /srv/samba/docs` ဖြင့် လမ်းကြောင်းတစ်လျှောက် ownership နှင့် mode ကို တစ်ခါတည်း စစ်ဆေးနိုင်သည်။
 
 ## Chapter 12 Summary (What to keep)
 
-- **Quick Copy (§12.1):** Trusted LAN တွင် `python3 -m http.server 8000` ဖြင့် ခေတ္တမျှဝေနိုင်သော်လည်း encryption/auth မပါ၍ untrusted network ပေါ်တွင် လုံးဝမသုံးရ။
-- **`rsync` Mastery (§12.2):** `-a` (archive), `-nv` (dry-run before `--delete`), trailing slash trap (`dir/` = contents only vs `dir` = create subdir), `--exclude=/base/path`, quick check (size+mtime) vs `-c` (`--checksum`), `-b`/`-u`/`--ignore-existing`, `-z` (WAN only, not fast LAN), `--bwlimit`။
-- **Performance & Security (§12.3):** Sequential streaming သည် NAS ပေါ်တွင် အဆင်ပြေသော်လည်း random small-file I/O (coding/git) ကို local disk တွင်သာ ထားပါ; untrusted network တွင် auth + encryption (သို့ VPN/IPsec/stunnel) လိုအပ်သည်။
-- **Samba / CIFS (§12.4):** `/etc/samba/smb.conf` (`[global]`, `[homes]` with `%S`, `[printers]` + CUPS, `veto files`), `tdbsam` + `smbpasswd -a/-x/-d/-e`, `unix password sync = yes` သတိထားရန်, `smbd`/`nmbd`, `smbclient -L`, `mount -t cifs`။
-- **SSHFS, NFS & FUSE (§12.5–§12.8):** Minimal encrypted Linux share = `sshfs` + `fusermount -u`; Trusted LAN/NAS = `mount -t nfs` + `systemd` automount; Cloud/modern architecture = User-space **FUSE + TLS** (kernel client & Kerberos complexity မှ လွတ်မြောက်)။
+- **Quick Copy (§12.1):** Trusted local lab တွင် `python3 -m http.server 8000 --bind 127.0.0.1 --directory ...` ဖြင့် ခေတ္တမျှဝေနိုင်သော်လည်း encryption/auth မပါ၍ untrusted network ပေါ်တွင် လုံးဝမသုံးရ။ OpenSSH 9+ `scp` သည် SFTP protocol ကို default သုံးသည်။
+- **`rsync` Mastery (§12.2, §12.9–12.10):** `-a` (archive = `-rlptgoD`), `-nva --delete` (dry-run before delete), trailing slash trap (`dir/` = contents only vs `dir` = create subdir), `--exclude=/base/path`, quick check (size+mtime) vs `-c` (`--checksum`), `-b`/`-u`/`--ignore-existing`, `-z` (WAN only, not fast LAN), `--bwlimit`, `--link-dest` snapshots နှင့် verified restore drill။
+- **Performance & Security (§12.3):** Sequential streaming သည် NAS ပေါ်တွင် အဆင်ပြေသော်လည်း random small-file I/O (coding/git) ကို local disk တွင်သာ ထားပါ; untrusted network တွင် auth + encryption (SMB3 `seal`, SSHFS, NFSv4.2 `sec=krb5p`, VPN) မဖြစ်မနေ သုံးပါ။
+- **Samba / CIFS Hardening (§12.4):** `/etc/samba/smb.conf` (`server min protocol = SMB3`, `smb encrypt = required`, `guest ok = no`, `unix password sync = no`, `bind interfaces only = yes`, `[homes]` with `%S`, `veto files`), `smbpasswd -a/-x/-d/-e`, `systemctl enable --now smb` (disable legacy `nmb`), `testparm -s`, `smbclient -L`, `mount -t cifs` with `0600` `credentials=` file + `samba_share_t` / `samba_enable_home_dirs`။
+- **SSHFS, NFSv4.2 & FUSE (§12.5–§12.8):** Minimal encrypted Linux share = `sshfs` + `fusermount3 -u`; Trusted LAN/NAS = **NFSv4.2** (TCP 2049 only, `root_squash`, no `no_root_squash`, `systemd.automount`, `use_nfs_home_dirs`); Cloud/modern architecture = User-space **FUSE + TLS** (`/dev/fuse`)။

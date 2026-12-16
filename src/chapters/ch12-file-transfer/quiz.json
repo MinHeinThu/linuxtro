@@ -294,7 +294,7 @@
       "nmbd တစ်ခုတည်းသာ လိုအပ်သည် | Logs: /var/log/cron"
     ],
     "answer": "smbd = file/print share requests ကိုင်တွယ်, nmbd = NetBIOS name server | Logs: /var/log/samba/log.smbd & log.nmbd",
-    "explainMy": "`smbd` သည် share requests များကို ကိုင်တွယ်ပြီး `nmbd` သည် NetBIOS name service ပေးသည်။ Runtime diagnostic logs များသည် `/var/log/samba/log.smbd` နှင့် `log.nmbd` တွင် ရှိသည်။",
+    "explainMy": "`smbd` သည် share requests (TCP 445) များကို ကိုင်တွယ်ပြီး `nmbd` သည် legacy NetBIOS name service (UDP 137/138) ပေးသည်။ Rocky Linux 9/10 တွင် modern SMB3 အတွက် `systemctl enable --now smb` တစ်ခုတည်းသာ ဖွင့်ပြီး `nmb` ကို ပိတ်ထားသင့်သည်။ Runtime diagnostic logs များသည် `/var/log/samba/log.smbd` နှင့် `log.nmbd` တွင် ရှိသည်။",
     "distractorWhyMy": {
       "smbd = DNS server, nmbd = SSH server | Logs: /etc/samba/logs": "DNS/SSH နှင့် မဆိုင်ပါ။",
       "smbd = NetBIOS name server, nmbd = NFS server | Logs: /tmp/samba.log": "`smbd` နှင့် `nmbd` တာဝန် ပြောင်းပြန်ဖြစ်နေသည်။",
@@ -458,5 +458,79 @@
       "--stats": "Transfer summary statistics ပြပေးသည်။"
     },
     "difficulty": "core"
+  },
+  {
+    "id": "Q12.21",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "ch12.nfsv4-hardening",
+      "ch12.nfs"
+    ],
+    "sectionRef": "12.6",
+    "promptMy": "Rocky Linux 9 NFSv4.2 server ၏ `/etc/exports` တွင် `/srv/shared *(rw,sync,no_root_squash)` ဟု ရေးထားသည်ကို security audit တွင် တွေ့ရသည်။ ဤ config ၏ အဆိုးရွားဆုံး security risk နှင့် မှန်ကန်သော hardened fix မှာ အဘယ်နည်း။",
+    "options": [
+      "မည်သည့် host မဆို (`*`) mount ချိတ်နိုင်ပြီး `no_root_squash` ကြောင့် compromised client ၏ root user က SUID-root binary ဖန်တီး၍ server ပေါ်တွင် privilege escalation လုပ်နိုင်သည် — subnet CIDR (`10.10.20.0/24`) နှင့် `root_squash` (TCP 2049 only, enterprise တွင် `sec=krb5p`) သို့ ပြောင်းရမည်",
+      "`no_root_squash` ကြောင့် NFS client များ ဖိုင်ဖတ်ခွင့် မရဖြစ်နိုင်သည် — `async` နှင့် `rpc-bind` ဖွင့်ပေးရမည်",
+      "Wildcard `*` သည် NFSv4.2 တွင် syntax error ဖြစ်၍ `/etc/exports` load မတက်ပါ — `showmount -e` ဖြင့် ပြင်ရမည်",
+      "`sync` option ကြောင့် traffic unencrypted ဖြစ်သွားသည် — `sync` ကို ဖယ်ပြီး `UDP` ပြောင်းသုံးရမည်"
+    ],
+    "answer": "မည်သည့် host မဆို (`*`) mount ချိတ်နိုင်ပြီး `no_root_squash` ကြောင့် compromised client ၏ root user က SUID-root binary ဖန်တီး၍ server ပေါ်တွင် privilege escalation လုပ်နိုင်သည် — subnet CIDR (`10.10.20.0/24`) နှင့် `root_squash` (TCP 2049 only, enterprise တွင် `sec=krb5p`) သို့ ပြောင်းရမည်",
+    "explainMy": "`no_root_squash` သည် client root (UID 0) ကို server root အတိုင်း လက်ခံပေးသဖြင့် client တစ်လုံး ကျိုးပေါက်ရုံဖြင့် server ပေါ်တွင် SUID binary တင်၍ root privilege ရယူသွားနိုင်သည်။ Production တွင် `root_squash` နှင့် တိကျသော subnet CIDR ကို အမြဲကန့်သတ်ပြီး NFSv4.2 (TCP 2049 only) နှင့် `sec=krb5p` ကို သုံးရသည်။",
+    "distractorWhyMy": {
+      "`no_root_squash` ကြောင့် NFS client များ ဖိုင်ဖတ်ခွင့် မရဖြစ်နိုင်သည် — `async` နှင့် `rpc-bind` ဖွင့်ပေးရမည်": "`no_root_squash` သည် permission ပိတ်ခြင်းမဟုတ်ဘဲ root privilege ပေးပစ်သော အန္တရာယ်ဖြစ်ပြီး NFSv4.2 တွင် `rpc-bind` မလိုပါ။",
+      "Wildcard `*` သည် NFSv4.2 တွင် syntax error ဖြစ်၍ `/etc/exports` load မတက်ပါ — `showmount -e` ဖြင့် ပြင်ရမည်": "`*` သည် syntax valid ဖြစ်သော်လည်း network ပေါ်ရှိ မည်သည့် client မဆို ချိတ်ခွင့်ပေးသည့် security defect ဖြစ်သည်။",
+      "`sync` option ကြောင့် traffic unencrypted ဖြစ်သွားသည် — `sync` ကို ဖယ်ပြီး `UDP` ပြောင်းသုံးရမည်": "`sync` သည် disk write durability option ဖြစ်ပြီး encryption အတွက် `sec=krb5p` (သို့ VPN) ကို သုံးရသည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "Q12.22",
+    "type": "output-interpret",
+    "conceptIds": [
+      "ch12.smb3-hardening",
+      "ch12.samba-client"
+    ],
+    "sectionRef": "12.4.2",
+    "promptMy": "Rocky Linux 9 server တွင် `/srv/samba/team` ကို `chmod 770` နှင့် `valid users = @ops` သတ်မှတ်ထားပြီး `smb` service run နေသော်လည်း client က `NT_STATUS_ACCESS_DENIED` ရနေသည်။ `ls -Zd /srv/samba/team` output တွင် `unconfined_u:object_r:var_t:s0` ဟု ပေါ်နေပြီး client script တွင် `mount -t cifs //srv/team /mnt/t -o user=alice,pass=Secret123` ဟု ရေးထားသည်။ ပြဿနာ ၂ ခုနှင့် မှန်ကန်သော ဖြေရှင်းနည်းမှာ အဘယ်နည်း။",
+    "options": [
+      "SELinux type သည် `var_t` ဖြစ်နေ၍ `samba_share_t` (`semanage fcontext` + `restorecon -Rv`) ပြောင်းပေးရမည်; client တွင် `-o pass=` သည် `ps aux`/history ၌ ပေါက်ကြားနိုင်၍ `0600` `credentials=` file + `vers=3.0,seal` သုံးရမည်",
+      "SELinux ကို `setenforce 0` ဖြင့် ပိတ်ပစ်ပြီး `nmb` daemon ကို ဖွင့်ပေးရမည်",
+      "`guest ok = yes` နှင့် `server min protocol = NT1` ဖွင့်ပေးလျှင် access denial ပျောက်သွားမည်",
+      "`chmod 777 /srv/samba/team` ပြောင်းပြီး `pass=` ကို single quotes ထဲ ထည့်ရေးရမည်"
+    ],
+    "answer": "SELinux type သည် `var_t` ဖြစ်နေ၍ `samba_share_t` (`semanage fcontext` + `restorecon -Rv`) ပြောင်းပေးရမည်; client တွင် `-o pass=` သည် `ps aux`/history ၌ ပေါက်ကြားနိုင်၍ `0600` `credentials=` file + `vers=3.0,seal` သုံးရမည်",
+    "explainMy": "SELinux enforcing mode တွင် `smbd` သည် `samba_share_t` label မရှိသော custom directory များကို ပိတ်ပင်သည် (`setenforce 0` မလုပ်ဘဲ `semanage fcontext -a -t samba_share_t '/srv/samba/team(/.*)?'` + `restorecon -Rv` သုံးရသည်)။ ထို့အပြင် CLI တွင် `-o pass=...` ရေးပါက process list ထဲ ပေါက်ကြားနိုင်သဖြင့် `chmod 600` credentials ဖိုင်နှင့် `vers=3.0,seal` encryption ကို သုံးရသည်။",
+    "distractorWhyMy": {
+      "SELinux ကို `setenforce 0` ဖြင့် ပိတ်ပစ်ပြီး `nmb` daemon ကို ဖွင့်ပေးရမည်": "`setenforce 0` သည် system security တစ်ခုလုံး ပိတ်ပစ်ခြင်းဖြစ်ပြီး legacy `nmb` သည် SELinux file label denial ကို မဖြေရှင်းနိုင်ပါ။",
+      "`guest ok = yes` နှင့် `server min protocol = NT1` ဖွင့်ပေးလျှင် access denial ပျောက်သွားမည်": "SMB1 downgrade နှင့် anonymous guest access သည် severe vulnerabilities ဖြစ်ပြီး SELinux `var_t` denial ကိုလည်း မကျော်နိုင်ပါ။",
+      "`chmod 777 /srv/samba/team` ပြောင်းပြီး `pass=` ကို single quotes ထဲ ထည့်ရေးရမည်": "Unix mode `777` သည် SELinux AVC denial ကို မကျော်နိုင်သလို quotes ထည့်ရုံဖြင့် `ps aux` တွင် CLI password ပေါ်ခြင်းကို မကာကွယ်နိုင်ပါ။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "Q12.23",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "ch12.rsync-slash",
+      "ch12.rsync-delete",
+      "ch12.rsync-safeguards",
+      "ch12.rsync-compress"
+    ],
+    "sectionRef": "12.2.5",
+    "promptMy": "10GbE LAN ပေါ်ရှိ backup script တွင် `rsync -az --delete /srv/app/ backup:/srv/all_backups` ဟု dry-run မပါဘဲ run လိုက်ရာ (1) `/srv/all_backups` ထဲရှိ အခြား app folders များ ပျက်ကုန်ပြီး (2) 4-byte fixed-size config header update တစ်ခု (same mtime) မကူးဘဲ ကျန်ခဲ့ကာ (3) CPU 100% တက်၍ sync နှေးနေသည်။ Root causes ၃ ခုလုံးကို တိကျစွာ ဖော်ပြသော အဖြေကို ရွေးပါ။",
+    "options": [
+      "(1) Trailing slash `/srv/app/` + `--delete` ကို subfolder မပါသော `/srv/all_backups` ဆီ တိုက်ရိုက်ပို့မိခြင်း၊ (2) default quick check (size+mtime) က same-size/same-mtime change ကို skip လုပ်၍ `-c` လိုခြင်း၊ (3) 10GbE LAN တွင် `-z` compression ကြောင့် CPU bottleneck ဖြစ်ခြင်း",
+      "(1) `-a` flag မပါသင့်ခြင်း၊ (2) `--bwlimit` မထည့်၍ ဖိုင်ပျက်ခြင်း၊ (3) SSHFS မသုံး၍ CPU တက်ခြင်း",
+      "(1) Remote path ကို ရှေ့ဆုံးမထား၍ pull ဖြစ်သွားခြင်း၊ (2) `-z` က ဖိုင်များကို ဖျက်ပစ်ခြင်း၊ (3) `-u` ထည့်မှ fixed-size ဖိုင်ကူးမည်",
+      "(1) `rsync` သည် 10GbE LAN တွင် အလုပ်မလုပ်ခြင်း၊ (2) `--delete` သည် `-z` နှင့် တွဲမသုံးရခြင်း၊ (3) `scp -r` သို့ ပြောင်းသင့်ခြင်း"
+    ],
+    "answer": "(1) Trailing slash `/srv/app/` + `--delete` ကို subfolder မပါသော `/srv/all_backups` ဆီ တိုက်ရိုက်ပို့မိခြင်း၊ (2) default quick check (size+mtime) က same-size/same-mtime change ကို skip လုပ်၍ `-c` လိုခြင်း၊ (3) 10GbE LAN တွင် `-z` compression ကြောင့် CPU bottleneck ဖြစ်ခြင်း",
+    "explainMy": "Dedicated destination subfolder (`/srv/all_backups/app/`) ကို သတ်မှတ်ပြီး `-nva --delete` dry-run အရင်စစ်ရမည်; fixed-size/same-mtime ဖိုင်များအတွက် `-c` (`--checksum`) သုံးရမည်; 10GbE fast LAN ပေါ်တွင် `-z` ဖြုတ်ခြင်းဖြင့် CPU bottleneck ကို ဖယ်ရှားနိုင်သည်။",
+    "distractorWhyMy": {
+      "(1) `-a` flag မပါသင့်ခြင်း၊ (2) `--bwlimit` မထည့်၍ ဖိုင်ပျက်ခြင်း၊ (3) SSHFS မသုံး၍ CPU တက်ခြင်း": "`-a` သည် archive sync အတွက် မဖြစ်မနေလိုပြီး `--bwlimit` သည် deletion ကို မတားပါ။",
+      "(1) Remote path ကို ရှေ့ဆုံးမထား၍ pull ဖြစ်သွားခြင်း၊ (2) `-z` က ဖိုင်များကို ဖျက်ပစ်ခြင်း၊ (3) `-u` ထည့်မှ fixed-size ဖိုင်ကူးမည်": "`-z` သည် ဖိုင်မဖျက်ဘဲ compression သာလုပ်ပြီး `-u` သည် ပိုသစ်သော destination ဖိုင်ကို skip လုပ်ခြင်းသာဖြစ်သည်။",
+      "(1) `rsync` သည် 10GbE LAN တွင် အလုပ်မလုပ်ခြင်း၊ (2) `--delete` သည် `-z` နှင့် တွဲမသုံးရခြင်း၊ (3) `scp -r` သို့ ပြောင်းသင့်ခြင်း": "`rsync` သည် 10GbE LAN တွင် `-z` မပါဘဲ အလွန်မြန်ဆန်စွာ အလုပ်လုပ်သည်။"
+    },
+    "difficulty": "deep"
   }
 ]
