@@ -1,14 +1,42 @@
 [
   {
+    "id": "trace.ch17.virt-detect",
+    "command": "systemd-detect-virt && lscpu | grep -iE 'Virtualization|Hypervisor'",
+    "sectionRef": "17.1.2",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`systemd-detect-virt` သည် CPUID hypervisor leaf bit, DMI/SMBIOS strings (`/sys/class/dmi/id/*`), နှင့် `/proc/1/environ` container markers များကို စစ်၍ `kvm`, `vmware`, `oracle`, `podman`, သို့ `none` ကို ဆုံးဖြတ်သည်။",
+        "whyMy": "လက်ရှိ Linux စက်သည် bare-metal host, Type 1/2 VM guest, သို့မဟုတ် container ဖြစ်နေကြောင်း ချက်ချင်း ခွဲခြားနိုင်ရန်။",
+        "verifyWith": "systemd-detect-virt || true",
+        "beyondBook": true
+      },
+      {
+        "layer": "hardware",
+        "whatMy": "`lscpu` သည် `/proc/cpuinfo` မှ `vmx` (Intel VT-x) သို့မဟုတ် `svm` (AMD-V) flags များကို ဖတ်ပြီး hardware-assisted virtualization ဖွင့်ထားခြင်း ရှိ/မရှိ ပြသည်။",
+        "whyMy": "KVM `/dev/kvm` acceleration သုံးနိုင်မည်/မသုံးနိုင်မည် (သို့ nested virtualization လို/မလို) ကြိုတင် စစ်ဆေးရန်။",
+        "verifyWith": "grep -oE '\\b(vmx|svm)\\b' /proc/cpuinfo | head -n 1",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
     "id": "trace.ch17.namespaces",
     "command": "lsns && unshare --user --map-root-user --pid --fork --mount-proc ps aux",
     "sectionRef": "17.2.2",
     "steps": [
       {
         "layer": "syscall",
-        "whatMy": "`unshare()` / `clone(CLONE_NEWPID | CLONE_NEWUSER)` syscall သည် child process အတွက် သီးခြား PID namespace ဖန်တီးပေးပြီး အတွင်းတွင် PID 1 အဖြစ် မြင်ရစေသည်။",
-        "whyMy": "Container PID 1 isolation သည် magic မဟုတ်ဘဲ Linux kernel namespaces ဖြစ်ကြောင်း တိုက်ရိုက်မြင်ရန်။",
-        "verifyWith": "lsns | head -n 10",
+        "whatMy": "`unshare(CLONE_NEWUSER | CLONE_NEWPID)` နှင့် `clone()` syscall သည် child process အတွက် သီးခြား user + PID namespace ဖန်တီးပေးပြီး `/proc/self/uid_map` တွင် container UID 0 ကို host normal UID သို့ map လုပ်သည်။",
+        "whyMy": "Rootless container သည် host root အာဏာမယူဘဲ namespace အတွင်း PID 1 / UID 0 အဖြစ် run နိုင်ပုံကို kernel level တွင် တိုက်ရိုက်မြင်ရန်။",
+        "verifyWith": "lsns -p $$",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`--mount-proc` သည် namespace အသစ်၏ `/proc` filesystem ကို သီးခြား mount ချိတ်ပေးသဖြင့် `ps aux` တွင် host processes များ ပျောက်သွားပြီး PID 1 မှစသော child tree ကိုသာ မြင်ရသည်။",
+        "whyMy": "Mount namespace နှင့် `/proc` remount မပါလျှင် PID namespace အတွင်းမှာပင် `ps` က host `/proc` ဟောင်းကို မှားဖတ်တတ်ကြောင်း နားလည်ရန်။",
+        "verifyWith": "readlink /proc/self/ns/pid /proc/self/ns/user",
         "beyondBook": false
       }
     ]
@@ -20,24 +48,101 @@
     "steps": [
       {
         "layer": "vfs",
-        "whatMy": "OverlayFS သည် read-only `lowerdir` image layers ပေါ်တွင် writable `upperdir` ကို ထပ်၍ `merged` view ပြပေးပြီး ဖိုင်ပြင်သည့်အခါ copy-up ဖြင့် `upperdir` ထဲတွင်သာ ရေးသည်။",
-        "whyMy": "Container images များ read-only ဖြစ်နေပြီး runtime writes များ `upperdir` ထဲတွင်သာ သိမ်းပုံကို နားလည်ရန်။",
+        "whatMy": "OverlayFS သည် read-only `lowerdir` image layers (ညာမှ ဘယ်သို့ ထပ်) ပေါ်တွင် writable `upperdir` ကို ထပ်၍ `merged` view ဖန်တီးပေးပြီး `workdir` ကို atomic rename scratch space အဖြစ် သုံးသည်။",
+        "whyMy": "Container images များ read-only ဖြစ်နေပြီး container တိုင်း၏ runtime writes များ `upperdir` ထဲတွင်သာ သီးခြားသိမ်းပုံကို နားလည်ရန်။",
         "verifyWith": "grep overlay /proc/filesystems",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Lower ဖိုင်ကို ပြင်သည့်အခါ **copy-up** ဖြင့် `upperdir` ထဲ ကူးရေးပြီး၊ ဖျက်သည့်အခါ `lowerdir` ကို မထိဘဲ `upperdir` တွင် character device `0/0` **whiteout** entry ချ၍ ဖုံးကွယ်ပေးသည်။",
+        "whyMy": "Base image layers များ မပျက်စီးဘဲ container ဖျက်လိုက်လျှင် `upperdir` ပါ ပျောက်သွားသော ephemeral behavior ကို ရှင်းရှင်းလင်းလင်း မြင်ရန်။",
+        "verifyWith": "mount | grep 'type overlay' | head -n 5",
         "beyondBook": false
       }
     ]
   },
   {
     "id": "trace.ch17.venv",
-    "command": "python3 -m venv /tmp/lt_venv && /tmp/lt_venv/bin/python -c 'import sys; print(sys.prefix)'",
+    "command": "python3 -m venv /tmp/lt_venv && . /tmp/lt_venv/bin/activate && python -c 'import sys; print(sys.prefix)'",
     "sectionRef": "17.3",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "`python3 -m venv` သည် isolated `bin/` နှင့် `lib/python*/site-packages` ဖန်တီး၍ system Python packages များနှင့် မငြိစေဘဲ runtime virtualization ပေးသည်။",
+        "whatMy": "`python3 -m venv` သည် `bin/`, `include/`, `lib/python*/site-packages`, နှင့် `pyvenv.cfg` ကို ဖန်တီး၍ system Python interpreter သို့ symlink ချိတ်ထားသည်။",
         "whyMy": "Container/VM မလိုဘဲ lightweight language-level dependency isolation လုပ်ပုံကို မြင်ရန်။",
-        "verifyWith": "python3 -m venv --help | head -n 3",
+        "verifyWith": "ls -la /tmp/lt_venv/bin/python* /tmp/lt_venv/pyvenv.cfg 2>/dev/null || python3 -m venv --help | head -n 3",
         "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`. bin/activate` (source) သည် subshell မဖွင့်ဘဲ current shell ၏ `$PATH` ရှေ့ဆုံးတွင် `venv/bin` ကို ထည့်ပြီး `$VIRTUAL_ENV` ကို သတ်မှတ်ပေးသဖြင့် Python က `pyvenv.cfg` ကို ဖတ်ကာ `sys.prefix` ကို ပြောင်းပေးသည်။",
+        "whyMy": "`./bin/activate` ဟု execute လုပ်လျှင် subshell ပြီးသည်နှင့် env variables ပျောက်သွားပြီး activation မအောင်မြင်ရသည့် အကြောင်းရင်းကို နားလည်ရန်။",
+        "verifyWith": "command -v python3 && echo \"VIRTUAL_ENV=${VIRTUAL_ENV:-unset}\"",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch17.hardening",
+    "command": "podman run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges -v /data:/app/data:Z registry.access.redhat.com/ubi9/ubi-minimal@sha256:...",
+    "sectionRef": "17.10",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "Rootless Podman + `--cap-drop=ALL` + `--security-opt=no-new-privileges` သည် container process ၏ Linux capabilities နှင့် SUID privilege escalation လမ်းကြောင်းများကို ပိတ်ဆို့သည်။",
+        "whyMy": "Shared host kernel ဖြစ်သည့် container အတွင်းမှ host သို့ breakout လုပ်နိုင်သည့် attack surface ကို အနည်းဆုံးသို့ လျှော့ချရန်။",
+        "verifyWith": "grep -E '^(CapEff|NoNewPrivs):' /proc/self/status",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`--read-only` သည် container rootfs `upperdir` ရေးခွင့်ကို ပိတ်ထားပြီး `:Z` option သည် bind-mounted host directory ကို unique SELinux MCS category (`container_file_t`) တပ်ပေး၍ cross-container access ကို တားဆီးသည်။",
+        "whyMy": "Compromised app က binary/config များ ပြင်မရေးနိုင်ရန်နှင့် SELinux enforcing mode ကို မပိတ်ဘဲ bind mounts အလုပ်လုပ်စေရန်။",
+        "verifyWith": "ls -Zd /tmp 2>/dev/null || true",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch17.guided-sandbox",
+    "command": "unshare --user --map-root-user --pid --uts --fork --mount-proc && Containerfile + Quadlet .container workflow",
+    "sectionRef": "17.12",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "Multi-step guided sandbox သည် rootless user+PID+UTS namespace isolation ကို တိုက်ရိုက်စမ်းသပ်ပြီး `/proc/self/uid_map` နှင့် cgroups v2 hierarchy ကို အဆင့်လိုက် ချိတ်ဆက်ပြသည်။",
+        "whyMy": "Container runtime (`podman`/`crun`) က နောက်ကွယ်တွင် ပေါင်းစပ်ပေးနေသော kernel building blocks များကို ကိုယ်တိုင် build ၍ မျက်မြင်သက်သေ ယူနိုင်ရန်။",
+        "verifyWith": "cat /proc/self/uid_map && grep '^0::' /proc/self/cgroup",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "Hardened `Containerfile` (pinned tag, single `RUN`, non-root `USER`) နှင့် Rocky Linux 9/10 Quadlet `.container` unit (`ReadOnly=true`, `DropCapability=ALL`, `NoNewPrivileges=true`, `:Z`) ကို တည်ဆောက်၍ `systemd --user` declarative lifecycle အဖြစ် စစ်ဆေးသည်။",
+        "whyMy": "Deprecated `podman generate systemd` အစား Rocky 9/10 production standard ဖြစ်သော rootless Quadlet deployment ကို လက်တွေ့ တည်ဆောက်တတ်ရန်။",
+        "verifyWith": "ls -la /tmp/lt_ch17_build/quadlet 2>/dev/null || true",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch17.incident-triage",
+    "command": "Fault triage: Containerfile + Quadlet security audit & OverlayFS/venv broken-state recovery",
+    "sectionRef": "17.10",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Incident triage တွင် production artifact များထဲမှ unsafe `:latest` tag, `--privileged`/root user, missing `:Z` SELinux label, နှင့် broken `workdir`/non-sourced `venv` faults များကို read-only inspection ဖြင့် အရင်ဖော်ထုတ်သည်။",
+        "whyMy": "Production outage သို့ security audit failure ကြုံသည့်အခါ ခန့်မှန်းမပြင်ဘဲ evidence-based root cause ကို တိတိကျကျ ရှာဖွေပြင်ဆင်တတ်ရန်။",
+        "verifyWith": "grep -nE '(:latest|Privileged|USER|ReadOnly|DropCapability|:Z)' /tmp/lt_ch17_inc1/* 2>/dev/null || true",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "Fix ပြီးနောက် read-only `verifyCommand` ဖြင့် true end-state (pinned base image, non-root `USER`, hardened Quadlet keys, clean `venv` activation နှင့် isolated `sys.prefix`) ကို အတည်ပြုသည်။",
+        "whyMy": "ပြင်ဆင်ချက်အားလုံး တကယ်အလုပ်လုပ်ပြီး regression မကျန်ကြောင်း objective gate ဖြင့် သက်သေပြရန်။",
+        "verifyWith": "echo 'Verify end-state via read-only verifyCommand'",
+        "beyondBook": true
       }
     ]
   }

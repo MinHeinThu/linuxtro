@@ -21,7 +21,7 @@
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "`systemd-detect-virt` သည် သင့် Rocky Linux VM ၏ hypervisor (ဥပမာ `kvm`, `vmware`, `oracle`, `apple`, `qemu`, သို့ `none`) ကို ပြပေးမည်လား။",
+        "predictPromptMy": "`systemd-detect-virt` သည် သင့် Rocky Linux စက်၏ hypervisor (ဥပမာ `kvm`, `vmware`, `oracle`, `apple`, `qemu`, သို့ physical ဖြစ်လျှင် `none`) ကို ပြပေးမည်လား။",
         "expect": [
           {
             "kind": "contains",
@@ -29,7 +29,7 @@
             "hintMy": "systemd-detect-virt output ကို VIRT= ဖြင့် တွေ့ရမည်။"
           }
         ],
-        "traceId": "trace.ch17.namespaces",
+        "traceId": "trace.ch17.virt-detect",
         "animation": {
           "scene": "TrapAndEmulate",
           "phases": [
@@ -43,7 +43,7 @@
         "gate": {
           "validator": "contains:VIRT=",
           "failHintMy": "systemd-detect-virt output ကို VIRT= ဖြင့် တွေ့ရမည်။",
-          "passTraceMy": "Gate pass — `unshare()` / `clone(CLONE_NEWPID | CLONE_NEWUSER)` syscall သည် child process အတွက် သီးခြား PID namespace ဖန်တီးပေးပြီး အတွင်းတွင် PID 1 အဖြစ် မြင်ရစေသည်။"
+          "passTraceMy": "Gate pass — `systemd-detect-virt` သည် CPUID/DMI markers များမှ hypervisor အမျိုးအစားကို ဖော်ထုတ်ပေးပြီး `lscpu` က hardware virtualization (VT-x/AMD-V) နှင့် hypervisor vendor ကို ပြသသည်။"
         }
       }
     ]
@@ -90,7 +90,7 @@
         "gate": {
           "validator": "contains:INSIDE_PID=1 INSIDE_UID=0",
           "failHintMy": "User + PID namespace အတွင်း PID=1 နှင့် mapped root UID=0 ဖြစ်ရမည်။",
-          "passTraceMy": "Gate pass — `unshare()` / `clone(CLONE_NEWPID | CLONE_NEWUSER)` syscall သည် child process အတွက် သီးခြား PID namespace ဖန်တီးပေးပြီး အတွင်းတွင် PID 1 အဖြစ် မြင်ရစေသည်။"
+          "passTraceMy": "Gate pass — `unshare()` / `clone(CLONE_NEWPID | CLONE_NEWUSER)` syscall သည် child process အတွက် သီးခြား user + PID namespace ဖန်တီးပေးပြီး အတွင်းတွင် PID 1 / mapped UID 0 အဖြစ် မြင်ရစေသည်။"
         }
       }
     ]
@@ -194,14 +194,14 @@
         "gate": {
           "validator": "contains:VENV=/tmp/lt_ch17_venv;contains:AFTER=DEACTIVATED",
           "failHintMy": "Sourced activate script သည် VIRTUAL_ENV ကို သတ်မှတ်ပေးရမည်။",
-          "passTraceMy": "Gate pass — `python3 -m venv` သည် isolated `bin/` နှင့် `lib/python*/site-packages` ဖန်တီး၍ system Python packages များနှင့် မငြိစေဘဲ runtime virtualization ပေးသည်။"
+          "passTraceMy": "Gate pass — `python3 -m venv` သည် isolated `bin/` နှင့် `lib/python*/site-packages` ဖန်တီး၍ `. bin/activate` (source) ဖြင့် current shell `$PATH` နှင့် `$VIRTUAL_ENV` ကို ပြောင်းပေးသည်။"
         }
       }
     ]
   },
   {
     "id": "L17.5",
-    "titleMy": "Linux Kernel Namespaces (lsns) & Process rlimits (ulimit -a) Inspection",
+    "titleMy": "Linux Kernel Namespaces (lsns), rlimits (ulimit) & Cgroups v2 Inspection",
     "sectionRefs": [
       "17.2",
       "17.2.3"
@@ -214,11 +214,11 @@
         "id": "L17.5.1",
         "titleMy": "လက်ရှိ Shell ၏ Namespaces (mnt, pid, net, user, cgroup) နှင့် Resource Limits ကို စစ်ဆေးပါ",
         "setup": "true",
-        "command": "lsns -p $$ && ulimit -n",
+        "command": "lsns -p $$ && echo \"NOFILE_LIMIT=$(ulimit -n)\" && (grep -m1 '^0::' /proc/self/cgroup || echo 'CGROUP_V1')",
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "`lsns -p $$` သည် လက်ရှိ shell ၏ `mnt`, `pid`, `net`, `cgroup`, `uts`, `ipc` namespaces များကို ပြပေးမည်လား။",
+        "predictPromptMy": "`lsns -p $$` သည် လက်ရှိ shell ၏ `mnt`, `pid`, `net`, `cgroup`, `uts`, `ipc` namespaces များကို ပြပေးပြီး Rocky 9/10 တွင် `/proc/self/cgroup` က `0::` (cgroups v2) ပြမည်လား။",
         "expect": [
           {
             "kind": "contains",
@@ -244,15 +244,15 @@
         "beyondBook": false,
         "gate": {
           "validator": "contains:pid;contains:net",
-          "failHintMy": "PID namespace entry ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — `unshare()` / `clone(CLONE_NEWPID | CLONE_NEWUSER)` syscall သည် child process အတွက် သီးခြား PID namespace ဖန်တီးပေးပြီး အတွင်းတွင် PID 1 အဖြစ် မြင်ရစေသည်။"
+          "failHintMy": "PID နှင့် net namespace entries များ ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — `lsns -p $$` သည် လက်ရှိ process ၏ active kernel namespaces (`pid`, `net`, `mnt`, `cgroup` စသည်) ကို ပြသပြီး `ulimit -n` နှင့် `/proc/self/cgroup` က rlimit နှင့် cgroups v2 hierarchy ကို အတည်ပြုပေးသည်။"
         }
       }
     ]
   },
   {
     "id": "L17.6",
-    "titleMy": "Rocky Linux Rootless Podman Readiness & Info Check",
+    "titleMy": "Rocky Linux Rootless Podman Readiness, Runtime & Cgroups v2 Verification",
     "sectionRefs": [
       "17.2.1",
       "17.2.2",
@@ -266,13 +266,13 @@
     "steps": [
       {
         "id": "L17.6.1",
-        "titleMy": "Rootless Podman ၏ Storage Driver (overlay/fuse-overlayfs) နှင့် Network Backend ကို စစ်ဆေးပါ",
+        "titleMy": "Rootless Podman ၏ Security Mode, OCI Runtime (crun) နှင့် Storage Driver ကို စစ်ဆေးပါ",
         "setup": "true",
-        "command": "if command -v podman >/dev/null 2>&1; then podman info --format 'ROOTLESS={{.Host.Security.Rootless}} STORAGE={{.Store.GraphDriverName}}'; else echo 'PODMAN_NOT_INSTALLED: sudo dnf install -y podman'; fi",
+        "command": "if command -v podman >/dev/null 2>&1; then podman info --format 'ROOTLESS={{.Host.Security.Rootless}} STORAGE={{.Store.GraphDriverName}} CGROUP={{.Host.CgroupsVersion}}'; else echo 'PODMAN_NOT_INSTALLED: sudo dnf install -y podman'; fi",
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "Normal user ဖြင့် `podman info` run ပါက `ROOTLESS=true` နှင့် `STORAGE=overlay` ကို ပြပေးမည်လား။",
+        "predictPromptMy": "Normal user ဖြင့် `podman info` run ပါက `ROOTLESS=true`, `STORAGE=overlay`, နှင့် `CGROUP=v2` ကို ပြပေးမည်လား။",
         "expect": [
           {
             "kind": "regex",
@@ -280,7 +280,7 @@
             "hintMy": "Podman ရှိလျှင် ROOTLESS=true ထွက်ရမည်။"
           }
         ],
-        "traceId": "trace.ch17.overlayfs",
+        "traceId": "trace.ch17.hardening",
         "animation": {
           "scene": "BridgeNetwork",
           "phases": [
@@ -294,17 +294,17 @@
         "gate": {
           "validator": "regex:(ROOTLESS=true|PODMAN_NOT_INSTALLED)",
           "failHintMy": "Podman ရှိလျှင် ROOTLESS=true ထွက်ရမည်။",
-          "passTraceMy": "Gate pass — OverlayFS သည် read-only `lowerdir` image layers ပေါ်တွင် writable `upperdir` ကို ထပ်၍ `merged` view ပြပေးပြီး ဖိုင်ပြင်သည့်အခါ copy-up ဖြင့် `upperdir` ထဲတွင်သာ ရေးသည်။"
+          "passTraceMy": "Gate pass — Rootless Podman သည် root `dockerd` daemon မလိုဘဲ user namespace ဖြင့် run နေပြီး Rocky 9/10 တွင် cgroups v2 နှင့် overlay storage driver ကို သုံးကြောင်း အတည်ပြုပြီးပါပြီ။"
         }
       },
       {
         "id": "L17.6.2",
-        "titleMy": "Systemd/VM detection နှင့် PID namespace ကို စစ်ဆေးခြင်း",
+        "titleMy": "Systemd/VM detection, Cgroups v2 path နှင့် PID namespace ကို စစ်ဆေးခြင်း",
         "command": "printf 'VIRT=%s\\n' \"$(systemd-detect-virt 2>/dev/null || echo none)\"; grep -m1 '^0::' /proc/self/cgroup || echo CGROUP_V1; lsns -t pid 2>/dev/null | head -n 3 || true",
         "runAs": "user",
         "risk": "safe",
         "needsNetwork": false,
-        "predictPromptMy": "VM/container detection နှင့် cgroup v2 path ကို command ၂ ခုဖြင့် ဘယ်လို အတည်ပြုနိုင်မည်နည်း။",
+        "predictPromptMy": "VM/container detection နှင့် cgroup v2 (`0::`) path ကို တစ်ပြိုင်နက် စစ်ဆေးနိုင်မည်လား။",
         "expect": [
           {
             "kind": "contains",
@@ -315,9 +315,9 @@
         "gate": {
           "validator": "contains:VIRT=",
           "failHintMy": "VIRT= မတွေ့ရပါ။",
-          "passTraceMy": "Gate pass — systemd-detect-virt, cgroup v2 path, နှင့် PID namespace list ကို စစ်ဆေးပြီးပါပြီ။"
+          "passTraceMy": "Gate pass — `systemd-detect-virt`, cgroup v2 (`0::`) path, နှင့် PID namespace list ကို စစ်ဆေးအတည်ပြုပြီးပါပြီ။"
         },
-        "traceId": "trace.ch17.overlayfs",
+        "traceId": "trace.ch17.virt-detect",
         "animation": {
           "scene": "PidNamespace",
           "phases": [
@@ -333,7 +333,7 @@
   },
   {
     "id": "L17.7",
-    "titleMy": "Containerfile / Dockerfile Pitfall Hardening (:latest Tag Pin & Layer Consolidation)",
+    "titleMy": "Security Hardening Lab: Containerfile (:latest Pin, Layer Consolidation & Non-Root USER)",
     "sectionRefs": [
       "17.1.4",
       "17.2.2",
@@ -345,26 +345,31 @@
     "steps": [
       {
         "id": "L17.7.1",
-        "titleMy": ":latest Tag နှင့် Extra Layers များနေသော Dockerfile ကို Production Best Practice သို့ ပြင်ဆင်ပါ",
+        "titleMy": ":latest Tag, Extra Layers နှင့် Root User ပါနေသော Dockerfile ကို Security-by-Default သို့ Harden လုပ်ပါ",
         "setup": "mkdir -p /tmp/lt_ch17_df && cat <<'EOF' > /tmp/lt_ch17_df/Dockerfile\nFROM alpine:latest\nRUN apk update\nRUN apk add bash\nRUN apk add curl\nCMD [\"/bin/bash\"]\nEOF",
-        "command": "cat <<'EOF' > /tmp/lt_ch17_df/Dockerfile\nFROM alpine:3.20\nRUN apk add --no-cache bash curl\nCMD [\"/bin/bash\"]\nEOF\ngrep -E '^(FROM|RUN|CMD)' /tmp/lt_ch17_df/Dockerfile",
+        "command": "cat <<'EOF' > /tmp/lt_ch17_df/Dockerfile\nFROM docker.io/library/alpine:3.20\nRUN apk add --no-cache bash curl && adduser -D -u 1001 appuser\nUSER 1001\nCMD [\"/bin/bash\"]\nEOF\ngrep -E '^(FROM|RUN|USER|CMD)' /tmp/lt_ch17_df/Dockerfile",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`alpine:latest` ကို pinned version `alpine:3.20` ပြောင်းပြီး `RUN` ၃ ကြောင်းကို ၁ ကြောင်းတည်း ပေါင်းလိုက်ခြင်းဖြင့် image layers နှင့် unpredictable breakage ကို ဘယ်လို လျှော့ချပေးသနည်း။",
+        "predictPromptMy": "`alpine:latest` ကို pinned `alpine:3.20` ပြောင်းပြီး `RUN` ကို ၁ ကြောင်းတည်း ပေါင်းကာ `USER 1001` ထည့်ခြင်းဖြင့် supply-chain drift, layer bloat, နှင့် root container execution risk တို့ကို လျှော့ချနိုင်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "FROM alpine:3.20",
-            "hintMy": "Specific pinned version tag သုံးထားရမည်။"
+            "value": "alpine:3.20",
+            "hintMy": "Specific pinned version tag (alpine:3.20) သုံးထားရမည်။"
           },
           {
             "kind": "contains",
             "value": "RUN apk add --no-cache bash curl",
-            "hintMy": "RUN commands များကို single layer အဖြစ် ပေါင်းထားရမည်။"
+            "hintMy": "RUN commands များကို --no-cache ဖြင့် single layer ပေါင်းထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "USER 1001",
+            "hintMy": "Container runtime ကို non-root USER 1001 ဖြင့် သတ်မှတ်ထားရမည်။"
           }
         ],
-        "traceId": "trace.ch17.overlayfs",
+        "traceId": "trace.ch17.hardening",
         "animation": {
           "scene": "DockerBuildSteps",
           "phases": [
@@ -379,9 +384,296 @@
         "capturedOn": "Rocky Linux 9/10",
         "beyondBook": false,
         "gate": {
-          "validator": "contains:FROM alpine:3.20;contains:RUN apk add --no-cache bash curl",
-          "failHintMy": "Specific pinned version tag သုံးထားရမည်။",
-          "passTraceMy": "Gate pass — OverlayFS သည် read-only `lowerdir` image layers ပေါ်တွင် writable `upperdir` ကို ထပ်၍ `merged` view ပြပေးပြီး ဖိုင်ပြင်သည့်အခါ copy-up ဖြင့် `upperdir` ထဲတွင်သာ ရေးသည်။"
+          "validator": "contains:alpine:3.20;contains:RUN apk add --no-cache bash curl;contains:USER 1001",
+          "failHintMy": "Pinned tag (alpine:3.20), single --no-cache RUN layer, နှင့် non-root USER 1001 အားလုံး ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — `:latest` အစား pinned version tag, single `--no-cache` layer, နှင့် non-root `USER 1001` တို့ဖြင့် container image build ကို security-by-default အဆင့်သို့ harden လုပ်ပြီးပါပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L17.8",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Guided Build: Rootless Namespace Sandbox, Hardened Containerfile & Quadlet Unit (4-Step Chain)",
+    "scenarioMy": "Rocky Linux 9/10 production server တစ်လုံးပေါ်တွင် root daemon မသုံးဘဲ internal web microservice တစ်ခုကို deploy လုပ်ရမည်။ Isolated `/tmp/lt_ch17_build` sandbox ထဲတွင် (1) rootless user+PID+UTS namespace နှင့် cgroups v2 ကို စစ်ဆေး၍ app code ဖန်တီးခြင်း, (2) hardened `Containerfile` တည်ဆောက်ခြင်း, (3) Rocky 9/10 Quadlet `.container` unit ကို security controls အပြည့်ဖြင့် ရေးသားခြင်း, နှင့် (4) end-to-end validation + clean teardown လုပ်ခြင်းတို့ကို အဆင့် ၄ ဆင့် ချိတ်ဆက်တည်ဆောက်ပါ။",
+    "sectionRefs": [
+      "17.2.1",
+      "17.2.2",
+      "17.2.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L17.8.1",
+        "titleMy": "Step 1/4: Isolated Build Workspace ဖန်တီး၍ Rootless Namespace + Cgroups v2 ကို အတည်ပြုပါ",
+        "setup": "rm -rf /tmp/lt_ch17_build",
+        "command": "mkdir -p /tmp/lt_ch17_build/{app,quadlet,data} && printf 'print(\"lt-web-ready\")\\n' > /tmp/lt_ch17_build/app/app.py && unshare --user --map-root-user --pid --uts --fork sh -c 'hostname lt-sandbox && echo \"NS_HOST=$(hostname) NS_PID=$$\" && head -n 1 /proc/self/uid_map' && (grep -m1 '^0::' /proc/self/cgroup || echo 'CGROUP_ALT')",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`unshare --user --map-root-user --pid --uts --fork` သည် host hostname ကို မထိခိုက်ဘဲ `NS_HOST=lt-sandbox NS_PID=1` နှင့် UID mapping `0 <host_uid> 1` ကို ထုတ်ပြမည်လား။",
+        "stateCarryOverMy": "`/tmp/lt_ch17_build/{app,quadlet,data}` directory tree နှင့် `/tmp/lt_ch17_build/app/app.py` ကို Step 2 တွင် Containerfile build context အဖြစ် ဆက်လက်အသုံးပြုမည်။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NS_HOST=lt-sandbox NS_PID=1",
+            "hintMy": "UTS + PID namespace အတွင်း NS_HOST=lt-sandbox NS_PID=1 ဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch17.guided-sandbox",
+        "animation": {
+          "scene": "PidNamespace",
+          "phases": [
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:NS_HOST=lt-sandbox NS_PID=1",
+          "failHintMy": "UTS + PID namespace အတွင်း NS_HOST=lt-sandbox NS_PID=1 ထွက်ရမည်။",
+          "passTraceMy": "Gate pass — Rootless user/PID/UTS namespace isolation နှင့် `/tmp/lt_ch17_build/app/app.py` workspace အဆင်သင့်ဖြစ်ပါပြီ။"
+        }
+      },
+      {
+        "id": "L17.8.2",
+        "titleMy": "Step 2/4: Hardened Containerfile (Pinned UBI9 Minimal, Single RUN & Non-Root USER 1001) ရေးသားပါ",
+        "setup": "test -f /tmp/lt_ch17_build/app/app.py",
+        "command": "cat <<'EOF' > /tmp/lt_ch17_build/Containerfile\nFROM registry.access.redhat.com/ubi9/ubi-minimal:9.4\nRUN microdnf install -y --nodocs python3 && microdnf clean all && useradd -u 1001 -r -s /sbin/nologin appuser\nWORKDIR /app\nCOPY --chown=1001:1001 app/app.py /app/app.py\nUSER 1001\nCMD [\"python3\", \"/app/app.py\"]\nEOF\ngrep -E '^(FROM|USER|CMD)' /tmp/lt_ch17_build/Containerfile",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Pinned `ubi-minimal:9.4` base image, `--chown=1001:1001`, နှင့် `USER 1001` တို့ဖြင့် rootless-friendly minimal image blueprint ပြီးပြည့်စုံမည်လား။",
+        "stateCarryOverMy": "`/tmp/lt_ch17_build/Containerfile` ကို Step 3 ၏ Quadlet unit နှင့် Step 4 ၏ end-to-end audit တွင် ဆက်လက်စစ်ဆေးမည်။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "FROM registry.access.redhat.com/ubi9/ubi-minimal:9.4",
+            "hintMy": "Pinned Red Hat UBI9 minimal base image ပါရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "USER 1001",
+            "hintMy": "Non-root USER 1001 ပါရမည်။"
+          }
+        ],
+        "traceId": "trace.ch17.guided-sandbox",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:FROM registry.access.redhat.com/ubi9/ubi-minimal:9.4;contains:USER 1001",
+          "failHintMy": "Pinned UBI9 minimal FROM line နှင့် USER 1001 ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Hardened Containerfile (pinned base, single RUN, non-root USER 1001) ကို `/tmp/lt_ch17_build/Containerfile` တွင် တည်ဆောက်ပြီးပါပြီ။"
+        }
+      },
+      {
+        "id": "L17.8.3",
+        "titleMy": "Step 3/4: Rocky Linux 9/10 Hardened Quadlet (.container) Unit ဖန်တီးပါ",
+        "setup": "test -f /tmp/lt_ch17_build/Containerfile",
+        "command": "cat <<'EOF' > /tmp/lt_ch17_build/quadlet/lt-web.container\n[Unit]\nDescription=Linuxtro Hardened Rootless Web Service\nAfter=network-online.target\n\n[Container]\nImage=localhost/lt-web:9.4\nPublishPort=127.0.0.1:8080:8080\nVolume=/tmp/lt_ch17_build/data:/app/data:ro,Z\nReadOnly=true\nTmpfs=/tmp:rw,noexec,nosuid,size=64m\nDropCapability=ALL\nNoNewPrivileges=true\n\n[Service]\nRestart=on-failure\n\n[Install]\nWantedBy=default.target\nEOF\ngrep -E '^(PublishPort|Volume|ReadOnly|DropCapability|NoNewPrivileges)=' /tmp/lt_ch17_build/quadlet/lt-web.container",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Quadlet `.container` unit တွင် `127.0.0.1:8080:8080`, `:ro,Z`, `ReadOnly=true`, `DropCapability=ALL`, နှင့် `NoNewPrivileges=true` တို့က host exposure နှင့် container escape surface ကို မည်သို့ ပိတ်ဆို့ပေးသနည်း။",
+        "stateCarryOverMy": "`/tmp/lt_ch17_build/quadlet/lt-web.container` ကို Step 4 တွင် security policy compliance check လုပ်ပြီးနောက် sandbox တစ်ခုလုံးကို clean teardown လုပ်မည်။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PublishPort=127.0.0.1:8080:8080",
+            "hintMy": "Loopback 127.0.0.1 ပေါ်တွင်သာ publish လုပ်ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "DropCapability=ALL",
+            "hintMy": "DropCapability=ALL ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NoNewPrivileges=true",
+            "hintMy": "NoNewPrivileges=true ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch17.guided-sandbox",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:PublishPort=127.0.0.1:8080:8080;contains:DropCapability=ALL;contains:NoNewPrivileges=true",
+          "failHintMy": "Quadlet unit တွင် loopback PublishPort, DropCapability=ALL, နှင့် NoNewPrivileges=true ပါရမည်။",
+          "passTraceMy": "Gate pass — Rocky Linux 9/10 declarative Quadlet unit ကို least-privilege controls + SELinux `:ro,Z` ဖြင့် ရေးသားပြီးပါပြီ။"
+        }
+      },
+      {
+        "id": "L17.8.4",
+        "titleMy": "Step 4/4: End-to-End Security Policy Verify လုပ်၍ Build Sandbox ကို Clean Teardown လုပ်ပါ",
+        "setup": "test -f /tmp/lt_ch17_build/quadlet/lt-web.container",
+        "command": "python3 /tmp/lt_ch17_build/app/app.py && ! grep -q ':latest' /tmp/lt_ch17_build/Containerfile && grep -q '^ReadOnly=true$' /tmp/lt_ch17_build/quadlet/lt-web.container && grep -q ':ro,Z$' /tmp/lt_ch17_build/quadlet/lt-web.container && rm -rf /tmp/lt_ch17_build && test ! -e /tmp/lt_ch17_build && echo 'BUILD_AND_TEARDOWN=PASS'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "App dry-run (`lt-web-ready`) နှင့် security checks အားလုံး pass ဖြစ်ပြီး `rm -rf /tmp/lt_ch17_build` teardown နောက် `BUILD_AND_TEARDOWN=PASS` ထွက်မည်လား။",
+        "stateCarryOverMy": "Sandbox တစ်ခုလုံးကို clean teardown လုပ်ပြီးဖြစ်၍ host `/tmp` တွင် ကျန်ရစ်သော ဖိုင်မရှိပါ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "lt-web-ready",
+            "hintMy": "app.py dry-run က lt-web-ready ထုတ်ပေးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "BUILD_AND_TEARDOWN=PASS",
+            "hintMy": "Security checks နှင့် clean teardown အားလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch17.guided-sandbox",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch17_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:lt-web-ready;contains:BUILD_AND_TEARDOWN=PASS",
+          "failHintMy": "App dry-run, security check, နှင့် clean teardown အားလုံး အောင်မြင်ရမည်။",
+          "passTraceMy": "Gate pass — 4-step rootless namespace + hardened Containerfile + Quadlet build workflow နှင့် clean teardown ပြီးမြောက်ပါပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L17.9",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident 1: Production Container Security Gate Failure (Multi-Fault Containerfile & Quadlet Triage)",
+    "scenarioMy": "Production deploy gate တွင် `/tmp/lt_ch17_inc1/` အောက်ရှိ `Containerfile` နှင့် `api.container` (Quadlet unit) သည် critical security faults ၃ ခုကြောင့် ပိတ်ချခံရသည်- (1) `Containerfile` တွင် `:latest` tag, hardcoded `ENV API_SECRET=...`, နှင့် non-root `USER` ပျောက်နေခြင်း, (2) `api.container` တွင် `Privileged=true` နှင့် `0.0.0.0:8080:8080` public bind ဖြစ်နေခြင်း, (3) Bind mount တွင် SELinux `:Z` label မပါဘဲ `ReadOnly=true`, `DropCapability=ALL`, `NoNewPrivileges=true` ပျောက်နေခြင်း။ အထောက်အထားများကို ကိုယ်တိုင်စစ်ဆေးပြီး ဖိုင် ၂ ဖိုင်လုံးကို harden ပြင်ဆင်၍ read-only verify gate ကို အောင်မြင်အောင် ဖြေရှင်းပါ။",
+    "sectionRefs": [
+      "17.2.1",
+      "17.2.2",
+      "17.2.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L17.9.1",
+        "titleMy": "Broken Containerfile နှင့် Quadlet Unit ထဲရှိ Multi-Fault Security Misconfigurations များကို ရှာဖွေပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_ch17_inc1 && mkdir -p /tmp/lt_ch17_inc1 && cat <<'EOF' > /tmp/lt_ch17_inc1/Containerfile\nFROM alpine:latest\nENV API_SECRET=prod-hardcoded-token-999\nRUN apk update\nRUN apk add python3\nCMD [\"python3\", \"-m\", \"http.server\", \"8080\"]\nEOF\ncat <<'EOF' > /tmp/lt_ch17_inc1/api.container\n[Unit]\nDescription=Broken Insecure API Container\n\n[Container]\nImage=localhost/api:latest\nPrivileged=true\nPublishPort=0.0.0.0:8080:8080\nVolume=/srv/api/data:/app/data\n\n[Install]\nWantedBy=default.target\nEOF",
+        "command": "cat <<'EOF' > /tmp/lt_ch17_inc1/Containerfile\nFROM docker.io/library/alpine:3.20\nRUN apk add --no-cache python3 && adduser -D -u 1001 appuser\nUSER 1001\nCMD [\"python3\", \"-m\", \"http.server\", \"8080\"]\nEOF\ncat <<'EOF' > /tmp/lt_ch17_inc1/api.container\n[Unit]\nDescription=Hardened Rootless API Container\n\n[Container]\nImage=localhost/api:3.20\nPublishPort=127.0.0.1:8080:8080\nVolume=/srv/api/data:/app/data:Z\nReadOnly=true\nTmpfs=/tmp:rw,noexec,nosuid,size=64m\nDropCapability=ALL\nNoNewPrivileges=true\n\n[Install]\nWantedBy=default.target\nEOF",
+        "verifyCommand": "CF=/tmp/lt_ch17_inc1/Containerfile; QU=/tmp/lt_ch17_inc1/api.container; (! grep -q ':latest' \"$CF\" \"$QU\") && (! grep -q 'API_SECRET' \"$CF\") && grep -qE '^USER[[:space:]]+[1-9][0-9]*' \"$CF\" && (! grep -qi 'Privileged=true' \"$QU\") && grep -q '^PublishPort=127\\.0\\.0\\.1:8080:8080$' \"$QU\" && grep -qE '^Volume=.*:(ro,)?Z$' \"$QU\" && grep -q '^ReadOnly=true$' \"$QU\" && grep -q '^DropCapability=ALL$' \"$QU\" && grep -q '^NoNewPrivileges=true$' \"$QU\" && echo 'INC1_HARDENED=PASS' || echo 'INC1_HARDENED=FAIL'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fault ၃ ခုလုံး (`:latest`/secret/root USER, `Privileged=true`/`0.0.0.0`, နှင့် missing `:Z`/hardening keys) ကို ပြင်ပြီးပါက read-only `verifyCommand` သည် `INC1_HARDENED=PASS` ထုတ်ပေးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_HARDENED=PASS",
+            "hintMy": "Containerfile နှင့် api.container နှစ်ခုလုံးတွင် :latest, API_SECRET, Privileged=true ဖယ်ရှားပြီး non-root USER, 127.0.0.1 publish, :Z, ReadOnly=true, DropCapability=ALL, NoNewPrivileges=true အားလုံး ပါရမည်။"
+          }
+        ],
+        "traceId": "trace.ch17.incident-triage",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch17_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:INC1_HARDENED=PASS",
+          "failHintMy": "verifyCommand က INC1_HARDENED=FAIL ပြနေသေးလျှင် Containerfile နှင့် api.container ထဲရှိ ကျန်နေသော insecure lines များကို grep ဖြင့် ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Containerfile နှင့် Quadlet unit နှစ်ခုလုံးရှိ supply-chain, privilege escalation, exposure, နှင့် SELinux volume faults အားလုံးကို အောင်မြင်စွာ ပြင်ဆင်ပြီးပါပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L17.10",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident 2: Broken Python venv Activation Script & Dirty OverlayFS workdir Pre-Flight Recovery",
+    "scenarioMy": "Staging deploy runner (`/tmp/lt_ch17_inc2/`) သည် fault ၂ ခုကြောင့် ပျက်နေသည်- (1) `run_app.sh` သည် `venv` မဆောက်ရသေးသည့်အပြင် `bash .../bin/activate` ဟု subshell အဖြစ် မှား run ထားသဖြင့် `$VIRTUAL_ENV` ဗလာဖြစ်နေပြီး system Python သာ run နေသည်; (2) OverlayFS staging tree (`/tmp/lt_ch17_inc2/ovl/`) တွင် `work/` directory ထဲ၌ stale temp ဖိုင် ကျန်နေပြီး (`workdir` သည် mount ချိန် ဗလာဖြစ်ရမည်!) `lower/config.ini` နှင့် `merged/` directory ပျောက်နေသည်။ Broken state ကို စစ်ဆေးပြင်ဆင်၍ read-only `verifyCommand` ဖြင့် recovery ကို အတည်ပြုပါ။",
+    "sectionRefs": [
+      "17.2.2",
+      "17.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L17.10.1",
+        "titleMy": "venv Activation Subshell Bug နှင့် OverlayFS Dirty workdir Staging Fault ၂ ခုလုံးကို ပြင်ဆင်ပါ",
+        "setup": "rm -rf /tmp/lt_ch17_inc2 && mkdir -p /tmp/lt_ch17_inc2/ovl/lower /tmp/lt_ch17_inc2/ovl/upper /tmp/lt_ch17_inc2/ovl/work && printf 'STALE_LOCK\\n' > /tmp/lt_ch17_inc2/ovl/work/stale.tmp && cat <<'EOF' > /tmp/lt_ch17_inc2/run_app.sh\n#!/usr/bin/env bash\nset -e\nbash /tmp/lt_ch17_inc2/venv/bin/activate || true\necho \"VENV=${VIRTUAL_ENV:-UNSET}\"\npython3 -c 'import sys; print(\"PREFIX=\" + sys.prefix)'\nEOF\nchmod +x /tmp/lt_ch17_inc2/run_app.sh",
+        "command": "python3 -m venv /tmp/lt_ch17_inc2/venv && cat <<'EOF' > /tmp/lt_ch17_inc2/run_app.sh\n#!/usr/bin/env bash\nset -euo pipefail\n. /tmp/lt_ch17_inc2/venv/bin/activate\necho \"VENV=${VIRTUAL_ENV}\"\npython -c 'import sys; print(\"PREFIX=\" + sys.prefix)'\ndeactivate\nEOF\nchmod +x /tmp/lt_ch17_inc2/run_app.sh && rm -rf /tmp/lt_ch17_inc2/ovl/work/* && mkdir -p /tmp/lt_ch17_inc2/ovl/merged && printf 'MODE=staging\\n' > /tmp/lt_ch17_inc2/ovl/lower/config.ini",
+        "verifyCommand": "OUT=$(bash /tmp/lt_ch17_inc2/run_app.sh 2>&1 || true); WORK_CNT=$(find /tmp/lt_ch17_inc2/ovl/work -mindepth 1 | wc -l | tr -d ' '); echo \"$OUT\"; if printf '%s' \"$OUT\" | grep -q 'VENV=/tmp/lt_ch17_inc2/venv' && printf '%s' \"$OUT\" | grep -qE 'PREFIX=(/private)?/tmp/lt_ch17_inc2/venv' && [ \"$WORK_CNT\" = '0' ] && [ -f /tmp/lt_ch17_inc2/ovl/lower/config.ini ] && [ -d /tmp/lt_ch17_inc2/ovl/merged ]; then echo 'INC2_RECOVERED=PASS'; else echo \"INC2_RECOVERED=FAIL (work_entries=$WORK_CNT)\"; fi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`venv` ဖန်တီးပြီး `run_app.sh` တွင် `. /tmp/lt_ch17_inc2/venv/bin/activate` (source) ပြောင်းကာ `ovl/work` ကို ရှင်း၍ `lower/config.ini` + `merged/` ပြန်ဖန်တီးပြီးပါက `INC2_RECOVERED=PASS` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VENV=/tmp/lt_ch17_inc2/venv",
+            "hintMy": "run_app.sh သည် activate script ကို source (.) လုပ်၍ VENV=/tmp/lt_ch17_inc2/venv ထုတ်ပေးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "INC2_RECOVERED=PASS",
+            "hintMy": "venv activation, empty ovl/work, lower/config.ini, နှင့် merged/ အားလုံး အတည်ပြုနိုင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch17.incident-triage",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch17_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10",
+        "beyondBook": false,
+        "gate": {
+          "validator": "contains:VENV=/tmp/lt_ch17_inc2/venv;contains:INC2_RECOVERED=PASS",
+          "failHintMy": "run_app.sh တွင် `. /tmp/lt_ch17_inc2/venv/bin/activate` သုံးထားကြောင်း၊ `ovl/work` လုံးဝ ဗလာဖြစ်ကြောင်း၊ နှင့် `lower/config.ini` + `merged/` ရှိကြောင်း ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Python `venv` subshell sourcing fault နှင့် OverlayFS `workdir` pre-flight fault ၂ ခုလုံးကို end-state verifyCommand ဖြင့် အောင်မြင်စွာ recover လုပ်ပြီးပါပြီ။"
         }
       }
     ]
