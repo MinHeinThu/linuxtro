@@ -530,5 +530,360 @@
         }
       }
     ]
+  },
+  {
+    "id": "L9.10",
+    "titleMy": "Part 1 — Guided Build: Isolated Virtual Network (ip netns + veth + Routing + Stateful nftables)",
+    "kind": "guided-build",
+    "scenarioMy": "Host ၏ production NIC နှင့် SSH session ကို လုံးဝမထိခိုက်စေဘဲ Linux kernel network namespaces နှစ်ခု (`lt-client` နှင့် `lt-server`) ကို သုညမှစ၍ ချိတ်ဆက်တည်ဆောက်ရမည်။ အဆင့် ၄ ဆင့်ဖြင့် (၁) isolated namespaces နှင့် `veth` pair တည်ဆောက်ခြင်း၊ (၂) `/24` IPv4 သတ်မှတ်၍ link UP တင်ကာ ping နှင့် ARP neighbor table အတည်ပြုခြင်း၊ (၃) default route ထည့်၍ `ip route get` ဖြင့် kernel FIB lookup စစ်ဆေးခြင်း၊ (၄) `lt-server` တွင် stateful default-deny `nftables` policy တပ်ဆင်၍ TCP port `8080` ကို ခွင့်ပြုပြီး `9999` ကို ပိတ်ဆို့ကြောင်း အတည်ပြုကာ namespaces များကို သန့်ရှင်းစွာ ဖျက်သိမ်းခြင်းတို့ကို ဆက်တိုက်လုပ်ဆောင်ပါ။",
+    "sectionRefs": [
+      "9.5",
+      "9.9",
+      "9.11.1",
+      "9.25.3",
+      "9.26"
+    ],
+    "tier": "B",
+    "requires": [
+      "root",
+      "netns"
+    ],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.10.1",
+        "titleMy": "Step 1/4: Isolated lt-client / lt-server namespaces နှင့် veth pair ဖန်တီးချိတ်ဆက်ခြင်း",
+        "setup": "sudo ip netns del lt-client 2>/dev/null || true; sudo ip netns del lt-server 2>/dev/null || true; sudo ip link del veth-cli 2>/dev/null || true",
+        "command": "sudo ip netns add lt-client && sudo ip netns add lt-server && sudo ip link add veth-cli type veth peer name veth-srv && sudo ip link set veth-cli netns lt-client && sudo ip link set veth-srv netns lt-server && ip netns list | grep -E 'lt-client|lt-server' && sudo ip -n lt-client -br link show veth-cli && sudo ip -n lt-server -br link show veth-srv",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "`veth-cli` နှင့် `veth-srv` pair ကို `lt-client` နှင့် `lt-server` namespaces ထဲသို့ ရွှေ့ပြီးနောက် link state သည် `DOWN` အနေအထားဖြင့် သက်ဆိုင်ရာ namespace ထဲတွင် ပေါ်လာမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "lt-client",
+            "hintMy": "ip netns list တွင် lt-client ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "lt-server",
+            "hintMy": "ip netns list တွင် lt-server ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "veth-cli",
+            "hintMy": "lt-client namespace ထဲတွင် veth-cli interface ရှိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "veth-srv",
+            "hintMy": "lt-server namespace ထဲတွင် veth-srv interface ရှိရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.build-netns-veth",
+        "animation": {
+          "scene": "NetnsTopology",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`lt-client` နှင့် `lt-server` namespaces နှင့် `veth-cli`/`veth-srv` pair ကို Step 2 (`L9.10.2`) တွင် IPv4 သတ်မှတ်၍ စမ်းသပ်ရန် ဆက်လက်ထားရှိပြီး Step 4 (`L9.10.4`) တွင် အပြီးသတ် သန့်ရှင်းဖျက်သိမ်းမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:lt-client;contains:lt-server;contains:veth-cli;contains:veth-srv",
+          "failHintMy": "lt-client/lt-server namespaces နှစ်ခုလုံးနှင့် veth-cli/veth-srv interfaces များ ဖန်တီးပြီးကြောင်း `ip netns list` နှင့် `ip -n <ns> -br link` ဖြင့် စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Isolated namespaces နှစ်ခု (`lt-client`, `lt-server`) ကို virtual Ethernet cable (`veth-cli` ↔ `veth-srv`) ဖြင့် အောင်မြင်စွာ ချိတ်ဆက်ပြီးဖြစ်သည်။"
+        }
+      },
+      {
+        "id": "L9.10.2",
+        "titleMy": "Step 2/4: /24 IPv4 သတ်မှတ်၍ link UP တင်ပြီး Ping နှင့် ARP neighbor table စစ်ဆေးခြင်း",
+        "command": "sudo ip -n lt-client link set lo up && sudo ip -n lt-server link set lo up && sudo ip -n lt-client addr add 10.90.0.10/24 dev veth-cli && sudo ip -n lt-server addr add 10.90.0.20/24 dev veth-srv && sudo ip -n lt-client link set veth-cli up && sudo ip -n lt-server link set veth-srv up && sudo ip netns exec lt-client ping -c 2 10.90.0.20 && sudo ip -n lt-client neigh show dev veth-cli",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "`10.90.0.10/24` နှင့် `10.90.0.20/24` ထည့်၍ link နှစ်ဖက်လုံး UP တင်ပြီး `ping` ပို့လျှင် kernel က `veth-srv` ၏ 48-bit MAC address (`lladdr`) ကို ARP ဖြင့် ရှာတွေ့မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "0% packet loss",
+            "hintMy": "lt-client မှ 10.90.0.20 သို့ ping 0% packet loss ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "10.90.0.20",
+            "hintMy": "Ping နှင့် ARP output တွင် 10.90.0.20 ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "lladdr",
+            "hintMy": "ip neigh output တွင် 10.90.0.20 ၏ MAC address (lladdr) ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.build-ip-arp",
+        "animation": {
+          "scene": "ArpDiscovery",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "သတ်မှတ်ထားသော `10.90.0.0/24` IPv4 addresses နှင့် UP ဖြစ်နေသော `veth` links များကို Step 3 (`L9.10.3`) default routing တည်ဆောက်ရန် ဆက်လက်ထားရှိပြီး Step 4 (`L9.10.4`) တွင် ဖျက်သိမ်းမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:0% packet loss;contains:10.90.0.20;contains:lladdr",
+          "failHintMy": "`veth-cli` နှင့် `veth-srv` နှစ်ဖက်လုံး link UP ဖြစ်နေပြီး same `/24` subnet IP များ မှန်ကန်စွာ ထည့်ထားကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Layer 3 IPv4 connectivity (`0% packet loss`) နှင့် Layer 2 ARP neighbor resolution (`lladdr`) နှစ်ခုလုံး အလုပ်လုပ်ကြောင်း အတည်ပြုပြီးဖြစ်သည်။"
+        }
+      },
+      {
+        "id": "L9.10.3",
+        "titleMy": "Step 3/4: Default route ထည့်သွင်းပြီး ip route get ဖြင့် kernel FIB lookup စစ်ဆေးခြင်း",
+        "command": "sudo ip -n lt-client route replace default via 10.90.0.20 dev veth-cli && sudo ip -n lt-client route show && sudo ip -n lt-client route get 198.51.100.50",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "`lt-client` တွင် `default via 10.90.0.20` ထည့်ပြီး ပြင်ပ IP `198.51.100.50` ကို `ip route get` စစ်လျှင် next-hop အဖြစ် `via 10.90.0.20 dev veth-cli` ရွေးချယ်ပြသမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "default via 10.90.0.20",
+            "hintMy": "lt-client routing table တွင် default via 10.90.0.20 ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "198.51.100.50 via 10.90.0.20 dev veth-cli",
+            "hintMy": "ip route get 198.51.100.50 သည် via 10.90.0.20 dev veth-cli ပြရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.build-default-route",
+        "animation": {
+          "scene": "RoutingTableLookup",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`lt-client` နှင့် `lt-server` routing topology ကို Step 4 (`L9.10.4`) တွင် stateful `nftables` policy စမ်းသပ်ပြီးမှ အပြီးသတ် teardown လုပ်ရန် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:default via 10.90.0.20;contains:198.51.100.50 via 10.90.0.20 dev veth-cli",
+          "failHintMy": "`sudo ip -n lt-client route show` တွင် `default via 10.90.0.20 dev veth-cli` ရှိမရှိ စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Kernel FIB longest-prefix match သည် local subnet မဟုတ်သော `198.51.100.50` ကို `default via 10.90.0.20 dev veth-cli` သို့ မှန်ကန်စွာ လမ်းကြောင်းညွှန်ပြသည်။"
+        }
+      },
+      {
+        "id": "L9.10.4",
+        "titleMy": "Step 4/4: Stateful default-deny nftables policy (Allow 8080 / Block 9999) စမ်းသပ်ပြီး Clean Teardown ပြုလုပ်ခြင်း",
+        "command": "sudo ip netns exec lt-server nft -f - <<'EOF'\nflush ruleset\ntable inet lt_filter {\n  chain input {\n    type filter hook input priority 0; policy drop;\n    iif \"lo\" accept\n    ct state established,related accept\n    tcp dport 8080 accept\n    tcp dport 9999 counter drop\n  }\n  chain forward {\n    type filter hook forward priority 0; policy drop;\n  }\n  chain output {\n    type filter hook output priority 0; policy accept;\n  }\n}\nEOF\nsudo ip netns exec lt-server nft -n list ruleset && sudo ip netns exec lt-server python3 -c 'import socket,time; s1=socket.socket(); s1.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s1.bind((\"0.0.0.0\",8080)); s1.listen(2); s2=socket.socket(); s2.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s2.bind((\"0.0.0.0\",9999)); s2.listen(2); time.sleep(3)' &\nSRV_PID=$!; sleep 0.5; sudo ip netns exec lt-client bash -c 'timeout 1 bash -c \"</dev/tcp/10.90.0.20/8080\" 2>/dev/null && echo PORT_8080_ALLOW || echo PORT_8080_FAIL'; sudo ip netns exec lt-client bash -c 'timeout 1 bash -c \"</dev/tcp/10.90.0.20/9999\" 2>/dev/null && echo PORT_9999_LEAK || echo PORT_9999_BLOCKED'; wait $SRV_PID 2>/dev/null || true; sudo ip netns del lt-client && sudo ip netns del lt-server && echo NETNS_CLEAN_OK",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "`lt-server` တွင် `policy drop` နှင့် `tcp dport 8080 accept` သာ ဖွင့်ထားပါက `lt-client` မှ port `8080` ချိတ်ဆက်မှု အောင်မြင်ပြီး port `9999` သည် timeout ဖြင့် ပိတ်ဆို့ခံရကာ teardown ပြီးနောက် `NETNS_CLEAN_OK` ပေါ်မည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "policy drop",
+            "hintMy": "nftables input chain တွင် default policy drop ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PORT_8080_ALLOW",
+            "hintMy": "ခွင့်ပြုထားသော TCP port 8080 ချိတ်ဆက်မှု အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PORT_9999_BLOCKED",
+            "hintMy": "ပိတ်ဆို့ထားသော TCP port 9999 ချိတ်ဆက်မှု ငြင်းပယ်ခံရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NETNS_CLEAN_OK",
+            "hintMy": "lt-client နှင့် lt-server namespaces နှစ်ခုလုံး သန့်ရှင်းစွာ ဖျက်သိမ်းပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.build-nftables-teardown",
+        "animation": {
+          "scene": "NetnsTopology",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`ip netns list` ဖြင့် `lt-client` နှင့် `lt-server` မကျန်ရှိတော့ကြောင်း အတည်ပြုပါ။",
+        "cleanup": [
+          "sudo ip netns del lt-client 2>/dev/null || true",
+          "sudo ip netns del lt-server 2>/dev/null || true"
+        ],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:policy drop;contains:PORT_8080_ALLOW;contains:PORT_9999_BLOCKED;contains:NETNS_CLEAN_OK",
+          "failHintMy": "`nft -n list ruleset` တွင် `policy drop` နှင့် `tcp dport 8080 accept` ရှိကြောင်း၊ port 8080 အောင်မြင်ပြီး 9999 ပိတ်ဆို့ကြောင်းနှင့် namespaces နှစ်ခုလုံး ဖျက်သိမ်းပြီးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Stateful default-deny `nftables` policy သည် port `8080` ကို ခွင့်ပြုပြီး `9999` ကို drop လုပ်ကြောင်း live TCP test ဖြင့် အတည်ပြုကာ `lt-client`/`lt-server` namespaces ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးဖြစ်သည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L9.11",
+    "titleMy": "Part 2 — Incident #1: Broken App-to-DB Connectivity (Multi-Fault netns Troubleshooting)",
+    "kind": "problem-solving",
+    "scenarioMy": "[INCIDENT TICKET #NET-901] Application node `lt-inc1-app` (`10.91.1.10/24`) သည် Database node `lt-inc1-db` (`10.91.1.20/24`) ပေါ်ရှိ DB service VIP `10.91.2.54` (TCP port `5432`) သို့ ချိတ်ဆက်မရဘဲ production timeout တက်နေသည်။ Network change တစ်ခုပြီးနောက် ချို့ယွင်းချက်များစွာ တစ်ပြိုင်နက် ဖြစ်ပွားနေသည်ဟု သံသယရှိသည်။\n\nTarget Requirements:\n1. `lt-inc1-app` မှ `10.91.2.54` သို့ `10.91.1.20` (`veth-app`) မှတစ်ဆင့် Layer 2/3 reachability ပြန်ကောင်းအောင် ပြင်ဆင်ပါ။\n2. `lt-inc1-app` မှ `10.91.2.54:5432` သို့ TCP connection အောင်မြင်အောင် ဖြေရှင်းပါ။\n3. `lt-inc1-db` ၏ default-deny (`policy drop`) firewall policy ကို မဖျက်သိမ်းဘဲ လိုအပ်သော traffic ကိုသာ ခွင့်ပြုပါ။",
+    "sectionRefs": [
+      "9.5",
+      "9.11.1",
+      "9.11.2",
+      "9.25.3"
+    ],
+    "tier": "B",
+    "requires": [
+      "root",
+      "netns"
+    ],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.11.1",
+        "titleMy": "Multi-fault App-to-DB outage ကို ရှာဖွေပြင်ဆင်ပြီး read-only verify command ဖြင့် အတည်ပြုခြင်း",
+        "setup": "sudo kill $(cat /tmp/lt_ch09_inc1_db.pid 2>/dev/null) 2>/dev/null || true; rm -f /tmp/lt_ch09_inc1_db.pid; sudo ip netns del lt-inc1-app 2>/dev/null || true; sudo ip netns del lt-inc1-db 2>/dev/null || true; sudo ip netns add lt-inc1-app && sudo ip netns add lt-inc1-db && sudo ip link add veth-app type veth peer name veth-db && sudo ip link set veth-app netns lt-inc1-app && sudo ip link set veth-db netns lt-inc1-db && sudo ip -n lt-inc1-app link set lo up && sudo ip -n lt-inc1-app addr add 10.91.1.10/24 dev veth-app && sudo ip -n lt-inc1-db link set lo up && sudo ip -n lt-inc1-db addr add 10.91.1.20/24 dev veth-db && sudo ip -n lt-inc1-db addr add 10.91.2.54/32 dev lo && sudo ip -n lt-inc1-db link set veth-db up && sudo ip netns exec lt-inc1-db nft -f - <<'EOF'\nflush ruleset\ntable inet db_guard {\n  chain input {\n    type filter hook input priority 0; policy drop;\n    iif \"lo\" accept\n    ct state established,related accept\n    icmp type echo-request accept\n    tcp dport 5432 drop\n  }\n  chain forward {\n    type filter hook forward priority 0; policy drop;\n  }\n  chain output {\n    type filter hook output priority 0; policy accept;\n  }\n}\nEOF\nsudo ip netns exec lt-inc1-db python3 -c 'import os,socket; open(\"/tmp/lt_ch09_inc1_db.pid\",\"w\").write(str(os.getpid())); s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind((\"10.91.2.54\",5432)); s.listen(5); s.settimeout(1800)\ntry:\n while True:\n  c,_=s.accept(); c.close()\nexcept Exception: pass' >/dev/null 2>&1 &",
+        "command": "sudo ip -n lt-inc1-app link set veth-app up && sudo ip -n lt-inc1-app route replace 10.91.2.0/24 via 10.91.1.20 dev veth-app && sudo ip netns exec lt-inc1-db nft -f - <<'EOF'\nflush ruleset\ntable inet db_guard {\n  chain input {\n    type filter hook input priority 0; policy drop;\n    iif \"lo\" accept\n    ct state established,related accept\n    icmp type echo-request accept\n    tcp dport 5432 accept\n  }\n  chain forward {\n    type filter hook forward priority 0; policy drop;\n  }\n  chain output {\n    type filter hook output priority 0; policy accept;\n  }\n}\nEOF\nsudo ip -n lt-inc1-app -br link show veth-app | grep -q 'UP' && echo LINK_UP_OK; sudo ip -n lt-inc1-app route get 10.91.2.54 2>/dev/null | grep -q 'via 10.91.1.20 dev veth-app' && echo ROUTE_OK; sudo ip netns exec lt-inc1-db nft -n list ruleset 2>/dev/null | grep -q 'hook input.*policy drop' && echo FW_POLICY_OK; sudo ip netns exec lt-inc1-app ping -c 1 -W 1 10.91.2.54 >/dev/null 2>&1 && echo PING_OK; sudo ip netns exec lt-inc1-app timeout 2 bash -c '</dev/tcp/10.91.2.54/5432' 2>/dev/null && echo DB_PORT_5432_OK",
+        "verifyCommand": "sudo ip -n lt-inc1-app -br link show veth-app | grep -q 'UP' && echo LINK_UP_OK; sudo ip -n lt-inc1-app route get 10.91.2.54 2>/dev/null | grep -q 'via 10.91.1.20 dev veth-app' && echo ROUTE_OK; sudo ip netns exec lt-inc1-db nft -n list ruleset 2>/dev/null | grep -q 'hook input.*policy drop' && echo FW_POLICY_OK; sudo ip netns exec lt-inc1-app ping -c 1 -W 1 10.91.2.54 >/dev/null 2>&1 && echo PING_OK; sudo ip netns exec lt-inc1-app timeout 2 bash -c '</dev/tcp/10.91.2.54/5432' 2>/dev/null && echo DB_PORT_5432_OK",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "Setup run ပြီးနောက် `lt-inc1-app` နှင့် `lt-inc1-db` ကြားရှိ Layer 2 link state, Layer 3 routing table, နှင့် Layer 4 firewall policy များကို အဆင့်လိုက် စစ်ဆေးပြင်ဆင်ပြီး verifyCommand တွင် markers ၅ ခုလုံး အောင်မြင်မည်ဟု ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LINK_UP_OK",
+            "hintMy": "lt-inc1-app ရှိ veth-app link state သည် UP ဖြစ်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ROUTE_OK",
+            "hintMy": "lt-inc1-app တွင် 10.91.2.54 သို့ via 10.91.1.20 dev veth-app route ရှိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "FW_POLICY_OK",
+            "hintMy": "lt-inc1-db firewall input chain တွင် default policy drop ဆက်လက်ရှိနေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PING_OK",
+            "hintMy": "lt-inc1-app မှ 10.91.2.54 သို့ ICMP ping အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "DB_PORT_5432_OK",
+            "hintMy": "lt-inc1-app မှ 10.91.2.54 TCP port 5432 သို့ ချိတ်ဆက်နိုင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.incident-app-db-fix",
+        "animation": {
+          "scene": "RoutingTableLookup",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "sudo kill $(cat /tmp/lt_ch09_inc1_db.pid 2>/dev/null) 2>/dev/null || true",
+          "rm -f /tmp/lt_ch09_inc1_db.pid",
+          "sudo ip netns del lt-inc1-app 2>/dev/null || true",
+          "sudo ip netns del lt-inc1-db 2>/dev/null || true"
+        ],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:LINK_UP_OK;contains:ROUTE_OK;contains:FW_POLICY_OK;contains:PING_OK;contains:DB_PORT_5432_OK",
+          "failHintMy": "Bottom-up စစ်ဆေးပါ — (၁) `sudo ip -n lt-inc1-app -br link` ဖြင့် interface state၊ (၂) `sudo ip -n lt-inc1-app route` ဖြင့် DB VIP subnet လမ်းကြောင်း၊ (၃) `sudo ip netns exec lt-inc1-db nft -n list ruleset` ဖြင့် port `5432` rule ကို စစ်ကြည့်ပါ။",
+          "passTraceMy": "Gate pass — App interface link state, DB VIP subnet route, နှင့် DB server default-deny nftables ruleset သုံးခုလုံးကို မှန်ကန်စွာ ပြင်ဆင်ပြီး `10.91.2.54:5432` end-to-end connectivity ပြန်ကောင်းကြောင်း အတည်ပြုနိုင်ခဲ့သည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L9.12",
+    "titleMy": "Part 2 — Incident #2: Security & Local Hosts Exposure Hardening (Isolated netns)",
+    "kind": "problem-solving",
+    "scenarioMy": "[INCIDENT TICKET #SEC-902] Pre-production security audit တွင် isolated web node `lt-inc2-web` (`10.92.0.10/24`) နှင့် ၎င်း၏ sandbox hosts ဖိုင် `/tmp/lt_ch09_hosts` တို့၌ compliance failure သုံးခု တွေ့ရှိခဲ့သည်။ Host network နှင့် `/etc/hosts` ကို လုံးဝမထိဘဲ sandbox အတွင်းသာ ပြင်ဆင်ပါ။\n\nTarget Requirements:\n1. `/tmp/lt_ch09_hosts` တွင် `api.internal.linuxtro.local` ကို ခွင့်ပြုထားသော internal IP `10.92.0.50` သို့သာ ညွှန်ပြထားရမည် (မသက်ဆိုင်သော ပြင်ပ IP entry မကျန်စေရ)။\n2. `lt-inc2-web` သည် router မဟုတ်သော web server ဖြစ်၍ kernel IPv4 packet forwarding ကို ပိတ်ထားရမည်။\n3. `lt-inc2-web` ၏ `nftables` `input` chain ကို default-deny (`policy drop`) သို့ ပြောင်းလဲပြီး loopback (`lo`), stateful `established,related`, နှင့် HTTPS (`tcp dport 443`) ကိုသာ ခွင့်ပြုရမည်။",
+    "sectionRefs": [
+      "9.15.2",
+      "9.21",
+      "9.25.3"
+    ],
+    "tier": "B",
+    "requires": [
+      "root",
+      "netns"
+    ],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L9.12.1",
+        "titleMy": "Sandbox hosts poisoning, IP forwarding exposure နှင့် permissive firewall ကို ပြန်လည် hardening လုပ်ခြင်း",
+        "setup": "sudo ip netns del lt-inc2-web 2>/dev/null || true; rm -f /tmp/lt_ch09_hosts; sudo ip netns add lt-inc2-web && sudo ip -n lt-inc2-web link set lo up && sudo ip -n lt-inc2-web addr add 10.92.0.10/24 dev lo && sudo ip netns exec lt-inc2-web sysctl -w net.ipv4.ip_forward=1 >/dev/null && printf '127.0.0.1 localhost\\n203.0.113.99 api.internal.linuxtro.local\\n' > /tmp/lt_ch09_hosts && sudo ip netns exec lt-inc2-web nft -f - <<'EOF'\nflush ruleset\ntable inet web_fw {\n  chain input {\n    type filter hook input priority 0; policy accept;\n  }\n  chain forward {\n    type filter hook forward priority 0; policy accept;\n  }\n  chain output {\n    type filter hook output priority 0; policy accept;\n  }\n}\nEOF",
+        "command": "printf '127.0.0.1 localhost\\n10.92.0.50 api.internal.linuxtro.local\\n' > /tmp/lt_ch09_hosts && sudo ip netns exec lt-inc2-web sysctl -w net.ipv4.ip_forward=0 >/dev/null && sudo ip netns exec lt-inc2-web nft -f - <<'EOF'\nflush ruleset\ntable inet web_fw {\n  chain input {\n    type filter hook input priority 0; policy drop;\n    iif \"lo\" accept\n    ct state established,related accept\n    tcp dport 443 accept\n  }\n  chain forward {\n    type filter hook forward priority 0; policy drop;\n  }\n  chain output {\n    type filter hook output priority 0; policy accept;\n  }\n}\nEOF\ngrep -Eq '^10\\.92\\.0\\.50[[:space:]]+api\\.internal\\.linuxtro\\.local([[:space:]]|$)' /tmp/lt_ch09_hosts && ! grep -q '203\\.0\\.113\\.99' /tmp/lt_ch09_hosts && echo HOSTS_OK; [ \"$(sudo ip netns exec lt-inc2-web sysctl -n net.ipv4.ip_forward 2>/dev/null)\" = \"0\" ] && echo IP_FORWARD_OFF_OK; RULES=$(sudo ip netns exec lt-inc2-web nft -n list ruleset 2>/dev/null); echo \"$RULES\" | grep -q 'hook input.*policy drop' && echo \"$RULES\" | grep -Eq 'iif(name)? \"lo\" accept' && echo \"$RULES\" | grep -Eq 'ct state .*established.*related.*accept' && echo \"$RULES\" | grep -q 'tcp dport 443 accept' && echo NFT_HARDENED_OK",
+        "verifyCommand": "grep -Eq '^10\\.92\\.0\\.50[[:space:]]+api\\.internal\\.linuxtro\\.local([[:space:]]|$)' /tmp/lt_ch09_hosts && ! grep -q '203\\.0\\.113\\.99' /tmp/lt_ch09_hosts && echo HOSTS_OK; [ \"$(sudo ip netns exec lt-inc2-web sysctl -n net.ipv4.ip_forward 2>/dev/null)\" = \"0\" ] && echo IP_FORWARD_OFF_OK; RULES=$(sudo ip netns exec lt-inc2-web nft -n list ruleset 2>/dev/null); echo \"$RULES\" | grep -q 'hook input.*policy drop' && echo \"$RULES\" | grep -Eq 'iif(name)? \"lo\" accept' && echo \"$RULES\" | grep -Eq 'ct state .*established.*related.*accept' && echo \"$RULES\" | grep -q 'tcp dport 443 accept' && echo NFT_HARDENED_OK",
+        "runAs": "root",
+        "risk": "needs-root",
+        "needsNetwork": false,
+        "predictPromptMy": "`/tmp/lt_ch09_hosts`, `net.ipv4.ip_forward`, နှင့် `lt-inc2-web` ၏ `nftables` ruleset သုံးခုလုံးကို hardening ပြန်လုပ်ပြီး verifyCommand run လျှင် `HOSTS_OK`, `IP_FORWARD_OFF_OK`, `NFT_HARDENED_OK` သုံးခုလုံး ထွက်လာမည်ထင်သလဲ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "HOSTS_OK",
+            "hintMy": "/tmp/lt_ch09_hosts တွင် api.internal.linuxtro.local သည် 10.92.0.50 သို့သာ ညွှန်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "IP_FORWARD_OFF_OK",
+            "hintMy": "lt-inc2-web ထဲတွင် net.ipv4.ip_forward သည် 0 ဖြစ်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NFT_HARDENED_OK",
+            "hintMy": "lt-inc2-web nftables input chain တွင် policy drop, loopback, established/related, နှင့် tcp dport 443 accept ပါဝင်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch09.incident-sec-dns-hardening",
+        "animation": {
+          "scene": "NetnsTopology",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "sudo ip netns del lt-inc2-web 2>/dev/null || true",
+          "rm -f /tmp/lt_ch09_hosts"
+        ],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:HOSTS_OK;contains:IP_FORWARD_OFF_OK;contains:NFT_HARDENED_OK",
+          "failHintMy": "Audit ၃ နေရာကို စစ်ဆေးပါ — (၁) `cat /tmp/lt_ch09_hosts`၊ (၂) `sudo ip netns exec lt-inc2-web sysctl net.ipv4.ip_forward`၊ (၃) `sudo ip netns exec lt-inc2-web nft -n list ruleset` တို့တွင် target requirements နှင့် မကိုက်ညီသော အချက်များကို ရှာဖွေပြင်ဆင်ပါ။",
+          "passTraceMy": "Gate pass — `/tmp/lt_ch09_hosts` name-resolution entry, `net.ipv4.ip_forward=0` kernel parameter, နှင့် `lt-inc2-web` default-deny HTTPS-only `nftables` policy သုံးခုလုံး compliance pass ဖြစ်ကြောင်း အတည်ပြုနိုင်ခဲ့သည်။"
+        }
+      }
+    ]
   }
 ]

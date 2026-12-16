@@ -135,5 +135,131 @@
         "beyondBook": true
       }
     ]
+  },
+  {
+    "id": "trace.ch09.build-netns-veth",
+    "command": "sudo ip netns add lt-client && sudo ip netns add lt-server && sudo ip link add veth-cli type veth peer name veth-srv && sudo ip link set veth-cli netns lt-client && sudo ip link set veth-srv netns lt-server",
+    "sectionRef": "9.11.1",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`ip netns add` သည် kernel တွင် သီးခြား network stack ပါသော `lt-client` နှင့် `lt-server` namespaces နှစ်ခုကို ဖန်တီးပြီး `/run/netns/` အောက်တွင် bind-mount မှတ်တမ်းတင်သည်။",
+        "whyMy": "Host network configuration ကို မထိခိုက်ဘဲ စမ်းသပ်နိုင်သော isolated virtual nodes နှစ်လုံး တည်ဆောက်ရန်။",
+        "verifyWith": "ip netns list",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "`ip link add veth-cli type veth peer name veth-srv` ဖြင့် virtual Ethernet cable တစ်စုံ ဖန်တီး၍ တစ်ဖက်စီကို `lt-client` နှင့် `lt-server` namespaces ထဲသို့ ရွှေ့ထည့်သည်။",
+        "whyMy": "Namespace နှစ်ခုကြား Layer 2 Ethernet frame များ တိုက်ရိုက်ပေးပို့နိုင်မည့် virtual link တည်ဆောက်ရန်။",
+        "verifyWith": "sudo ip -n lt-client -br link show veth-cli && sudo ip -n lt-server -br link show veth-srv",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch09.build-ip-arp",
+    "command": "sudo ip -n lt-client addr add 10.90.0.10/24 dev veth-cli && sudo ip -n lt-server addr add 10.90.0.20/24 dev veth-srv && sudo ip -n lt-client link set veth-cli up && sudo ip -n lt-server link set veth-srv up && sudo ip netns exec lt-client ping -c 2 10.90.0.20 && sudo ip -n lt-client neigh show dev veth-cli",
+    "sectionRef": "9.9",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`10.90.0.10/24` နှင့် `10.90.0.20/24` သတ်မှတ်ပြီး `veth` link နှစ်ဖက်လုံး `UP` တင်လိုက်သည်နှင့် kernel သည် `10.90.0.0/24` connected subnet route ကို အလိုအလျောက် ထည့်သွင်းပေးသည်။",
+        "whyMy": "Interface link state `UP` နှင့် `/24` prefix နှစ်ခုလုံး ရှိမှသာ local LAN packet များ စတင်စီးဆင်းနိုင်ကြောင်း မြင်ရန်။",
+        "verifyWith": "sudo ip -n lt-client -br addr show veth-cli",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "ICMP echo request မပို့မီ `lt-client` kernel သည် ARP request ပို့၍ `10.90.0.20` ၏ 48-bit MAC address (`lladdr`) ကို ရယူပြီး neighbor cache ထဲ မှတ်သားကာ ping `0% packet loss` အောင်မြင်သည်။",
+        "whyMy": "Layer 3 IP မှ Layer 2 MAC သို့ ARP resolution မည်သို့ အလုပ်လုပ်သလဲ လက်တွေ့အတည်ပြုရန်။",
+        "verifyWith": "sudo ip -n lt-client neigh show dev veth-cli",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch09.build-default-route",
+    "command": "sudo ip -n lt-client route replace default via 10.90.0.20 dev veth-cli && sudo ip -n lt-client route get 198.51.100.50",
+    "sectionRef": "9.5",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`ip route replace default via 10.90.0.20 dev veth-cli` သည် `lt-client` ၏ kernel FIB (routing table) ထဲသို့ `0.0.0.0/0` default gateway entry ကို netlink မှတစ်ဆင့် ထည့်သွင်းသည်။",
+        "whyMy": "Local `/24` subnet ပြင်ပရှိ destination IP များအတွက် next-hop router ကို သတ်မှတ်ပေးရန်။",
+        "verifyWith": "sudo ip -n lt-client route show",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "`ip route get 198.51.100.50` သည် packet အမှန်တကယ် မပို့ဘဲ kernel routing decision ကို တိုက်ရိုက်မေးမြန်း၍ `via 10.90.0.20 dev veth-cli` ကို ပြန်ပြသည်။",
+        "whyMy": "Production routing troubleshooting တွင် longest-prefix match ရလဒ်ကို ဘေးကင်းစွာ စစ်ဆေးနိုင်ရန်။",
+        "verifyWith": "sudo ip -n lt-client route get 198.51.100.50",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch09.build-nftables-teardown",
+    "command": "sudo ip netns exec lt-server nft -f - && sudo ip netns exec lt-server nft -n list ruleset && sudo ip netns del lt-client && sudo ip netns del lt-server",
+    "sectionRef": "9.25.3",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`nft -f -` သည် `lt-server` ၏ Netfilter `input` hook တွင် default `policy drop` နှင့် stateful `ct state established,related accept`, `tcp dport 8080 accept`, `tcp dport 9999 counter drop` rules များကို atomic အဖြစ် တပ်ဆင်သည်။",
+        "whyMy": "ခွင့်ပြုထားသော service port (`8080`) ကိုသာ ဝင်ခွင့်ပေးပြီး မခွင့်ပြုသော port (`9999`) ကို kernel packet-filtering အဆင့်တွင် တိုက်ရိုက် drop လုပ်နိုင်ကြောင်း အတည်ပြုရန်။",
+        "verifyWith": "sudo ip netns exec lt-server nft -n list ruleset",
+        "beyondBook": true
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`ip netns del lt-client` နှင့် `ip netns del lt-server` သည် isolated namespaces နှစ်ခုနှင့် ၎င်းတို့အတွင်းရှိ `veth` pair နှင့် `nftables` ruleset များကို kernel မှ အကုန်အစင် ဖျက်သိမ်းသည်။",
+        "whyMy": "Lab ပြီးဆုံးတိုင်း host စနစ်တွင် orphan interfaces သို့မဟုတ် stale namespaces မကျန်အောင် သန့်ရှင်းရန်။",
+        "verifyWith": "ip netns list",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch09.incident-app-db-fix",
+    "command": "sudo ip -n lt-inc1-app link set veth-app up && sudo ip -n lt-inc1-app route replace 10.91.2.0/24 via 10.91.1.20 dev veth-app && sudo ip netns exec lt-inc1-db nft -f -",
+    "sectionRef": "9.11.2",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`veth-app` ကို `UP` ပြန်တင်ပြီး `10.91.2.0/24 via 10.91.1.20 dev veth-app` static route ထည့်လိုက်ခြင်းဖြင့် `lt-inc1-app` မှ DB VIP `10.91.2.54` သို့ Layer 2/3 path ပြန်ပွင့်သွားသည်။",
+        "whyMy": "Interface DOWN နှင့် missing route နှစ်ခုလုံး ပြင်ဆင်ပြီးမှသာ packet များ DB node ထံ ရောက်ရှိနိုင်ကြောင်း သိစေရန်။",
+        "verifyWith": "sudo ip -n lt-inc1-app route get 10.91.2.54",
+        "beyondBook": true
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`lt-inc1-db` ၏ `db_guard` `input` chain တွင် `policy drop` ကို ဆက်လက်ထိန်းသိမ်းထားလျက် `tcp dport 5432 drop` နေရာတွင် `tcp dport 5432 accept` အစားထိုးလိုက်ခြင်းဖြင့် DB port `5432` TCP handshake အောင်မြင်သွားသည်။",
+        "whyMy": "Firewall ကို လုံးဝပိတ်ချခြင်းမဟုတ်ဘဲ least-privilege rule ကို တိကျစွာ ပြင်ဆင်နိုင်ကြောင်း အတည်ပြုရန်။",
+        "verifyWith": "sudo ip netns exec lt-inc1-db nft -n list ruleset",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ch09.incident-sec-dns-hardening",
+    "command": "printf '127.0.0.1 localhost\\n10.92.0.50 api.internal.linuxtro.local\\n' > /tmp/lt_ch09_hosts && sudo ip netns exec lt-inc2-web sysctl -w net.ipv4.ip_forward=0 && sudo ip netns exec lt-inc2-web nft -f -",
+    "sectionRef": "9.21",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Sandbox hosts ဖိုင် `/tmp/lt_ch09_hosts` ထဲရှိ မသက်ဆိုင်သော `203.0.113.99` entry ကို ဖယ်ရှား၍ `api.internal.linuxtro.local` ကို authorized internal IP `10.92.0.50` သို့ ပြန်လည်ပြင်ဆင်သည်။",
+        "whyMy": "Local hosts override မှားယွင်းခြင်းကြောင့် internal API traffic များ ပြင်ပ IP သို့ လမ်းလွဲမရောက်အောင် ကာကွယ်ရန်။",
+        "verifyWith": "cat /tmp/lt_ch09_hosts",
+        "beyondBook": true
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`lt-inc2-web` namespace ထဲတွင် `net.ipv4.ip_forward=0` ပြန်ပိတ်ပြီး `web_fw` `input` chain ကို `policy drop` + `lo` + `established,related` + `tcp dport 443 accept` သို့ hardening ပြောင်းလဲသည်။",
+        "whyMy": "Non-router web server တွင် packet forwarding ပိတ်ထားပြီး HTTPS port `443` မှလွဲ၍ အခြား inbound port အားလုံးကို default-deny ဖြင့် ကာကွယ်ရန်။",
+        "verifyWith": "sudo ip netns exec lt-inc2-web sysctl net.ipv4.ip_forward && sudo ip netns exec lt-inc2-web nft -n list ruleset",
+        "beyondBook": true
+      }
+    ]
   }
 ]
