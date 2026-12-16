@@ -187,5 +187,131 @@
         "beyondBook": true
       }
     ]
+  },
+  {
+    "id": "trace.ch11.build-skeleton",
+    "command": "/tmp/lt_ch11_build/log_archive.sh /tmp/lt_ch11_build/logs /tmp/lt_ch11_build/out",
+    "sectionRef": "11.3",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel `execve()` သည် `#!/usr/bin/env bash` shebang ကို ဖတ်၍ `PATH` အတွင်းရှိ `bash` interpreter ဖြင့် `log_archive.sh` ကို စတင် run ပေးသည်။",
+        "whyMy": "Portable shebang (`#!/usr/bin/env bash`) သည် hardcoded path မဟုတ်ဘဲ environment ပေါ်မူတည်၍ Bash ကို ရှာဖွင့်ပုံကို သိရန်။",
+        "verifyWith": "head -n 1 /tmp/lt_ch11_build/log_archive.sh",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`set -euo pipefail` သည် error exit, unset variable protection နှင့် pipeline failure propagation တို့ကို ဖွင့်ပေးပြီး `${1:?...}`/`${2:?...}` parameter guards များက မဖြစ်မနေ လိုအပ်သော positional arguments ၂ ခု မပါလျှင် ချက်ချင်း abort လုပ်ပေးသည်။",
+        "whyMy": "Production script တိုင်းတွင် logic မစတင်မီ strict mode နှင့် input validation ကို အခြေခံအဖြစ် တည်ဆောက်ရန်။",
+        "verifyWith": "bash -c 'set -euo pipefail; X=\"${1:?missing arg}\"' || echo GUARD_TRIGGERED",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.build-trap-quoting",
+    "command": "/tmp/lt_ch11_build/log_archive.sh /tmp/lt_ch11_build/logs /tmp/lt_ch11_build/out",
+    "sectionRef": "11.8",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`mktemp -d /tmp/lt_ch11_build/stage.XXXXXX` သည် `mkdir()` ဖြင့် mode `0700` owner-only staging directory ကို atomic ဖန်တီးပြီး script exit ချိန်တွင် `trap cleanup INT TERM EXIT` က `rm -rf -- \"$STAGE_DIR\"` ခေါ်၍ အလိုအလျောက် ဖျက်ပေးသည်။",
+        "whyMy": "Staging directory များသည် error ကြောင့် script ရပ်သွားသည့်တိုင် disk ပေါ်၌ မကျန်ခဲ့စေရန် guaranteed cleanup pattern ကို မြင်ရန်။",
+        "verifyWith": "bash -c 'D=$(mktemp -d); trap \"rm -rf -- \\\"$D\\\"\" EXIT; echo \"$D\"' | xargs -r test ! -e && echo STAGE_CLEANED_OK",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`for f in \"$SRC_DIR\"/*.log` နှင့် `cp -- \"$f\" \"$STAGE_DIR/\"` တို့က space ပါသော filenames များကို word splitting မဖြစ်စေဘဲ ကိုင်တွယ်ပြီး redirected `while IFS= read -r line` loop က subshell မဖွင့်ဘဲ `FILE_CNT` နှင့် `ERR_CNT` ကို parent shell ထဲ တိုက်ရိုက် တိုးပေးသည်။",
+        "whyMy": "Double quoting, `--` end-of-options, နှင့် redirected `while` loop ပေါင်းစပ်မှုက production log processing bugs များကို တားဆီးပုံကို နားလည်ရန်။",
+        "verifyWith": "tar -tzf /tmp/lt_ch11_build/out/logs.tar.gz",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.build-edge-cases",
+    "command": "/tmp/lt_ch11_build/log_archive.sh /tmp/lt_ch11_build/logs /tmp/lt_ch11_build/out",
+    "sectionRef": "11.2.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Argument ဗလာနှင့် မရှိသော directory ပေးချိန်တွင် `${1:?...}` နှင့် `[ -d \"$SRC_DIR\" ]` guards များက non-zero exit code ဖြင့် ချက်ချင်း ရပ်တန့်ပေးသဖြင့် downstream `cp`/`tar` commands များ မှားယွင်း run ခြင်း မဖြစ်နိုင်ပါ။",
+        "whyMy": "Fail-fast input validation သည် partial/corrupted output မထွက်စေရန် ကာကွယ်ပေးကြောင်း အတည်ပြုရန်။",
+        "verifyWith": "bash -c 'A=\"${1:?missing}\"' 2>/dev/null || echo MISSING_ARG_REJECTED",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`-odd  name.log` ကဲ့သို့ `-` ဖြင့်စပြီး space ၂ ခုပါသော filename ကို `cp -- \"$f\"` နှင့် `tar -czf` တို့က literal path အဖြစ် မှန်ကန်စွာ archive ထဲ ထည့်ပေးနိုင်ပြီး `grep -Fq -- '-odd  name.log'` ဖြင့် archive စာရင်းထဲ ပြန်စစ်တွေ့သည်။",
+        "whyMy": "Tricky filenames (leading dash, multiple spaces) များတွင် quoting နှင့် `--` မပါလျှင် script ပျက်တတ်ကြောင်း လက်တွေ့မြင်ရန်။",
+        "verifyWith": "printf '%s\\n' '-odd  name.log' | grep -Fq -- '-odd  name.log' && echo MATCH_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.build-verify-teardown",
+    "command": "bash -n /tmp/lt_ch11_build/log_archive.sh && bash -x /tmp/lt_ch11_build/log_archive.sh ...",
+    "sectionRef": "11.14",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`bash -n` (noexec) သည် script ကို အမှန်တကယ် execute မလုပ်ဘဲ parser အဆင့်၌ syntax errors ရှိမရှိ စစ်ပေးပြီး `bash -x` (xtrace) က command တစ်ကြောင်းချင်းစီ expanded arguments များနှင့်အတူ `+ ` prefix ဖြင့် stderr သို့ ထုတ်ပြပေးသည်။",
+        "whyMy": "Production deploy မတိုင်မီ static syntax check (`bash -n`) နှင့် runtime execution trace (`bash -x`) တို့ကို debug workflow အဖြစ် အသုံးပြုတတ်ရန်။",
+        "verifyWith": "bash -n /etc/profile && echo SYNTAX_OK",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`rm -rf -- /tmp/lt_ch11_build` သည် lab sandbox directory အတွင်းရှိ scripts, logs နှင့် archive များအားလုံးကို VFS မှ ဖယ်ရှားပေးပြီး `[ ! -e /tmp/lt_ch11_build ]` က host `/tmp` သန့်ရှင်းသွားကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Sandbox teardown သည် host filesystem ကို မထိခိုက်စေဘဲ lab artifacts များကိုသာ တိကျစွာ ရှင်းလင်းကြောင်း သေချာစေရန်။",
+        "verifyWith": "[ ! -e /tmp/lt_ch11_build ] && echo TEARDOWN_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.inc-deploy-bugs",
+    "command": "bash -n /tmp/lt_ch11_inc1/deploy.sh && /tmp/lt_ch11_inc1/deploy.sh /tmp/lt_ch11_inc1/artifacts /tmp/lt_ch11_inc1/release",
+    "sectionRef": "11.11",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`set -euo pipefail` ထည့်သွင်းလိုက်ခြင်းဖြင့် `check_manifest | cat >/dev/null` pipeline တွင် `BAD_MANIFEST=1` ကြောင့် `check_manifest` exit `1` ဖြစ်သည်နှင့် `cat` exit `0` က ဖုံးကွယ်မထားနိုင်တော့ဘဲ script တစ်ခုလုံး non-zero ဖြင့် ချက်ချင်း ရပ်တန့်သည်။",
+        "whyMy": "Default Bash pipeline သည် နောက်ဆုံး command ၏ exit code ကိုသာ ပြန်သဖြင့် `pipefail` မပါလျှင် deployment validation errors များ တိတ်တဆိတ် ကျော်သွားတတ်ကြောင်း မြင်ရန်။",
+        "verifyWith": "bash -c 'set -euo pipefail; false | cat >/dev/null' || echo PIPEFAIL_CAUGHT_OK",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`find ... | while read FILE` အစား process substitution `while IFS= read -r -d '' FILE; do ... done < <(find ... -print0)` နှင့် quoted `cp -- \"$FILE\" \"$DST_DIR/\"` သုံးလိုက်သဖြင့် loop သည် parent shell ထဲ တိုက်ရိုက် run ကာ `DEPLOYED_COUNT=2` မပျောက်ဘဲ space ပါသော `.conf` ဖိုင်များကို ဘေးကင်းစွာ copy ကူးနိုင်သည်။",
+        "whyMy": "Pipeline ညာဘက် `while` loop သည် subshell ဖွင့်သဖြင့် counter variable ပြောင်းလဲမှုများ parent shell သို့ ပြန်မရောက်တတ်သော classic shell bug ကို ဖြေရှင်းတတ်ရန်။",
+        "verifyWith": "bash -c 'C=0; while IFS= read -r x; do C=$((C+1)); done < <(printf \"a\\nb\\n\"); echo C=$C'",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.ch11.inc-security-hardening",
+    "command": "/tmp/lt_ch11_inc2/audit_cleaner.sh -rf && /tmp/lt_ch11_inc2/audit_cleaner.sh 'bad;touch pwned'",
+    "sectionRef": "11.14",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`eval \"rm -f $TARGET\"` ကို ဖယ်ရှား၍ `rm -f -- \"$TARGET\"` ဟု တိုက်ရိုက်ခေါ်လိုက်သဖြင့် shell သည် untrusted input ကို ဒုတိယအကြိမ် re-parse မလုပ်တော့ဘဲ `;touch ...` metacharacters များကို literal filename အဖြစ်သာ ပို့ပြီး `--` က `-rf` ကို option flag အဖြစ် မှားဖတ်ခြင်းမှ ကာကွယ်သည်။",
+        "whyMy": "Untrusted inputs များတွင် `eval` ကြောင့် command injection ဖြစ်ပုံနှင့် `--` မပါလျှင် option injection ဖြစ်ပုံ ၂ မျိုးလုံးကို တစ်ပြိုင်နက် တားဆီးနိုင်ရန်။",
+        "verifyWith": "bash -c 'T=\"bad;touch should_not_exist\"; printf \"LITERAL=[%s]\\n\" \"$T\"'",
+        "beyondBook": true
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`mktemp /tmp/lt_ch11_inc2/secret.XXXXXX` သည် `O_CREAT|O_EXCL` mode `0600` ဖြင့် secure temp file ဖန်တီးပြီး `trap 'rm -f -- \"$SECRET_TMP\"' INT TERM EXIT` က script exit ချိန်တိုင်း `unlink()` ခေါ်၍ secret token ဖိုင် မကျန်ခဲ့အောင် ဖျက်သိမ်းပေးသည်။",
+        "whyMy": "Predictable `secret.$$` temp file များနှင့် missing `EXIT` trap ကြောင့် credential/token ဖိုင်များ disk ပေါ် ကျန်နေခဲ့သော security leak ကို ပိတ်ဆို့ရန်။",
+        "verifyWith": "bash -c 'S=$(mktemp); trap \"rm -f -- \\\"$S\\\"\" EXIT; echo \"$S\"' | xargs -r test ! -e && echo SECRET_TRAP_CLEAN_OK",
+        "beyondBook": true
+      }
+    ]
   }
 ]

@@ -504,5 +504,317 @@
         }
       }
     ]
+  },
+  {
+    "id": "L11.10",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Guided Build: Production Log-Archive & Healthcheck Bash Script တည်ဆောက်ခြင်း",
+    "scenarioMy": "Production server တစ်ခုပေါ်ရှိ application `.log` ဖိုင်များကို စစ်ဆေး၍ error အရေအတွက် ရေတွက်ပြီး compressed archive (`.tar.gz`) ထုတ်ပေးမည့် `/tmp/lt_ch11_build/log_archive.sh` script ကို အစမှအဆုံး အဆင့် ၄ ဆင့် ချိတ်ဆက်တည်ဆောက်ရမည်။ Strict mode + argument validation မှစတင်ကာ safe quoting + `mktemp -d` + `trap EXIT` cleanup ထည့်သွင်းခြင်း၊ space နှင့် dash ပါသော edge-case filenames များ စမ်းသပ်ခြင်း၊ နောက်ဆုံး `bash -n`/`bash -x` စစ်ဆေး၍ သန့်ရှင်းစွာ teardown ပြုလုပ်ခြင်းအထိ တစ်ဆင့်ချင်း တည်ဆောက်သွားမည်။",
+    "sectionRefs": [
+      "11.1",
+      "11.2.3",
+      "11.3",
+      "11.5",
+      "11.7",
+      "11.8",
+      "11.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.10.1",
+        "titleMy": "Step 1/4: Strict Mode (set -euo pipefail) နှင့် Argument Validation ပါဝင်သော Script Skeleton ဖန်တီးပါ",
+        "setup": "rm -rf /tmp/lt_ch11_build && mkdir -p /tmp/lt_ch11_build/logs /tmp/lt_ch11_build/out && printf 'INFO service booted\\nERR timeout on db\\n' > '/tmp/lt_ch11_build/logs/app server.log' && printf 'INFO health ok\\n' > '/tmp/lt_ch11_build/logs/nginx access.log'",
+        "command": "cat <<'EOF' > /tmp/lt_ch11_build/log_archive.sh\n#!/usr/bin/env bash\nset -euo pipefail\nSRC_DIR=\"${1:?Usage: $0 <log-dir> <out-dir>}\"\nOUT_DIR=\"${2:?Usage: $0 <log-dir> <out-dir>}\"\n[ -d \"$SRC_DIR\" ] || { echo \"ERR: missing src dir: $SRC_DIR\" >&2; exit 2; }\nmkdir -p -- \"$OUT_DIR\"\necho \"INIT_OK SRC=$SRC_DIR OUT=$OUT_DIR\"\nEOF\nchmod +rx /tmp/lt_ch11_build/log_archive.sh && /tmp/lt_ch11_build/log_archive.sh /tmp/lt_ch11_build/logs /tmp/lt_ch11_build/out",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`#!/usr/bin/env bash` နှင့် `set -euo pipefail` အောက်တွင် `${1:?...}` parameter expansion guard သည် argument မပေးပါက မည်သို့တုံ့ပြန်မည်နည်း။ မှန်ကန်သော `<log-dir>` နှင့် `<out-dir>` ပေး run ပါက ဘာ output ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INIT_OK SRC=/tmp/lt_ch11_build/logs OUT=/tmp/lt_ch11_build/out",
+            "hintMy": "Script သည် argument ၂ ခုလုံးကို စစ်ဆေးအောင်မြင်ပြီး INIT_OK လိုင်း ထုတ်ပေးရမည်။"
+          }
+        ],
+        "traceId": "trace.ch11.build-skeleton",
+        "animation": {
+          "scene": "ScriptStepper",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/tmp/lt_ch11_build/log_archive.sh` နှင့် sample log fixtures များကို Step 2 တွင် safe quoting + `trap EXIT` staging logic ဆက်လက်ထည့်သွင်းရန် တမင်ချန်ထားသည် (Step 4 တွင် အပြီးသတ် ဖျက်သိမ်းမည်)။",
+        "cleanup": [],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": false,
+        "gate": {
+          "validator": "contains:INIT_OK SRC=/tmp/lt_ch11_build/logs OUT=/tmp/lt_ch11_build/out",
+          "failHintMy": "`/tmp/lt_ch11_build/log_archive.sh` တွင် executable permission (`chmod +rx`) ရှိမရှိနှင့် `<log-dir>`/`<out-dir>` arguments မှန်ကန်စွာ ပေးထားခြင်း ရှိမရှိ စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Strict mode (`set -euo pipefail`) နှင့် `${1:?...}`/`${2:?...}` argument guards ပါဝင်သော `log_archive.sh` skeleton ကို ဖန်တီးပြီး `INIT_OK` အတည်ပြုနိုင်ပြီ။"
+        }
+      },
+      {
+        "id": "L11.10.2",
+        "titleMy": "Step 2/4: Safe Quoting, mktemp -d Staging နှင့် trap EXIT Auto-Cleanup ထည့်သွင်းပါ",
+        "command": "cat <<'EOF' > /tmp/lt_ch11_build/log_archive.sh\n#!/usr/bin/env bash\nset -euo pipefail\nshopt -s nullglob\nSRC_DIR=\"${1:?Usage: $0 <log-dir> <out-dir>}\"\nOUT_DIR=\"${2:?Usage: $0 <log-dir> <out-dir>}\"\n[ -d \"$SRC_DIR\" ] || { echo \"ERR: missing src dir: $SRC_DIR\" >&2; exit 2; }\nmkdir -p -- \"$OUT_DIR\"\nSTAGE_DIR=\"$(mktemp -d /tmp/lt_ch11_build/stage.XXXXXX)\"\ncleanup() { rm -rf -- \"$STAGE_DIR\"; }\ntrap cleanup INT TERM EXIT\nFILE_CNT=0\nERR_CNT=0\nfor f in \"$SRC_DIR\"/*.log; do\n  cp -- \"$f\" \"$STAGE_DIR/\"\n  FILE_CNT=$((FILE_CNT + 1))\n  while IFS= read -r line || [ -n \"$line\" ]; do\n    case \"$line\" in\n      ERR*) ERR_CNT=$((ERR_CNT + 1)) ;;\n    esac\n  done < \"$f\"\ndone\ntar -czf \"$OUT_DIR/logs.tar.gz\" -C \"$STAGE_DIR\" .\necho \"STAGE_PATH=$STAGE_DIR\"\necho \"ARCHIVED_FILES=$FILE_CNT ERR_LINES=$ERR_CNT\"\nEOF\nchmod +rx /tmp/lt_ch11_build/log_archive.sh && OUT=\"$(/tmp/lt_ch11_build/log_archive.sh /tmp/lt_ch11_build/logs /tmp/lt_ch11_build/out)\" && printf '%s\\n' \"$OUT\" && SP=\"$(printf '%s\\n' \"$OUT\" | awk -F= '/^STAGE_PATH=/{print $2}')\" && [ ! -e \"$SP\" ] && [ -s /tmp/lt_ch11_build/out/logs.tar.gz ] && echo \"STAGE_CLEANED_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`mktemp -d` ဖြင့် staging directory ဆောက်ပြီး `trap cleanup INT TERM EXIT` ချိတ်ထားပါက script ပြီးဆုံးချိန်တွင် `$STAGE_DIR` ကျန်နေဦးမည်လား။ Space ပါသော `.log` ဖိုင် ၂ ခုအတွက် `ARCHIVED_FILES` နှင့် `ERR_LINES` မည်မျှ ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ARCHIVED_FILES=2 ERR_LINES=1",
+            "hintMy": "app server.log နှင့် nginx access.log ၂ ဖိုင်နှင့် ERR လိုင်း ၁ ကြောင်း ရေတွက်နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STAGE_CLEANED_OK",
+            "hintMy": "trap EXIT က staging directory ကို အလိုအလျောက် ဖျက်ပြီး logs.tar.gz ဖန်တီးပြီးသား ဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch11.build-trap-quoting",
+        "animation": {
+          "scene": "TrapCleanup",
+          "phases": [
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Archive + trap logic ပြီးစီးထားသော `/tmp/lt_ch11_build/log_archive.sh` နှင့် test directory ကို Step 3 တွင် edge-case inputs များဖြင့် စမ်းသပ်ရန် ချန်ထားသည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": false,
+        "gate": {
+          "validator": "contains:ARCHIVED_FILES=2 ERR_LINES=1;contains:STAGE_CLEANED_OK",
+          "failHintMy": "`cp -- \"$f\" \"$STAGE_DIR/\"` quoting မှန်ကန်ခြင်း၊ `trap cleanup INT TERM EXIT` ချိတ်ထားခြင်းနှင့် `logs.tar.gz` ဖန်တီးနိုင်ခြင်း ရှိမရှိ စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Quoted loop နှင့် redirected `while IFS= read -r` က space ပါသော log ၂ ဖိုင် (`ARCHIVED_FILES=2 ERR_LINES=1`) ကို မကွဲစေဘဲ archive လုပ်ပေးပြီး `trap cleanup` က `$STAGE_DIR` ကို အလိုအလျောက် ဖျက်ပေး (`STAGE_CLEANED_OK`) သည်။"
+        }
+      },
+      {
+        "id": "L11.10.3",
+        "titleMy": "Step 3/4: Edge Cases (Missing Args, Space & Dash-Prefixed Filenames) ကို စမ်းသပ်အတည်ပြုပါ",
+        "command": "if /tmp/lt_ch11_build/log_archive.sh 2>/dev/null; then echo \"FAIL_ARGS\"; else echo \"MISSING_ARG_REJECTED\"; fi && if /tmp/lt_ch11_build/log_archive.sh /tmp/lt_ch11_build/no_such_dir /tmp/lt_ch11_build/out 2>/dev/null; then echo \"FAIL_DIR\"; else echo \"MISSING_DIR_REJECTED\"; fi && printf 'ERR payment retry\\n' > '/tmp/lt_ch11_build/logs/-odd  name.log' && /tmp/lt_ch11_build/log_archive.sh /tmp/lt_ch11_build/logs /tmp/lt_ch11_build/out && LIST=\"$(tar -tzf /tmp/lt_ch11_build/out/logs.tar.gz)\" && printf '%s\\n' \"$LIST\" | grep -Fq 'app server.log' && printf '%s\\n' \"$LIST\" | grep -Fq -- '-odd  name.log' && echo \"EDGE_CASES_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Argument မပါဘဲ run ခြင်း၊ မရှိသော source directory ပေးခြင်းနှင့် `-odd  name.log` (dash နှင့် double space ပါသော filename) ထပ်ထည့် run ခြင်းတို့တွင် script သည် crash မဖြစ်ဘဲ မည်သို့ တုံ့ပြန်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "MISSING_ARG_REJECTED",
+            "hintMy": "Argument မပေးပါက non-zero exit ဖြင့် ငြင်းပယ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ARCHIVED_FILES=3 ERR_LINES=2",
+            "hintMy": "-odd  name.log ထပ်ထည့်ပြီးနောက် ဖိုင် ၃ ဖိုင်နှင့် ERR ၂ ကြောင်း ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "EDGE_CASES_OK",
+            "hintMy": "logs.tar.gz ထဲတွင် app server.log နှင့် -odd  name.log နှစ်ခုလုံး ပါဝင်နေရမည်။"
+          }
+        ],
+        "traceId": "trace.ch11.build-edge-cases",
+        "animation": {
+          "scene": "QuotingPlayground",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Edge-case စမ်းသပ်မှု အောင်မြင်ထားသော `/tmp/lt_ch11_build` workspace ကို Step 4 တွင် `bash -n` နှင့် `bash -x` trace စစ်ဆေးပြီး အပြီးသတ် teardown လုပ်ရန် ချန်ထားသည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": false,
+        "gate": {
+          "validator": "contains:MISSING_ARG_REJECTED;contains:ARCHIVED_FILES=3 ERR_LINES=2;contains:EDGE_CASES_OK",
+          "failHintMy": "Missing arg/dir guards များ non-zero ပြန်ခြင်းနှင့် `--` + double quoting ကြောင့် `-odd  name.log` ကို archive ထဲ ထည့်နိုင်ခြင်း ရှိမရှိ စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Argument/directory guards များက invalid input ကို ချက်ချင်း ငြင်းပယ်ပြီး `--` နှင့် double quotes ကြောင့် `-odd  name.log` ပါ မကွဲစေဘဲ archive ထဲသို့ ဘေးကင်းစွာ ရောက်ရှိ (`EDGE_CASES_OK`) သည်။"
+        }
+      },
+      {
+        "id": "L11.10.4",
+        "titleMy": "Step 4/4: bash -n Syntax Check, bash -x Trace စစ်ဆေးခြင်းနှင့် Clean Teardown ပြုလုပ်ပါ",
+        "command": "bash -n /tmp/lt_ch11_build/log_archive.sh && echo \"SYNTAX_OK\" && TRACE_OUT=\"$(bash -x /tmp/lt_ch11_build/log_archive.sh /tmp/lt_ch11_build/logs /tmp/lt_ch11_build/out 2>&1)\" && printf '%s\\n' \"$TRACE_OUT\" | grep -Eq '^\\+.*trap cleanup' && echo \"TRACE_TRAP_OK\" && rm -rf -- /tmp/lt_ch11_build && [ ! -e /tmp/lt_ch11_build ] && echo \"TEARDOWN_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`bash -n` သည် script ကို run မလား သို့မဟုတ် syntax သာ စစ်မလား။ `bash -x` trace output ထဲတွင် `+ trap cleanup ...` မြင်ရခြင်းက ဘာကို အတည်ပြုပေးသနည်း။ Teardown ပြီးနောက် `/tmp/lt_ch11_build` ကျန်နေဦးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SYNTAX_OK",
+            "hintMy": "bash -n syntax validation exit 0 ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TRACE_TRAP_OK",
+            "hintMy": "bash -x execution trace ထဲတွင် trap cleanup မှတ်ပုံတင်ခြင်း ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_OK",
+            "hintMy": "/tmp/lt_ch11_build sandbox directory အားလုံး သန့်ရှင်းစွာ ဖျက်သိမ်းပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch11.build-verify-teardown",
+        "animation": {
+          "scene": "ScriptStepper",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch11_build"
+        ],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": false,
+        "gate": {
+          "validator": "contains:SYNTAX_OK;contains:TRACE_TRAP_OK;contains:TEARDOWN_OK",
+          "failHintMy": "`bash -n` syntax စစ်ဆေးမှု၊ `bash -x` trace တွင် `trap cleanup` ပါဝင်မှုနှင့် `/tmp/lt_ch11_build` ဖျက်သိမ်းပြီးစီးမှုကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — `bash -n` syntax validation (`SYNTAX_OK`) နှင့် `bash -x` execution trace (`TRACE_TRAP_OK`) နှစ်ခုလုံး အောင်မြင်ပြီး `/tmp/lt_ch11_build` sandbox ကို သန့်ရှင်းစွာ teardown (`TEARDOWN_OK`) ပြုလုပ်ပြီးစီးပြီ။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L11.11",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident #1: Broken Deployment Script (Word Splitting, Silent Pipe Failure & Subshell Counter)",
+    "scenarioMy": "[Incident Ticket INC-1101] CI/CD pipeline တွင် အသုံးပြုနေသော `/tmp/lt_ch11_inc1/deploy.sh` script သည် production release မတိုင်မီ failure ၃ မျိုး တစ်ပြိုင်နက် ဖြစ်ပွားနေသည်။\n- Symptom 1: `/tmp/lt_ch11_inc1/artifacts/` ထဲရှိ space ပါသော `.conf` ဖိုင်များ (`api v2.conf`, `web edge.conf`) ကို `/tmp/lt_ch11_inc1/release/` သို့ copy မကူးနိုင်ဘဲ error တက်နေသည်။\n- Symptom 2: Manifest validation fail (`BAD_MANIFEST=1`) ဖြစ်နေသော်လည်း script က error မပြဘဲ exit code `0` ဖြင့် silent pass ဖြစ်နေသည်။\n- Symptom 3: ဖိုင်များကို စီစစ်ပြီးသော်လည်း နောက်ဆုံး output တွင် `DEPLOYED_COUNT=0` ဟုသာ အမြဲပြနေသည်။\n\nTarget State: `/tmp/lt_ch11_inc1/deploy.sh` ကို ပြင်ဆင်ပြီး (1) `bash -n` syntax check အောင်မြင်ရမည်၊ (2) ပုံမှန် run ချိန်တွင် space ပါသော `.conf` ဖိုင် ၂ ခုလုံးကို `/tmp/lt_ch11_inc1/release/` သို့ copy ကူးပြီး `DEPLOYED_COUNT=2` ထုတ်ပေးရမည်၊ (3) `BAD_MANIFEST=1` ဖြင့် run ချိန်တွင် silent pass မဖြစ်ဘဲ non-zero exit code ဖြင့် ချက်ချင်း ရပ်တန့်ရမည်။",
+    "sectionRefs": [
+      "11.2.3",
+      "11.5",
+      "11.6.2",
+      "11.11",
+      "11.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.11.1",
+        "titleMy": "INC-1101: `/tmp/lt_ch11_inc1/deploy.sh` ရှိ Shell Bug ၃ ခုလုံးကို ရှာဖွေပြင်ဆင်ပြီး End-State စစ်ဆေးပါ",
+        "setup": "rm -rf /tmp/lt_ch11_inc1 && mkdir -p /tmp/lt_ch11_inc1/artifacts /tmp/lt_ch11_inc1/release && printf 'port=8080\\n' > '/tmp/lt_ch11_inc1/artifacts/api v2.conf' && printf 'port=9090\\n' > '/tmp/lt_ch11_inc1/artifacts/web edge.conf' && cat <<'EOF' > /tmp/lt_ch11_inc1/deploy.sh\n#!/usr/bin/env bash\n# INC-1101: Broken deployment script (3 faults injected)\nSRC_DIR=\"${1:-/tmp/lt_ch11_inc1/artifacts}\"\nDST_DIR=\"${2:-/tmp/lt_ch11_inc1/release}\"\nmkdir -p \"$DST_DIR\"\n\ncheck_manifest() {\n  if [ \"${BAD_MANIFEST:-0}\" = \"1\" ]; then\n    return 1\n  fi\n  echo \"manifest-valid\"\n}\n\ncheck_manifest | cat >/dev/null\n\nDEPLOYED_COUNT=0\nfind \"$SRC_DIR\" -maxdepth 1 -type f -name '*.conf' | while read FILE; do\n  cp $FILE $DST_DIR/\n  DEPLOYED_COUNT=$((DEPLOYED_COUNT + 1))\ndone\n\necho \"DEPLOYED_COUNT=$DEPLOYED_COUNT\"\nEOF\nchmod +rx /tmp/lt_ch11_inc1/deploy.sh",
+        "command": "cat <<'EOF' > /tmp/lt_ch11_inc1/deploy.sh\n#!/usr/bin/env bash\nset -euo pipefail\nSRC_DIR=\"${1:-/tmp/lt_ch11_inc1/artifacts}\"\nDST_DIR=\"${2:-/tmp/lt_ch11_inc1/release}\"\nmkdir -p -- \"$DST_DIR\"\n\ncheck_manifest() {\n  if [ \"${BAD_MANIFEST:-0}\" = \"1\" ]; then\n    return 1\n  fi\n  echo \"manifest-valid\"\n}\n\ncheck_manifest | cat >/dev/null\n\nDEPLOYED_COUNT=0\nwhile IFS= read -r -d '' FILE; do\n  cp -- \"$FILE\" \"$DST_DIR/\"\n  DEPLOYED_COUNT=$((DEPLOYED_COUNT + 1))\ndone < <(find \"$SRC_DIR\" -maxdepth 1 -type f -name '*.conf' -print0)\n\necho \"DEPLOYED_COUNT=$DEPLOYED_COUNT\"\nEOF\nchmod +rx /tmp/lt_ch11_inc1/deploy.sh && bash -n /tmp/lt_ch11_inc1/deploy.sh && VOUT=\"$(/tmp/lt_ch11_inc1/deploy.sh /tmp/lt_ch11_inc1/artifacts /tmp/lt_ch11_inc1/release)\" && printf '%s\\n' \"$VOUT\" && [ -f '/tmp/lt_ch11_inc1/release/api v2.conf' ] && [ -f '/tmp/lt_ch11_inc1/release/web edge.conf' ] && echo \"SPACES_COPIED_OK\" && if BAD_MANIFEST=1 /tmp/lt_ch11_inc1/deploy.sh /tmp/lt_ch11_inc1/artifacts /tmp/lt_ch11_inc1/release >/dev/null 2>&1; then echo \"PIPEFAIL_MISSING\"; exit 1; else echo \"PIPEFAIL_CAUGHT_OK\"; fi",
+        "verifyCommand": "bash -n /tmp/lt_ch11_inc1/deploy.sh && VOUT=\"$(/tmp/lt_ch11_inc1/deploy.sh /tmp/lt_ch11_inc1/artifacts /tmp/lt_ch11_inc1/release)\" && printf '%s\\n' \"$VOUT\" && [ -f '/tmp/lt_ch11_inc1/release/api v2.conf' ] && [ -f '/tmp/lt_ch11_inc1/release/web edge.conf' ] && echo \"SPACES_COPIED_OK\" && if BAD_MANIFEST=1 /tmp/lt_ch11_inc1/deploy.sh /tmp/lt_ch11_inc1/artifacts /tmp/lt_ch11_inc1/release >/dev/null 2>&1; then echo \"PIPEFAIL_MISSING\"; exit 1; else echo \"PIPEFAIL_CAUGHT_OK\"; fi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`/tmp/lt_ch11_inc1/deploy.sh` ကို ဖတ်ပြီး `bash -x` ဖြင့် စမ်းကြည့်ပါ — (1) `check_manifest | cat` ဘာကြောင့် silent pass ဖြစ်သနည်း၊ (2) `cp $FILE` ဘာကြောင့် fail ဖြစ်သနည်း၊ (3) `find ... | while` ထဲက `DEPLOYED_COUNT` ဘာကြောင့် loop အပြင်မှာ `0` ဖြစ်နေသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DEPLOYED_COUNT=2",
+            "hintMy": "Subshell variable loss မဖြစ်ဘဲ DEPLOYED_COUNT=2 ထွက်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SPACES_COPIED_OK",
+            "hintMy": "Space ပါသော .conf ဖိုင် ၂ ခုလုံး /tmp/lt_ch11_inc1/release/ ထဲ ရောက်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PIPEFAIL_CAUGHT_OK",
+            "hintMy": "BAD_MANIFEST=1 တွင် pipeline failure ကို ဖမ်းမိ၍ non-zero exit code ပြန်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch11.inc-deploy-bugs",
+        "animation": {
+          "scene": "PipelineXargs",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch11_inc1"
+        ],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": false,
+        "gate": {
+          "validator": "contains:DEPLOYED_COUNT=2;contains:SPACES_COPIED_OK;contains:PIPEFAIL_CAUGHT_OK",
+          "failHintMy": "`/tmp/lt_ch11_inc1/deploy.sh` ကို `bash -x` ဖြင့် စစ်ဆေးပါ — (1) pipeline အတွင်း command fail ဖြစ်ချိန် shell options (`set`) က exit status ကို မည်သို့ကိုင်တွယ်သနည်း၊ (2) pipe (`|`) ညာဘက်ရှိ `while` loop သည် subshell ဖြစ်သဖြင့် parent variable ကို ပြောင်းနိုင်သလား၊ (3) space ပါသော `$FILE` နှင့် `$DST_DIR` expansion များကို quote ပိတ်ထားသလား စစ်ကြည့်ပါ။",
+          "passTraceMy": "Gate pass — `set -euo pipefail` က `BAD_MANIFEST=1` pipeline failure ကို ဖမ်းမိ (`PIPEFAIL_CAUGHT_OK`) ပြီး၊ process substitution (`< <(find ... -print0)`) နှင့် quoted `cp -- \"$FILE\" \"$DST_DIR/\"` တို့က space ပါသော `.conf` ၂ ဖိုင်ကို copy ကူးကာ parent shell counter `DEPLOYED_COUNT=2` ကို တိကျစွာ ထိန်းသိမ်းပေးသည်။"
+        }
+      }
+    ]
+  },
+  {
+    "id": "L11.12",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident #2: Shell Security Hardening (Option Injection, eval Vulnerability & Secret Tempfile Leak)",
+    "scenarioMy": "[Incident Ticket INC-1102] Security audit တွင် `/tmp/lt_ch11_inc2/audit_cleaner.sh` ၌ high-severity vulnerability ၃ ခု တွေ့ရှိသဖြင့် ချက်ချင်း patch လုပ်ရန် လိုအပ်နေသည်။\n- Vulnerability 1 (Option Injection): `/tmp/lt_ch11_inc2/inbox/` ထဲရှိ `-rf` အမည်ရှိ ဖိုင်ကို ဖျက်ရန် ပေးလိုက်သည့်အခါ option flag အဖြစ် မှားဖတ်မိပြီး `-rf` ဖိုင် မပျက်ဘဲ ကျန်နေသည်။\n- Vulnerability 2 (Command Injection): Untrusted filename ထဲတွင် semicolon (`bad;touch ...`) ပါလာပါက arbitrary command execution ဖြစ်ပွားနေသည်။\n- Vulnerability 3 (Secret Leak): Script သည် ယာယီ token ဖိုင်တစ်ခု ဖန်တီး၍ `SECRET_TMP=<path>` ဟု log ထုတ်သော်လည်း predictable filename သုံးထားပြီး script ပြီးဆုံးချိန်တွင် ထိုဖိုင်ကို မဖျက်ဘဲ `/tmp/lt_ch11_inc2/` ထဲ၌ ချန်ထားခဲ့သည်။\n\nTarget State: `/tmp/lt_ch11_inc2/audit_cleaner.sh` ကို `SECRET_TMP=<path>` output format မပျက်စေဘဲ hardening လုပ်ပါ — (1) `-rf` filename ပေး run ပါက `-rf` ဖိုင်သာ ပျက်၍ `keep.txt` ကျန်နေရမည်၊ (2) `;touch ...` ပါသော filename ပေး run ပါက မည်သည့် command မျှ execute မဖြစ်ရပါ၊ (3) script ထွက်သည်နှင့် `SECRET_TMP` ဖိုင် အလိုအလျောက် ပျက်သွားပြီးသား ဖြစ်ရမည်။",
+    "sectionRefs": [
+      "11.2.3",
+      "11.8",
+      "11.10.4",
+      "11.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "L11.12.1",
+        "titleMy": "INC-1102: `/tmp/lt_ch11_inc2/audit_cleaner.sh` ရှိ Security Vulnerability ၃ ခုလုံးကို Hardening လုပ်ပါ",
+        "setup": "rm -rf /tmp/lt_ch11_inc2 && mkdir -p /tmp/lt_ch11_inc2/inbox && touch /tmp/lt_ch11_inc2/inbox/-rf /tmp/lt_ch11_inc2/inbox/keep.txt '/tmp/lt_ch11_inc2/inbox/bad;touch pwned' && cat <<'EOF' > /tmp/lt_ch11_inc2/audit_cleaner.sh\n#!/usr/bin/env bash\n# INC-1102: Vulnerable cleanup script (3 security faults injected)\nWORK_DIR=\"/tmp/lt_ch11_inc2/inbox\"\nTARGET=\"$1\"\n\nSECRET_TMP=\"/tmp/lt_ch11_inc2/secret.$$\"\nprintf 'TOKEN=prod-secret-991\\n' > \"$SECRET_TMP\"\necho \"SECRET_TMP=$SECRET_TMP\"\n\ncd \"$WORK_DIR\" || exit 1\neval \"rm -f $TARGET\"\necho \"CLEANED=$TARGET\"\nEOF\nchmod +rx /tmp/lt_ch11_inc2/audit_cleaner.sh",
+        "command": "cat <<'EOF' > /tmp/lt_ch11_inc2/audit_cleaner.sh\n#!/usr/bin/env bash\nset -euo pipefail\nWORK_DIR=\"/tmp/lt_ch11_inc2/inbox\"\nTARGET=\"${1:?Usage: $0 <filename>}\"\n\nSECRET_TMP=\"$(mktemp /tmp/lt_ch11_inc2/secret.XXXXXX)\"\ntrap 'rm -f -- \"$SECRET_TMP\"' INT TERM EXIT\nprintf 'TOKEN=prod-secret-991\\n' > \"$SECRET_TMP\"\necho \"SECRET_TMP=$SECRET_TMP\"\n\ncd -- \"$WORK_DIR\"\nrm -f -- \"$TARGET\"\necho \"CLEANED=$TARGET\"\nEOF\nchmod +rx /tmp/lt_ch11_inc2/audit_cleaner.sh && bash -n /tmp/lt_ch11_inc2/audit_cleaner.sh && O1=\"$(/tmp/lt_ch11_inc2/audit_cleaner.sh -rf)\" && SP=\"$(printf '%s\\n' \"$O1\" | awk -F= '/^SECRET_TMP=/{print $2}')\" && [ ! -e /tmp/lt_ch11_inc2/inbox/-rf ] && [ -e /tmp/lt_ch11_inc2/inbox/keep.txt ] && echo \"OPT_INJECTION_FIXED\" && PROBE=\"pwned_$$\" && /tmp/lt_ch11_inc2/audit_cleaner.sh \"bad;touch $PROBE\" >/dev/null && [ ! -e \"/tmp/lt_ch11_inc2/inbox/$PROBE\" ] && echo \"EVAL_INJECTION_FIXED\" && [ -n \"$SP\" ] && [ ! -e \"$SP\" ] && echo \"SECRET_TRAP_CLEAN_OK\"",
+        "verifyCommand": "bash -n /tmp/lt_ch11_inc2/audit_cleaner.sh && O1=\"$(/tmp/lt_ch11_inc2/audit_cleaner.sh -rf)\" && SP=\"$(printf '%s\\n' \"$O1\" | awk -F= '/^SECRET_TMP=/{print $2}')\" && [ ! -e /tmp/lt_ch11_inc2/inbox/-rf ] && [ -e /tmp/lt_ch11_inc2/inbox/keep.txt ] && echo \"OPT_INJECTION_FIXED\" && PROBE=\"pwned_$$\" && /tmp/lt_ch11_inc2/audit_cleaner.sh \"bad;touch $PROBE\" >/dev/null && [ ! -e \"/tmp/lt_ch11_inc2/inbox/$PROBE\" ] && echo \"EVAL_INJECTION_FIXED\" && [ -n \"$SP\" ] && [ ! -e \"$SP\" ] && echo \"SECRET_TRAP_CLEAN_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`/tmp/lt_ch11_inc2/audit_cleaner.sh` ထဲရှိ `eval \"rm -f $TARGET\"`, `-rf` filename handling, နှင့် `secret.$$` temp file တို့တွင် မည်သည့် security risk ၃ ခု ရှိနေသနည်း။ Hardening လုပ်ပြီးနောက် verify command သည် မည်သည့် marker ၃ ခု ထုတ်ပေးမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "OPT_INJECTION_FIXED",
+            "hintMy": "-- ဖြင့် option parsing ကို ပိတ်ထားသဖြင့် -rf ဖိုင်သာ ပျက်ပြီး keep.txt ကျန်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "EVAL_INJECTION_FIXED",
+            "hintMy": "eval ကို ဖယ်ရှားပြီး \"$TARGET\" ကို quote ပိတ်ထားသဖြင့် semicolon command injection မဖြစ်ရပါ။"
+          },
+          {
+            "kind": "contains",
+            "value": "SECRET_TRAP_CLEAN_OK",
+            "hintMy": "mktemp + EXIT trap ကြောင့် script ထွက်သည်နှင့် SECRET_TMP ဖိုင် ဖျက်ပြီးသား ဖြစ်ရမည်။"
+          }
+        ],
+        "traceId": "trace.ch11.inc-security-hardening",
+        "animation": {
+          "scene": "ScriptStepper",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_ch11_inc2"
+        ],
+        "capturedOn": "Simulated (pending Rocky Linux 9/10 VM verification)",
+        "beyondBook": true,
+        "gate": {
+          "validator": "contains:OPT_INJECTION_FIXED;contains:EVAL_INJECTION_FIXED;contains:SECRET_TRAP_CLEAN_OK",
+          "failHintMy": "`/tmp/lt_ch11_inc2/audit_cleaner.sh` ကို စစ်ဆေးပါ — (1) `rm` တွင် `-` ဖြင့်စသော filename ကို option flag ဟု မဖတ်စေရန် ဘာလိုအပ်သနည်း၊ (2) untrusted string ကို shell က ၂ ကြိမ် parse လုပ်စေသော command တစ်ခု ပါနေသလား၊ (3) `SECRET_TMP` ကို secure creation + script exit အလိုအလျောက် ဖျက်သိမ်းမှု လုပ်ထားသလား စစ်ကြည့်ပါ။",
+          "passTraceMy": "Gate pass — `eval` ကို ဖယ်ရှား၍ `rm -f -- \"$TARGET\"` ဖြင့် option/command injection ၂ ခုလုံးကို ပိတ်ဆို့ (`OPT_INJECTION_FIXED`, `EVAL_INJECTION_FIXED`) ပြီး `mktemp` + `trap ... EXIT` ဖြင့် secret temp file မကျန်ခဲ့အောင် ကာကွယ် (`SECRET_TRAP_CLEAN_OK`) နိုင်ပြီ။"
+        }
+      }
+    ]
   }
 ]
