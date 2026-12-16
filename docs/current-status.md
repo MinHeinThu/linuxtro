@@ -15,6 +15,9 @@
 - L.9 Understanding Your Network and Its Configuration — ✅ cold-review & hardened `5b68421` (4,994 words, 27 H3, 11 tooltips, 9 labs / 10 steps, 27 quizzes)
 - L.10 Network Applications and Services — ✅ cold-review & hardened `b37d652` (4,263 words, 13 H3, 6 tooltips, 8 labs / 9 steps, 14 quizzes)
 - L.11 Introduction to Shell Scripts — ✅ cold-review & hardened `adfe84a` (3,979 words, 26 H3, 9 tooltips, 9 labs / 9 steps, 26 quizzes)
+- L.12 Network File Transfer and Sharing — ✅ cold-review & hardened `cb6a963` (3,858 words, 24 H3, 9 tooltips, 11 labs / 14 steps, 23 quizzes)
+- L.13 User Environments — ✅ cold-review & hardened `eac253d` (3,716 words, 10 H3, 6 tooltips, 11 labs / 14 steps, 16 quizzes)
+- L.14 A Brief Survey of the Linux Desktop and Printing — ✅ cold-review & hardened `f7ab971` (4,780 words, 21 H3, 11 tooltips, 9 labs / 14 steps, 14 quizzes)
 
 ## Recent Git work
 
