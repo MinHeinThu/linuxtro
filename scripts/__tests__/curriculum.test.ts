@@ -168,8 +168,31 @@ describe("targeted CLI audit filters", () => {
     expect(g7.output).toContain("OK   git/G.7: 0 issues");
 
     const g8 = formatFilteredAudit(result, { chapterCode: "G.8" });
+    expect(g8.hasErrors).toBe(false);
     expect(g8.output).toContain("git/G.8");
-    expect(g8.output).toContain("LEGACY_WORDS");
+    expect(g8.output).toContain("OK   git/G.8: 0 issues");
+
+    const withLegacyWarn = {
+      ...result,
+      courses: result.courses.map((c) =>
+        c.manifest.id === "git"
+          ? {
+              ...c,
+              issues: [
+                ...c.issues,
+                {
+                  severity: "warn" as const,
+                  code: "LEGACY_WORDS",
+                  message: "[legacy] git/G.8: synthetic legacy warning",
+                },
+              ],
+            }
+          : c
+      ),
+    };
+    const legacyFiltered = formatFilteredAudit(withLegacyWarn, { chapterCode: "G.8" });
+    expect(legacyFiltered.hasErrors).toBe(false);
+    expect(legacyFiltered.output).toContain("LEGACY_WORDS");
 
     const missing = formatFilteredAudit(result, { chapterCode: "NOPE.99" });
     expect(missing.hasErrors).toBe(true);

@@ -1,1 +1,202 @@
-[]
+[
+  {
+    "id": "trace.git.g8.precommit-secret",
+    "command": "git commit -m 'chore: add env [ref: 100]' (with .git/hooks/pre-commit)",
+    "sectionRef": "G.8",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`git commit` ကို ခေါ်သည့်အခါ Git သည် commit object မဖန်တီးမီ `.git/hooks/pre-commit` ဖိုင်ရှိမရှိနှင့် executable bit (`+x`) ရှိမရှိ စစ်ဆေးသည်။",
+        "whyMy": "Client-side `pre-commit` hook သည် commit message editor မဖွင့်မီနှင့် snapshot object မရေးမီ ပထမဆုံး run သော fast-feedback gate ဖြစ်သည်။",
+        "evidence": "test -x .git/hooks/pre-commit -> 0",
+        "verifyWith": "ls -la .git/hooks/pre-commit",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Hook script က `git diff --cached` ကို run ၍ staging index ထဲရှိ diff များအား `AKIA[0-9A-Z]{16}` regex ဖြင့် scan ဖတ်သည်။",
+        "whyMy": "`--cached` (သို့ `--staged`) ကို သုံးမှသာ working tree ထဲက unstaged ဖိုင်များမဟုတ်ဘဲ commit ဝင်မည့် အပိုင်းကိုသာ တိကျစွာ စစ်ဆေးနိုင်သည်။",
+        "evidence": "BLOCKED_AWS_SECRET (exit status 1)",
+        "verifyWith": "git diff --cached",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Hook က exit code `1` ပြန်ပေးသောကြောင့် Git သည် `.git/objects/` ထဲ commit object မရေးဘဲ abort လုပ်ပြီး `HEAD` pointer မရွေ့ဘဲ ကျန်နေသည်။",
+        "whyMy": "Non-zero exit status သည် commit pipeline ကို ချက်ချင်းရပ်တန့်စေသော်လည်း `--no-verify` ဖြင့် ကျော်နိုင်၍ server-side gate နှင့် တွဲသုံးရမည်။",
+        "evidence": "HOOK_ENFORCED",
+        "verifyWith": "git status -sb",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.g8.commitmsg-attrs",
+    "command": "git commit + git check-attr eol + git archive HEAD",
+    "sectionRef": "G.8",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`commit-msg` hook သည် temporary commit message ဖိုင်လမ်းကြောင်း (`$1` = `.git/COMMIT_EDITMSG`) ကို ဖတ်၍ `[ref: <digits>]` pattern မပါလျှင် exit 1 ဖြင့် ငြင်းပယ်သည်။",
+        "whyMy": "Commit message စံနှုန်းကို push မလုပ်မီ local တွင် ချက်ချင်းသတိပေးခြင်းဖြင့် နောက်မှ `rebase -i` ပြန်ပြင်ရမည့် ဒုက္ခကို သက်သာစေသည်။",
+        "evidence": "BLOCKED_BAD_MSG -> MSG_HOOK_ENFORCED",
+        "verifyWith": "git log -1 --oneline",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git check-attr` နှင့် `git archive` သည် committed `.gitattributes` rules (`*.sh text eol=lf`, `tests/ export-ignore`, `BUILD_INFO export-subst`) ကို path တစ်ခုချင်းစီအလိုက် တွက်ချက်အသုံးချသည်။",
+        "whyMy": "Host-dependent `core.autocrlf` နှင့် မတူဘဲ `.gitattributes` သည် repo နှင့်အတူ ပါသွား၍ OS မရွေး၊ CI runner မရွေး တူညီသော line ending နှင့် clean release archive ကို ရရှိစေသည်။",
+        "evidence": "scripts/deploy.sh: eol: lf | EXPORT_IGNORE_OK | Release: <short-sha>",
+        "verifyWith": "git check-attr -a scripts/deploy.sh BUILD_INFO",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.g8.server-hardening",
+    "command": "git -C srv.git config receive.* true && chmod +x srv.git/hooks/pre-receive",
+    "sectionRef": "G.8",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Bare repository ၏ `config` ဖိုင်ထဲသို့ `receive.fsckObjects=true`, `receive.denyNonFastForwards=true`, နှင့် `receive.denyDeletes=true` ကို ရေးသွင်းသည်။",
+        "whyMy": "`denyNonFastForwards` တစ်ခုတည်းသာ ဖွင့်ထားလျှင် branch ဖျက်ပြီး ပြန် push ၍ ကျော်နိုင်သောကြောင့် `denyDeletes` ကို အမြဲတွဲဖွင့်ရပြီး `fsckObjects` က corrupt/malicious object များကို တားဆီးသည်။",
+        "evidence": "receive.fsckobjects=true / receive.denynonfastforwards=true / receive.denydeletes=true",
+        "verifyWith": "git -C /var/tmp/lt_git_g8_build/srv.git config --list --local",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Bare server ၏ `hooks/pre-receive` script ကို POSIX `/bin/sh` ဖြင့် ရေးသားပြီး `chmod +x` ပေး၍ zero-SHA edge case (`0000...0000`) ကို မှန်ကန်စွာ စစ်ဆေးစေသည်။",
+        "whyMy": "`pre-receive` သည် push တစ်ခုလုံးအတွက် ၁ ကြိမ် run ပြီး stdin မှ `<oldrev> <newrev> <refname>` ဖတ်ကာ non-zero exit ဖြစ်သည်နှင့် push တစ်ခုလုံးကို atomic reject လုပ်သည်။",
+        "evidence": "PRE_RECEIVE_READY",
+        "verifyWith": "ls -la /var/tmp/lt_git_g8_build/srv.git/hooks/pre-receive",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.g8.noverify-blocked",
+    "command": "git commit --no-verify && git push origin main (negative test)",
+    "sectionRef": "G.8",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Client ဘက်မှ `--no-verify` flag ပေးလိုက်သောကြောင့် Git သည် local `.git/hooks/pre-commit` နှင့် `commit-msg` ကို လုံးဝမခေါ်ဘဲ AWS key ပါသော commit ကို local repo ထဲ ရေးသွင်းခွင့်ပြုလိုက်သည်။",
+        "whyMy": "ဤအဆင့်က client-side hooks များသည် developer convenience သာဖြစ်ပြီး security trust boundary မဟုတ်ကြောင်း လက်တွေ့သက်သေပြသည်။",
+        "evidence": "local commit succeeds with --no-verify",
+        "verifyWith": "git log -1 --stat",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "`git push` သည် packfile ကို bare server (`git-receive-pack`) ထံ ပို့သည့်အခါ server က objects များကို `fsck` စစ်ပြီး `hooks/pre-receive` ကို မဖြစ်မနေ run သည်။",
+        "whyMy": "Client ၏ `--no-verify` သည် server-side `git-receive-pack` ကို လွှမ်းမိုးနိုင်စွမ်း လုံးဝမရှိပါ။",
+        "evidence": "remote: [POLICY] SERVER_BLOCKED_SECRET -> pre-receive hook declined",
+        "verifyWith": "git -C /var/tmp/lt_git_g8_build/srv.git log --all --oneline",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`pre-receive` က exit 1 ပြန်သဖြင့် server သည် `refs/heads/main` pointer ကို မပြောင်းလဲဘဲ quarantine objects များကို စွန့်ပစ်ကာ `--delete` ကိုလည်း ပိတ်ဆို့သည်။",
+        "whyMy": "Atomic push rejection ကြောင့် leaked secret သည် remote branch history ထဲ လုံးဝ မဝင်ရောက်နိုင်ပါ။",
+        "evidence": "SERVER_SECRET_GATE_OK + DELETE_BLOCKED_OK",
+        "verifyWith": "git -C /var/tmp/lt_git_g8_build/srv.git show-ref",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.g8.includeif-archive",
+    "command": "GIT_CONFIG_GLOBAL=... git config --show-origin --get user.email && git archive",
+    "sectionRef": "G.8",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Git config parser သည် `includeIf \"gitdir:/var/tmp/lt_git_g8_inc1/work/\"` ကို repo ၏ `.git` directory path နှင့် တိုက်ဆိုင်စစ်ဆေးပြီး trailing `/` မှန်ကန်မှသာ `gitconfig-work` ကို ဆက်ဖတ်သည်။",
+        "whyMy": "Trailing slash (`/`) မပါလျှင် Git က `/**` recursive directory wildcard ကို အလိုအလျောက် မဖြည့်ပေးသောကြောင့် sub-repositories များတွင် corporate email override မဝင်တော့ပါ။",
+        "evidence": "EMAIL=dev@corp.example",
+        "verifyWith": "GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git -C /var/tmp/lt_git_g8_inc1/work/payments-api config --show-origin --get user.email",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git archive HEAD` သည် tree object ထဲရှိ committed `.gitattributes` ကို ဖတ်၍ `tests/` ကို tarball မှ ချန်လှပ်ပြီး `BUILD_INFO` ထဲရှိ `$Format:%h$` ကို commit short SHA ဖြင့် အစားထိုးသည်။",
+        "whyMy": "Deployment artifact ထဲသို့ test fixtures များ မပါဝင်စေဘဲ traceable build commit hash ကို အလိုအလျောက် ထည့်သွင်းပေးနိုင်သည်။",
+        "evidence": "TESTS_EXCLUDED_OK + EXPORT_SUBST_OK",
+        "verifyWith": "git -C /var/tmp/lt_git_g8_inc1/work/payments-api archive --format=tar HEAD | tar -tf -",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.g8.clean-filter-eol",
+    "command": "git config --local filter.redact.clean ... && git add --renormalize",
+    "sectionRef": "G.8",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`.gitattributes` ထဲရှိ `config/*.conf filter=redact` ကို local config ၏ `filter.redact.clean` command နှင့် ချိတ်ဆက်ပေးသည်။",
+        "whyMy": "Security အတွက် Git သည် filter driver command များကို `.gitattributes` ထဲ မထည့်ဘဲ machine-local `.git/config` တွင်သာ သီးခြားသတ်မှတ်ခိုင်းသည်။",
+        "evidence": "filter.redact.clean=sed 's/^API_TOKEN=.*/API_TOKEN=REDACTED/'",
+        "verifyWith": "git -C /var/tmp/lt_git_g8_inc1/work/payments-api config --get-regexp '^filter\\.redact\\.'",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git add --renormalize` run လိုက်သောအခါ Git သည် working tree ဖိုင်ကို `clean` filter stdin သို့ ပို့ပြီး stdout (`API_TOKEN=REDACTED`) ကိုသာ compressed blob အဖြစ် staging index ထဲ သိမ်းဆည်းသည်။",
+        "whyMy": "Working tree တွင် local development token ဆက်ရှိနေသည့်တိုင် Git object store နှင့် index ထဲတွင် redacted value သာ ဝင်ရောက်သွားသည်။",
+        "evidence": "CLEAN_FILTER_OK + EOL_LF_OK",
+        "verifyWith": "git -C /var/tmp/lt_git_g8_inc1/work/payments-api show :config/app.conf",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.g8.rce-config-remediate",
+    "command": "git config --local --unset core.hooksPath/core.fsmonitor && chmod +x srv.git/hooks/pre-receive",
+    "sectionRef": "G.8",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Client `.git/config` မှ arbitrary command execution ဖြစ်စေသော `core.hooksPath` နှင့် `core.fsmonitor` keys များကို `--unset` ဖြင့် ဖယ်ရှားသည်။",
+        "whyMy": "`core.fsmonitor` သည် `git status` run လိုက်ရုံဖြင့်ပင် background command execute လုပ်နိုင်သောကြောင့် untrusted `.git/config` keys များကို ချက်ချင်းရှင်းလင်းရမည်။",
+        "evidence": "CLIENT_CONFIG_CLEAN",
+        "verifyWith": "git -C /var/tmp/lt_git_g8_inc2/client config --list --local",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Bare server `hooks/pre-receive` တွင် executable bit (`+x`) ပြန်ဖွင့်ပေးပြီး `receive.fsckObjects`, `receive.denyNonFastForwards`, `receive.denyDeletes` သုံးခုလုံးကို `true` ပြန်သတ်မှတ်သည်။",
+        "whyMy": "Executable bit မရှိသော Git hook ကို `git-receive-pack` က warning hint သာပြပြီး skip လုပ်သွားတတ်၍ policy တစ်ခုလုံး ပွင့်ထွက်သွားနိုင်သည်။",
+        "evidence": "SERVER_HOOK_EXEC_OK + SERVER_HARDENING_OK",
+        "verifyWith": "ls -la /var/tmp/lt_git_g8_inc2/srv.git/hooks/pre-receive",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.g8.server-gate-verify",
+    "command": "negative push/delete test + clean push + remote audit",
+    "sectionRef": "G.8",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Remediated server ထံ `--no-verify` secret commit နှင့် `--delete main` push နှစ်မျိုးလုံး စမ်းသပ်ပို့ကြည့်ရာ server `pre-receive` နှင့် `receive.denyDeletes` က ချက်ချင်း ငြင်းပယ်သည်။",
+        "whyMy": "Security remediation တိုင်းကို config ဖတ်ရုံဖြင့် မရပ်ဘဲ negative test (မအောင်မြင်ရမည့် attack path တကယ် block ဖြစ်မဖြစ်) ဖြင့် အမြဲအတည်ပြုရမည်။",
+        "evidence": "SECRET_PUSH_BLOCKED + DELETE_REF_BLOCKED",
+        "verifyWith": "git -C /var/tmp/lt_git_g8_inc2/srv.git show-ref",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Local bad commit ကို `git reset --hard HEAD~1` ဖြင့် ဖယ်ရှားပြီး `[ref: 505]` ပါသော clean commit ကို push လိုက်ရာ bare server `refs/heads/main` သည် zero secrets ဖြင့် အောင်မြင်စွာ update ဖြစ်သည်။",
+        "whyMy": "Policy gate သည် malicious/non-compliant traffic ကိုသာ ပိတ်ဆို့ပြီး valid developer workflow ကို ချောမွေ့စွာ ခွင့်ပြုကြောင်း positive + negative နှစ်ဖက်လုံး သက်သေပြနိုင်သည်။",
+        "evidence": "MAIN_REF_INTACT + COMPLIANT_HEAD_OK + ZERO_SECRETS_IN_REMOTE",
+        "verifyWith": "git -C /var/tmp/lt_git_g8_inc2/srv.git log -1 --format=%s main",
+        "beyondBook": false
+      }
+    ]
+  }
+]

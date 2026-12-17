@@ -1,7 +1,9 @@
 [
   {
     "id": "LG.5",
-    "titleMy": "Pre-Commit Secret Scanning Hook (Block AWS Keys with Hard Exit 1)",
+    "titleMy": "Part 1 (Guided Build): Hardened Bare Server + Enforced Policy Hooks + `.gitattributes`",
+    "kind": "guided-build",
+    "scenarioMy": "Production engineering team တစ်ခုအတွက် self-hosted bare Git server (`/var/tmp/lt_git_g8_build/srv.git`) နှင့် developer clone (`/var/tmp/lt_git_g8_build/dev`) ကို အစမှအဆုံး တည်ဆောက်မည်။ Local `pre-commit`/`commit-msg` hooks, cross-platform `.gitattributes`, server-side `receive.*` hardening trio, နှင့် `--no-verify` bypass ကိုပါ ပိတ်ဆို့နိုင်သော `pre-receive` gate တို့ကို အဆင့် ၄ ဆင့်ဖြင့် ဆက်တိုက် တည်ဆောက်စမ်းသပ်မည်။",
     "sectionRefs": [
       "G.8"
     ],
@@ -11,31 +13,173 @@
     "steps": [
       {
         "id": "LG.5.1",
-        "titleMy": "Staged Diff ထဲ AWS Access Key (AKIA...) ပါလျှင် Commit ကို Exit 1 ဖြင့် ပိတ်ဆို့သော Pre-Commit Hook တည်ဆောက်စမ်းသပ်ပါ",
-        "setup": "rm -rf /tmp/lt_git_hook && mkdir -p /tmp/lt_git_hook && cd /tmp/lt_git_hook && git init -q && git config user.name Lab && git config user.email lab@local",
-        "command": "cd /tmp/lt_git_hook && cat <<'EOF' > .git/hooks/pre-commit\n#!/bin/sh\nif git diff --cached | grep -qE 'AKIA[0-9A-Z]{16}'; then\n  echo 'BLOCKED_AWS_SECRET'\n  exit 1\nfi\nEOF\nchmod +x .git/hooks/pre-commit && echo 'KEY=AKIAIOSFODNN7EXAMPLE' > leak.env && git add leak.env && (! git commit -m 'test') && echo 'HOOK_ENFORCED'",
+        "titleMy": "Step 1 — Bare Server + Dev Clone တည်ဆောက်ပြီး Staged AWS Key ကို Block သော Local `pre-commit` Hook စမ်းသပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_g8_build && mkdir -p /var/tmp/lt_git_g8_build && git init --bare -b main -q /var/tmp/lt_git_g8_build/srv.git && (git clone -q /var/tmp/lt_git_g8_build/srv.git /var/tmp/lt_git_g8_build/dev 2>/dev/null || true) && git -C /var/tmp/lt_git_g8_build/dev config user.name 'Lab Dev' && git -C /var/tmp/lt_git_g8_build/dev config user.email 'dev@corp.example'",
+        "command": "cd /var/tmp/lt_git_g8_build/dev && cat <<'EOF' > .git/hooks/pre-commit\n#!/bin/sh\nif git diff --cached | grep -qE 'AKIA[0-9A-Z]{16}|-----BEGIN (RSA|OPENSSH|EC) PRIVATE KEY-----'; then\n  echo 'BLOCKED_AWS_SECRET'\n  exit 1\nfi\nEOF\nchmod +x .git/hooks/pre-commit && echo 'KEY=AKIAIOSFODNN7EXAMPLE' > leak.env && git add leak.env && (! git commit -m 'chore: add env [ref: 100]') && echo 'HOOK_ENFORCED' && git rm -q --cached -f leak.env && rm -f leak.env",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Fake AWS key ကို commit လုပ်ကြည့်လျှင် pre-commit hook က `BLOCKED_AWS_SECRET` ပြပြီး commit ကို block (`HOOK_ENFORCED`) လုပ်မည်လား။",
+        "predictPromptMy": "Fake AWS Access Key (`AKIAIOSFODNN7EXAMPLE`) ကို stage လုပ်ပြီး commit ကြိုးစားလျှင် `.git/hooks/pre-commit` က non-zero exit code ဖြင့် commit ကို ပိတ်ဆို့ (`BLOCKED_AWS_SECRET` + `HOOK_ENFORCED`) ပြီး working tree ကို သန့်ရှင်းပြန်ထားမည်လား။",
         "expect": [
           {
             "kind": "contains",
             "value": "BLOCKED_AWS_SECRET",
-            "hintMy": "Hook က staged diff ထဲက AKIA pattern ကို ဖမ်းမိရမည်။"
+            "hintMy": "Hook script က staged diff ထဲက AKIA pattern ကို ဖမ်းမိရမည်။"
           },
           {
             "kind": "contains",
             "value": "HOOK_ENFORCED",
-            "hintMy": "Commit သည် non-zero exit code ဖြင့် ငြင်းပယ်ခံရမည်။"
+            "hintMy": "`git commit` သည် non-zero exit code ဖြင့် ငြင်းပယ်ခံရမည်။"
           }
         ],
         "gate": {
           "validator": "contains:BLOCKED_AWS_SECRET;contains:HOOK_ENFORCED",
-          "failHintMy": "Hook က staged diff ထဲက AKIA pattern ကို ဖမ်းမိရမည်။",
-          "passTraceMy": "Gate pass — `git cat-file` သည် `.git/objects/` ထဲမှ zlib-compressed commit object ကို ဖတ်၍ root `tree` hash နှင့် `parent` commit hash ကို ပြသသည်။"
+          "failHintMy": ".git/hooks/pre-commit ကို executable (`chmod +x`) ပေးထားကြောင်းနှင့် `git diff --cached` ကို စစ်ကြောင်း သေချာစစ်ပါ။",
+          "passTraceMy": "Gate pass — `git commit` မပြီးမြောက်မီ `.git/hooks/pre-commit` က staged index diff ကို ဖတ်၍ `AKIA...` တွေ့သည်နှင့် exit 1 ပြန်ကာ commit object မရေးဖြစ်အောင် ရပ်တန့်လိုက်သည်။"
         },
-        "traceId": "trace.git.objects",
+        "traceId": "trace.git.g8.precommit-secret",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_git_g8_build` (bare `srv.git` နှင့် `pre-commit` တပ်ဆင်ပြီးသား `dev` clone) ကို Step LG.5.2 တွင် ဆက်လက်အသုံးပြုရန် ချန်ထားသည်။",
+        "cleanup": [],
+        "capturedOn": "Git 2.54.0 (POSIX sh, Rocky Linux 9/10 compatible)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.5.2",
+        "titleMy": "Step 2 — `commit-msg` Hook နှင့် `.gitattributes` (`eol=lf`, `export-ignore`, `export-subst`) တပ်ဆင်စမ်းသပ်ပါ",
+        "command": "cd /var/tmp/lt_git_g8_build/dev && cat <<'EOF' > .git/hooks/commit-msg\n#!/bin/sh\nif ! grep -qE '\\[ref: [0-9]+\\]' \"$1\"; then\n  echo 'BLOCKED_BAD_MSG'\n  exit 1\nfi\nEOF\nchmod +x .git/hooks/commit-msg && cat <<'EOF' > .gitattributes\n* text=auto\n*.sh text eol=lf\ntests/ export-ignore\nBUILD_INFO export-subst\nEOF\nmkdir -p scripts tests && printf '#!/bin/sh\\necho ok\\n' > scripts/deploy.sh && echo 'unit test' > tests/app.test && echo 'Release: $Format:%h$' > BUILD_INFO && git add .gitattributes scripts/deploy.sh tests/app.test BUILD_INFO && (! git commit -m 'bad commit without ticket') && echo 'MSG_HOOK_ENFORCED' && git commit -q -m 'feat(init): setup attributes and build info [ref: 101]' && git check-attr eol scripts/deploy.sh && (git archive --format=tar HEAD | tar -tf - | grep -q 'tests/' && echo 'FAIL_TESTS_PRESENT' || echo 'EXPORT_IGNORE_OK') && git archive --format=tar HEAD | tar -xOf - BUILD_INFO",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`[ref: 101]` မပါသော commit ကို `commit-msg` hook က ငြင်းပယ်ပြီး၊ valid commit ပြီးနောက် `git archive` ထဲတွင် `tests/` မပါတော့ဘဲ `BUILD_INFO` တွင် commit short hash အစားထိုးဝင်လာမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "MSG_HOOK_ENFORCED",
+            "hintMy": "`[ref: <digits>]` မပါသော commit message ကို `commit-msg` hook က block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "eol: lf",
+            "hintMy": "`git check-attr eol scripts/deploy.sh` တွင် `eol: lf` ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "EXPORT_IGNORE_OK",
+            "hintMy": "`tests/` directory သည် `git archive` tarball ထဲ မပါဝင်ရပါ။"
+          },
+          {
+            "kind": "regex",
+            "value": "Release: [0-9a-f]{7,}",
+            "hintMy": "`BUILD_INFO` ထဲရှိ `$Format:%h$` ကို `export-subst` က commit hash အဖြစ် အစားထိုးပေးရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:MSG_HOOK_ENFORCED;contains:eol: lf;contains:EXPORT_IGNORE_OK;regex:Release: [0-9a-f]{7,}",
+          "failHintMy": "`.git/hooks/commit-msg` executable bit နှင့် `.gitattributes` ဖိုင် commit ပါဝင်မှုကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — `commit-msg` hook က `$1` (`.git/COMMIT_EDITMSG`) ကို regex စစ်ပြီး၊ `git archive` က `.gitattributes` ကို ဖတ်၍ `tests/` ကို ချန်လှပ်ကာ `BUILD_INFO` တွင် short commit SHA ကို အစားထိုးထုတ်ပေးသည်။"
+        },
+        "traceId": "trace.git.g8.commitmsg-attrs",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Compliant initial commit ပါရှိသော `dev` clone နှင့် `srv.git` ကို Step LG.5.3 (server hardening) အတွက် ချန်ထားသည်။",
+        "cleanup": [],
+        "capturedOn": "Git 2.54.0 (POSIX sh, Rocky Linux 9/10 compatible)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.5.3",
+        "titleMy": "Step 3 (Security Hardening) — Bare Server တွင် `receive.*` Hardening Trio နှင့် `pre-receive` Policy Gate တပ်ဆင်ပါ",
+        "command": "git -C /var/tmp/lt_git_g8_build/srv.git config receive.fsckObjects true && git -C /var/tmp/lt_git_g8_build/srv.git config receive.denyNonFastForwards true && git -C /var/tmp/lt_git_g8_build/srv.git config receive.denyDeletes true && cat <<'EOF' > /var/tmp/lt_git_g8_build/srv.git/hooks/pre-receive\n#!/bin/sh\nset -eu\nZERO=\"0000000000000000000000000000000000000000\"\nwhile read -r oldrev newrev refname; do\n  if [ \"$newrev\" = \"$ZERO\" ]; then\n    echo \"[POLICY] Ref deletion forbidden\"\n    exit 1\n  fi\n  if [ \"$oldrev\" = \"$ZERO\" ]; then\n    revs=$(git rev-list \"$newrev\" --not --all)\n  else\n    revs=$(git rev-list \"$oldrev..$newrev\")\n  fi\n  for rev in $revs; do\n    if ! git log -1 --format=%B \"$rev\" | grep -qE '\\[ref: [0-9]+\\]'; then\n      echo \"[POLICY] Missing ticket ref in $rev\"\n      exit 1\n    fi\n    if git show --format= --unified=0 \"$rev\" | grep -E '^\\+' | grep -qE 'AKIA[0-9A-Z]{16}'; then\n      echo \"[POLICY] SERVER_BLOCKED_SECRET in $rev\"\n      exit 1\n    fi\n  done\ndone\nexit 0\nEOF\nchmod +x /var/tmp/lt_git_g8_build/srv.git/hooks/pre-receive && git -C /var/tmp/lt_git_g8_build/srv.git config --list --local | grep -E '^receive\\.' && test -x /var/tmp/lt_git_g8_build/srv.git/hooks/pre-receive && echo 'PRE_RECEIVE_READY'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Bare server config တွင် `receive.fsckobjects=true`, `receive.denynonfastforwards=true`, `receive.denydeletes=true` သုံးခုလုံး ပွင့်ပြီး executable `hooks/pre-receive` အသင့်ဖြစ် (`PRE_RECEIVE_READY`) မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "receive.fsckobjects=true",
+            "hintMy": "`receive.fsckObjects` ကို `true` ဖွင့်ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "receive.denynonfastforwards=true",
+            "hintMy": "`receive.denyNonFastForwards` ကို `true` ဖွင့်ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "receive.denydeletes=true",
+            "hintMy": "`receive.denyDeletes` ကို `true` ဖွင့်ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PRE_RECEIVE_READY",
+            "hintMy": "`srv.git/hooks/pre-receive` သည် executable permission (`+x`) ရှိရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:receive.fsckobjects=true;contains:receive.denynonfastforwards=true;contains:receive.denydeletes=true;contains:PRE_RECEIVE_READY",
+          "failHintMy": "Bare server `/var/tmp/lt_git_g8_build/srv.git` ထဲတွင် `receive.*` ၃ ခုနှင့် `chmod +x hooks/pre-receive` ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Server ဘက်တွင် object integrity (`fsckObjects`), force-push block, delete block နှင့် zero-SHA-safe `pre-receive` gate ကို အောင်မြင်စွာ တပ်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace.git.g8.server-hardening",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Hardened bare server `srv.git` နှင့် `dev` clone ကို Step LG.5.4 (negative `--no-verify` bypass test + teardown) အတွက် ချန်ထားသည်။",
+        "cleanup": [],
+        "capturedOn": "Git 2.54.0 (POSIX sh, Rocky Linux 9/10 compatible)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.5.4",
+        "titleMy": "Step 4 (Negative Security Test & Teardown) — `--no-verify` Bypass Push နှင့် Branch Delete ကို Server က ပိတ်ဆို့ကြောင်း သက်သေပြပါ",
+        "command": "cd /var/tmp/lt_git_g8_build/dev && git push -q -u origin main && echo 'INITIAL_PUSH_OK' && echo 'AWS_KEY=AKIAIOSFODNN7EXAMPLE' > prod.env && git add prod.env && git commit --no-verify -q -m 'chore: bypass local hook [ref: 102]' && (! git push origin main 2>&1 | tee /var/tmp/lt_git_g8_build/push_err.log | grep -q 'Everything up-to-date') && grep -q 'SERVER_BLOCKED_SECRET' /var/tmp/lt_git_g8_build/push_err.log && echo 'SERVER_SECRET_GATE_OK' && git reset -q --hard HEAD~1 && (! git push origin --delete main 2>&1) && echo 'DELETE_BLOCKED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Developer က `git commit --no-verify` ဖြင့် local `pre-commit` hook ကို ကျော်သွားသော်လည်း `git push` လုပ်ချိန်တွင် server `pre-receive` က `SERVER_BLOCKED_SECRET` ဖြင့် reject ပြီး၊ `git push origin --delete main` ကိုပါ ပိတ်ဆို့မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INITIAL_PUSH_OK",
+            "hintMy": "Valid `[ref: 101]` commit သည် initial push အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SERVER_SECRET_GATE_OK",
+            "hintMy": "`--no-verify` ဖြင့် ကျော်ထားသော secret commit ကို server `pre-receive` က reject ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "DELETE_BLOCKED_OK",
+            "hintMy": "`git push origin --delete main` ကို server က ငြင်းပယ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INITIAL_PUSH_OK;contains:SERVER_SECRET_GATE_OK;contains:DELETE_BLOCKED_OK",
+          "failHintMy": "Step LG.5.3 မှ `srv.git/hooks/pre-receive` နှင့် `receive.denyDeletes` မှန်ကန်စွာ တပ်ဆင်ထားကြောင်း ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Client `--no-verify` bypass သည် server trust boundary ကို မကျော်နိုင်ကြောင်းနှင့် remote branch deletion ကိုပါ အပြည့်အဝ ပိတ်ဆို့ထားကြောင်း negative test ဖြင့် သက်သေပြနိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.git.g8.noverify-blocked",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -45,9 +189,218 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_hook"
+          "rm -rf /var/tmp/lt_git_g8_build"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Git 2.54.0 (POSIX sh, Rocky Linux 9/10 compatible)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LG.8.2",
+    "titleMy": "Part 2 (Incident Ticket #1): Broken `includeIf` Identity, Release Archive Leak & Redaction Filter",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #G8-INC-01: `/var/tmp/lt_git_g8_inc1/work/payments-api` repo တွင် developer များ commit လုပ်တိုင်း (1) sandboxed `GIT_CONFIG_GLOBAL` ထဲရှိ `includeIf` path typo ကြောင့် corporate email (`dev@corp.example`) အစား personal email ဝင်နေပြီး၊ (2) `git archive` ထုတ်ရာတွင် `tests/` directory ပါဝင်နေကာ `BUILD_INFO` တွင် `$Format:%h$` မပွင့်ဘဲ ကျန်နေသည်။ Step 2 တွင် missing `filter.redact` clean/smudge driver နှင့် shell script `eol=lf` ကိုပါ ပြန်လည်ပြုပြင်ရမည်။",
+    "sectionRefs": [
+      "G.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LG.8.2.1",
+        "titleMy": "Fault #1 — `includeIf` Trailing Slash Bug နှင့် `.gitattributes` Export Rules ကို ပြုပြင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_g8_inc1 && mkdir -p /var/tmp/lt_git_g8_inc1/work/payments-api && cat <<'EOF' > /var/tmp/lt_git_g8_inc1/gitconfig\n[user]\n    name = Lab Dev\n    email = personal@gmail.example\n[includeIf \"gitdir:/var/tmp/lt_git_g8_inc1/work\"]\n    path = /var/tmp/lt_git_g8_inc1/gitconfig-work\nEOF\ncat <<'EOF' > /var/tmp/lt_git_g8_inc1/gitconfig-work\n[user]\n    email = dev@corp.example\nEOF\ncd /var/tmp/lt_git_g8_inc1/work/payments-api && git init -b main -q && mkdir -p tests && echo 'test_ok' > tests/unit.test && echo 'Build: $Format:%h$' > BUILD_INFO && echo '* text=auto' > .gitattributes && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git add . && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git commit -q -m 'init [ref: 201]'",
+        "command": "sed 's|gitdir:/var/tmp/lt_git_g8_inc1/work\"|gitdir:/var/tmp/lt_git_g8_inc1/work/\"|' /var/tmp/lt_git_g8_inc1/gitconfig > /var/tmp/lt_git_g8_inc1/gitconfig.tmp && mv /var/tmp/lt_git_g8_inc1/gitconfig.tmp /var/tmp/lt_git_g8_inc1/gitconfig && printf 'tests/ export-ignore\\nBUILD_INFO export-subst\\n' >> /var/tmp/lt_git_g8_inc1/work/payments-api/.gitattributes && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git -C /var/tmp/lt_git_g8_inc1/work/payments-api add .gitattributes && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git -C /var/tmp/lt_git_g8_inc1/work/payments-api commit -q -m 'fix(archive): configure export attributes [ref: 202]' && EMAIL=$(GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git -C /var/tmp/lt_git_g8_inc1/work/payments-api config --get user.email) && echo \"EMAIL=$EMAIL\" && (git -C /var/tmp/lt_git_g8_inc1/work/payments-api archive --format=tar HEAD | tar -tf - | grep -q 'tests/' && echo 'TESTS_LEAKED' || echo 'TESTS_EXCLUDED_OK') && (git -C /var/tmp/lt_git_g8_inc1/work/payments-api archive --format=tar HEAD | tar -xOf - BUILD_INFO | grep -qE '^Build: [0-9a-f]{7,}$' && echo 'EXPORT_SUBST_OK')",
+        "verifyCommand": "EMAIL=$(GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git -C /var/tmp/lt_git_g8_inc1/work/payments-api config --get user.email) && echo \"EMAIL=$EMAIL\" && (git -C /var/tmp/lt_git_g8_inc1/work/payments-api archive --format=tar HEAD | tar -tf - | grep -q 'tests/' && echo 'TESTS_LEAKED' || echo 'TESTS_EXCLUDED_OK') && (git -C /var/tmp/lt_git_g8_inc1/work/payments-api archive --format=tar HEAD | tar -xOf - BUILD_INFO | grep -qE '^Build: [0-9a-f]{7,}$' && echo 'EXPORT_SUBST_OK')",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`includeIf` တွင် trailing `/` ဖြည့်ပြီး `.gitattributes` ၌ `export-ignore`/`export-subst` commit လုပ်ပြီးနောက် `verifyCommand` တွင် `EMAIL=dev@corp.example`, `TESTS_EXCLUDED_OK`, နှင့် `EXPORT_SUBST_OK` သုံးခုလုံး တွေ့ရမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "EMAIL=dev@corp.example",
+            "hintMy": "`[includeIf \"gitdir:/var/tmp/lt_git_g8_inc1/work/\"]` တွင် နောက်ဆုံး `/` ပါမှ sub-repo များကို match ဖြစ်မည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TESTS_EXCLUDED_OK",
+            "hintMy": "`.gitattributes` ထဲတွင် `tests/ export-ignore` ထည့်၍ commit လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "EXPORT_SUBST_OK",
+            "hintMy": "`.gitattributes` ထဲတွင် `BUILD_INFO export-subst` ထည့်၍ commit လုပ်မှ `git archive` က `$Format:%h$` ကို အစားထိုးမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:EMAIL=dev@corp.example;contains:TESTS_EXCLUDED_OK;contains:EXPORT_SUBST_OK",
+          "failHintMy": "`GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git -C /var/tmp/lt_git_g8_inc1/work/payments-api config --show-origin --get user.email` ဖြင့် `includeIf` match ဖြစ်မဖြစ် စစ်ပြီး `.gitattributes` ကို commit လုပ်ထားကြောင်း အတည်ပြုပါ။",
+          "passTraceMy": "Gate pass — `includeIf` trailing slash ပြင်လိုက်သည်နှင့် `gitconfig-work` auto-load ဖြစ်သွားပြီး၊ committed `.gitattributes` ကြောင့် `git archive` က `tests/` ကို ဖယ်ထုတ်ကာ `BUILD_INFO` commit hash ကို အစားထိုးပေးသည်။"
+        },
+        "traceId": "trace.git.g8.includeif-archive",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_git_g8_inc1/work/payments-api` ကို Step LG.8.2.2 (clean/smudge filter & EOL fix) အတွက် ဆက်လက်အသုံးပြုသည်။",
+        "cleanup": [],
+        "capturedOn": "Git 2.54.0 (POSIX sh, Rocky Linux 9/10 compatible)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.8.2.2",
+        "titleMy": "Fault #2 — Missing `filter.redact` Clean/Smudge Driver နှင့် `*.sh eol=lf` Attribute ကို ပြုပြင်ပါ",
+        "setup": "cd /var/tmp/lt_git_g8_inc1/work/payments-api && mkdir -p config scripts && printf 'HOST=db.internal\\nAPI_TOKEN=supersecret123\\n' > config/app.conf && printf '#!/bin/sh\\necho deploy\\n' > scripts/deploy.sh && echo 'config/*.conf filter=redact' >> .gitattributes && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git add .gitattributes config/app.conf scripts/deploy.sh && GIT_CONFIG_GLOBAL=/var/tmp/lt_git_g8_inc1/gitconfig git commit -q -m 'chore: add config before filter fix [ref: 203]'",
+        "command": "git -C /var/tmp/lt_git_g8_inc1/work/payments-api config --local filter.redact.clean \"sed 's/^API_TOKEN=.*/API_TOKEN=REDACTED/'\" && git -C /var/tmp/lt_git_g8_inc1/work/payments-api config --local filter.redact.smudge cat && echo '*.sh text eol=lf' >> /var/tmp/lt_git_g8_inc1/work/payments-api/.gitattributes && git -C /var/tmp/lt_git_g8_inc1/work/payments-api add --renormalize config/app.conf .gitattributes && (git -C /var/tmp/lt_git_g8_inc1/work/payments-api show :config/app.conf | grep -q '^API_TOKEN=REDACTED$' && echo 'CLEAN_FILTER_OK') && (git -C /var/tmp/lt_git_g8_inc1/work/payments-api check-attr eol scripts/deploy.sh | grep -q 'eol: lf' && echo 'EOL_LF_OK')",
+        "verifyCommand": "(git -C /var/tmp/lt_git_g8_inc1/work/payments-api show :config/app.conf | grep -q '^API_TOKEN=REDACTED$' && echo 'CLEAN_FILTER_OK') && (git -C /var/tmp/lt_git_g8_inc1/work/payments-api check-attr eol scripts/deploy.sh | grep -q 'eol: lf' && echo 'EOL_LF_OK')",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`filter.redact.clean`/`smudge` driver သတ်မှတ်ပြီး `git add --renormalize` လုပ်လိုက်လျှင် staging index (`:config/app.conf`) ထဲ၌ `API_TOKEN=REDACTED` အဖြစ် scrub ဖြစ်ပြီး `scripts/deploy.sh` တွင် `eol: lf` သက်ရောက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CLEAN_FILTER_OK",
+            "hintMy": "`filter.redact.clean` သတ်မှတ်ပြီး `git add --renormalize config/app.conf` ပြန် run ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "EOL_LF_OK",
+            "hintMy": "`.gitattributes` ထဲတွင် `*.sh text eol=lf` ထည့်ထားရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CLEAN_FILTER_OK;contains:EOL_LF_OK",
+          "failHintMy": "`git show :config/app.conf` ဖြင့် index blob ထဲက token redact ဖြစ်မဖြစ်နှင့် `git check-attr -a scripts/deploy.sh` ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — `git add --renormalize` သည် working tree ဖိုင်ကို `filter.redact.clean` pipeline မှ ဖြတ်သန်းစေပြီး staging index blob ထဲတွင် `API_TOKEN=REDACTED` ကိုသာ သိမ်းဆည်းပေးသည်။"
+        },
+        "traceId": "trace.git.g8.clean-filter-eol",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_g8_inc1"
+        ],
+        "capturedOn": "Git 2.54.0 (POSIX sh, Rocky Linux 9/10 compatible)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LG.8.3",
+    "titleMy": "Part 2 (Incident Ticket #2 — Security): Remediate Untrusted `.git/config` RCE Keys & Disabled Server Hook",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #G8-INC-02 (Security Audit): `/var/tmp/lt_git_g8_inc2` အောက်ရှိ client repo နှင့် bare server တွင် critical faults ၃ ခု တွေ့ရှိထားသည် — (1) client `.git/config` ထဲ၌ untrusted `core.hooksPath` နှင့် `core.fsmonitor` RCE keys များ ဝင်ရောက်နေခြင်း၊ (2) bare server `srv.git/hooks/pre-receive` သည် executable bit (`+x`) ပျောက်နေခြင်း၊ (3) bare server ၏ `receive.fsckObjects`, `receive.denyNonFastForwards`, `receive.denyDeletes` အားလုံး `false` ဖြစ်နေခြင်း။ အားလုံးကို ပြန်လည်ပြုပြင်ပြီး negative test ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "G.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LG.8.3.1",
+        "titleMy": "Security Remediation — Client RCE Config Keys ဖယ်ရှားပြီး Bare Server Hook နှင့် `receive.*` Hardening ပြန်ဖွင့်ပါ",
+        "setup": "rm -rf /var/tmp/lt_git_g8_inc2 && mkdir -p /var/tmp/lt_git_g8_inc2 && git init --bare -b main -q /var/tmp/lt_git_g8_inc2/srv.git && cat <<'EOF' > /var/tmp/lt_git_g8_inc2/srv.git/hooks/pre-receive\n#!/bin/sh\nset -eu\nZERO=\"0000000000000000000000000000000000000000\"\nwhile read -r oldrev newrev refname; do\n  [ \"$newrev\" = \"$ZERO\" ] && echo \"[POLICY] Deletion blocked\" && exit 1\n  if [ \"$oldrev\" = \"$ZERO\" ]; then revs=$(git rev-list \"$newrev\" --not --all); else revs=$(git rev-list \"$oldrev..$newrev\"); fi\n  for rev in $revs; do\n    git log -1 --format=%B \"$rev\" | grep -qE '\\[ref: [0-9]+\\]' || { echo \"[POLICY] Missing ticket ref\"; exit 1; }\n    git show --format= --unified=0 \"$rev\" | grep -E '^\\+' | grep -qE 'AKIA[0-9A-Z]{16}' && { echo \"[POLICY] SECRET_REJECTED\"; exit 1; }\n  done\ndone\nexit 0\nEOF\nchmod -x /var/tmp/lt_git_g8_inc2/srv.git/hooks/pre-receive && git -C /var/tmp/lt_git_g8_inc2/srv.git config receive.fsckObjects false && git -C /var/tmp/lt_git_g8_inc2/srv.git config receive.denyNonFastForwards false && git -C /var/tmp/lt_git_g8_inc2/srv.git config receive.denyDeletes false && (git clone -q /var/tmp/lt_git_g8_inc2/srv.git /var/tmp/lt_git_g8_inc2/client 2>/dev/null || true) && cd /var/tmp/lt_git_g8_inc2/client && git config user.name 'Lab Dev' && git config user.email 'dev@corp.example' && echo 'v1' > app.txt && git add app.txt && git commit -q -m 'feat: initial [ref: 500]' && git push -q -u origin main && git config --local core.hooksPath /tmp/untrusted_hooks && git config --local core.fsmonitor /tmp/evil_mon.sh",
+        "command": "git -C /var/tmp/lt_git_g8_inc2/client config --local --unset core.hooksPath && git -C /var/tmp/lt_git_g8_inc2/client config --local --unset core.fsmonitor && chmod +x /var/tmp/lt_git_g8_inc2/srv.git/hooks/pre-receive && git -C /var/tmp/lt_git_g8_inc2/srv.git config receive.fsckObjects true && git -C /var/tmp/lt_git_g8_inc2/srv.git config receive.denyNonFastForwards true && git -C /var/tmp/lt_git_g8_inc2/srv.git config receive.denyDeletes true && (grep -iE 'hooksPath|fsmonitor' /var/tmp/lt_git_g8_inc2/client/.git/config && echo 'RCE_KEYS_STILL_PRESENT' || echo 'CLIENT_CONFIG_CLEAN') && (test -x /var/tmp/lt_git_g8_inc2/srv.git/hooks/pre-receive && echo 'SERVER_HOOK_EXEC_OK') && ([ \"$(git -C /var/tmp/lt_git_g8_inc2/srv.git config --get receive.fsckObjects)\" = 'true' ] && [ \"$(git -C /var/tmp/lt_git_g8_inc2/srv.git config --get receive.denyNonFastForwards)\" = 'true' ] && [ \"$(git -C /var/tmp/lt_git_g8_inc2/srv.git config --get receive.denyDeletes)\" = 'true' ] && echo 'SERVER_HARDENING_OK')",
+        "verifyCommand": "(grep -iE 'hooksPath|fsmonitor' /var/tmp/lt_git_g8_inc2/client/.git/config && echo 'RCE_KEYS_STILL_PRESENT' || echo 'CLIENT_CONFIG_CLEAN') && (test -x /var/tmp/lt_git_g8_inc2/srv.git/hooks/pre-receive && echo 'SERVER_HOOK_EXEC_OK') && ([ \"$(git -C /var/tmp/lt_git_g8_inc2/srv.git config --get receive.fsckObjects)\" = 'true' ] && [ \"$(git -C /var/tmp/lt_git_g8_inc2/srv.git config --get receive.denyNonFastForwards)\" = 'true' ] && [ \"$(git -C /var/tmp/lt_git_g8_inc2/srv.git config --get receive.denyDeletes)\" = 'true' ] && echo 'SERVER_HARDENING_OK')",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Client `.git/config` မှ `core.hooksPath`/`core.fsmonitor` ဖြုတ်ပြီး bare server တွင် `chmod +x hooks/pre-receive` နှင့် `receive.*=true` ဖွင့်လိုက်လျှင် `CLIENT_CONFIG_CLEAN`, `SERVER_HOOK_EXEC_OK`, နှင့် `SERVER_HARDENING_OK` သုံးခုလုံး pass ဖြစ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CLIENT_CONFIG_CLEAN",
+            "hintMy": "`git config --local --unset core.hooksPath` နှင့် `core.fsmonitor` နှစ်ခုလုံး ဖယ်ရှားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SERVER_HOOK_EXEC_OK",
+            "hintMy": "`srv.git/hooks/pre-receive` ကို `chmod +x` ပေးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SERVER_HARDENING_OK",
+            "hintMy": "`receive.fsckObjects`, `receive.denyNonFastForwards`, `receive.denyDeletes` သုံးခုလုံး `true` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CLIENT_CONFIG_CLEAN;contains:SERVER_HOOK_EXEC_OK;contains:SERVER_HARDENING_OK",
+          "failHintMy": "Client `.git/config` ထဲတွင် dangerous keys ကျန်မကျန် `grep -iE 'hooksPath|fsmonitor'` ဖြင့် စစ်ပြီး bare server config + hook mode ကို အတည်ပြုပါ။",
+          "passTraceMy": "Gate pass — Untrusted local RCE keys များ ရှင်းလင်းသွားပြီး bare server ၏ `pre-receive` hook နှင့် `receive.*` hardening trio ပြန်လည်အသက်ဝင်လာပြီ။"
+        },
+        "traceId": "trace.git.g8.rce-config-remediate",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Remediated `srv.git` နှင့် `client` repo ကို Step LG.8.3.2 (negative secret/delete test + clean push + teardown) အတွက် ချန်ထားသည်။",
+        "cleanup": [],
+        "capturedOn": "Git 2.54.0 (POSIX sh, Rocky Linux 9/10 compatible)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.8.3.2",
+        "titleMy": "End-to-End Defense Verification — Secret Commit ကို ပယ်ချပြီး Compliant Release Push ဖြင့် အတည်ပြုပါ",
+        "setup": "cd /var/tmp/lt_git_g8_inc2/client && echo 'AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE' > bad.env && git add bad.env && git commit --no-verify -q -m 'chore: bad secret [ref: 501]'",
+        "command": "cd /var/tmp/lt_git_g8_inc2/client && (! git push origin main 2>&1) && echo 'SECRET_PUSH_BLOCKED' && (! git push origin --delete main 2>&1) && echo 'DELETE_REF_BLOCKED' && git reset -q --hard HEAD~1 && echo 'v2' >> app.txt && git add app.txt && git commit -q -m 'fix(sec): verified clean release [ref: 505]' && git push -q origin main && (git -C /var/tmp/lt_git_g8_inc2/srv.git show-ref --verify --quiet refs/heads/main && echo 'MAIN_REF_INTACT') && (git -C /var/tmp/lt_git_g8_inc2/srv.git log -1 --format=%s main | grep -q '\\[ref: 505\\]' && echo 'COMPLIANT_HEAD_OK') && (git -C /var/tmp/lt_git_g8_inc2/srv.git log --all -p | grep -q 'AKIAIOSFODNN7EXAMPLE' && echo 'SECRET_FOUND_FAIL' || echo 'ZERO_SECRETS_IN_REMOTE')",
+        "verifyCommand": "(git -C /var/tmp/lt_git_g8_inc2/srv.git show-ref --verify --quiet refs/heads/main && echo 'MAIN_REF_INTACT') && (git -C /var/tmp/lt_git_g8_inc2/srv.git log -1 --format=%s main | grep -q '\\[ref: 505\\]' && echo 'COMPLIANT_HEAD_OK') && (git -C /var/tmp/lt_git_g8_inc2/srv.git log --all -p | grep -q 'AKIAIOSFODNN7EXAMPLE' && echo 'SECRET_FOUND_FAIL' || echo 'ZERO_SECRETS_IN_REMOTE')",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Secret commit နှင့် branch deletion ကို server က ပိတ်ဆို့ကြောင်း စမ်းသပ်ပြီးနောက် bad commit ကို local reset လုပ်၍ clean `[ref: 505]` commit push လိုက်လျှင် remote `main` တွင် secret လုံးဝမပါဘဲ compliant HEAD ရောက်ရှိမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "MAIN_REF_INTACT",
+            "hintMy": "Remote `refs/heads/main` သည် ဖျက်ခံရခြင်းမရှိဘဲ ဆက်ရှိနေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "COMPLIANT_HEAD_OK",
+            "hintMy": "Remote `main` HEAD commit message တွင် `[ref: 505]` ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ZERO_SECRETS_IN_REMOTE",
+            "hintMy": "Remote repository history တစ်ခုလုံးတွင် `AKIAIOSFODNN7EXAMPLE` လုံးဝ မပါဝင်ရပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:MAIN_REF_INTACT;contains:COMPLIANT_HEAD_OK;contains:ZERO_SECRETS_IN_REMOTE",
+          "failHintMy": "Secret commit ကို `git reset --hard HEAD~1` ဖြင့် ဖယ်ရှားပြီး `[ref: 505]` ပါသော clean commit ကို `origin main` သို့ push ပါ။",
+          "passTraceMy": "Gate pass — Hardened server က `--no-verify` secret push နှင့် branch delete နှစ်မျိုးလုံးကို ပိတ်ဆို့ခဲ့ပြီး clean compliant commit (`[ref: 505]`) ကိုသာ လက်ခံခဲ့သည်။"
+        },
+        "traceId": "trace.git.g8.server-gate-verify",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_g8_inc2"
+        ],
+        "capturedOn": "Git 2.54.0 (POSIX sh, Rocky Linux 9/10 compatible)",
         "beyondBook": false
       }
     ]
