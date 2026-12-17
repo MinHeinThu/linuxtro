@@ -1,0 +1,318 @@
+[
+  {
+    "id": "g9-lab1-fast-import-migration",
+    "titleMy": "Part 1 (Guided Build): Custom git fast-import Migration Pipeline, .mailmap & Blobless Sparse-Checkout",
+    "kind": "guided-build",
+    "scenarioMy": "ကုမ္ပဏီ၏ legacy backup စနစ်တွင် timestamped snapshot directory ၃ ခု (back_2024_01_02, back_2024_01_14, current) နှင့် executable deploy script များ ရှိနေသည်။ သင်သည် Python 3 custom importer ဖြင့် git fast-import stream ထုတ်၍ clean Git repository တည်ဆောက်ခြင်း၊ working tree sync လုပ်ခြင်း၊ .mailmap ဖြင့် legacy authors များ ညှိနှိုင်းခြင်း၊ နှင့် local bare server ပေါ်တွင် modern monorepo pattern (--filter=blob:none + cone sparse-checkout) ကို အစအဆုံး တည်ဆောက်စမ်းသပ်ရမည်။",
+    "sectionRefs": ["G.9", "G.9.2", "G.9.3"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "g9-l1-s1",
+        "titleMy": "Step 1: Legacy Snapshots များကို Python 3 + git fast-import ဖြင့် တိုက်ရိုက် Import လုပ်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_git_m09_build && mkdir -p /var/tmp/lt_git_m09_build/legacy_src/back_2024_01_02/services/api /var/tmp/lt_git_m09_build/legacy_src/back_2024_01_14/services/api /var/tmp/lt_git_m09_build/legacy_src/back_2024_01_14/services/web /var/tmp/lt_git_m09_build/legacy_src/current/services/api /var/tmp/lt_git_m09_build/legacy_src/current/services/web /var/tmp/lt_git_m09_build/legacy_src/current/bin && printf '# Legacy App\\nv1 snapshot\\n' > /var/tmp/lt_git_m09_build/legacy_src/back_2024_01_02/README.md && printf 'print(\"api v1\")\\n' > /var/tmp/lt_git_m09_build/legacy_src/back_2024_01_02/services/api/app.py && printf '# Legacy App\\nv2 snapshot\\n' > /var/tmp/lt_git_m09_build/legacy_src/back_2024_01_14/README.md && printf 'print(\"api v2\")\\n' > /var/tmp/lt_git_m09_build/legacy_src/back_2024_01_14/services/api/app.py && printf '<h1>Web v2</h1>\\n' > /var/tmp/lt_git_m09_build/legacy_src/back_2024_01_14/services/web/index.html && printf '# Legacy App\\ncurrent release\\n' > /var/tmp/lt_git_m09_build/legacy_src/current/README.md && printf 'print(\"api v3\")\\n' > /var/tmp/lt_git_m09_build/legacy_src/current/services/api/app.py && printf '<h1>Web v3</h1>\\n' > /var/tmp/lt_git_m09_build/legacy_src/current/services/web/index.html && printf '#!/bin/sh\\necho deploy ok\\n' > /var/tmp/lt_git_m09_build/legacy_src/current/bin/deploy.sh && chmod 755 /var/tmp/lt_git_m09_build/legacy_src/current/bin/deploy.sh",
+        "command": "git init -b main /var/tmp/lt_git_m09_build/migrated && python3 - /var/tmp/lt_git_m09_build/legacy_src <<'PY' | git -C /var/tmp/lt_git_m09_build/migrated fast-import --stats 2>&1\nimport os, sys\nroot = sys.argv[1]\nsnapshots = [\n    (\"back_2024_01_02\", \"jdoe <jdoe@legacy-svn.local>\", 1704153600),\n    (\"back_2024_01_14\", \"alice <alice@localhost>\", 1705190400),\n    (\"current\", \"jdoe <jdoe@legacy-svn.local>\", 1706918400),\n]\nout = sys.stdout.buffer\nfor idx, (name, author, ts) in enumerate(snapshots, start=1):\n    msg = f\"import: snapshot {name}\\n\".encode(\"utf-8\")\n    out.write(f\"commit refs/heads/main\\nmark :{idx}\\nauthor {author} {ts} +0000\\ncommitter {author} {ts} +0000\\ndata {len(msg)}\\n\".encode(\"utf-8\"))\n    out.write(msg)\n    if idx > 1:\n        out.write(f\"from :{idx - 1}\\n\".encode(\"utf-8\"))\n    out.write(b\"deleteall\\n\")\n    snap_dir = os.path.join(root, name)\n    for dirpath, _, filenames in os.walk(snap_dir):\n        for fn in sorted(filenames):\n            full = os.path.join(dirpath, fn)\n            rel = os.path.relpath(full, snap_dir).replace(os.sep, \"/\")\n            mode = \"755\" if (os.stat(full).st_mode & 0o111) else \"644\"\n            data = open(full, \"rb\").read()\n            out.write(f\"M {mode} inline {rel}\\ndata {len(data)}\\n\".encode(\"utf-8\"))\n            out.write(data + b\"\\n\")\nout.write(b\"done\\n\")\nPY\necho \"IMPORT_COMMITS=$(git -C /var/tmp/lt_git_m09_build/migrated rev-list --count main)\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Python script မှ `git fast-import --stats` ထဲသို့ pipe လုပ်ပြီးနောက် `commits:` အရေအတွက် ဘယ်လောက်ပေါ်မည်နည်း၊ ပြီးလျှင် `/var/tmp/lt_git_m09_build/migrated` directory ထဲတွင် `README.md` ဖိုင်ကို ချက်ချင်း မြင်ရမည်ဟု ထင်သလား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "IMPORT_COMMITS=3",
+            "hintMy": "Snapshot ၃ ခုကို mark :1 -> :2 -> :3 ဖြင့် linked commit ၃ ခုအဖြစ် import လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "fast-import statistics:",
+            "hintMy": "--stats flag ကြောင့် imported objects, blobs, trees, commits statistics ဇယား ထွက်လာရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:IMPORT_COMMITS=3;contains:fast-import statistics:;exitCode:0",
+          "failHintMy": "fast-import stream တွင် LF line endings, exact UTF-8 byte length (len(data)), နှင့် done terminator မှန်မမှန် ပြန်စစ်ပါ။",
+          "passTraceMy": "Snapshot ၃ ခုကို working tree မဖြတ်သန်းဘဲ Git packfile objects များအဖြစ် တိုက်ရိုက် import ပြီးစီးသွားပြီ။"
+        },
+        "traceId": "g9-trace-fast-import-stream",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "Script ထဲမှ `deleteall` လိုင်းကို ဖျက်ပြီး snapshot ၂ တွင် ဖိုင်တစ်ခု ဖျက်ကြည့်ပါ — snapshot ၃ တွင် ဖျက်လိုက်သော ဖိုင် ပြန်ပေါ်နေသည်ကို တွေ့ရမည်။",
+        "stateCarryOverMy": "Imported repo `/var/tmp/lt_git_m09_build/migrated` (working tree ဗလာဖြစ်နေသော state) ကို Step 2 တွင် checkout နှင့် file-mode verification လုပ်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "macOS (git 2.54.0, Python 3.14.3, git-filter-repo) — portable POSIX/Linux compatible (Rocky Linux 9/10)",
+        "beyondBook": false
+      },
+      {
+        "id": "g9-l1-s2",
+        "titleMy": "Step 2: Empty Working Tree ကို Sync လုပ်ပြီး File Mode (100755) နှင့် Commit Chain စစ်ဆေးခြင်း",
+        "command": "echo \"BEFORE=$(ls -A /var/tmp/lt_git_m09_build/migrated | tr '\\n' ' ')\" && git -C /var/tmp/lt_git_m09_build/migrated reset --hard main && git -C /var/tmp/lt_git_m09_build/migrated ls-tree -r main && git -C /var/tmp/lt_git_m09_build/migrated log --oneline --graph",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git reset --hard main` မ run မီ `ls -A` တွင် ဘာတစ်ခုတည်းသာ မြင်ရမည်နည်း၊ ပြီးလျှင် `bin/deploy.sh` ၏ mode သည် `100644` လား `100755` လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "BEFORE=.git",
+            "hintMy": "fast-import သည် .git/objects နှင့် refs ကိုသာ ရေးသွင်းသောကြောင့် working tree တွင် .git တစ်ခုတည်းသာ ရှိနေမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "100755 blob .*bin/deploy\\.sh",
+            "hintMy": "Executable bit ကို M 755 inline ဖြင့် ပို့ထားသောကြောင့် tree object တွင် 100755 အဖြစ် မှန်ကန်စွာ သိမ်းဆည်းထားရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:BEFORE=.git;regex:100755 blob .*bin/deploy\\.sh;contains:import: snapshot current;exitCode:0",
+          "failHintMy": "Step 1 ပြီးမှ git reset --hard main run ပြီး ls-tree -r main တွင် 100755 bin/deploy.sh ပါမပါ စစ်ပါ။",
+          "passTraceMy": "Working tree နှင့် index ကို refs/heads/main နှင့် sync လုပ်ပြီး executable file mode 100755 နှင့် 3-commit linear DAG ကို အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "g9-trace-fast-import-checkout",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`git fast-import` အပြီး `git reset --hard main` မလုပ်ဘဲ `git status` run ကြည့်ပါ — ဖိုင်အားလုံး `deleted:` ဟု ပြနေသည်ကို မြင်ရပြီး working tree နှင့် index mismatch ကို နားလည်သွားမည်။",
+        "stateCarryOverMy": "Checked-out repo `/var/tmp/lt_git_m09_build/migrated` ကို Step 3 တွင် `.mailmap` author identity normalization အတွက် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "macOS (git 2.54.0, Python 3.14.3, git-filter-repo) — portable POSIX/Linux compatible (Rocky Linux 9/10)",
+        "beyondBook": false
+      },
+      {
+        "id": "g9-l1-s3",
+        "titleMy": "Step 3: Legacy Authors များကို .mailmap ဖြင့် SHA မပြောင်းဘဲ Canonical Identity ညှိနှိုင်းခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_git_m09_build/migrated/.mailmap\nJohn Doe <john.doe@example.com> <jdoe@legacy-svn.local>\nAlice Lin <alice.lin@example.com> <alice@localhost>\nEOF\ngit -C /var/tmp/lt_git_m09_build/migrated add .mailmap && git -C /var/tmp/lt_git_m09_build/migrated -c user.name='John Doe' -c user.email='john.doe@example.com' commit -m 'chore: add canonical .mailmap for migrated authors' && git -C /var/tmp/lt_git_m09_build/migrated check-mailmap 'jdoe <jdoe@legacy-svn.local>' && git -C /var/tmp/lt_git_m09_build/migrated shortlog -sne --all",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`.mailmap` ဖိုင် commit တင်ပြီးနောက် `git shortlog -sne --all` တွင် legacy email `@legacy-svn.local` နှင့် `@localhost` များ ပျောက်သွားပြီး ယခင် import commits ၃ ခု၏ SHA များ ပြောင်းလဲသွားမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "John Doe <john.doe@example.com>",
+            "hintMy": "jdoe@legacy-svn.local ကို John Doe <john.doe@example.com> အဖြစ် map ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "Alice Lin <alice.lin@example.com>",
+            "hintMy": "alice@localhost ကို Alice Lin <alice.lin@example.com> အဖြစ် map ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:John Doe <john.doe@example.com>;contains:Alice Lin <alice.lin@example.com>;exitCode:0",
+          "failHintMy": ".mailmap format သည် Canonical Name <canonical@email> <old@email> ဖြစ်ရမည်။ check-mailmap ဖြင့် စစ်ဆေးပါ။",
+          "passTraceMy": "Commit SHA များကို မပြောင်းလဲဘဲ .mailmap ဖြင့် legacy SVN/localhost author များကို canonical corporate identity အဖြစ် ညှိနှိုင်းနိုင်ပြီ။"
+        },
+        "traceId": "g9-trace-mailmap-normalize",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`git log --no-use-mailmap --format='%an <%ae>'` ကို run ကြည့်ပါ — raw commit objects ထဲတွင် legacy author strings များ မူလအတိုင်း ကျန်နေသေးကြောင်း တွေ့ရမည်။",
+        "stateCarryOverMy": "Normalized repo `/var/tmp/lt_git_m09_build/migrated` ကို Step 4 တွင် local bare server သို့ push လုပ်ပြီး partial clone + sparse-checkout စမ်းသပ်ရန် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "macOS (git 2.54.0, Python 3.14.3, git-filter-repo) — portable POSIX/Linux compatible (Rocky Linux 9/10)",
+        "beyondBook": true
+      },
+      {
+        "id": "g9-l1-s4",
+        "titleMy": "Step 4: Bare Remote Push & Modern Scale Test (--filter=blob:none + Cone Sparse-Checkout)",
+        "command": "git init --bare -b main /var/tmp/lt_git_m09_build/remote.git && git -C /var/tmp/lt_git_m09_build/remote.git config uploadpack.allowFilter true && git -C /var/tmp/lt_git_m09_build/migrated remote add origin file:///var/tmp/lt_git_m09_build/remote.git && git -C /var/tmp/lt_git_m09_build/migrated push -u origin main && git clone --filter=blob:none --no-checkout file:///var/tmp/lt_git_m09_build/remote.git /var/tmp/lt_git_m09_build/sparse-client && git -C /var/tmp/lt_git_m09_build/sparse-client sparse-checkout init --cone && git -C /var/tmp/lt_git_m09_build/sparse-client sparse-checkout set services/api && git -C /var/tmp/lt_git_m09_build/sparse-client switch main && echo \"PROMISOR=$(git -C /var/tmp/lt_git_m09_build/sparse-client config --get remote.origin.promisor)\" && echo \"SPARSE=$(git -C /var/tmp/lt_git_m09_build/sparse-client sparse-checkout list)\" && git -C /var/tmp/lt_git_m09_build/sparse-client rev-list --objects --all --missing=print | grep '^?' | head -n 3 && echo \"PARTIAL_SPARSE_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Bare server တွင် `uploadpack.allowFilter true` ဖွင့်ပြီး `--filter=blob:none` + `sparse-checkout set services/api` run ပြီးနောက် `services/web/index.html` ၏ blob သည် client disk ပေါ်သို့ download ဆွဲပြီးဖြစ်မည်လား (`?` missing objects တွေ့မည်လား)။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PROMISOR=true",
+            "hintMy": "Blobless partial clone အောင်မြင်ပါက remote.origin.promisor သည် true ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SPARSE=services/api",
+            "hintMy": "Cone-mode sparse-checkout တွင် services/api တစ်ခုတည်းကိုသာ materialize လုပ်ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PARTIAL_SPARSE_OK",
+            "hintMy": "rev-list --missing=print တွင် မဆွဲယူရသေးသော (?) blobs များ တွေ့ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:PROMISOR=true;contains:SPARSE=services/api;contains:PARTIAL_SPARSE_OK;exitCode:0",
+          "failHintMy": "Bare remote တွင် uploadpack.allowFilter true ဖွင့်ထားခြင်း ရှိမရှိနှင့် sparse-checkout set services/api မှန်မမှန် စစ်ပါ။",
+          "passTraceMy": "Blobless partial clone နှင့် cone-mode sparse-checkout အောင်မြင်စွာ အလုပ်လုပ်ပြီး services/web blobs များကို network ပေါ်မှ မဆွဲဘဲ ချန်ထားနိုင်ကြောင်း သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "g9-trace-partial-sparse-clone",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`uploadpack.allowFilter true` မဖွင့်ဘဲ `--filter=blob:none` clone စမ်းကြည့်ပါ — `warning: filtering not recognized by server, ignoring` တက်လာပြီး blobs အားလုံး ဆွဲယူသွားမည်။",
+        "cleanup": ["rm -rf /var/tmp/lt_git_m09_build"],
+        "capturedOn": "macOS (git 2.54.0, Python 3.14.3, git-filter-repo) — portable POSIX/Linux compatible (Rocky Linux 9/10)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g9-lab2-migration-secret-scrub",
+    "titleMy": "Part 2 (Incident — Security Hardening): Pre-Push History Scrubbing & Target Server Policy Gate",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #MIG-409: Legacy SVN မှ import လုပ်ထားသော `/var/tmp/lt_git_m09_sec/staging-repo` ကို corporate bare server (`/var/tmp/lt_git_m09_sec/corp.git`) သို့ မပို့မီ security review တွင် Fault ၃ ခု တွေ့ရှိထားသည် — (1) အတိတ် commit တွင် `secrets/.env.prod` (`API_SECRET_TOKEN=tok_legacy_9981`) နှင့် oversized binary `artifacts/db_backup.bin` ပါဝင်နေပြီး HEAD မှသာ ဖျက်ထားခြင်း၊ (2) legacy `git-svn-id:` trailer နှင့် hardcoded basic-auth password ပါသော `legacy` remote URL ကျန်နေခြင်း၊ (3) target bare server `corp.git` တွင် `receive.fsckObjects=false` ဖြစ်နေပြီး `pre-receive` policy gate မရှိသေးခြင်း။ First push မတိုင်မီ history ကို scrub လုပ်၍ bare server ကို harden လုပ်ကာ dirty commit push တစ်ခုကို reject ဖြစ်ကြောင်း negative test ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["G.9", "G.9.2"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "g9-l2-s1",
+        "titleMy": "Incident Fix 1: First Push မတိုင်မီ Secrets, Large Binary, git-svn-id နှင့် Plaintext Cred Remote ကို Scrub လုပ်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_git_m09_sec && mkdir -p /var/tmp/lt_git_m09_sec && git init -b main /var/tmp/lt_git_m09_sec/staging-repo && cd /var/tmp/lt_git_m09_sec/staging-repo && git config user.name 'Migration Bot' && git config user.email 'mig@corp.local' && mkdir -p secrets artifacts && printf 'print(\"ok\")\\n' > app.py && printf 'API_SECRET_TOKEN=tok_legacy_9981\\n' > secrets/.env.prod && git add app.py secrets/.env.prod && git commit -m 'legacy r10: initial import' && dd if=/dev/zero bs=1024 count=128 of=artifacts/db_backup.bin 2>/dev/null && git add artifacts/db_backup.bin && git commit -m $'legacy r11: add db snapshot\\n\\ngit-svn-id: https://svn.corp.local/trunk@11 4c93b258-373f-11de-be05-5f7a86268029' && git rm secrets/.env.prod && git commit -m 'legacy r12: remove env file from HEAD only' && git remote add legacy 'https://svc_mig:Sup3rS3cr3t@svn.corp.local/repo'",
+        "command": "cd /var/tmp/lt_git_m09_sec/staging-repo && git filter-repo --invert-paths --path secrets/.env.prod --path artifacts/db_backup.bin --message-callback 'import re; return re.sub(rb\"(?m)^git-svn-id:.*\\r?\\n?\", b\"\", message).rstrip() + b\"\\n\"' --force && git remote remove legacy 2>/dev/null || true && git reflog expire --expire=now --all && git gc --prune=now",
+        "verifyCommand": "cd /var/tmp/lt_git_m09_sec/staging-repo && test -z \"$(git log --all --stat -- secrets/.env.prod artifacts/db_backup.bin)\" && test -z \"$(git log --all --grep='git-svn-id' --oneline)\" && test -z \"$(git log --all -S 'tok_legacy_9981' --oneline)\" && ! git remote -v | grep -q 'Sup3rS3cr3t' && echo SCRUB_CLEAN_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10: sudo dnf install -y git-filter-repo (သို့) python3 -m pip install --user git-filter-repo",
+        "predictPromptMy": "`git rm secrets/.env.prod` ဖြင့် HEAD မှ ဖျက်ထားပြီးဖြစ်သော်လည်း `git log --all -S 'tok_legacy_9981'` run လျှင် ဘာတွေ့မည်နည်း၊ ပြီးလျှင် `git filter-repo --invert-paths` + `gc --prune=now` run ပြီးနောက် ဘာပြောင်းလဲသွားမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SCRUB_CLEAN_OK",
+            "hintMy": "Verify command တွင် secret string, binary path, git-svn-id trailer, နှင့် plaintext password remote အားလုံး ရှင်းလင်းသွားကြောင်း စစ်ဆေးအောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SCRUB_CLEAN_OK;exitCode:0",
+          "failHintMy": "secrets/.env.prod, artifacts/db_backup.bin, git-svn-id: trailer နှင့် legacy remote အားလုံးကို git filter-repo + git remote remove ဖြင့် ရှင်းလင်းပြီး reflog expire + gc --prune=now run ပါ။",
+          "passTraceMy": "First push မတိုင်မီ leaked secret, oversized binary, git-svn-id metadata, နှင့် credential-leaking remote URL အားလုံးကို history မှ အမြစ်ပြတ် ရှင်းလင်းပြီးပြီ။"
+        },
+        "traceId": "g9-trace-filter-repo-scrub",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "Scrub မလုပ်ဘဲ `git log --all -S 'tok_legacy_9981' -p` ကို run ကြည့်ပါ — commit r12 တွင် ဖျက်ထားသော်လည်း r10 မှ plaintext token အပြည့်အစုံ ပေါ်ထွက်နေသည်ကို မြင်ရမည်။",
+        "stateCarryOverMy": "Scrubbed repo `/var/tmp/lt_git_m09_sec/staging-repo` ကို Step 2 တွင် hardened corporate bare server သို့ push လုပ်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "macOS (git 2.54.0, Python 3.14.3, git-filter-repo) — portable POSIX/Linux compatible (Rocky Linux 9/10)",
+        "beyondBook": true
+      },
+      {
+        "id": "g9-l2-s2",
+        "titleMy": "Incident Fix 2 (Security Hardening): Bare Server fsckObjects + pre-receive Gate တပ်ဆင်ပြီး Negative Test စစ်ဆေးခြင်း",
+        "setup": "git init --bare -b main /var/tmp/lt_git_m09_sec/corp.git && git -C /var/tmp/lt_git_m09_sec/corp.git config receive.fsckObjects false && git init -b main /var/tmp/lt_git_m09_sec/dirty-client && git -C /var/tmp/lt_git_m09_sec/dirty-client config user.name 'Dev' && git -C /var/tmp/lt_git_m09_sec/dirty-client config user.email 'dev@example.com' && printf 'API_SECRET_TOKEN=leaked_999\\n' > /var/tmp/lt_git_m09_sec/dirty-client/leak.env && git -C /var/tmp/lt_git_m09_sec/dirty-client add leak.env && git -C /var/tmp/lt_git_m09_sec/dirty-client commit -m $'bad import\\n\\ngit-svn-id: https://svn.corp.local/trunk@99 uuid' && git -C /var/tmp/lt_git_m09_sec/dirty-client remote add origin file:///var/tmp/lt_git_m09_sec/corp.git",
+        "command": "git -C /var/tmp/lt_git_m09_sec/corp.git config receive.fsckObjects true && git -C /var/tmp/lt_git_m09_sec/corp.git config receive.denyNonFastForwards true && git -C /var/tmp/lt_git_m09_sec/corp.git config receive.denyDeletes true && cat <<'HOOK' > /var/tmp/lt_git_m09_sec/corp.git/hooks/pre-receive\n#!/bin/sh\nset -eu\nZERO=\"0000000000000000000000000000000000000000\"\nwhile read -r oldrev newrev refname; do\n  [ \"$newrev\" = \"$ZERO\" ] && continue\n  if [ \"$oldrev\" = \"$ZERO\" ]; then range=\"$newrev\"; else range=\"$oldrev..$newrev\"; fi\n  if git log --format=%B \"$range\" | grep -qE '^git-svn-id:'; then\n    echo \"REJECTED: legacy git-svn-id metadata detected in $refname\" >&2\n    exit 1\n  fi\n  if git log -p \"$range\" | grep -qE '^\\+.*(API_SECRET_TOKEN|PRIVATE_KEY_)='; then\n    echo \"REJECTED: secret pattern detected in $refname\" >&2\n    exit 1\n  fi\ndone\nHOOK\nchmod 755 /var/tmp/lt_git_m09_sec/corp.git/hooks/pre-receive && git -C /var/tmp/lt_git_m09_sec/staging-repo remote add origin file:///var/tmp/lt_git_m09_sec/corp.git && git -C /var/tmp/lt_git_m09_sec/staging-repo push -u origin main",
+        "verifyCommand": "test \"$(git -C /var/tmp/lt_git_m09_sec/corp.git config --get receive.fsckObjects)\" = 'true' && test \"$(git -C /var/tmp/lt_git_m09_sec/corp.git config --get receive.denyNonFastForwards)\" = 'true' && test -x /var/tmp/lt_git_m09_sec/corp.git/hooks/pre-receive && git -C /var/tmp/lt_git_m09_sec/corp.git rev-parse --verify refs/heads/main >/dev/null && OUT=$(git -C /var/tmp/lt_git_m09_sec/dirty-client push origin main:refs/heads/test-reject 2>&1 || true) && echo \"$OUT\" | grep -q 'REJECTED' && echo SERVER_HARDENED_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Target bare server တွင် `receive.fsckObjects=true` နှင့် `pre-receive` hook တပ်ဆင်ပြီးနောက် clean `staging-repo` push နှင့် `dirty-client` push နှစ်ခု၏ ရလဒ် မည်သို့ ကွဲပြားမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SERVER_HARDENED_OK",
+            "hintMy": "Clean main push အောင်မြင်ရမည်ဖြစ်ပြီး dirty-client ၏ secret/git-svn-id push ကို pre-receive hook က REJECTED ဖြင့် ပိတ်ဆို့ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SERVER_HARDENED_OK;exitCode:0",
+          "failHintMy": "corp.git တွင် receive.fsckObjects=true, denyNonFastForwards=true, executable hooks/pre-receive တပ်ဆင်ပြီး clean main push လုပ်ကာ dirty-client push reject ဖြစ်မဖြစ် စစ်ပါ။",
+          "passTraceMy": "Target bare server ကို fsckObjects + non-FF protection + pre-receive policy gate ဖြင့် harden လုပ်ပြီး unsafe migration push ကို negative test ဖြင့် အောင်မြင်စွာ ပိတ်ဆို့ပြနိုင်ပြီ။"
+        },
+        "traceId": "g9-trace-bare-prereceive-gate",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`chmod -x /var/tmp/lt_git_m09_sec/corp.git/hooks/pre-receive` လုပ်ကြည့်ပါ — executable bit မရှိပါက Git server သည် hook ကို silently skip လုပ်ပြီး dirty push ဝင်သွားမည်။",
+        "cleanup": ["rm -rf /var/tmp/lt_git_m09_sec"],
+        "capturedOn": "macOS (git 2.54.0, Python 3.14.3, git-filter-repo) — portable POSIX/Linux compatible (Rocky Linux 9/10)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g9-lab3-broken-import-refs",
+    "titleMy": "Part 2 (Incident): Broken fast-import Stream Recovery & Legacy SVN Ref Cleanup",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #MIG-512: Nightly migration job တွင် Fault ၃ ခုကြောင့် ပျက်နေသည် — (1) `/var/tmp/lt_git_m09_inc/broken.fi` fast-import dump တွင် Windows CRLF (`\\r\\n`) နှင့် မှားယွင်းနေသော `data 999` byte length ကြောင့် `git fast-import` crash ဖြစ်နေခြင်း၊ (2) SVN clone မှ ထွက်လာသော `/var/tmp/lt_git_m09_inc/svn-converted` တွင် tags များသည် `refs/remotes/origin/tags/*` remote branches အဖြစ် ကျန်နေခြင်း၊ (3) `refs/remotes/origin/feature-pay@187` peg-revision junk ref နှင့် duplicate `trunk` branch များ ရှုပ်ထွေးနေခြင်း။ Stream ကိုပြင်၍ import + checkout အောင်မြင်စေပြီး SVN refs အားလုံးကို idiomatic Git branches/tags အဖြစ် သန့်ရှင်းပါ။",
+    "sectionRefs": ["G.9", "G.9.1", "G.9.2"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "g9-l3-s1",
+        "titleMy": "Incident Fix 1: Corrupted fast-import Stream (CRLF + Byte Length Mismatch) ကို ပြင်ဆင်ပြီး Import + Checkout လုပ်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_git_m09_inc && mkdir -p /var/tmp/lt_git_m09_inc && git init -b main /var/tmp/lt_git_m09_inc/target-repo && python3 -c 'raw=\"commit refs/heads/main\\r\\nmark :1\\r\\ncommitter Ops <ops@example.com> 1704153600 +0000\\r\\ndata 999\\r\\nimport: release 1\\r\\ndeleteall\\r\\nM 644 inline README.md\\r\\ndata 14\\r\\n# Service v1\\r\\ncommit refs/heads/main\\r\\nmark :2\\r\\ncommitter Ops <ops@example.com> 1705190400 +0000\\r\\ndata 18\\r\\nimport: release 2\\r\\nfrom :1\\r\\ndeleteall\\r\\nM 644 inline README.md\\r\\ndata 14\\r\\n# Service v2\\r\\nM 755 inline bin/deploy.sh\\r\\ndata 24\\r\\n#!/bin/sh\\r\\necho ready\\r\\ndone\\r\\n\"; open(\"/var/tmp/lt_git_m09_inc/broken.fi\",\"wb\").write(raw.encode(\"utf-8\"))'",
+        "command": "python3 - <<'PY' | git -C /var/tmp/lt_git_m09_inc/target-repo fast-import --stats\nimport sys\nraw = open(\"/var/tmp/lt_git_m09_inc/broken.fi\", \"rb\").read().replace(b\"\\r\\n\", b\"\\n\")\nlines = raw.split(b\"\\n\")\nout, i = [], 0\nwhile i < len(lines):\n    line = lines[i]\n    if line.startswith(b\"data \"):\n        i += 1\n        payload_lines = []\n        while i < len(lines) and not lines[i].startswith((b\"deleteall\", b\"from :\", b\"M \", b\"commit \", b\"done\")):\n            payload_lines.append(lines[i])\n            i += 1\n        payload = b\"\\n\".join(payload_lines) + b\"\\n\"\n        out.append(f\"data {len(payload)}\".encode(\"utf-8\"))\n        out.append(payload.rstrip(b\"\\n\"))\n        continue\n    out.append(line)\n    i += 1\nsys.stdout.buffer.write(b\"\\n\".join(out) + b\"\\n\")\nPY\ngit -C /var/tmp/lt_git_m09_inc/target-repo reset --hard main",
+        "verifyCommand": "git -C /var/tmp/lt_git_m09_inc/target-repo fsck --full >/dev/null && test \"$(git -C /var/tmp/lt_git_m09_inc/target-repo rev-list --count main)\" -eq 2 && test -f /var/tmp/lt_git_m09_inc/target-repo/README.md && git -C /var/tmp/lt_git_m09_inc/target-repo ls-tree -r main | grep -q '100755 blob .*bin/deploy.sh' && echo FAST_IMPORT_RECOVERED_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`broken.fi` ကို ပြင်မထားဘဲ `git fast-import < broken.fi` တိုက်ရိုက် run လျှင် ဘာကြောင့် fail ဖြစ်မည်နည်း၊ ပြီးလျှင် CRLF + exact byte counts ပြင်ပြီး import + `reset --hard main` လုပ်လျှင် ဘာတွေ့ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "FAST_IMPORT_RECOVERED_OK",
+            "hintMy": "git fsck --full အောင်မြင်ပြီး main တွင် commit 2 ခု၊ working tree တွင် README.md နှင့် 100755 bin/deploy.sh ရှိရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:FAST_IMPORT_RECOVERED_OK;exitCode:0",
+          "failHintMy": "broken.fi ထဲမှ \\r\\n များကို \\n ပြောင်းပြီး data <byte_count> များကို exact length ဖြင့် ပြန်တွက်ကာ fast-import + reset --hard main run ပါ။",
+          "passTraceMy": "Corrupted CRLF နှင့် byte-count mismatch ကို ပြင်ဆင်၍ fast-import မှ 2-commit repo ကို zero-corruption ဖြင့် ပြန်လည်တည်ဆောက်နိုင်ပြီ။"
+        },
+        "traceId": "g9-trace-repair-fast-import",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "Setup ပြီးချင်း `git -C /var/tmp/lt_git_m09_inc/target-repo fast-import < /var/tmp/lt_git_m09_inc/broken.fi` ကို run ကြည့်ပါ — `fatal: Unsupported command` နှင့် fast_import_crash_* dump ထွက်လာသည်ကို မြင်ရမည်။",
+        "stateCarryOverMy": "`/var/tmp/lt_git_m09_inc` sandbox directory ကို Step 2 တွင် SVN post-clone ref cleanup အတွက် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "macOS (git 2.54.0, Python 3.14.3, git-filter-repo) — portable POSIX/Linux compatible (Rocky Linux 9/10)",
+        "beyondBook": false
+      },
+      {
+        "id": "g9-l3-s2",
+        "titleMy": "Incident Fix 2: SVN Remote Tags ကို Real Tags ပြောင်းခြင်း၊ Peg-Revisions (@187) ဖျက်ခြင်းနှင့် trunk → main ပြောင်းခြင်း",
+        "setup": "git init -b trunk /var/tmp/lt_git_m09_inc/svn-converted && cd /var/tmp/lt_git_m09_inc/svn-converted && git config user.name 'Migrator' && git config user.email 'mig@example.com' && printf 'v1\\n' > app.txt && git add app.txt && git commit -m 'r1: init' && C1=$(git rev-parse HEAD) && printf 'v2\\n' > app.txt && git commit -am 'r2: release 1.1' && C2=$(git rev-parse HEAD) && git update-ref refs/remotes/origin/trunk \"$C2\" && git update-ref refs/remotes/origin/release-2.0 \"$C2\" && git update-ref refs/remotes/origin/tags/v1.0.0 \"$C1\" && git update-ref refs/remotes/origin/tags/v1.1.0 \"$C2\" && git update-ref refs/remotes/origin/feature-pay@187 \"$C1\"",
+        "command": "cd /var/tmp/lt_git_m09_inc/svn-converted && for t in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/tags); do tagname=\"${t#origin/tags/}\"; git tag -a \"$tagname\" -m \"Migrated SVN tag $tagname\" \"refs/remotes/$t\"; git update-ref -d \"refs/remotes/$t\"; done && for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin); do short=\"${b#origin/}\"; case \"$short\" in *@*|trunk) git update-ref -d \"refs/remotes/$b\" ;; *) git branch \"$short\" \"refs/remotes/$b\" && git update-ref -d \"refs/remotes/$b\" ;; esac; done && git branch -M trunk main",
+        "verifyCommand": "cd /var/tmp/lt_git_m09_inc/svn-converted && git tag -l | grep -qx 'v1.0.0' && git tag -l | grep -qx 'v1.1.0' && test -z \"$(git for-each-ref refs/remotes/origin)\" && test -z \"$(git for-each-ref | grep '@')\" && git branch --list | grep -q 'main' && git branch --list | grep -q 'release-2.0' && ! git branch --list | grep -q 'trunk' && echo SVN_REFS_CLEAN_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Cleanup script run ပြီးနောက် `git show-ref` တွင် ဘယ် refs ၄ ခုတိတိသာ ကျန်ရှိနေရမည်နည်း (`refs/heads/*` နှင့် `refs/tags/*`)။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SVN_REFS_CLEAN_OK",
+            "hintMy": "v1.0.0 နှင့် v1.1.0 သည် real Git tags ဖြစ်ပြီး release-2.0 နှင့် main သည် local branches ဖြစ်ကာ @187, trunk, နှင့် refs/remotes/origin/* အားလုံး ရှင်းပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SVN_REFS_CLEAN_OK;exitCode:0",
+          "failHintMy": "refs/remotes/origin/tags/* ကို git tag -a ဖြင့် ပြောင်းပြီး refs/remotes/origin/* နှင့် @* peg-revision များကို git update-ref -d ဖြင့် ဖျက်ကာ trunk ကို main သို့ rename လုပ်ပါ။",
+          "passTraceMy": "SVN-style remote tags, peg-revision junk branches, နှင့် duplicate trunk ref အားလုံးကို idiomatic Git refs/heads/* နှင့် refs/tags/* အဖြစ် အပြည့်အဝ သန့်ရှင်းပြီးပြီ။"
+        },
+        "traceId": "g9-trace-svn-ref-cleanup",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "Cleanup မလုပ်ဘဲ `git push origin --tags` လုပ်ကြည့်ပါ — tags များသည် `refs/remotes/origin/tags/*` ထဲတွင် ရှိနေသောကြောင့် remote server ပေါ်သို့ tag တစ်ခုမှ မရောက်သည်ကို တွေ့ရမည်။",
+        "cleanup": ["rm -rf /var/tmp/lt_git_m09_inc"],
+        "capturedOn": "macOS (git 2.54.0, Python 3.14.3, git-filter-repo) — portable POSIX/Linux compatible (Rocky Linux 9/10)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,584 @@
+## G.9 — Git and Other Systems (Git နှင့် အခြား Version Control Systems များ)
+
+လက်တွေ့ enterprise software engineering နှင့် DevOps/SRE လုပ်ငန်းခွင်တွင် project အားလုံးသည် ပထမနေ့ကတည်းက Git ဖြင့် စတင်ခဲ့ကြသည် မဟုတ်ပါ။ ဘဏ်လုပ်ငန်း၊ တယ်လီကွန်း၊ embedded firmware နှင့် game studio များစွာတွင် နှစ်ပေါင်းများစွာ သက်တမ်းရှိသော **Subversion (SVN)**, **Mercurial (Hg)**, **Perforce (P4)** သို့မဟုတ် custom backup/archive စနစ်များထဲ၌ critical source code များ ရှိနေတတ်သည်။ အင်ဂျင်နီယာတစ်ဦးအနေဖြင့် ထို legacy စနစ်များနှင့် Git အကြား မည်သို့ ချိတ်ဆက်အလုပ်လုပ်မည်နည်း၊ ထိုမှတစ်ဆင့် Git သို့ data မဆုံးရှုံးဘဲ၊ history မပျက်ဘဲ၊ security secret များ မပေါက်ကြားဘဲ မည်သို့ အပြီးတိုင် ပြောင်းရွှေ့ (**one-way migration**) လုပ်မည်နည်းဆိုသည်ကို ဤအခန်းတွင် အသေးစိတ် လေ့လာကြမည်ဖြစ်သည်။
+
+---
+
+### 1. Why Bridges and Migrations Exist: Centralized vs Distributed Mental Models (9.1)
+
+အခြား Version Control System (VCS) များနှင့် Git အကြား ပြဿနာများ ဘာကြောင့် ဖြစ်ရသလဲဆိုသည်ကို နားလည်ရန် နေ့စဉ်ဘဝ ဥပမာတစ်ခုဖြင့် စတင်စဉ်းစားကြည့်ပါ။
+
+**စာကြည့်တိုက် မှတ်တမ်းစာအုပ် ဥပမာ (Library Ledger Analogy):**
+- **Subversion (SVN) နှင့် Perforce (P4)** တို့သည် <TermTooltip term="Centralized VCS (CVCS)" meaningMy="ဗဟို server တစ်ခုတည်းပေါ်တွင်သာ repository history အပြည့်အစုံကို သိမ်းဆည်းပြီး developer စက်တွင် လက်ရှိ revision တစ်ခုတည်းကိုသာ checkout လုပ်အလုပ်လုပ်သော version control ပုံစံ။" sectionRef="9.1" /> များဖြစ်ကြသည်။ စာကြည့်တိုက်ကောင်တာပေါ်တွင် **တစ်အုပ်တည်းသာရှိသော မှတ်တမ်းစာအုပ်ကြီး** နှင့် တူသည်။ လူတိုင်းသည် ထိုစာအုပ်ကြီးထဲသို့ `r1`, `r2`, `r3` ဟူ၍ တန်းစီပြီး အစဉ်လိုက် (linear) စာရင်းသွင်းရသည်။ ကောင်တာနှင့် ချိတ်ဆက်မှု ပြတ်တောက်နေချိန်တွင် commit လုပ်၍ မရသလို၊ history အပြည့်အစုံကိုလည်း မိမိစက်ထဲတွင် မသိမ်းထားပါ။
+- **Git** သည် <TermTooltip term="Commit DAG" meaningMy="Directed Acyclic Graph — commit တိုင်းသည် မိမိ၏ parent commit hash များကို cryptographic SHA ဖြင့် ညွှန်ပြထားပြီး branch/merge တိုင်းကို graph အဖြစ် သိမ်းဆည်းထားသော Git ၏ history တည်ဆောက်ပုံ။" sectionRef="9.1" /> ကို developer တိုင်း၏ စက်ထဲတွင် အပြည့်အစုံ ပွားယူထားသော **Distributed VCS (DVCS)** ဖြစ်သည်။ စာကြည့်တိုက်တစ်ခုလုံး၏ မိတ္တူကို လူတိုင်း ကိုယ်ပိုင်သယ်သွားပြီး offline တွင် branch ခွဲ၊ merge လုပ်၊ rebase လုပ်ကာ အသင့်ဖြစ်မှ ဗဟို server နှင့် sync လုပ်သည့် ပုံစံဖြစ်သည်။
+
+ဤအခြေခံဒီဇိုင်း ကွာခြားချက်ကြောင့် Git ကို အခြား VCS server တစ်ခု၏ client အဖြစ် အသုံးပြုပေးသော <TermTooltip term="Bidirectional Bridge" meaningMy="Git client နှင့် legacy VCS server (SVN, Mercurial, Perforce) အကြား commit များကို နှစ်ဖက်အပြန်အလှန် fetch/push ဘာသာပြန်ပေးသော adapter tool ။" sectionRef="9.1" /> များ ပေါ်ပေါက်လာခဲ့သည်။ သို့သော် model နှစ်ခုသည် အတွင်းသားချင်း မတူညီသောကြောင့် ဘာသာပြန်တိုင်း အချက်အလက်အချို့ (ဥပမာ — multi-parent merge graph သို့မဟုတ် immutable commit SHA) ပျောက်ဆုံးခြင်း၊ ပြောင်းလဲခြင်း ဖြစ်ပေါ်လာတတ်သည်။
+
+| Dimension | Subversion (SVN) | Mercurial (Hg) | Perforce (Helix Core / P4) | Modern Git |
+|---|---|---|---|---|
+| **Architecture** | Centralized (CVCS) | Distributed (DVCS) | Centralized (CVCS) | Distributed (DVCS) |
+| **Revision Identity** | Sequential integer (`r1`, `r2`...) | Cryptographic hash + local rev | Global changelist number (`@12144`) | Cryptographic SHA-1 / SHA-256 |
+| **Branching Model** | Directory copy (`trunk/`, `branches/`) | Heavyweight named branch + lightweight `bookmark` | Depot path mapping (`//depot/main/...`) | Lightweight movable ref (`refs/heads/*`) |
+| **Merge History** | Linear (`svn:mergeinfo` property only) | True DAG multi-parent merges | Integration records between depot paths | True DAG multi-parent merge commits |
+| **Large Binary & Scale** | Server-side checkout of subtree | Extensions (LFS/Narrow) | Native multi-TB depots & file locking | Partial clone + Sparse-checkout + Git LFS |
+| **Primary Pro Git Bridge** | `git svn` | `git-remote-hg` | `git-p4` / Git Fusion | Native Git remotes |
+
+<BeyondBook title="Modern Reality Check: One-Way Migration Over Bidirectional Bridges">
+<em>Pro Git (2nd Edition)</em> ရေးသားခဲ့သည့် ကာလတွင် SVN နှင့် Perforce server များကို နေ့စဉ် Git ဖြင့် ချိတ်သုံးသော bidirectional bridges (<code>git svn</code>, <code>git-remote-hg</code>, <code>git p4</code>) များ ခေတ်စားခဲ့သည်။ သို့သော် ယနေ့ခေတ် production DevOps ပတ်ဝန်းကျင်တွင် <strong>everyday bidirectional bridging သည် legacy/deprecated practice</strong> ဖြစ်နေပြီဖြစ်သည်။ <code>git-p4</code> သည် မူလက Python 2 ကို မှီခိုခဲ့ပြီး Perforce Git Fusion ကိုလည်း End-of-Life သတ်မှတ်ပြီးဖြစ်သည်။ ထို့ပြင် bidirectional bridge များသည် GitHub/GitLab ၏ Pull Request review, CODEOWNERS, နှင့် signed-commit policy များကို ကျော်လွှားသွားစေတတ်သည်။ ခေတ်မီအဖွဲ့များသည် bridge ကို အမြဲတမ်း မသုံးဘဲ <strong>one-way migration</strong> (<code>svn2git</code>, <code>reposurgeon</code>, <code>git fast-import</code>) ဖြင့် Git သို့ အပြီးပြောင်းရွှေ့ပြီး ကြီးမားသော repo များအတွက် <code>--filter=blob:none</code>, <code>git sparse-checkout</code>, <code>scalar</code>, နှင့် <code>Git LFS</code> တို့ကို အသုံးပြုကြသည်။
+</BeyondBook>
+
+---
+
+### 2. Git as a Subversion Client: `git svn` Mechanics and Linear History Limits (9.1)
+
+သင်သည် Subversion server ကိုသာ ဆက်သုံးနေရသေးသော legacy team တစ်ခုတွင် ဝင်ရောက်လုပ်ကိုင်ရပါက `git svn` သည် Git ၏ local staging area, local branching, နှင့် offline diff/log စွမ်းအားများကို SVN server ပေါ်တွင် အသုံးချနိုင်ရန် တံတားထိုးပေးသည်။
+
+**စက္ကူခေါက်ပုံစံကို မိတ္တူဆွဲပြားချလိုက်သည့် ဥပမာ (Flattened Photocopy Analogy):**
+Git တွင် သင့် local စက်ပေါ်၌ 3D စက္ကူခေါက်ပုံစံလို branch များစွာ ခွဲပြီး ချိတ်ဆက်ထားသော merge graph တည်ဆောက်နိုင်သည်။ သို့သော် SVN server သည် တစ်ကြောင်းတည်းသာ စီထားသော စာရွက်ပြား (linear ledger) ကိုသာ နားလည်သည်။ ထို့ကြောင့် သင်၏ Git commit များကို `git svn dcommit` ဖြင့် SVN သို့ ပြန်ပို့လိုက်သည့်အခါ Git သည် 3D merge graph ကို တစ်ကြောင်းတည်းအဖြစ် ပြားချပစ်ရပြီး SVN server က ပြန်ပေးသော revision number ကို commit message အောက်ဆုံးတွင် ထည့်သွင်းမှတ်သားရသည်။
+
+#### Standard Layout Clone နှင့် Ref Structure ကို နားလည်ခြင်း
+
+SVN repository အများစုတွင် `trunk/` (အဓိကလိုင်း), `branches/` (feature/release branch များ), နှင့် `tags/` (release snapshot များ) ဟူသော standard layout ရှိသည်။ ထို layout ကို Git သို့ clone လုပ်ရာတွင် `-s` (`--stdlayout`) flag ကို အသုံးပြုသည်။
+
+```bash
+# -s သည် -T trunk -b branches -t tags ၏ အတိုကောက်ဖြစ်သည်
+git svn clone -s https://svn.example.internal/repos/billing billing-git
+cd billing-git
+
+# Import ဖြစ်လာသော refs အားလုံးကို အတွင်းပိုင်းအထိ စစ်ဆေးခြင်း
+git show-ref
+```
+
+**Flag ရှင်းလင်းချက်:**
+- `-s` (`--stdlayout`): SVN repo ၏ `trunk`, `branches`, `tags` directory များကို အလိုအလျောက် ခွဲခြားဖတ်ရှုစေသည်။
+- `git show-ref`: `.git/refs/` နှင့် `packed-refs` အတွင်းရှိ branch/remote/tag reference အားလုံးနှင့် commit hash များကို တိကျစွာ ဖော်ပြသည်။
+
+**Expected Output (SVN clone နှင့် native Git clone ကွာခြားချက်):**
+```text
+556a3e1e7ad1fde0a32823fc7e4d046bcfd86dae refs/heads/main
+0fb585761df569eaecd8146c71e58d70147460a2 refs/remotes/origin/my-calc-branch
+285c2b2e36e467dd4d91c8e3c0c0e1750b3fe8ca refs/remotes/origin/tags/release-2.0.1
+cbda99cb45d9abcb9793db1d4f70ae562a969f1e refs/remotes/origin/tags/release-2.0.2
+556a3e1e7ad1fde0a32823fc7e4d046bcfd86dae refs/remotes/origin/trunk
+```
+
+အရေးကြီးသော အချက်ကို သတိပြုပါ — Native Git clone တွင် tags များသည် `refs/tags/release-2.0.1` အောက်သို့ ရောက်သော်လည်း `git svn` တွင် SVN tag များသည် **directory copy မျှသာ ဖြစ်သောကြောင့် `refs/remotes/origin/tags/*` remote-tracking branch များအဖြစ်သာ** ဝင်လာသည်။ SVN တွင် tag directory ထဲသို့ နောက်ထပ် commit ထည့်၍ ရနေသေးသောကြောင့် Git က immutable tag object အဖြစ် တန်းမသတ်မှတ်ခြင်းဖြစ်သည်။
+
+#### `git svn rebase` နှင့် `git svn dcommit` ၏ SHA Rewrite ယန္တရား
+
+Local တွင် Git commit များ လုပ်ပြီးနောက် SVN server ပေါ်မှ အခြားသူများ၏ အပြောင်းအလဲများကို ဆွဲယူရန် `git svn rebase` ကို သုံးပြီး၊ မိမိ commit များကို SVN server သို့ ပို့ရန် `git svn dcommit` ကို သုံးသည်။
+
+```bash
+# 1) SVN server မှ revision အသစ်များကို ဆွဲယူပြီး မိမိ local commits များကို အပေါ်မှ rebase တင်ခြင်း
+git svn rebase
+
+# 2) Local commits တစ်ခုချင်းစီကို SVN revision အဖြစ် commit ပြန်တင်ခြင်း
+git svn dcommit
+
+# 3) dcommit အပြီး နောက်ဆုံး commit ၏ SHA နှင့် trailer ပြောင်းလဲသွားပုံကို စစ်ဆေးခြင်း
+git log -1
+```
+
+**Expected Output:**
+```text
+Committing to https://svn.example.internal/repos/billing/trunk ...
+    M   README.md
+Committed r77
+r77 = 95e0222ba6399739834380eb10afcd73e0670bc5 (refs/remotes/origin/trunk)
+No changes between 4af61fd05045e07598c553167e0f31c84fd6ffe1 and refs/remotes/origin/trunk
+Resetting to the latest refs/remotes/origin/trunk
+
+commit 95e0222ba6399739834380eb10afcd73e0670bc5
+Author: engineer <engineer@0b684db3-b064-4277-89d1-21af03df0a68>
+Date:   Thu Jul 24 03:08:36 2024 +0000
+
+    docs: add billing retry policy
+
+    git-svn-id: https://svn.example.internal/repos/billing/trunk@77 0b684db3-b064-4277-89d1-21af03df0a68
+```
+
+ဤနေရာတွင် <TermTooltip term="git-svn-id" meaningMy="git svn dcommit သို့မဟုတ် clone လုပ်စဉ် SVN URL, revision number (@77), နှင့် repository UUID ကို commit message အောက်ဆုံးတွင် ထည့်သွင်းမှတ်သားသော metadata စာကြောင်း။" sectionRef="9.1" /> ၏ အကျိုးဆက်ကို သေချာနားလည်ရမည်။ သင် local တွင် commit လုပ်ခဲ့စဉ်က SHA သည် `4af61fd...` ဖြစ်သော်လည်း `dcommit` လုပ်လိုက်သည်နှင့် `git-svn-id:` စာကြောင်း ထည့်ပေါင်းလိုက်သောကြောင့် commit object အသစ်ဖြစ်သွားပြီး SHA သည် `95e0222...` သို့ **လုံးဝ ပြောင်းလဲသွားသည်**။
+
+ထို့အပြင် SVN သည် <TermTooltip term="Linear History" meaningMy="Commit တိုင်းတွင် parent တစ်ခုတည်းသာ ရှိပြီး multi-parent merge commit မပါဝင်သော တစ်ကြောင်းတည်း အစဉ်လိုက် history ပုံစံ။" sectionRef="9.1" /> ကိုသာ လက်ခံသည်။ အကယ်၍ သင်သည် local တွင် topic branch တစ်ခုကို `git merge` လုပ်ပြီး `git svn dcommit` တင်လိုက်ပါက `git svn` သည် first-parent လမ်းကြောင်းတစ်ခုတည်းကိုသာ လိုက်ပြီး topic branch တစ်ခုလုံး၏ အပြောင်းအလဲများကို single squash commit တစ်ခုအဖြစ် SVN ထဲ ထည့်ပစ်လိုက်မည်။ ထို့ကြောင့် `git svn` သုံးစဉ် topic branch များကို merge မလုပ်ဘဲ **အမြဲ rebase လုပ်၍ linear ဖြစ်အောင် ထိန်းထားရသည်**။
+
+#### Offline SVN Utility Commands နှင့် Ignore Mapping
+
+SVN team ထဲတွင် သင်တစ်ဦးတည်း Git သုံးနေပါက repo ထဲသို့ `.gitignore` ဖိုင်အသစ် commit မတင်ဘဲ SVN ၏ `svn:ignore` property များကို Git ၏ local-only exclude ဖိုင်ထဲသို့ ကူးထည့်နိုင်သည်။
+
+```bash
+# SVN ၏ svn:ignore rule များကို commit မဝင်သော local exclude ဖိုင်ထဲ ထည့်ခြင်း
+git svn show-ignore > .git/info/exclude
+
+# Offline တွင် SVN-style revision history, blame, နှင့် server UUID ကို ကြည့်ခြင်း
+git svn log -n 3
+git svn blame README.md
+git svn info
+```
+
+**Expected Output (`git svn info`):**
+```text
+Path: .
+URL: https://svn.example.internal/repos/billing/trunk
+Repository Root: https://svn.example.internal/repos/billing
+Repository UUID: 0b684db3-b064-4277-89d1-21af03df0a68
+Revision: 77
+Node Kind: directory
+Schedule: normal
+Last Changed Author: engineer
+Last Changed Rev: 77
+```
+
+သတိပြုရန်မှာ `git svn log`, `git svn blame`, နှင့် `git svn info` တို့သည် offline အလုပ်လုပ်ပြီး နောက်ဆုံး `git svn fetch`/`rebase` လုပ်ခဲ့ချိန်အထိ SVN ပေါ်သို့ `dcommit` ရောက်ပြီးသား commit များကိုသာ ပြသသည်။ Local တွင် commit လုပ်ထားသော်လည်း မ-dcommit ရသေးသော commit များ မပေါ်ပါ။
+
+<Warning title="Never Collaborate Simultaneously on a Parallel Git Remote with git svn" sectionRef="9.1">
+<code>git svn dcommit</code> သည် local commit SHA တိုင်းကို <code>git-svn-id</code> ထည့်၍ rewrite လုပ်ပစ်သောကြောင့် SVN server နှင့် ပြိုင်တူ Git remote server တစ်ခုထပ်ထောင်ပြီး အဖွဲ့သားများ အချင်းချင်း push/pull လုပ်ခြင်းကို လုံးဝ မပြုလုပ်ပါနှင့်။ Un-dcommitted commit များ Git remote ပေါ် ရောက်သွားပြီးနောက် SVN သို့ dcommit လုပ်လိုက်လျှင် SHA များ ကွဲထွက်ကာ duplicate commits နှင့် conflict storm ဖြစ်ပေါ်မည်။ Clone မြန်စေရန် read-only Git mirror ထားလိုပါက <code>git-svn-id:</code> မပါသော commit များကို ပယ်ချသည့် <code>pre-receive</code> hook တပ်ဆင်ထားရမည်။
+</Warning>
+
+---
+
+### 3. Git with Mercurial and Perforce: Remote Helpers, Bookmarks, and Depots (9.1)
+
+SVN အပြင် corporate environment များတွင် တွေ့ရလေ့ရှိသော အခြား VCS နှစ်ခုမှာ **Mercurial (Hg)** နှင့် **Perforce (Helix Core / P4)** ဖြစ်သည်။ ၎င်းတို့နှင့် Git ဆက်သွယ်ပုံသည် `git svn` နှင့် သိသိသာသာ ကွဲပြားသည်။
+
+#### Mercurial (`git-remote-hg`): Remote Helper Architecture
+
+Mercurial သည် Git ကဲ့သို့ပင် Distributed VCS ဖြစ်ပြီး multi-parent merge DAG ကို အမှန်တကယ် ထောက်ပံ့သည်။ ထို့ကြောင့် `git-remote-hg` သည် သီးခြား subcommand မဟုတ်ဘဲ Git ၏ <TermTooltip term="Remote Helper" meaningMy="Git သည် မိမိ native protocol (ssh/https/file) မဟုတ်သော URL scheme (ဥပမာ hg::) ကို တွေ့သည့်အခါ PATH ထဲမှ git-remote-<scheme> program ကို အလိုအလျောက် ခေါ်ယူ၍ fetch/push ဘာသာပြန်ပေးသော plugin ယန္တရား။" sectionRef="9.1" /> mechanism ကို အသုံးပြုသည်။ `git clone hg::/path/to/hg-repo` ဟု ရိုက်လိုက်သည်နှင့် Git သည် `git-remote-hg` ကို ခေါ်ယူပြီး ပုံမှန် `git fetch`, `git merge`, `git push` များအတိုင်း အလုပ်လုပ်စေသည်။
+
+အတွင်းပိုင်းတွင် `git-remote-hg` သည် Git commit SHA နှင့် Mercurial changeset hash များကို တွဲမှတ်ထားရန် `.git/refs/hg/origin/*` နှင့် `refs/notes/hg` Git Notes tree ကို အသုံးပြုသည်။ ထို့ပြင် Mercurial ၏ `.hgignore` format သည် Git နှင့် ဆင်တူသောကြောင့် repo ကို ညစ်ပတ်မသွားစေဘဲ `cp .hgignore .git/info/exclude` ဖြင့် local ignore သတ်မှတ်နိုင်သည်။
+
+Mercurial နှင့် ချိတ်ဆက်ရာတွင် မဖြစ်မနေ သိထားရမည့် အချက်နှစ်ချက်ရှိသည် —
+1. **Bookmarks vs Heavyweight Branches:** Git တွင် movable branch pointer တစ်မျိုးတည်းသာ ရှိသော်လည်း Mercurial တွင် <TermTooltip term="Mercurial Bookmark" meaningMy="Git branch ကဲ့သို့ commit အသစ်လုပ်တိုင်း အလိုအလျောက် ရှေ့တိုးသွားသော Mercurial ၏ lightweight movable reference။" sectionRef="9.1" /> နှင့် changeset object ကိုယ်တိုင်ထဲတွင် ထာဝရ ရိုက်နှိပ်သိမ်းဆည်းထားသော **heavyweight named branch** (`branches/permanent` namespace ဖြင့် push ရသည်) ဟူ၍ နှစ်မျိုးရှိသည်။
+2. **No History Rewrite in Mercurial:** Mercurial သည် default အားဖြင့် append-only model ဖြစ်သည်။ Git ဘက်မှ interactive rebase လုပ်ပြီး force-push လုပ်လိုက်ပါက Mercurial ဘက်တွင် changeset အဟောင်းများ ပျောက်မသွားဘဲ အသစ်များပါ ထပ်တိုးကာ duplicate heads များ ရှုပ်ထွေးသွားစေသည်။
+
+#### Perforce (`git-p4` vs Git Fusion): Depot Paths and Changelists
+
+Perforce သည် 1995 ကတည်းက ရှိခဲ့သော enterprise centralized VCS ဖြစ်ပြီး repository တစ်ခုလုံးကို `//depot/project/main/...` ကဲ့သို့ path hierarchy ကြီးတစ်ခုအဖြစ် သိမ်းဆည်းသည်။ Pro Git တွင် နည်းလမ်းနှစ်မျိုး ဖော်ပြထားသည် —
+- **Perforce Git Fusion (Server-Side Bridge — Legacy/EOL):** Perforce server ဘက်တွင် run ပြီး depot subtree များကို native Git repository ပုံစံ expose လုပ်ပေးသည်။ Config ဖိုင် `p4gf_config` နှင့် `p4gf_usermap` ဖြင့် branch/user mapping လုပ်နိုင်သည်။ (ယနေ့ခေတ်တွင် Perforce က Git Fusion ကို retire လုပ်ပြီး Helix TeamHub / Git Connector သို့ ပြောင်းလဲထားသည်။)
+- **`git-p4` (Client-Side Bridge):** Server ဘက်တွင် ဘာမှ မတပ်ဆင်ဘဲ local `p4` CLI မှတစ်ဆင့် ချိတ်ဆက်သည်။
+
+```bash
+# P4 server ချိတ်ဆက်မှု variable များ (password ကို CLI/env ထဲ hardcoded မထည့်ဘဲ p4 login ticket သုံးပါ)
+export P4PORT=ssl:perforce.corp.internal:1666
+export P4USER=jdoe
+
+# 1) နောက်ဆုံး revision (#head) တစ်ခုတည်းကိုသာ shallow import လုပ်ခြင်း
+git p4 clone //depot/www/live www-shallow
+
+# 2) Full history + branch detection ဖြင့် one-time import လုပ်ခြင်း (@all specifier)
+git p4 clone --detect-branches //depot/project@all project-full
+
+# 3) Perforce မှ changelist အသစ်များ ဆွဲယူပြီး rebase တင်ခြင်း
+git p4 rebase
+
+# 4) Submit မလုပ်မီ dry-run (-n) ဖြင့် ဘယ် commits တွေ changelist ဖြစ်မလဲ ကြိုစစ်ခြင်း
+git p4 submit -n
+```
+
+**Flag ရှင်းလင်းချက်:**
+- `@all`: Default ဖြစ်သော `#head` shallow snapshot အစား depot path ၏ changelist history အားလုံးကို ဆွဲယူသည်။
+- `--detect-branches`: Perforce branch spec များ (သို့မဟုတ် `git config git-p4.branchList main:dev`) ကို ဖတ်၍ Git refs များအဖြစ် ခွဲပေးသည်။
+- `-n` (`--dry-run`): Perforce server ပေါ်သို့ တကယ် submit မလုပ်ဘဲ မည်သည့် non-merge commits များ changelist အဖြစ် ပို့မည်ကို ကြိုတင်စစ်ဆေးသည်။
+
+**Expected Output (`git p4 submit -n` နှင့် submit အပြီး commit trailer):**
+```text
+Would apply
+  b4959b6 Trademark
+  cbacd0a Table borders: yes please
+  3be6fd8 Correct email address
+
+# Submit ပြီးနောက် git log -1 တွင် SHA ပြောင်းသွားပြီး trailer ဝင်လာသည်:
+commit 775a46f630d8b46535fc9983cf3ebe6b9aa53145
+Author: John Doe <john@example.com>
+
+    Change page title
+
+    [git-p4: depot-paths = "//depot/www/live/": change = 12144]
+```
+
+`git svn` မှာကဲ့သို့ပင် `git p4 submit` သည်လည်း commit တိုင်းတွင် `[git-p4: depot-paths = ...: change = 12144]` trailer ထည့်သွင်းသောကြောင့် local commit SHA အားလုံး ပြောင်းလဲသွားပြီး merge commit များကို linear changelist များအဖြစ် flatten လုပ်ပစ်သည်။
+
+---
+
+### 4. One-Way Migration Playbook: SVN, Mercurial, and Perforce to Clean Git (9.2)
+
+အိမ်အသစ်သို့ အပြီးပြောင်းရွှေ့သည့်အခါ အိမ်ဟောင်းနှင့် အိမ်သစ်ကြား နေ့တိုင်း ခေါက်တုံ့ခေါက်ပြန် ကားငှားပြေးနေခြင်း (bidirectional bridge) ထက် အိမ်ဟောင်းကို ပိတ်သိမ်းပြီး ပစ္စည်းအားလုံးကို တစ်ခါတည်း သန့်သန့်ရှင်းရှင်း ရွှေ့ပြောင်းခြင်း (**one-way migration**) က အန္တရာယ်အနည်းဆုံးနှင့် အသန့်ရှင်းဆုံးဖြစ်သည်။
+
+#### Phase 1: Legacy VCS ကို Read-Only Freeze လုပ်ပြီး Author List ထုတ်ယူခြင်း
+
+Migration မစမီ legacy SVN/Hg/P4 server ကို write freeze လုပ်ပါ။ ထို့နောက် legacy usernames (`jdoe`, `alice@localhost`) များကို Git ၏ `Full Name <email@company.com>` format သို့ ပြောင်းရန် author mapping file တည်ဆောက်ပါ။
+
+```bash
+# SVN မှ unique author list ထုတ်ယူခြင်း
+svn log --xml --quiet https://svn.example.internal/repos/billing \
+  | grep '<author>' | sort -u \
+  | sed -E 's/.*<author>(.*)<\/author>.*/\1 = /' > users.txt
+
+# users.txt ကို ပြည့်စုံအောင် ဖြည့်သွင်းထားသော ပုံစံ
+cat <<'EOF' > users.txt
+jdoe = John Doe <john.doe@example.com>
+alice = Alice Lin <alice.lin@example.com>
+EOF
+```
+
+Mercurial repo အတွက်မူ `hg-fast-export` (Frej Drejhammar ၏ `fast-export` tool) ကို သုံးပြီး `hg log --template "{author}\n" | sort -u` ဖြင့် `"<old>"="<New Name <new@example.com>>"` authors file ပြင်ဆင်ကာ `hg-fast-export.sh -r /path/to/hg-repo -A authors` ဖြင့် တစ်ကြိမ်တည်း `fast-import` လုပ်နိုင်သည်။ ကြီးမားရှုပ်ထွေးသော SVN/CVS enterprise repository များအတွက် `git svn` ထက် အဆများစွာ မြန်ဆန်တိကျသော **`svn2git`** သို့မဟုတ် **`reposurgeon`** ကို production migration တွင် အသုံးပြုကြသည်။
+
+#### Phase 2: `--no-metadata` ဖြင့် Clean One-Way Import လုပ်ခြင်း
+
+တစ်ကြိမ်တည်း အပြီးပြောင်းမည်ဖြစ်၍ `git-svn-id:` trailer များ commit message ထဲ မကျန်စေရန် `--no-metadata` ကို ထည့်သွင်းပါ။
+
+```bash
+git svn clone https://svn.example.internal/repos/billing \
+  --authors-file=users.txt \
+  --no-metadata \
+  --prefix=origin/ \
+  -s billing-migrated
+cd billing-migrated
+```
+
+#### Phase 3: Post-Import Ref Cleanup (Tags, Branches, Peg-Revisions & `trunk` → `main`)
+
+`git svn clone` အပြီးတွင် Git repository သည် အပြည့်အဝ သန့်ရှင်းသေးသည် မဟုတ်ပါ။ အောက်ပါ ref ပြဿနာ ၄ ခုကို မဖြစ်မနေ ရှင်းလင်းရမည် —
+1. **Remote Tags (`refs/remotes/origin/tags/*`) → Real Git Tags (`refs/tags/*`):** Annotated tags အဖြစ် ပြောင်းပြီး remote tag branch များကို ဖျက်ပါ။
+2. **Remote Branches (`refs/remotes/origin/*`) → Local Branches (`refs/heads/*`):** Real local branch များအဖြစ် ပြောင်းပါ။
+3. **SVN Peg-Revisions (`@xxx`):** SVN တွင် branch တစ်ခုကို ဖျက်ပြီး နာမည်တူ ပြန်ဖန်တီးထားပါက <TermTooltip term="Peg-Revision" meaningMy="Subversion တွင် အတိတ် revision တစ်ခု၌ ရှိခဲ့သော branch/path ကို နာမည်တူ branch အသစ်နှင့် ခွဲခြားညွှန်းဆိုရန် branch@187 ပုံစံဖြင့် နောက်ဆက်တွဲထားသော revision identifier။" sectionRef="9.2" /> branch များ (`feature-pay@187`) ထွက်လာတတ်သည်။ မလိုအပ်ပါက ဖယ်ရှားပါ။
+4. **`trunk` → `main`:** Duplicate `origin/trunk` ref ကို ဖယ်ရှားပြီး default branch ကို `main` အဖြစ် သတ်မှတ်ပါ။
+
+```bash
+# 1) refs/remotes/origin/tags/* ကို real annotated Git tags (refs/tags/*) အဖြစ် ပြောင်းခြင်း
+for t in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/tags); do
+  tagname="${t#origin/tags/}"
+  git tag -a "$tagname" -m "Migrated SVN tag $tagname" "refs/remotes/$t"
+  git update-ref -d "refs/remotes/$t"
+done
+
+# 2) ကျန် refs/remotes/origin/* များမှ peg-revision (@*) နှင့် trunk ကို ဖျက်ပြီး အခြား branch များကို local branch ပြောင်းခြင်း
+for b in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin); do
+  short="${b#origin/}"
+  case "$short" in
+    *@*|trunk) git update-ref -d "refs/remotes/$b" ;;
+    *) git branch "$short" "refs/remotes/$b" && git update-ref -d "refs/remotes/$b" ;;
+  esac
+done
+
+# 3) Default branch ကို modern standard ဖြစ်သော main သို့ ပြောင်းပြီး ရလဒ်စစ်ဆေးခြင်း
+git branch -M main
+git show-ref
+```
+
+**Expected Output (`git show-ref` after cleanup):**
+```text
+7943902a1d88c4b0e91a5d21c7f123456789abcd refs/heads/main
+7943902a1d88c4b0e91a5d21c7f123456789abcd refs/heads/release-2.0
+0543b6a98e1234567890abcdef1234567890abcd refs/tags/v1.0.0
+7943902a1d88c4b0e91a5d21c7f123456789abcd refs/tags/v1.1.0
+```
+
+#### Phase 4: Author Normalization — `.mailmap` vs `git filter-repo --mailmap`
+
+Import ပြီးမှ legacy email ဟောင်းများ (`jdoe@legacy-svn.local`, `alice@localhost`) ကျန်နေကြောင်း သိရလျှင် ဖြေရှင်းနည်း နှစ်မျိုးရှိသည်။
+
+1. **Non-destructive Display Normalization (`.mailmap`):** Repository root တွင် <TermTooltip term=".mailmap" meaningMy="Commit SHA များကို မပြောင်းလဲဘဲ git log, git shortlog, နှင့် git blame တို့တွင် legacy author name/email များကို canonical identity အဖြစ် ပြောင်းလဲဖော်ပြပေးသော mapping ဖိုင်။" sectionRef="9.2" /> ဖိုင်ထည့်သွင်းခြင်း။ Commit hash များ လုံးဝ မပြောင်းလဲသောကြောင့် already-published repository များအတွက် အသင့်တော်ဆုံးဖြစ်သည်။
+2. **Permanent History Rewrite (`git filter-repo --mailmap`):** First push မလုပ်မီ staging repo တွင် commit objects ကိုယ်တိုင်၏ author header များကို အပြီးပြောင်းလိုလျှင် သုံးသည်။ (SHA အားလုံး ပြောင်းသွားမည်။)
+
+```bash
+# .mailmap ဖန်တီးခြင်း — format: Canonical Name <canonical@email> <old@email>
+cat <<'EOF' > .mailmap
+John Doe <john.doe@example.com> <jdoe@legacy-svn.local>
+Alice Lin <alice.lin@example.com> <alice@localhost>
+EOF
+
+# Mapping မှန်မမှန် ချက်ချင်း စစ်ဆေးခြင်း
+git check-mailmap "jdoe <jdoe@legacy-svn.local>"
+git shortlog -sne --all
+```
+
+**Expected Output:**
+```text
+John Doe <john.doe@example.com>
+     3  John Doe <john.doe@example.com>
+     1  Alice Lin <alice.lin@example.com>
+```
+
+---
+
+### 5. Building a Custom Importer with `git fast-import` and `git fast-export` (9.2)
+
+အကယ်၍ သင်ပြောင်းရွှေ့ရမည့် စနစ်သည် SVN/Hg/P4 မဟုတ်ဘဲ ကုမ္ပဏီတွင်း custom VCS, ClearCase, Visual SourceSafe သို့မဟုတ် `back_2024_01_02`, `back_2024_01_14`, `current` ကဲ့သို့ timestamped backup directory များ ဖြစ်နေပါက pre-built importer မရှိနိုင်ပါ။ ထိုအခါ <TermTooltip term="git fast-import" meaningMy="Standard input (stdin) မှ structured text/binary stream ကို ဖတ်ရှု၍ working tree မဖြတ်သန်းဘဲ Git packfile object store ထဲသို့ commits, trees, blobs, နှင့် tags များကို အမြန်ဆုံး တိုက်ရိုက်ရေးသွင်းပေးသော plumbing command ။" sectionRef="9.2" /> ကို အသုံးပြုရသည်။
+
+**ကုန်ပစ္စည်းသယ် စက်ခါးပတ် ဥပမာ (High-Speed Conveyor Belt Analogy):**
+Snapshot ၁၀,၀၀၀ ကို `cp` → `git add` → `git commit` ဖြင့် တစ်ခုချင်း run ခြင်းသည် စာတိုက်တွင် စာအိတ် ၁၀,၀၀၀ ကို တစ်စောင်ချင်း တံဆိပ်ခေါင်းကပ်ပို့နေသကဲ့သို့ နှေးကွေးပြီး disk I/O များလွန်းသည်။ `git fast-import` သည် working tree နှင့် index ကို လုံးဝ ကျော်လွှားပြီး structured stream တစ်ခုလုံးကို memory buffer မှတစ်ဆင့် Git packfile ထဲ တိုက်ရိုက်သွင်းပေးသော စက်ခါးပတ်ကြီးဖြစ်သည်။
+
+#### `fast-import` Stream Grammar ၏ အဓိက စည်းမျဉ်းများ
+
+`git fast-import` stream သည် byte-level protocol ဖြစ်၍ အောက်ပါ စည်းမျဉ်း ၆ ချက်ကို တိတိကျကျ လိုက်နာရမည် —
+1. **LF Line Endings Only:** Stream header လိုင်းတိုင်းသည် Unix LF (`\n`) သာ ဖြစ်ရမည်။ Windows CRLF (`\r\n`) ပါလျှင် parser ချက်ချင်း crash ဖြစ်မည်။
+2. **`commit <ref>` နှင့် <TermTooltip term="Mark (:N)" meaningMy="git fast-import stream အတွင်း ဖန်တီးလိုက်သော commit သို့မဟုတ် blob တစ်ခုကို integer ID (:1, :2, ...) ဖြင့် ယာယီအမည်ပေးထားပြီး နောက် commit များ၏ from :1 parent link အဖြစ် ပြန်ညွှန်းနိုင်သော identifier ။" sectionRef="9.2" />:** Commit တစ်ခုချင်းစီကို `mark :1`, `mark :2` ဟု မှတ်သားပြီး နောက် commit တွင် `from :1` ဖြင့် parent chain ချိတ်ဆက်သည်။
+3. **`author` နှင့် `committer` Format:** `committer Name <email> <unix_timestamp> <+0000>` (timezone offset မဖြစ်မနေ ပါရမည်)။
+4. **`data <exact_byte_length>`:** Commit message ဖြစ်စေ file content ဖြစ်စေ **character count မဟုတ်ဘဲ exact UTF-8 byte length** (`len(bytes_obj)`) ကို ပေးရမည်။ Byte count ၁ byte မှားရုံဖြင့် နောက် command line ကို data အဖြစ် ဖတ်မိကာ `fatal: Unsupported command` ဖြစ်မည်။
+5. **`deleteall`:** Snapshot directory တစ်ခုလုံးကို အစအဆုံး ပြန်ထုတ်သည့်အခါ ယခင် commit တွင် ရှိခဲ့သော်လည်း ယခု snapshot တွင် ဖျက်လိုက်ပြီဖြစ်သော ဖိုင်များ မကျန်ခဲ့စေရန် `deleteall` ထည့်ရသည်။
+6. **`M <mode> inline <path>`:** ပုံမှန်ဖိုင်အတွက် `644`, executable script (`chmod +x`) အတွက် `755`, symlink အတွက် `120000` သတ်မှတ်ပြီး `inline` payload ဖြင့် ဖိုင်အကြောင်းအရာ ပို့သည်။
+
+#### Modern Python 3 Custom Importer (Replacing Legacy Ruby)
+
+Pro Git စာအုပ်တွင် Ruby script ဖြင့် ဥပမာပြခဲ့သော်လည်း Rocky Linux 9/10 နှင့် ခေတ်မီ DevOps စက်တိုင်းတွင် Python 3 သည် default ပါရှိပြီး binary `sys.stdout.buffer` နှင့် UTF-8 byte counting ကို ပိုမိုတိကျစွာ ထိန်းချုပ်နိုင်သည်။
+
+```bash
+# 1) Target repo အသစ် ဖန်တီးခြင်း
+git init -b main /var/tmp/lt_git_demo/migrated
+
+# 2) Python 3 importer မှ fast-import stream ထုတ်ပြီး git fast-import ထဲ တိုက်ရိုက် pipe လုပ်ခြင်း
+python3 - /var/tmp/lt_git_demo/legacy_src <<'PY' \
+  | git -C /var/tmp/lt_git_demo/migrated fast-import --stats
+import os, sys
+
+root = sys.argv[1]
+snapshots = [
+    ("back_2024_01_02", "jdoe <jdoe@legacy-svn.local>", 1704153600),
+    ("back_2024_01_14", "alice <alice@localhost>", 1705190400),
+    ("current", "jdoe <jdoe@legacy-svn.local>", 1706918400),
+]
+out = sys.stdout.buffer  # Binary stdout -> LF-only, no CRLF corruption
+
+for idx, (name, author, ts) in enumerate(snapshots, start=1):
+    msg = f"import: snapshot {name}\n".encode("utf-8")
+    header = (
+        f"commit refs/heads/main\n"
+        f"mark :{idx}\n"
+        f"author {author} {ts} +0000\n"
+        f"committer {author} {ts} +0000\n"
+        f"data {len(msg)}\n"
+    ).encode("utf-8")
+    out.write(header + msg)
+    if idx > 1:
+        out.write(f"from :{idx - 1}\n".encode("utf-8"))
+    out.write(b"deleteall\n")
+    snap_dir = os.path.join(root, name)
+    for dirpath, _, filenames in os.walk(snap_dir):
+        for fn in sorted(filenames):
+            full = os.path.join(dirpath, fn)
+            rel = os.path.relpath(full, snap_dir).replace(os.sep, "/")
+            mode = "755" if (os.stat(full).st_mode & 0o111) else "644"
+            data = open(full, "rb").read()
+            out.write(f"M {mode} inline {rel}\ndata {len(data)}\n".encode("utf-8"))
+            out.write(data + b"\n")
+out.write(b"done\n")
+PY
+
+# 3) အရေးကြီး: fast-import သည် working tree ကို မဖြည့်ပေးသောကြောင့် reset --hard ဖြင့် checkout ဖော်ခြင်း
+ls -A /var/tmp/lt_git_demo/migrated        # .git တစ်ခုတည်းသာ မြင်ရမည်!
+git -C /var/tmp/lt_git_demo/migrated reset --hard main
+git -C /var/tmp/lt_git_demo/migrated ls-tree -r main
+```
+
+**Expected Output:**
+```text
+fast-import statistics:
+---------------------------------------------------------------------
+Total objects:           24 (         0 duplicates                  )
+      blobs  :            9
+      trees  :           12
+      commits:            3
+Total branches:           1 (         1 loads     )
+      marks:           1024 (         3 unique    )
+---------------------------------------------------------------------
+.git
+HEAD is now at f5b15db import: snapshot current
+100644 blob 9379bea51e9515056aed5259af075ef91354fd1e    README.md
+100755 blob 351aa1868e74a63496e9a29ff8234366d8d1d357    bin/deploy.sh
+100644 blob 4d403cdbf4307d5b03510df8ea19517539c4522a    services/api/app.py
+```
+
+#### `git fast-export` — The Reverse Stream
+
+`git fast-import` ၏ အပြန်အလှန် command မှာ `git fast-export --all` ဖြစ်သည်။ ရှိပြီးသား Git repository တစ်ခုလုံးကို `fast-import` stream format အဖြစ် ပြန်ထုတ်ပေးသည်။ ခေတ်မီ `git filter-repo` နှင့် `reposurgeon` တို့သည် ဤ `git fast-export` → in-memory stream transform → `git fast-import` pipeline အပေါ်တွင် တည်ဆောက်ထားသောကြောင့် `git filter-branch` ထက် အဆ ၁၀၀ ခန့် ပိုမြန်ဆန်ခြင်းဖြစ်သည်။
+
+```bash
+# Repository history ကို fast-import wire format အဖြစ် စစ်ဆေးကြည့်ခြင်း
+git fast-export --all | head -n 20
+```
+
+---
+
+### 6. Modern Scale After Migration: Partial Clone, Sparse-Checkout, Scalar & Git LFS (9.2 / 9.3)
+
+<BeyondBook title="Why Teams Used to Keep Perforce/SVN — And How Modern Git Solves It">
+အတိတ်က engineering team များသည် Git သို့ မပြောင်းရဲဘဲ Perforce သို့မဟုတ် SVN ပေါ်တွင် ဆက်နေခဲ့ကြသည့် အဓိကအကြောင်းရင်း ၂ ခုရှိသည် — (၁) <strong>Monorepo Subtree Checkout</strong> (SVN/P4 တွင် directory တစ်ခုတည်းကိုသာ checkout လုပ်နိုင်သော်လည်း classic Git သည် repo တစ်ခုလုံးကို clone ဆွဲရသည်) နှင့် (၂) <strong>Multi-GB Binary Assets</strong> (game textures, ML weights, firmware blobs) ဖြစ်သည်။ ယနေ့ခေတ် Git 2.25+ မှ 2.50+ အထိတွင် ဤကန့်သတ်ချက်နှစ်ခုလုံးကို native features များဖြင့် ဖြေရှင်းပြီးဖြစ်သည်။
+</BeyondBook>
+
+#### 1) Blobless Partial Clone (`--filter=blob:none`)
+
+<TermTooltip term="Partial Clone (Blobless Clone)" meaningMy="Clone လုပ်ချိန်တွင် commit နှင့် tree metadata များကိုသာ အရင်ဆွဲယူပြီး file contents (blobs) များကို လိုအပ်သည့်အချိန်မှ promisor remote မှ on-demand ဆွဲယူသော Git scaling ယန္တရား။" sectionRef="9.3" /> သည် နှစ် ၁၀ နှစ်စာ commit ၁၀၀,၀၀၀ ရှိသော monorepo ကို စက္ကန့်ပိုင်းအတွင်း clone ပြီးစီးစေသည်။ Local bare server တွင် စမ်းသပ်ပါက server ဘက်၌ `uploadpack.allowFilter true` ဖွင့်ထားရန် လိုအပ်သည် (GitHub, GitLab, Azure DevOps တို့တွင် default ဖွင့်ထားပြီးဖြစ်သည်)။
+
+#### 2) Cone-Mode Sparse-Checkout (`git sparse-checkout`)
+
+Partial clone နှင့် တွဲဖက်အသုံးပြုရသော <TermTooltip term="Sparse-Checkout (Cone Mode)" meaningMy="Working tree နှင့် index ထဲတွင် monorepo တစ်ခုလုံးကို မဖွင့်ဘဲ မိမိသတ်မှတ်ထားသော directory cone များ (ဥပမာ services/api) ကိုသာ materialize လုပ်၍ git status ကို အလွန်မြန်ဆန်စေသော စနစ်။" sectionRef="9.3" /> သည် Perforce view mapping ၏ ခေတ်မီ Git အစားထိုးနည်းဖြစ်သည်။
+
+```bash
+# Server ဘက် (local bare repo တွင် partial clone ခွင့်ပြုရန်)
+git -C /var/tmp/lt_git_demo/remote.git config uploadpack.allowFilter true
+
+# 1) Blobless partial clone + working tree မဖွင့်သေးဘဲ (--no-checkout) ဆွဲယူခြင်း
+git clone --filter=blob:none --no-checkout \
+  file:///var/tmp/lt_git_demo/remote.git /var/tmp/lt_git_demo/sparse-client
+
+# 2) Cone-mode sparse-checkout ဖွင့်ပြီး services/api တစ်ခုတည်းကိုသာ ရွေးချယ်ခြင်း
+git -C /var/tmp/lt_git_demo/sparse-client sparse-checkout init --cone
+git -C /var/tmp/lt_git_demo/sparse-client sparse-checkout set services/api
+git -C /var/tmp/lt_git_demo/sparse-client switch main
+
+# 3) Promisor remote config နှင့် မဆွဲယူရသေးသော (?) blobs များကို သက်သေပြ စစ်ဆေးခြင်း
+git -C /var/tmp/lt_git_demo/sparse-client config --get remote.origin.promisor
+git -C /var/tmp/lt_git_demo/sparse-client rev-list --objects --all --missing=print
+```
+
+**Flag ရှင်းလင်းချက်:**
+- `--filter=blob:none`: Commits နှင့် trees များသာ ယူပြီး blobs များကို ချန်ထားသည်။ (`--filter=tree:0` သည် CI ephemeral builds အတွက် trees များကိုပါ ချန်ထားသည်။)
+- `--no-checkout`: Sparse-checkout pattern မသတ်မှတ်မီ repo တစ်ခုလုံးကို disk ပေါ် မဖြန့်မိစေရန် တားဆီးသည်။
+- `--cone`: Complex regex glob matching အစား directory-prefix matching ကို သုံးသောကြောင့် ဖိုင်သိန်းချီရှိသော repo များတွင် O(1) နီးပါး မြန်ဆန်သည်။
+
+**Expected Output:**
+```text
+true
+10c7e2e4c57d9519ee13921fbbe9ae13b1721478
+4e5a4e5f26510af1e9278d3b16b3eac7cbe7ff7a
+eedd89b455ea8f6ae1c18d082189f5f522139f74 services/api/app.py
+?c0772185a03123ad998401fa1570972d5899d740
+```
+နောက်ဆုံးလိုင်းရှိ `?c0772185...` သည် `services/web/index.html` ၏ blob ဖြစ်ပြီး network ပေါ်မှ **လုံးဝ မဆွဲယူခဲ့ကြောင်း** (`?` = missing on local disk, promised by `origin`) တိကျစွာ သက်သေပြနေသည်။
+
+#### 3) `scalar` (Built into Git 2.38+) နှင့် Git LFS
+
+- **`scalar clone <url>`:** Git 2.38 မှစ၍ built-in ပါဝင်လာသော monorepo CLI ဖြစ်ပြီး `--filter=blob:none`, cone-mode sparse-checkout, `core.fsmonitor=true`, commit-graph, နှင့် background `git maintenance start` တို့ကို command တစ်ကြောင်းတည်းဖြင့် အလိုအလျောက် configure လုပ်ပေးသည်။
+- **<TermTooltip term="Git LFS" meaningMy="Large File Storage — ကြီးမားသော binary files (images, models, archives) များကို Git object store ထဲ တိုက်ရိုက်မထည့်ဘဲ 130-byte text pointer ဖိုင်လေးဖြင့် အစားထိုးသိမ်းဆည်းကာ binary အစစ်ကို သီးခြား LFS object server တွင် သိမ်းသော extension ။" sectionRef="9.3" />:** Migration လုပ်ချိန်တွင် legacy repo ထဲ၌ 50MB+ binary assets များ ပါဝင်နေပါက Git history ထဲ တိုက်ရိုက် မသွင်းဘဲ `.gitattributes` မှတစ်ဆင့် LFS pointer သို့ ပြောင်းလဲပါ။
+
+```bash
+# Large binary pattern များကို Git LFS ဖြင့် track လုပ်ခြင်း (.gitattributes တွင် အလိုအလျောက် ရေးပေးသည်)
+git lfs install
+git lfs track "*.onnx" "*.psd" "*.tar.zst"
+
+# Already-migrated history ထဲမှ large binaries များကို push မလုပ်မီ LFS pointer သို့ အစုလိုက် ပြောင်းခြင်း
+git lfs migrate import --include="*.onnx,*.psd" --everything
+```
+
+`.gitattributes` ထဲတွင် အောက်ပါ clean/smudge filter rule ပေါ်လာမည် —
+```text
+*.onnx filter=lfs diff=lfs merge=lfs -text
+*.psd filter=lfs diff=lfs merge=lfs -text
+```
+
+---
+
+### 7. Migration Security & Pitfalls: Pre-Push Scrubbing, Hardening & Defense-in-Depth
+
+VCS migration သည် ကုမ္ပဏီတစ်ခု၏ security posture အတွက် **အန္တရာယ်အကြီးဆုံး ဖြစ်ရပ်တစ်ခု** ဖြစ်နိုင်သည်။ အဘယ်ကြောင့်ဆိုသော် SVN/Perforce တွင် နှစ်ပေါင်းများစွာ ဖုံးကွယ်နေခဲ့သော `.env` secrets, hardcoded API keys, private `.pem` certificates, နှင့် customer PII များသည် Git သို့ ပြောင်းလိုက်သည်နှင့် **developer စက်တိုင်း၏ full clone ထဲသို့ အကုန်ရောက်ရှိသွားမည်** ဖြစ်သောကြောင့်ပင်။
+
+<Warning title="Security-by-Default: Migration Threat Model & Mandatory Pre-Push Defense" sectionRef="9.2">
+<p><strong>1. Real Breach Patterns:</strong></p>
+<ul>
+  <li><strong>Ghost Secrets in Migrated History:</strong> 2019 SVN revision တွင် မှားတင်မိပြီး 2021 တွင် ဖျက်လိုက်သော DB password သည် Git history ထဲတွင် အပြည့်အစုံ ပါဝင်လာသည်။ <code>git rm</code> ဖြင့် HEAD မှ ဖျက်ရုံဖြင့် history မှ မပျောက်ပါ။</li>
+  <li><strong>Insecure Migration Transport &amp; Leaked URL Creds:</strong> <em>Pro Git</em> ၏ Git Fusion ဥပမာတွင် ပြခဲ့သော <code>export GIT_SSL_NO_VERIFY=true</code> သည် TLS certificate စစ်ဆေးမှုကို ပိတ်ပစ်၍ MITM credential theft ဖြစ်စေသည်။ <code>https://user:pass@svn.corp/repo</code> ကဲ့သို့ URL ထဲ password ထည့်ခြင်းသည် <code>.git/config</code>, shell history, နှင့် CI logs များထဲသို့ plaintext secret ပေါက်ကြားစေသည်။</li>
+  <li><strong>Governance Bypass via Permanent Bridges:</strong> Unattended bidirectional bridge များသည် <code>main</code> branch ပေါ်သို့ တိုက်ရိုက် push လုပ်တတ်ပြီး PR review, signed commits, နှင့် secret-scanning push protection ကို ကျော်လွှားသွားစေသည်။</li>
+</ul>
+<p><strong>2. Secure Default &amp; Hardening Controls:</strong> (က) Active secret တွေ့လျှင် <strong>အရင်ဆုံး revoke/rotate</strong> လုပ်ပါ။ (ခ) ပထမဆုံး remote push မတိုင်မီ <code>git filter-repo</code> ဖြင့် secrets, oversized binaries, နှင့် legacy <code>git-svn-id:</code> trailer များကို ရှင်းလင်းပါ။ (ဂ) Target bare server တွင် <code>receive.fsckObjects=true</code>, <code>receive.denyNonFastForwards=true</code>, <code>receive.denyDeletes=true</code>, နှင့် <code>pre-receive</code> gate တပ်ဆင်ပါ။</p>
+<p><strong>3. Verify with Negative Test:</strong> Dirty commit (secret pattern သို့မဟုတ် legacy metadata ပါသော commit) ကို test branch သို့ push စမ်းကြည့်ပြီး server က <code>[remote rejected] ... (pre-receive hook declined)</code> ဖြင့် တကယ်တားဆီးကြောင်း အတည်ပြုပါ။</p>
+</Warning>
+
+#### Step-by-Step Pre-Push Scrubbing (`git filter-repo` — Replacing `git filter-branch`)
+
+Pro Git §9.2 တွင် Perforce `[git-p4:]` metadata ဖယ်ရှားရန် `git filter-branch` ကို ဖော်ပြခဲ့သော်လည်း Git core team ကိုယ်တိုင်က `git filter-branch` ကို နှေးကွေးပြီး အမှားများသောကြောင့် **deprecated** သတ်မှတ်ထားပြီး **`git filter-repo`** ကို တရားဝင် အကြံပြုထားသည်။
+
+```bash
+# Rocky Linux 9/10 တွင် တပ်ဆင်ရန်: sudo dnf install -y git-filter-repo
+# 1) First push မတိုင်မီ leaked secret file, large binary, နှင့် git-svn-id metadata များကို တစ်ပြိုင်နက် scrub လုပ်ခြင်း
+git filter-repo \
+  --invert-paths --path secrets/.env.prod --path artifacts/db_backup.bin \
+  --message-callback 'import re; return re.sub(rb"(?m)^git-svn-id:.*\r?\n?", b"", message).rstrip() + b"\n"' \
+  --force
+
+# 2) Plaintext credentials ပါနေနိုင်သော legacy remote URL ကို ဖြုတ်ပြီး unreferenced objects များကို အမြစ်ပြတ် ရှင်းခြင်း
+git remote remove legacy 2>/dev/null || true
+git reflog expire --expire=now --all
+git gc --prune=now
+
+# 3) Scrub အောင်မြင်ကြောင်း သက်သေပြ စစ်ဆေးခြင်း (output အားလုံး ဗလာ ဖြစ်ရမည်)
+git log --all -S "tok_legacy_9981" --oneline
+git log --all --grep="git-svn-id" --oneline
+```
+
+**TLS Hardening (Never Use `GIT_SSL_NO_VERIFY=true`):**
+Internal enterprise SVN/Perforce/Git server တွင် self-signed CA certificate သုံးထားပါက TLS verification ကို မပိတ်ဘဲ corporate root CA certificate ကိုသာ တရားဝင် ထည့်သွင်းပါ —
+```bash
+# မှားယွင်းသော အန္တရာယ်ရှိနည်း (လုံးဝ မသုံးပါနှင့်): export GIT_SSL_NO_VERIFY=true
+# မှန်ကန်သော secure config:
+git config http.sslCAInfo /etc/pki/ca-trust/source/anchors/corp-root-ca.pem
+```
+
+#### Target Bare Server Hardening & Negative Test Verification
+
+Scrub လုပ်ပြီးသား repo ကို လက်ခံမည့် corporate Git server (bare repo) တွင် object integrity check နှင့် `pre-receive` policy gate တပ်ဆင်ပြီး မသန့်ရှင်းသော push ကို တားဆီးနိုင်ကြောင်း negative test ဖြင့် အတည်ပြုပါ။
+
+```bash
+# 1) Bare server တွင် integrity နှင့် history protection config များ ဖွင့်ခြင်း
+git -C /var/tmp/lt_git_demo/corp.git config receive.fsckObjects true
+git -C /var/tmp/lt_git_demo/corp.git config receive.denyNonFastForwards true
+git -C /var/tmp/lt_git_demo/corp.git config receive.denyDeletes true
+
+# 2) Legacy metadata နှင့် secret pattern များကို ပိတ်ဆို့မည့် pre-receive hook တပ်ဆင်ခြင်း
+cat <<'HOOK' > /var/tmp/lt_git_demo/corp.git/hooks/pre-receive
+#!/bin/sh
+set -eu
+ZERO="0000000000000000000000000000000000000000"
+while read -r oldrev newrev refname; do
+  [ "$newrev" = "$ZERO" ] && continue
+  range=$([ "$oldrev" = "$ZERO" ] && printf '%s' "$newrev" || printf '%s..%s' "$oldrev" "$newrev")
+  if git log --format=%B "$range" | grep -qE '^git-svn-id:'; then
+    echo "REJECTED: legacy git-svn-id metadata detected in $refname" >&2
+    exit 1
+  fi
+  if git log -p "$range" | grep -qE '^\+.*(API_SECRET_TOKEN|PRIVATE_KEY_)='; then
+    echo "REJECTED: secret pattern detected in $refname" >&2
+    exit 1
+  fi
+done
+HOOK
+chmod 755 /var/tmp/lt_git_demo/corp.git/hooks/pre-receive
+
+# 3) Negative Test — dirty commit ကို push စမ်း၍ server က reject လုပ်ကြောင်း အတည်ပြုခြင်း
+git -C /var/tmp/lt_git_demo/dirty-client push origin main:refs/heads/test-reject
+```
+
+**Expected Negative Test Output:**
+```text
+remote: REJECTED: legacy git-svn-id metadata detected in refs/heads/test-reject
+To file:///var/tmp/lt_git_demo/corp.git
+ ! [remote rejected] main -> test-reject (pre-receive hook declined)
+error: failed to push some refs to 'file:///var/tmp/lt_git_demo/corp.git'
+```
+
+---
+
+### 8. Troubleshooting Migration & Interop Failures (Runbook Matrix) (9.2 / 9.3)
+
+Migration pipeline များနှင့် legacy bridge များကို လက်တွေ့ run သည့်အခါ အဖြစ်များဆုံး failure mode ၆ ခုနှင့် ချက်ချင်း စစ်ဆေးဖြေရှင်းနည်းများကို အောက်ပါ runbook matrix တွင် စုစည်းထားသည်။
+
+| Symptom / Error | Root Cause | Diagnostic Check | Exact Fix |
+|---|---|---|---|
+| `fatal: Unsupported command: ...` inside `git fast-import` | Stream ထဲတွင် Windows CRLF (`\r\n`) ပါနေခြင်း သို့မဟုတ် `data <N>` တွင် UTF-8 byte count အစား character count မှားတွက်မိခြင်း။ | `file stream.fi` ဖြင့် CRLF စစ်ပါ; `len(text.encode('utf-8'))` စစ်ပါ။ | `\r\n` ကို `\n` ပြောင်းပြီး `sys.stdout.buffer` + exact byte length ဖြင့် stream ပြန်ထုတ်ပါ။ |
+| `ls` shows empty directory right after `git fast-import` | `fast-import` သည် `.git/objects` နှင့် `refs/heads/main` ကိုသာ ရေးသွင်းပြီး working tree/index ကို checkout မလုပ်ပေးခြင်း။ | `git show-ref` နှင့် `git log main -n 3` ဖြင့် commits ရှိမရှိ စစ်ပါ။ | `git reset --hard main` (သို့မဟုတ် `git switch -f main`) ဖြင့် working tree ကို sync လုပ်ပါ။ |
+| Old deleted files still appear in newer imported commits | Custom `fast-import` script သည် snapshot အသစ်တိုင်းအစတွင် `deleteall` command မထည့်မိခြင်း။ | `git fast-export --all \| grep -c deleteall` စစ်ပါ။ | Snapshot commit တိုင်းတွင် `M 644 inline ...` များ မထုတ်မီ `deleteall` ထည့်ပါ။ |
+| `git svn dcommit` fails with `Transaction is out of date` | SVN server ပေါ်တွင် အခြားသူက revision အသစ် commit တင်ထားပြီး local trunk နောက်ကျနေခြင်း။ | `git svn fetch && git log --oneline --graph --all` စစ်ပါ။ | Working tree သန့်ရှင်းအောင်ထားပြီး `git svn rebase` run ပြီးမှ `git svn dcommit` ပြန်လုပ်ပါ။ |
+| Repo size stays huge after `git filter-repo` / `filter-branch` | Reflog entries, backup refs (`refs/original/`), သို့မဟုတ် unpruned packfiles များ `.git/objects` ထဲ ကျန်နေခြင်း။ | `git count-objects -vH` ဖြင့် `size-pack` ကို စစ်ပါ။ | `git reflog expire --expire=now --all && git gc --prune=now --aggressive` run ပါ။ |
+| `warning: filtering not recognized by server, ignoring` on partial clone | Self-hosted bare Git server တွင် `uploadpack.allowFilter` ပိတ်ထားခြင်း။ | `git -C server.git config --get uploadpack.allowFilter` စစ်ပါ။ | Server တွင် `git -C server.git config uploadpack.allowFilter true` ဖွင့်ပြီး ပြန် clone လုပ်ပါ။ |
+
+---
+
+### 9. What to Keep (9.3 Summary)
+
+ဤအခန်း (G.9) မှ အင်ဂျင်နီယာတစ်ဦးအနေဖြင့် production တွင် အမြဲမှတ်ထားရမည့် အဓိကအချက် ၆ ချက်မှာ —
+
+1. **Model Mismatch Determines Bridge Limits:** SVN နှင့် Perforce တို့သည် linear/centralized model ဖြစ်၍ `git svn dcommit` နှင့် `git p4 submit` တို့သည် local commit SHA များကို metadata trailer (`git-svn-id`, `[git-p4:]`) ဖြင့် rewrite လုပ်ပစ်ပြီး merge history ကို ပြားသွားစေသည်။ ထို့ကြောင့် bridge သုံးနေစဉ် parallel Git remote နှင့် ရောနှော collaboration လုပ်ခြင်းကို ရှောင်ကြဉ်ပါ။
+2. **Prefer Clean One-Way Migration:** ခေတ်မီ DevOps အဖွဲ့များသည် everyday bidirectional bridges များကို မသုံးဘဲ legacy VCS ကို freeze လုပ်၍ author mapping + `--no-metadata` + ref cleanup (`refs/remotes/origin/tags/*` → `refs/tags/*`, drop `@peg` refs, `trunk` → `main`) ဖြင့် Git သို့ တစ်ကြိမ်တည်း အပြီးပြောင်းရွှေ့ကြသည်။
+3. **Master `git fast-import` & `git fast-export`:** Custom VCS သို့မဟုတ် snapshot directory များကို Python 3 ဖြင့် LF-only, exact UTF-8 byte-count `fast-import` stream ထုတ်၍ Git ထဲ အမြန်သွင်းနိုင်ပြီး import အပြီး `git reset --hard main` ဖြင့် working tree ကို ဖော်ရသည်။
+4. **Know When to Use `.mailmap` vs `git filter-repo`:** Push ပြီးသား repo တွင် SHA မပြောင်းဘဲ author display ညှိလိုလျှင် `.mailmap` သုံးပါ။ First push မတိုင်မီ history ထဲမှ secrets, oversized binaries, နှင့် legacy metadata များကို အမြစ်ပြတ် ဖယ်ရှားရန် `git filter-repo` (deprecated `filter-branch` မဟုတ်) ကို သုံးပါ။
+5. **Security-by-Default Before First Push:** Active secrets ကို အရင် rotate လုပ်ပါ၊ `GIT_SSL_NO_VERIFY=true` နှင့် URL-embedded passwords များကို လုံးဝ မသုံးပါနှင့်၊ target bare server တွင် `receive.fsckObjects=true` + `pre-receive` gate တပ်ဆင်၍ negative test ဖြင့် စစ်ဆေးပါ။
+6. **Scale Modern Git Natively:** ကြီးမားသော monorepo နှင့် binary assets များအတွက် legacy bridge များ ပြန်မသုံးဘဲ `--filter=blob:none` partial clone, cone-mode `git sparse-checkout`, `scalar`, နှင့် `Git LFS` ကို တွဲဖက်အသုံးပြုပါ။ နောက်အခန်း (**G.10 — Git Internals**) တွင် ဤ `fast-import` နှင့် partial clone တို့၏ အောက်ခြေ၌ အလုပ်လုပ်နေသော raw blob/tree/commit objects, packfiles, နှင့် refspecs များကို byte တစ်ခုချင်းစီအထိ နက်နဲစွာ လေ့လာသွားမည်ဖြစ်သည်။

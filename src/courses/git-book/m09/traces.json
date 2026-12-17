@@ -1,0 +1,194 @@
+[
+  {
+    "id": "g9-trace-fast-import-stream",
+    "command": "python3 importer.py /var/tmp/lt_git_m09_build/legacy_src | git fast-import --stats",
+    "sectionRef": "G.9.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် Python 3 importer process ၏ binary stdout ကို anonymous pipe မှတစ်ဆင့် git fast-import ၏ stdin သို့ တိုက်ရိုက် ချိတ်ဆက်သည်။",
+        "whyMy": "Temp file မဆောက်ဘဲ streaming pipe သုံးခြင်းဖြင့် ကြီးမားသော legacy history များကို disk space မကုန်ဘဲ အမြန် import လုပ်နိုင်သည်။",
+        "evidence": "pipe stdout -> git fast-import --stats",
+        "verifyWith": "git rev-list --count main",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "git fast-import သည် commit, mark :N, from :N-1, deleteall, နှင့် M 644/755 inline <path> + data <bytes> frame များကို parse လုပ်ပြီး memory ထဲတွင် blob, tree, commit objects များ တည်ဆောက်သည်။",
+        "whyMy": "Working tree နှင့် index ကို ကျော်လွှားပြီး packfile stream အဖြစ် တိုက်ရိုက်ရေးသောကြောင့် git add/commit loop ထက် အဆ ၁၀၀ ခန့် ပိုမြန်သည်။",
+        "evidence": "Total objects: 24 (blobs: 9, trees: 12, commits: 3)",
+        "verifyWith": "git count-objects -vH",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Import ပြီးဆုံးချိန် (`done`) တွင် packfile (.pack/.idx) ကို `.git/objects/pack/` ထဲသို့ fsync ရေးသွင်းပြီး `refs/heads/main` ကို mark :3 ၏ SHA သို့ update လုပ်သည်။",
+        "whyMy": "Atomic ref update ဖြင့် stream တစ်ခုလုံး အောင်မြင်မှသာ branch tip ကို ရွှေ့ပေးသောကြောင့် partial corrupt branch မဖြစ်စေပါ။",
+        "evidence": ".git/refs/heads/main -> f5b15db...",
+        "verifyWith": "git show-ref",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g9-trace-fast-import-checkout",
+    "command": "git reset --hard main && git ls-tree -r main",
+    "sectionRef": "G.9.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "fast-import အပြီး working tree ဗလာဖြစ်နေစဉ် `git reset --hard main` သည် `refs/heads/main` ညွှန်ထားသော root tree object ကို ဖတ်ရှုသည်။",
+        "whyMy": "fast-import သည် object store နှင့် refs ကိုသာ ရေးသွင်းပြီး index နှင့် working directory ကို မထိသောကြောင့် explicit checkout/reset လိုအပ်သည်။",
+        "evidence": "BEFORE=.git -> HEAD is now at f5b15db",
+        "verifyWith": "git status -sb",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Git သည် `.git/index` ကို main tree အတိုင်း ပြန်တည်ဆောက်ပြီး blob များကို disk ပေါ်သို့ materialize လုပ်ကာ mode 100755 ဖိုင် (`bin/deploy.sh`) ကို executable permission ပေးသည်။",
+        "whyMy": "Importer script တွင် `os.stat(full).st_mode & 0o111` စစ်၍ `M 755` ပို့ထားမှသာ script များသည် migration ပြီးနောက် execute ခွင့် မပျောက်ဘဲ ဆက် run နိုင်မည်။",
+        "evidence": "100755 blob 351aa18... bin/deploy.sh",
+        "verifyWith": "ls -l bin/deploy.sh",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g9-trace-mailmap-normalize",
+    "command": "git check-mailmap 'jdoe <jdoe@legacy-svn.local>' && git shortlog -sne --all",
+    "sectionRef": "G.9.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Git သည် repository root ရှိ `.mailmap` ဖိုင်ကို ဖတ်ရှုပြီး legacy `<jdoe@legacy-svn.local>` နှင့် `<alice@localhost>` များကို canonical identity များနှင့် ကိုက်ညီအောင် lookup table ဆောက်သည်။",
+        "whyMy": "Push ပြီးသား repository တွင် commit SHA များကို မပြောင်းလဲဘဲ (history rewrite မလုပ်ဘဲ) contributor analytics နှင့် `git log`/`shortlog` output များကို သန့်ရှင်းစေသည်။",
+        "evidence": "John Doe <john.doe@example.com>",
+        "verifyWith": "git log --no-use-mailmap -n 3 --format='%h %an <%ae>'",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`.mailmap` ကို version-controlled ဖိုင်အဖြစ် repo root တွင် commit သိမ်းထားသောကြောင့် clone လုပ်သူတိုင်း တူညီသော author mapping ကို အလိုအလျောက် ရရှိသည်။",
+        "whyMy": "Local git config မဟုတ်ဘဲ tracked file ဖြစ်၍ CI/CD နှင့် teammate အားလုံးတွင် consistent ဖြစ်သည်။",
+        "evidence": "3 John Doe <john.doe@example.com> / 1 Alice Lin <alice.lin@example.com>",
+        "verifyWith": "git shortlog -sne --all",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g9-trace-partial-sparse-clone",
+    "command": "git clone --filter=blob:none --no-checkout ... && git sparse-checkout set services/api && git switch main",
+    "sectionRef": "G.9.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Client သည် `--filter=blob:none` capability ကို bare server (`uploadpack.allowFilter=true`) သို့ တောင်းဆိုပြီး commit နှင့် tree objects များကိုသာ ကနဦး transfer လုပ်သည်။",
+        "whyMy": "Monorepo ကြီးများတွင် file blob history တစ်ခုလုံးကို clone ချိန်၌ မဆွဲဘဲ network bandwidth နှင့် clone time ကို အဆများစွာ လျှော့ချပေးသည်။",
+        "evidence": "remote.origin.promisor=true, remote.origin.partialclonefilter=blob:none",
+        "verifyWith": "git config --get-regexp 'remote\\.origin\\.(promisor|partialclonefilter)'",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`sparse-checkout init --cone` နှင့် `set services/api` သည် `.git/info/sparse-checkout` cone rules ရေးပြီး `git switch main` လုပ်ချိန်တွင် `services/api` အတွင်းရှိ blobs များကိုသာ promisor remote မှ on-demand lazy fetch လုပ်သည်။",
+        "whyMy": "Perforce view mapping ကဲ့သို့ မိမိအဖွဲ့၏ service directory တစ်ခုတည်းကိုသာ disk ပေါ် ဖွင့်ထားနိုင်ပြီး မသုံးသော `services/web` blobs များကို မဆွဲယူဘဲ ချန်ထားနိုင်သည်။",
+        "evidence": "?c0772185... (unfetched blob for services/web/index.html)",
+        "verifyWith": "git rev-list --objects --all --missing=print",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g9-trace-filter-repo-scrub",
+    "command": "git filter-repo --invert-paths --path secrets/.env.prod --path artifacts/db_backup.bin --message-callback ... --force",
+    "sectionRef": "G.9.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "git filter-repo သည် `git fast-export` ဖြင့် history တစ်ခုလုံးကို stream ထုတ်ပြီး `secrets/.env.prod`, `artifacts/db_backup.bin`, နှင့် `git-svn-id:` trailer များကို in-memory ဖယ်ရှားကာ `git fast-import` ဖြင့် clean DAG အသစ် ပြန်တည်ဆောက်သည်။",
+        "whyMy": "Deprecated `git filter-branch` ထက် အဆ ၁၀၀ ခန့် ပိုမြန်ပြီး tree/commit rewrite ကို atomic ဖြစ်စေသည်။ HEAD မှ `git rm` လုပ်ရုံဖြင့် history မှ မပျောက်သော ghost secrets များကို အမြစ်ပြတ် ဖယ်ရှားပေးသည်။",
+        "evidence": "Parsed 3 commits -> New history written -> SCRUB_CLEAN_OK",
+        "verifyWith": "git log --all -S 'tok_legacy_9981' --oneline",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git remote remove legacy` သည် `.git/config` ထဲမှ hardcoded password URL ကို ဖယ်ရှားပြီး `git reflog expire --expire=now --all && git gc --prune=now` သည် unreferenced old secret blobs များကို disk ပေါ်မှ အပြီးဖျက်ပစ်သည်။",
+        "whyMy": "Reflog နှင့် dangling packfiles များ မရှင်းပါက old secret objects များ `.git/objects/` ထဲတွင် ရက် ၉၀ ခန့် ဆက်လက်ကျန်ရှိနေနိုင်သည်။",
+        "evidence": "git remote -v empty; zero secret blobs in object store",
+        "verifyWith": "git count-objects -vH",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g9-trace-bare-prereceive-gate",
+    "command": "git config receive.fsckObjects true && chmod 755 hooks/pre-receive && git push (negative test)",
+    "sectionRef": "G.9.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Push ဝင်လာသည်နှင့် bare server ၏ `git-receive-pack` သည် `receive.fsckObjects=true` ဖြင့် ဝင်လာသော objects များ၏ cryptographic integrity နှင့် format ကို အရင်စစ်ဆေးပြီး quarantine directory ထဲ ထားသည်။",
+        "whyMy": "Corrupt သို့မဟုတ် crafted malicious Git objects များ corporate repository ထဲ မဝင်ရောက်နိုင်အောင် transport layer တွင် တားဆီးပေးသည်။",
+        "evidence": "receive.fsckObjects=true, receive.denyNonFastForwards=true",
+        "verifyWith": "git -C /var/tmp/lt_git_m09_sec/corp.git config --list",
+        "beyondBook": true
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`hooks/pre-receive` သည် stdin မှ `<oldrev> <newrev> <refname>` ကို ဖတ်၍ ဝင်လာသော commit range အတွင်း `git-svn-id:` trailer သို့မဟုတ် `API_SECRET_TOKEN=`/`PRIVATE_KEY_=` pattern ပါမပါ စစ်ဆေးပြီး တွေ့ရှိပါက exit code 1 ဖြင့် ပယ်ချသည်။",
+        "whyMy": "Client-side pre-commit hook များကို `--no-verify` ဖြင့် ကျော်သွားနိုင်သော်လည်း server-side `pre-receive` hook ကို client က bypass မလုပ်နိုင်ပါ။",
+        "evidence": "! [remote rejected] main -> test-reject (pre-receive hook declined)",
+        "verifyWith": "git -C /var/tmp/lt_git_m09_sec/corp.git show-ref",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g9-trace-repair-fast-import",
+    "command": "python3 repair_stream.py broken.fi | git fast-import --stats && git reset --hard main",
+    "sectionRef": "G.9.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Repair script သည် `broken.fi` ထဲမှ Windows `\\r\\n` (CRLF) များကို Unix `\\n` (LF) သို့ ပြောင်းပြီး `data <byte_length>` header တိုင်းကို payload ၏ exact UTF-8 byte count ဖြင့် ပြန်လည်တွက်ချက်ပေးသည်။",
+        "whyMy": "`git fast-import` parser သည် `data <N>` တွင် ဖော်ပြထားသော byte အရေအတွက်အတိုင်း တိတိကျကျ ဖတ်ယူသောကြောင့် ၁ byte ပို/လိုခြင်း သို့မဟုတ် `\\r` ပါဝင်ခြင်းက နောက် command line ကို ပျက်စီးစေသည်။",
+        "evidence": "Total objects: 8 (blobs: 3, trees: 3, commits: 2)",
+        "verifyWith": "git fsck --full",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git reset --hard main` သည် repaired commits များ၏ နောက်ဆုံး tree ကို working directory သို့ ဖော်ထုတ်ပြီး `git fsck --full` ဖြင့် object graph တစ်ခုလုံး corruption မရှိကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Migration အပြီး `git fsck --full` run ခြင်းသည် broken trees/blobs မပါကြောင်း စစ်ဆေးသည့် မဖြစ်မနေ quality gate ဖြစ်သည်။",
+        "evidence": "FAST_IMPORT_RECOVERED_OK",
+        "verifyWith": "git ls-tree -r main",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g9-trace-svn-ref-cleanup",
+    "command": "for t in refs/remotes/origin/tags/* -> git tag -a; delete @peg & trunk; git branch -M trunk main",
+    "sectionRef": "G.9.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`git for-each-ref refs/remotes/origin/tags` ဖြင့် SVN clone မှ ဝင်လာသော remote tag branches များကို ရှာဖွေပြီး `git tag -a` ဖြင့် real annotated Git tag objects (`refs/tags/*`) များအဖြစ် ပြောင်းလဲသည်။",
+        "whyMy": "SVN tag များသည် `refs/remotes/origin/tags/*` အောက်တွင် ကျန်နေပါက `git push --tags` ဖြင့် remote Git server သို့ မရောက်သလို `git tag -l` တွင်လည်း မပေါ်ပါ။",
+        "evidence": "refs/tags/v1.0.0, refs/tags/v1.1.0",
+        "verifyWith": "git tag -l",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git update-ref -d` ဖြင့် SVN peg-revision (`feature-pay@187`) နှင့် stale `refs/remotes/origin/*` ref များကို ဖျက်ပြီး `release-2.0` ကို local branch တင်ကာ `trunk` ကို `main` အဖြစ် rename လုပ်သည်။",
+        "whyMy": "Target Git server သို့ push မလုပ်မီ idiomatic Git branch/tag namespace ဖြစ်အောင် သန့်ရှင်းထားမှသာ team workflow နှင့် CI branch triggers များ ချောမွေ့စွာ အလုပ်လုပ်မည်။",
+        "evidence": "SVN_REFS_CLEAN_OK",
+        "verifyWith": "git show-ref",
+        "beyondBook": false
+      }
+    ]
+  }
+]
