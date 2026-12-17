@@ -7,7 +7,7 @@
 | Course | Status | Chapters | Exams |
 |---|---|---|---|
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
-| Git | **legacy — in progress** | G.1–G.7 done; G.8 next; G.9–G.10 pending | 3 exams still 2 milestones |
+| Git | **legacy — in progress** | G.1–G.10 done (10/10); exams next | 3 exams still 2 milestones |
 | Docker, CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -31,25 +31,26 @@
 - G.5 Distributed Git — ✅ commit `e10afda`
 - G.6 GitHub — ✅ commit `e17fb56`
 - G.7 Git Tools — ✅ commit `239a20a` (2,503 words, 13 H3, 3 labs / 7 steps, 8 quizzes)
+- G.8 Customizing Git — ✅ commit `52027dc` (2,948 words, 7 H3, 8 tooltips, 3 labs / 8 steps, 9 quizzes)
+- G.9 Git and Other Systems — ✅ commit `12420f4` (3,164 words, 9 H3, 14 tooltips, 3 labs / 8 steps, 9 quizzes)
+- G.10 Git Internals — ✅ commit `53fa682` (3,783 words, 13 H3, 15 tooltips, 4 labs / 10 steps, 10 quizzes)
 - GFM tables fixed — commits `9b935ef`, `ea26975`
 - Git install/identity preflight (`G.1.0`, `LG.0`) — commit `3aa94d3`
 
 ## Next step
 
-**G.8 — Customizing Git** — Advanced floor: 2,500 words, 7 H3, 3 labs / 7 steps, 8 quizzes.
-Then G.9–G.10, then rebuild the three Git exams to ≥3 milestones, then flip Git to `migrated`.
+**Git Practical Exams** (`src/courses/git-book/exams.json`) — rebuild all 3 Git exams to ≥3 milestones, ≥2 gates per milestone, ≥100 pts, covering ≥80% of G.1–G.10 across all three level bands; then flip `src/curriculum/git.json` to `migrated`.
 
 ## Open issues
 
 - Git exams are still 2-milestone legacy files (`src/courses/git-book/exams.json`).
-- G.9/G.10 directories do not exist yet.
 - Do not touch migrated Linux content without a separate task.
 
 ## Validation commands
 
 ```bash
 npm run typecheck
-npm run content:audit -- --chapter G.8   # compact 1-chapter check (or --course git)
+npm run content:audit -- --course git      # compact course check (or --chapter <CODE>)
 npm test
 npm run build
 ```
