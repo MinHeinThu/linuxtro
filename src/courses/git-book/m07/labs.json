@@ -1,9 +1,14 @@
 [
   {
     "id": "LG.7.1",
-    "titleMy": "Stash Stack နှင့် Safe Clean — WIP ကို မဆုံးရှုံးဘဲ ရှင်းလင်းခြင်း",
+    "kind": "guided-build",
+    "titleMy": "Part 1 (Guided Build): Safe WIP, SSH Signing, Submodule Pinning နှင့် Offline Bundle Delivery",
+    "scenarioMy": "Production release engineering pipeline တစ်ခုကို `/var/tmp/lt_git_m07_build` တွင် အစမှအဆုံး ၄ ဆင့် ဆက်တိုက် တည်ဆောက်မည် — (1) untracked WIP ကို `stash` + safe dry-run `clean` ဖြင့် ထိန်းသိမ်းခြင်း၊ (2) SSH signing (`gpg.format=ssh` + `allowedSignersFile`) ဖြင့် signed commit & release tag `v1.0.0` ဖန်တီးစစ်ဆေးခြင်း (Security Hardening)၊ (3) local dependency repo ကို exact SHA `160000` gitlink submodule အဖြစ် pin လုပ်ခြင်း၊ (4) offline air-gapped site အတွက် `git bundle create --all` ဖြင့် ပို့ဆောင် verify/clone ပြီး နောက်ဆုံးတွင် clean teardown လုပ်ခြင်း။",
     "sectionRefs": [
       "G.7.2",
+      "G.7.3",
+      "G.7.8",
+      "G.7.9",
       "G.7.10"
     ],
     "tier": "A",
@@ -12,26 +17,27 @@
     "steps": [
       {
         "id": "LG.7.1.1",
-        "titleMy": "`git stash push -u` ဖြင့် tracked + untracked WIP ကို သိမ်းပြီး working tree သန့်ကြောင်း စစ်ဆေးပါ",
-        "setup": "rm -rf /var/tmp/lt_git_tools_stash && mkdir -p /var/tmp/lt_git_tools_stash && cd /var/tmp/lt_git_tools_stash && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf 'v1\\n' > app.conf && git add app.conf && git commit -qm 'init: app.conf' && printf 'wip-line\\n' >> app.conf && printf 'scratch\\n' > scratch.tmp",
-        "command": "cd /var/tmp/lt_git_tools_stash && git stash push -u -m 'wip: app.conf' && test -z \"$(git status --porcelain)\" && git stash list | grep -q 'wip: app.conf' && git stash apply stash@{0} >/dev/null && grep -q 'wip-line' app.conf && test -f scratch.tmp && echo STASH_OK",
+        "titleMy": "Step 1 — `git stash push -u` နှင့် safe `git clean -nd/-fd` ဖြင့် `.env` မပျောက်ဘဲ WIP ထိန်းသိမ်းခြင်း",
+        "setup": "rm -rf /var/tmp/lt_git_m07_build /var/tmp/lt_git_m07_build_keys /var/tmp/lt_git_m07_build_lib /var/tmp/lt_git_m07_build_clone /var/tmp/lt_git_m07_build.bundle && mkdir -p /var/tmp/lt_git_m07_build && cd /var/tmp/lt_git_m07_build && git init -q -b main && git config user.name 'Release Bot' && git config user.email 'release@local' && printf '.env\\n' > .gitignore && printf 'v1\\n' > app.conf && git add .gitignore app.conf && git commit -qm 'init: app.conf and .gitignore' && printf 'API_KEY=local-only\\n' > .env && printf 'wip-feature\\n' >> app.conf && mkdir -p build && printf 'obj\\n' > build/app.o && printf 'notes\\n' > wip-notes.txt",
+        "command": "cd /var/tmp/lt_git_m07_build && git stash push -u -m 'wip: app.conf' -- app.conf wip-notes.txt && git clean -nd && git clean -fd && test ! -e build && test -f .env && git stash apply stash@{0} >/dev/null && grep -q 'wip-feature' app.conf && test -f wip-notes.txt && git add app.conf wip-notes.txt && git commit -qm 'feat: preserve stashed wip' && echo BUILD_STEP1_OK",
+        "stateCarryOverMy": "ဤအဆင့်မှ ဖန်တီးထားသော `/var/tmp/lt_git_m07_build` repo (committed `app.conf`, `wip-notes.txt` နှင့် ignored `.env`) ကို နောက်အဆင့် `LG.7.1.2` တွင် SSH commit/tag signing ဖွင့်ရန် ဆက်သုံးမည် — teardown မလုပ်သေးပါ။",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`git stash push -u` ပြီးနောက် working tree သန့်ဖြစ်ပြီး `apply` လုပ်ရင် tracked change နှင့် untracked file နှစ်ခုလုံး ပြန်ပေါ်မည်လား။",
+        "predictPromptMy": "`git stash push -u` ဖြင့် WIP ကို သိမ်းပြီး `-x` မပါသော `git clean -fd` run ပါက `build/` သာ ပျက်ပြီး ignored `.env` ကျန်ရှိကာ `stash apply` ဖြင့် WIP ပြန်ရမည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "STASH_OK",
-            "hintMy": "Stash သိမ်း/ပြန်ယူမှု အောင်မြင်ရမည်။"
+            "value": "BUILD_STEP1_OK",
+            "hintMy": "Stash, safe clean (`.env` ကျန်ရှိ), apply နှင့် commit အားလုံး အောင်မြင်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:STASH_OK",
-          "failHintMy": "`git stash push -u` သို့မဟုတ် `git stash apply` မအောင်မြင်ပါ။ `git stash list` နှင့် `git status` ကို စစ်ပါ။",
-          "passTraceMy": "Gate pass — untracked file ပါ ပါဝင်သော WIP ကို stash stack ထဲ သိမ်းပြီး ပြန်ယူနိုင်ခဲ့သည်။"
+          "validator": "contains:BUILD_STEP1_OK",
+          "failHintMy": "`git stash push -u`, `git clean -fd`, သို့မဟုတ် `git stash apply` မအောင်မြင်ပါ။ `.env` မပျောက်ကြောင်းနှင့် `build/` ရှင်းသွားကြောင်း စစ်ပါ။",
+          "passTraceMy": "Gate pass — dry-run ဖြင့် ကြိုစစ်၍ untracked `build/` ကိုသာ ရှင်းပြီး ignored `.env` နှင့် stashed WIP ကို မဆုံးရှုံးဘဲ commit လုပ်နိုင်ခဲ့သည်။"
         },
-        "traceId": "trace.git.tools-stash",
+        "traceId": "trace.git.tools-stash-clean",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -41,33 +47,34 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_git_tools_stash"
+          "rm -rf /var/tmp/lt_git_m07_build /var/tmp/lt_git_m07_build_keys /var/tmp/lt_git_m07_build_lib /var/tmp/lt_git_m07_build_clone /var/tmp/lt_git_m07_build.bundle"
         ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI 2.43+)",
         "beyondBook": false
       },
       {
         "id": "LG.7.1.2",
-        "titleMy": "`git clean -n` dry-run ပြီး `-f` (without `-x`) ဖြင့် untracked ကိုသာ ရှင်းပါ",
-        "setup": "rm -rf /var/tmp/lt_git_tools_clean && mkdir -p /var/tmp/lt_git_tools_clean && cd /var/tmp/lt_git_tools_clean && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf '.env\\n' > .gitignore && git add .gitignore && git commit -qm 'chore: ignore env' && printf 'API_KEY=keep\\n' > .env && mkdir -p build && printf 'artifact\\n' > build/app.o && printf 'scratch\\n' > scratch.tmp",
-        "command": "cd /var/tmp/lt_git_tools_clean && git clean -nd && git clean -fd && test ! -e scratch.tmp && test ! -e build && test -f .env && echo CLEAN_SAFE_OK",
+        "titleMy": "Step 2 (Security Hardening) — SSH Signing (`gpg.format=ssh` + `allowedSignersFile`) ဖြင့် Signed Commit & Tag စစ်ဆေးခြင်း",
+        "setup": "test -d /var/tmp/lt_git_m07_build/.git && mkdir -p /var/tmp/lt_git_m07_build_keys && rm -f /var/tmp/lt_git_m07_build_keys/sign_ed25519 /var/tmp/lt_git_m07_build_keys/sign_ed25519.pub && ssh-keygen -q -t ed25519 -N '' -C 'release@local' -f /var/tmp/lt_git_m07_build_keys/sign_ed25519 && printf 'release@local namespaces=\"git\" %s\\n' \"$(cat /var/tmp/lt_git_m07_build_keys/sign_ed25519.pub)\" > /var/tmp/lt_git_m07_build_keys/allowed_signers",
+        "command": "cd /var/tmp/lt_git_m07_build && git config --local gpg.format ssh && git config --local user.signingkey /var/tmp/lt_git_m07_build_keys/sign_ed25519.pub && git config --local gpg.ssh.allowedSignersFile /var/tmp/lt_git_m07_build_keys/allowed_signers && git config --local commit.gpgsign true && git config --local tag.gpgsign true && printf 'tls=strict\\n' >> app.conf && git add app.conf && git commit -S -qm 'security: enforce strict TLS' && git tag -s v1.0.0 -m 'signed release v1.0.0' && git verify-commit HEAD && git verify-tag v1.0.0 && echo BUILD_STEP2_SIGNED_OK",
+        "stateCarryOverMy": "`LG.7.1.1` မှ `/var/tmp/lt_git_m07_build` repo ပေါ်တွင် repo-local SSH signing (`gpg.format=ssh`, `allowedSignersFile`) နှင့် verified signed tag `v1.0.0` တည်ဆောက်ပြီးဖြစ်၍ `LG.7.1.3` တွင် signed submodule pin commit ဆက်လုပ်မည်။",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`-x` မပါသော `git clean -fd` သည် untracked `scratch.tmp`/`build/` ကို ဖျက်ပြီး ignored `.env` ကို ချန်ထားမည်လား။",
+        "predictPromptMy": "Repo-local `gpg.format=ssh` နှင့် `gpg.ssh.allowedSignersFile` သတ်မှတ်ပြီးနောက် `git verify-commit HEAD` နှင့် `git verify-tag v1.0.0` နှစ်ခုလုံး `Good \"git\" signature` ပြမည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "CLEAN_SAFE_OK",
-            "hintMy": "Ignored `.env` ကျန်ရှိပြီး untracked file များ ရှင်းသွားရမည်။"
+            "value": "BUILD_STEP2_SIGNED_OK",
+            "hintMy": "Signed commit နှင့် signed tag `v1.0.0` နှစ်ခုလုံး cryptographic verification pass ဖြစ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:CLEAN_SAFE_OK",
-          "failHintMy": "`git clean -fd` သည် untracked ကိုသာ ဖျက်ရမည်။ `.env` မပျောက်ရပါ။",
-          "passTraceMy": "Gate pass — dry-run ဖြင့် ကြိုစစ်ပြီး `-x` မပါဘဲ untracked artifact များကိုသာ ရှင်းလင်းခဲ့သည်။"
+          "validator": "contains:BUILD_STEP2_SIGNED_OK",
+          "failHintMy": "`gpg.format=ssh`, `user.signingkey`, သို့မဟုတ် `gpg.ssh.allowedSignersFile` config ကို စစ်ပါ။ `LG.7.1.1` ကို အရင် run ထားရမည်။",
+          "passTraceMy": "Gate pass — host `~/.gitconfig` ကို မထိဘဲ repo-local SSH signing ဖွင့်၍ signed commit နှင့် release tag `v1.0.0` ကို `allowed_signers` ဖြင့် အတည်ပြုနိုင်ခဲ့သည်။"
         },
-        "traceId": "trace.git.tools-clean",
+        "traceId": "trace.git.tools-ssh-signing",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -77,201 +84,32 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_git_tools_clean"
+          "rm -rf /var/tmp/lt_git_m07_build /var/tmp/lt_git_m07_build_keys /var/tmp/lt_git_m07_build_lib /var/tmp/lt_git_m07_build_clone /var/tmp/lt_git_m07_build.bundle"
         ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
-        "beyondBook": false
-      }
-    ]
-  },
-  {
-    "id": "LG.7.2",
-    "titleMy": "Reflog Recovery, Bisect Regression Hunt နှင့် Cherry-pick Provenance",
-    "sectionRefs": [
-      "G.7.5",
-      "G.7.7"
-    ],
-    "tier": "A",
-    "requires": [],
-    "simulatedFallback": false,
-    "steps": [
-      {
-        "id": "LG.7.2.1",
-        "titleMy": "`git reset --hard` ဖြင့် ပျောက်သွားသော commit ကို `git reflog` မှ ပြန်ကယ်ပါ",
-        "setup": "rm -rf /var/tmp/lt_git_tools_reflog && mkdir -p /var/tmp/lt_git_tools_reflog && cd /var/tmp/lt_git_tools_reflog && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf 'base\\n' > f.txt && git add . && git commit -qm 'base' && printf 'keep\\n' > keep.txt && git add keep.txt && git commit -qm 'keep: important' && git reset --hard HEAD~1 >/dev/null",
-        "command": "cd /var/tmp/lt_git_tools_reflog && LOST=$(git reflog --format='%H %gs' | grep 'keep: important' | head -n1 | cut -d' ' -f1) && test -n \"$LOST\" && git cat-file -t \"$LOST\" | grep -qx commit && git branch rescue \"$LOST\" && git show --stat --oneline rescue | grep -q keep.txt && echo REFLOG_OK",
-        "runAs": "user",
-        "risk": "modifies-files",
-        "needsNetwork": false,
-        "predictPromptMy": "`reset --hard` ပြီးနောက် ပျောက်သွားသော `keep: important` commit ကို reflog မှ ရှာပြီး `rescue` branch ဖြင့် ပြန်ရနိုင်မည်လား။",
-        "expect": [
-          {
-            "kind": "contains",
-            "value": "REFLOG_OK",
-            "hintMy": "Reflog မှ commit ကို ရှာပြီး branch အသစ်ဖြင့် ပြန်ကယ်ရမည်။"
-          }
-        ],
-        "gate": {
-          "validator": "contains:REFLOG_OK",
-          "failHintMy": "`git reflog` entry မတွေ့ပါ သို့မဟုတ် `rescue` branch တွင် `keep.txt` မပါပါ။",
-          "passTraceMy": "Gate pass — reflog ထဲက ပျောက်နေသော commit SHA ကို ရှာပြီး `rescue` branch အဖြစ် ပြန်တင်ခဲ့သည်။"
-        },
-        "traceId": "trace.git.tools-reflog",
-        "animation": {
-          "scene": "GitCommitGraph2D",
-          "phases": [
-            "shell-parse",
-            "state-diff",
-            "evidence"
-          ]
-        },
-        "cleanup": [
-          "rm -rf /var/tmp/lt_git_tools_reflog"
-        ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
-        "beyondBook": false
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI 2.43+ / OpenSSH)",
+        "beyondBook": true
       },
       {
-        "id": "LG.7.2.2",
-        "titleMy": "`git bisect run` ဖြင့် ပထမဆုံး bad commit ကို အလိုအလျောက် ရှာပါ",
-        "setup": "rm -rf /var/tmp/lt_git_tools_bisect && mkdir -p /var/tmp/lt_git_tools_bisect && cd /var/tmp/lt_git_tools_bisect && git init -q -b main && git config user.name Lab && git config user.email lab@local && for i in 1 2 3 4 5 6 7 8; do printf 'rev %s\\n' \"$i\" > state.txt; if [ \"$i\" -eq 5 ]; then printf 'bad\\n' >> state.txt; fi; git add state.txt; git commit -qm \"c$i\"; done",
-        "command": "cd /var/tmp/lt_git_tools_bisect && GOOD=$(git rev-list --max-parents=0 HEAD) && git bisect start >/dev/null && git bisect bad HEAD >/dev/null && git bisect good \"$GOOD\" >/dev/null && OUT=$(git bisect run sh -c '! grep -q bad state.txt') && printf '%s\\n' \"$OUT\" | grep -q 'first bad commit' && git bisect reset >/dev/null && echo BISECT_OK",
+        "id": "LG.7.1.3",
+        "titleMy": "Step 3 — Local Dependency ကို Submodule (`160000` gitlink) အဖြစ် Exact SHA Pin လုပ်ခြင်း",
+        "setup": "test -d /var/tmp/lt_git_m07_build/.git && rm -rf /var/tmp/lt_git_m07_build_lib && mkdir -p /var/tmp/lt_git_m07_build_lib && git init -q -b main /var/tmp/lt_git_m07_build_lib && cd /var/tmp/lt_git_m07_build_lib && git config user.name 'Lib Maintainer' && git config user.email 'lib@local' && printf 'lib-v1\\n' > lib.txt && git add lib.txt && git commit -qm 'lib: v1.0'",
+        "command": "cd /var/tmp/lt_git_m07_build && git -c protocol.file.allow=always submodule add -q /var/tmp/lt_git_m07_build_lib vendor/lib && git commit -qm 'chore: pin vendor/lib exact SHA' && git ls-tree HEAD vendor/lib | grep -q '^160000 commit ' && git verify-commit HEAD && git submodule status | grep -q ' vendor/lib' && echo BUILD_STEP3_SUBMODULE_OK",
+        "stateCarryOverMy": "Signed commits + signed tag `v1.0.0` + `160000` gitlink `vendor/lib` အားလုံး ပါဝင်နေသော `/var/tmp/lt_git_m07_build` repo ကို `LG.7.1.4` တွင် offline bundle အဖြစ် ထုတ်ယူစစ်ဆေးပြီး clean teardown လုပ်မည်။",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "8 commit အတွင်း c5 တွင် ဝင်လာသော regression ကို `git bisect run` က ပထမဆုံး bad commit အဖြစ် ရှာတွေ့မည်လား။",
+        "predictPromptMy": "`commit.gpgsign=true` ဖွင့်ထားသော repo တွင် submodule ထည့် commit လုပ်ပါက `160000` gitlink SHA pin ဖြစ်ပြီး commit ပါ အလိုအလျောက် SSH-signed ဖြစ်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "BISECT_OK",
-            "hintMy": "Bisect က first bad commit ကို ရှာပြီး reset လုပ်ရမည်။"
+            "value": "BUILD_STEP3_SUBMODULE_OK",
+            "hintMy": "`git ls-tree HEAD vendor/lib` သည် `160000 commit` ဖြစ်ပြီး `git verify-commit HEAD` ပါ pass ဖြစ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:BISECT_OK",
-          "failHintMy": "Bisect run က first bad commit မပြပါ။ Test script exit code နှင့် clean worktree ကို စစ်ပါ။",
-          "passTraceMy": "Gate pass — deterministic test script ဖြင့် c5 ကို first bad commit အဖြစ် ရှာပြီး bisect state ကို reset ခဲ့သည်။"
-        },
-        "traceId": "trace.git.tools-bisect",
-        "animation": {
-          "scene": "GitCommitGraph2D",
-          "phases": [
-            "shell-parse",
-            "state-diff",
-            "evidence"
-          ]
-        },
-        "cleanup": [
-          "rm -rf /var/tmp/lt_git_tools_bisect"
-        ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
-        "beyondBook": false
-      },
-      {
-        "id": "LG.7.2.3",
-        "titleMy": "`git cherry-pick -x` ဖြင့် hotfix ကို release branch သို့ provenance ပါ ကူးပါ",
-        "setup": "rm -rf /var/tmp/lt_git_tools_cherry && mkdir -p /var/tmp/lt_git_tools_cherry && cd /var/tmp/lt_git_tools_cherry && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf 'base\\n' > app.txt && git add . && git commit -qm 'base' && git switch -q -c release && printf 'release\\n' > release.txt && git add . && git commit -qm 'release: base' && git switch -q main && printf 'security fix\\n' > fix.txt && git add fix.txt && git commit -qm 'fix: patch auth bypass'",
-        "command": "cd /var/tmp/lt_git_tools_cherry && git switch -q release && git cherry-pick -x main && git log -1 --format=%B | grep -q '(cherry picked from commit' && test -f fix.txt && echo CHERRY_PICK_OK",
-        "runAs": "user",
-        "risk": "modifies-files",
-        "needsNetwork": false,
-        "predictPromptMy": "`git cherry-pick -x main` သည် release branch တွင် fix commit အသစ်ဖန်တီးပြီး မူရင်း commit SHA ကို message ထဲ မှတ်ထားမည်လား။",
-        "expect": [
-          {
-            "kind": "contains",
-            "value": "CHERRY_PICK_OK",
-            "hintMy": "Cherry-pick commit တွင် `(cherry picked from commit ...)` ပါရမည်။"
-          }
-        ],
-        "gate": {
-          "validator": "contains:CHERRY_PICK_OK",
-          "failHintMy": "Cherry-pick မအောင်မြင်ပါ သို့မဟုတ် `-x` provenance line မပါပါ။",
-          "passTraceMy": "Gate pass — release branch သို့ hotfix ကို ကူးပြီး မူရင်း commit SHA ကို audit trail အဖြစ် ချန်ထားခဲ့သည်။"
-        },
-        "traceId": "trace.git.tools-cherry-pick",
-        "animation": {
-          "scene": "GitCommitGraph2D",
-          "phases": [
-            "shell-parse",
-            "state-diff",
-            "evidence"
-          ]
-        },
-        "cleanup": [
-          "rm -rf /var/tmp/lt_git_tools_cherry"
-        ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
-        "beyondBook": false
-      }
-    ]
-  },
-  {
-    "id": "LG.7.3",
-    "titleMy": "Offline Bundle Transfer နှင့် Submodule SHA Pinning",
-    "sectionRefs": [
-      "G.7.8",
-      "G.7.9"
-    ],
-    "tier": "A",
-    "requires": [],
-    "simulatedFallback": false,
-    "steps": [
-      {
-        "id": "LG.7.3.1",
-        "titleMy": "`git bundle create --all` ဖြင့် offline bundle ထုတ်ပြီး verify/clone လုပ်ပါ",
-        "setup": "rm -rf /var/tmp/lt_git_tools_bundle /var/tmp/lt_git_tools_bundle_clone && mkdir -p /var/tmp/lt_git_tools_bundle && cd /var/tmp/lt_git_tools_bundle && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf 'seed\\n' > seed.txt && git add . && git commit -qm 'offline seed' && git bundle create repo.bundle --all",
-        "command": "cd /var/tmp/lt_git_tools_bundle && git bundle verify repo.bundle && rm -rf /var/tmp/lt_git_tools_bundle_clone && git clone -q repo.bundle /var/tmp/lt_git_tools_bundle_clone && cd /var/tmp/lt_git_tools_bundle_clone && git log --oneline | grep -q 'offline seed' && echo BUNDLE_OK",
-        "runAs": "user",
-        "risk": "modifies-files",
-        "needsNetwork": false,
-        "predictPromptMy": "`git bundle create repo.bundle --all` ဖိုင်ကို verify လုပ်ပြီး clone လုပ်ရင် မူရင်း commit ပါ ပြန်ရမည်လား။",
-        "expect": [
-          {
-            "kind": "contains",
-            "value": "BUNDLE_OK",
-            "hintMy": "Bundle verify နှင့် clone နှစ်ခုလုံး အောင်မြင်ရမည်။"
-          }
-        ],
-        "gate": {
-          "validator": "contains:BUNDLE_OK",
-          "failHintMy": "Bundle verify သို့မဟုတ် clone မအောင်မြင်ပါ။ `--all` ပါမပါ စစ်ပါ။",
-          "passTraceMy": "Gate pass — bundle ကို verify လုပ်ပြီး network မပါဘဲ repo အသစ်အဖြစ် clone လုပ်နိုင်ခဲ့သည်။"
-        },
-        "traceId": "trace.git.tools-bundle",
-        "animation": {
-          "scene": "GitCommitGraph2D",
-          "phases": [
-            "shell-parse",
-            "state-diff",
-            "evidence"
-          ]
-        },
-        "cleanup": [
-          "rm -rf /var/tmp/lt_git_tools_bundle /var/tmp/lt_git_tools_bundle_clone"
-        ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
-        "beyondBook": false
-      },
-      {
-        "id": "LG.7.3.2",
-        "titleMy": "Local submodule ကို ထည့်ပြီး parent tree ထဲတွင် `160000` gitlink ရှိကြောင်း စစ်ပါ",
-        "setup": "rm -rf /var/tmp/lt_git_tools_sub_lib /var/tmp/lt_git_tools_sub_super && mkdir -p /var/tmp/lt_git_tools_sub_lib /var/tmp/lt_git_tools_sub_super && git init -q -b main /var/tmp/lt_git_tools_sub_lib && cd /var/tmp/lt_git_tools_sub_lib && git config user.name Lab && git config user.email lab@local && printf 'lib v1\\n' > lib.txt && git add . && git commit -qm 'lib: v1' && git init -q -b main /var/tmp/lt_git_tools_sub_super && cd /var/tmp/lt_git_tools_sub_super && git config user.name Lab && git config user.email lab@local && printf 'app\\n' > app.txt && git add . && git commit -qm 'app: base'",
-        "command": "cd /var/tmp/lt_git_tools_sub_super && git -c protocol.file.allow=always submodule add -q /var/tmp/lt_git_tools_sub_lib vendor/lib && git commit -qm 'chore: pin vendor/lib' && git ls-tree HEAD vendor/lib | grep -q '^160000' && git submodule status | grep -q 'vendor/lib' && echo SUBMODULE_OK",
-        "runAs": "user",
-        "risk": "modifies-files",
-        "needsNetwork": false,
-        "predictPromptMy": "Submodule ထည့်ပြီးနောက် parent repo ၏ tree တွင် child file content မဟုတ်ဘဲ exact commit SHA ကို ညွှန်သော `160000` gitlink ပါမည်လား။",
-        "expect": [
-          {
-            "kind": "contains",
-            "value": "SUBMODULE_OK",
-            "hintMy": "`git ls-tree HEAD vendor/lib` သည် `160000` ဖြင့် စရမည်။"
-          }
-        ],
-        "gate": {
-          "validator": "contains:SUBMODULE_OK",
-          "failHintMy": "Submodule add မအောင်မြင်ပါ သို့မဟုတ် gitlink mode `160000` မတွေ့ပါ။",
-          "passTraceMy": "Gate pass — parent tree တွင် submodule ၏ exact SHA ကို `160000` gitlink အဖြစ် pin လုပ်နိုင်ခဲ့သည်။"
+          "validator": "contains:BUILD_STEP3_SUBMODULE_OK",
+          "failHintMy": "Submodule add မအောင်မြင်ပါ သို့မဟုတ် gitlink `160000` / signature မတွေ့ပါ။ `LG.7.1.2` ပြီးမှ run ပါ။",
+          "passTraceMy": "Gate pass — global `protocol.file.allow` ကို မဖွင့်ဘဲ `-c` override ဖြင့်သာ local submodule ထည့်ကာ exact `160000` SHA ကို signed commit ဖြင့် pin နိုင်ခဲ့သည်။"
         },
         "traceId": "trace.git.tools-submodule",
         "animation": {
@@ -283,10 +121,154 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_git_tools_sub_lib /var/tmp/lt_git_tools_sub_super"
+          "rm -rf /var/tmp/lt_git_m07_build /var/tmp/lt_git_m07_build_keys /var/tmp/lt_git_m07_build_lib /var/tmp/lt_git_m07_build_clone /var/tmp/lt_git_m07_build.bundle"
         ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI 2.43+)",
         "beyondBook": false
+      },
+      {
+        "id": "LG.7.1.4",
+        "titleMy": "Step 4 — `git bundle create --all` ဖြင့် Air-Gapped Transfer စစ်ဆေးပြီး Clean Teardown လုပ်ခြင်း",
+        "setup": "test -d /var/tmp/lt_git_m07_build/.git && rm -rf /var/tmp/lt_git_m07_build_clone /var/tmp/lt_git_m07_build.bundle",
+        "command": "cd /var/tmp/lt_git_m07_build && git bundle create /var/tmp/lt_git_m07_build.bundle --all && git bundle verify /var/tmp/lt_git_m07_build.bundle && git clone -q /var/tmp/lt_git_m07_build.bundle /var/tmp/lt_git_m07_build_clone && cd /var/tmp/lt_git_m07_build_clone && git tag -l | grep -qx 'v1.0.0' && git ls-tree HEAD vendor/lib | grep -q '^160000' && rm -rf /var/tmp/lt_git_m07_build /var/tmp/lt_git_m07_build_keys /var/tmp/lt_git_m07_build_lib /var/tmp/lt_git_m07_build_clone /var/tmp/lt_git_m07_build.bundle && echo BUILD_STEP4_BUNDLE_OK",
+        "stateCarryOverMy": "`LG.7.1.1`–`LG.7.1.3` မှ တည်ဆောက်လာသော signed + submodule-pinned repo ကို offline bundle ဖြင့် ပြန်လည်တည်ဆောက်စစ်ဆေးပြီး `/var/tmp/lt_git_m07_build*` အားလုံးကို clean teardown လုပ်ပြီးဖြစ်သည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git bundle create --all` ဖြင့် ထုတ်ပြီး clone လုပ်သော offline repo ထဲတွင် `v1.0.0` release tag နှင့် `160000` gitlink pointer နှစ်ခုလုံး ပြန်ပါလာမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "BUILD_STEP4_BUNDLE_OK",
+            "hintMy": "Bundle verify, clone, tag `v1.0.0`, `160000` gitlink နှင့် clean teardown အားလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:BUILD_STEP4_BUNDLE_OK",
+          "failHintMy": "Bundle verify/clone မအောင်မြင်ပါ သို့မဟုတ် `v1.0.0` / `vendor/lib` မတွေ့ပါ။ `LG.7.1.1`–`LG.7.1.3` အစဉ်လိုက် run ပါ။",
+          "passTraceMy": "Gate pass — offline bundle ကို verify + clone လုပ်၍ release tag နှင့် submodule gitlink ကို အတည်ပြုပြီး sandbox တစ်ခုလုံးကို သန့်ရှင်းစွာ teardown လုပ်နိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-bundle",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_m07_build /var/tmp/lt_git_m07_build_keys /var/tmp/lt_git_m07_build_lib /var/tmp/lt_git_m07_build_clone /var/tmp/lt_git_m07_build.bundle"
+        ],
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI 2.43+)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LG.7.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident #1): Lost Commit Reflog Rescue, Bisect Regression Revert နှင့် Hotfix Backport",
+    "scenarioMy": "Production release incident ဖြစ်ပွားနေသည်။ `/var/tmp/lt_git_m07_inc1` repository ထဲတွင် fault ၃ ခု တစ်ပြိုင်နက် ဖြစ်နေသည်- (1) `main` branch ပေါ်တွင် `git reset --hard` မှားလုပ်မိ၍ `feat: keep-audit` (`audit.txt`) commit ပျောက်နေသည် — reflog မှ ရှာပြီး `rescue` branch ဖြင့် ပြန်ကယ်ပါ၊ (2) `release-1.x` branch ၏ commit `r1`–`r8` အကြားတွင် တစ်ခုက `timeout.conf` ထဲ `BAD_TIMEOUT=0` regression ကို ထည့်သွားသည် — `git bisect run` ဖြင့် first bad commit SHA ကို ရှာပြီး `first-bad.sha` ဖိုင်ထဲ သိမ်းကာ `git bisect reset` နှင့် `git revert` ဖြင့် ဘေးကင်းစွာ ဖယ်ရှားပါ၊ (3) `hotfix/auth` branch မှ security patch (`auth-fix.txt`) ကို `release-1.x` သို့ provenance (`-x`) ပါအောင် `git cherry-pick -x` ဖြင့် backport လုပ်ပါ။",
+    "sectionRefs": [
+      "G.7.5",
+      "G.7.7",
+      "G.7.11"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LG.7.2.1",
+        "titleMy": "Fault ၃ ခု (Reflog Rescue + Bisect/Revert + Cherry-pick `-x`) ကို ကိုယ်တိုင် စစ်ဆေးပြင်ဆင်ပြီး Read-Only Verify ဖြင့် အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_git_m07_inc1 && mkdir -p /var/tmp/lt_git_m07_inc1 && cd /var/tmp/lt_git_m07_inc1 && git init -q -b main && git config user.name Lab && git config user.email lab@local && printf 'base\\n' > app.txt && git add app.txt && git commit -qm 'init: base' && printf 'audit-enabled\\n' > audit.txt && git add audit.txt && git commit -qm 'feat: keep-audit' && git reset --hard HEAD~1 >/dev/null && git switch -q -c hotfix/auth && printf 'patch=cve-2026-0001\\n' > auth-fix.txt && git add auth-fix.txt && git commit -qm 'fix: patch auth bypass' && git switch -q -c release-1.x main && for i in 1 2 3 4 5 6 7 8; do if [ \"$i\" -eq 5 ]; then printf 'BAD_TIMEOUT=0\\n' > timeout.conf; git add timeout.conf; else printf 'rev=%s\\n' \"$i\" > release-rev.txt; git add release-rev.txt; fi; git commit -qm \"r$i\"; done",
+        "command": "cd /var/tmp/lt_git_m07_inc1 && LOST=$(git reflog --format='%H %gs' | grep 'keep-audit' | head -n1 | cut -d' ' -f1) && git branch rescue \"$LOST\" && git switch -q release-1.x && GOOD=$(git log --format='%H' --grep='^r1$' -n1) && git bisect start >/dev/null && git bisect bad HEAD >/dev/null && git bisect good \"$GOOD\" >/dev/null && git bisect run sh -c '! grep -q BAD_TIMEOUT=0 timeout.conf 2>/dev/null' >/dev/null && BAD=$(git rev-parse refs/bisect/bad) && git bisect reset >/dev/null && printf '%s\\n' \"$BAD\" > first-bad.sha && git revert --no-edit \"$BAD\" >/dev/null && git cherry-pick -x hotfix/auth >/dev/null",
+        "verifyCommand": "cd /var/tmp/lt_git_m07_inc1 && git show rescue:audit.txt 2>/dev/null | grep -qx 'audit-enabled' && test ! -f .git/BISECT_START && test -s first-bad.sha && git show \"$(cat first-bad.sha)\" | grep -q '+BAD_TIMEOUT=0' && ! git show release-1.x:timeout.conf 2>/dev/null | grep -q 'BAD_TIMEOUT=0' && git show release-1.x:auth-fix.txt 2>/dev/null | grep -q 'patch=' && git log release-1.x --grep='cherry picked from commit' --oneline | grep -q . && echo INCIDENT1_RESOLVED",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Reflog မှ `rescue` branch ပြန်ကယ်ခြင်း၊ `bisect run` ဖြင့် `r5` regression ကို ရှာ၍ `revert` လုပ်ခြင်း၊ နှင့် `hotfix/auth` ကို `cherry-pick -x` လုပ်ခြင်းအားလုံးပြီးမှ read-only verify command က `INCIDENT1_RESOLVED` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT1_RESOLVED",
+            "hintMy": "`rescue:audit.txt`, `first-bad.sha`, reverted `timeout.conf`, နှင့် `-x` cherry-pick commit အားလုံး မှန်ကန်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT1_RESOLVED",
+          "failHintMy": "Fault ၃ ခုထဲမှ တစ်ခုကျန်နေသေးသည် — (1) `git show rescue:audit.txt`, (2) `first-bad.sha` + `git bisect reset` + `timeout.conf` revert, (3) `git log release-1.x --grep='cherry picked from commit'` ကို စစ်ပါ။",
+          "passTraceMy": "Gate pass — reflog rescue, automated bisect regression revert, နှင့် provenance-preserving hotfix backport ၃ ခုလုံးကို end-state verify ဖြင့် အတည်ပြုနိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-incident-recovery",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_m07_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI 2.43+)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LG.7.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident #2 — Security Hardening): Plaintext Store, URL Token Leak, Unsigned Commits & Submodule Drift",
+    "scenarioMy": "Security audit တွင် `/var/tmp/lt_git_m07_inc2` repository ၌ production vulnerability ၃ ခု တွေ့ရှိထားသည်- (1) local config တွင် plaintext `credential.helper=store` သုံးထားပြီး `origin` remote URL ထဲတွင် leaked token (`https://deploy:ghp_LEAKEDTOKEN999@git.local/sec-app.git`) ပါဝင်နေသည် — memory `cache` helper သို့ ပြောင်းပြီး URL မှ credential ကို ဖယ်ပါ၊ (2) commit signing မဖွင့်ထားပါ — `/var/tmp/lt_git_m07_inc2_keys/sign_ed25519.pub` နှင့် `allowed_signers` ကို သုံး၍ local `gpg.format=ssh` + `commit.gpgsign=true` ဖွင့်ပါ၊ (3) `vendor/sec-lib` submodule ထဲတွင် security patch commit အသစ်ဝင်သွားပြီး parent tree တွင် pointer drift (`modified: vendor/sec-lib (new commits)`) ဖြစ်နေသည် — gitlink SHA ကို stage လုပ်၍ signed commit ဖြင့် pin လုပ်ပါ။",
+    "sectionRefs": [
+      "G.7.3",
+      "G.7.8",
+      "G.7.9",
+      "G.7.10"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LG.7.3.1",
+        "titleMy": "Security Fault ၃ ခု (Credential Store + URL Token + SSH Signing + Submodule Drift) ကို Hardening လုပ်ပြီး Read-Only Verify ဖြင့် အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_git_m07_inc2 /var/tmp/lt_git_m07_inc2_lib /var/tmp/lt_git_m07_inc2_keys && mkdir -p /var/tmp/lt_git_m07_inc2 /var/tmp/lt_git_m07_inc2_lib /var/tmp/lt_git_m07_inc2_keys && ssh-keygen -q -t ed25519 -N '' -C 'secops@local' -f /var/tmp/lt_git_m07_inc2_keys/sign_ed25519 && printf 'secops@local namespaces=\"git\" %s\\n' \"$(cat /var/tmp/lt_git_m07_inc2_keys/sign_ed25519.pub)\" > /var/tmp/lt_git_m07_inc2_keys/allowed_signers && git init -q -b main /var/tmp/lt_git_m07_inc2_lib && cd /var/tmp/lt_git_m07_inc2_lib && git config user.name SecLib && git config user.email seclib@local && printf 'v1\\n' > sec.txt && git add sec.txt && git commit -qm 'seclib: v1' && git init -q -b main /var/tmp/lt_git_m07_inc2 && cd /var/tmp/lt_git_m07_inc2 && git config user.name SecOps && git config user.email secops@local && git config --local credential.helper store && git remote add origin https://deploy:ghp_LEAKEDTOKEN999@git.local/sec-app.git && printf 'app\\n' > app.txt && git add app.txt && git commit -qm 'init: app' && git -c protocol.file.allow=always submodule add -q /var/tmp/lt_git_m07_inc2_lib vendor/sec-lib && git commit -qm 'chore: add sec-lib' && cd /var/tmp/lt_git_m07_inc2/vendor/sec-lib && git config user.name SecLib && git config user.email seclib@local && printf 'v2-patch\\n' >> sec.txt && git add sec.txt && git commit -qm 'seclib: security patch v2'",
+        "command": "cd /var/tmp/lt_git_m07_inc2 && git config --local --replace-all credential.helper 'cache --timeout=900' && git remote set-url origin https://git.local/sec-app.git && git config --local gpg.format ssh && git config --local user.signingkey /var/tmp/lt_git_m07_inc2_keys/sign_ed25519.pub && git config --local gpg.ssh.allowedSignersFile /var/tmp/lt_git_m07_inc2_keys/allowed_signers && git config --local commit.gpgsign true && git add vendor/sec-lib && git commit -S -qm 'security: pin vendor/sec-lib v2 and harden repo'",
+        "verifyCommand": "cd /var/tmp/lt_git_m07_inc2 && ! git config --local --get-all credential.helper | grep -qx 'store' && git config --local --get-all credential.helper | grep -q 'cache' && ! git remote get-url origin | grep -q '@' && git config --local gpg.format | grep -qx 'ssh' && git config --local commit.gpgsign | grep -qx 'true' && git verify-commit HEAD >/dev/null 2>&1 && git ls-tree HEAD vendor/sec-lib | grep -q '^160000 commit ' && test -z \"$(git status --porcelain)\" && echo INCIDENT2_SECURED",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Plaintext `store` ဖယ်ရှားခြင်း၊ `origin` URL မှ token ဖြုတ်ခြင်း၊ SSH signing ဖွင့်ခြင်း၊ နှင့် `vendor/sec-lib` gitlink drift ကို signed commit ဖြင့် pin လုပ်ခြင်းပြီးမှ `INCIDENT2_SECURED` ရမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT2_SECURED",
+            "hintMy": "Credential helper (`cache`, no `store`), token-free `origin` URL, verified SSH `HEAD` signature, နှင့် clean `160000` gitlink အားလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT2_SECURED",
+          "failHintMy": "စစ်ဆေးပါ- (1) `git config --local --get-all credential.helper` တွင် `store` မပါဘဲ `cache` ဖြစ်ရမည်၊ (2) `git remote get-url origin` တွင် `@` မပါရ၊ (3) `git verify-commit HEAD` pass ဖြစ်ရမည်၊ (4) `git status --porcelain` သန့်နေရမည်။",
+          "passTraceMy": "Gate pass — plaintext credential store နှင့် token-in-URL ကို ဖယ်ရှားပြီး SSH signing + exact `160000` submodule SHA pin ဖြင့် production security baseline ကို ပြန်လည်တည်ဆောက်နိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.git.tools-incident-security",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_git_m07_inc2 /var/tmp/lt_git_m07_inc2_lib /var/tmp/lt_git_m07_inc2_keys"
+        ],
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI 2.43+ / OpenSSH)",
+        "beyondBook": true
       }
     ]
   }

@@ -1,119 +1,84 @@
 [
   {
-    "id": "trace.git.tools-stash",
-    "command": "git stash push -u -m 'wip: app.conf' && git stash list && git stash apply stash@{0}",
+    "id": "trace.git.tools-stash-clean",
+    "command": "git stash push -u -m 'wip: app.conf' -- app.conf wip-notes.txt && git clean -nd && git clean -fd && git stash apply stash@{0}",
     "sectionRef": "G.7.2",
     "steps": [
       {
         "layer": "shell",
-        "whatMy": "`git stash push -u` သည် tracked change နှင့် untracked file များကို ဖမ်းယူပြီး stash object များ ဖန်တီးသည်။",
-        "whyMy": "Working tree ကို သန့်ရှင်းစေပြီး branch ကူးရန် အသင့်ဖြစ်စေရန်။",
-        "verifyWith": "git status --porcelain && git stash list",
+        "whatMy": "`git stash push -u -- <paths>` သည် သတ်မှတ်ထားသော tracked change နှင့် untracked WIP file များကို `refs/stash` stack ထဲ သိမ်းသည်။",
+        "whyMy": "Working tree ထဲက build artifact များကို ရှင်းနေစဉ် အလုပ်လုပ်နေဆဲ WIP မပျောက်စေရန်။",
+        "verifyWith": "git stash list && git status --porcelain",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "Stash entry ကို `refs/stash` stack ထဲ သိမ်းပြီး message ဖြင့် မှတ်တမ်းတင်သည်။",
-        "whyMy": "နောက်မှ ဘယ် WIP လဲ ခွဲခြားနိုင်ရန်။",
-        "verifyWith": "git stash list",
+        "whatMy": "`git clean -nd` ဖြင့် dry-run ကြိုစစ်ပြီး `-x` မပါသော `git clean -fd` ဖြင့် untracked `build/` ကိုသာ ဖျက်သည်။",
+        "whyMy": "Ignored ဖြစ်နေသော `.env` ကဲ့သို့ local secret/config ဖိုင်များ မတော်တဆ မပျက်စီးစေရန်။",
+        "verifyWith": "git clean -nd && test -f .env && echo env-safe",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "`git stash apply` သည် stash entry ကို မဖျက်ဘဲ working tree ထဲ ပြန်ယူသည်။",
-        "whyMy": "Conflict ဖြစ်ပါက stash entry ကို ချန်ထားပြီး ပြန်ကယ်နိုင်ရန်။",
-        "verifyWith": "git stash list && git diff",
+        "whatMy": "`git stash apply stash@{0}` သည် stash entry ကို မဖျက်ဘဲ WIP ကို ပြန်ယူပြီး atomic commit အဖြစ် သိမ်းသည်။",
+        "whyMy": "Conflict ဖြစ်ပါက stash stack မှ ပြန်ကယ်နိုင်ပြီး နောက်အဆင့်များအတွက် သန့်ရှင်းသော repo state ကျန်ရှိစေရန်။",
+        "verifyWith": "git stash list && git log --oneline -2",
         "beyondBook": false
       }
     ]
   },
   {
-    "id": "trace.git.tools-clean",
-    "command": "git clean -nd && git clean -fd",
-    "sectionRef": "G.7.2",
+    "id": "trace.git.tools-ssh-signing",
+    "command": "git config --local gpg.format ssh && git config --local gpg.ssh.allowedSignersFile <file> && git commit -S && git tag -s v1.0.0 && git verify-commit HEAD && git verify-tag v1.0.0",
+    "sectionRef": "G.7.3",
     "steps": [
       {
-        "layer": "shell",
-        "whatMy": "`git clean -n` သည် ဖျက်မည့် untracked path များကို အမှန်တကယ် မဖျက်ဘဲ စာရင်းပြသည်။",
-        "whyMy": "Destructive clean မလုပ်ခင် ဘာပျောက်မလဲ ကြိုသိရန်။",
-        "verifyWith": "git clean -nd",
-        "beyondBook": false
+        "layer": "user",
+        "whatMy": "`gpg.format=ssh` နှင့် `user.signingkey` ကို repo-local သတ်မှတ်၍ ED25519 SSH key ဖြင့် commit/tag signing ဖွင့်သည်။",
+        "whyMy": "Host `~/.gitconfig` ကို မထိဘဲ GPG keyring ရှုပ်ထွေးမှုမရှိသည့် modern cryptographic provenance ကို သုံးရန်။",
+        "verifyWith": "git config --local --get-regexp '^(gpg\\.|user\\.signingkey|commit\\.gpgsign)'",
+        "beyondBook": true
       },
       {
         "layer": "user",
-        "whatMy": "`git clean -fd` သည် untracked file နှင့် directory များကို ဖျက်သည်။ `-x` မပါလျှင် ignored file များ ကျန်သည်။",
-        "whyMy": "Build artifact များကို ရှင်းပြီး `.env` ကဲ့သို့ local config ကို မထိခိုက်စေရန်။",
-        "verifyWith": "git status --porcelain && test -f .env && echo ignored-file-kept",
-        "beyondBook": false
+        "whatMy": "`git commit -S` နှင့် `git tag -s` သည် object header ထဲတွင် `BEGIN SSH SIGNATURE` block ကို ထည့်သွင်းသည်။",
+        "whyMy": "Author header အတုလုပ်ခြင်း (spoofing) နှင့် tamper လုပ်ခြင်းကို cryptographic အနေဖြင့် တားဆီးရန်။",
+        "verifyWith": "git cat-file -p HEAD && git cat-file -p v1.0.0",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git verify-commit HEAD` နှင့် `git verify-tag v1.0.0` သည် `gpg.ssh.allowedSignersFile` trust list နှင့် ကိုက်ညီကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Signature ရှိရုံမျှမက ယုံကြည်ရသော principal key ဖြင့် ထိုးထားကြောင်း အတည်ပြုရန်။",
+        "verifyWith": "git verify-commit HEAD && git verify-tag v1.0.0",
+        "beyondBook": true
       }
     ]
   },
   {
-    "id": "trace.git.tools-reflog",
-    "command": "git reflog --format='%H %gs' && git branch rescue <sha>",
-    "sectionRef": "G.7.5",
+    "id": "trace.git.tools-submodule",
+    "command": "git -c protocol.file.allow=always submodule add <url> vendor/lib && git commit && git ls-tree HEAD vendor/lib",
+    "sectionRef": "G.7.8",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "`git reflog` သည် HEAD ရွေ့ခဲ့သည့် မှတ်တမ်းကို ပြပြီး ပျောက်သွားသော commit SHA ကို ရှာနိုင်စေသည်။",
-        "whyMy": "Reset သို့မဟုတ် checkout ကြောင့် လမ်းပျောက်သွားသော commit ကို ပြန်ကယ်ရန်။",
-        "verifyWith": "git reflog --format='%H %gs'",
+        "whatMy": "`git submodule add` သည် child repo ကို clone လုပ်ပြီး parent tree ထဲတွင် mode `160000` gitlink SHA ကို မှတ်သည်။",
+        "whyMy": "Dependency ၏ exact commit snapshot ကို mutable branch မဟုတ်ဘဲ immutable SHA ဖြင့် pin လုပ်ရန်။",
+        "verifyWith": "git ls-tree HEAD vendor/lib",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "ရှာတွေ့သော SHA ကို `git cat-file -t` ဖြင့် object type စစ်ပြီး branch အသစ်ဖြင့် ညွှန်သည်။",
-        "whyMy": "Unreachable commit ကို ref အသစ်ဖြင့် ပြန်ချိတ်ကာ garbage collection မှ ကာကွယ်ရန်။",
-        "verifyWith": "git cat-file -t <sha> && git log --oneline rescue -3",
-        "beyondBook": false
-      }
-    ]
-  },
-  {
-    "id": "trace.git.tools-bisect",
-    "command": "git bisect start && git bisect bad HEAD && git bisect good <good> && git bisect run ./test.sh",
-    "sectionRef": "G.7.7",
-    "steps": [
-      {
-        "layer": "shell",
-        "whatMy": "Bisect သည် good နှင့် bad အကြား commit အလယ်ကို checkout ပြီး စမ်းသပ်ရန် ပြင်ဆင်သည်။",
-        "whyMy": "Commit တစ်ခုချင်း လိုက်စမ်းခြင်းထက် binary search ဖြင့် လျင်မြန်စွာ ကျဉ်းရန်။",
-        "verifyWith": "git bisect visualize",
+        "whatMy": "`.gitmodules` တွင် URL နှင့် path mapping ကို သိမ်းပြီး `-c protocol.file.allow=always` ကို ထို command တစ်ခုတည်းအတွက်သာ ကန့်သတ်သုံးသည်။",
+        "whyMy": "CVE-2022-39253 မှ ကာကွယ်ရန် global config တွင် `file://` transport ကို အမြဲမဖွင့်ထားစေရန်။",
+        "verifyWith": "cat .gitmodules && git submodule status",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "`git bisect run` သည် test script ၏ exit code ကို good/bad အဖြစ် အနက်ဖွင့်ပြီး ပထမဆုံး bad commit ကို ရှာသည်။",
-        "whyMy": "Regression စဝင်သည့် commit ကို အထောက်အထားနှင့် ခြေရာခံရန်။",
-        "verifyWith": "git bisect run ./test.sh && git show --stat <first-bad>",
-        "beyondBook": false
-      },
-      {
-        "layer": "user",
-        "whatMy": "`git bisect reset` သည် မူလ branch နှင့် HEAD ကို ပြန်ညှိသည်။",
-        "whyMy": "Bisect state ကို ရှင်းပြီး ပုံမှန် workflow သို့ ပြန်ရန်။",
-        "verifyWith": "git status && git bisect reset",
-        "beyondBook": false
-      }
-    ]
-  },
-  {
-    "id": "trace.git.tools-cherry-pick",
-    "command": "git switch release && git cherry-pick -x main",
-    "sectionRef": "G.7.7",
-    "steps": [
-      {
-        "layer": "user",
-        "whatMy": "`git cherry-pick` သည် target commit ၏ change ကို လက်ရှိ HEAD ပေါ်တွင် commit အသစ်အဖြစ် ပြန်ဖန်တီးသည်။",
-        "whyMy": "Main ရဲ့ hotfix ကို release branch သို့ history အပြည့် မရောဘဲ ကူးရန်။",
-        "verifyWith": "git log --oneline -3",
-        "beyondBook": false
-      },
-      {
-        "layer": "user",
-        "whatMy": "`-x` သည် မူရင်း commit SHA ကို commit message ထဲ `(cherry picked from commit ...)` အဖြစ် ထည့်သည်။",
-        "whyMy": "Backport ရဲ့ ဇာစ်မြစ်ကို audit trail အဖြစ် ချန်ထားရန်။",
-        "verifyWith": "git log -1 --format=%B",
+        "whatMy": "`commit.gpgsign=true` ဖွင့်ထားသဖြင့် submodule pin commit ကိုယ်တိုင် SSH signature ပါဝင်သည်။",
+        "whyMy": "Dependency SHA အပြောင်းအလဲတိုင်းတွင် cryptographic audit provenance ရှိစေရန်။",
+        "verifyWith": "git verify-commit HEAD",
         "beyondBook": false
       }
     ]
@@ -125,52 +90,80 @@
     "steps": [
       {
         "layer": "shell",
-        "whatMy": "`git bundle create --all` သည် refs နှင့် objects များကို pack format ဖိုင်တစ်ခုအဖြစ် ထုတ်သည်။",
-        "whyMy": "Network မရသော သို့မဟုတ် air-gapped နေရာသို့ repo ပို့ရန်။",
+        "whatMy": "`git bundle create --all` သည် branches, tags, နှင့် objects အားလုံးကို packfile format ဖိုင်တစ်ခုတည်းအဖြစ် ထုတ်သည်။",
+        "whyMy": "Network မရသော air-gapped site သို့ release tag နှင့် gitlink history အပြည့်အစုံ ပို့ရန်။",
         "verifyWith": "git bundle list-heads repo.bundle",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "`git bundle verify` သည် bundle ဖတ်ရန် လိုအပ်သော prerequisite object များ ရှိမရှိ စစ်သည်။",
-        "whyMy": "ဖိုင်ပျက်စီးခြင်း သို့မဟုတ် base commit မရှိခြင်းကို ကြိုတင်ဖမ်းရန်။",
+        "whatMy": "`git bundle verify` သည် bundle ၏ integrity နှင့် prerequisite commit များ ပြည့်စုံကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "ဖိုင်ပျက်စီးခြင်း သို့မဟုတ် incremental bundle တွင် base commit ပျောက်နေခြင်းကို ကြိုတင်ဖမ်းရန်။",
         "verifyWith": "git bundle verify repo.bundle",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "`git clone repo.bundle` သည် bundle ကို remote အဖြစ် ဖတ်ပြီး repository အသစ် ဖန်တီးသည်။",
-        "whyMy": "Offline လက်ခံဘက်တွင် မူရင်း history အတိုင်း ပြန်လည်တည်ဆောက်ရန်။",
-        "verifyWith": "git log --oneline -3",
+        "whatMy": "`git clone repo.bundle` ဖြင့် repo အသစ် ပြန်တည်ဆောက်ပြီး tag နှင့် gitlink ကို စစ်ဆေးကာ sandbox ကို teardown လုပ်သည်။",
+        "whyMy": "Offline recovery မှန်ကန်ကြောင်း သက်သေပြပြီး `/var/tmp` တွင် ကျန်ရှိသော ဖိုင်များ ရှင်းလင်းရန်။",
+        "verifyWith": "git tag -l && git ls-tree HEAD vendor/lib",
         "beyondBook": false
       }
     ]
   },
   {
-    "id": "trace.git.tools-submodule",
-    "command": "git submodule add <url> vendor/lib && git submodule update --init --recursive && git ls-tree HEAD vendor/lib",
-    "sectionRef": "G.7.8",
+    "id": "trace.git.tools-incident-recovery",
+    "command": "git reflog && git branch rescue <sha> && git bisect run <test> && git bisect reset && git revert <bad> && git cherry-pick -x hotfix/auth",
+    "sectionRef": "G.7.7",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "`git submodule add` သည် child repo ကို clone လုပ်ပြီး parent tree ထဲတွင် gitlink SHA ကို မှတ်သည်။",
-        "whyMy": "Dependency ၏ exact commit ကို pin လုပ်ရန်။",
-        "verifyWith": "git ls-tree HEAD vendor/lib",
+        "whatMy": "`git reflog --format='%H %gs'` မှ `reset --hard` ကြောင့် ပျောက်သွားသော `keep-audit` commit SHA ကို ရှာပြီး `rescue` branch ဖြင့် ပြန်ချိတ်သည်။",
+        "whyMy": "Unreachable commit ကို garbage collection မဖျက်မီ named ref အသစ်ဖြင့် ဘေးကင်းစွာ ပြန်ကယ်ရန်။",
+        "verifyWith": "git show rescue:audit.txt",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`release-1.x` တွင် `git bisect run` ဖြင့် `BAD_TIMEOUT=0` စဝင်သည့် first bad commit ကို O(log N) binary search ရှာပြီး `refs/bisect/bad` SHA ကို မှတ်ကာ `git bisect reset` လုပ်သည်။",
+        "whyMy": "Commit တစ်ခုချင်း လက်ဖြင့် မစစ်ဘဲ regression root cause ကို တိကျစွာ ဖော်ထုတ်ပြီး bisect state ကို ပြန်ရှင်းရန်။",
+        "verifyWith": "test ! -f .git/BISECT_START && git show \"$(cat first-bad.sha)\"",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "`.gitmodules` တွင် URL နှင့် path mapping ကို သိမ်းပြီး local `.git/config` တွင် submodule config ထည့်သည်။",
-        "whyMy": "Clone လုပ်သူတိုင်း မှန်ကန်သော source မှ ဖြည့်နိုင်ရန်။",
-        "verifyWith": "cat .gitmodules && git config --get-regexp '^submodule\\.'",
+        "whatMy": "Shared `release-1.x` history ကို မဖျက်ဘဲ `git revert` ဖြင့် regression ကို ပြန်နုတ်ပြီး `git cherry-pick -x hotfix/auth` ဖြင့် security fix ကို provenance ပါ backport လုပ်သည်။",
+        "whyMy": "Shared release branch တွင် force-push မလိုဘဲ reversible fix နှင့် audit trail နှစ်ခုလုံး ထိန်းသိမ်းရန်။",
+        "verifyWith": "git log release-1.x --oneline -3 && git log release-1.x -1 --format=%B",
         "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.tools-incident-security",
+    "command": "git config --local --replace-all credential.helper 'cache --timeout=900' && git remote set-url origin <clean-url> && git config --local gpg.format ssh && git add vendor/sec-lib && git commit -S",
+    "sectionRef": "G.7.10",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Plaintext `credential.helper=store` ကို memory-only `cache --timeout=900` သို့ အစားထိုးပြီး `origin` remote URL ထဲမှ leaked token ကို ဖယ်ရှားသည်။",
+        "whyMy": "`~/.git-credentials` နှင့် `.git/config` တွင် plaintext credentials ကျန်နေခြင်းကို ပိတ်ဆို့ရန် (production တွင် leaked token ကိုလည်း ချက်ချင်း revoke လုပ်ရသည်)။",
+        "verifyWith": "git config --local --get-all credential.helper && git remote -v",
+        "beyondBook": true
       },
       {
         "layer": "user",
-        "whatMy": "`git submodule update --init --recursive` သည် parent က pin ထားသော SHA သို့ child working tree ကို ချိန်ညှိသည်။",
-        "whyMy": "CI နှင့် fresh clone တွင် submodule content ပြည့်စုံစေရန်။",
-        "verifyWith": "git submodule status",
-        "beyondBook": false
+        "whatMy": "Local repo တွင် `gpg.format=ssh`, `user.signingkey`, `gpg.ssh.allowedSignersFile`, နှင့် `commit.gpgsign=true` ကို ဖွင့်လှစ်သည်။",
+        "whyMy": "နောက်ထပ် commit အားလုံးကို cryptographic provenance ဖြင့် အတည်ပြုနိုင်စေရန်။",
+        "verifyWith": "git config --local --get-regexp '^(gpg\\.|commit\\.gpgsign)'",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "Pointer drift ဖြစ်နေသော `vendor/sec-lib` gitlink ကို stage လုပ်ပြီး SSH-signed commit ဖြင့် exact `160000` SHA pin လုပ်သည်။",
+        "whyMy": "Submodule security patch v2 ကို parent repo တွင် reproducibility နှင့် verified signature နှစ်ခုလုံးဖြင့် lock ချရန်။",
+        "verifyWith": "git verify-commit HEAD && git ls-tree HEAD vendor/sec-lib && git status --porcelain",
+        "beyondBook": true
       }
     ]
   }
