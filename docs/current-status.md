@@ -28,9 +28,9 @@
 - G.2 Git Basics — ✅ commit `33c417b` (cold-review & hardened `16b9c85`: 2,792 words, 13 H3, 8 tooltips, 3 labs / 6 steps, 7 quizzes)
 - G.3 Branching — ✅ commit `44f9c71` (cold-review & hardened `83092f7`: 1,711 words, 11 H3, 8 tooltips, 3 labs / 7 steps, 7 quizzes)
 - G.4 Git on the Server — ✅ commit `1a195d2` (cold-review & hardened `22e7bee`: 2,737 words, 13 H3, 7 tooltips, 2 labs / 6 steps, 8 quizzes)
-- G.5 Distributed Git — ✅ commit `e10afda`
-- G.6 GitHub — ✅ commit `e17fb56`
-- G.7 Git Tools — ✅ commit `239a20a` (2,503 words, 13 H3, 3 labs / 7 steps, 8 quizzes)
+- G.5 Distributed Git — ✅ commit `e10afda` (cold-review & hardened `0cc75ea`: 2,283 words, 13 H3, 9 tooltips, 3 labs / 6 steps, 8 quizzes)
+- G.6 GitHub — ✅ commit `e17fb56` (cold-review & hardened `d0bcc7d`: 2,072 words, 9 H3, 9 tooltips, 3 labs / 6 steps, 7 quizzes)
+- G.7 Git Tools — ✅ commit `239a20a` (cold-review & hardened `71675a1`: 3,198 words, 14 H3, 13 tooltips, 3 labs / 6 steps, 10 quizzes)
 - G.8 Customizing Git — ✅ commit `52027dc` (2,948 words, 7 H3, 8 tooltips, 3 labs / 8 steps, 9 quizzes)
 - G.9 Git and Other Systems — ✅ commit `12420f4` (3,164 words, 9 H3, 14 tooltips, 3 labs / 8 steps, 9 quizzes)
 - G.10 Git Internals — ✅ commit `53fa682` (3,783 words, 13 H3, 15 tooltips, 4 labs / 10 steps, 10 quizzes)
