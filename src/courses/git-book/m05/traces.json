@@ -1,22 +1,92 @@
 [
   {
-    "id": "trace.git.patch",
-    "command": "git format-patch -1 --stdout && git am 0001-fix.patch",
-    "sectionRef": "G.5",
+    "id": "trace.git.g5.fork-patch",
+    "command": "git fetch upstream && git switch -c feat/rate-limit upstream/main && git format-patch -M upstream/main && git request-pull upstream/main origin feat/rate-limit",
+    "sectionRef": "G.5.4",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "`git format-patch` သည် commit diff, author, date, message ကို mbox patch ဖိုင်အဖြစ် ထုတ်သည်။",
-        "whyMy": "Mail/PR မပါဘဲ contribution ပို့ရန်။",
-        "verifyWith": "head -n 20 0001-fix.patch",
+        "whatMy": "`git fetch upstream` သည် canonical repo မှ latest objects နှင့် remote-tracking refs (`refs/remotes/upstream/*`) ကိုသာ ဆွဲယူပြီး working tree ကို မထိပါ။",
+        "whyMy": "Blind merge မဖြစ်စေဘဲ topic branch အသစ်ကို နောက်ဆုံး `upstream/main` ပေါ်မှ သန့်ရှင်းစွာ စတင်နိုင်ရန်။",
+        "verifyWith": "git branch -vv && git remote -v",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "`git am` သည် patch ဖိုင်ကို ဖတ်ပြီး commit အဖြစ် apply လုပ်သည်။",
-        "whyMy": "Maintainer က contributor commit ကို history ထဲ ထည့်ရန်။",
-        "verifyWith": "git log --oneline -1",
+        "whatMy": "`git diff --staged --check` သည် trailing spaces, mixed indentation နှင့် leftover conflict markers များကို commit မတိုင်မီ စစ်ဆေးပေးသည်။",
+        "whyMy": "Distributed code review diff နှင့် `git am` patch apply တို့ကို whitespace noise မပါဘဲ သန့်ရှင်းစေရန်။",
+        "verifyWith": "git diff --staged --check",
         "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git format-patch -M` သည် `upstream/main..HEAD` အတွင်းရှိ commit တစ်ခုစီကို RFC-2822 email header (`From:`, `Date:`, `Subject:`) + unified diff ပါသော mbox ဖိုင်အဖြစ် ထုတ်ပေးသည်။",
+        "whyMy": "Mailing-list/OSS သို့မဟုတ် offline workflow များတွင် commit metadata မပျောက်ဘဲ patch series ပို့ဆောင်နိုင်ရန်။",
+        "verifyWith": "head -n 20 patches/0001-*.patch",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git request-pull` သည် base commit SHA, pull URL, branch, commit စာရင်းနှင့် diffstat ကို စုစည်းထားသော maintainer summary ထုတ်ပေးပြီး `git cherry-pick -x` သည် hotfix backport provenance ကို မှတ်တမ်းတင်သည်။",
+        "whyMy": "Maintainer က ဘယ် repo/branch မှ ဘာပြောင်းလဲချက်တွေ pull ရမည်ကို တိကျစွာ သိရှိနိုင်ရန်။",
+        "verifyWith": "git log -1 --pretty=%B",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.g5.maintainer-am",
+    "command": "git apply --check 0001.patch && git am -3 0001.patch && git diff main...contrib/rate-limit && git log --pretty=fuller -1",
+    "sectionRef": "G.5.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`git apply --stat` နှင့် `git apply --check` သည် working tree ကို မပြောင်းလဲဘဲ patch ထိမည့်ဖိုင်များနှင့် clean apply ဖြစ်/မဖြစ်ကို all-or-nothing dry-run စစ်ပေးသည်။",
+        "whyMy": "မသန့်ရှင်းသော သို့မဟုတ် မယုံကြည်ရသော patch ကို repository ထဲ မသွင်းမီ ကြိုတင်စစ်ဆေးနိုင်ရန်။",
+        "verifyWith": "git apply --stat 0001.patch && git apply --check 0001.patch",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git am -3` သည် mbox patch ကို ဖတ်၍ commit object အသစ်ဖန်တီးပြီး direct patch fail လျှင် index blob SHA မှ base tree ပြန်ဆောက်ကာ 3-way merge fallback ကြိုးစားပေးသည်။",
+        "whyMy": "Author/AuthorDate မူရင်းအချက်အလက်ကို ထိန်းသိမ်းပြီး diverged branch များပေါ်တွင် conflict ဖြေရှင်းရ ပိုလွယ်စေရန်။",
+        "verifyWith": "git log --pretty=fuller -1",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git diff main...contrib/rate-limit` (triple-dot) သည် `git merge-base main contrib/rate-limit` မှစ၍ topic branch က အသစ်ထည့်သွင်းသော diff ကိုသာ ပြသသည်။",
+        "whyMy": "`main` ရှေ့တိုးသွားချိန် 2-dot `git diff main` ကဲ့သို့ မဆိုင်သော deletions များ မှားမပြဘဲ တကယ့် contribution ကိုသာ တိကျစွာ review လုပ်နိုင်ရန်။",
+        "verifyWith": "git merge-base main contrib/rate-limit && git diff main...contrib/rate-limit",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.g5.signed-release",
+    "command": "git fetch <url> <branch> && git diff main...FETCH_HEAD && git tag -s v1.1.0 -m 'Release v1.1.0' && git tag -v v1.1.0 && git shortlog -sn --no-merges",
+    "sectionRef": "G.5.8",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`git fetch <url> <branch>` သည် untrusted external branch ကို `.git/FETCH_HEAD` သို့သာ ဆွဲယူပြီး `main` သို့ auto-merge မလုပ်ပါ။",
+        "whyMy": "Blind `git pull` ကြောင့် malicious code သို့ spoofed commits များ `main` ထဲ မတော်တဆ ဝင်ရောက်ခြင်းကို တားဆီးရန်။",
+        "verifyWith": "git log --show-signature --stat main..FETCH_HEAD && git diff main...FETCH_HEAD",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`gpg.format=ssh` နှင့် `git tag -s` သည် annotated tag object ထဲသို့ Ed25519 private key ဖြင့် cryptographic SSH signature ထည့်သွင်းပေးသည်။",
+        "whyMy": "Plaintext `Author`/`Tagger` spoofing ကို ကာကွယ်ပြီး release tag သည် တရားဝင် Maintainer ထံမှ လာကြောင်း သက်သေပြနိုင်ရန်။",
+        "verifyWith": "git tag -v v1.1.0 && git log --show-signature -1",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git tag -v` သည် `gpg.ssh.allowedSignersFile` ရှိ trusted public key (`namespaces=\"git\"`) နှင့် tag signature ကို တိုက်ဆိုင်စစ်ဆေးပြီး `git archive` နှင့် `git shortlog -sn --no-merges` ဖြင့် release artifacts များ ထုတ်ပေးသည်။",
+        "whyMy": "Downstream users နှင့် CI/CD pipelines များက release tarball နှင့် changelog ၏ authenticity ကို အလိုအလျောက် verify လုပ်နိုင်ရန်။",
+        "verifyWith": "git describe --always && git shortlog -sn --no-merges v1.0.0..v1.1.0",
+        "beyondBook": true
       }
     ]
   }
