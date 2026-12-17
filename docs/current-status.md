@@ -7,7 +7,7 @@
 | Course | Status | Chapters | Exams |
 |---|---|---|---|
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
-| Git | **legacy — in progress** | G.1–G.10 done (10/10); exams next | 3 exams still 2 milestones |
+| Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
 | Docker, CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -39,12 +39,12 @@
 
 ## Next step
 
-**Git Practical Exams** (`src/courses/git-book/exams.json`) — rebuild all 3 Git exams to ≥3 milestones, ≥2 gates per milestone, ≥100 pts, covering ≥80% of G.1–G.10 across all three level bands; then flip `src/curriculum/git.json` to `migrated`.
+**03. Docker** — run `scripts/workflows/course-batch.py` (`docs/blueprints/docker.md` + 3–4 chapters per parallel batch with 2-Part Practical Labs & Security-by-Default).
 
 ## Open issues
 
-- Git exams are still 2-milestone legacy files (`src/courses/git-book/exams.json`).
-- Do not touch migrated Linux content without a separate task.
+- Do not regress migrated courses (`linux`, `git`).
+- Courses 03–10 (`docker`, `cicd`, `aws`, `iac`, `k8s`, `sre`, `go`, `capstone`) remain `legacy` pending migration one course at a time.
 
 ## Validation commands
 

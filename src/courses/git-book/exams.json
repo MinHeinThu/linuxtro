@@ -1,248 +1,424 @@
 [
   {
-    "durationMinutes": 40,
-    "passPercent": 70,
-    "targetDistro": "Rocky Linux 9 / Ubuntu 24.04 disposable VM",
     "id": "git-pex-01",
     "code": "GIT-PEX-01",
     "courseId": "git",
-    "titleMy": "Reflog Recovery နှင့် Audit-Safe Rollback",
-    "titleEn": "Reflog recovery & audit-safe rollback",
-    "overviewMy": "Branch မှ ပျောက်သွားသော commit ကို reflog ဖြင့် ပြန်ယူပြီး မကောင်းသော commit ကို history မဖျက်ဘဲ revert လုပ်ပါ။",
-    "brokenStateMy": "`main` မှ detach ဖြစ်နေစဉ် ရေးခဲ့သော `feat: app v2 lost from branch` commit သည် branch ပေါ်မရောက်ဘဲ dangling ဖြစ်နေသည်။ ထို့အပြင် အန္တရာယ်ရှိ script တစ်ခု commit ဖြစ်နေသည်။",
-    "setupCmd": "mkdir -p /var/tmp/lt_git_pex01 && cd /var/tmp/lt_git_pex01 && rm -rf repo && git init -q -b main repo && cd repo && git config user.name Exam && git config user.email exam@linuxtro.local && printf 'v1\\n' > app.txt && git add . && git commit -qm 'feat: app v1' && git checkout -q --detach HEAD && printf 'v2\\n' > app.txt && git add . && git commit -qm 'feat: app v2 lost from branch' && git checkout -q main",
+    "level": "Beginner",
+    "chapterRefs": ["G.1", "G.2", "G.3", "G.7"],
+    "roleTags": ["linux-sysadmin", "devops", "cloud", "sre"],
+    "durationMinutes": 45,
+    "passPercent": 70,
+    "targetDistro": "Rocky Linux 9/10 / Ubuntu 24.04 disposable VM",
+    "titleMy": "Core Repo Hygiene, Reflog Recovery & Audit-Safe Rollback",
+    "titleEn": "Core Repo Hygiene, Reflog Recovery & Audit-Safe Rollback",
+    "overviewMy": "Performance-based Git fundamentals exam covering repo-local configuration, untracking committed secrets cleanly, recovering detached commits from reflog, and performing an audit-safe rollback without rewriting shared history.",
+    "brokenStateMy": "A repository at /var/tmp/lt_git_pex01/repo has a tracked .env secret file with no .gitignore, a detached commit ('feat: app v2 lost from branch') orphaned outside main, and an unsafe script commit staged for rollback.",
+    "setupCmd": "rm -rf /var/tmp/lt_git_pex01 && mkdir -p /var/tmp/lt_git_pex01 && cd /var/tmp/lt_git_pex01 && git init -q -b main repo && cd repo && git config user.name Exam && git config user.email exam@linuxtro.local && printf 'API_KEY=local-dev-secret\\n' > .env && printf 'v1\\n' > app.txt && git add .env app.txt && git commit -qm 'feat: app v1' && git checkout -q --detach HEAD && printf 'v2\\n' > app.txt && git add app.txt && git commit -qm 'feat: app v2 lost from branch' && git checkout -q main",
+    "safetyNoteMy": "Runs strictly inside isolated /var/tmp/lt_git_pex01 without modifying global Git config or real repositories.",
     "milestones": [
       {
+        "id": "GIT01-M1",
+        "titleMy": "Untrack Secret File & Protect via .gitignore",
+        "objectiveMy": "Remove .env from Git index tracking while keeping the file on disk, add an exact '.env' rule to .gitignore, and commit both changes to main.",
+        "brokenStateMy": ".env is currently tracked by Git and no .gitignore rule exists to prevent re-adding it.",
+        "chapterRefs": ["G.1", "G.2"],
+        "roleOutcomeMy": "Stop credential leakage from Git index without breaking local runtime files.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "GIT01-M1",
-        "titleMy": "Dangling commit ကို ပြန်ယူပါ",
-        "objectiveMy": "`git reflog` မှ `feat: app v2 lost from branch` ကို ရှာပြီး `main` ထိပ် commit အဖြစ် ပြန်ရောက်စေပါ။ History rewrite မလိုပါ။",
-        "brokenStateMy": "`main` တွင် `feat: app v1` သာ ရှိပြီး v2 commit သည် branch ပြင်ပတွင် ကျန်နေသည်။",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_git_pex01/repo && git log --oneline -1",
+        "verifyCmd": "cd /var/tmp/lt_git_pex01/repo && printf 'tracked_env='; git ls-files .env | wc -l | tr -d ' ' && printf 'disk_env='; test -f .env && echo yes || echo no && printf 'ignore_rule='; grep -c '^\\.env$' .gitignore 2>/dev/null || echo 0 && git status --porcelain",
         "gates": [
           {
             "id": "GIT01-M1-G1",
             "kind": "contains",
-            "value": "feat: app v2 lost from branch",
-            "labelMy": "recovered commit message",
-            "failHintMy": "main ထိပ် commit တွင် lost commit message မတွေ့ရသေးပါ။ reflog ကို ပြန်စစ်ပါ။",
-            "passTraceMy": "Lost commit သည် main ထိပ်သို့ ပြန်ရောက်လာသည်။"
+            "value": "tracked_env=0",
+            "labelMy": ".env removed from Git tracking",
+            "failHintMy": ".env is still tracked in the Git index.",
+            "passTraceMy": ".env is no longer tracked by Git."
           },
           {
             "id": "GIT01-M1-G2",
-            "kind": "regex",
-            "value": "^[0-9a-f]{7,40} feat: app v2 lost from branch$",
-            "labelMy": "commit object identity",
-            "failHintMy": "Output သည် `<sha> <message>` ပုံစံ မဟုတ်သေးပါ။",
-            "passTraceMy": "Commit object အသစ်/ပြန်လည်ရရှိမှုကို hash ဖြင့် အတည်ပြုသည်။"
+            "kind": "contains",
+            "value": "disk_env=yes",
+            "labelMy": ".env preserved on local disk",
+            "failHintMy": ".env was deleted from the working tree instead of untracked from index only.",
+            "passTraceMy": ".env remains intact on disk for local runtime use."
+          },
+          {
+            "id": "GIT01-M1-G3",
+            "kind": "contains",
+            "value": "ignore_rule=1",
+            "labelMy": ".gitignore blocks .env",
+            "failHintMy": "Exact '.env' rule is missing from .gitignore.",
+            "passTraceMy": ".gitignore contains the exact '.env' ignore rule."
           }
         ],
-        "points": 40
+        "points": 30,
+        "cleanup": [],
+        "beyondBook": false
       },
       {
+        "id": "GIT01-M2",
+        "titleMy": "Recover Orphaned Detached Commit via Reflog",
+        "objectiveMy": "Locate the orphaned commit 'feat: app v2 lost from branch' in reflog and bring its change onto main so main's history contains that commit message and app.txt holds 'v2'.",
+        "brokenStateMy": "main does not contain the detached v2 commit, which exists only in Git reflog.",
+        "chapterRefs": ["G.3", "G.7"],
+        "roleOutcomeMy": "Recover accidentally detached work safely using Git reflog.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "GIT01-M2",
-        "titleMy": "အန္တရာယ်ရှိ commit ကို audit-safe ဖျက်ပါ",
-        "objectiveMy": "`chore: bad destructive script` commit ကို history မှ ဖျက်ပစ်ခြင်းမပြုဘဲ `git revert` ဖြင့် ပြန်ဖျက်ပါ။ ထို့နောက် `bad.sh` ဖိုင် မကျန်စေပါ။",
-        "brokenStateMy": "`bad.sh` ပါသော commit သည် main ထိပ်တွင် ရှိနေသည်။",
-        "setupCmd": "cd /var/tmp/lt_git_pex01/repo && printf 'echo unsafe\\n' > bad.sh && git add bad.sh && git commit -qm 'chore: bad destructive script'",
-        "verifyCmd": "cd /var/tmp/lt_git_pex01/repo && git log --oneline -2 && test ! -e bad.sh && echo AUDIT_SAFE",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_git_pex01/repo && git log --oneline -n 5 && printf 'app_content='; cat app.txt",
         "gates": [
           {
             "id": "GIT01-M2-G1",
             "kind": "contains",
-            "value": "Revert \"chore: bad destructive script\"",
-            "labelMy": "revert commit",
-            "failHintMy": "Revert commit မတွေ့ရသေးပါ။ `git revert HEAD --no-edit` ကို စဉ်းစားပါ။",
-            "passTraceMy": "History မဖျက်ဘဲ revert commit ဖြင့် ပြန်ဖျက်ထားသည်။"
+            "value": "feat: app v2 lost from branch",
+            "labelMy": "recovered commit present on main",
+            "failHintMy": "The detached commit 'feat: app v2 lost from branch' is not yet on main.",
+            "passTraceMy": "Lost commit has been recovered onto main."
           },
           {
             "id": "GIT01-M2-G2",
             "kind": "contains",
-            "value": "AUDIT_SAFE",
-            "labelMy": "working tree & file removal",
-            "failHintMy": "`bad.sh` ဖိုင် သို့မဟုတ် revert မပြီးသေးပါ။",
-            "passTraceMy": "Revert ပြီးနောက် bad.sh မကျန်တော့ဘဲ tree သန့်ရှင်းသည်။"
+            "value": "app_content=v2",
+            "labelMy": "app.txt reflects recovered v2 content",
+            "failHintMy": "app.txt does not contain 'v2'.",
+            "passTraceMy": "Working tree matches recovered v2 commit state."
           }
         ],
-        "points": 60
-      }
-    ],
-    "cleanup": [
-      "rm -rf /var/tmp/lt_git_pex01"
-    ]
-  },
-  {
-    "durationMinutes": 45,
-    "passPercent": 70,
-    "targetDistro": "Rocky Linux 9 / Ubuntu 24.04 disposable VM",
-    "id": "git-pex-02",
-    "code": "GIT-PEX-02",
-    "courseId": "git",
-    "titleMy": "Merge Conflict ဖြေရှင်းခြင်းနှင့် Secret-Blocking Hook",
-    "titleEn": "Merge conflict resolution & secret-blocking hook",
-    "overviewMy": "Conflict ဖြစ်နေသော merge ကို ဖြေရှင်းပြီး AWS key များကို commit မဖြစ်စေရန် pre-commit hook ကို ပြင်ဆင်ပါ။",
-    "brokenStateMy": "`feature` branch နှင့် `main` သည် `config.txt` တွင် conflict ဖြစ်နေသည်။ `.git/hooks/pre-commit` သည် executable မဟုတ်ဘဲ အမြဲ exit 1 လုပ်နေသည်။",
-    "setupCmd": "mkdir -p /var/tmp/lt_git_pex02 && cd /var/tmp/lt_git_pex02 && rm -rf repo && git init -q -b main repo && cd repo && git config user.name Exam && git config user.email exam@linuxtro.local && printf 'shared=main\\n' > config.txt && git add . && git commit -qm 'feat: base config' && git checkout -q -b feature && printf 'shared=feature\\nmode=fast\\n' > config.txt && git add . && git commit -qm 'feat: feature config' && git checkout -q main && printf 'shared=main\\nmode=safe\\n' > config.txt && git add . && git commit -qm 'fix: main config' && (git merge feature -m 'merge: feature' || true) && printf '#!/bin/sh\\nexit 1\\n' > .git/hooks/pre-commit && chmod -x .git/hooks/pre-commit",
-    "milestones": [
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
+      },
       {
+        "id": "GIT01-M3",
+        "titleMy": "Audit-Safe Rollback of Destructive Commit",
+        "objectiveMy": "Revert the commit 'chore: bad destructive script' without deleting it from history, ensuring bad.sh no longer exists in the working tree.",
+        "brokenStateMy": "A bad commit introducing bad.sh sits at the tip of main.",
+        "chapterRefs": ["G.2", "G.7"],
+        "roleOutcomeMy": "Roll back broken changes on shared branches while preserving an immutable audit trail.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
+        "setupCmd": "cd /var/tmp/lt_git_pex01/repo && printf 'echo unsafe\\n' > bad.sh && git add bad.sh && git commit -qm 'chore: bad destructive script'",
+        "verifyCmd": "cd /var/tmp/lt_git_pex01/repo && git log --oneline -n 2 && test ! -e bad.sh && echo AUDIT_SAFE",
+        "gates": [
+          {
+            "id": "GIT01-M3-G1",
+            "kind": "contains",
+            "value": "Revert \"chore: bad destructive script\"",
+            "labelMy": "revert commit recorded in history",
+            "failHintMy": "No revert commit for 'chore: bad destructive script' was found on main.",
+            "passTraceMy": "History preserves the original commit and records a clean revert commit."
+          },
+          {
+            "id": "GIT01-M3-G2",
+            "kind": "contains",
+            "value": "AUDIT_SAFE",
+            "labelMy": "bad.sh removed cleanly from working tree",
+            "failHintMy": "bad.sh still exists in the working tree.",
+            "passTraceMy": "bad.sh is gone and the working tree is clean."
+          }
+        ],
+        "points": 35,
         "cleanup": [],
-        "beyondBook": false,
+        "beyondBook": false
+      }
+    ],
+    "cleanup": ["rm -rf /var/tmp/lt_git_pex01"]
+  },
+  {
+    "id": "git-pex-02",
+    "code": "GIT-PEX-02",
+    "courseId": "git",
+    "level": "Intermediate",
+    "chapterRefs": ["G.3", "G.4", "G.5", "G.6", "G.8"],
+    "roleTags": ["linux-sysadmin", "devops", "cloud", "sre"],
+    "durationMinutes": 50,
+    "passPercent": 70,
+    "targetDistro": "Rocky Linux 9/10 / Ubuntu 24.04 disposable VM",
+    "titleMy": "Conflict Resolution, Bare Server Hardening & Secret-Blocking Hooks",
+    "titleEn": "Conflict Resolution, Bare Server Hardening & Secret-Blocking Hooks",
+    "overviewMy": "Performance-based intermediate exam testing merge conflict resolution, bare Git remote configuration with server-side force-push protection, and client-side pre-commit secret blocking.",
+    "brokenStateMy": "At /var/tmp/lt_git_pex02, repo has an unresolved merge conflict in config.txt, a misconfigured origin URL, an unprotected bare server at /var/tmp/lt_git_pex02/origin.git, and a broken non-executable pre-commit hook.",
+    "setupCmd": "rm -rf /var/tmp/lt_git_pex02 && mkdir -p /var/tmp/lt_git_pex02 && cd /var/tmp/lt_git_pex02 && git init -q --bare -b main origin.git && git init -q -b main repo && cd repo && git config user.name Exam && git config user.email exam@linuxtro.local && git remote add origin /var/tmp/lt_git_pex02/wrong-remote.git && printf 'shared=main\\n' > config.txt && git add config.txt && git commit -qm 'feat: base config' && git checkout -q -b feature && printf 'shared=feature\\nmode=fast\\n' > config.txt && git add config.txt && git commit -qm 'feat: feature config' && git checkout -q main && printf 'shared=main\\nmode=safe\\n' > config.txt && git add config.txt && git commit -qm 'fix: main config' && (git merge feature -m 'merge: feature' || true) && printf '#!/bin/sh\\nexit 1\\n' > .git/hooks/pre-commit && chmod -x .git/hooks/pre-commit",
+    "safetyNoteMy": "Runs exclusively inside /var/tmp/lt_git_pex02 using a local bare repository.",
+    "milestones": [
+      {
         "id": "GIT02-M1",
-        "titleMy": "Conflict marker အားလုံးကို ဖြေရှင်းပါ",
-        "objectiveMy": "`config.txt` ထဲက conflict marker အားလုံးကို ဖယ်ရှားပြီး feature ၏ `mode=fast` နှင့် main ၏ `shared=main` ကို ဆက်လက်ထိန်းသိမ်းကာ merge ကို အပြီးသတ်ပါ။",
-        "brokenStateMy": "`config.txt` တွင် `<<<<<<<`, `=======`, `>>>>>>>` marker များ ကျန်နေသည်။",
+        "titleMy": "Resolve Merge Conflict Preserving Required Settings",
+        "objectiveMy": "Resolve all conflict markers in config.txt so it contains both 'shared=main' and 'mode=fast', and finish the merge commit cleanly on main.",
+        "brokenStateMy": "config.txt contains unresolved conflict markers and the repository is mid-merge.",
+        "chapterRefs": ["G.3", "G.5"],
+        "roleOutcomeMy": "Resolve multi-branch merge conflicts accurately without losing required production config.",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_git_pex02/repo && (grep -n '^<<<<<<<\\|^=======\\|^>>>>>>>' config.txt || echo NO_CONFLICT_MARKERS) && git status --porcelain",
+        "verifyCmd": "cd /var/tmp/lt_git_pex02/repo && (grep -n '^<<<<<<<\\|^=======\\|^>>>>>>>' config.txt || echo NO_CONFLICT_MARKERS) && grep -qx 'shared=main' config.txt && grep -qx 'mode=fast' config.txt && echo CONFIG_OK && test ! -f .git/MERGE_HEAD && echo MERGE_DONE",
         "gates": [
           {
             "id": "GIT02-M1-G1",
             "kind": "contains",
             "value": "NO_CONFLICT_MARKERS",
-            "labelMy": "no conflict markers",
-            "failHintMy": "Conflict marker များ ကျန်နေသေးသည်။",
-            "passTraceMy": "Conflict marker အားလုံး ဖယ်ရှားပြီးသည်။"
+            "labelMy": "no conflict markers remain",
+            "failHintMy": "Conflict markers are still present in config.txt.",
+            "passTraceMy": "All conflict markers have been removed."
           },
           {
             "id": "GIT02-M1-G2",
-            "kind": "exitCode",
-            "value": "0",
-            "labelMy": "merge completed cleanly",
-            "failHintMy": "`git status --porcelain` သည် မပြီးသေးသော merge အခြေအနေကို ပြနေသည်။",
-            "passTraceMy": "Merge ပြီးစီး၍ working tree သန့်ရှင်းသည်။"
+            "kind": "contains",
+            "value": "CONFIG_OK",
+            "labelMy": "required config keys preserved",
+            "failHintMy": "config.txt must contain exact lines 'shared=main' and 'mode=fast'.",
+            "passTraceMy": "Both required configuration keys are preserved."
+          },
+          {
+            "id": "GIT02-M1-G3",
+            "kind": "contains",
+            "value": "MERGE_DONE",
+            "labelMy": "merge state finalized",
+            "failHintMy": "Repository is still in an unfinished merge state (.git/MERGE_HEAD exists).",
+            "passTraceMy": "Merge commit is completed cleanly."
           }
         ],
-        "points": 50
+        "points": 30,
+        "cleanup": [],
+        "beyondBook": false
       },
       {
+        "id": "GIT02-M2",
+        "titleMy": "Repair Remote URL, Push main & Enforce Non-Fast-Forward Protection",
+        "objectiveMy": "Point origin to /var/tmp/lt_git_pex02/origin.git, push main to origin, and configure origin.git so non-fast-forward force pushes to refs/heads/main are rejected.",
+        "brokenStateMy": "origin points to wrong-remote.git, origin.git has no commits, and force-push protection is disabled.",
+        "chapterRefs": ["G.4", "G.5", "G.6"],
+        "roleOutcomeMy": "Harden a Git server against destructive force pushes on protected branches.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "GIT02-M2",
-        "titleMy": "Secret-blocking pre-commit hook ကို ပြင်ပါ",
-        "objectiveMy": "`.git/hooks/pre-commit` ကို executable ဖြစ်စေပြီး `AWS_SECRET_ACCESS_KEY` ပါသော commit ကို ပိတ်ကာ သာမန် commit ကို ခွင့်ပြုပါ။",
-        "brokenStateMy": "Hook သည် executable မဟုတ်၊ အမြဲ exit 1 ဖြစ်နေသဖြင့် commit အားလုံး ပျက်နေသည်။",
-        "setupCmd": "cd /var/tmp/lt_git_pex02/repo && printf '#!/bin/sh\\nexit 1\\n' > .git/hooks/pre-commit && chmod -x .git/hooks/pre-commit",
-        "verifyCmd": "cd /var/tmp/lt_git_pex02/repo && printf 'AWS_SECRET_ACCESS_KEY=abcd1234\\n' > leak.txt && git add leak.txt && git commit -qm 'test: leak' >/dev/null 2>&1; echo SECRET_EXIT:$?; git reset -q; rm -f leak.txt; git commit --allow-empty -qm 'chore: safe' >/dev/null 2>&1; echo SAFE_EXIT:$?",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_git_pex02/repo && printf 'remote='; git remote get-url origin && printf 'remote_main='; git --git-dir=/var/tmp/lt_git_pex02/origin.git rev-parse --verify refs/heads/main >/dev/null 2>&1 && echo PRESENT || echo MISSING && printf 'deny_nonff='; git --git-dir=/var/tmp/lt_git_pex02/origin.git config --get receive.denyNonFastForwards || echo unset",
         "gates": [
           {
             "id": "GIT02-M2-G1",
             "kind": "contains",
-            "value": "SECRET_EXIT:1",
-            "labelMy": "secret commit blocked",
-            "failHintMy": "AWS secret ပါသော commit ကို hook က မပိတ်သေးပါ။",
-            "passTraceMy": "Hook က secret ပါသော commit ကို ပိတ်သည်။"
+            "value": "remote=/var/tmp/lt_git_pex02/origin.git",
+            "labelMy": "origin remote URL repaired",
+            "failHintMy": "origin does not point to /var/tmp/lt_git_pex02/origin.git.",
+            "passTraceMy": "origin remote URL is correctly configured."
           },
           {
             "id": "GIT02-M2-G2",
             "kind": "contains",
-            "value": "SAFE_EXIT:0",
-            "labelMy": "benign commit allowed",
-            "failHintMy": "သာမန် commit ကို hook က ခွင့်မပြုသေးပါ။",
-            "passTraceMy": "Hook သည် သာမန် commit ကို ခွင့်ပြုသည်။"
+            "value": "remote_main=PRESENT",
+            "labelMy": "main pushed to bare server",
+            "failHintMy": "refs/heads/main is missing in /var/tmp/lt_git_pex02/origin.git.",
+            "passTraceMy": "main branch exists on the bare server."
+          },
+          {
+            "id": "GIT02-M2-G3",
+            "kind": "contains",
+            "value": "deny_nonff=true",
+            "labelMy": "force-push protection enabled on server",
+            "failHintMy": "receive.denyNonFastForwards is not set to true on origin.git.",
+            "passTraceMy": "Bare server enforces receive.denyNonFastForwards=true."
           }
         ],
-        "points": 50
-      }
-    ],
-    "cleanup": [
-      "rm -rf /var/tmp/lt_git_pex02"
-    ]
-  },
-  {
-    "durationMinutes": 40,
-    "passPercent": 70,
-    "targetDistro": "Rocky Linux 9 / Ubuntu 24.04 disposable VM",
-    "id": "git-pex-03",
-    "code": "GIT-PEX-03",
-    "courseId": "git",
-    "titleMy": "History Hygiene နှင့် Release Tag",
-    "titleEn": "History hygiene & release tag",
-    "overviewMy": "Tracked secret ကို ဖယ်ရှားပြီး WIP commit များကို သန့်ရှင်းစေကာ annotated release tag ကို ဖန်တီးပါ။",
-    "brokenStateMy": "`.env` သည် Git တွင် tracked ဖြစ်နေပြီး `wip:` commit နှစ်ခု ကျန်နေသည်။ `v1.0.0` tag မရှိသေးပါ။",
-    "setupCmd": "mkdir -p /var/tmp/lt_git_pex03 && cd /var/tmp/lt_git_pex03 && rm -rf repo && git init -q -b main repo && cd repo && git config user.name Exam && git config user.email exam@linuxtro.local && printf 'DB_PASSWORD=prod-secret\\n' > .env && printf 'app\\n' > app.txt && git add . && git commit -qm 'feat: initial app' && printf 'wip1\\n' >> app.txt && git commit -qam 'wip: temp 1' && printf 'wip2\\n' >> app.txt && git commit -qam 'wip: temp 2'",
-    "milestones": [
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
+      },
       {
+        "id": "GIT02-M3",
+        "titleMy": "Repair Secret-Blocking pre-commit Hook",
+        "objectiveMy": "Fix .git/hooks/pre-commit so it is executable, rejects staged changes containing 'AWS_SECRET_ACCESS_KEY', and permits normal commits without secrets.",
+        "brokenStateMy": ".git/hooks/pre-commit is not executable and unconditionally exits 1.",
+        "chapterRefs": ["G.6", "G.8"],
+        "roleOutcomeMy": "Enforce automated client-side secret scanning before credentials enter commit history.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
+        "setupCmd": "cd /var/tmp/lt_git_pex02/repo && printf '#!/bin/sh\\nexit 1\\n' > .git/hooks/pre-commit && chmod -x .git/hooks/pre-commit",
+        "verifyCmd": "cd /var/tmp/lt_git_pex02/repo && printf 'AWS_SECRET_ACCESS_KEY=abcd1234\\n' > leak.txt && git add leak.txt && git commit -qm 'test: leak' >/dev/null 2>&1; echo SECRET_EXIT:$?; git reset -q; rm -f leak.txt; git commit --allow-empty -qm 'chore: safe' >/dev/null 2>&1; echo SAFE_EXIT:$?",
+        "gates": [
+          {
+            "id": "GIT02-M3-G1",
+            "kind": "contains",
+            "value": "SECRET_EXIT:1",
+            "labelMy": "secret commit rejected by hook",
+            "failHintMy": "Staged AWS_SECRET_ACCESS_KEY was not blocked by pre-commit.",
+            "passTraceMy": "pre-commit hook rejected the staged secret."
+          },
+          {
+            "id": "GIT02-M3-G2",
+            "kind": "contains",
+            "value": "SAFE_EXIT:0",
+            "labelMy": "benign commit allowed",
+            "failHintMy": "Benign commits are still being rejected by pre-commit.",
+            "passTraceMy": "pre-commit hook allows clean commits to proceed."
+          }
+        ],
+        "points": 35,
         "cleanup": [],
-        "beyondBook": false,
+        "beyondBook": false
+      }
+    ],
+    "cleanup": ["rm -rf /var/tmp/lt_git_pex02"]
+  },
+  {
+    "id": "git-pex-03",
+    "code": "GIT-PEX-03",
+    "courseId": "git",
+    "level": "Advanced",
+    "chapterRefs": ["G.7", "G.8", "G.9", "G.10"],
+    "roleTags": ["linux-sysadmin", "devops", "cloud", "sre"],
+    "durationMinutes": 55,
+    "passPercent": 70,
+    "targetDistro": "Rocky Linux 9/10 / Ubuntu 24.04 disposable VM",
+    "titleMy": "History Hygiene, Interop Migration & Git Internals Maintenance",
+    "titleEn": "History Hygiene, Interop Migration & Git Internals Maintenance",
+    "overviewMy": "Performance-based advanced exam covering WIP history squashing and annotated release tagging, .gitattributes normalization and legacy SVN ref migration, and Git internals integrity verification and object repacking.",
+    "brokenStateMy": "At /var/tmp/lt_git_pex03/repo, main has noisy wip: commits with no release tag, missing .gitattributes rules, a stale refs/remotes/svn/release-1 reference that needs promotion and pruning, and loose unpacked objects.",
+    "setupCmd": "rm -rf /var/tmp/lt_git_pex03 && mkdir -p /var/tmp/lt_git_pex03 && cd /var/tmp/lt_git_pex03 && git init -q -b main repo && cd repo && git config user.name Exam && git config user.email exam@linuxtro.local && printf 'app\\n' > app.txt && git add app.txt && git commit -qm 'feat: initial app' && BASE=$(git rev-parse HEAD) && git update-ref refs/remotes/svn/release-1 \"$BASE\" && printf 'wip1\\n' >> app.txt && git commit -qam 'wip: temp 1' && printf 'wip2\\n' >> app.txt && git commit -qam 'wip: temp 2'",
+    "safetyNoteMy": "Runs strictly inside /var/tmp/lt_git_pex03; no external remotes or host files are touched.",
+    "milestones": [
+      {
         "id": "GIT03-M1",
-        "titleMy": "Secret ကို tracking မှ ဖယ်ပါ",
-        "objectiveMy": "`.env` ကို Git tracking မှ ဖယ်ရှားပြီး `.gitignore` တွင် `.env` ထည့်ကာ ပြောင်းလဲမှုကို commit လုပ်ပါ။ ဖိုင်ကို disk ပေါ်တွင် ဆက်ထားနိုင်သည်။",
-        "brokenStateMy": "`.env` သည် `git ls-files` တွင် ပါဝင်နေသည်။ `.gitignore` မရှိပါ။",
+        "titleMy": "Squash WIP History & Create Annotated Release Tag",
+        "objectiveMy": "Replace the two 'wip:' commits on main with a single clean commit while preserving both lines in app.txt, then create an annotated tag 'v1.0.0' with message 'release: v1.0.0'.",
+        "brokenStateMy": "History contains two 'wip:' commits and no annotated v1.0.0 tag.",
+        "chapterRefs": ["G.7"],
+        "roleOutcomeMy": "Produce clean release history and verifiable annotated tags before shipping.",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_git_pex03/repo && printf 'tracked_env='; git ls-files .env | wc -l && printf 'ignore='; grep -c '^\\.env$' .gitignore",
+        "verifyCmd": "cd /var/tmp/lt_git_pex03/repo && printf 'wip_commits='; git log --oneline --grep='wip:' | wc -l | tr -d ' ' && printf 'tag_type='; git cat-file -t v1.0.0 2>/dev/null || echo none && git tag -n99 v1.0.0 && grep -q 'wip2' app.txt && echo CONTENT_OK",
         "gates": [
           {
             "id": "GIT03-M1-G1",
             "kind": "contains",
-            "value": "tracked_env=0",
-            "labelMy": "secret untracked",
-            "failHintMy": "`.env` သည် tracked ဖြစ်နေသေးသည်။ `git rm --cached .env` ကို စဉ်းစားပါ။",
-            "passTraceMy": "`.env` သည် tracking မှ ဖယ်ရှားပြီးသည်။"
+            "value": "wip_commits=0",
+            "labelMy": "no wip commits remain",
+            "failHintMy": "One or more 'wip:' commits still appear in git log.",
+            "passTraceMy": "WIP commits have been squashed cleanly."
           },
           {
             "id": "GIT03-M1-G2",
             "kind": "contains",
-            "value": "ignore=1",
-            "labelMy": "gitignore rule",
-            "failHintMy": "`.gitignore` တွင် `.env` rule မတွေ့ရပါ။",
-            "passTraceMy": "`.env` ကို ignore လုပ်ထားသည်။"
+            "value": "tag_type=tag",
+            "labelMy": "v1.0.0 is an annotated tag object",
+            "failHintMy": "v1.0.0 is missing or is a lightweight tag instead of an annotated tag.",
+            "passTraceMy": "v1.0.0 is stored as a full annotated tag object."
+          },
+          {
+            "id": "GIT03-M1-G3",
+            "kind": "contains",
+            "value": "release: v1.0.0",
+            "labelMy": "annotated release message verified",
+            "failHintMy": "Annotated tag v1.0.0 does not carry the message 'release: v1.0.0'.",
+            "passTraceMy": "Release tag message matches specification."
           }
         ],
-        "points": 50
+        "points": 30,
+        "cleanup": [],
+        "beyondBook": false
       },
       {
+        "id": "GIT03-M2",
+        "titleMy": "Configure .gitattributes & Migrate Legacy SVN Ref",
+        "objectiveMy": "Commit a .gitattributes file enforcing '*.sh text eol=lf' and '*.bin binary', promote refs/remotes/svn/release-1 into a local branch 'legacy-release-1', and delete the stale refs/remotes/svn/release-1 ref.",
+        "brokenStateMy": ".gitattributes is missing and legacy refs/remotes/svn/release-1 has not been promoted or cleaned up.",
+        "chapterRefs": ["G.8", "G.9"],
+        "roleOutcomeMy": "Standardize cross-platform line endings and cleanly finish legacy VCS migrations.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "GIT03-M2",
-        "titleMy": "WIP history ကို သန့်ရှင်းပြီး tag လုပ်ပါ",
-        "objectiveMy": "`wip:` commit နှစ်ခုကို မကျန်စေဘဲ အဓိပ္ပာယ်ရှိ commit တစ်ခုအဖြစ် ပေါင်းပါ။ ထို့နောက် message `release: v1.0.0` ပါသော annotated tag `v1.0.0` ကို ဖန်တီးပါ။",
-        "brokenStateMy": "History တွင် `wip: temp 1`, `wip: temp 2` ကျန်နေပြီး tag မရှိပါ။",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_git_pex03/repo && printf 'wip_commits='; git log --oneline --grep='wip:' | wc -l && git tag -n99 v1.0.0",
+        "verifyCmd": "cd /var/tmp/lt_git_pex03/repo && printf 'sh_eol='; git check-attr eol -- deploy.sh | awk '{print $NF}' && printf 'bin_attr='; git check-attr binary -- image.bin | awk '{print $NF}' && printf 'local_branch='; git show-ref --verify --quiet refs/heads/legacy-release-1 && echo PRESENT || echo MISSING && printf 'svn_ref='; git show-ref --verify --quiet refs/remotes/svn/release-1 && echo PRESENT || echo PRUNED",
         "gates": [
           {
             "id": "GIT03-M2-G1",
             "kind": "contains",
-            "value": "wip_commits=0",
-            "labelMy": "clean history",
-            "failHintMy": "`wip:` commit များ ကျန်နေသေးသည်။ soft reset + recommit ကို စဉ်းစားပါ။",
-            "passTraceMy": "WIP commit များ မကျန်တော့ပါ။"
+            "value": "sh_eol=lf",
+            "labelMy": "shell scripts enforce LF line endings",
+            "failHintMy": "git check-attr eol -- deploy.sh did not resolve to 'lf'.",
+            "passTraceMy": ".gitattributes enforces LF endings for *.sh files."
           },
           {
             "id": "GIT03-M2-G2",
             "kind": "contains",
-            "value": "release: v1.0.0",
-            "labelMy": "annotated release tag",
-            "failHintMy": "Annotated tag `v1.0.0` ၏ message မတွေ့ရပါ။",
-            "passTraceMy": "Annotated release tag ကို ဖန်တီးပြီးသည်။"
+            "value": "bin_attr=set",
+            "labelMy": "binary files protected from text diff/munging",
+            "failHintMy": "git check-attr binary -- image.bin did not resolve to 'set'.",
+            "passTraceMy": ".gitattributes marks *.bin files as binary."
+          },
+          {
+            "id": "GIT03-M2-G3",
+            "kind": "contains",
+            "value": "local_branch=PRESENT",
+            "labelMy": "legacy-release-1 local branch created",
+            "failHintMy": "refs/heads/legacy-release-1 does not exist.",
+            "passTraceMy": "Legacy SVN ref has been promoted to local branch legacy-release-1."
+          },
+          {
+            "id": "GIT03-M2-G4",
+            "kind": "contains",
+            "value": "svn_ref=PRUNED",
+            "labelMy": "stale SVN remote ref pruned",
+            "failHintMy": "refs/remotes/svn/release-1 still exists and must be removed.",
+            "passTraceMy": "Stale refs/remotes/svn/release-1 ref is cleanly pruned."
           }
         ],
-        "points": 50
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
+      },
+      {
+        "id": "GIT03-M3",
+        "titleMy": "Git Internals: Object Store Plumbing, Integrity Audit & Repacking",
+        "objectiveMy": "Store the exact string 'verified-internals-v1' (with trailing newline) as a Git blob in the object database, repack loose objects into a packfile, and confirm repository integrity passes git fsck --full.",
+        "brokenStateMy": "Objects remain loose (no packfile in .git/objects/pack/) and the target plumbing blob does not exist in the object store.",
+        "chapterRefs": ["G.10"],
+        "roleOutcomeMy": "Inspect, verify, and compact Git's internal object database safely using plumbing commands.",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "setupCmd": "true",
+        "verifyCmd": "cd /var/tmp/lt_git_pex03/repo && BLOB=$(printf 'verified-internals-v1\\n' | git hash-object --stdin) && printf 'blob_exists='; git cat-file -e \"$BLOB\" 2>/dev/null && echo YES || echo NO && printf 'pack_count='; find .git/objects/pack -name '*.pack' 2>/dev/null | wc -l | tr -d ' ' && git fsck --full >/dev/null 2>&1 && echo FSCK_OK",
+        "gates": [
+          {
+            "id": "GIT03-M3-G1",
+            "kind": "contains",
+            "value": "blob_exists=YES",
+            "labelMy": "plumbing blob persisted in object database",
+            "failHintMy": "The blob for 'verified-internals-v1\\n' was not written into .git/objects.",
+            "passTraceMy": "Blob object is present and readable via git cat-file."
+          },
+          {
+            "id": "GIT03-M3-G2",
+            "kind": "regex",
+            "value": "pack_count=[1-9]",
+            "labelMy": "packfile generated under .git/objects/pack",
+            "failHintMy": "No *.pack file exists under .git/objects/pack/.",
+            "passTraceMy": "Loose objects have been compacted into a packfile."
+          },
+          {
+            "id": "GIT03-M3-G3",
+            "kind": "contains",
+            "value": "FSCK_OK",
+            "labelMy": "repository passes full integrity check",
+            "failHintMy": "git fsck --full reported errors.",
+            "passTraceMy": "Object database integrity verified cleanly."
+          }
+        ],
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       }
     ],
-    "cleanup": [
-      "rm -rf /var/tmp/lt_git_pex03"
-    ]
+    "cleanup": ["rm -rf /var/tmp/lt_git_pex03"]
   }
 ]
