@@ -1,4 +1,4 @@
-name: CI — Validate, Test & Build
+name: CI/CD — Validate, Test, Build & Deploy
 
 on:
   push:
@@ -16,16 +16,98 @@ concurrency:
 
 jobs:
   ci:
-    name: Typecheck, Content Validation, Unit Tests & Build
+    name: CI · Typecheck, Content Audit, Tests & Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run test:content
-      - run: npm test
-      - run: npm run build
+
+      - name: Install dependencies (clean lockfile)
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Content schema, safety & curriculum audit
+        run: npm run test:content
+
+      - name: Unit & engine tests (Vitest)
+        run: npm test
+
+      - name: Build static production bundle
+        run: npm run build
+
+      - name: Upload tested dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linuxtro-dist
+          path: dist
+          retention-days: 7
+
+  deploy:
+    name: CD · Deploy to Cloudflare Pages
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: https://linuxtro.pages.dev
+    steps:
+      - name: Check Cloudflare secrets configuration
+        id: secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### Cloudflare Pages Deploy Skipped (Secrets Not Configured Yet)"
+              echo ""
+              echo "Add these two repository secrets under **Settings → Secrets and variables → Actions**:"
+              echo "- \`CLOUDFLARE_API_TOKEN\` (Cloudflare Pages: Edit permission)"
+              echo "- \`CLOUDFLARE_ACCOUNT_ID\` (Your Cloudflare Account ID)"
+              echo ""
+              echo "Then re-run this workflow or push to \`main\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Download tested dist artifact
+        if: steps.secrets.outputs.ready == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: linuxtro-dist
+          path: dist
+
+      - name: Deploy dist to Cloudflare Pages (production)
+        id: cf-deploy
+        if: steps.secrets.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=linuxtro --branch=main
+
+      - name: Publish deployment summary
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          {
+            echo "### Production Deployment Complete"
+            echo ""
+            echo "- **Production URL:** https://linuxtro.pages.dev"
+            echo "- **Commit:** \`${{ github.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
