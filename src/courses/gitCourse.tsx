@@ -13,6 +13,8 @@ const GitCh05 = lazy(() => import("./git-book/m05/content.mdx"));
 const GitCh06 = lazy(() => import("./git-book/m06/content.mdx"));
 const GitCh07 = lazy(() => import("./git-book/m07/content.mdx"));
 const GitCh08 = lazy(() => import("./git-book/m08/content.mdx"));
+const GitCh09 = lazy(() => import("./git-book/m09/content.mdx"));
+const GitCh10 = lazy(() => import("./git-book/m10/content.mdx"));
 
 import m01Meta from "./git-book/m01/meta.json";
 import m02Meta from "./git-book/m02/meta.json";
@@ -22,6 +24,8 @@ import m05Meta from "./git-book/m05/meta.json";
 import m06Meta from "./git-book/m06/meta.json";
 import m07Meta from "./git-book/m07/meta.json";
 import m08Meta from "./git-book/m08/meta.json";
+import m09Meta from "./git-book/m09/meta.json";
+import m10Meta from "./git-book/m10/meta.json";
 
 import m01Labs from "./git-book/m01/labs.json";
 import m02Labs from "./git-book/m02/labs.json";
@@ -31,6 +35,8 @@ import m05Labs from "./git-book/m05/labs.json";
 import m06Labs from "./git-book/m06/labs.json";
 import m07Labs from "./git-book/m07/labs.json";
 import m08Labs from "./git-book/m08/labs.json";
+import m09Labs from "./git-book/m09/labs.json";
+import m10Labs from "./git-book/m10/labs.json";
 
 import m01Quiz from "./git-book/m01/quiz.json";
 import m02Quiz from "./git-book/m02/quiz.json";
@@ -40,6 +46,8 @@ import m05Quiz from "./git-book/m05/quiz.json";
 import m06Quiz from "./git-book/m06/quiz.json";
 import m07Quiz from "./git-book/m07/quiz.json";
 import m08Quiz from "./git-book/m08/quiz.json";
+import m09Quiz from "./git-book/m09/quiz.json";
+import m10Quiz from "./git-book/m10/quiz.json";
 
 import m01Traces from "./git-book/m01/traces.json";
 import m02Traces from "./git-book/m02/traces.json";
@@ -49,6 +57,8 @@ import m05Traces from "./git-book/m05/traces.json";
 import m06Traces from "./git-book/m06/traces.json";
 import m07Traces from "./git-book/m07/traces.json";
 import m08Traces from "./git-book/m08/traces.json";
+import m09Traces from "./git-book/m09/traces.json";
+import m10Traces from "./git-book/m10/traces.json";
 
 import threeTreesSteps from "./git-book/m01/diagram-steps.json";
 import rebaseSteps from "./git-book/m03/diagram-steps.json";
@@ -178,6 +188,8 @@ const modules: CourseModule[] = [
   { ...(m06Meta as unknown as ModuleMeta), contentMdx: GitCh06 },
   { ...(m07Meta as unknown as ModuleMeta), contentMdx: GitCh07, diagram: () => <GitToolsDiagram /> },
   { ...(m08Meta as unknown as ModuleMeta), contentMdx: GitCh08 },
+  { ...(m09Meta as unknown as ModuleMeta), contentMdx: GitCh09 },
+  { ...(m10Meta as unknown as ModuleMeta), contentMdx: GitCh10 },
 ];
 
 const labs: Lab[] = [
@@ -189,6 +201,8 @@ const labs: Lab[] = [
   ...(m06Labs as unknown as Lab[]),
   ...(m07Labs as unknown as Lab[]),
   ...(m08Labs as unknown as Lab[]),
+  ...(m09Labs as unknown as Lab[]),
+  ...(m10Labs as unknown as Lab[]),
 ];
 
 const quizzes: Question[] = [
@@ -200,6 +214,8 @@ const quizzes: Question[] = [
   ...(m06Quiz as unknown as Question[]),
   ...(m07Quiz as unknown as Question[]),
   ...(m08Quiz as unknown as Question[]),
+  ...(m09Quiz as unknown as Question[]),
+  ...(m10Quiz as unknown as Question[]),
 ];
 
 const traces: CommandTrace[] = [
@@ -211,6 +227,8 @@ const traces: CommandTrace[] = [
   ...(m06Traces as unknown as CommandTrace[]),
   ...(m07Traces as unknown as CommandTrace[]),
   ...(m08Traces as unknown as CommandTrace[]),
+  ...(m09Traces as unknown as CommandTrace[]),
+  ...(m10Traces as unknown as CommandTrace[]),
 ];
 
 export const GIT_COURSE: CourseTrack = {

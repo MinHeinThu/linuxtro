@@ -1,0 +1,448 @@
+[
+  {
+    "id": "g10-lab-plumbing-build",
+    "titleMy": "Part 1 — Plumbing Commands ဖြင့် Git Commit Graph ကို သုညမှ တည်ဆောက်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "Porcelain command (`git add`, `git commit`, `git branch`) တစ်ခုမှ မသုံးဘဲ custom deployment snapshot tool တစ်ခုကဲ့သို့ Git object database (`.git/objects/`), index, nested tree, parent-child commit chain, symbolic HEAD, annotated tag နှင့် delta-compressed packfile ကို အဆင့် ၄ ဆင့်ဖြင့် သုညမှ တည်ဆောက်စစ်ဆေးရမည်။",
+    "sectionRefs": ["G.10", "G.10.1", "G.10.2", "G.10.3", "G.10.4"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "g10-l1-s1",
+        "titleMy": "Step 1: git hash-object -w ဖြင့် Loose Blob Objects နှစ်ခု တိုက်ရိုက်ရေးသွင်းခြင်း",
+        "setup": "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_build && mkdir -p /var/tmp/lt_git_m10_build && git -C /var/tmp/lt_git_m10_build init -b main && git -C /var/tmp/lt_git_m10_build config user.name 'Lab Learner' && git -C /var/tmp/lt_git_m10_build config user.email 'learner@linuxtro.local'",
+        "command": "cd /var/tmp/lt_git_m10_build && B1=$(printf 'version 1\\n' | git hash-object -w --stdin) && B2=$(printf 'version 2\\n' | git hash-object -w --stdin) && echo \"B1=$B1 ($(git cat-file -t \"$B1\"))\" && echo \"B2=$B2 ($(git cat-file -t \"$B2\"))\" && find .git/objects -type f | sort",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`printf 'version 1\\n'` ကို `git hash-object -w --stdin` ဖြင့် ရေးလိုက်လျှင် `.git/objects/` အောက်တွင် ဖိုင်လမ်းကြောင်း မည်သို့ ခွဲသိမ်းမည်နည်း၊ object type က ဘာဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "B1=83baae61804e65cc73a7201a7252750c76066a30 (blob)",
+            "hintMy": "`version 1\\n` ၏ SHA-1 blob hash သည် 83baae61804e65cc73a7201a7252750c76066a30 ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": ".git/objects/1f/7a7a472abf3dd9643fd615f6da379c4acb3e3a",
+            "hintMy": "`version 2\\n` သည် `.git/objects/1f/` shard directory အောက်တွင် loose object အဖြစ် ပေါ်ရမည်။"
+          },
+          {
+            "kind": "exitCode",
+            "value": "0",
+            "hintMy": "Command exit code 0 ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:B1=83baae61804e65cc73a7201a7252750c76066a30 (blob);contains:.git/objects/1f/7a7a472abf3dd9643fd615f6da379c4acb3e3a;exitCode:0",
+          "failHintMy": "`-w` flag ပါဝင်ကြောင်းနှင့် `printf` တွင် trailing newline `\\n` မှန်ကန်ကြောင်း ပြန်စစ်ပါ။",
+          "passTraceMy": "Blob object နှစ်ခုကို `blob <size>\\0<content>` header ဖြင့် SHA-1 တွက်ကာ zlib ချုံ့ပြီး 2-char shard directory အောက်သို့ တိုက်ရိုက်သိမ်းနိုင်ပြီ။"
+        },
+        "traceId": "g10-trace-hash-object",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "Step 2 တွင် ဤ loose blob object နှစ်ခု (83baae61..., 1f7a7a47...) ကို staging index နှင့် nested tree objects အဖြစ် ချိတ်ဆက်ရန် `/var/tmp/lt_git_m10_build` ကို ဆက်လက်သိမ်းထားသည်။",
+        "cleanup": [],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": false
+      },
+      {
+        "id": "g10-l1-s2",
+        "titleMy": "Step 2: git update-index, write-tree နှင့် read-tree ဖြင့် Nested Tree Object ဖန်တီးခြင်း",
+        "command": "cd /var/tmp/lt_git_m10_build && git update-index --add --cacheinfo 100644,83baae61804e65cc73a7201a7252750c76066a30,app.conf && T1=$(git write-tree) && git update-index --cacheinfo 100644,1f7a7a472abf3dd9643fd615f6da379c4acb3e3a,app.conf && git read-tree --prefix=bak/ \"$T1\" && T2=$(git write-tree) && echo \"T1=$T1\" && echo \"T2=$T2\" && git cat-file -p \"$T2\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git read-tree --prefix=bak/ \"$T1\"` ပြီးနောက် `git write-tree` run ပါက `T2` tree object ထဲတွင် `bak` entry ၏ mode နှင့် object type က ဘာဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "T1=fbc784a12957e4e166c44a689430a959bc724fd5",
+            "hintMy": "`app.conf` (v1) တစ်ဖိုင်တည်းပါသော T1 hash သည် fbc784a12957e4e166c44a689430a959bc724fd5 ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "040000 tree fbc784a12957e4e166c44a689430a959bc724fd5",
+            "hintMy": "`bak` subdirectory သည် mode `040000` နှင့် `tree` type ဖြင့် T1 ကို ညွှန်နေရမည်။"
+          },
+          {
+            "kind": "exitCode",
+            "value": "0",
+            "hintMy": "Command exit code 0 ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:T1=fbc784a12957e4e166c44a689430a959bc724fd5;contains:040000 tree fbc784a12957e4e166c44a689430a959bc724fd5;exitCode:0",
+          "failHintMy": "Step 1 ပြီးမြောက်ပြီး `/var/tmp/lt_git_m10_build` ရှိနေကြောင်းနှင့် `--cacheinfo` syntax မှန်ကန်ကြောင်း စစ်ပါ။",
+          "passTraceMy": "Working directory ထဲ ဖိုင်တစ်ခုမှ မရေးဘဲ `.git/index` မှတစ်ဆင့် `100644 blob` နှင့် `040000 tree` ပါသော nested snapshot tree ကို တည်ဆောက်နိုင်ပြီ။"
+        },
+        "traceId": "g10-trace-write-tree",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "Step 3 တွင် T1 နှင့် T2 tree objects များကို parent-child commit chain နှင့် branch ref အဖြစ် ချိတ်ဆက်ရန် `/var/tmp/lt_git_m10_build` ကို ဆက်ထားသည်။",
+        "cleanup": [],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": false
+      },
+      {
+        "id": "g10-l1-s3",
+        "titleMy": "Step 3: git commit-tree, update-ref, symbolic-ref နှင့် Annotated Tag ချိတ်ဆက်ခြင်း",
+        "command": "cd /var/tmp/lt_git_m10_build && T1=fbc784a12957e4e166c44a689430a959bc724fd5 && T2=$(git write-tree) && C1=$(printf 'Initial plumbing snapshot\\n' | git commit-tree \"$T1\") && C2=$(printf 'Update app.conf with bak archive\\n' | git commit-tree \"$T2\" -p \"$C1\") && git update-ref refs/heads/main \"$C2\" && git symbolic-ref HEAD refs/heads/main && git tag -a v1.0 \"$C2\" -m 'Plumbing release v1.0' && echo \"HEAD=$(git symbolic-ref HEAD)\" && echo \"TAG_TYPE=$(git cat-file -t refs/tags/v1.0)\" && git log --oneline main",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git tag -a v1.0` ၏ object type သည် `commit` လား `tag` လား၊ `git log --oneline main` တွင် commit ဘယ်နှစ်ခု ပေါ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "HEAD=refs/heads/main",
+            "hintMy": "`HEAD` သည် `refs/heads/main` ဆီ symbolic ref အဖြစ် ညွှန်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TAG_TYPE=tag",
+            "hintMy": "Annotated tag သည် database ထဲတွင် သီးခြား `tag` object တစ်ခု ဖန်တီးသည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "Initial plumbing snapshot",
+            "hintMy": "`git log` သည် C2 မှ parent C1 အထိ graph ကို လျှောက်ဖတ်နိုင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:HEAD=refs/heads/main;contains:TAG_TYPE=tag;contains:Initial plumbing snapshot;exitCode:0",
+          "failHintMy": "`git commit-tree` တွင် `-p \"$C1\"` ချိတ်ဆက်ထားကြောင်းနှင့် `git update-ref refs/heads/main` အောင်မြင်ကြောင်း စစ်ပါ။",
+          "passTraceMy": "Commit chain (C2 -> C1), branch ref (`refs/heads/main`), symbolic `HEAD`, နှင့် annotated `tag` object အားလုံးကို plumbing ဖြင့် ချိတ်ဆက်ပြီးပြီ။"
+        },
+        "traceId": "g10-trace-commit-refs",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "Step 4 တွင် ဤ loose objects နှင့် refs များကို delta-compressed packfile နှင့် `.git/packed-refs` အဖြစ် ချုံ့စစ်ဆေးပြီးမှ sandbox ကို အပြီးရှင်းလင်းမည်။",
+        "cleanup": [],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": false
+      },
+      {
+        "id": "g10-l1-s4",
+        "titleMy": "Step 4: git gc ဖြင့် Packfile Delta Compression နှင့် Packed-Refs စစ်ဆေးခြင်း + Teardown",
+        "command": "cd /var/tmp/lt_git_m10_build && git checkout -f main && seq 1 600 | awk '{printf \"line-%04d: delta compression test payload\\n\", $1}' > payload.txt && git add payload.txt && git commit -q -m 'Add payload v1' && echo 'line-0601: delta tail' >> payload.txt && git commit -q -am 'Append one line to payload' && git gc --quiet && git count-objects -v && grep -E 'refs/heads/main|\\^' .git/packed-refs && git verify-pack -v .git/objects/pack/pack-*.idx | grep -E 'chain length|non delta|\\.pack: ok'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git gc` ပြီးနောက် `count-objects -v` ၏ `count:` (loose objects) က 0 ဖြစ်သွားမည်လား၊ `.git/packed-refs` ထဲတွင် annotated tag v1.0 အတွက် `^` peeled line ပေါ်လာမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "count: 0",
+            "hintMy": "Reachable loose objects အားလုံး packfile ထဲ ရောက်သွားသဖြင့် loose `count: 0` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "chain length = [1-9]",
+            "hintMy": "ဆင်တူ payload blob များကြား delta chain ဖွဲ့စည်းထားကြောင်း verify-pack က ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": ".pack: ok",
+            "hintMy": "Packfile checksum integrity မှန်ကန်ကြောင်း `.pack: ok` ပြရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:count: 0;regex:chain length = [1-9];contains:.pack: ok;exitCode:0",
+          "failHintMy": "Step 3 repo ထဲတွင် `payload.txt` နှစ်ဗားရှင်း commit လုပ်ပြီး `git gc` run ကြောင်း ပြန်စစ်ပါ။",
+          "passTraceMy": "Loose objects 0 ဖြစ်သွားပြီး delta-compressed packfile (`.pack`/`.idx`) နှင့် peeled tag ပါသော `.git/packed-refs` ကို အောင်မြင်စွာ အတည်ပြုနိုင်ပြီ။"
+        },
+        "traceId": "g10-trace-packfile-gc",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_build"
+        ],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g10-lab-refspec-protocol-sha256",
+    "titleMy": "Part 1 — Namespaced Refspec, Wire Protocol v2 Trace နှင့် SHA-256 Maintenance Build",
+    "kind": "guided-build",
+    "scenarioMy": "Multi-team environment တွင် QA team အတွက် သီးသန့် `qa/*` namespace refspec တည်ဆောက်ပြီး Wire Protocol v2 pkt-line exchange ကို `GIT_TRACE_PACKET` ဖြင့် စစ်ဆေးကာ၊ ခေတ်မီ SHA-256 repository နှင့် split commit-graph maintenance ကို လက်တွေ့တည်ဆောက်ရမည်။",
+    "sectionRefs": ["G.10", "G.10.5", "G.10.6", "G.10.8"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "g10-l2-s1",
+        "titleMy": "Step 1: Namespaced Refspec (qa/*) နှင့် Wire Protocol v2 Packet Trace စမ်းသပ်ခြင်း",
+        "setup": "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_remote.git /var/tmp/lt_git_m10_client && git init --bare -b main /var/tmp/lt_git_m10_remote.git && git init -b main /var/tmp/lt_git_m10_client && git -C /var/tmp/lt_git_m10_client config user.name 'Lab Learner' && git -C /var/tmp/lt_git_m10_client config user.email 'learner@linuxtro.local' && git -C /var/tmp/lt_git_m10_client remote add origin /var/tmp/lt_git_m10_remote.git && printf 'release=1\\n' > /var/tmp/lt_git_m10_client/app.env && git -C /var/tmp/lt_git_m10_client add app.env && git -C /var/tmp/lt_git_m10_client commit -q -m 'Initial release'",
+        "command": "cd /var/tmp/lt_git_m10_client && git config --replace-all remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main' && git config --add remote.origin.fetch '+refs/heads/qa/*:refs/remotes/origin/qa/*' && git push -q origin main:refs/heads/main main:refs/heads/qa/rc1 && git fetch -q origin && git show-ref && GIT_TRACE_PACKET=1 git -c protocol.version=2 ls-remote origin refs/heads/qa/rc1 2>&1 | grep -E 'version 2|ref-prefix|refs/heads/qa/rc1'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`GIT_TRACE_PACKET=1 git -c protocol.version=2 ls-remote origin refs/heads/qa/rc1` run ပါက pkt-line trace ထဲတွင် server က `version 2` ကြေညာပြီး `refs/heads/qa/rc1` တစ်ခုတည်းကိုသာ စစ်ထုတ်ပြန်ပေးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "refs/remotes/origin/qa/rc1",
+            "hintMy": "Custom fetch refspec ကြောင့် `refs/remotes/origin/qa/rc1` tracking ref ပေါ်လာရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "version 2",
+            "hintMy": "Wire Protocol v2 capability handshake တွင် `version 2` ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "refs/heads/qa/rc1",
+            "hintMy": "Filtered `ls-refs` response တွင် `refs/heads/qa/rc1` ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:refs/remotes/origin/qa/rc1;contains:version 2;contains:refs/heads/qa/rc1;exitCode:0",
+          "failHintMy": "`remote.origin.fetch` multi-refspec နှင့် `git push origin main:refs/heads/qa/rc1` မှန်ကန်ကြောင်း စစ်ပါ။",
+          "passTraceMy": "Namespaced refspec ဖြင့် `qa/*` isolation လုပ်နိုင်ပြီး Wire Protocol v2 ၏ server-side ref filtering ကို pkt-line trace ဖြင့် တိုက်ရိုက်မြင်တွေ့နိုင်ပြီ။"
+        },
+        "traceId": "g10-trace-refspec-proto2",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_remote.git /var/tmp/lt_git_m10_client"
+        ],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": false
+      },
+      {
+        "id": "g10-l2-s2",
+        "titleMy": "Step 2: SHA-256 Object Format Repo နှင့် git maintenance Commit-Graph တည်ဆောက်ခြင်း",
+        "setup": "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_sha256 && mkdir -p /var/tmp/lt_git_m10_sha256",
+        "command": "cd /var/tmp/lt_git_m10_sha256 && git init --object-format=sha256 -b main && git config user.name 'Lab Learner' && git config user.email 'learner@linuxtro.local' && echo 'sha256 internals' > README.md && git add README.md && git commit -q -m 'Init SHA-256 repo' && git maintenance run --task=commit-graph && OID=$(git rev-parse HEAD) && echo \"FORMAT=$(git config --get extensions.objectformat)\" && echo \"OID_LEN=${#OID}\" && git commit-graph verify && echo 'COMMIT_GRAPH=OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`--object-format=sha256` ဖြင့် init လုပ်ထားသော repo ၏ `HEAD` hash သည် စာလုံးအရေအတွက် ဘယ်လောက်ရှိမည်နည်း (`40` လား `64` လား)။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "FORMAT=sha256",
+            "hintMy": "`extensions.objectformat` config သည် `sha256` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "OID_LEN=64",
+            "hintMy": "SHA-256 hex object ID သည် 64 characters (256 bits) ရှိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "COMMIT_GRAPH=OK",
+            "hintMy": "`git maintenance run --task=commit-graph` ပြီးနောက် `git commit-graph verify` အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:FORMAT=sha256;contains:OID_LEN=64;contains:COMMIT_GRAPH=OK;exitCode:0",
+          "failHintMy": "Git 2.29+ တွင် `git init --object-format=sha256` နှင့် `git maintenance run --task=commit-graph` ကို တစ်ဆင့်ချင်း စစ်ပါ။",
+          "passTraceMy": "64-character SHA-256 object format နှင့် commit-graph acceleration layer ကို အောင်မြင်စွာ တည်ဆောက်စစ်ဆေးနိုင်ပြီ။"
+        },
+        "traceId": "g10-trace-sha256-maint",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_sha256"
+        ],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g10-lab-incident-recovery",
+    "titleMy": "Part 2 — Incident Ticket #1: Reflog ပျက်ပြီး ပျောက်သွားသော Commit နှင့် Broken Refspec ပြန်ပြင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "INCIDENT-1041: Engineer တစ်ဦးက production `hotfix.conf` commit ကို `git reset --hard` မှားလုပ်မိပြီး `.git/logs/` (reflog) ကိုပါ ဖျက်မိသည့်အပြင် `HEAD` ကပါ မရှိသော `refs/heads/broken-ref` ဆီ ညွှန်နေသည်။ ဒုတိယ incident တွင် remote fetch refspec မှားယွင်းနေပြီး (`+` မပါ၊ destination မှား၊ `qa/*` ပျောက်) stale remote-tracking ref ကျန်နေသည်။ Solution မကြည့်ဘဲ ကိုယ်တိုင်စစ်ဆေးပြင်ဆင်ပြီး verify command ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": ["G.10", "G.10.3", "G.10.5", "G.10.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "g10-l3-s1",
+        "titleMy": "Incident 1A: Reflog မရှိဘဲ Dangling Commit ပြန်ကယ်ခြင်းနှင့် Broken Symbolic HEAD ပြင်ဆင်ခြင်း",
+        "setup": "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_inc1 && git init -b main /var/tmp/lt_git_m10_inc1 && git -C /var/tmp/lt_git_m10_inc1 config user.name 'Ops Engineer' && git -C /var/tmp/lt_git_m10_inc1 config user.email 'ops@linuxtro.local' && echo 'base=1' > /var/tmp/lt_git_m10_inc1/base.txt && git -C /var/tmp/lt_git_m10_inc1 add base.txt && git -C /var/tmp/lt_git_m10_inc1 commit -q -m 'Base release' && echo 'HOTFIX_PATCH=enabled' > /var/tmp/lt_git_m10_inc1/hotfix.conf && git -C /var/tmp/lt_git_m10_inc1 add hotfix.conf && git -C /var/tmp/lt_git_m10_inc1 commit -q -m 'Critical production hotfix' && git -C /var/tmp/lt_git_m10_inc1 reset -q --hard HEAD~1 && rm -rf /var/tmp/lt_git_m10_inc1/.git/logs && git -C /var/tmp/lt_git_m10_inc1 symbolic-ref HEAD refs/heads/broken-ref",
+        "command": "cd /var/tmp/lt_git_m10_inc1 && LOST=$(git fsck --full --no-reflogs 2>/dev/null | awk '/dangling commit/ {print $3}' | while read -r c; do if git cat-file -p \"${c}^{tree}\" 2>/dev/null | grep -q 'hotfix.conf'; then echo \"$c\"; break; fi; done) && git update-ref refs/heads/main \"$LOST\" && git symbolic-ref HEAD refs/heads/main && git reset -q --hard main && test \"$(git symbolic-ref HEAD)\" = 'refs/heads/main' && git show main:hotfix.conf | grep -q 'HOTFIX_PATCH=enabled' && grep -q 'HOTFIX_PATCH=enabled' hotfix.conf && git fsck --strict >/dev/null 2>&1 && echo 'RECOVERY_OK'",
+        "verifyCommand": "cd /var/tmp/lt_git_m10_inc1 && test \"$(git symbolic-ref HEAD)\" = 'refs/heads/main' && git show main:hotfix.conf | grep -q 'HOTFIX_PATCH=enabled' && grep -q 'HOTFIX_PATCH=enabled' hotfix.conf && git fsck --strict >/dev/null 2>&1 && echo 'RECOVERY_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`.git/logs/` ဖျက်ခံရ၍ `git reflog` ဗလာဖြစ်နေချိန်တွင် ပျောက်သွားသော `hotfix.conf` commit hash ကို မည်သည့် plumbing command ဖြင့် ရှာတွေ့နိုင်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "RECOVERY_OK",
+            "hintMy": "`HEAD` သည် `refs/heads/main` ဖြစ်ပြီး `main` commit နှင့် working tree နှစ်ခုလုံးတွင် `hotfix.conf` ပြန်ပါလာကာ `git fsck --strict` အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "exitCode",
+            "value": "0",
+            "hintMy": "End-state verification exit code 0 ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:RECOVERY_OK;exitCode:0",
+          "failHintMy": "`git fsck --full --no-reflogs` ဖြင့် dangling commit ရှာပါ၊ `git update-ref refs/heads/main <sha>` နှင့် `git symbolic-ref HEAD refs/heads/main` ပြီးနောက် working tree ကို `git reset --hard main` ဖြင့် ပြန်ညှိပါ။",
+          "passTraceMy": "Reflog မရှိသည့်တိုင် dangling commit object ကို `git fsck --full` ဖြင့် ရှာဖွေကယ်တင်ပြီး broken symbolic `HEAD` ကိုပါ အောင်မြင်စွာ ပြန်ပြင်နိုင်ပြီ။"
+        },
+        "traceId": "g10-trace-fsck-recovery",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_inc1"
+        ],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": false
+      },
+      {
+        "id": "g10-l3-s2",
+        "titleMy": "Incident 1B: Broken Non-Fast-Forward Fetch Refspec နှင့် Stale Remote Tracking Ref ပြင်ဆင်ခြင်း",
+        "setup": "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_inc2_remote.git /var/tmp/lt_git_m10_inc2_client /var/tmp/lt_git_m10_inc2_other && git init --bare -b main /var/tmp/lt_git_m10_inc2_remote.git && git init -b main /var/tmp/lt_git_m10_inc2_client && git -C /var/tmp/lt_git_m10_inc2_client config user.name 'Ops Engineer' && git -C /var/tmp/lt_git_m10_inc2_client config user.email 'ops@linuxtro.local' && git -C /var/tmp/lt_git_m10_inc2_client remote add origin /var/tmp/lt_git_m10_inc2_remote.git && echo 'v1' > /var/tmp/lt_git_m10_inc2_client/app.txt && git -C /var/tmp/lt_git_m10_inc2_client add app.txt && git -C /var/tmp/lt_git_m10_inc2_client commit -q -m 'v1' && git -C /var/tmp/lt_git_m10_inc2_client push -q origin main main:refs/heads/qa/v2 && git -C /var/tmp/lt_git_m10_inc2_client fetch -q origin && git -C /var/tmp/lt_git_m10_inc2_client update-ref refs/remotes/origin/qa/obsolete \"$(git -C /var/tmp/lt_git_m10_inc2_client rev-parse HEAD)\" && git clone -q /var/tmp/lt_git_m10_inc2_remote.git /var/tmp/lt_git_m10_inc2_other && git -C /var/tmp/lt_git_m10_inc2_other config user.name 'Ops Engineer' && git -C /var/tmp/lt_git_m10_inc2_other config user.email 'ops@linuxtro.local' && echo 'v1-rewritten' > /var/tmp/lt_git_m10_inc2_other/app.txt && git -C /var/tmp/lt_git_m10_inc2_other commit -q --amend -am 'v1 rewritten' && git -C /var/tmp/lt_git_m10_inc2_other push -q --force origin main && rm -rf /var/tmp/lt_git_m10_inc2_other && git -C /var/tmp/lt_git_m10_inc2_client config --replace-all remote.origin.fetch 'refs/heads/main:refs/remotes/origin/wrong-main'",
+        "command": "cd /var/tmp/lt_git_m10_inc2_client && git config --replace-all remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main' && git config --add remote.origin.fetch '+refs/heads/qa/*:refs/remotes/origin/qa/*' && git fetch --prune -q origin && RMAIN=$(git --git-dir=/var/tmp/lt_git_m10_inc2_remote.git rev-parse refs/heads/main) && LMAIN=$(git rev-parse refs/remotes/origin/main) && test \"$RMAIN\" = \"$LMAIN\" && git show-ref --verify --quiet refs/remotes/origin/qa/v2 && ! git show-ref --verify --quiet refs/remotes/origin/qa/obsolete && echo 'REFSPEC_OK'",
+        "verifyCommand": "cd /var/tmp/lt_git_m10_inc2_client && RMAIN=$(git --git-dir=/var/tmp/lt_git_m10_inc2_remote.git rev-parse refs/heads/main) && LMAIN=$(git rev-parse refs/remotes/origin/main) && test \"$RMAIN\" = \"$LMAIN\" && git show-ref --verify --quiet refs/remotes/origin/qa/v2 && ! git show-ref --verify --quiet refs/remotes/origin/qa/obsolete && echo 'REFSPEC_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Remote `main` ကို history rewrite လုပ်ထားချိန် fetch refspec ရှေ့တွင် `+` မပါပါက `git fetch` ဘာဖြစ်မည်နည်း၊ stale `origin/qa/obsolete` ကို မည်သည့် flag ဖြင့် ရှင်းထုတ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "REFSPEC_OK",
+            "hintMy": "`origin/main` သည် remote `main` နှင့် ကိုက်ညီပြီး `origin/qa/v2` ရှိကာ `origin/qa/obsolete` ပျောက်နေရမည်။"
+          },
+          {
+            "kind": "exitCode",
+            "value": "0",
+            "hintMy": "Verification exit code 0 ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:REFSPEC_OK;exitCode:0",
+          "failHintMy": "`remote.origin.fetch` တွင် `+refs/heads/main:refs/remotes/origin/main` နှင့် `+refs/heads/qa/*:refs/remotes/origin/qa/*` သတ်မှတ်ပြီး `git fetch --prune origin` run ပါ။",
+          "passTraceMy": "Force-fetch `+` prefix, `qa/*` namespace mapping နှင့် `--prune` stale-ref cleanup တို့ကို မှန်ကန်စွာ ပြန်ပြင်နိုင်ပြီ။"
+        },
+        "traceId": "g10-trace-refspec-repair",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_inc2_remote.git /var/tmp/lt_git_m10_inc2_client"
+        ],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g10-lab-incident-security",
+    "titleMy": "Part 2 — Incident Ticket #2 (Security): fsckObjects Hardening နှင့် Reflog/Packfile ထဲ ကျန်နေသော Secret Blob အပြီးရှင်းထုတ်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "SEC-INC-209: Security audit တွင် အန္တရာယ်ကြီးသော အားနည်းချက် ၂ ခု တွေ့ရှိရသည် — (၁) repository တစ်ခုတွင် `transfer.fsckObjects`, `fetch.fsckObjects`, `receive.fsckObjects` အားလုံး `false` ဖြစ်နေပြီး `http.sslVerify=false` ဖွင့်ထားခြင်း၊ (၂) `secrets/prod.token` ကို `git rm` ဖြင့်သာ ဖျက်ထား၍ secret blob သည် history, reflog နှင့် packfile ထဲတွင် ဆက်လက်ကျန်ရှိနေခြင်း။ Hardening ဖွင့်ပြီး secret blob ကို database ထဲမှ အပြီးရှင်းထုတ်ကာ negative test ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["G.10", "G.10.4", "G.10.7", "G.10.8"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "g10-l4-s1",
+        "titleMy": "Security 2A: transfer/fetch/receive fsckObjects နှင့် TLS Verification Hardening",
+        "setup": "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_sec_repo && git init -b main /var/tmp/lt_git_m10_sec_repo && git -C /var/tmp/lt_git_m10_sec_repo config user.name 'Sec Eng' && git -C /var/tmp/lt_git_m10_sec_repo config user.email 'sec@linuxtro.local' && echo 'service=api' > /var/tmp/lt_git_m10_sec_repo/app.conf && git -C /var/tmp/lt_git_m10_sec_repo add app.conf && git -C /var/tmp/lt_git_m10_sec_repo commit -q -m 'Init app' && git -C /var/tmp/lt_git_m10_sec_repo config transfer.fsckObjects false && git -C /var/tmp/lt_git_m10_sec_repo config fetch.fsckObjects false && git -C /var/tmp/lt_git_m10_sec_repo config receive.fsckObjects false && git -C /var/tmp/lt_git_m10_sec_repo config http.sslVerify false",
+        "command": "cd /var/tmp/lt_git_m10_sec_repo && git config transfer.fsckObjects true && git config fetch.fsckObjects true && git config receive.fsckObjects true && git config http.sslVerify true && test \"$(git config --bool transfer.fsckObjects)\" = 'true' && test \"$(git config --bool fetch.fsckObjects)\" = 'true' && test \"$(git config --bool receive.fsckObjects)\" = 'true' && test \"$(git config --bool http.sslVerify)\" = 'true' && git fsck --full --strict >/dev/null 2>&1 && echo 'FSCK_HARDENED_OK'",
+        "verifyCommand": "cd /var/tmp/lt_git_m10_sec_repo && test \"$(git config --bool transfer.fsckObjects)\" = 'true' && test \"$(git config --bool fetch.fsckObjects)\" = 'true' && test \"$(git config --bool receive.fsckObjects)\" = 'true' && test \"$(git config --bool http.sslVerify)\" = 'true' && git fsck --full --strict >/dev/null 2>&1 && echo 'FSCK_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`transfer.fsckObjects`, `fetch.fsckObjects`, `receive.fsckObjects` နှင့် `http.sslVerify` ကို `true` ပြောင်းလိုက်ပါက malicious/corrupt object transfer နှင့် TLS MITM ကို မည်သို့ ကာကွယ်ပေးမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "FSCK_HARDENED_OK",
+            "hintMy": "fsckObjects သုံးခုလုံးနှင့် http.sslVerify သည် `true` ဖြစ်ပြီး `git fsck --full --strict` အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "exitCode",
+            "value": "0",
+            "hintMy": "Verification exit code 0 ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:FSCK_HARDENED_OK;exitCode:0",
+          "failHintMy": "`git config --list --local` ဖြင့် `fsckobjects` ၃ ခုနှင့် `http.sslverify` အားလုံး `true` ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Transfer integrity validation (`fsckObjects=true`) နှင့် TLS certificate verification (`http.sslVerify=true`) hardening ကို အောင်မြင်စွာ ပြန်ဖွင့်နိုင်ပြီ။"
+        },
+        "traceId": "g10-trace-sec-fsck",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_sec_repo"
+        ],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": true
+      },
+      {
+        "id": "g10-l4-s2",
+        "titleMy": "Security 2B: Packfile နှင့် Reflog ထဲ ကျန်နေသော Secret Blob ကို အပြီးရှင်းထုတ်ပြီး Negative Verification စစ်ဆေးခြင်း",
+        "setup": "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_sec_purge /var/tmp/lt_git_m10_sec_sha.txt && git init -b main /var/tmp/lt_git_m10_sec_purge && git -C /var/tmp/lt_git_m10_sec_purge config user.name 'Sec Eng' && git -C /var/tmp/lt_git_m10_sec_purge config user.email 'sec@linuxtro.local' && echo 'app=v1' > /var/tmp/lt_git_m10_sec_purge/app.txt && git -C /var/tmp/lt_git_m10_sec_purge add app.txt && git -C /var/tmp/lt_git_m10_sec_purge commit -q -m 'Initial app' && mkdir -p /var/tmp/lt_git_m10_sec_purge/secrets && echo 'API_KEY=LT_SECRET_9942' > /var/tmp/lt_git_m10_sec_purge/secrets/prod.token && git -C /var/tmp/lt_git_m10_sec_purge add secrets/prod.token && git -C /var/tmp/lt_git_m10_sec_purge commit -q -m 'Accidental secret commit' && git -C /var/tmp/lt_git_m10_sec_purge rev-parse HEAD:secrets/prod.token > /var/tmp/lt_git_m10_sec_sha.txt && git -C /var/tmp/lt_git_m10_sec_purge rm -q secrets/prod.token && echo 'port=8080' > /var/tmp/lt_git_m10_sec_purge/config.yaml && git -C /var/tmp/lt_git_m10_sec_purge add config.yaml && git -C /var/tmp/lt_git_m10_sec_purge commit -q -m 'Remove token and add config' && git -C /var/tmp/lt_git_m10_sec_purge gc --quiet",
+        "command": "cd /var/tmp/lt_git_m10_sec_purge && BASE=$(git rev-list --max-parents=0 HEAD) && CLEAN_TREE=$(git rev-parse 'HEAD^{tree}') && CLEAN_COMMIT=$(printf 'Add config without leaked secret\\n' | git commit-tree \"$CLEAN_TREE\" -p \"$BASE\") && git update-ref refs/heads/main \"$CLEAN_COMMIT\" && git reset -q --hard main && git reflog expire --expire=now --all && git gc --prune=now --aggressive --quiet && SEC_SHA=$(cat /var/tmp/lt_git_m10_sec_sha.txt) && test -f app.txt && test -f config.yaml && ! git rev-list --all --objects | grep -q 'prod.token' && ! git cat-file -e \"$SEC_SHA\" 2>/dev/null && test \"$(git reflog | wc -l | tr -d ' ')\" = '0' && echo 'SECRET_PURGED_OK'",
+        "verifyCommand": "cd /var/tmp/lt_git_m10_sec_purge && SEC_SHA=$(cat /var/tmp/lt_git_m10_sec_sha.txt) && test -f app.txt && test -f config.yaml && ! git rev-list --all --objects | grep -q 'prod.token' && ! git cat-file -e \"$SEC_SHA\" 2>/dev/null && test \"$(git reflog | wc -l | tr -d ' ')\" = '0' && echo 'SECRET_PURGED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Secret commit ကို history မှ ဖယ်ရှားပြီးနောက် `git reflog expire --expire=now --all` နှင့် `git gc --prune=now` မလုပ်ပါက `git cat-file -e <SECRET_SHA>` က ဘာပြန်ပေးမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SECRET_PURGED_OK",
+            "hintMy": "`app.txt` နှင့် `config.yaml` ကျန်ရှိနေပြီး `prod.token` နှင့် secret blob SHA သည် object store, packfile နှင့် reflog ထဲမှ လုံးဝပျောက်သွားရမည်။"
+          },
+          {
+            "kind": "exitCode",
+            "value": "0",
+            "hintMy": "Negative verification exit code 0 ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SECRET_PURGED_OK;exitCode:0",
+          "failHintMy": "Secret commit ကို ချန်၍ clean commit chain ပြန်တည်ဆောက်ပါ (သို့မဟုတ် `git filter-repo` သုံးပါ)၊ ထို့နောက် `git reflog expire --expire=now --all` နှင့် `git gc --prune=now --aggressive` run ပြီး `git cat-file -e $(cat /var/tmp/lt_git_m10_sec_sha.txt)` မအောင်မြင်တော့ကြောင်း စစ်ပါ။",
+          "passTraceMy": "Secret blob သည် reachable history သာမက reflog နှင့် packfile ထဲမှပါ လုံးဝရှင်းလင်းသွားကြောင်း negative check (`! git cat-file -e`) ဖြင့် အတည်ပြုနိုင်ပြီ။ (Production တွင် secret ကို provider ဘက်၌ အရင် revoke/rotate လုပ်ရန် မမေ့ပါနှင့်။)"
+        },
+        "traceId": "g10-trace-sec-purge",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "cd /var/tmp && rm -rf /var/tmp/lt_git_m10_sec_purge /var/tmp/lt_git_m10_sec_sha.txt"
+        ],
+        "capturedOn": "macOS Darwin 27.3.0 / Rocky Linux 9 compatible, git 2.54.0",
+        "beyondBook": true
+      }
+    ]
+  }
+]

@@ -1,0 +1,59 @@
+{
+  "id": "git-m10",
+  "code": "G.10",
+  "level": "Advanced",
+  "titleEn": "Git Internals",
+  "titleMy": "Git Internals — Object Store, Packfiles နှင့် Protocol အတွင်းပိုင်း",
+  "summaryMy": "Plumbing နှင့် porcelain ကွာခြားချက်၊ content-addressable object store (blob/tree/commit/tag)၊ refs/HEAD/packed-refs၊ delta-compressed packfiles၊ refspecs၊ dumb/smart/v2 transfer protocols၊ data recovery/maintenance၊ environment variables နှင့် SHA-256 / fsckObjects / /.git exposure security hardening တို့ကို အတွင်းပိုင်းအထိ လက်တွေ့နားလည်စေမည့် အခန်းဖြစ်သည်။",
+  "keyPointsMy": [
+    "Git ၏ အနှစ်သာရမှာ `.git/objects/` ထဲတွင် zlib-compressed header+content ကို SHA-1/SHA-256 hash ဖြင့် သိမ်းသော content-addressable key-value database ဖြစ်ပြီး blob, tree, commit, annotated tag လေးမျိုးဖြင့် graph တည်ဆောက်သည်။",
+    "Branch နှင့် tag များသည် `.git/refs/` သို့မဟုတ် `.git/packed-refs` (Git 2.45+ တွင် optional `reftable`) ထဲရှိ 40/64-char hash pointer များသာဖြစ်ပြီး `HEAD` သည် လက်ရှိ branch ကိုညွှန်သော symbolic ref ဖြစ်သည်။",
+    "`git gc` / `git maintenance` သည် loose objects များကို `.pack` + `.idx` packfile အဖြစ် delta compression လုပ်ပေးပြီး နောက်ဆုံးဗားရှင်းကို base အဖြစ်ထားကာ ဗားရှင်းအဟောင်းကို delta အဖြစ် သိမ်းသည်။",
+    "Refspec (`[+]<src>:<dst>`) သည် remote နှင့် local refs များကြား mapping, namespace isolation (`qa/*`), နှင့် remote branch ဖျက်ခြင်း (`:branch`) ကို ထိန်းချုပ်သည်။",
+    "Smart protocol (`upload-pack`/`receive-pack`) နှင့် modern Wire Protocol v2 (`protocol.version=2`) သည် capability negotiation နှင့် ref filtering ဖြင့် network bandwidth ကို လျှော့ချပေးပြီး Dumb HTTP ကို ခေတ်သစ် server များတွင် ပိတ်ထားသင့်သည်။",
+    "Reflog ပျက်သွားသည့်တိုင် `git fsck --full` ဖြင့် dangling commit ကို ပြန်ကယ်နိုင်ပြီး၊ ပေါက်ကြားသွားသော secret ကို revoke/rotate လုပ်ပြီးမှ `git filter-repo` + `reflog expire` + `git gc --prune=now` ဖြင့် အပြီးရှင်းထုတ်ရသည်။",
+    "Production security အတွက် `transfer.fsckObjects=true` (`fetch`/`receive`) ဖွင့်ခြင်း၊ web server တွင် `/.git` ကို ပိတ်ခြင်း၊ `GIT_SSL_NO_VERIFY=1` ရှောင်ကြဉ်ခြင်းနှင့် SHA-256 / SHA-1DC hardening ကို စနစ်တကျ ကျင့်သုံးရသည်။"
+  ],
+  "deepDiveMy": [
+    "Object header format (`<type> <bytesize>\\0<content>`) နှင့် `git hash-object`, `git update-index`, `git write-tree`, `git read-tree`, `git commit-tree`, `git update-ref`, `git symbolic-ref` plumbing chain ဖြင့် porcelain မသုံးဘဲ commit graph တည်ဆောက်ပုံ။",
+    "Packfile delta chain (`git verify-pack -v`), multi-pack-index (MIDX), commit-graph (`git maintenance run --task=commit-graph`), partial clone (`--filter=blob:none`) နှင့် `reftable` backend များက monorepo scale တွင် latency ကို လျှော့ချပုံ။",
+    "pkt-line wire format (`4-hex length` + `0000` flush packet), `GIT_TRACE_PACKET=1` ဖြင့် Smart HTTP/SSH/Protocol v2 handshake ကို ဖတ်ရှုစစ်ဆေးပုံ။",
+    "Forensic data recovery (`git fsck --full --no-reflogs`), packfile/reflog ထဲ secret persistence ဖြစ်ရခြင်းအကြောင်းရင်း၊ နှင့် `transfer.fsckObjects` + negative verification စမ်းသပ်မှု။"
+  ],
+  "commands": [
+    {
+      "cmd": "printf 'hello\\n' | git hash-object -w --stdin",
+      "noteMy": "Blob object အသစ်ကို `.git/objects/` ထဲသို့ တိုက်ရိုက်ရေးသွင်းပြီး ၎င်း၏ hash key ကို ထုတ်ပြသည်။"
+    },
+    {
+      "cmd": "git cat-file -t <oid> && git cat-file -p <oid>",
+      "noteMy": "Object ၏ အမျိုးအစား (blob/tree/commit/tag) နှင့် အတွင်းပါဝင်ပစ္စည်းကို zlib ဖြည်၍ စစ်ဆေးသည်။"
+    },
+    {
+      "cmd": "git update-index --add --cacheinfo 100644,<blob>,<path> && git write-tree",
+      "noteMy": "Staging index ထဲ object ကို တိုက်ရိုက်ထည့်သွင်းပြီး directory snapshot tree object ဖန်တီးသည်။"
+    },
+    {
+      "cmd": "git commit-tree <tree> -p <parent> -m 'msg' && git update-ref refs/heads/main <commit>",
+      "noteMy": "Commit object အသစ်ဖန်တီးပြီး branch pointer ကို atomic နည်းလမ်းဖြင့် ရွှေ့ပြောင်းသည်။"
+    },
+    {
+      "cmd": "git verify-pack -v .git/objects/pack/pack-*.idx | sort -k 3 -n | tail -5",
+      "noteMy": "Packfile အတွင်းရှိ delta chain နှင့် အရွယ်အစားအကြီးဆုံး objects များကို ရှာဖွေစစ်ဆေးသည်။"
+    },
+    {
+      "cmd": "git fsck --full --strict",
+      "noteMy": "Object database integrity ကို တင်းကျပ်စွာစစ်ဆေးပြီး dangling commits/blobs များကို ဖော်ထုတ်သည်။"
+    },
+    {
+      "cmd": "GIT_TRACE_PACKET=1 git -c protocol.version=2 ls-remote origin",
+      "noteMy": "Wire Protocol v2 pkt-line handshake နှင့် ref negotiation ကို live trace ဖတ်ရှုသည်။"
+    },
+    {
+      "cmd": "git config transfer.fsckObjects true && git config fetch.fsckObjects true && git config receive.fsckObjects true",
+      "noteMy": "Fetch/push တိုင်းတွင် corrupted သို့မဟုတ် crafted object များကို လက်မခံဘဲ ငြင်းပယ်ရန် integrity hardening ဖွင့်သည်။"
+    }
+  ],
+  "warningMy": "`.git/refs/` ဖိုင်များကို manual `echo` ဖြင့် ရေးခြင်းသည် concurrent lock နှင့် reflog ကို ပျက်စီးစေနိုင်၍ `git update-ref` / `git symbolic-ref` ကိုသာ သုံးပါ။ ထို့အပြင် secret တစ်ခုကို `git rm` သို့မဟုတ် `git filter-repo` လုပ်ရုံဖြင့် `.git/logs/` နှင့် packfile ထဲမှ ချက်ချင်းမပျောက်သေးပါ — secret ကို အရင် revoke/rotate လုပ်ပြီးမှ `reflog expire --expire=now --all` နှင့် `git gc --prune=now` လုပ်ကာ web server တွင် `/.git` ကို ပိတ်ထားပါ။",
+  "beyondMy": "Pro Git 2nd Ed. နောက်ပိုင်းတွင် Git internals သည် SHA-1DC collision hardening နှင့် `--object-format=sha256` (64-char OID), Wire Protocol v2 (`protocol.version=2`), partial clone (`--filter=blob:none`), commit-graph နှင့် multi-pack-index (MIDX), `git maintenance start`, `reftable` ref backend (Git 2.45+), နှင့် deprecated `git filter-branch` အစား `git filter-repo` တို့ဖြင့် enterprise monorepo scale အထိ တိုးတက်လာခဲ့သည်။"
+}

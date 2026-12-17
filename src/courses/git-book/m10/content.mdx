@@ -1,0 +1,662 @@
+### Learning Outcomes — ဒီအခန်းပြီးရင် ဘာတွေ လုပ်နိုင်မလဲ
+
+ဒီအခန်းကို ပြီးမြောက်ပါက အောက်ပါ production-grade စွမ်းရည်များကို လက်တွေ့လုပ်ဆောင်နိုင်မည် ဖြစ်သည် —
+
+- `git add` နှင့် `git commit` ကဲ့သို့ porcelain command များ မသုံးဘဲ `git hash-object`, `git update-index`, `git write-tree`, `git commit-tree`, `git update-ref` နှင့် `git symbolic-ref` plumbing command များဖြင့် Git object graph ကို သုညမှ ကိုယ်တိုင်တည်ဆောက် စစ်ဆေးနိုင်မည်။
+- `.git/objects/` loose objects, `.git/packed-refs`, နှင့် `.pack`/`.idx` delta-compressed packfile များ၏ အတွင်းဖွဲ့စည်းပုံကို `git cat-file`, `git verify-pack`, နှင့် `git count-objects` တို့ဖြင့် ခွဲခြမ်းစိတ်ဖြာနိုင်မည်။
+- Custom fetch/push refspecs (`+refs/heads/qa/*:refs/remotes/origin/qa/*`), Smart protocol (`upload-pack`/`receive-pack`), နှင့် Wire Protocol v2 pkt-line traffic ကို `GIT_TRACE_PACKET` ဖြင့် တိုက်ရိုက် trace ဖတ်ရှုနိုင်မည်။
+- Reflog ပျက်စီးသွားပြီး branch ပါ ဖျက်ခံလိုက်ရသော incident တွင် `git fsck --full` ဖြင့် dangling commit ကို ပြန်လည်ကယ်တင်နိုင်မည်။
+- `transfer.fsckObjects=true` hardening, web server `/.git` disclosure ကာကွယ်ခြင်း၊ ခေတ်မီ SHA-256 object format / `git maintenance` / `reftable` နှင့် packfile/reflog ထဲ ကျန်နေသော leaked secret များကို အပြီးရှင်းထုတ်စစ်ဆေးခြင်း (negative verification) တို့ကို ဘေးကင်းစွာ ဆောင်ရွက်နိုင်မည်။
+
+### Stage 1 — Beginner Mental Model: Git ကို ဘာကြောင့် "Content-Addressable Filesystem" လို့ ခေါ်တာလဲ
+
+အခန်း G.1 မှ G.9 အထိ ကျွန်တော်တို့ သုံးခဲ့သည့် `git add`, `git commit`, `git switch`, `git merge`, `git push` တို့သည် အသုံးပြုသူအတွက် အဆင်ပြေအောင် ဖုံးအုပ်ပေးထားသည့် မျက်နှာစာ (front-end) command များသာ ဖြစ်သည်။ ထို command များအောက်တွင် တကယ်အလုပ်လုပ်နေသော အင်ဂျင်မှာ အလွန်ရိုးရှင်းပြီး ကြံ့ခိုင်သည့် **key-value database** တစ်ခု ဖြစ်သည်။
+
+နေ့စဉ်ဘဝ ဥပမာတစ်ခုဖြင့် စဉ်းစားကြည့်ပါ။ စာကြည့်တိုက်ကြီးတစ်ခုတွင် စာအုပ်များကို စာအုပ်နာမည်ဖြင့် မစီဘဲ "စာအုပ်ထဲရှိ စာသားအားလုံးကို တွက်ထုတ်ထားသော ထူးခြားသည့် လက်ဗွေနံပါတ် (hash)" ဖြင့် သိုလှောင်ခန်းထဲ သိမ်းထားသည်ဟု မှတ်ယူပါ။ စာသားတစ်လုံးတူလျှင် လက်ဗွေနံပါတ် အတိအကျတူမည်။ စာသားတစ်လုံး ပြောင်းသွားသည်နှင့် လက်ဗွေနံပါတ် လုံးဝပြောင်းသွားပြီး မူလသိုလှောင်ခန်းထဲက အဟောင်းကို မဖျက်ဘဲ နေရာအသစ်တစ်ခုတွင် သိမ်းမည်။
+
+ထိုသိုလှောင်ခန်းထဲတွင် Git သည် အရာဝတ္ထု (object) လေးမျိုးတည်းကိုသာ သိမ်းဆည်းသည် —
+
+1. **Blob** — ဖိုင်တစ်ခု၏ အတွင်းပါဝင်စာသား (content) သက်သက်။ ဖိုင်နာမည်ပင် မပါဝင်ပါ။
+2. **Tree** — ဖိုင်နာမည်၊ permission mode (`100644`, `100755`) နှင့် blob/subtree လက်ဗွေနံပါတ်များကို ချိတ်ဆက်ပေးသော directory စာရင်း။
+3. **Commit** — မည်သည့် top-level tree ကို ရိုက်ယူထားသနည်း၊ ရှေ့က parent commit က ဘယ်သူလဲ၊ ဘယ်သူ ဘယ်အချိန် ဘာကြောင့် ရိုက်ယူခဲ့သနည်းဟူသော snapshot မှတ်တမ်း။
+4. **Annotated Tag** — commit (သို့မဟုတ် အခြား object) တစ်ခုကို မရွေ့လျားသော release နာမည်၊ tagger နှင့် cryptographic signature ဖြင့် ချိတ်ဆွဲထားသော object။
+
+Branch များ (`main`, `feature/auth`) သည်ကား ထိုသိုလှောင်ခန်းထဲက commit တစ်ခု၏ လက်ဗွေနံပါတ်ကိုသာ ရေးထားသော စာရွက်တိုလေး (sticky note) များသာ ဖြစ်သည်။ `HEAD` သည် သင်လက်ရှိ ဘယ် sticky note ကို ဖတ်နေသလဲဟု ညွှန်ပြသည့် မြားတံ ဖြစ်သည်။ ထို့ကြောင့် branch အသစ်တစ်ခုဖွင့်ခြင်းသည် 41-byte စာသားဖိုင်လေးတစ်ခု ရေးလိုက်ရုံသာဖြစ်ပြီး၊ commit တစ်ခု မှားဖျက်မိလျှင်ပင် သိုလှောင်ခန်းထဲရှိ object များ ချက်ချင်းမပျောက်သေးဘဲ ပြန်ကယ်နိုင်ခြင်း ဖြစ်သည်။
+
+---
+
+### G.10.1 Plumbing နှင့် Porcelain — `.git` Directory အတွင်းပိုင်း <SectionRef section="G.10.1" />
+
+Git ကို စတင်ရေးသားစဉ်က အသုံးပြုရလွယ်သော VCS တစ်ခုအဖြစ်ထက် UNIX-style toolkit တစ်ခုအဖြစ် ဒီဇိုင်းထုတ်ခဲ့သည်။ ထို့ကြောင့် Git subcommand များကို အုပ်စုနှစ်ခု ခွဲထားသည် —
+
+- **<TermTooltip term="Porcelain" meaningMy="နေ့စဉ် developer များအသုံးပြုရန် အဆင်ပြေအောင် ဖန်တီးထားသော high-level Git command များ — ဥပမာ git status, git add, git commit, git switch, git merge" sectionRef="G.10.1" />** — လူသားများ နေ့စဉ်သုံးရန် အဆင်ပြေအောင် output ပုံစံ၊ color နှင့် safety prompt များ ပါဝင်သော high-level command များ။
+- **<TermTooltip term="Plumbing" meaningMy="Git database နှင့် refs များကို အောက်ခြေအဆင့်မှ တိုက်ရိုက်ဖတ်ရေးသော low-level command များ — ဥပမာ git hash-object, git cat-file, git write-tree, git update-ref။ Script နှင့် tool များအတွက် တည်ငြိမ်သော output format ရှိသည်။" sectionRef="G.10.1" />** — အတွင်းပိုင်း database ကို တိုက်ရိုက်ကိုင်တွယ်သော low-level command များ။ CI/CD automation, custom hook နှင့် recovery script များရေးရာတွင် porcelain command output များသည် Git ဗားရှင်းအလိုက် ပြောင်းလဲနိုင်သော်လည်း plumbing command များ၏ format သည် backwards-compatible ဖြစ်နေအောင် အာမခံထားသည်။
+
+အသစ်စက်စက် repository တစ်ခုကို `git init` ဖြင့် ဖန်တီးလိုက်သောအခါ `.git/` directory အတွင်း မည်သည့်ဖိုင်များ ပေါ်လာသည်ကို တိုက်ရိုက်စစ်ဆေးကြည့်ပါ။
+
+```bash
+mkdir -p /var/tmp/lt_git_m10_demo && cd /var/tmp/lt_git_m10_demo
+git init -b main
+ls -F1 .git
+```
+
+Flags ရှင်းလင်းချက် —
+- `git init -b main` — default branch နာမည်ကို legacy `master` အစား `main` ဖြင့် တစ်ခါတည်း သတ်မှတ်သည်။
+- `ls -F1 .git` — directory များနောက်တွင် `/` ထည့်ပြီး (`-F`) တစ်ကြောင်းလျှင် တစ်ခုစီ (`-1`) ရှင်းရှင်းလင်းလင်း ပြသည်။
+
+Expected output —
+```text
+HEAD
+config
+description
+hooks/
+info/
+objects/
+refs/
+```
+
+ဤဖိုင်နှင့် directory များအနက် `description` သည် GitWeb အတွက်သာဖြစ်ပြီး `config` သည် local repository configuration, `info/exclude` သည် track မလုပ်လိုသော local-only ignore pattern များ၊ `hooks/` သည် client/server hook script များ သိမ်းရာနေရာ ဖြစ်သည်။ Git ၏ တကယ့်အသက်သွေးကြော လေးခုမှာ —
+
+1. `.git/objects/` — blob, tree, commit, tag object အားလုံး သိမ်းဆည်းရာ database။
+2. `.git/refs/` — branch (`heads/`), tag (`tags/`), နှင့် remote-tracking (`remotes/`) pointer များ သိမ်းရာနေရာ။
+3. `.git/HEAD` — လက်ရှိ checkout လုပ်ထားသော branch (သို့မဟုတ် detached commit hash) ကို ညွှန်သောဖိုင်။
+4. `.git/index` — ပထမဆုံး file stage လုပ်ချိန်မှ ပေါ်လာမည့် binary staging area ဖိုင်။
+
+---
+
+### G.10.2 Git Objects — Blob, Tree, Commit နှင့် Object Storage <SectionRef section="G.10.2" />
+
+Git သည် **<TermTooltip term="Content-Addressable Filesystem" meaningMy="ဖိုင်နာမည် သို့မဟုတ် memory address အစား data ၏ cryptographic hash (SHA-1 သို့မဟုတ် SHA-256) ကို key အဖြစ်အသုံးပြု၍ သိမ်းဆည်းရှာဖွေသော storage model" sectionRef="G.10.2" />** ဖြစ်သည်။ ဆိုလိုသည်မှာ data တစ်ခုကို database ထဲ ထည့်လိုက်တိုင်း Git က ထို data ၏ header + content ပေါ်မှ cryptographic hash တွက်ထုတ်ပြီး ထို hash ကို key အဖြစ် ပြန်ပေးသည်။
+
+#### 1. Blob Object ဖန်တီးခြင်းနှင့် စစ်ဆေးခြင်း
+
+`git hash-object` သည် content တစ်ခုကို **<TermTooltip term="Blob Object" meaningMy="ဖိုင်တစ်ခု၏ raw content ကိုသာ သိမ်းဆည်းသော Git object အမျိုးအစား။ ဖိုင်နာမည်၊ directory လမ်းကြောင်းနှင့် timestamp များ မပါဝင်ပါ။" sectionRef="G.10.2" />** အဖြစ် object database ထဲ တိုက်ရိုက်ထည့်ပေးသော plumbing command ဖြစ်သည်။
+
+```bash
+cd /var/tmp/lt_git_m10_demo
+printf 'version 1\n' | git hash-object -w --stdin
+printf 'version 2\n' | git hash-object -w --stdin
+find .git/objects -type f | sort
+```
+
+Flags ရှင်းလင်းချက် —
+- `-w` — hash ကို တွက်ပြရုံသာမက `.git/objects/` ထဲသို့ zlib-compressed file အဖြစ် တကယ်ရေးသွင်း (`write`) ခိုင်းသည်။ `-w` မပါပါက dry-run hash သာ ထုတ်ပေးသည်။
+- `--stdin` — ဖိုင်နာမည်ပေးစရာမလိုဘဲ standard input မှ စာသားကို တိုက်ရိုက်ဖတ်ယူသည်။
+
+Expected output —
+```text
+83baae61804e65cc73a7201a7252750c76066a30
+1f7a7a472abf3dd9643fd615f6da379c4acb3e3a
+.git/objects/1f/7a7a472abf3dd9643fd615f6da379c4acb3e3a
+.git/objects/83/baae61804e65cc73a7201a7252750c76066a30
+```
+
+သတိပြုကြည့်ပါ — Git သည် 40-character SHA-1 hash ၏ **ပထမ စာလုံး ၂ လုံး** (`83`, `1f`) ကို subdirectory နာမည်အဖြစ်သုံးပြီး **ကျန် ၃၈ လုံး** ကို ဖိုင်နာမည်အဖြစ် သိမ်းဆည်းသည်။ ထိုသို့ sharding (buckets ၂၅၆ ခု ခွဲခြင်း) လုပ်ထားခြင်းကြောင့် repository ထဲတွင် object သိန်းချီရှိနေလျှင်ပင် directory တစ်ခုတည်း၌ ဖိုင်များစုပုံမနေဘဲ filesystem lookup မြန်ဆန်နေစေသည်။
+
+သိမ်းထားသော object ကို ပြန်ဖတ်ရန် `git cat-file` ကို သုံးသည်။
+
+```bash
+git cat-file -t 83baae61804e65cc73a7201a7252750c76066a30
+git cat-file -s 83baae61804e65cc73a7201a7252750c76066a30
+git cat-file -p 83baae61804e65cc73a7201a7252750c76066a30
+```
+
+Flags ရှင်းလင်းချက် —
+- `-t` — object type (`blob`, `tree`, `commit`, `tag`) ကို ပြသည်။
+- `-s` — object ၏ uncompressed byte size ကို ပြသည်။
+- `-p` — pretty-print; object type ကို အလိုအလျောက်ခွဲခြားပြီး လူဖတ်နိုင်သော ပုံစံဖြင့် ထုတ်ပြသည်။
+
+Expected output —
+```text
+blob
+10
+version 1
+```
+
+#### 2. Object Storage Format (Header + Zlib Compression)
+
+Git သည် object တစ်ခုကို hash မတွက်မီ အောက်ပါ header ကို content ရှေ့တွင် အတိအကျ ကပ်ပေါင်းသည် —
+
+`<type> <bytesize>\0<content>`
+
+ဥပမာ `version 1\n` သည် 10 bytes ရှိသဖြင့် Git hash တွက်သည့် raw byte sequence မှာ `blob 10\0version 1\n` ဖြစ်သည်။ ထို sequence ၏ SHA-1 ကို တွက်ပြီးနောက် raw bytes ကို **zlib deflate** ဖြင့် ချုံ့ကာ `.git/objects/<first2>/<rest38>` တွင် သိမ်းသည်။ ခေတ်မီ Linux/macOS စက်ပေါ်တွင် Ruby `irb` အစား Python 3 one-liner ဖြင့် တစ်စက္ကန့်အတွင်း တိုက်ဆိုင်စစ်ဆေးနိုင်သည်။
+
+```bash
+python3 -c '
+import hashlib, zlib
+content = b"what is up, doc?"
+store = f"blob {len(content)}\0".encode() + content
+print("python sha1:", hashlib.sha1(store).hexdigest())
+print("zlib bytes :", len(zlib.compress(store)))
+'
+printf 'what is up, doc?' | git hash-object --stdin
+```
+
+Expected output —
+```text
+python sha1: bd9dbf5aae1a3862dd1526723246b20206e5fc37
+zlib bytes : 32
+bd9dbf5aae1a3862dd1526723246b20206e5fc37
+```
+
+Hash နှစ်ခု တစ်လုံးမလွဲ တူညီနေသည်ကို တွေ့ရမည်။ Tree နှင့် commit object များလည်း အတိအကျ ဤနည်းအတိုင်းပင် header (`tree <size>\0...`, `commit <size>\0...`) ကပ်၍ hash တွက်ပြီး zlib ချုံ့သိမ်းခြင်း ဖြစ်သည်။
+
+#### 3. Tree Objects — ဖိုင်နာမည်၊ Mode နှင့် Subdirectory ချိတ်ဆက်ခြင်း
+
+Blob ထဲတွင် ဖိုင်နာမည် မပါဝင်ပါ။ ဖိုင်နာမည်နှင့် directory structure ကို **<TermTooltip term="Tree Object" meaningMy="Directory snapshot တစ်ခုကို ကိုယ်စားပြုသော Git object။ Entry တစ်ခုချင်းစီတွင် UNIX mode (100644/100755/120000/040000/160000), object type, hash နှင့် ဖိုင်/folder နာမည် ပါဝင်သည်။" sectionRef="G.10.2" />** က တာဝန်ယူသည်။ Git သည် ပုံမှန်အားဖြင့် staging index (`.git/index`) မှတစ်ဆင့် tree object ကို ထုတ်ပေးသည်။ ကျွန်တော်တို့သည် `git update-index` နှင့် `git write-tree` ကို သုံး၍ working directory ထဲတွင် ဖိုင်တစ်ခုမှ မရှိဘဲ tree object တစ်ခု ဖန်တီးနိုင်သည်။
+
+```bash
+git update-index --add --cacheinfo 100644,83baae61804e65cc73a7201a7252750c76066a30,app.conf
+TREE1=$(git write-tree)
+echo "TREE1=$TREE1"
+git cat-file -p "$TREE1"
+```
+
+Flags ရှင်းလင်းချက် —
+- `--add` — ဖိုင်သည် index ထဲတွင် မရှိသေးသောကြောင့် entry အသစ်ထည့်ခွင့်ပြုသည်။
+- `--cacheinfo <mode>,<oid>,<path>` — working directory မှ မဖတ်ဘဲ object database ထဲရှိ ပြီးသား blob hash ကို index ထဲ တိုက်ရိုက်ထည့်သည်။ Git blob အတွက် တရားဝင် mode များမှာ `100644` (normal file), `100755` (executable), နှင့် `120000` (symlink) သာ ဖြစ်သည်။ Subdirectory အတွက် `040000` နှင့် submodule gitlink အတွက် `160000` ကို သုံးသည်။
+- `git write-tree` — လက်ရှိ staging index state ကို tree object အဖြစ် database ထဲ ရေးပြီး ၎င်း၏ hash ကို ထုတ်ပြသည်။
+
+Expected output —
+```text
+TREE1=fbc784a12957e4e166c44a689430a959bc724fd5
+100644 blob 83baae61804e65cc73a7201a7252750c76066a30	app.conf
+```
+
+ထို့နောက် ဒုတိယ blob ကို `app.conf` အဖြစ် update လုပ်ပြီး ပထမ tree (`$TREE1`) ကို `bak/` subdirectory အဖြစ် `git read-tree --prefix=bak/` ဖြင့် ပေါင်းထည့်နိုင်သည်။
+
+```bash
+git update-index --cacheinfo 100644,1f7a7a472abf3dd9643fd615f6da379c4acb3e3a,app.conf
+git read-tree --prefix=bak/ "$TREE1"
+TREE2=$(git write-tree)
+git cat-file -p "$TREE2"
+```
+
+Expected output —
+```text
+100644 blob 1f7a7a472abf3dd9643fd615f6da379c4acb3e3a	app.conf
+040000 tree fbc784a12957e4e166c44a689430a959bc724fd5	bak
+```
+
+> **Shell Note:** `git cat-file -p main^{tree}` ကဲ့သို့ `^{tree}` revision syntax ကို Zsh တွင် run ပါက `^` သည် glob character ဖြစ်နေ၍ အမြဲ quotes ဖြင့် `'main^{tree}'` ဟု ပိတ်ရေးပါ။
+
+#### 4. Commit Objects — Snapshot Graph တည်ဆောက်ခြင်း
+
+Tree များသည် snapshot များသာ ဖြစ်ပြီး အချိန်အစဉ်လိုက် parent-child ဆက်သွယ်ချက်နှင့် author metadata မပါဝင်သေးပါ။ **<TermTooltip term="Commit Object" meaningMy="Top-level tree hash, parent commit hash(es), author/committer metadata နှင့် commit message တို့ကို ချိတ်ဆက်သိမ်းဆည်းသော immutable DAG node" sectionRef="G.10.2" />** ကို `git commit-tree` ဖြင့် ဖန်တီးသည်။
+
+```bash
+C1=$(printf 'Initial snapshot\n' | git commit-tree "$TREE1")
+C2=$(printf 'Update app.conf and archive v1\n' | git commit-tree "$TREE2" -p "$C1")
+git cat-file -p "$C2"
+git log --stat --oneline "$C2"
+```
+
+Flags ရှင်းလင်းချက် —
+- `git commit-tree <tree>` — root commit (parent မပါ) ဖန်တီးပြီး commit message ကို stdin မှ ဖတ်သည်။
+- `-p <parent>` — parent commit hash ကို ချိတ်ဆက်သည်။ Merge commit ဆိုလျှင် `-p <p1> -p <p2>` ဟု နှစ်ကြိမ်ပေးနိုင်သည်။
+
+Expected output (commit hash နှင့် timestamp သည် သင့် author/date အလိုက် ကွဲမည်) —
+```text
+tree <TREE2_SHA>
+parent <C1_SHA>
+author Learner <learner@example.com> 1734500000 +0630
+committer Learner <learner@example.com> 1734500000 +0630
+
+Update app.conf and archive v1
+```
+
+Porcelain command တစ်ခုမှ မသုံးဘဲ `git log --stat` ဖတ်နိုင်သော အစစ်အမှန် Git history တစ်ခု ပေါ်ပေါက်လာပြီ ဖြစ်သည်။ နေ့စဉ် သင် `git add` + `git commit` run တိုင်း Git သည် နောက်ကွယ်တွင် ဤအဆင့် ၄ ဆင့် (`hash-object` → `update-index` → `write-tree` → `commit-tree`) ကို အတိအကျ လုပ်ဆောင်နေခြင်း ဖြစ်သည်။
+
+---
+
+### G.10.3 Git References — Branches, Symbolic HEAD, Annotated Tags နှင့် Remotes <SectionRef section="G.10.3" />
+
+40-character commit hash များကို အလွတ်မှတ်ထားရန် မဖြစ်နိုင်သဖြင့် Git သည် လူဖတ်လွယ်သော နာမည်များဖြင့် commit hash ကို ညွှန်ပေးသည့် **<TermTooltip term="Git Reference (Ref)" meaningMy=".git/refs/ သို့မဟုတ် .git/packed-refs အတွင်း commit/tag hash ကို ညွှန်ပြသိမ်းဆည်းထားသော pointer — branch (refs/heads/*), tag (refs/tags/*), remote (refs/remotes/*) အားလုံးသည် ref များဖြစ်သည်။" sectionRef="G.10.3" />** စနစ်ကို သုံးသည်။
+
+#### 1. Branch Refs နှင့် `git update-ref`
+
+`.git/refs/heads/main` ဖိုင်ထဲသို့ `echo <sha> > .git/refs/heads/main` ဟု တိုက်ရိုက်ရေးလျှင် အလုပ်လုပ်သော်လည်း production တွင် **မလုပ်သင့်ပါ**။ တိုက်ရိုက်ရေးခြင်းသည် lockfile (`.lock`) race condition ဖြစ်စေနိုင်သည့်အပြင် **reflog ကို update မလုပ်ပေး** သောကြောင့် ဖြစ်သည်။ အမြဲ `git update-ref` ကို သုံးပါ။
+
+```bash
+git update-ref refs/heads/main "$C2"
+git update-ref refs/heads/v1-baseline "$C1"
+cat .git/refs/heads/main
+git show-ref
+```
+
+Expected output —
+```text
+<C2_SHA>
+<C2_SHA> refs/heads/main
+<C1_SHA> refs/heads/v1-baseline
+```
+
+#### 2. Symbolic `HEAD` နှင့် Detached HEAD
+
+`git commit` လုပ်ချိန် ဘယ် branch pointer ကို ရှေ့တိုးရမလဲဟု Git က `.git/HEAD` ဖိုင်ကို ကြည့်၍ ဆုံးဖြတ်သည်။ ပုံမှန်အခြေအနေတွင် `HEAD` သည် commit hash တိုက်ရိုက်မဟုတ်ဘဲ **<TermTooltip term="Symbolic Ref" meaningMy="Commit hash တိုက်ရိုက်မသိမ်းဘဲ အခြား ref တစ်ခု (ဥပမာ ref: refs/heads/main) ကို တစ်ဆင့်ခံညွှန်ပြသော pointer။ HEAD သည် ပုံမှန်အားဖြင့် symbolic ref ဖြစ်သည်။" sectionRef="G.10.3" />** ဖြစ်သည်။ Tag သို့မဟုတ် raw commit SHA ကို checkout လုပ်လိုက်မှ `HEAD` ထဲတွင် commit hash တိုက်ရိုက်ဝင်သွားပြီး **detached HEAD** အခြေအနေ ဖြစ်သွားသည်။
+
+```bash
+git symbolic-ref HEAD
+git symbolic-ref HEAD refs/heads/v1-baseline
+cat .git/HEAD
+git symbolic-ref HEAD refs/heads/main
+```
+
+Expected output —
+```text
+refs/heads/main
+ref: refs/heads/v1-baseline
+```
+
+`git symbolic-ref HEAD main` ကဲ့သို့ `refs/` prefix မပါဘဲ ညွှန်ရန် ကြိုးစားပါက Git က `fatal: Refusing to point HEAD outside of refs/` ဟု safety guard ဖြင့် ငြင်းပယ်ပေးသည်။
+
+#### 3. Lightweight Tag vs Annotated Tag Object
+
+Tag နှစ်မျိုး၏ အတွင်းပိုင်း ကွာခြားချက်မှာ အလွန်ရှင်းလင်းသည် —
+- **Lightweight tag** — `.git/refs/tags/v1.0` ထဲတွင် commit hash ကိုသာ တိုက်ရိုက်သိမ်းထားသော ref pointer သက်သက် (`git update-ref refs/tags/v1.0 "$C1"`)။ Object database ထဲတွင် object အသစ် မပေါ်ပါ။
+- **Annotated tag (`git tag -a` / `-s`)** — object database ထဲတွင် စတုတ္ထမြောက် Git object အမျိုးအစားဖြစ်သည့် **tag object** အသစ်တစ်ခု ဖန်တီးပြီး `.git/refs/tags/<name>` က ထို tag object ၏ hash ကို ညွှန်သည်။ Annotated tag သည် commit တစ်ခုတည်းသာမက blob (ဥပမာ Git upstream repo ၏ `junio-gpg-pub` GPG public key blob) သို့မဟုတ် tree ကိုပင် ညွှန်နိုင်သည်။
+
+```bash
+git tag -a v1.1 "$C2" -m "Release v1.1"
+TAG_OID=$(git rev-parse refs/tags/v1.1)
+git cat-file -t "$TAG_OID"
+git cat-file -p "$TAG_OID"
+```
+
+Expected output —
+```text
+tag
+object <C2_SHA>
+type commit
+tag v1.1
+tagger Learner <learner@example.com> 1734500005 +0630
+
+Release v1.1
+```
+
+#### 4. Remote References (`refs/remotes/*`)
+
+Remote server တစ်ခုနှင့် `git fetch` သို့မဟုတ် `git push` လုပ်ပြီးတိုင်း Git သည် နောက်ဆုံးတွေ့ခဲ့ရသော server branch position ကို `.git/refs/remotes/<remote>/<branch>` တွင် read-only bookmark အဖြစ် သိမ်းထားသည်။ `refs/remotes/origin/main` ကို checkout လုပ်ပါက Git သည် `HEAD` ကို remote ref ဆီ symbolic-ref မချိတ်ဘဲ detached HEAD သို့ ပို့ပေးခြင်းဖြင့် local commit များက remote bookmark ကို မတော်တဆ မဖျက်စီးမိအောင် ကာကွယ်ထားသည်။
+
+---
+
+### G.10.4 Packfiles နှင့် Delta Compression <SectionRef section="G.10.4" />
+
+အထက်တွင် တွေ့ခဲ့သည့်အတိုင်း Git သည် ဖိုင်တစ်ခုကို စာကြောင်းတစ်ကြောင်းတည်း ပြင်လိုက်လျှင်ပင် **<TermTooltip term="Loose Object" meaningMy=".git/objects/??/????????... အဖြစ် တစ်ခုချင်း သီးသန့် zlib-compressed ဖိုင်အဖြစ် သိမ်းထားသော ကနဦး Git object ပုံစံ" sectionRef="G.10.4" />** အနေဖြင့် ဖိုင်အသစ်တစ်ခုလုံးကို ပြည့်ပြည့်စုံစုံ သိမ်းသည်။ 22 KB ရှိသော source file တစ်ခုကို ဗားရှင်း ၁၀၀ ပြင်လျှင် loose object ၁၀၀ လုံးက ဖိုင်အပြည့်အစုံ ၁၀၀ စာ disk space ယူနေမည် ဖြစ်သည်။
+
+ဤပြဿနာကို ဖြေရှင်းရန် Git သည် loose objects များလာချိန် (`gc.auto` default 6,700 ဝန်းကျင်)၊ `git gc` run ချိန်၊ သို့မဟုတ် network push/fetch လုပ်ချိန်တွင် object များကို **<TermTooltip term="Packfile" meaningMy="Git object များစွာကို တစ်ဖိုင်တည်း (.pack) ထဲသို့ စုပေါင်းပြီး ဆင်တူဖိုင်များအကြား ကွာခြားချက် (delta) ကိုသာ သိမ်းဆည်းကာ .idx index ဖြင့် အမြန်ရှာဖွေနိုင်စေသော binary storage format" sectionRef="G.10.4" />** အဖြစ် စုပေါင်းချုံ့ပစ်သည်။
+
+Packfile စုံတွဲတွင် ဖိုင် ၂ ခု ပါဝင်သည် —
+1. `.git/objects/pack/pack-<hash>.pack` — object content နှင့် delta chain များ ပါဝင်သော binary ဖိုင်ကြီး။
+2. `.git/objects/pack/pack-<hash>.idx` — object hash မှ `.pack` ဖိုင်အတွင်း byte offset သို့ O(log N) ဖြင့် တိုက်ရိုက်ခုန်ရှာနိုင်သော index ဖိုင်။
+
+**အရေးကြီးသော အတွင်းပိုင်း လျှို့ဝှက်ချက် (Reverse Delta Direction):** Git သည် packfile ထဲတွင် **အဟောင်းဆုံးဗားရှင်းကို base ထားပြီး အသစ်ကို delta သိမ်းတာ မဟုတ်ပါ**။ **နောက်ဆုံး (အသစ်ဆုံး) ဗားရှင်းကို full object အဖြစ် အပြည့်သိမ်းပြီး၊ ဗားရှင်းအဟောင်းများကိုသာ နောက်ဆုံးဗားရှင်းမှ နောက်ပြန် delta အဖြစ် သိမ်းသည်**။ အကြောင်းမှာ developer နှင့် CI pipeline များသည် 99% အချိန်တွင် လက်ရှိ `HEAD` (အသစ်ဆုံး) ဗားရှင်းကိုသာ checkout/read လုပ်ကြသဖြင့် delta chain ပြန်ဖြည်စရာမလိုဘဲ အမြန်ဆုံး ဖတ်နိုင်ရန် ဖြစ်သည်။
+
+လက်တွေ့စမ်းသပ်ကြည့်ပါ —
+
+```bash
+cd /var/tmp/lt_git_m10_demo
+git checkout -f main
+seq 1 800 | awk '{printf "line-%04d: git packfile delta compression demo payload\n", $1}' > big.txt
+git add big.txt && git commit -m "Add big.txt v1"
+echo "line-0801: appended single line" >> big.txt
+git commit -am "Append one line to big.txt"
+git count-objects -v
+git gc
+git count-objects -v
+git verify-pack -v .git/objects/pack/pack-*.idx | grep -E "blob|chain length|non delta"
+```
+
+Flags ရှင်းလင်းချက် —
+- `git count-objects -v` — loose objects (`count`, `size` KiB) နှင့် packed objects (`in-pack`, `packs`, `size-pack` KiB) စာရင်းကို ပြသည်။
+- `git gc` — reachable loose objects များကို packfile ထဲ စုပေါင်းပြီး `.git/refs/` ကို `.git/packed-refs` ထဲ ပေါင်းထည့်သည်။ Reachable မဖြစ်သော dangling object များ (ဥပမာ ဘယ် commit မှ မချိတ်ထားသည့် blob) သည် packfile ထဲ မဝင်ဘဲ loose အဖြစ် ကျန်နေတတ်သည်။
+- `git verify-pack -v <idx>` — `.idx`/`.pack` integrity ကို စစ်ဆေးပြီး object တိုင်း၏ `SHA type size size-in-pack offset [depth base-SHA]` ကို ဖော်ပြသည်။ `depth` နှင့် `base-SHA` ပါသော လိုင်းသည် delta object ဖြစ်သည်။
+
+Expected output (အဓိကအပိုင်း) —
+```text
+<new_blob_sha> blob   44832 2345 1420
+<old_blob_sha> blob   18 29 3765 1 <new_blob_sha>
+non delta: 10 objects
+chain length = 1: 1 object
+```
+
+44 KB ရှိသော `big.txt` ၏ ဗားရှင်းအဟောင်း (`old_blob_sha`) သည် ဗားရှင်းအသစ် (`new_blob_sha`) ကို base ယူ၍ **18 bytes** သာ နေရာယူတော့သည်ကို မျက်မြင်တွေ့ရမည်။
+
+---
+
+### G.10.5 The Refspec — Namespace Mapping နှင့် Remote Ref Control <SectionRef section="G.10.5" />
+
+`git remote add origin <url>` လုပ်လိုက်တိုင်း `.git/config` ထဲတွင် အောက်ပါ line တစ်ကြောင်း အလိုအလျောက် ဝင်လာသည် —
+
+```ini
+[remote "origin"]
+    url = /var/tmp/lt_git_m10_remote.git
+    fetch = +refs/heads/*:refs/remotes/origin/*
+```
+
+ဤ pattern ကို **<TermTooltip term="Refspec" meaningMy="Remote repository နှင့် local repository အကြား branch/tag reference များကို မည်သို့ ချိတ်ဆက်ကူးယူ/တင်ပို့မည်ကို သတ်မှတ်သော [+]<src>:<dst> mapping expression" sectionRef="G.10.5" />** ဟု ခေါ်သည်။ ၎င်း၏ format မှာ `[+]<src>:<dst>` ဖြစ်သည် —
+- **Optional `+`** — non-fast-forward update ဖြစ်နေလျှင်ပင် အတင်း update လုပ်ခွင့်ပြုသည် (`--force` နှင့် တူသည်)။ `+` မပါပါက history diverge ဖြစ်ချိန် fetch/push ကို Git က `rejected (non-fast-forward)` ဖြင့် တားမြစ်သည်။
+- **`<src>`** — မူရင်းဘက် (fetch ဆိုလျှင် remote server၊ push ဆိုလျှင် သင့် local repo) ရှိ ref pattern။
+- **`<dst>`** — ဦးတည်ဘက် (fetch ဆိုလျှင် local tracking ref၊ push ဆိုလျှင် remote server ref) ရှိ ref pattern။
+
+#### 1. Team Namespace Isolation & Multi-Refspec Fetch
+
+Enterprise repository ကြီးများတွင် developer branch ရာပေါင်းများစွာကို မဆွဲဘဲ `main` နှင့် QA team ၏ `qa/*` namespace branch များကိုသာ ရွေး fetch လုပ်လိုပါက multi-value fetch refspec သုံးနိုင်သည် —
+
+```bash
+git config --replace-all remote.origin.fetch "+refs/heads/main:refs/remotes/origin/main"
+git config --add remote.origin.fetch "+refs/heads/qa/*:refs/remotes/origin/qa/*"
+git config --get-all remote.origin.fetch
+```
+
+Git 2.6+ မှစ၍ partial glob (`+refs/heads/qa*:refs/remotes/origin/qa*`) နှင့် Git 2.29+ မှစ၍ **negative refspec** (`^refs/heads/qa/scratch-*` — သီးသန့် pattern တစ်ခုကို ချန်လှပ်ခြင်း) ကိုပါ အသုံးပြုနိုင်သည်။
+
+#### 2. Push Refspec နှင့် Remote Ref ဖျက်ခြင်း
+
+Local `main` branch ကို remote ပေါ်ရှိ `refs/heads/qa/release-1` သို့ တိုက်ရိုက် push တင်ခြင်းနှင့် `<src>` ကို ဗလာထား၍ remote branch ဖျက်ခြင်းကို နှိုင်းယှဉ်ကြည့်ပါ —
+
+```bash
+# Local main ကို remote ၏ qa/release-1 namespace သို့ တင်ခြင်း
+git push origin main:refs/heads/qa/release-1
+
+# Refspec syntax ဖြင့် remote branch ဖျက်ခြင်း (src ဗလာ = delete)
+git push origin :refs/heads/qa/release-1
+
+# ခေတ်မီ လူဖတ်လွယ်သော syntax (အတူတူပင်)
+git push origin --delete qa/release-1
+```
+
+---
+
+### G.10.6 Transfer Protocols — Dumb HTTP, Smart Protocol နှင့် Wire Protocol v2 <SectionRef section="G.10.6" />
+
+Repository နှစ်ခုအကြား network မှတစ်ဆင့် object များ ကူးပြောင်းရာတွင် Git သည် အဓိက protocol နှစ်မျိုး (နှင့် ခေတ်မီ Wire Protocol v2) ကို သုံးသည်။
+
+#### 1. The Dumb HTTP Protocol (Legacy — Read-Only Static Files)
+
+Dumb protocol တွင် server ဘက်၌ Git process တစ်ခုမှ run စရာမလိုဘဲ ရိုးရိုး static HTTP file server (Nginx/S3 static bucket) မှ `GET` request များဖြင့် `.git` အတွင်းဖိုင်များကို တစ်ခုချင်း ဆွဲယူသည် —
+1. `GET info/refs` (server ဘက်တွင် `git update-server-info` run ထားမှ ဤဖိုင် update ဖြစ်သည်)
+2. `GET HEAD`
+3. `GET objects/ca/82a6...` — loose object မတွေ့၍ `404` ပြန်လာလျှင် `GET objects/info/packs` → `GET objects/pack/pack-*.idx` → `GET objects/pack/pack-*.pack` တစ်ဖိုင်လုံးကို ဆွဲချသည်။
+
+Dumb protocol သည် **push လုပ်၍မရခြင်း၊ bandwidth အလွန်ဖြုန်းခြင်း၊ authentication/access control ခက်ခဲခြင်း** တို့ကြောင့် ခေတ်မီ Git host (GitHub, GitLab, Forgejo) များအားလုံးတွင် ပိတ်ထားပြီး **production တွင် မသုံးသင့်တော့ပါ**။
+
+#### 2. The Smart Protocol (`upload-pack` / `receive-pack`)
+
+Smart protocol တွင် server ဘက်၌ Git daemon/process တကယ်အလုပ်လုပ်ပြီး client တွင် ဘယ် commit တွေ ရှိပြီးသားလဲ (`have`), ဘယ် commit တွေ လိုချင်သလဲ (`want`) ကို ညှိနှိုင်းကာ လိုအပ်သော object များကိုသာ **thin packfile** တစ်ခုအဖြစ် ထုပ်ပိုးပေးပို့သည်။
+
+| လုပ်ငန်းစဉ် | Client Process | Server Process | Smart HTTP Endpoint |
+|---|---|---|---|
+| **Push (Upload)** | `git-send-pack` | `git-receive-pack` | `GET /info/refs?service=git-receive-pack` → `POST /git-receive-pack` |
+| **Fetch/Clone (Download)** | `git-fetch-pack` | `git-upload-pack` | `GET /info/refs?service=git-upload-pack` → `POST /git-upload-pack` |
+
+Data များကို **<TermTooltip term="pkt-line" meaningMy="Git smart protocol တွင် message တစ်ကြောင်းချင်းစီရှေ့၌ 4-hex-digit byte length (header 4 bytes အပါအဝင်) ကပ်၍ ပို့ဆောင်သော wire framing format။ 0000 သည် flush packet (အပိုင်းဆုံး) ဖြစ်သည်။" sectionRef="G.10.6" />** format ဖြင့် ပို့ဆောင်သည်။ ဥပမာ `000eunpack ok\n` တွင် `000e` (hex = 14) သည် header 4 bytes + `unpack ok\n` 10 bytes = စုစုပေါင်း 14 bytes ကို ဆိုလိုပြီး `0000` သည် section တစ်ခုပြီးဆုံးကြောင်း ပြသော flush packet ဖြစ်သည်။
+
+<BeyondBook title="Wire Protocol v2 (Git 2.18+) & Partial Clones">
+
+Pro Git 2nd Ed. တွင် ဖော်ပြထားသော Smart Protocol v0/v1 ၌ အကြီးမားဆုံး scaling bottleneck တစ်ခု ရှိခဲ့သည် — `git fetch` လုပ်တိုင်း server က **repository ထဲရှိ ref အားလုံး (branch/tag သိန်းချီ)** ကို ကြိုတင်ကြေညာ (ref advertisement) နေရခြင်း ဖြစ်သည်။ ဥပမာ monorepo တစ်ခုတွင် branch/PR ref 100,000 ရှိပါက commit တစ်ခုတည်း fetch လုပ်ရုံဖြင့် megabytes ချီသော ref စာရင်းကို အကြိမ်တိုင်း download ဆွဲနေရသည်။
+
+**Wire Protocol v2 (`protocol.version=2`, Git 2.26+ မှစ၍ default)** သည် ဤပြဿနာကို ဖြေရှင်းလိုက်သည် —
+1. Server က capability စာရင်းအတို (`version 2`, `agent=...`, `ls-refs`, `fetch=shallow filter`) ကိုသာ အရင်ပို့သည်။
+2. Client က `command=ls-refs` တွင် `ref-prefix refs/heads/main` ဟု လိုအပ်သော ref prefix ကိုသာ **server-side filter** တောင်းဆိုသည်။
+3. `filter` capability ကြောင့် **partial clone** (`git clone --filter=blob:none <url>`) ဖြင့် commit/tree graph ကိုသာ အရင်ဆွဲပြီး လိုအပ်သော blob များကို on-demand promisor remote မှ ဆွဲယူနိုင်လာသည်။
+
+</BeyondBook>
+
+လက်တွေ့တွင် local bare repo တစ်ခုကို Protocol v2 ဖြင့် packet trace ကြည့်နိုင်သည် —
+
+```bash
+git init --bare /var/tmp/lt_git_m10_proto.git
+git -C /var/tmp/lt_git_m10_demo push /var/tmp/lt_git_m10_proto.git main
+GIT_TRACE_PACKET=1 git -c protocol.version=2 ls-remote /var/tmp/lt_git_m10_proto.git refs/heads/main
+```
+
+Expected output (pkt-line trace excerpt) —
+```text
+packet:        git< version 2
+packet:        git< agent=git/2.54.0
+packet:        git< ls-refs=unborn
+packet:        git< fetch=shallow wait-for-done filter
+packet:        git< 0000
+packet:        git> command=ls-refs
+packet:        git> ref-prefix refs/heads/main
+packet:        git> 0000
+packet:        git< <MAIN_SHA> refs/heads/main
+packet:        git< 0000
+```
+
+`git<` သည် server မှ ဝင်လာသော packet ဖြစ်ပြီး `git>` သည် client မှ ပို့သော packet ဖြစ်သည်။ `version 2` နှင့် `ref-prefix refs/heads/main` server-side filtering ကို တိုက်ရိုက်မြင်တွေ့နိုင်သည်။
+
+---
+
+### G.10.7 Maintenance, Data Recovery နှင့် Large Object / Secret Purging <SectionRef section="G.10.7" />
+
+#### 1. Packed Refs နှင့် `git gc` / `git maintenance`
+
+`git gc` run သောအခါ object များကို pack လုပ်ရုံသာမက `.git/refs/` အတွင်းရှိ ဖိုင်အားလုံးကို `.git/packed-refs` တစ်ဖိုင်တည်းထဲသို့ ပေါင်းထည့်ပေးသည်။ Branch တစ်ခုကို နောက်မှ update လုပ်လျှင် `.git/packed-refs` ကို မပြင်ဘဲ `.git/refs/heads/<branch>` ဖိုင်အသစ် ရေးလိုက်သည်။ Git သည် ref ရှာချိန်တွင် loose `.git/refs/` ကို အရင်စစ်ပြီး မတွေ့မှ `.git/packed-refs` ကို fallback ဖတ်သည်။
+
+```bash
+cat /var/tmp/lt_git_m10_demo/.git/packed-refs
+```
+
+Expected output —
+```text
+# pack-refs with: peeled fully-peeled sorted
+<MAIN_SHA> refs/heads/main
+<C1_SHA> refs/heads/v1-baseline
+<TAG_OID> refs/tags/v1.1
+^<C2_SHA>
+```
+
+`^` ဖြင့် စသော လိုင်းသည် အပေါ်ရှိ annotated tag (`v1.1`) ကို peel လုပ်လိုက်လျှင် ထွက်လာမည့် target commit hash ကို ကြိုတင် cache လုပ်ထားခြင်း ဖြစ်သည်။
+
+#### 2. Data Recovery — Reflog မှသည် Reflog မဲ့ `git fsck --full` အထိ
+
+`git reset --hard` မှားလုပ်မိခြင်း သို့မဟုတ် merge မလုပ်ရသေးသော branch ကို `git branch -D` ဖြင့် ဖျက်မိခြင်း ဖြစ်ပွားပါက commit များသည် database ထဲမှ ချက်ချင်းမပျောက်သေးပါ (default expiry 90 days for reachable / 30 days for unreachable reflog entries, 14 days for loose object prune)။
+
+**အဆင့် ၁ — `git reflog` / `git log -g` (ပုံမှန်အမြန်ဆုံးနည်း):**
+```bash
+git reflog -n 5
+git log -g --oneline -n 5
+```
+
+**အဆင့် ၂ — Reflog (`.git/logs/`) ပါ ပျက်သွားချိန် `git fsck --full` (Forensic Recovery):**
+Reflog ဖျက်ခံရခြင်း သို့မဟုတ် bare server တွင် reflog ပိတ်ထားခြင်း (`core.logAllRefUpdates=false`) ဖြစ်နေပါက `git reflog` သည် ဗလာဖြစ်နေမည်။ ထိုအခါ **<TermTooltip term="Dangling Object" meaningMy="မည်သည့် branch, tag, reflog သို့မဟုတ် အခြား object တစ်ခုမှ ညွှန်ပြထားခြင်း မရှိတော့သော်လည်း garbage collection (prune) မလုပ်ရသေး၍ .git/objects/ ထဲတွင် ကျန်ရှိနေသေးသော object" sectionRef="G.10.7" />** များကို `git fsck --full --no-reflogs` ဖြင့် ရှာဖွေကယ်တင်ရသည် —
+
+```bash
+git fsck --full --no-reflogs
+```
+
+Expected output —
+```text
+Checking object directories: 100% (256/256), done.
+Checking objects: 100% (14/14), done.
+dangling commit 9f3c2a1b8e7d6c5a4b3c2d1e0f9a8b7c6d5e4f3a
+dangling blob bd9dbf5aae1a3862dd1526723246b20206e5fc37
+```
+
+တွေ့ရှိသော `dangling commit` hash ကို `git show --stat <sha>` ဖြင့် အတည်ပြုပြီး `git branch recover-hotfix <sha>` (သို့မဟုတ် `git update-ref refs/heads/main <sha>`) ဖြင့် ချက်ချင်း ပြန်ကယ်နိုင်သည်။
+
+#### 3. Large Objects ရှာဖွေခြင်းနှင့် Modern History Rewrite (`git filter-repo`)
+
+Git clone သည် history တစ်ခုလုံးကို ဆွဲချသဖြင့် မတော်တဆ commit တင်မိသော 50 MB binary tarball တစ်ခုကို နောက် commit တွင် `git rm` လုပ်ရုံဖြင့် repo အရွယ်အစား မကျသွားပါ။ အရွယ်အစားအကြီးဆုံး blob များကို ရှာရန် plumbing pipeline သုံးပါ —
+
+```bash
+git verify-pack -v .git/objects/pack/pack-*.idx \
+  | awk '$2 == "blob" {print $3, $1}' \
+  | sort -n \
+  | tail -5
+# Blob SHA မှ ဖိုင်နာမည် ပြန်ရှာရန်
+git rev-list --objects --all | grep <BLOB_SHA_PREFIX>
+```
+
+<BeyondBook title="git filter-branch ကို စွန့်လွှတ်ပြီး git filter-repo သုံးပါ (Pro Git §10.7 ခေတ်မီပြင်ဆင်ချက်)">
+
+*Pro Git* 2nd Ed. §10.7 တွင် large file ဖယ်ရှားရန် `git filter-branch --index-filter` ကို ပြသထားသည်။ သို့သော် Git core team ကိုယ်တိုင်က `git filter-branch` ကို **officially deprecated** အဖြစ် ကြေညာထားပြီး (အလွန်နှေးကွေးခြင်း၊ edge-case encoding/graft/ref bug များစွာရှိခြင်း၊ `refs/original/` backup ကျန်ခဲ့ခြင်း) **<TermTooltip term="git filter-repo" meaningMy="Deprecated ဖြစ်သွားသော git filter-branch နေရာတွင် Git core team က အစားထိုးအကြံပြုထားသည့် Python-based, fast-export/fast-import သုံး မြန်ဆန်ဘေးကင်းသော history rewriting tool" sectionRef="G.10.7" beyondBook />** ကို တရားဝင် အစားထိုးထားသည်။
+
+```bash
+# ခေတ်မီနည်းလမ်း — fresh clone ပေါ်တွင် git filter-repo ဖြင့် ဖိုင်အကြီး/secret ဖယ်ရှားခြင်း
+git filter-repo --path git.tgz --invert-paths
+# သို့မဟုတ် 10MB ထက်ကြီးသော blob အားလုံးကို ဖယ်ရှားခြင်း
+git filter-repo --strip-blobs-bigger-than 10M
+```
+
+`git filter-repo` သည် default အားဖြင့် fresh clone မဟုတ်လျှင် ငြင်းပယ်ခြင်း၊ `origin` remote ကို မတော်တဆ force-push မလုပ်မိအောင် ဖြုတ်ပေးခြင်းနှင့် rewritten commit message များထဲရှိ hash reference များကို အလိုအလျောက် update လုပ်ပေးခြင်း စသည့် safety guardrail များ ပါဝင်သည်။
+
+</BeyondBook>
+
+---
+
+### G.10.8 Git Environment Variables နှင့် Live Diagnostic Tracing <SectionRef section="G.10.8" />
+
+Git command တစ်ခု run တိုင်း `.git/config` သာမက shell environment variables များကပါ ၎င်း၏ အပြုအမူကို တိုက်ရိုက်ထိန်းချုပ်နိုင်သည်။ Automation, CI/CD, bare deployment နှင့် deep debugging တွင် အသုံးအဝင်ဆုံး အုပ်စု ၄ ခုကို မှတ်ထားပါ —
+
+| Category | Environment Variables | အဓိက အသုံးပြုပုံ |
+|---|---|---|
+| **Repo Locations** | `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_CEILING_DIRECTORIES`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES` | `.git` directory နှင့် working tree ကို သီးခြားနေရာထား၍ deploy လုပ်ခြင်း (ဥပမာ dotfiles bare repo), slow NFS mount တွင် `.git` ရှာမှု ရပ်တန့်ခြင်း (`GIT_CEILING_DIRECTORIES`), temp index ဖြင့် conflict-free build လုပ်ခြင်း။ |
+| **Commit Identity** | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_AUTHOR_DATE`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL`, `GIT_COMMITTER_DATE` | Reproducible commit hash ဖန်တီးခြင်း၊ migration script များတွင် မူရင်း author timestamp မပျက်စေဘဲ commit ပြန်တည်ဆောက်ခြင်း။ |
+| **Config & Transport** | `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GIT_HTTP_LOW_SPEED_LIMIT`, `GIT_NAMESPACE` | CI runner တွင် host `/etc/gitconfig` သို့ `~/.gitconfig` ကြောင့် အနှောင့်အယှက်မဖြစ်အောင် isolate လုပ်ခြင်း၊ SSH key အတိအကျ ရွေးချယ်ခြင်း (`GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_ed25519 -o IdentitiesOnly=yes"`)။ |
+| **Live Tracing** | `GIT_TRACE`, `GIT_TRACE_SETUP`, `GIT_TRACE_PACKET`, `GIT_TRACE_PACK_ACCESS`, `GIT_TRACE_PERFORMANCE`, `GIT_TRACE2_PERF` | Alias expansion, subcommand exec, repo discovery, network pkt-line handshake နှင့် bottleneck latency များကို stderr သို့မဟုတ် log file သို့ တိုက်ရိုက်ဖမ်းယူခြင်း။ |
+
+Reproducible commit တစ်ခုနှင့် setup discovery trace ကို တိုက်ရိုက်စမ်းကြည့်ပါ —
+
+```bash
+GIT_TRACE_SETUP=1 git -C /var/tmp/lt_git_m10_demo status -sb
+GIT_TRACE_PERFORMANCE=1 git -C /var/tmp/lt_git_m10_demo rev-list --count HEAD
+```
+
+Flags / Vars ရှင်းလင်းချက် —
+- `GIT_TRACE_SETUP=1` — Git က `git_dir`, `worktree`, `cwd`, `prefix` ကို မည်သို့ ရှာတွေ့ခဲ့ကြောင်း ပြသည်။ Subdirectory သို့မဟုတ် worktree ပြဿနာရှာရာတွင် အလွန်အသုံးဝင်သည်။
+- `GIT_TRACE_PERFORMANCE=1` — subcommand တစ်ခုချင်းစီ၏ execution time (seconds) ကို ပြသည်။ ခေတ်မီ Git 2.22+ တွင် `GIT_TRACE2_PERF=1` က JSON/tabular nested timing ကို ပိုမိုအသေးစိတ် ထုတ်ပေးနိုင်သည်။
+- `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1` — CI/test sandbox များတွင် developer စက်ပေါ်ရှိ global/system config များ မရောနှောစေရန် clean-room environment ဖန်တီးပေးသည်။
+
+---
+
+### G.10.9 Modern Git Internals at Enterprise Scale (SHA-256, Commit-Graph, MIDX & Reftable)
+
+<BeyondBook title="Pro Git 2nd Ed. နောက်ပိုင်း ခေတ်မီ Git Internals တိုးတက်မှုများ">
+
+Monorepo များ (commit သန်းချီ၊ branch သောင်းချီ) နှင့် cryptographic security လိုအပ်ချက်များကြောင့် Git 2.20 မှ 2.50+ အတွင်း internals layer တွင် အရေးကြီးသော upgrade ၅ ခု ထည့်သွင်းလာခဲ့သည် —
+
+1. **SHA-1DC Collision Hardening နှင့် SHA-256 Object Format:** 2017 SHAttered attack နောက်ပိုင်း Git သည် default အားဖြင့် **SHA-1DC (Collision Detection)** ကို compile-in လုပ်ထားပြီး collision pattern တွေ့လျှင် abort လုပ်သည်။ ပိုမိုခိုင်မာသော cryptographic guarantee အတွက် `git init --object-format=sha256` ဖြင့် **64-character SHA-256** object IDs (`extensions.objectformat = sha256`) ကို အသုံးပြုနိုင်ပြီ ဖြစ်သည်။
+2. **Commit-Graph File (`.git/objects/info/commit-graph`):** Commit သန်းချီရှိသော repo တွင် `git log --graph` သို့မဟုတ် `git merge-base` run တိုင်း commit object များကို zlib ဖြည်မဖတ်ရစေရန် commit parent pointers နှင့် generation numbers များကို binary lookup table တစ်ခုအဖြစ် precompute လုပ်သိမ်းထားသည်။
+3. **Multi-Pack-Index (MIDX) & Reachability Bitmaps:** Packfile အများအပြား ရှိနေချိန် pack တိုင်း၏ `.idx` ကို လိုက်မရှာရဘဲ `.git/objects/pack/multi-pack-index` တစ်ခုတည်းဖြင့် object lookup လုပ်ပေးပြီး clone/fetch negotiation ကို ဆယ်ဆမက မြန်စေသည်။
+4. **Scheduled Background Maintenance (`git maintenance`):** `git gc` သည် foreground တွင် repo ကို pause ဖြစ်စေတတ်သဖြင့် ခေတ်မီ Git တွင် `git maintenance start` ဖြင့် cron/systemd-timer/launchd background job များ (hourly `prefetch`/`loose-objects`, daily `incremental-repack`/`commit-graph`/`pack-refs`) ကို အလိုအလျောက် run စေသည်။
+5. **`reftable` Reference Backend (Git 2.45+):** သမားရိုးကျ `files` backend သည် branch သောင်းချီရှိချိန် case-insensitive filesystem (macOS/Windows) တွင် branch name collision (`Bug` vs `bug`), slow `packed-refs` full rewrite နှင့် atomic transaction ပြဿနာများ ရှိခဲ့သည်။ **<TermTooltip term="Reftable" meaningMy="Git 2.45+ တွင် မိတ်ဆက်ထားသော binary block-based reference storage backend (extensions.refstorage=reftable)။ Atomic multi-ref updates, prefix compression, O(log N) lookup နှင့် case-insensitive FS safety ကို ပေးသည်။" sectionRef="G.10.3" beyondBook />** (`git init --ref-format=reftable` သို့ `git refs migrate --ref-format=reftable`) သည် binary block-based, atomic, prefix-compressed ref storage ဖြင့် ဤကန့်သတ်ချက်အားလုံးကို ဖြေရှင်းပေးသည်။
+
+</BeyondBook>
+
+ခေတ်မီ SHA-256 + commit-graph maintenance ကို sandbox ထဲတွင် ချက်ချင်းစမ်းသပ်ကြည့်နိုင်သည် —
+
+```bash
+mkdir -p /var/tmp/lt_git_m10_sha256 && cd /var/tmp/lt_git_m10_sha256
+git init --object-format=sha256 -b main
+echo "modern internals" > README.md
+git add README.md && git commit -m "Initial SHA-256 commit"
+git rev-parse HEAD
+git config --get extensions.objectformat
+git maintenance run --task=commit-graph
+git commit-graph verify
+ls -lh .git/objects/info/commit-graphs/
+rm -rf /var/tmp/lt_git_m10_sha256 /var/tmp/lt_git_m10_demo /var/tmp/lt_git_m10_proto.git
+```
+
+Expected output —
+```text
+<64-char SHA-256 hex digest>
+sha256
+Verifying commits in commit graph: 100% (1/1), done.
+commit-graph-chain  graph-<hash>.graph
+```
+
+---
+
+### G.10.10 Security & Pitfalls — Object Integrity, `/.git` Disclosure နှင့် Secret Persistence <SectionRef section="G.10.7" />
+
+Git internals ကို နားလည်ခြင်းသည် performance tuning အတွက်သာမက **supply-chain security နှင့် incident response** အတွက်ပါ မရှိမဖြစ် လိုအပ်သည်။ Production environment တွင် အဖြစ်အများဆုံး internals-level security breach ၄ မျိုးနှင့် ၎င်းတို့၏ တိကျသော ကာကွယ်နည်းများကို လေ့လာပါ။
+
+<Warning title="Security-by-Default: Crafted Objects, /.git Web Disclosure, Secret Persistence နှင့် Env Var Hijacking" sectionRef="G.10.7">
+
+1. **Threat 1 — Crafted / Corrupted Objects on Fetch & Push:** Default Git configuration တွင် `transfer.fsckObjects` သည် `false` ဖြစ်နေတတ်သည်။ Attacker တစ်ဦးက malformed tree entry (ဥပမာ `.git` directory name injection သို့မဟုတ် `.gitmodules` command injection payload — CVE-2018-11235 / CVE-2024-32002 class) သို့မဟုတ် corrupt object ကို remote repo ထဲ ထည့်ပို့လာပါက `fsckObjects` ပိတ်ထားသော client/server သည် ထို object ကို မစစ်ဆေးဘဲ လက်ခံမိနိုင်သည်။
+2. **Threat 2 — Web-Exposed `/.git/` Directory Disclosure:** Deployment script က `git clone` ကို webroot (`/var/www/html/`) ထဲ တိုက်ရိုက်လုပ်မိပြီး Nginx/Apache တွင် `/.git` ကို မပိတ်ထားပါက attacker သည် Dumb HTTP protocol ကဲ့သို့ပင် `GET /.git/HEAD`, `GET /.git/logs/HEAD`, `GET /.git/config`, နှင့် `.git/objects/??/...` များကို automated tool ဖြင့် ဆွဲချကာ source code တစ်ခုလုံးနှင့် hardcoded credentials များကို ခိုးယူနိုင်သည်။
+3. **Threat 3 — "Deleted" Secrets Surviving in Reflogs & Packfiles:** API key တစ်ခုကို `git rm .env && git commit` လုပ်ရုံဖြင့် blob သည် parent commit ထဲတွင် အပြည့်အစုံ ကျန်နေသည်။ `git filter-repo` ဖြင့် history rewrite လုပ်ပြီးနောက်၌ပင် **reflog (`.git/logs/`), backup refs (`refs/original/`), loose objects, နှင့် old packfiles** ထဲတွင် secret blob သည် ရက်ပေါင်းများစွာ ဆက်လက်ရှင်သန်နေနိုင်သည်။ **ပထမဆုံး လုပ်ရမည့်အလုပ်မှာ secret ကို provider ဘက်တွင် ချက်ချင်း revoke/rotate လုပ်ရန်ဖြစ်ပြီး** ထို့နောက်မှ history scrub + reflog expire + aggressive prune လုပ်ရမည်။
+4. **Threat 4 — Insecure Environment Variables (`GIT_SSL_NO_VERIFY=1` & Untrusted `GIT_*`):** Certificate error တက်တိုင်း `GIT_SSL_NO_VERIFY=1` သို့မဟုတ် `git config http.sslVerify false` လုပ်ခြင်းသည် TLS authentication ကို လုံးဝဖြုတ်ပစ်ပြီး man-in-the-middle (MITM) code injection ဖြစ်စေနိုင်သည်။ ထို့အပြင် untrusted input မှတစ်ဆင့် `GIT_SSH_COMMAND`, `GIT_EXTERNAL_DIFF`, `GIT_DIR` env var များ ဝင်ရောက်ခွင့်ရှိသော wrapper script များသည် arbitrary command execution (RCE) ဖြစ်စေနိုင်သည်။
+
+</Warning>
+
+#### Secure Default & Hardening Commands (Inline)
+
+**1. Object Transfer Integrity Hardening (Client နှင့် Server နှစ်ဖက်လုံး):**
+```bash
+# Client & Server repo hardening
+git config transfer.fsckObjects true
+git config fetch.fsckObjects true
+git config receive.fsckObjects true
+
+# TLS verification ကို ဘယ်တော့မှ မပိတ်ပါနှင့် — internal CA သုံးလျှင် CA bundle ကိုသာ pin လုပ်ပါ
+git config http.sslVerify true
+# Internal PKI အတွက် ဥပမာ: git config http.sslCAInfo /etc/pki/tls/certs/company-ca.pem
+
+# Verification (negative & positive check)
+git config --list --show-origin | grep -E "fsckobjects|sslverify"
+git fsck --full --strict
+```
+
+**2. Web Server `/.git` Disclosure Defense (Nginx / Apache):**
+Deployment artifact တွင် `.git/` directory လုံးဝမပါအောင် (`git archive` သို့မဟုတ် container build artifact) ထုတ်ပေးခြင်းသည် အကောင်းဆုံးဖြစ်ပြီး၊ defence-in-depth အနေဖြင့် web server တွင်လည်း ပိတ်ထားရမည် —
+
+```nginx
+# Nginx server block ထဲတွင် /.git နှင့် hidden dot-files အားလုံးကို 404 ဖြင့် ပိတ်ဆို့ခြင်း
+location ~ /\.git {
+    deny all;
+    return 404;
+}
+```
+
+Negative test verification (live web server ပေါ်တွင် စစ်ဆေးပုံ) —
+```bash
+# Expected: HTTP/1.1 404 Not Found (200 OK သို့မဟုတ် "ref: refs/heads/" ဘယ်တော့မှ မပြရ!)
+curl -sS -i https://app.example.internal/.git/HEAD | head -n 5
+```
+
+**3. Leaked Secret Complete Purge & Negative Verification (Revoke First!):**
+Secret ကို IAM/vault တွင် revoke & rotate လုပ်ပြီးနောက် local/bare repo အတွင်းမှ အပြီးရှင်းထုတ်ပြီး **မကျန်တော့ကြောင်း negative test** ဖြင့် အတည်ပြုပါ —
+
+```bash
+# (Step 0: Secret ကို provider ဘက်တွင် အရင် revoke/rotate လုပ်ပြီးဖြစ်ရမည်!)
+# Step 1: Secret blob SHA ကို မှတ်ထားပါ (နောက်မှ မရှိတော့ကြောင်း negative test စစ်ရန်)
+SECRET_SHA=$(git rev-parse HEAD:secrets/prod.token)
+
+# Step 2: git filter-repo ဖြင့် history ထဲမှ ဖယ်ရှားပါ
+git filter-repo --path secrets/prod.token --invert-paths
+
+# Step 3: Reflog အားလုံးကို ချက်ချင်း expire လုပ်ပြီး unreachable objects များကို prune ပါ
+git reflog expire --expire=now --all
+git gc --prune=now --aggressive
+
+# Step 4: Negative Verification — secret blob SHA သည် exit code non-zero ဖြင့် ပျောက်နေရမည်!
+if git cat-file -e "$SECRET_SHA" 2>/dev/null; then
+  echo "FAIL: secret object still exists!"
+else
+  echo "PASS: secret object purged from object store"
+fi
+git rev-list --all --objects | grep -q "prod.token" && echo "FAIL" || echo "PASS: path absent from all refs"
+```
+
+---
+
+### What to Keep — G.10 အနှစ်ချုပ်နှင့် ကိုယ်ပိုင်စစ်ဆေးချက်
+
+1. **Git = Content-Addressable Key-Value Store:** Object တိုင်းကို `<type> <bytesize>\0<content>` header ကပ်၍ hash တွက်ပြီး zlib ဖြင့် `.git/objects/??/...` ထဲ သိမ်းသည်။ Blob (content), Tree (names/modes), Commit (snapshot + parents + metadata), Tag (annotated pointer) လေးမျိုးတည်းဖြင့် repository တစ်ခုလုံးကို တည်ဆောက်ထားသည်။
+2. **Plumbing Commands for Automation & Recovery:** `hash-object`, `cat-file`, `update-index`, `write-tree`, `read-tree`, `commit-tree`, `update-ref`, `symbolic-ref` တို့သည် porcelain command များအောက်ရှိ တကယ့် building blocks များ ဖြစ်ပြီး script များတွင် တည်ငြိမ်စွာ သုံးနိုင်သည်။
+3. **Refs & Packed-Refs:** Branch/tag များသည် pointer များသာ ဖြစ်ပြီး `git update-ref` / `git symbolic-ref` ဖြင့်သာ ပြင်ဆင်ပါ။ `git gc` ပြီးလျှင် loose refs များ `.git/packed-refs` ထဲ ရောက်သွားပြီး annotated tag များအတွက် `^<commit>` peeled line ပါဝင်သည်။
+4. **Reverse Delta Packfiles:** `git gc` / `git maintenance` သည် loose objects များကို `.pack` + `.idx` အဖြစ် ချုံ့ပေးပြီး **အသစ်ဆုံးဗားရှင်းကို full base** ထားကာ အဟောင်းများကို delta အဖြစ် သိမ်းသည်။
+5. **Refspecs & Wire Protocol v2:** `[+]<src>:<dst>` refspec ဖြင့် namespace mapping (`qa/*`) နှင့် remote ref deletion (`:branch`) ကို ထိန်းချုပ်နိုင်ပြီး၊ Smart protocol နှင့် Wire Protocol v2 (`protocol.version=2`) က server-side `ls-refs` filtering နှင့် partial clone ကို ပံ့ပိုးသည်။
+6. **Forensic Recovery:** Reflog မရှိတော့သည့်တိုင် `git fsck --full --no-reflogs` ဖြင့် `dangling commit` များကို ရှာဖွေပြန်ကယ်နိုင်သည်။
+7. **Security-by-Default:** `transfer.fsckObjects=true` (`fetch`/`receive`), `http.sslVerify=true`, web server `/.git` 404/deny block, ခေတ်မီ SHA-256 / `git filter-repo` နှင့် revoke-first + `reflog expire --expire=now --all` + `git gc --prune=now` + negative verification ကို အမြဲကျင့်သုံးပါ။
+
+**Quiz မဖြေမီ ကိုယ့်ကိုယ်ကိုယ် စစ်ဆေးကြည့်ပါ —**
+- ဖိုင်နာမည်ပြောင်းသော်လည်း အတွင်းစာသား တစ်လုံးမှ မပြောင်းပါက blob SHA ပြောင်းမလား၊ tree SHA ပြောင်းမလား?
+- `git rm secret.env && git commit` လုပ်ပြီးနောက် `git filter-repo` တစ်ခုတည်း run ရုံဖြင့် local `.git/` directory ထဲမှ secret blob လုံးဝပျောက်သွားပြီဟု စိတ်ချနိုင်သလား?
+
+**References:** *Pro Git* (2nd Ed.), Chapter 10 — Git Internals (§10.1 Plumbing and Porcelain, §10.2 Git Objects, §10.3 Git References, §10.4 Packfiles, §10.5 The Refspec, §10.6 Transfer Protocols, §10.7 Maintenance and Data Recovery, §10.8 Environment Variables); Git upstream documentation (`gitprotocol-v2(5)`, `git-maintenance(1)`, `gitformat-pack(5)`, `git-filter-repo`, `reftable`).

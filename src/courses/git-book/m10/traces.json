@@ -1,0 +1,256 @@
+[
+  {
+    "id": "g10-trace-hash-object",
+    "command": "printf 'version 1\\n' | git hash-object -w --stdin",
+    "sectionRef": "G.10.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell က `version 1\\n` (10 bytes) ကို pipe မှတစ်ဆင့် `git hash-object` stdin သို့ ပို့သည်။",
+        "whyMy": "`--stdin` ကြောင့် working directory တွင် ဖိုင်မရှိဘဲ raw byte stream ကို တိုက်ရိုက်ဖတ်ယူနိုင်သည်။",
+        "evidence": "10 bytes: 'version 1\\n'",
+        "verifyWith": "printf 'version 1\\n' | wc -c",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git hash-object` က `blob 10\\0version 1\\n` header ပေါင်း၍ SHA-1 digest (`83baae61...`) တွက်ပြီး zlib deflate ချုံ့သည်။",
+        "whyMy": "Type နှင့် byte size header ပါဝင်မှ object database က zlib ဖြည်ပြီးချိန် blob/tree/commit ကို အတိအကျ ခွဲခြားနိုင်သည်။",
+        "evidence": "83baae61804e65cc73a7201a7252750c76066a30",
+        "verifyWith": "git cat-file -t 83baae61804e65cc73a7201a7252750c76066a30",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`-w` flag ကြောင့် `.git/objects/83/baae61804e65cc73a7201a7252750c76066a30` ဖိုင်ကို atomic temp-file rename ဖြင့် ရေးသွင်းသည်။",
+        "whyMy": "ပထမ 2 hex chars ကို directory shard ခွဲထားခြင်းဖြင့် object သိန်းချီရှိချိန် filesystem directory scan မနှေးအောင် ကာကွယ်သည်။",
+        "evidence": ".git/objects/83/baae61804e65cc73a7201a7252750c76066a30",
+        "verifyWith": "find .git/objects -type f",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g10-trace-write-tree",
+    "command": "git update-index --add --cacheinfo ... && git read-tree --prefix=bak/ && git write-tree",
+    "sectionRef": "G.10.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`git update-index --cacheinfo` သည် working tree မဖတ်ဘဲ `.git/index` binary file ထဲသို့ `(mode=100644, oid, path=app.conf)` entry ရေးသွင်းသည်။",
+        "whyMy": "Staging index သည် working tree နှင့် next commit tree ကြားရှိ ကြားခံ manifest ဖြစ်သည်။",
+        "evidence": "100644 83baae61804e65cc73a7201a7252750c76066a30 0\tapp.conf",
+        "verifyWith": "git ls-files --stage",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git read-tree --prefix=bak/ <T1>` သည် T1 tree အတွင်းရှိ entries များကို `bak/` path prefix အောက်သို့ index ထဲ ပေါင်းထည့်သည်။",
+        "whyMy": "Subdirectory tree တစ်ခုလုံးကို working copy ဖိုင်ကူးစရာမလိုဘဲ index ထဲ တိုက်ရိုက် compose လုပ်နိုင်သည်။",
+        "evidence": "040000 tree fbc784a12957e4e166c44a689430a959bc724fd5\tbak",
+        "verifyWith": "git cat-file -p <T2>",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git write-tree` သည် index entries များကို canonical sorted tree format ဖြင့် serialize လုပ်ပြီး `.git/objects/` ထဲသို့ tree object အဖြစ် သိမ်းသည်။",
+        "whyMy": "Tree entries အားလုံး sorted ဖြစ်နေမှ တူညီသော directory state သည် စက်တိုင်းတွင် တူညီသော tree hash ထွက်မည်။",
+        "evidence": "T1=fbc784a12957e4e166c44a689430a959bc724fd5",
+        "verifyWith": "git cat-file -t fbc784a12957e4e166c44a689430a959bc724fd5",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g10-trace-commit-refs",
+    "command": "git commit-tree && git update-ref refs/heads/main && git symbolic-ref HEAD && git tag -a",
+    "sectionRef": "G.10.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`git commit-tree` သည် `tree <oid>`, `parent <oid>`, `author`, `committer` နှင့် message တို့ကို commit object အဖြစ် database ထဲ ရေးသည်။",
+        "whyMy": "Commit object သည် tree snapshot ကို parent DAG နှင့် metadata ဖြင့် ချိတ်ဆက်ပေးသော immutable node ဖြစ်သည်။",
+        "evidence": "tree ... / parent ... / author ...",
+        "verifyWith": "git cat-file -p HEAD",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git update-ref` သည် `.git/refs/heads/main.lock` ဖန်တီး၍ atomic rename လုပ်ပြီး `.git/logs/refs/heads/main` reflog ကိုပါ တစ်ပါတည်း မှတ်တမ်းတင်သည်။",
+        "whyMy": "Manual `echo > .git/refs/heads/main` ထက် concurrent lock safety နှင့် reflog recovery ကို အာမခံသည်။",
+        "evidence": "HEAD=refs/heads/main",
+        "verifyWith": "git symbolic-ref HEAD && git show-ref",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git tag -a v1.0` သည် `object <C2>`, `type commit`, `tag v1.0`, `tagger` ပါသော tag object အသစ်ဖန်တီးပြီး `refs/tags/v1.0` က ထို tag object ကို ညွှန်သည်။",
+        "whyMy": "Lightweight tag နှင့်မတူဘဲ annotated tag သည် သီးခြား object ဖြစ်၍ release message နှင့် GPG/SSH signature သိမ်းနိုင်သည်။",
+        "evidence": "TAG_TYPE=tag",
+        "verifyWith": "git cat-file -p refs/tags/v1.0",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g10-trace-packfile-gc",
+    "command": "git gc && git count-objects -v && git verify-pack -v",
+    "sectionRef": "G.10.4",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`git gc` သည် reachable object များကို ဖိုင်နာမည်/အရွယ်အစားအလိုက် စီပြီး အသစ်ဆုံးဗားရှင်းကို full base ထားကာ အဟောင်းများကို reverse delta တွက်ချုံ့သည်။",
+        "whyMy": "လက်ရှိ `HEAD` checkout များတွင် delta ပြန်ဖြည်စရာမလိုဘဲ အမြန်ဆုံးဖတ်နိုင်ရန်နှင့် disk usage ကို လျှော့ချရန် ဖြစ်သည်။",
+        "evidence": "chain length = 1: 3 objects",
+        "verifyWith": "git verify-pack -v .git/objects/pack/pack-*.idx",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Loose objects များကို ဖျက်ပြီး `.git/objects/pack/pack-*.pack` + `.idx` စုံတွဲနှင့် `.git/packed-refs` (annotated tag peeled `^` line ပါ) ကို ရေးသွင်းသည်။",
+        "whyMy": "File inode အရေအတွက်ကို လျှော့ချပြီး object/ref lookup ကို binary index ဖြင့် မြန်ဆန်စေသည်။",
+        "evidence": "count: 0 / in-pack: 13 / ^<peeled_commit>",
+        "verifyWith": "git count-objects -v && cat .git/packed-refs",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g10-trace-refspec-proto2",
+    "command": "GIT_TRACE_PACKET=1 git -c protocol.version=2 ls-remote origin refs/heads/qa/rc1",
+    "sectionRef": "G.10.6",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`GIT_TRACE_PACKET=1` နှင့် `-c protocol.version=2` ဖြင့် client က `git-upload-pack` သို့ Protocol v2 session ဖွင့်သည်။",
+        "whyMy": "Environment variable trace ဖြင့် wire ပေါ်ဖြတ်သွားသော pkt-line frame တိုင်းကို live စစ်ဆေးနိုင်သည်။",
+        "evidence": "packet: upload-pack> version 2",
+        "verifyWith": "GIT_TRACE_PACKET=1 git -c protocol.version=2 ls-remote origin",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "Client က `command=ls-refs` နှင့် `ref-prefix refs/heads/qa/rc1` ပို့၍ server-side filtering တောင်းဆိုသဖြင့် server က ကိုက်ညီသော ref ကိုသာ ပြန်ပို့သည်။",
+        "whyMy": "Protocol v0/v1 ကဲ့သို့ branch သောင်းချီ အကုန်ကြေညာစရာမလိုဘဲ fetch latency နှင့် bandwidth ကို သိသိသာသာ လျှော့ချသည်။",
+        "evidence": "refs/heads/qa/rc1",
+        "verifyWith": "git show-ref",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g10-trace-sha256-maint",
+    "command": "git init --object-format=sha256 && git maintenance run --task=commit-graph",
+    "sectionRef": "G.10.2",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`git init --object-format=sha256` သည် `.git/config` တွင် `repositoryformatversion = 1` နှင့် `extensions.objectformat = sha256` သတ်မှတ်ပြီး 64-char SHA-256 object IDs အသုံးပြုသည်။",
+        "whyMy": "SHA-1 collision risk ကို အမြစ်ပြတ် ဖယ်ရှားပြီး 256-bit cryptographic object addressing ပေးသည်။",
+        "evidence": "FORMAT=sha256 / OID_LEN=64",
+        "verifyWith": "git config --get extensions.objectformat && git rev-parse HEAD",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git maintenance run --task=commit-graph` သည် commit parent links နှင့် topological generation numbers များကို `.git/objects/info/commit-graphs/` ထဲ precompute သိမ်းသည်။",
+        "whyMy": "Monorepo များတွင် `git log --graph` နှင့် `git merge-base` ကို commit object များ zlib မဖြည်ဘဲ အဆများစွာ မြန်ဆန်စေသည်။",
+        "evidence": "Verifying commits in commit graph: 100% (1/1), done.",
+        "verifyWith": "git commit-graph verify",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g10-trace-fsck-recovery",
+    "command": "git fsck --full --no-reflogs && git update-ref refs/heads/main <sha> && git symbolic-ref HEAD refs/heads/main",
+    "sectionRef": "G.10.7",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`git fsck --full --no-reflogs` သည် `.git/objects/` အတွင်းရှိ object အားလုံးကို scan လုပ်ပြီး ဘယ် ref မှ မညွှန်တော့သော `dangling commit` များကို ဖော်ထုတ်သည်။",
+        "whyMy": "`.git/logs/` ပျက်သွား၍ `git reflog` ဗလာဖြစ်နေသည့်တိုင် garbage collection မလုပ်ရသေးသမျှ commit object သည် database ထဲတွင် အပြည့်အစုံ ကျန်ရှိနေသည်။",
+        "evidence": "dangling commit <lost_sha>",
+        "verifyWith": "git fsck --full --no-reflogs",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git update-ref refs/heads/main <lost_sha>` နှင့် `git symbolic-ref HEAD refs/heads/main` က branch pointer နှင့် broken `HEAD` ကို ပြန်ချိတ်ပြီး `git reset --hard main` က working tree ကို ပြန်ညှိသည်။",
+        "whyMy": "Reachability ပြန်ရသွားသဖြင့် commit သည် dangling မဟုတ်တော့ဘဲ `hotfix.conf` ပြန်လည်ရရှိသည်။",
+        "evidence": "RECOVERY_OK",
+        "verifyWith": "git symbolic-ref HEAD && git show main:hotfix.conf",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g10-trace-refspec-repair",
+    "command": "git config remote.origin.fetch '+refs/heads/main:refs/remotes/origin/main' && git fetch --prune origin",
+    "sectionRef": "G.10.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Refspec ရှေ့ `+` prefix ကြောင့် remote တွင် force-amended ဖြစ်ထားသော `main` ကို non-fast-forward rejection မဖြစ်ဘဲ `refs/remotes/origin/main` သို့ update လုပ်နိုင်သည်။",
+        "whyMy": "Remote-tracking branch သည် remote server ၏ အမှန်တကယ် state ကို ထင်ဟပ်ရန် `+` လိုအပ်သည်။",
+        "evidence": "+refs/heads/main:refs/remotes/origin/main",
+        "verifyWith": "git config --get-all remote.origin.fetch",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git fetch --prune origin` သည် remote တွင် မရှိတော့သော `refs/remotes/origin/qa/obsolete` ကို ဖျက်ပစ်ပြီး `refs/remotes/origin/qa/v2` ကို sync လုပ်သည်။",
+        "whyMy": "Stale tracking refs များ ကျန်နေပါက branch inventory နှင့် automation script များ မှားယွင်းနိုင်သည်။",
+        "evidence": "REFSPEC_OK",
+        "verifyWith": "git show-ref",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "g10-trace-sec-fsck",
+    "command": "git config transfer.fsckObjects true && git config http.sslVerify true && git fsck --full --strict",
+    "sectionRef": "G.10.7",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`transfer.fsckObjects`, `fetch.fsckObjects`, `receive.fsckObjects` ကို `true` ဖွင့်ခြင်းဖြင့် ဝင်ထွက်သမျှ packfile object တိုင်းကို structural & security sanity check လုပ်စေသည်။",
+        "whyMy": "Crafted tree entries (`.git` path injection, malformed `.gitmodules`) သို့မဟုတ် corrupted objects များ database ထဲ မဝင်အောင် receive/fetch boundary တွင် ပိတ်ဆို့သည်။",
+        "evidence": "FSCK_HARDENED_OK",
+        "verifyWith": "git config --list --local | grep -E 'fsckobjects|sslverify'",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`http.sslVerify=true` ဖြင့် HTTPS certificate validation ကို ပြန်ဖွင့်ပြီး `git fsck --full --strict` ဖြင့် ရှိပြီးသား object store တစ်ခုလုံးကို စစ်ဆေးသည်။",
+        "whyMy": "TLS verification ပိတ်ထားပါက MITM attacker က git fetch/push traffic ကို အစားထိုးပြောင်းလဲနိုင်သည်။",
+        "evidence": "git fsck --full --strict exit 0",
+        "verifyWith": "git fsck --full --strict",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "g10-trace-sec-purge",
+    "command": "git commit-tree (clean) && git reflog expire --expire=now --all && git gc --prune=now --aggressive",
+    "sectionRef": "G.10.7",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Secret commit ကို ချန်၍ clean tree ဖြင့် commit graph အသစ်ချိတ်ဆက်ပြီး `git reflog expire --expire=now --all` ဖြင့် reflog pointers အားလုံးကို ဖြတ်တောက်သည်။",
+        "whyMy": "History rewrite ပြီးသော်လည်း reflog entry များက secret ပါသော commit အဟောင်းကို ညွှန်နေသရွေ့ `git gc` က ထို secret blob ကို မဖျက်ပေးပါ။",
+        "evidence": "git reflog count = 0",
+        "verifyWith": "git reflog",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git gc --prune=now --aggressive` သည် packfile ကို ပြန်ထုပ်ပိုးပြီး unreachable secret blob ကို 14-day grace period မစောင့်ဘဲ ချက်ချင်းဖျက်ပစ်သည်။",
+        "whyMy": "Negative test (`! git cat-file -e <SECRET_SHA>`) အောင်မြင်မှသာ secret blob သည် loose objects နှင့် packfiles နှစ်ခုလုံးထဲမှ တကယ်ပျောက်ကြောင်း သက်သေပြနိုင်သည်။",
+        "evidence": "SECRET_PURGED_OK",
+        "verifyWith": "git rev-list --all --objects | grep prod.token || echo CLEAN",
+        "beyondBook": true
+      }
+    ]
+  }
+]
