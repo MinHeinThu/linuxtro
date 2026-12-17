@@ -1,29 +1,85 @@
 [
   {
     "id": "trace.git.github-flow",
-    "command": "git switch -c fix/42 && git push fork && git merge --no-ff && git tag -a v1.0 && git push fork v1.0",
-    "sectionRef": "G.6",
+    "command": "git remote add upstream <url> && git switch -c feat/governance upstream/main && git push -u origin feat/governance && git merge --no-ff origin/pr/1 && git tag -a v1.0.0 && git merge --ff-only upstream/main",
+    "sectionRef": "G.6.2",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "Feature branch ကို fork remote သို့ push ပြီး PR တင်ရန် အသင့်ဖြစ်သည်။",
-        "whyMy": "GitHub Flow တွင် branch → PR → review → merge လုပ်ရန်။",
-        "verifyWith": "git ls-remote fork",
+        "whatMy": "`origin` (သင့် fork) နှင့် `upstream` (မူရင်း repo) ကို ခွဲချိတ်ပြီး `remote.pushDefault=origin` နှင့် `pull.ff=only` သတ်မှတ်၍ topic branch ကို fork သို့ push သည်။",
+        "whyMy": "မူရင်း `upstream` သို့ direct push permission မလိုဘဲ သီးခြား namespace တွင် အလုပ်လုပ်နိုင်ပြီး fork `main` ပေါ် မတော်တဆ hidden merge commit မဖြစ်စေရန်။",
+        "verifyWith": "git remote -v && git config --local --list",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "Maintainer က --no-ff merge ဖြင့် feature ကို main ထဲ ပေါင်းသည်။",
-        "whyMy": "Feature ကို သီးခြား မှတ်တမ်းတင်ရန်။",
-        "verifyWith": "git log --oneline --graph",
+        "whatMy": "Maintainer က PR #1 ကို `--no-ff` merge ဖြင့် `main` ထဲ ပေါင်းစည်းပြီး annotated tag `v1.0.0` ကို `git push origin v1.0.0` ဖြင့် explicit push လုပ်သည်။",
+        "whyMy": "PR boundary ကို merge commit ဖြင့် ခြေရာခံနိုင်စေရန်နှင့် `git push` သည် tags များကို အလိုအလျောက် မပို့သဖြင့် release tag ကို သီးသန့် push ရန်။",
+        "verifyWith": "git log --oneline --graph -n 4 && git ls-remote --tags origin",
         "beyondBook": false
       },
       {
         "layer": "user",
-        "whatMy": "Signed/annotated tag ဖြင့် release ကို မှတ်တမ်းတင်ပြီး remote သို့ push သည်။",
-        "whyMy": "Release artifact ကို ခြေရာခံရန်။",
-        "verifyWith": "git ls-remote --tags fork",
+        "whatMy": "Contributor က `git fetch upstream` ပြီး `git merge --ff-only upstream/main` ဖြင့် local နှင့် fork `main` ကို 0 commits behind ဖြစ်အောင် sync လုပ်သည်။",
+        "whyMy": "နောက်ထပ် PR branch အသစ်များကို အသစ်ဆုံး `upstream/main` အပေါ်မှ သန့်ရှင်းစွာ စတင်နိုင်ရန်။",
+        "verifyWith": "git rev-parse main upstream/main",
         "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.pr-refs",
+    "command": "git config --add remote.origin.fetch '+refs/pull/*/head:refs/remotes/origin/pr/*' && git ls-remote origin 'refs/pull/*' && git fetch origin && git diff --stat main...origin/pr/1",
+    "sectionRef": "G.6.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "GitHub server သည် PR တိုင်းကို `refs/heads/` အောက်တွင် မဟုတ်ဘဲ `refs/pull/<N>/head` read-only pseudo-branch အဖြစ် advertise လုပ်ထားသည်ကို `git ls-remote` ဖြင့် ဖော်ထုတ်သည်။",
+        "whyMy": "Contributor fork တိုင်းကို `git remote add` လုပ်စရာမလိုဘဲ server တစ်ခုတည်းမှ open PRs အားလုံးကို စစ်ဆေးနိုင်ရန်။",
+        "verifyWith": "git ls-remote origin 'refs/pull/*'",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`.git/config` ထဲတွင် `+refs/pull/*/head:refs/remotes/origin/pr/*` fetch refspec ထည့်ပြီး `git fetch` လုပ်ခြင်းဖြင့် PR tip commits များကို `refs/remotes/origin/pr/<N>` အောက်သို့ ဆွဲယူသည်။",
+        "whyMy": "Read-only remote-tracking refs အဖြစ် PR အားလုံးကို `git fetch` တိုင်း အလိုအလျောက် update ရယူနိုင်ရန်။",
+        "verifyWith": "git rev-parse --verify refs/remotes/origin/pr/1",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git diff main...origin/pr/1` (three-dot diff) ဖြင့် common ancestor မှစ၍ PR က ထပ်ထည့်သော unified diff ကိုသာ စစ်ဆေးသည်။",
+        "whyMy": "GitHub UI ၏ 'Files Changed' tab နှင့် အတိအကျတူသော ပြောင်းလဲမှုများကို local တွင် audit/test လုပ်နိုင်ရန်။",
+        "verifyWith": "git diff --stat main...origin/pr/1",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.git.github-security",
+    "command": "pre-receive (GH013 Secret Push Protection + GH006 Ruleset) && X-Hub-Signature-256 HMAC-SHA256 && Actions pull_request + contents:read + 40-char SHA pin + CODEOWNERS",
+    "sectionRef": "G.6.7",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "Push လက်ခံချိန်တွင် bare server ၏ `pre-receive` hook က commit diff ထဲ `ghp_` token pattern ပါလျှင် `GH013` ဖြင့် block ပြီး၊ `main` သို့ non-PR direct push ကို `GH006` ဖြင့် ငြင်းပယ်သည်။",
+        "whyMy": "Client-side hook များကို `--no-verify` ဖြင့် ကျော်နိုင်သော်လည်း server-side Rulesets နှင့် Secret Scanning Push Protection ကို bypass မလုပ်နိုင်သောကြောင့်။",
+        "verifyWith": "git push origin main (expect GH006 rejection)",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "Webhook receiver သည် shared secret ဖြင့် payload ၏ HMAC-SHA256 digest ကို တွက်ပြီး incoming `X-Hub-Signature-256` နှင့် constant-time (`hmac.compare_digest`) စစ်ဆေးသည်။",
+        "whyMy": "Public webhook URL သို့ attacker က forged JSON POST ပို့၍ unauthorized deploy/automation trigger လုပ်ခြင်းနှင့် timing side-channel attack ကို ကာကွယ်ရန်။",
+        "verifyWith": "openssl dgst -sha256 -hmac \"$SECRET\" -hex",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "GitHub Actions workflow တွင် `pull_request_target` အစား `pull_request`, `permissions: contents: read`, full 40-char commit SHA pin နှင့် `.github/CODEOWNERS` (`/.github/workflows/ @org/security-team`) ကို တွဲဖက် enforce လုပ်သည်။",
+        "whyMy": "Untrusted fork PR code က repository secrets ခိုးယူသော Pwn Request, mutable `@v4` tag hijack, နှင့် silent workflow tampering တို့ကို တစ်ပြိုင်နက် ပိတ်ဆို့ရန်။",
+        "verifyWith": "grep -E 'pull_request:|contents: read|@[0-9a-f]{40}' .github/workflows/pr-check.yml",
+        "beyondBook": true
       }
     ]
   }

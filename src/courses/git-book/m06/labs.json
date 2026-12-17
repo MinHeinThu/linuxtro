@@ -1,42 +1,48 @@
 [
   {
-    "id": "LG.6",
-    "titleMy": "Parallel Production Hotfix with `git worktree` (Zero Stash/Context Loss)",
+    "id": "LG.6.1",
+    "kind": "guided-build",
+    "titleMy": "GitHub Fork/Upstream Flow, PR Refs, Ruleset/Webhook Hardening နှင့် Release Pipeline တည်ဆောက်ခြင်း",
+    "scenarioMy": "သင်သည် `org/blink` project အတွက် contributor နှင့် maintainer နှစ်ဖက်လုံး၏ GitHub workflow ကို local isolated bare remotes (`/tmp/lt_git_g6_flow`) ဖြင့် အစမှအဆုံး တည်ဆောက်မည်။ Fork/upstream ချိတ်ဆက်ခြင်း၊ hidden `refs/pull/1/head` ဖြင့် PR review လုပ်ခြင်း၊ server-side Ruleset/Secret Push Protection နှင့် Webhook HMAC-SHA256 verification တည်ဆောက်စမ်းသပ်ခြင်း၊ နှင့် release tag + fork sync + clean teardown ကို အဆင့် ၄ ဆင့် ဆက်တိုက် ချိတ်ဆက်လုပ်ဆောင်မည်။",
     "sectionRefs": [
-      "G.6",
-      "G.7"
+      "G.6.2",
+      "G.6.3",
+      "G.6.5",
+      "G.6.6",
+      "G.6.7"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LG.6.1",
-        "titleMy": "WIP feature branch ကို မထိဘဲ `git worktree add` ဖြင့် hotfix directory ခွဲထုတ်ပြီး commit + `git cat-file -t` စစ်ဆေး၍ worktree ပြန်ဖျက်ပါ",
-        "setup": "rm -rf /var/tmp/lt_git_wt /var/tmp/lt_git_wt_hotfix && mkdir -p /var/tmp/lt_git_wt && cd /var/tmp/lt_git_wt && git init -q -b main && git config user.name Lab && git config user.email lab@local && echo v1 > app.txt && git add . && git commit -qm 'init' && git checkout -qb feat && echo wip >> app.txt",
-        "command": "cd /var/tmp/lt_git_wt && git worktree add -q -b hotfix /var/tmp/lt_git_wt_hotfix main && (cd /var/tmp/lt_git_wt_hotfix && echo v1-patched > app.txt && git commit -qam 'hotfix' && git cat-file -t HEAD) && git worktree list && git worktree remove /var/tmp/lt_git_wt_hotfix && grep -q 'wip' /var/tmp/lt_git_wt/app.txt && echo 'GIT_WORKTREE_OK'",
+        "id": "LG.6.1.1",
+        "titleMy": "Upstream/Fork remotes ချိတ်ဆက်ပြီး `.github/CODEOWNERS` ပါ topic branch ကို fork (`origin`) သို့ push ပါ",
+        "setup": "rm -rf /tmp/lt_git_g6_flow && mkdir -p /tmp/lt_git_g6_flow && git init -q --bare -b main /tmp/lt_git_g6_flow/upstream.git && git init -q --bare -b main /tmp/lt_git_g6_flow/fork.git && git clone -q /tmp/lt_git_g6_flow/upstream.git /tmp/lt_git_g6_flow/seed && (cd /tmp/lt_git_g6_flow/seed && git config user.name Maintainer && git config user.email maint@local && echo '# blink' > README.md && git add README.md && git commit -qm 'chore: initial repo' && git push -q origin main && git push -q /tmp/lt_git_g6_flow/fork.git main) && rm -rf /tmp/lt_git_g6_flow/seed && git clone -q /tmp/lt_git_g6_flow/fork.git /tmp/lt_git_g6_flow/dev && (cd /tmp/lt_git_g6_flow/dev && git config user.name Dev && git config user.email dev@local)",
+        "command": "cd /tmp/lt_git_g6_flow/dev && git remote add upstream /tmp/lt_git_g6_flow/upstream.git && git config --local remote.pushDefault origin && git config --local pull.ff only && git fetch -q upstream && git switch -q -c feat/governance upstream/main && mkdir -p .github && printf '* @org/devs\\n/.github/workflows/ @org/security-team\\n' > .github/CODEOWNERS && printf '## Summary\\n- [ ] Tests added\\n' > .github/PULL_REQUEST_TEMPLATE.md && git add .github && git commit -qm 'chore: add CODEOWNERS and PR template' && git push -q -u origin feat/governance && git remote -v && echo 'FORK_PR_BRANCH_PUSHED'",
+        "stateCarryOverMy": "ဤအဆင့်မှ ဖန်တီးထားသော `/tmp/lt_git_g6_flow/{upstream.git,fork.git,dev}` နှင့် `fork.git` ပေါ်ရှိ `feat/governance` branch ကို နောက်တစ်ဆင့် PR Ref fetch အတွက် ဆက်လက်အသုံးပြုမည်။",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Feature branch ထဲက `wip` edit မပျက်ဘဲ separate hotfix worktree တွင် `commit` object ဖန်တီးပြီး `GIT_WORKTREE_OK` ထွက်မည်လား။",
+        "predictPromptMy": "`origin` (fork) နှင့် `upstream` (source) ကို ခွဲချိတ်ပြီး `feat/governance` branch ကို `origin` သို့ push လုပ်သည့်အခါ `FORK_PR_BRANCH_PUSHED` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "commit",
-            "hintMy": "`git cat-file -t HEAD` သည် `commit` ထွက်ရမည်။"
+            "value": "upstream",
+            "hintMy": "`git remote -v` output တွင် `upstream` remote ပါရမည်။"
           },
           {
             "kind": "contains",
-            "value": "GIT_WORKTREE_OK",
-            "hintMy": "Worktree remove ပြီးနောက် feature WIP ကျန်နေရမည်။"
+            "value": "FORK_PR_BRANCH_PUSHED",
+            "hintMy": "Topic branch ကို fork (`origin`) သို့ push အောင်မြင်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:commit;contains:GIT_WORKTREE_OK",
-          "failHintMy": "`git cat-file -t HEAD` သည် `commit` ထွက်ရမည်။",
-          "passTraceMy": "Gate pass — `git cat-file` သည် `.git/objects/` ထဲမှ zlib-compressed commit object ကို ဖတ်၍ root `tree` hash နှင့် `parent` commit hash ကို ပြသသည်။"
+          "validator": "contains:upstream;contains:FORK_PR_BRANCH_PUSHED",
+          "failHintMy": "`upstream` remote ထည့်ခြင်း သို့မဟုတ် `origin` သို့ push လုပ်ခြင်း မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — `origin` (fork) နှင့် `upstream` (source) remotes များ သတ်မှတ်ပြီး `remote.pushDefault=origin`, `pull.ff=only` ဖြင့် topic branch ကို fork သို့ push ပြီးပါပြီ။"
         },
-        "traceId": "trace.git.objects",
+        "traceId": "trace.git.github-flow",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -46,32 +52,38 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_git_wt /var/tmp/lt_git_wt_hotfix"
+          "rm -rf /tmp/lt_git_g6_flow"
         ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI verified)",
         "beyondBook": false
       },
       {
-        "id": "LG.6.2",
-        "titleMy": "Worktree list နှင့် cleanup ကို စစ်ဆေးပါ",
-        "command": "rm -rf /tmp/lt_git_wt2 /tmp/lt_git_wt2_hot && mkdir -p /tmp/lt_git_wt2 && cd /tmp/lt_git_wt2 && git init -q -b main && git config user.name Lab && git config user.email lab@local && echo base > f.txt && git add f.txt && git commit -qm base && git worktree add -q -b hotfix /tmp/lt_git_wt2_hot main && git worktree list && git worktree remove /tmp/lt_git_wt2_hot && echo WORKTREE_OK",
+        "id": "LG.6.1.2",
+        "titleMy": "GitHub PR Ref (`refs/pull/1/head`) ကို custom refspec ဖြင့် fetch လုပ်ပြီး three-dot unified diff စစ်ဆေးပါ",
+        "command": "git --git-dir=/tmp/lt_git_g6_flow/upstream.git fetch -q /tmp/lt_git_g6_flow/fork.git refs/heads/feat/governance:refs/pull/1/head && git clone -q /tmp/lt_git_g6_flow/upstream.git /tmp/lt_git_g6_flow/maintainer && cd /tmp/lt_git_g6_flow/maintainer && git config user.name Maintainer && git config user.email maint@local && git config --add remote.origin.fetch '+refs/pull/*/head:refs/remotes/origin/pr/*' && git ls-remote origin 'refs/pull/*' && git fetch -q origin && git diff --stat main...origin/pr/1 && git show origin/pr/1:.github/CODEOWNERS | grep -q '@org/security-team' && echo 'PR_REF_REVIEW_OK'",
+        "stateCarryOverMy": "Step 1 မှ `fork.git` ၏ `feat/governance` ကို `upstream.git` တွင် GitHub-style `refs/pull/1/head` အဖြစ် advertise လုပ်ပြီး `/tmp/lt_git_g6_flow/maintainer` clone မှ fork remote မထည့်ဘဲ fetch + diff စစ်မည်။",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Worktree ဖန်တီး/ဖျက်ပြီးနောက် `WORKTREE_OK` ထွက်မည်လား။",
+        "predictPromptMy": "Custom refspec `+refs/pull/*/head:refs/remotes/origin/pr/*` ဖြင့် fetch လုပ်ပြီးနောက် `refs/pull/1/head` နှင့် `PR_REF_REVIEW_OK` ပေါ်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "WORKTREE_OK",
-            "hintMy": "Worktree cleanup အောင်မြင်ရမည်။"
+            "value": "refs/pull/1/head",
+            "hintMy": "`git ls-remote origin 'refs/pull/*'` တွင် `refs/pull/1/head` ပေါ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PR_REF_REVIEW_OK",
+            "hintMy": "Three-dot diff နှင့် CODEOWNERS review အောင်မြင်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:WORKTREE_OK",
-          "failHintMy": "Worktree cleanup မအောင်မြင်ပါ။",
-          "passTraceMy": "Gate pass — worktree ဖန်တီး/စစ်ဆေး/ဖျက်ခြင်းကို ပြီးမြောက်ပါပြီ။"
+          "validator": "contains:refs/pull/1/head;contains:PR_REF_REVIEW_OK",
+          "failHintMy": "PR ref fetch သို့မဟုတ် `origin/pr/1` စစ်ဆေးမှု မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — maintainer သည် contributor fork ကို remote မထည့်ဘဲ `refs/pull/1/head` ကို local `origin/pr/1` အဖြစ် fetch ၍ unified diff စစ်ဆေးပြီးပါပြီ။"
         },
-        "traceId": "trace.git.objects",
+        "traceId": "trace.git.pr-refs",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -81,45 +93,132 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_wt2 /tmp/lt_git_wt2_hot"
+          "rm -rf /tmp/lt_git_g6_flow"
         ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI verified)",
+        "beyondBook": false
+      },
+      {
+        "id": "LG.6.1.3",
+        "titleMy": "Security Hardening: Server-side Ruleset/Secret Push Protection hook နှင့် Webhook HMAC-SHA256 verification စမ်းသပ်ပါ",
+        "command": "printf '#!/usr/bin/env bash\\nset -eu\\nwhile read -r oldrev newrev refname; do\\n  if [ \"$newrev\" != \"0000000000000000000000000000000000000000\" ]; then\\n    range=\"${oldrev}..${newrev}\"\\n    [ \"$oldrev\" = \"0000000000000000000000000000000000000000\" ] && range=\"$newrev\"\\n    if git log -p \"$range\" | grep -Eq \"ghp_[A-Za-z0-9]{10,}\"; then\\n      echo \"remote: error: GH013: Push Protection blocked leaked token\" >&2; exit 1\\n    fi\\n    if [ \"$refname\" = \"refs/heads/main\" ]; then\\n      msg=$(git log -1 --format=%%s \"$newrev\")\\n      if ! printf \"%%s\\\\n\" \"$msg\" | grep -Eq \"^Merge pull request #[0-9]+\"; then\\n        echo \"remote: error: GH006: Protected branch update failed for refs/heads/main\" >&2; exit 1\\n      fi\\n    fi\\n  fi\\ndone\\n' > /tmp/lt_git_g6_flow/upstream.git/hooks/pre-receive && chmod +x /tmp/lt_git_g6_flow/upstream.git/hooks/pre-receive && cd /tmp/lt_git_g6_flow/maintainer && git switch -q -c test-leak && echo 'TOKEN=ghp_FakeLeakedToken987654321' > .env && git add .env && git commit -qm 'test: leaked pat' && OUT1=$(git push origin test-leak 2>&1 || true) && echo \"$OUT1\" | grep -q 'GH013' && echo 'SECRET_PUSH_BLOCKED' && git switch -q main && git branch -D -q test-leak && echo 'bypass' >> README.md && git commit -qam 'direct push bypass' && OUT2=$(git push origin main 2>&1 || true) && echo \"$OUT2\" | grep -q 'GH006' && echo 'RULESET_DIRECT_PUSH_BLOCKED' && git reset --hard -q origin/main && SECRET='whsec_g6_lab_secret' && BODY='{\"ref\":\"refs/heads/main\",\"action\":\"push\"}' && VALID_SIG=\"sha256=$(printf '%s' \"$BODY\" | openssl dgst -sha256 -hmac \"$SECRET\" -hex | awk '{print $NF}')\" && python3 -c 'import hmac,hashlib,sys; s,b,sig=sys.argv[1].encode(),sys.argv[2].encode(),sys.argv[3]; exp=\"sha256=\"+hmac.new(s,b,hashlib.sha256).hexdigest(); assert hmac.compare_digest(exp,sig) and not hmac.compare_digest(exp,\"sha256=0000\"); print(\"WEBHOOK_HMAC_VERIFIED\")' \"$SECRET\" \"$BODY\" \"$VALID_SIG\"",
+        "stateCarryOverMy": "Step 2 မှ `upstream.git` ပေါ်တွင် server-side Ruleset နှင့် Secret Push Protection `pre-receive` hook တပ်ဆင်ပြီး Step 4 တွင် တရားဝင် PR merge ဖြင့်သာ `main` ကို update လုပ်နိုင်ကြောင်း ဆက်လက်အတည်ပြုမည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`ghp_` token ပါ push ကို `GH013` ဖြင့် တားဆီးပြီး၊ `main` သို့ direct push ကို `GH006` ဖြင့် တားဆီးကာ၊ Webhook HMAC-SHA256 verify အောင်မြင်၍ `WEBHOOK_HMAC_VERIFIED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SECRET_PUSH_BLOCKED",
+            "hintMy": "Leaked `ghp_` token ပါ push ကို server hook က `GH013` ဖြင့် block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "RULESET_DIRECT_PUSH_BLOCKED",
+            "hintMy": "Non-PR direct push to `main` ကို `GH006` ဖြင့် block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "WEBHOOK_HMAC_VERIFIED",
+            "hintMy": "Valid HMAC-SHA256 signature pass ဖြစ်ပြီး forged signature ငြင်းပယ်ခံရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SECRET_PUSH_BLOCKED;contains:RULESET_DIRECT_PUSH_BLOCKED;contains:WEBHOOK_HMAC_VERIFIED",
+          "failHintMy": "Secret push block, Ruleset direct-push block, သို့ Webhook HMAC verification တစ်ခုခု မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — Server-side Secret Scanning Push Protection (`GH013`), Branch Ruleset (`GH006`), နှင့် constant-time Webhook `X-Hub-Signature-256` verification သုံးခုလုံး အလုပ်လုပ်ကြောင်း အတည်ပြုပြီးပါပြီ။"
+        },
+        "traceId": "trace.git.github-security",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_git_g6_flow"
+        ],
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI + OpenSSL + Python3 verified)",
         "beyondBook": true
+      },
+      {
+        "id": "LG.6.1.4",
+        "titleMy": "PR #1 ကို `--no-ff` merge ၍ annotated tag `v1.0.0` တင်ကာ fork ကို `--ff-only` sync ပြီး teardown လုပ်ပါ",
+        "command": "cd /tmp/lt_git_g6_flow/maintainer && git merge -q --no-ff origin/pr/1 -m 'Merge pull request #1 from dev/feat/governance' && git push -q origin main && git tag -a v1.0.0 -m 'Release v1.0.0: governance files' && git push -q origin v1.0.0 && git ls-remote --tags origin | grep -q 'refs/tags/v1.0.0' && cd /tmp/lt_git_g6_flow/dev && git switch -q main && git fetch -q upstream && git merge -q --ff-only upstream/main && git push -q origin main && [ \"$(git rev-parse main)\" = \"$(git rev-parse upstream/main)\" ] && cd /tmp && rm -rf /tmp/lt_git_g6_flow && echo 'RELEASE_AND_FORK_SYNC_OK'",
+        "stateCarryOverMy": "Step 3 တွင် တပ်ဆင်ထားသော Ruleset hook အောက်တွင် တရားဝင် PR merge (`Merge pull request #1`) ဖြင့် `main` update + release tag + fork sync လုပ်ပြီး `/tmp/lt_git_g6_flow` sandbox ကို အပြီးသတ် သန့်ရှင်းမည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Ruleset hook ကို ကျော်ဖြတ်၍ PR #1 merge, `v1.0.0` tag push, fork `--ff-only` sync, နှင့် sandbox cleanup ပြီးဆုံးကာ `RELEASE_AND_FORK_SYNC_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "RELEASE_AND_FORK_SYNC_OK",
+            "hintMy": "PR merge, release tag push, fork sync, နှင့် sandbox teardown အားလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:RELEASE_AND_FORK_SYNC_OK",
+          "failHintMy": "PR merge, tag push, သို့ fork fast-forward sync မအောင်မြင်ပါ။",
+          "passTraceMy": "Gate pass — PR #1 ကို `--no-ff` merge လုပ်၍ `v1.0.0` release tag တင်ပြီး fork `main` ကို `upstream/main` နှင့် 0 commits behind ဖြစ်အောင် sync ကာ sandbox ကို သန့်ရှင်းပြီးပါပြီ။"
+        },
+        "traceId": "trace.git.github-flow",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /tmp/lt_git_g6_flow"
+        ],
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI verified)",
+        "beyondBook": false
       }
     ]
   },
   {
-    "id": "LG.7",
-    "titleMy": "GitHub Flow ကို Local Remote များဖြင့် Simulate လုပ်ခြင်း",
+    "id": "LG.6.2",
+    "kind": "problem-solving",
+    "titleMy": "Incident 1: Broken Upstream Remote, PR Merge Conflict နှင့် Missing PR Refspec ဖြေရှင်းခြင်း",
+    "scenarioMy": "On-call alert: Contributor ၏ PR #7 (`fix/auth-timeout`) သည် GitHub ပေါ်တွင် merge conflict တက်နေပြီး၊ `/tmp/lt_git_g6_inc1/dev` clone တွင် (1) `upstream` remote URL သည် မရှိသော path သို့ မှားညွှန်နေသည်၊ (2) `.git/config` တွင် `refs/pull/*/head` fetch refspec မပါသဖြင့် `upstream/pr/7` ကို fetch မရပါ၊ (3) `fix/auth-timeout` branch သည် `upstream/main` နှင့် `config.env` တွင် conflict ဖြစ်နေသည်။ ချို့ယွင်းချက် ၃ ခုလုံးကို ဖြေရှင်းပြီး (`TIMEOUT=30` နှင့် `RETRY=3` နှစ်ခုလုံး ထိန်းသိမ်းကာ `origin` သို့ push ၍) read-only `verifyCommand` ဖြင့် စစ်ဆေးပါ။",
     "sectionRefs": [
-      "G.6"
+      "G.6.2",
+      "G.6.3",
+      "G.6.8"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LG.7.1",
-        "titleMy": "Fork/upstream ဖန်တီးပြီး feature branch ကို push ပါ",
-        "setup": "rm -rf /tmp/lt_git_gh && mkdir -p /tmp/lt_git_gh && git init -q --bare -b main /tmp/lt_git_gh/upstream.git && git init -q --bare -b main /tmp/lt_git_gh/fork.git && git clone -q /tmp/lt_git_gh/upstream.git /tmp/lt_git_gh/dev && cd /tmp/lt_git_gh/dev && git config user.name Dev && git config user.email dev@local && echo base > README.md && git add README.md && git commit -qm 'chore: base' && git remote add fork /tmp/lt_git_gh/fork.git && git push -q fork main",
-        "command": "cd /tmp/lt_git_gh/dev && git switch -c fix/42-login && echo fix > login.txt && git add login.txt && git commit -qm 'fix: login flow' && git push -q -u fork fix/42-login && echo FEATURE_PUSHED",
+        "id": "LG.6.2.1",
+        "titleMy": "`upstream` URL ပြင်၊ PR refspec ထည့်၍ `upstream/pr/7` fetch လုပ်ပြီး `fix/auth-timeout` conflict ကို ဖြေရှင်းကာ `origin` သို့ push ပါ",
+        "setup": "rm -rf /tmp/lt_git_g6_inc1 && mkdir -p /tmp/lt_git_g6_inc1 && git init -q --bare -b main /tmp/lt_git_g6_inc1/upstream.git && git init -q --bare -b main /tmp/lt_git_g6_inc1/fork.git && git clone -q /tmp/lt_git_g6_inc1/upstream.git /tmp/lt_git_g6_inc1/maint && (cd /tmp/lt_git_g6_inc1/maint && git config user.name Maint && git config user.email maint@local && printf 'TIMEOUT=10\\nRETRY=1\\n' > config.env && git add config.env && git commit -qm 'chore: base config' && git push -q origin main && git push -q /tmp/lt_git_g6_inc1/fork.git main) && git clone -q /tmp/lt_git_g6_inc1/fork.git /tmp/lt_git_g6_inc1/dev && (cd /tmp/lt_git_g6_inc1/dev && git config user.name Dev && git config user.email dev@local && git switch -q -c fix/auth-timeout && printf 'TIMEOUT=30\\nRETRY=1\\n' > config.env && git commit -qam 'fix: raise timeout to 30' && git push -q -u origin fix/auth-timeout && git remote add upstream /tmp/lt_git_g6_inc1/wrong-upstream.git) && (cd /tmp/lt_git_g6_inc1/maint && printf 'TIMEOUT=15\\nRETRY=3\\n' > config.env && git commit -qam 'feat: increase retry count to 3' && git push -q origin main) && git --git-dir=/tmp/lt_git_g6_inc1/upstream.git fetch -q /tmp/lt_git_g6_inc1/fork.git refs/heads/fix/auth-timeout:refs/pull/7/head && rm -rf /tmp/lt_git_g6_inc1/maint",
+        "command": "cd /tmp/lt_git_g6_inc1/dev && git remote set-url upstream /tmp/lt_git_g6_inc1/upstream.git && git config --add remote.upstream.fetch '+refs/pull/*/head:refs/remotes/upstream/pr/*' && git fetch -q upstream && git switch -q fix/auth-timeout && (git merge upstream/main || true) && printf 'TIMEOUT=30\\nRETRY=3\\n' > config.env && git add config.env && git commit -qm 'merge: resolve config.env conflict with upstream/main' && git push -q origin fix/auth-timeout",
+        "verifyCommand": "cd /tmp/lt_git_g6_inc1/dev && [ \"$(git remote get-url upstream)\" = \"/tmp/lt_git_g6_inc1/upstream.git\" ] && git rev-parse --verify -q refs/remotes/upstream/pr/7 >/dev/null && git merge-base --is-ancestor upstream/main origin/fix/auth-timeout && git show origin/fix/auth-timeout:config.env | grep -qx 'TIMEOUT=30' && git show origin/fix/auth-timeout:config.env | grep -qx 'RETRY=3' && ! git show origin/fix/auth-timeout:config.env | grep -q '<<<<<<<' && echo 'INCIDENT1_FORK_PR_FIXED'",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Feature branch ကို fork remote သို့ push ပြီးနောက် `FEATURE_PUSHED` ထွက်မည်လား။",
+        "predictPromptMy": "ချို့ယွင်းချက် ၃ ခုလုံး (upstream URL, PR refspec fetch, `config.env` conflict resolution + push) ပြင်ပြီးနောက် read-only `verifyCommand` က `INCIDENT1_FORK_PR_FIXED` ထုတ်ပေးမည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "FEATURE_PUSHED",
-            "hintMy": "Feature branch push အောင်မြင်ရမည်။"
+            "value": "INCIDENT1_FORK_PR_FIXED",
+            "hintMy": "`upstream` URL မှန်ရမည်၊ `refs/remotes/upstream/pr/7` ရှိရမည်၊ `origin/fix/auth-timeout` တွင် `upstream/main` ပါဝင်ပြီး `TIMEOUT=30` နှင့် `RETRY=3` မှန်ကန်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:FEATURE_PUSHED",
-          "failHintMy": "Feature push မအောင်မြင်ပါ။",
-          "passTraceMy": "Gate pass — feature branch ကို fork သို့ push ပြီးပါပြီ။"
+          "validator": "contains:INCIDENT1_FORK_PR_FIXED",
+          "failHintMy": "Upstream URL, PR refspec (`refs/remotes/upstream/pr/7`), သို့ `origin/fix/auth-timeout` ၏ merged `config.env` (`TIMEOUT=30`, `RETRY=3`) တစ်ခုခု မပြည့်စုံသေးပါ။",
+          "passTraceMy": "Gate pass — Broken `upstream` remote, missing PR fetch refspec, နှင့် stale PR merge conflict ၃ ခုလုံးကို သန့်ရှင်းစွာ ဖြေရှင်းပြီး `origin` fork သို့ push ပြီးပါပြီ။"
         },
-        "traceId": "trace.git.github-flow",
+        "traceId": "trace.git.pr-refs",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -129,32 +228,51 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_gh"
+          "rm -rf /tmp/lt_git_g6_inc1"
         ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
-        "beyondBook": true
-      },
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI verified)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LG.6.3",
+    "kind": "problem-solving",
+    "titleMy": "Incident 2: Vulnerable GitHub Actions (`pull_request_target`), Missing CODEOWNERS နှင့် Unverified Webhook Hardening",
+    "scenarioMy": "Security audit alert: `/tmp/lt_git_g6_inc2` repository တွင် high-severity GitHub security ချို့ယွင်းချက် ၃ ခု တွေ့ရှိထားသည် — (1) `.github/workflows/pr-check.yml` သည် `pull_request_target` ဖြင့် untrusted PR head SHA ကို checkout လုပ်နေပြီး `permissions` မသတ်မှတ်ဘဲ mutable `actions/checkout@v4` သုံးထားသည်၊ (2) `.github/CODEOWNERS` တွင် `/.github/workflows/` နှင့် `/security/` ကို `@org/security-team` ဖြင့် မကာကွယ်ထားပါ၊ (3) `verify-webhook.sh` သည် `X-Hub-Signature-256` HMAC-SHA256 ကို မစစ်ဘဲ forged payload ကို လက်ခံနေသည်။ ၃ ခုလုံးကို harden လုပ်ပြီး read-only `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "G.6.3",
+      "G.6.5",
+      "G.6.6",
+      "G.6.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
       {
-        "id": "LG.7.2",
-        "titleMy": "PR-like merge ကို --no-ff ဖြင့် လုပ်ပါ",
-        "command": "cd /tmp/lt_git_gh/dev && git switch main && git fetch -q fork && git merge --no-ff fork/fix/42-login -m 'merge: fix/42-login' && git push -q fork main && echo MERGED",
+        "id": "LG.6.3.1",
+        "titleMy": "Workflow trigger/permissions/SHA-pin ပြင်ဆင်၊ CODEOWNERS ကာကွယ်ပြီး `verify-webhook.sh` တွင် constant-time HMAC-SHA256 စစ်ဆေးမှု ထည့်ပါ",
+        "setup": "rm -rf /tmp/lt_git_g6_inc2 && mkdir -p /tmp/lt_git_g6_inc2/.github/workflows /tmp/lt_git_g6_inc2/security && (cd /tmp/lt_git_g6_inc2 && git init -q -b main && git config user.name SecLab && git config user.email sec@local && printf 'name: PR Check\\non:\\n  pull_request_target:\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: actions/checkout@v4\\n        with:\\n          ref: ${{ github.event.pull_request.head.sha }}\\n      - run: echo test\\n' > .github/workflows/pr-check.yml && printf '* @org/devs\\n' > .github/CODEOWNERS && printf '#!/usr/bin/env bash\\necho OK\\nexit 0\\n' > verify-webhook.sh && chmod +x verify-webhook.sh && git add . && git commit -qm 'chore: vulnerable baseline')",
+        "command": "cd /tmp/lt_git_g6_inc2 && printf 'name: PR Check\\non:\\n  pull_request:\\n    branches: [main]\\npermissions:\\n  contents: read\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1\\n      - run: echo test\\n' > .github/workflows/pr-check.yml && printf '* @org/devs\\n/.github/workflows/ @org/security-team\\n/security/ @org/security-team\\n' > .github/CODEOWNERS && printf '#!/usr/bin/env bash\\nset -eu\\npython3 -c \"import hashlib,hmac,sys; s,p,r=sys.argv[1].encode(),sys.argv[2].encode(),sys.argv[3]; e=chr(115)+chr(104)+chr(97)+chr(50)+chr(53)+chr(54)+chr(61)+hmac.new(s,p,hashlib.sha256).hexdigest(); sys.exit(0 if hmac.compare_digest(e,r) else 1)\" \"$1\" \"$2\" \"$3\"\\n' > verify-webhook.sh && chmod +x verify-webhook.sh && git add . && git commit -qm 'security: harden workflow, CODEOWNERS, and webhook HMAC'",
+        "verifyCommand": "cd /tmp/lt_git_g6_inc2 && ! grep -q 'pull_request_target' .github/workflows/pr-check.yml && grep -Eq '^[[:space:]]*pull_request:' .github/workflows/pr-check.yml && grep -Eq 'contents:[[:space:]]*read' .github/workflows/pr-check.yml && grep -Eq 'actions/checkout@[0-9a-f]{40}' .github/workflows/pr-check.yml && grep -Eq '^/\\.github/workflows/[[:space:]]+@org/security-team' .github/CODEOWNERS && grep -Eq '^/security/[[:space:]]+@org/security-team' .github/CODEOWNERS && S='whsec_verify_test' && P='{\"ref\":\"refs/heads/main\"}' && GOOD=\"sha256=$(printf '%s' \"$P\" | openssl dgst -sha256 -hmac \"$S\" -hex | awk '{print $NF}')\" && ./verify-webhook.sh \"$S\" \"$P\" \"$GOOD\" >/dev/null && ! ./verify-webhook.sh \"$S\" \"$P\" 'sha256=0000000000000000000000000000000000000000000000000000000000000000' >/dev/null && echo 'INCIDENT2_SECURITY_HARDENED'",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`--no-ff` merge ဖြင့် feature ကို main ထဲ ပေါင်းပြီးနောက် `MERGED` ထွက်မည်လား။",
+        "predictPromptMy": "Actions workflow hardening (`pull_request`, `contents: read`, 40-char SHA pin), CODEOWNERS security paths, နှင့် constant-time Webhook HMAC verification ပြင်ဆင်ပြီးနောက် `INCIDENT2_SECURITY_HARDENED` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "MERGED",
-            "hintMy": "Merge အောင်မြင်ရမည်။"
+            "value": "INCIDENT2_SECURITY_HARDENED",
+            "hintMy": "Workflow တွင် `pull_request_target` မပါဘဲ `pull_request`, `contents: read`, 40-char SHA pin ပါရမည်၊ CODEOWNERS တွင် `@org/security-team` ပါရမည်၊ `verify-webhook.sh` သည် valid signature ကို pass ပြီး forged signature ကို reject လုပ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:MERGED",
-          "failHintMy": "Merge မအောင်မြင်ပါ။",
-          "passTraceMy": "Gate pass — PR-like merge ပြီးမြောက်ပါပြီ။"
+          "validator": "contains:INCIDENT2_SECURITY_HARDENED",
+          "failHintMy": "Workflow hardening, CODEOWNERS paths, သို့ `verify-webhook.sh` HMAC rejection စစ်ဆေးမှု တစ်ခုခု မအောင်မြင်သေးပါ။",
+          "passTraceMy": "Gate pass — Pwn Request (`pull_request_target`) အန္တရာယ် ဖယ်ရှားခြင်း၊ 40-char SHA pinning, CODEOWNERS security ownership, နှင့် Webhook HMAC-SHA256 constant-time verification အားလုံး အတည်ပြုပြီးပါပြီ။"
         },
-        "traceId": "trace.git.github-flow",
+        "traceId": "trace.git.github-security",
         "animation": {
           "scene": "GitCommitGraph2D",
           "phases": [
@@ -164,43 +282,9 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_git_gh"
+          "rm -rf /tmp/lt_git_g6_inc2"
         ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
-        "beyondBook": true
-      },
-      {
-        "id": "LG.7.3",
-        "titleMy": "Release tag v1.0 ကို တင်ပြီး remote tag ကို စစ်ပါ",
-        "command": "cd /tmp/lt_git_gh/dev && git tag -a v1.0 -m 'release 1.0' && git push -q fork v1.0 && git ls-remote --tags fork | grep -q 'refs/tags/v1.0' && echo RELEASE_TAGGED",
-        "runAs": "user",
-        "risk": "modifies-files",
-        "needsNetwork": false,
-        "predictPromptMy": "Annotated tag v1.0 ကို push ပြီးနောက် remote တွင် tag ပေါ်မည်လား။",
-        "expect": [
-          {
-            "kind": "contains",
-            "value": "RELEASE_TAGGED",
-            "hintMy": "Release tag အောင်မြင်ရမည်။"
-          }
-        ],
-        "gate": {
-          "validator": "contains:RELEASE_TAGGED",
-          "failHintMy": "Release tag မအောင်မြင်ပါ။",
-          "passTraceMy": "Gate pass — release tag ကို remote သို့ push ပြီးပါပြီ။"
-        },
-        "traceId": "trace.git.github-flow",
-        "animation": {
-          "scene": "GitCommitGraph2D",
-          "phases": [
-            "shell-parse",
-            "evidence"
-          ]
-        },
-        "cleanup": [
-          "rm -rf /tmp/lt_git_gh"
-        ],
-        "capturedOn": "Rocky Linux 9/10 (Git CLI)",
+        "capturedOn": "Rocky Linux 9/10 & macOS (Git CLI + OpenSSL + Python3 verified)",
         "beyondBook": true
       }
     ]
