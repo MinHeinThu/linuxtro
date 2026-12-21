@@ -20,10 +20,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -43,24 +45,14 @@ jobs:
       - name: Build static production bundle
         run: npm run build
 
-      - name: Checkout linuxtro-labs viewer (optional if private without token)
-        id: checkout-labs
-        continue-on-error: true
-        uses: actions/checkout@v4
-        with:
-          repository: MinHeinThu/linuxtro-labs
-          path: .labs-repo
-          token: ${{ secrets.LINUXTRO_LABS_TOKEN || github.token }}
-
       - name: Build linuxtro-labs web viewer into dist/labs/
-        if: steps.checkout-labs.outcome == 'success'
         run: |
-          if [ -f .labs-repo/web/package.json ]; then
-            npm --prefix .labs-repo/web ci
-            VITE_BASE=/labs/ npm --prefix .labs-repo/web run build
-            rm -rf dist/labs
-            cp -r .labs-repo/web/dist dist/labs
-          fi
+          rm -rf .labs-repo dist/labs
+          git clone --depth 1 --branch main https://github.com/MinHeinThu/linuxtro-labs.git .labs-repo
+          npm --prefix .labs-repo/web ci
+          VITE_BASE=/labs/ npm --prefix .labs-repo/web run build
+          cp -r .labs-repo/web/dist dist/labs
+          rm -rf .labs-repo
 
       - name: Upload tested dist artifact
         uses: actions/upload-artifact@v4
