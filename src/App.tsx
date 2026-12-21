@@ -207,6 +207,14 @@ export function App() {
                       Exams
                     </NavLink>
                   </li>
+                  <li>
+                    <a
+                      href="/labs/"
+                      style={{ color: "var(--accent)", fontWeight: 600 }}
+                    >
+                      VM Labs ↗
+                    </a>
+                  </li>
                 </ul>
               </nav>
               <ThemeToggle />
