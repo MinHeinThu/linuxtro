@@ -1,0 +1,187 @@
+[
+  {
+    "id": "trace-d14-lab1-s1",
+    "command": "python3 (image-history, container-inspect Config.Env & /proc/pid/environ leak forensics)",
+    "sectionRef": "D.14.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `/var/tmp/lt_docker_d14_build/leaky/` ထဲရှိ image history, container inspect JSON နှင့် `/proc/17322/environ` snapshots ၃ ခုကို စစ်ဆေးရန် `python3` process ကို စတင်သည်။",
+        "whyMy": "Secret leak triage လုပ်ရာတွင် build-time layers, runtime container metadata နှင့် kernel `/proc` process table သုံးနေရာလုံးကို တစ်ပြိုင်နက် စစ်ဆေးရသည်။",
+        "evidence": "image-history.txt + container-inspect.json + proc_17322_environ",
+        "verifyWith": "ls -la /var/tmp/lt_docker_d14_build/leaky",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "VFS မှတစ်ဆင့် `image-history.txt` ကို ဖတ်ယူပြီး `ARG NPM_TOKEN=` နှင့် `COPY .env` + `RUN rm /app/.env` OverlayFS whiteout pattern ကို ဖော်ထုတ်သည်။",
+        "whyMy": "Container image layers များသည် immutable ဖြစ်၍ `RUN rm` သည် whiteout marker သာ ထည့်သွားပြီး မူလ `.env` ဖိုင်သည် အောက် layer blob ထဲ၌ ဆက်ကျန်နေသည်။",
+        "evidence": "HISTORY_ARG_LEAK,WHITEOUT_LAYER_LEAK",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Null-byte (`\\0`) ဖြင့် ခြားထားသော `/proc/17322/environ` byte stream နှင့် `Config.Env` JSON နှစ်ခုလုံးတွင် `DB_PASSWORD=ProdDbSecret99!` plaintext ပေါ်နေကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Linux kernel သည် process ၏ environment block ကို `/proc/<pid>/environ` တွင် ထုတ်ပြထားပြီး runtime engine ကလည်း `inspect` တွင် သိမ်းထားသဖြင့် `-e` secrets များ လွယ်ကူစွာ ပေါက်ကြားသည်။",
+        "evidence": "DETECTED_LEAKS=HISTORY_ARG_LEAK,WHITEOUT_LAYER_LEAK,INSPECT_ENV_LEAK,PROC_ENVIRON_LEAK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d14-lab1-s2",
+    "command": "./secret-hygiene-audit.py /var/tmp/lt_docker_d14_build/leaky (negative test)",
+    "sectionRef": "D.14.7",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Fail-closed `secret-hygiene-audit.py` policy gate ကို vulnerable fixtures ၄ ခု (`Dockerfile`, `compose.yaml`, `0644` secret, `identity`-first K8s config) ပေါ်တွင် run ပြီး return code (`$?`) ကို ဖမ်းယူသည်။",
+        "whyMy": "Security gate တစ်ခုသည် vulnerable input ကို exit code `1` ဖြင့် တကယ်ပိတ်ချနိုင်ကြောင်း negative test ဖြင့် အမြဲသက်သေပြရသည်။",
+        "evidence": "NEGATIVE_TEST_EXIT=1",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`os.stat()` syscall မှတစ်ဆင့် `db_password.secret` ၏ permission bits (`0o644`) ကို `0o077` mask ဖြင့် စစ်ဆေးပြီး group/other read access ပွင့်နေကြောင်း ဖမ်းမိသည်။",
+        "whyMy": "Host secret source ဖိုင်သည် `0644` ဖြစ်နေလျှင် host ပေါ်ရှိ မည်သည့် non-root local user မဆို credential ကို တိုက်ရိုက်ဖတ်နိုင်သွားမည်။",
+        "evidence": "HOST_SECRET_PERMS_TOO_OPEN:0o644",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Policy engine သည် `DOCKERFILE_ARG_ENV_SECRET`, `COMPOSE_PLAINTEXT_ENV_SECRET`, နှင့် `K8S_ETCD_IDENTITY_FIRST` အပါအဝင် violations အားလုံးကို စုစည်းပြီး `sys.exit(1)` ဖြင့် deploy ကို ပိတ်ချသည်။",
+        "whyMy": "`EncryptionConfiguration` တွင် `identity` ကို ပထမနေရာထားမိလျှင် Kubernetes API Server သည် secrets ကို encrypt မလုပ်ဘဲ base64 plaintext အဖြစ် etcd ထဲ သိမ်းသွားသည်။",
+        "evidence": "SECRET_GATE_BLOCKED=... NEGATIVE_TEST_EXIT=1",
+        "verifyWith": "cat /var/tmp/lt_docker_d14_build/secret-hygiene-audit.py",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d14-lab1-s3",
+    "command": "./secret-hygiene-audit.py hardened + atomic symlink rotation (v1 -> v2)",
+    "sectionRef": "D.14.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Hardened `Dockerfile` (`--mount=type=secret`, `USER 10001`), `compose.yaml` (`secrets:` `/run/secrets/db_password`, `DB_PASSWORD_FILE`, `read_only: true`, `no-new-privileges:true`), `0400` host file နှင့် KMS-first `encryption-config.json` တို့သည် policy gate ကို PASS (exit 0) ဖြစ်သည်။",
+        "whyMy": "Build-time တွင် ephemeral BuildKit mount နှင့် runtime တွင် `0400` `/run/secrets/*` + `*_FILE` pattern သုံးခြင်းဖြင့် layer, `history`, နှင့် `inspect` `Config.Env` leak များကို တစ်ပြိုင်နက် ဖယ်ရှားနိုင်သည်။",
+        "evidence": "SECRET_GATE_PASS=ALL_CONTROLS_COMPLIANT",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`umask(077)` နှင့် `chmod(0400)` ဖြင့် secret revision files (`..2026_v1`, `..2026_v2`) ကို ဖန်တီးပြီး `rename()` / atomic symlink swap ဖြင့် `..data` pointer ကို `v1` မှ `v2` သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Kubernetes kubelet သည် projected `tmpfs` secret volumes များကို atomic `..data` symlink swap ဖြင့် update လုပ်ပေးပြီး application က `inotify` မှတစ်ဆင့် container restart မလိုဘဲ credential အသစ်ကို ဖတ်ယူနိုင်သည်။",
+        "evidence": "LIVE_ROTATION=v1_token->v2_token",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d14-lab1-s4",
+    "command": "K8s 6-step EncryptionConfiguration key rotation + write-only RBAC + sandbox teardown",
+    "sectionRef": "D.14.4",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "6-step key rotation state machine သည် Step 1 (`[key1, key2]`, write=`key1`) → Step 3 (`[key2, key1]`, write=`key2`) → Step 6 (`[key2]`) transition တိုင်းတွင် decryption continuity မပျက်ကြောင်းနှင့် RBAC verbs တွင် `get`/`list`/`watch` မပါကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Key အသစ်ကို ဒုတိယနေရာ၌ အရင်ထည့်ပြီး API servers အားလုံး restart မလုပ်ဘဲ ပထမနေရာသို့ တိုက်ရိုက်တင်လိုက်ပါက HA cluster ရှိ အခြား API servers များသည် record အသစ်များကို decrypt ဖတ်မရဘဲ outage ဖြစ်သွားမည်။",
+        "evidence": "K8S_6STEP_ROTATION_AND_WRITEONLY_RBAC_OK",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d14_build` ဖြင့် lab sandbox ဖိုင်အားလုံးကို host ပေါ်မှ အကြွင်းအကျန်မရှိအောင် ရှင်းလင်းသည်။",
+        "whyMy": "Isolated `/var/tmp/lt_*` sandbox ကို အဆုံးသတ်တွင် teardown လုပ်ခြင်းဖြင့် host environment သန့်ရှင်းနေစေသည်။",
+        "evidence": "TEARDOWN_CLEAN",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d14-lab2-s1",
+    "command": "Triage INC-D14-501 (/var/tmp/lt_docker_d14_inc1)",
+    "sectionRef": "D.14.2",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_docker_d14_inc1/` ထဲရှိ `Dockerfile`, `compose.yaml`, နှင့် `db_password.secret` ဖိုင် metadata များကို read-only စစ်ဆေးဖတ်ယူသည်။",
+        "whyMy": "Incident remediation မစတင်မီ build layer, runtime compose env နှင့် host filesystem DAC permissions သုံးနေရာလုံးရှိ faults များကို တိကျစွာ စာရင်းပြုစုရသည်။",
+        "evidence": "Dockerfile + compose.yaml + db_password.secret (0644)",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Triage scanner သည် `DOCKERFILE_BAKED_SECRET`, `COMPOSE_ENV_SECRET`, နှင့် `HOST_SECRET_MODE_0644` fault ၃ ခုလုံးကို ခွဲခြားဖော်ထုတ်သည်။",
+        "whyMy": "Fault တစ်ခုတည်းကိုသာ ပြင်ပြီး ကျန် ၂ ခု ကျန်နေပါက secret သည် image layer သို့မဟုတ် host `0644` ဖိုင်မှတစ်ဆင့် ဆက်လက်ပေါက်ကြားနေဦးမည်။",
+        "evidence": "INC1_TRIAGE=DOCKERFILE_BAKED_SECRET,COMPOSE_ENV_SECRET,HOST_SECRET_MODE_0644",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d14-lab2-s2",
+    "command": "Remediate & verify INC-D14-501 (BuildKit mount, Compose secrets & chmod 0400)",
+    "sectionRef": "D.14.3",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`Dockerfile` မှ `ARG`/`ENV`/`COPY .env` ဖယ်၍ `RUN --mount=type=secret` + `USER 10001:10001` ပြင်ဆင်ပြီး `compose.yaml` ကို `secrets:` `/run/secrets/db_password`, `DB_PASSWORD_FILE`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true` သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Build-time secret ကို ephemeral mount ဖြင့် ကန့်သတ်ပြီး runtime secret ကို `/run/secrets/*` ဖိုင်အဖြစ်သာ ပေးခြင်းဖြင့် `history`, `inspect`, နှင့် crash env dumps အားလုံးကို ပိတ်ဆို့နိုင်သည်။",
+        "evidence": "Dockerfile & compose.yaml hardened",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`chmod 0400` (`fchmodat` syscall) ဖြင့် `db_password.secret` ၏ group/other read bits များကို ဖယ်ရှားပြီး read-only `verifyCommand` ဖြင့် end-state ကို အတည်ပြုသည်။",
+        "whyMy": "Mode `0400` သည် owner တစ်ဦးတည်းသာ read-only ဖတ်ခွင့်ပေး၍ host ပေါ်ရှိ အခြား users နှင့် accidental writes များကို တားဆီးသည်။",
+        "evidence": "INC1_SECRET_LEAKS_REMEDIATED_OK",
+        "verifyWith": "stat -c '%a %n' /var/tmp/lt_docker_d14_inc1/db_password.secret",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d14-lab3-s1",
+    "command": "Triage INC-D14-608 (/var/tmp/lt_docker_d14_inc2)",
+    "sectionRef": "D.14.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`encryption-config.json`, `secret-rbac.json`, နှင့် `workload-pod.json` ဖိုင် ၃ ခုကို read-only ဖတ်ယူစစ်ဆေးသည်။",
+        "whyMy": "Kubernetes secret security သည် etcd at-rest encryption, human RBAC နှင့် Pod runtime boundary သုံးလွှာလုံး ခိုင်မာမှသာ လုံခြုံမည်။",
+        "evidence": "encryption-config.json + secret-rbac.json + workload-pod.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Triage check သည် `identity` ပထမနေရာရောက်နေခြင်း (`IDENTITY_FIRST_ETCD`), `dev-engineers` အား `get`/`list`/`watch` ပေးထားခြင်း (`OVERPRIVILEGED_SECRET_RBAC`), နှင့် root+ENV Pod (`ROOT_ENV_SECRET_POD`) ၃ ခုလုံးကို ဖော်ထုတ်သည်။",
+        "whyMy": "etcd encryption ပိတ်နေခြင်း၊ dev များ secret ဖတ်ခွင့်ရနေခြင်းနှင့် container root ဖြစ်နေခြင်း ၃ ခုပေါင်းလိုက်လျှင် cluster secrets အားလုံး အပြည့်အဝ ပေါက်ကြားနိုင်သည်။",
+        "evidence": "INC2_TRIAGE=IDENTITY_FIRST_ETCD,OVERPRIVILEGED_SECRET_RBAC,ROOT_ENV_SECRET_POD",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d14-lab3-s2",
+    "command": "Remediate & verify INC-D14-608 (KMS v2 first, write-only RBAC & non-root CSI Pod)",
+    "sectionRef": "D.14.5",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`encryption-config.json` တွင် `kms` v2 provider (`unix:///var/run/kmsplugin/socket.sock`) ကို `providers[0]` သို့ တင်ပြီး `secret-rbac.json` ကို `create`/`update` write-only သို့ ကန့်သတ်သည်။",
+        "whyMy": "API Server သည် `providers[0]` ဖြင့်သာ အသစ်ရေးသော secrets များကို encrypt လုပ်ပြီး write-only RBAC သည် human operators များ plaintext secret ပြန်ဖတ်ခြင်းကို ပိတ်ဆို့သည်။",
+        "evidence": "providers[0]=kms(v2), verbs=[create,update]",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`workload-pod.json` တွင် `runAsNonRoot: true`, `runAsUser: 10001`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true` နှင့် read-only `secrets-store.csi.k8s.io` `tmpfs` volume သို့ ပြောင်းလဲပြီး `verifyCommand` ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "Secrets Store CSI Driver သည် external store မှ Pod `tmpfs` ထဲ တိုက်ရိုက် mount ပေး၍ etcd ထဲ လုံးဝမသိမ်းဘဲ၊ non-root + `allowPrivilegeEscalation: false` က host root secret boundary ကို ကာကွယ်ပေးသည်။",
+        "evidence": "INC2_K8S_SECRETS_HARDENED_OK",
+        "beyondBook": false
+      }
+    ]
+  }
+]

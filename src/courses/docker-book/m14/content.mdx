@@ -1,0 +1,535 @@
+### D.14.1 Secret Properties, Lifecycle Decoupling & The "Secret Zero" Problem (14.1) <SectionRef section="D.14" />
+
+Chapter 13 တွင် container အချင်းချင်း network ပေါ်၌ TLS/mTLS နှင့် SPIFFE workload identity ဖြင့် မည်သို့ ယုံကြည်စိတ်ချစွာ ချိတ်ဆက်မည်ကို လေ့လာခဲ့ပြီးဖြစ်သည်။ ယခု Chapter 14 တွင်မူ container အတွင်းရှိ application code က database သို့ ဝင်ရန် password၊ payment gateway သို့ ခေါ်ရန် API token၊ သို့မဟုတ် TLS handshake လုပ်ရန် private key ကဲ့သို့ **Secrets (လျှို့ဝှက် credentials များ)** ကို container ထဲသို့ မပေါက်ကြားအောင် ဘယ်လို ပေးပို့စီမံမလဲဆိုသည်ကို အခြေခံမှစ၍ production-grade အထိ နက်နက်ရှိုင်းရှိုင်း လေ့လာကြမည်။
+
+စတင်နားလည်ရန် ရိုးရှင်းသော နေ့စဉ်ဥပမာတစ်ခု စဉ်းစားကြည့်ပါ—**သင့် container image သည် အုတ်ဖြင့်ဆောက်ထားသော ဘဏ်ခွဲအဆောက်အဦးတစ်ခုနှင့် တူပြီး၊ database password သည် အထဲမှ မီးခံသေတ္တာဖွင့်သော PIN နံပါတ်နှင့် တူသည်**။ ဘဏ်ဆောက်လုပ်ရေးသမားတစ်ဦးက မီးခံသေတ္တာ PIN ကို အဆောက်အဦးအုတ်နံရံပေါ်တွင် အင်္ဂတေဖြင့် ထွင်းရေးထားခဲ့လျှင် ဘာဖြစ်မည်နည်း?
+
+1. အဆောက်အဦးဆောက်သူတိုင်း၊ ပုံကြမ်း (`Git repo`) ကိုင်သူတိုင်းနှင့် ဘဏ်ခွဲထဲဝင်ကြည့်သူတိုင်း PIN ကို ချက်ချင်းမြင်သွားမည်။
+2. ဝန်ထမ်းတစ်ဦး အလုပ်ထွက်၍ PIN ပြောင်းချင်တိုင်း အဆောက်အဦးတစ်ခုလုံးကို ပြန်ဖြိုပြီး အသစ်ဆောက် (`image rebuild`) နေရမည်။
+
+ထို့ကြောင့် *Container Security* Chapter 14 တွင် Liz Rice က container secrets များတွင် မဖြစ်မနေ ရှိသင့်သော **Secret Properties ၇ ချက်** ကို အောက်ပါအတိုင်း အခြေခံမူအဖြစ် ချမှတ်ထားသည်-
+
+1. **Secrecy Everywhere (At Rest, In Transit, In Memory Only):** Secret ကို database/storage ပေါ်တွင် သိမ်းထားချိန် (**at rest**) encrypted ဖြစ်နေရမည်။ Network ပေါ်မှ ပို့ဆောင်ချိန် (**in transit**) TLS/mTLS ဖြင့် encrypted ဖြစ်နေရမည်။ Application က plaintext အဖြစ် သုံးရချိန်တွင်ပင် hard disk ပေါ် မရေးဘဲ **RAM (memory) ထဲ၌သာ** ခေတ္တကိုင်ထားသင့်သည်။
+2. **Revocation (ချက်ချင်း ပယ်ဖျက်နိုင်မှု):** Credential ပေါက်ကြားသွားကြောင်း သိလိုက်ချိန် သို့မဟုတ် team member တစ်ဦး အလုပ်ထွက်သွားချိန်တွင် ထို secret ကို စက္ကန့်ပိုင်းအတွင်း အကျုံးမဝင်အောင် (**revoke**) ပိတ်ချနိုင်ရမည်။
+3. **Rotation (ပုံမှန် အလိုအလျောက် ပြောင်းလဲနိုင်မှု):** တိုက်ခိုက်သူတစ်ဦးက secret ခိုးသွားသည်ကို ကျွန်ုပ်တို့ ချက်ချင်း မသိလိုက်နိုင်ပါ။ ထို့ကြောင့် secret များကို ပုံမှန် **rotate** (အသစ်လဲလှယ်) ပေးခြင်းဖြင့် ခိုးခံရသော token ၏ သက်တမ်း (blast radius window) ကို တိုတောင်းစေသည်။ *(မှတ်ချက်—လူသားများကို password ခဏခဏ ပြောင်းခိုင်းခြင်းသည် မှတ်မိလွယ်သော weak password များ ဖြစ်စေ၍ မကောင်းကြောင်း NIST က သတ်မှတ်ထားသော်လည်း၊ software components များသည် automated frequent rotation ကို ပြဿနာမရှိဘဲ ကိုင်တွယ်နိုင်သည်။)*
+4. **Independent Lifecycle (Application နှင့် သီးခြားသက်တမ်း):** Secret တစ်ခု ပြောင်းလဲရန်အတွက် application source code ကို ပြင်ခြင်း၊ container image အသစ် rebuild လုပ်ခြင်းနှင့် registry သို့ ပြန် push လုပ်ခြင်းများ လုံးဝ မလိုအပ်စေရ။
+5. **Least Privilege & Write-Only Human Access:** Application code ရေးသော developer များ သို့မဟုတ် deployment run သော CI/CD operators များသည် production database password ကို ဖတ်ခွင့် မရှိသင့်ပါ။ Production secrets များသည် **လူသားများအတွက် write-only** (သို့မဟုတ် secret manager က အလိုအလျောက် random ထုတ်ပေး၍ မည်သည့်လူသားမျှ plaintext ကို ပြန်ဖတ်စရာမလိုသော ပုံစံ) ဖြစ်သင့်သည်။
+6. **Workload Scoping (လိုအပ်သော Container တစ်ခုတည်းသို့သာ ပေးခြင်း):** လူသားများကိုသာမက software components များကိုပါ ကန့်သတ်ရမည်။ `billing-api` container ကိုသာ `stripe_api_key` ပေးရမည်ဖြစ်ပြီး တူညီသော cluster/compose stack ထဲရှိ `frontend-web` container က ထို secret ကို လုံးဝ မမြင်ရပါ။
+7. **Solving the Recursive Encryption / "Secret Zero" Problem:**
+
+> **<TermTooltip term="Secret Zero (Bootstrapping Problem)" meaningMy="Secret တစ်ခုကို encrypt လုပ်၍ ပို့လိုက်သော်လည်း လက်ခံမည့် container က ပြန်ဖြည်ရန် decryption key သို့မဟုတ် secret manager ဆီ login ဝင်ရန် ကနဦး credential ထပ်လိုနေသော အဆုံးမရှိ recursion ပြဿနာ" sectionRef="D.14" />** သည် container security ၏ အနက်ရှိုင်းဆုံး ဒီဇိုင်းစိန်ခေါ်မှု ဖြစ်သည်။
+
+"Database password ကို AES-256 နဲ့ encrypt လုပ်ပြီး image ထဲ ထည့်ထားလိုက်ရင် လုံခြုံပြီပေါ့" ဟု စတင်လေ့လာသူများ ထင်တတ်ကြသည်။ သို့သော် container က ထို encrypted password ကို ပြန်ဖြည်ရန် **decryption key** လိုအပ်သည်။ ထို decryption key ကိုယ်တိုင်သည် နောက်ထပ် secret တစ်ခု ဖြစ်နေပြီး ၎င်းကို container ထဲ ဘယ်လိုထည့်မည်နည်း? ဤ recursion ကွင်းဆက်ကို ဖြတ်တောက်ရန် modern cloud-native systems များတွင် **platform-attested workload identity** ကို သုံးကြသည်-
+- **Kubernetes / Cloud OIDC:** Kubelet က short-lived projected ServiceAccount JWT token ကို container ထဲ ထုတ်ပေးပြီး၊ AWS STS (IRSA / EKS Pod Identity), GCP Workload Identity, သို့မဟုတ် HashiCorp Vault က OIDC signature ကို စစ်ဆေးကာ static secret မလိုဘဲ short-lived credential ပြန်ထုတ်ပေးသည်။
+- **SPIFFE / SPIRE (Chapter 13):** Node agent က Linux kernel metadata (PID, UID, cgroup, pod label) ကို attest လုပ်၍ short-lived X.509 SVID (`spiffe://...`) ထုတ်ပေးပြီး mTLS ဖြင့် secret store ဆီ authenticate ဝင်စေသည်။
+
+#### လက်တွေ့ Command: High-Entropy Secret ကို လုံခြုံသော Permission (`0400`) ဖြင့် ထုတ်လုပ်စစ်ဆေးခြင်း
+
+Secret တစ်ခုကို လူသားက ခန့်မှန်းလွယ်သော စာသားဖြင့် မရေးဘဲ cryptographically secure random generator (`openssl rand`) ဖြင့် ထုတ်ပြီး host ပေါ်၌ပင် owner တစ်ဦးတည်းသာ ဖတ်နိုင်သော permission (`0400`) ဖြင့် စတင်ဖန်တီးရမည်-
+
+```bash
+# Isolated sandbox directory ဖန်တီးခြင်း (0700 = owner တစ်ဦးတည်းသာ ဝင်ခွင့်)
+mkdir -m 0700 -p /var/tmp/lt_docker_d14_demo
+
+# umask 077 ဖြင့် ဖိုင်ဖန်တီးချိန်ကတည်းက group/other read access ကို ပိတ်ခြင်း
+(
+  umask 077
+  openssl rand -base64 32 > /var/tmp/lt_docker_d14_demo/db_password.secret
+  chmod 0400 /var/tmp/lt_docker_d14_demo/db_password.secret
+)
+
+# ဖိုင် permission နှင့် owner ကို အတည်ပြုခြင်း
+stat -c '%a %U:%G %n' /var/tmp/lt_docker_d14_demo/db_password.secret
+```
+
+**Flag ရှင်းလင်းချက်များ-**
+- `mkdir -m 0700`: Directory ကို ဖန်တီးချိန်ကတည်းက owner တစ်ဦးတည်း (`rwx------`) သာ ဝင်ဖတ်နိုင်အောင် ပိတ်ထားသည်။
+- `umask 077` (subshell `(...)` အတွင်း): `openssl rand` ဖိုင်ရေးချိန် race condition (TOCTOU window) တစ်မီလီစက္ကန့်မျှပင် `0644` (world-readable) မဖြစ်သွားအောင် kernel file-creation mask ကို ကြိုပိတ်ထားခြင်း ဖြစ်သည်။
+- `chmod 0400`: Owner ကိုယ်တိုင်ပင် မတော်တဆ overwrite မလုပ်မိအောင် read-only (`r--------`) ပြောင်းပေးသည်။
+
+**မျှော်မှန်း Output:**
+```text
+400 devops:devops /var/tmp/lt_docker_d14_demo/db_password.secret
+```
+
+---
+
+### D.14.2 Why Baking Secrets into Images or Passing via Environment Variables Fails (14.2) <SectionRef section="D.14" />
+
+Container သည် အခြား processes များနှင့် ခွဲထုတ်ထားသော isolated entity ဖြစ်သည့်အတွက် container အတွင်းရှိ application code ဆီသို့ မည်သည့်အချက်အလက် (secret အပါအဝင်) ကိုမဆို ပေးပို့နိုင်သော နည်းလမ်း စုစုပေါင်း **၅ မျိုး** သာ ရှိသည် (*Container Security* pp. 220–221)-
+
+1. **Image Root Filesystem ထဲ ဖိုင်အဖြစ် ထည့်သွင်းခြင်း** (`COPY`/`ADD` at build time)
+2. **Image Configuration ထဲ Environment Variable အဖြစ် ထည့်သွင်းခြင်း** (`ENV`/`ARG` at build time)
+3. **Network Interface မှတစ်ဆင့် Secret Store ဆီ API ခေါ်ယူခြင်း** (Vault, AWS Secrets Manager)
+4. **Container စတင်ချိန် Runtime Environment Variables ဖြင့် ပေးခြင်း** (`docker/podman run -e` / `--env-file`)
+5. **Host/Orchestrator မှ Mounted Volume File (အကောင်းဆုံးမှာ RAM-backed `tmpfs`) အဖြစ် ပေးခြင်း**
+
+ပထမနည်းလမ်း ၂ ခု (Image bake-in) နှင့် စတုတ္ထနည်းလမ်း (Runtime Environment Variables) တို့သည် developer များ အသုံးအများဆုံး ဖြတ်လမ်းများ ဖြစ်သော်လည်း production တွင် အဆိုးရွားဆုံး credential leaks များကို ဖြစ်ပွားစေသည်။
+
+#### ၁။ Container Image ထဲ Secret ထည့်သွင်းခြင်း (`COPY`, `ARG`, `ENV`) ဘာကြောင့် လုံးဝ မသင့်တော်သနည်း?
+
+Image ထဲ secret ထည့်မိလျှင် အန္တရာယ် ၃ ဆင့် ချက်ချင်း ဖြစ်ပွားသည်-
+- **Source & Registry Exposure:** Git repository ဖတ်ခွင့်ရှိသူတိုင်း၊ CI build logs ကြည့်ခွင့်ရှိသူတိုင်းနှင့် container registry မှ `docker/podman pull` လုပ်နိုင်သူတိုင်း ထို secret ကို အလွယ်တကူ ထုတ်ဖတ်နိုင်သည်။
+- **OverlayFS Whiteout Illusion (Chapter 6 မှ ချိတ်ဆက်မှု):** Developer အချို့က `COPY .npmrc /root/.npmrc && RUN npm ci && RUN rm /root/.npmrc` ဟု နောက်တစ်ကြောင်းတွင် `rm` လုပ်လိုက်လျှင် secret ပျောက်သွားပြီဟု မှားယွင်းထင်တတ်ကြသည်။ Container image layers များသည် **immutable** ဖြစ်သောကြောင့် `RUN rm` သည် အပေါ်ဆုံး layer တွင် OverlayFS whiteout marker (`.wh..npmrc`) တစ်ခုသာ ထပ်ထည့်လိုက်ခြင်းဖြစ်ပြီး မူလ secret ဖိုင်သည် အောက် layer tar blob ထဲ၌ အကောင်းပကတိ ကျန်နေဆဲ ဖြစ်သည်။
+- **Lifecycle Coupling:** Secret ကို rotate လုပ်ချင်တိုင်း image အသစ် rebuild/re-test/re-deploy လုပ်ရပြီး HashiCorp Vault သို့မဟုတ် AWS Secrets Manager ကဲ့သို့ centralized lifecycle automation နှင့် ချိတ်ဆက်မရတော့ပါ။
+
+#### လက်တွေ့ Command: `ARG`/`ENV` နှင့် Image Layer Leak ကို ကိုယ်တိုင် သက်သေပြခြင်း
+
+အောက်ပါ anti-pattern Dockerfile ကို build လုပ်ပြီး `history` နှင့် `image inspect` ဖြင့် စစ်ကြည့်လျှင် build-time secret မည်မျှ လွယ်ကူစွာ ပေါ်နေကြောင်း ချက်ချင်းမြင်ရမည်-
+
+```bash
+# ❌ ANTI-PATTERN DEMO ONLY (Production တွင် မည်သည့်အခါမျှ မသုံးရ!)
+# Build-time ARG/ENV သည် image metadata နှင့် layer history ထဲ အမြဲကျန်နေသည်
+podman image inspect --format '{{.Config.Env}}' <leaky-image>
+podman history --no-trunc <leaky-image> | grep -iE 'TOKEN|SECRET|PASS'
+
+# CI/CD တွင် baked secret များကို fail-closed စစ်ထုတ်ရန် Trivy secret scanner
+trivy image --scanners secret --exit-code 1 <candidate-image>
+```
+
+**Flag ရှင်းလင်းချက်များ-**
+- `--format '{{.Config.Env}}'`: Image JSON configuration ထဲ သိမ်းထားသော environment variables အားလုံးကို Go template ဖြင့် ထုတ်ပြသည်။
+- `history --no-trunc`: Dockerfile instruction တစ်ကြောင်းချင်းစီကို အတိုမချုံ့ဘဲ အပြည့်အစုံ ပြသသဖြင့် `ARG` သို့မဟုတ် `RUN curl -H "Authorization: ..."` ထဲ ပါသွားသော tokens များ ချက်ချင်းပေါ်လာသည်။
+- `trivy image --scanners secret --exit-code 1`: Image layers နှင့် config များထဲတွင် hardcoded API keys, private keys, tokens တွေ့ပါက exit code `1` ဖြင့် CI build ကို ပိတ်ချပေးသည်။
+
+**မျှော်မှန်း Output (Leaky Image ပေါ်တွင်):**
+```text
+[PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin API_TOKEN=sk_live_DEMO_DO_NOT_USE]
+sha256:a91c...  2 minutes ago  ENV API_TOKEN=sk_live_DEMO_DO_NOT_USE  0B
+```
+
+#### ၂။ Runtime Environment Variables (`-e`) ဖြင့် Secret ပေးခြင်း၏ အားနည်းချက် ၅ ချက်
+
+"Image ထဲ မထည့်တော့ဘဲ `docker run -e DB_PASS=...` ဖြင့် runtime ကျမှ ပေးလိုက်ရင် စိတ်ချရပြီမလား?" — ဤသည်မှာ *The Twelve-Factor App* manifesto ကြောင့် အဖြစ်အများဆုံး အထင်မှားမှု ဖြစ်သည်။ Runtime environment variables များသည် image bake-in ထက် အနည်းငယ်သာ ပိုကောင်းပြီး production တွင် အောက်ပါ ပေါက်ကြားလမ်းကြောင်း ၅ ခု ကျန်နေဆဲ ဖြစ်သည်-
+
+1. **Crash Dumps & Debug Logs Leak:** Java, Node.js, Python, Go, PHP frameworks အများစုသည် unhandled exception သို့မဟုတ် startup crash ဖြစ်ချိန်တွင် debug context အဖြစ် process environment variables အားလုံးကို `stderr` / logging pipeline (ELK, Datadog, Loki, CloudWatch) ထဲ သွန်ချတတ်သည်။ Log ကြည့်ခွင့်ရှိသူတိုင်း production secrets များကို မြင်သွားမည်။
+2. **`docker/podman inspect` Exposure:** Container status, IP, healthcheck တို့ကို စစ်ဆေးရန် read-only `inspect` ခွင့်သာ လိုအပ်သော SRE/monitoring operators များသည် `inspect --format '{{.Config.Env}}'` တစ်ကြောင်းတည်းဖြင့် runtime `-e` secrets အားလုံးကို plaintext မြင်ရသည်။
+3. **`/proc/<pid>/environ` Exposure:** Host ပေါ်တွင် process owner သို့မဟုတ် root access ရသူတိုင်း `/proc/<pid>/environ` ဖိုင်ကို ဖတ်ရုံဖြင့် container ၏ environment variables အားလုံးကို ထုတ်ယူနိုင်သည်။
+4. **Child Process Inheritance:** Main application က helper script သို့မဟုတ် subprocess တစ်ခု (`curl`, `ffmpeg`, `git`, `wkhtmltopdf`) ကို `fork()`/`execve()` ခေါ်လိုက်တိုင်း parent ၏ environment variables အားလုံးကို default အားဖြင့် အမွေဆက်ခံသွားသဖြင့် third-party binary ထဲရှိ bug တစ်ခုက DB password ကို ခိုးထုတ်သွားနိုင်သည်။
+5. **No Live Rotation (Process Creation ချိန် တစ်ကြိမ်တည်းသာ သတ်မှတ်နိုင်):** Linux kernel သည် process ၏ environment block ကို `execve()` ချိန် တစ်ကြိမ်တည်းသာ copy ကူးပေးသည်။ Container run နေစဉ် အပြင်မှ environment variable ကို ပြောင်းလဲ၍ မရသဖြင့် secret rotate လုပ်တိုင်း container/pod ကို restart ချရမည်။
+
+#### လက်တွေ့ Command: `inspect` နှင့် `/proc/<pid>/environ` မှ Environment Variable Leak ကို သက်သေပြခြင်း
+
+*Container Security* Chapter 14 (pp. 222–223) ၏ demonstration အတိုင်း runtime `-e` variable သည် container metadata နှင့် kernel `/proc` နှစ်ခုလုံးတွင် plaintext ပေါ်နေကြောင်း စစ်ဆေးနိုင်သည်-
+
+```bash
+# Runtime -e ဖြင့် demo container စတင်ခြင်း (dummy value ဖြင့်သာ စမ်းရန်)
+CID=$(podman run -d --rm -e EXTRA_ENV=DEMO_TOKEN_123 registry.access.redhat.com/ubi9/ubi-minimal sleep 60)
+
+# ၁။ Container inspect မှတစ်ဆင့် plaintext ENV ကို ဖတ်ခြင်း
+podman container inspect --format '{{.Config.Env}}' "$CID"
+
+# ၂။ Host PID ရှာပြီး /proc/<pid>/environ မှ ဖတ်ခြင်း (rootless Podman တွင် ကိုယ်ပိုင် user ပင် ဖတ်နိုင်)
+PID=$(podman container inspect --format '{{.State.Pid}}' "$CID")
+tr '\0' '\n' < "/proc/${PID}/environ" | grep EXTRA_ENV
+
+# စမ်းသပ်ပြီး container ကို သန့်ရှင်းစွာ ရပ်ခြင်း
+podman stop "$CID"
+```
+
+**Flag ရှင်းလင်းချက်များ-**
+- `-d --rm`: Detached background mode ဖြင့် run ပြီး ရပ်လိုက်သည်နှင့် container ကို အလိုအလျောက် ဖျက်ပေးသည်။
+- `--format '{{.State.Pid}}'`: Container ၏ main process ကို host PID namespace ထဲရှိ PID နံပါတ်အဖြစ် ထုတ်ပေးသည်။
+- `tr '\0' '\n'`: Linux `/proc/<pid>/environ` သည် variables များကို newline အစား null byte (`\0`) ဖြင့် ခြားထားသဖြင့် ဖတ်လွယ်အောင် newline သို့ ပြောင်းပေးသည်။
+
+**မျှော်မှန်း Output:**
+```text
+[PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin EXTRA_ENV=DEMO_TOKEN_123 ...]
+EXTRA_ENV=DEMO_TOKEN_123
+```
+
+> **Legacy 12-Factor Apps & AWS Fargate မှတ်ချက်:** Third-party container image တစ်ခုက environment variable မှသာ secret ဖတ်တတ်အောင် ရေးထားပါက AWS Fargate task definition ၏ `secrets:` (`valueFrom: arn:aws:secretsmanager:...`) ကဲ့သို့ secret value ကို task definition ထဲ မထည့်ဘဲ runtime ကျမှ Secrets Manager မှ ဆွဲယူ inject လုပ်ပေးသော နည်းကို ယာယီသုံးနိုင်သည်။ သို့သော် container စတင်ပြီးသည်နှင့် application သည် plaintext env var အဖြစ် မြင်နေရဆဲ ဖြစ်၍ log scrubbing ထည့်ခြင်း သို့မဟုတ် app ကို file-based secret reader (`*_FILE`) သို့ ပြောင်းလဲခြင်းသည်သာ ရေရှည်အဖြေ ဖြစ်သည်။
+
+---
+
+### D.14.3 Secure Build-Time & Runtime Secret Delivery: BuildKit Mounts, `tmpfs` `/run/secrets/*`, Compose v2 & Podman Secrets (14.2) <SectionRef section="D.14" />
+
+အပေါ်တွင် Image bake-in နှင့် Environment variables တို့ ဘာကြောင့် မလုံခြုံကြောင်း သက်သေပြပြီးပြီ။ ယခု **build-time** နှင့် **runtime** နှစ်ခုလုံးအတွက် production-ready ဖြစ်သော လုံခြုံသည့် နည်းလမ်းများကို လက်တွေ့တည်ဆောက်ကြမည်။
+
+စိတ်ကူးပုံဖော်ကြည့်ပါ—**BuildKit secret mount နှင့် RAM-backed `tmpfs` secret file သည် ဝန်ထမ်းကို တစ်နေ့တာအတွက် ခေတ္တငှားပေးသော Smart Access Badge နှင့် တူသည်**။ အဆောက်အဦးနံရံပေါ် (image layer) တွင် မရေးထားသလို၊ ရုံးစာရွက် (disk) ပေါ်တွင်လည်း မကူးထားဘဲ၊ ဝန်ထမ်း၏ မှတ်ဉာဏ် (RAM) ထဲ၌သာ ခဏကိုင်ထားပြီး အလုပ်ပြီးသည်နှင့် (သို့မဟုတ် စက်ပိတ်လိုက်သည်နှင့်) အစအနမကျန် ပျောက်ကွယ်သွားသည်။
+
+#### ၁။ Build-Time Secret Delivery: BuildKit `--mount=type=secret`
+
+Image build လုပ်စဉ် private npm registry, private Go module repo, သို့မဟုတ် internal Red Hat/PyPI artifact server မှ package download ဆွဲရန် token လိုအပ်တတ်သည်။ ထိုအခါ `ARG`/`COPY` လုံးဝ မသုံးဘဲ **<TermTooltip term="BuildKit Ephemeral Secret Mount" meaningMy="Dockerfile RUN အဆင့်တစ်ခုတည်းအတွက်သာ host မှ secret ဖိုင်ကို /run/secrets/<id> သို့ ခေတ္တ mount ပေးပြီး၊ ထို RUN command ပြီးဆုံးသည်နှင့် unmount ပြုလုပ်ကာ image layer နှင့် history ထဲ secret လုံးဝမကျန်စေသော BuildKit / Podman build ယန္တရား" sectionRef="D.14" />** ကို သုံးရမည်။
+
+```dockerfile
+# syntax=docker/dockerfile:1.7
+FROM registry.access.redhat.com/ubi9/nodejs-20-minimal@sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff AS builder
+WORKDIR /src
+COPY package.json package-lock.json ./
+
+# Secret ကို ဤ RUN step တစ်ခုတည်းအတွက်သာ /run/secrets/npm_token တွင် ခေတ္တ mount ပေးသည်
+# Layer commit မလုပ်မီ unmount ဖြစ်သွား၍ image layer ထဲ လုံးဝမကျန်တော့ပါ
+RUN --mount=type=secret,id=npm_token,target=/run/secrets/npm_token,uid=1001,mode=0400 \
+    NPM_TOKEN="$(cat /run/secrets/npm_token)" npm ci --omit=dev
+
+FROM registry.access.redhat.com/ubi9/nodejs-20-minimal@sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff
+WORKDIR /app
+COPY --from=builder /src/node_modules ./node_modules
+COPY --chown=10001:10001 app.js ./
+USER 10001:10001
+ENTRYPOINT ["node", "/app/app.js"]
+```
+
+**လက်တွေ့ Build & Verification Command (Rocky Linux 9/10 Podman သို့မဟုတ် Docker BuildKit):**
+
+```bash
+# BuildKit / Podman build ဖြင့် secret ဖိုင်ကို ခေတ္တပေးပို့ build လုပ်ခြင်း
+podman build --secret id=npm_token,src=/var/tmp/lt_docker_d14_demo/npm.token \
+  -t registry.example.internal/orders-api:1.4.2 .
+
+# Docker CLI သုံးပါက (Docker 23+ တွင် BuildKit သည် default ဖြစ်သည်)
+# DOCKER_BUILDKIT=1 docker build --secret id=npm_token,src=/var/tmp/lt_docker_d14_demo/npm.token -t orders-api:1.4.2 .
+
+# Negative Verification: image layer history နှင့် config ထဲတွင် secret မကျန်ကြောင်း အတည်ပြုခြင်း
+podman history --no-trunc registry.example.internal/orders-api:1.4.2 | grep -i "npm_token"
+podman image inspect --format '{{.Config.Env}}' registry.example.internal/orders-api:1.4.2
+```
+
+**မျှော်မှန်း Output:**
+`podman history` တွင် `RUN --mount=type=secret,id=npm_token...` syntax သာ တွေ့ရမည်ဖြစ်ပြီး secret ၏ တကယ့်တန်ဖိုး (plaintext value) ကိုမူ မည်သည့် layer blob, config JSON, သို့မဟုတ် `history` ထဲတွင်မျှ မတွေ့ရပါ။
+
+#### ၂။ Runtime Secret Delivery: In-Memory `tmpfs` Files (`/run/secrets/*`) နှင့် `inotify` Rotation
+
+Runtime တွင် container ထဲ secret ပေးရန် အကောင်းဆုံးနည်းမှာ **<TermTooltip term="tmpfs (In-Memory Filesystem)" meaningMy="Hard disk / SSD ပေါ်တွင် မသိမ်းဘဲ Linux kernel RAM page cache ပေါ်၌သာ ဖိုင်များကို ယာယီသိမ်းဆည်းပေးသော virtual filesystem ဖြစ်ပြီး container ရပ်ခြင်း သို့မဟုတ် စက်ပိတ်ခြင်းနှင့်အတူ ဒေတာအားလုံး ပျောက်ကွယ်သွားသည်" sectionRef="D.14" />** mount တစ်ခုပေါ်တွင် read-only secret ဖိုင် (`/run/secrets/<name>`) အဖြစ် ပေးပို့ခြင်းဖြစ်သည်။
+
+**ဘာကြောင့် In-Memory File Mount သည် Environment Variable ထက် များစွာ ပိုလုံခြုံသနည်း?**
+1. **Never Written to Disk Unencrypted:** `tmpfs` သည် RAM ပေါ်၌သာ ရှိသဖြင့် container ဖျက်ပြီးနောက် disk forensic recovery လုပ်၍ မရပါ။ *(မှတ်ချက်—Linux တွင် memory ကျပ်လာပါက `tmpfs` pages များ swap partition ထဲ ရောက်သွားနိုင်၍ secret ကိုင်သော production nodes များတွင် swap ပိတ်ထားခြင်း သို့မဟုတ် Linux 6.4+ ၏ `noswap` mount option သုံးခြင်း လိုအပ်သည်။)*
+2. **Hidden from `inspect` & Crash Env Dumps:** `docker/podman inspect '{{.Config.Env}}'` တွင် password မပေါ်တော့ဘဲ `DB_PASSWORD_FILE=/run/secrets/db_password` ဟူသော ဖိုင်လမ်းကြောင်း (pointer) တစ်ခုသာ ပေါ်သည်။
+3. **Granular DAC Ownership (`0400`):** Secret ဖိုင်ကို non-root app UID (`10001:10001`) တစ်ဦးတည်းသာ ဖတ်နိုင်အောင် `chmod 0400` ဖြင့် ကန့်သတ်နိုင်ပြီး unrelated child processes များ အလိုအလျောက် inherit မလုပ်တော့ပါ။
+4. **Zero-Downtime Live Rotation via `inotify`:** Host သို့မဟုတ် orchestrator ဘက်မှ mounted secret ဖိုင်ကို atomic update လုပ်လိုက်သည်နှင့် Linux kernel ၏ **<TermTooltip term="inotify" meaningMy="ဖိုင် သို့မဟုတ် directory တစ်ခု ပြင်ဆင်၊ ရွှေ့ပြောင်း၊ အစားထိုးခံရချိန်တွင် စောင့်ကြည့်နေသော user-space application process ဆီ kernel က ချက်ချင်း event အကြောင်းကြားပေးသော Linux filesystem notification API" sectionRef="D.14" />** ယန္တရားမှတစ်ဆင့် application က ချက်ချင်းသိရှိကာ container restart မလိုဘဲ credential အသစ်ကို reload လုပ်နိုင်သည်။ (Chapter 15 တွင် လေ့လာမည့် runtime security tools များကလည်း sensitive ဖိုင်ဖတ်မှုကို စောင့်ကြည့်ရန် `inotify`/eBPF ကို အသုံးပြုကြသည်။)
+
+#### လက်တွေ့ Command: Rootless Podman Native Secrets & Compose v2 `secrets:` (Rocky Linux 9/10)
+
+Rocky Linux 9/10 တွင် Podman သည် swarm mode မလိုဘဲ native **`podman secret`** ကို တိုက်ရိုက်ပံ့ပိုးထားပြီး Docker Compose v2 တွင်လည်း declarative `secrets:` block ဖြင့် သုံးနိုင်သည်-
+
+```bash
+# ၁။ Host secret ဖိုင်မှ Podman secret store ထဲသို့ ထည့်သွင်းခြင်း
+podman secret create db_password /var/tmp/lt_docker_d14_demo/db_password.secret
+
+# ၂။ Non-root container ထဲသို့ RAM-backed /run/secrets/db_password (mode 0400) အဖြစ် mount လုပ်ခြင်း
+podman run --rm \
+  --user 10001:10001 \
+  --read-only \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --secret db_password,type=mount,target=/run/secrets/db_password,uid=10001,gid=10001,mode=0400 \
+  -e DB_PASSWORD_FILE=/run/secrets/db_password \
+  registry.access.redhat.com/ubi9/ubi-minimal \
+  sh -c 'stat -c "%a %u:%g %n" /run/secrets/db_password && grep /run/secrets /proc/mounts'
+```
+
+**Flag ရှင်းလင်းချက်များ-**
+- `--secret db_password,type=mount,target=...,uid=10001,gid=10001,mode=0400`: Secret ကို env var မဟုတ်ဘဲ `mount` အမျိုးအစားဖြင့် non-root UID `10001` ပိုင်ဆိုင်သော read-only `0400` ဖိုင်အဖြစ် `/run/secrets/db_password` တွင် mount ပေးသည်။
+- `-e DB_PASSWORD_FILE=/run/secrets/db_password`: Secret တန်ဖိုးကိုယ်တိုင် မဟုတ်ဘဲ ဖိုင်လမ်းကြောင်းကိုသာ ပေးသော **`*_FILE` pattern** (PostgreSQL, MariaDB, MySQL, Redis official images အားလုံးက တိုက်ရိုက်ပံ့ပိုးထားသည်)။
+
+**မျှော်မှန်း Output:**
+```text
+400 10001:10001 /run/secrets/db_password
+tmpfs /run/secrets/db_password tmpfs ro,nosuid,nodev,noexec,relatime,seclabel 0 0
+```
+
+**Declarative Docker Compose v2 (`compose.yaml`) ပုံစံ:**
+
+```yaml
+services:
+  payments-api:
+    image: registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      # ✅ Secret တန်ဖိုး မဟုတ်ဘဲ file path ကိုသာ ပေးသည်
+      DB_PASSWORD_FILE: /run/secrets/db_password
+    secrets:
+      - source: db_password
+        target: /run/secrets/db_password
+        uid: "10001"
+        gid: "10001"
+        mode: 0400
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+
+secrets:
+  db_password:
+    file: /run/lt-secrets/db_password.secret
+```
+
+*(အရေးကြီးမှတ်ချက်—Standalone Docker Compose တွင် `secrets: file:` သည် host ဖိုင်ကို read-only bind mount လုပ်ပေးသဖြင့် host ပေါ်ရှိ `/run/lt-secrets/db_password.secret` ဖိုင်ကိုယ်တိုင်ကို host RAM-backed `/run` (`tmpfs`) ပေါ်၌ `chmod 0400` ဖြင့် ထားရှိခြင်း သို့မဟုတ် Podman secrets / Kubernetes tmpfs volumes သုံးခြင်းဖြင့် disk persistence ကို လုံးဝဖယ်ရှားနိုင်သည်။)*
+
+#### ၃။ Passing Secrets Over the Network (Dynamic Short-Lived Secrets)
+
+HashiCorp Vault သို့မဟုတ် AWS Secrets Manager ကဲ့သို့ managed secrets API ကို application က network ပေါ်မှ တိုက်ရိုက်ခေါ်ယူသော နည်းလမ်း (Book p. 222) သည် **dynamic short-lived credentials** (ဥပမာ ၁ နာရီသာ သက်တမ်းရှိသော DB user/password ကို Vault က PostgreSQL ထဲ အလိုအလျောက် ဖန်တီးပေးပြီး သက်တမ်းကုန်လျှင် အလိုအလျောက် ဖျက်ပစ်ခြင်း) ကို ပံ့ပိုးနိုင်သဖြင့် အမြင့်ဆုံး maturity အဆင့် ဖြစ်သည်။ သို့သော် network ပေါ်မှ secret ပို့ဆောင်မှုသည် TLS/mTLS ဖြင့် encrypt လုပ်ထားရမည်ဖြစ်ပြီး၊ ထို TLS/API authentication အတွက် ကနဦး credential (**Secret Zero**) ကို Service Mesh (SPIFFE/SPIRE) သို့မဟုတ် Cloud Workload OIDC token ဖြင့်သာ ချိတ်ဆက်ရမည်။
+
+---
+
+### D.14.4 Kubernetes Secrets: Base64 Myth, etcd Encryption at Rest & 6-Step Key Rotation (14.3) <SectionRef section="D.14" />
+
+Kubernetes ကို အသုံးပြုလာသောအခါ cluster ထဲတွင် built-in **`Secret`** API object ပါဝင်ပြီး Chapter 14.1 တွင် ဖော်ပြခဲ့သော ကောင်းမွန်သည့် secret properties အများစုကို ဖြည့်ဆည်းပေးသည်-
+- **Independent Lifecycle:** `Secret` resource သည် Pod/Image နှင့် သီးခြားဖြစ်၍ image rebuild မလိုဘဲ စီမံနိုင်သည်။
+- **Encrypted in Transit:** API Server ↔ etcd ↔ kubelet ကြား ဆက်သွယ်မှုများကို default TLS ဖြင့် encrypt လုပ်ထားသည်။
+- **In-Memory Delivery (`tmpfs`):** Pod ထဲသို့ volume အဖြစ် mount လုပ်သောအခါ kubelet က node disk ပေါ် မရေးဘဲ **in-memory `tmpfs`** ပေါ်၌သာ ဖိုင်အဖြစ် mount ပေးသည်။
+- **Write-Only Human RBAC:** Kubernetes RBAC ဖြင့် operators များကို `secrets` ပေါ်တွင် `create`/`update` ခွင့်သာ ပေးပြီး `get`/`list`/`watch` ခွင့် ပိတ်ထားနိုင်သည်။
+
+#### အန္တရာယ်အကြီးဆုံး အထင်မှားမှု: Base64 သည် Encryption မဟုတ်ပါ!
+
+Kubernetes `Secret` YAML ကို ကြည့်လိုက်သောအခါ `c3VwZXItc2VjcmV0LXBhc3M=` ကဲ့သို့ ဖတ်မရသော စာလုံးများ မြင်ရသဖြင့် beginners များက "Kubernetes က encrypt လုပ်ပေးထားပြီ" ဟု အထင်မှားတတ်ကြသည်။
+
+တကယ်တမ်းတွင် **<TermTooltip term="Base64 Encoding vs Encryption at Rest" meaningMy="Base64 သည် binary data ကို ASCII စာသားအဖြစ် ပြောင်းရုံသာဖြစ်သော reversible encoding ဖြစ်ပြီး မည်သူမဆို key မလိုဘဲ base64 -d ဖြင့် ချက်ချင်းပြန်ဖတ်နိုင်သည်။ Encryption at Rest သည် cryptographic key (ဥပမာ KMS/AES-CBC) မရှိဘဲ ဖတ်မရအောင် etcd storage ထဲ သိမ်းဆည်းခြင်း ဖြစ်သည်" sectionRef="D.14" />** ကို တိကျစွာ ခွဲခြားသိရမည်။ Default vanilla Kubernetes cluster တွင် `Secret` objects များကို **etcd database ထဲ၌ unencrypted base64-encoded plaintext** အဖြစ်သာ သိမ်းထားသည်။ ထို့ကြောင့် etcd backup snapshot တစ်ခု ပေါက်ကြားသွားလျှင် cluster တစ်ခုလုံး၏ secrets အားလုံး တစ်ပြိုင်နက် ခိုးယူခံရမည်။
+
+```bash
+# Base64 သည် encryption မဟုတ်ကြောင်း ၁ စက္ကန့်အတွင်း သက်သေပြခြင်း
+echo "c3VwZXItc2VjcmV0LXBhc3M=" | base64 -d; echo
+```
+
+**မျှော်မှန်း Output:**
+```text
+super-secret-pass
+```
+
+#### API Server Encryption at Rest (`EncryptionConfiguration`) & Provider Order Trap
+
+etcd disk တစ်ခုလုံးကို OS-level encrypt လုပ်ရုံထက် Kubernetes API Server အဆင့်တွင် **`--encryption-provider-config=/etc/kubernetes/enc/encryption-config.yaml`** ဖြင့် `secrets` resource ကို encrypt လုပ်ခြင်းက ပိုမိုစီမံရလွယ်ကူပြီး EKS, AKS, GKE ကဲ့သို့ managed Kubernetes များတွင် Cloud KMS envelope encryption ဖြင့် တွဲဖက်အသုံးပြုကြသည်။
+
+```yaml
+apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+  - resources:
+      - secrets
+    providers:
+      # ✅ FIRST provider ကိုသာ WRITE (encrypt) လုပ်ရာတွင် သုံးသည်!
+      - kms:
+          apiVersion: v2
+          name: aws-kms-provider
+          endpoint: unix:///var/run/kmsplugin/socket.sock
+          timeout: 3s
+      # fallback decryption အတွက်သာ နောက်ဆုံးတွင် ထားသည် (ပထမနေရာ၌ မထားရ!)
+      - identity: {}
+```
+
+**အလွန်အရေးကြီးသော စည်းမျဉ်း:** `providers:` list ၏ **ပထမဆုံး entry** ကိုသာ Kubernetes API Server က အသစ်ရေးသော secrets များအား encrypt လုပ်ရာတွင် အသုံးပြုပြီး၊ ကျန်အောက် entries များကို ရှိပြီးသား records များ ပြန်ဖတ် (**decrypt**) ရာတွင် အစဉ်လိုက် စမ်းသပ်အသုံးပြုသည်။ အကယ်၍ `identity: {}` (plaintext / no encryption) ကို ပထမနေရာတွင် မှားထားမိပါက **encryption တစ်ခုလုံး တိတ်တဆိတ် ပိတ်နေမည်** ဖြစ်သည်။
+
+#### Kubernetes Secret Key Rotation (အပိုင်း ၂ ပိုင်း နှင့် 6-Step Encryption Key Rotation)
+
+*Container Security* Chapter 14 (pp. 225–226) တွင် Kubernetes secret rotation ကို အပိုင်း ၂ ပိုင်း ခွဲခြားရှင်းပြထားသည်-
+1. **Application Secret Value Rotation:** `kubectl` သို့မဟုတ် External Secrets Operator ဖြင့် secret value ကို အသစ်လဲလှယ်ခြင်း။ Environment variable ဖြင့် သုံးသော pods များကို restart ချရမည်ဖြစ်ပြီး၊ `tmpfs` file volume ဖြင့် သုံးသော pods များသည် kubelet sync + `inotify` ဖြင့် restart မလိုဘဲ ဖတ်ယူနိုင်သည်။
+2. **etcd `EncryptionConfiguration` Key Rotation (The 6-Step Zero-Downtime Procedure):** etcd ထဲရှိ secrets များကို encrypt လုပ်ထားသော master key (KEK/DEK) ကိုယ်တိုင်ကို downtime မရှိဘဲ rotate လုပ်လိုလျှင် API Server ကို အနည်းဆုံး ၂ ကြိမ် restart ချရသော အောက်ပါ **အဆင့် ၆ ဆင့်** အတိုင်း တိတိကျကျ လုပ်ဆောင်ရမည်-
+
+| Step | Action on `EncryptionConfiguration` & API Servers | ဘာကြောင့် ဤအစဉ်လိုက် လိုအပ်သနည်း? |
+|---|---|---|
+| **1** | Key အသစ် (`key2`) ကို `providers` စာရင်း၏ **ဒုတိယနေရာ** တွင် ထည့်ပါ (`[key1, key2]`)။ | Key အသစ်ဖြင့် encrypt လုပ်ထားသော data ကို API Server အားလုံးက **decrypt ဖတ်တတ်** သွားစေရန် ကြိုတင်မိတ်ဆက်ခြင်း။ |
+| **2** | Kubernetes API Servers အားလုံးကို **ပထမအကြိမ် restart** လုပ်ပါ။ | HA cluster တွင် server တစ်လုံးက `key2` ဖြင့် စရေးလိုက်ချိန် ကျန် servers များက မဖတ်နိုင်ဖြစ်မည့် race condition ကို တားဆီးရန်။ |
+| **3** | Keys နှစ်ခုကို နေရာလဲ၍ key အသစ် (`key2`) ကို **ပထမနေရာ** သို့ တင်ပါ (`[key2, key1]`)။ | အသစ်ရေးသမျှ secrets များကို `key2` ဖြင့် စတင် encrypt လုပ်စေပြီး၊ ယခင် records များကို `key1` ဖြင့် ဆက်ဖတ်နိုင်စေရန်။ |
+| **4** | API Servers အားလုံးကို **ဒုတိယအကြိမ် restart** လုပ်ပါ။ | Cluster တစ်ခုလုံး `key2` ကို active encryption key အဖြစ် ပြောင်းသုံးစေရန်။ |
+| **5** | ရှိပြီးသား Secrets အားလုံးကို API Server မှတစ်ဆင့် ပြန်ရေးပါ (`kubectl get secrets -A -o json \| kubectl replace -f -`)။ | `key1` ဖြင့် ကျန်နေသေးသော old etcd records အားလုံးကို `key2` ဖြင့် re-encrypt လုပ်ရန်။ |
+| **6** | `EncryptionConfiguration` ထဲမှ key အဟောင်း (`key1`) ကို ဖယ်ရှားပြီး API Servers ကို restart လုပ်ပါ။ | Compromised သို့မဟုတ် retired ဖြစ်သွားသော key အဟောင်းကို cluster မှ အပြီးတိုင် ဖယ်ရှားရန်။ |
+
+*(Cloud KMS v2 — AWS KMS on EKS, Azure Key Vault on AKS, Google Cloud KMS on GKE — ကို အသုံးပြုခြင်းဖြင့် manual static AES key စီမံခန့်ခွဲမှု ဝန်ထုပ်ဝန်ပိုးကို လျှော့ချနိုင်ပြီး envelope encryption + HSM-backed rotation ကို ရရှိသည်။)*
+
+---
+
+### D.14.5 External Secret Stores: Secrets Store CSI Driver vs External Secrets Operator (ESO) (14.3) <SectionRef section="D.14" />
+
+Enterprise production ပတ်ဝန်းကျင်များတွင် Kubernetes cluster တစ်ခုတည်းမဟုတ်ဘဲ clusters အများအပြား (dev, staging, prod-us, prod-eu) နှင့် non-K8s VMs/serverless workloads များ တွဲရှိနေတတ်သည်။ ထို့ကြောင့် အဖွဲ့အစည်းအများစုသည် **HashiCorp Vault**, **CyberArk Conjur**, **AWS Secrets Manager**, **GCP Secret Manager**, သို့မဟုတ် **Azure Key Vault** ကဲ့သို့ dedicated external secrets management platform ကို Single Source of Truth အဖြစ် ထားရှိကြသည်-
+- Cluster အများအပြားကြား secret ကို မျှဝေထိန်းချုပ်နိုင်ပြီး cluster lifecycle နှင့် သီးခြား rotate လုပ်နိုင်သည်။
+- Centralized audit trail ("ဘယ် workload က ဘယ်အချိန် ဘယ် secret ကို ဖတ်သွားသလဲ") နှင့် uniform access policies ကို တစ်နေရာတည်းမှ စီမံနိုင်သည်။
+
+External Secret Store ထဲမှ secret များကို Kubernetes Pods ထဲသို့ ပို့ဆောင်ရာတွင် *Container Security* Chapter 14 (p. 225) ၌ အဓိက နည်းလမ်း ၂ မျိုးကို နှိုင်းယှဉ်ဖော်ပြထားသည်-
+
+#### ၁။ Secrets Store CSI Driver (Never Touches etcd!)
+
+**<TermTooltip term="Secrets Store CSI Driver" meaningMy="External secret store (Vault, AWS/GCP/Azure KMS) မှ secrets များကို Kubernetes etcd ထဲ လုံးဝမသိမ်းဘဲ Pod စတင်ချိန်တွင် in-memory tmpfs volume အဖြစ် တိုက်ရိုက် mount ပေးသော Container Storage Interface extension" sectionRef="D.14" />** သည် native Kubernetes `Secret` resource ကို လုံးဝ ကျော်ဖြတ်၍ external vault မှ Pod ၏ RAM-backed `tmpfs` volume ထဲသို့ တိုက်ရိုက် mount ပေးသည်။
+
+```yaml
+# SecretProviderClass (Secrets Store CSI Driver — etcd ထဲ လုံးဝမရောက်ပါ)
+apiVersion: secrets-store.csi.x-k8s.io/v1
+kind: SecretProviderClass
+metadata:
+  name: vault-db-creds
+  namespace: payments
+spec:
+  provider: vault
+  parameters:
+    vaultAddress: "https://vault.internal:8200"
+    roleName: "payments-api-role"
+    objects: |
+      - objectName: "db-password"
+        secretPath: "secret/data/prod/payments/db"
+        secretKey: "password"
+```
+
+- **အားသာချက်:** Secret သည် **etcd ထဲ လုံးဝ မရောက်** သလို environment variable အဖြစ်လည်း မပေါ်ပါ။ Pod ပျက်သွားသည်နှင့် in-memory mount ပါ ချက်ချင်းပျောက်သွားသည်။
+- **ကန့်သတ်ချက် / Trade-off:** Application သည် `/mnt/secrets-store/db-password` ဖိုင်မှ ဖတ်တတ်အောင် ရေးထားရမည်ဖြစ်ပြီး rotation အတွက် `inotify` watch သို့မဟုတ် pod restart လိုအပ်သည်။
+- **Sync Trap သတိပြုရန်:** CSI Driver တွင် `secretObjects:` ဖြင့် native K8s `Secret` အဖြစ် sync လုပ်ပေးသော option ပါဝင်သော်လည်း၊ ထို option ကို ဖွင့်လိုက်လျှင် secret သည် etcd ထဲ ပြန်ရောက်သွား၍ CSI Driver သုံးရခြင်း၏ အဓိကအကျိုးကျေးဇူးကို ပြန်ဖျက်ဆီးသလို ဖြစ်သွားနိုင်သည် (legacy env-var app migration သို့မဟုတ် Ingress TLS certificate အတွက် မဖြစ်မနေ လိုမှသာ သုံးသင့်သည်)။
+
+#### ၂။ External Secrets Operator (ESO)
+
+**<TermTooltip term="External Secrets Operator (ESO)" meaningMy="Vault, AWS Secrets Manager, GCP Secret Manager စသည်တို့မှ secrets များကို စောင့်ကြည့်ဆွဲယူပြီး native Kubernetes Secret resources များအဖြစ် အလိုအလျောက် sync လုပ်ပေးသော open-source Kubernetes controller" sectionRef="D.14" />** သည် cluster အတွင်း controller တစ်ခုအဖြစ် run ပြီး `ExternalSecret` CRD အတိုင်း external store မှ secret ကို ဆွဲယူကာ **native Kubernetes `Secret` object** အဖြစ် sync လုပ်ပေးသည်။
+
+```yaml
+# ExternalSecret (ESO — native K8s Secret အဖြစ် sync လုပ်ပေးသည်)
+apiVersion: external-secrets.io/v1beta1
+kind: ExternalSecret
+metadata:
+  name: payments-db-secret
+  namespace: payments
+spec:
+  refreshInterval: 15m
+  secretStoreRef:
+    name: aws-secretsmanager
+    kind: ClusterSecretStore
+  target:
+    name: payments-db-k8s-secret
+    creationPolicy: Owner
+  data:
+    - secretKey: db_password
+      remoteRef:
+        key: prod/payments/db
+        property: password
+```
+
+- **အားသာချက်:** Application ကို လုံးဝ ပြင်စရာမလိုဘဲ standard Kubernetes `Secret` volume / Ingress TLS / legacy env patterns များနှင့် ချက်ချင်း တွဲသုံးနိုင်ပြီး `refreshInterval` အတိုင်း အလိုအလျောက် sync ဖြစ်သည်။
+- **ကန့်သတ်ချက် / Trade-off:** Synced secrets များသည် native K8s `Secret` ဖြစ်သဖြင့် **etcd ထဲတွင် သိမ်းဆည်းခံရသည်**။ ထို့ကြောင့် ESO သုံးလျှင် etcd KMS Encryption at Rest နှင့် strict RBAC (developer များ `get`/`list` ပိတ်ခြင်း) ကို မဖြစ်မနေ တွဲဖက်ဖွင့်ထားရမည်။
+
+| နှိုင်းယှဉ်ချက် | Secrets Store CSI Driver | External Secrets Operator (ESO) |
+|---|---|---|
+| **etcd ထဲ Secret သိမ်းသလား?** | **မသိမ်းပါ** (optional `secretObjects` မဖွင့်လျှင်) | **သိမ်းသည်** (native K8s `Secret` အဖြစ် sync) |
+| **App ပြင်ဆင်ရန် လိုသလား?** | ဖိုင်မှ ဖတ်တတ်ရန် လိုအပ်သည် | မလိုအပ်ပါ (standard K8s Secret interface) |
+| **Ingress TLS / Legacy Env Compatibility** | `secretObjects` sync ဖွင့်မှ ရသည် | Native အတိုင်း အလိုအလျောက် ရသည် |
+| **မဖြစ်မနေ တွဲဖက်ရမည့် Control** | Pod `tmpfs` + non-root + `inotify`/reloader | **etcd KMS Encryption at Rest** + strict RBAC |
+
+---
+
+### D.14.6 Secrets Are Accessible by Root: The Host & Container Root Boundary (14.4) <SectionRef section="D.14" />
+
+ယခုအချိန်ထိ ကျွန်ုပ်တို့သည် `tmpfs` secret files, BuildKit mounts, KMS encryption, နှင့် CSI Driver တို့ကို တည်ဆောက်ခဲ့ပြီးပြီ။ သို့သော် *Container Security* Chapter 14 ၏ နောက်ဆုံးအခန်း (pp. 227–228) တွင် Liz Rice က အလွန်အရေးကြီးသော အမှန်တရားတစ်ခုကို သတိပေးထားသည်-
+
+> **Host machine ပေါ်တွင် `root` access ရထားသူတိုင်းသည် ထို host ပေါ်၌ run နေသော container အားလုံး၏ secrets (mounted `tmpfs` ဖိုင်ဖြစ်စေ၊ environment variable ဖြစ်စေ) ကို အတားအဆီးမရှိ ဖတ်ယူနိုင်သည်။**
+
+ဤအချက်ကို **<TermTooltip term="Host Root Access Boundary" meaningMy="Container များသည် host Linux kernel ကို မျှဝေသုံးနေသဖြင့် host root (သို့မဟုတ် userns မပါသော container breakout root) သည် node ပေါ်ရှိ tmpfs mounts အားလုံးနှင့် /proc/<pid>/environ, /proc/<pid>/mem တို့ကို တိုက်ရိုက်ဖတ်နိုင်သော fundamental trust boundary" sectionRef="D.14" />** ဟု ခေါ်သည်။ စာအုပ်ထဲမှ လက်တွေ့သက်သေ ၂ ခုကို ကြည့်ကြပါစို့-
+
+#### ၁။ Host Root က `tmpfs` Mounted Secret ဖိုင်များကို ဖတ်ယူပုံ
+
+Kubernetes node တစ်ခုပေါ်တွင် Pod secrets များကို RAM-backed `tmpfs` ပေါ် mount ထားသော်လည်း ထို `tmpfs` mount point သည် host filesystem tree အတွင်း ရှိနေသည်။ Host root user က အောက်ပါ command များ run လိုက်ရုံဖြင့် pod ၏ TLS certificate နှင့် ServiceAccount token ကို ချက်ချင်းဖတ်နိုင်သည် (Book p. 227)-
+
+```bash
+# Kubernetes worker node ပေါ်တွင် host root က tmpfs secret mounts များကို ရှာဖွေခြင်း (read-only audit)
+sudo mount -t tmpfs | grep kubelet
+# Output ဥပမာ:
+# tmpfs on /var/lib/kubelet/pods/691c...5f8a/volumes/kubernetes.io~projected/kube-api-access-lbgtt type tmpfs (rw,relatime,size=8024812k,noswap)
+
+# ထို directory ထဲရှိ projected secret symlinks နှင့် plaintext token ကို ဖတ်ယူနိုင်ခြင်း
+DIR="/var/lib/kubelet/pods/691c...5f8a/volumes/kubernetes.io~projected/kube-api-access-lbgtt"
+sudo ls -l "$DIR"
+# lrwxrwxrwx 1 root root 13 Jul 30 12:05 ca.crt -> ..data/ca.crt
+# lrwxrwxrwx 1 root root 16 Jul 30 12:05 namespace -> ..data/namespace
+# lrwxrwxrwx 1 root root 12 Jul 30 12:05 token -> ..data/token
+```
+
+#### ၂။ Host Root က `/proc/<pid>/environ` မှ Environment Variable ဖတ်ယူပုံ
+
+Chapter 4 တွင် လေ့လာခဲ့သည့်အတိုင်း Linux kernel သည် process တိုင်း၏ metadata ကို `/proc/<pid>/` virtual filesystem ထဲ ထုတ်ပြထားသည်။ Container ကို `docker run --rm -it -e SECRET=mysecret ubuntu sh` ဖြင့် စတင်လိုက်လျှင် host root သည် ထို `sh` process ၏ host PID (ဥပမာ `17322`) ကို ရှာပြီး `/proc/17322/environ` ကို ဖတ်ရုံဖြင့် `SECRET=mysecret` ကို ချက်ချင်းမြင်ရသည် (Book pp. 227–228)-
+
+```bash
+# ဘေးကင်းစွာ မိမိကိုယ်ပိုင် non-root subshell process ၏ /proc/$$/environ ကို စမ်းသပ်ကြည့်ခြင်း
+DEMO_SECRET="sandbox_only_value" sh -c 'tr "\0" "\n" < /proc/$$/environ | grep "^DEMO_SECRET="'
+```
+
+**မျှော်မှန်း Output:**
+```text
+DEMO_SECRET=sandbox_only_value
+```
+
+#### "အဲ့ဒါဆို Secret ကို Encrypt လုပ်ထားရင် Host Root မဖတ်နိုင်တော့ဘူးလား?"
+
+မဟုတ်ပါ။ Application က secret ကို အသုံးပြုရန် decryption key ကို memory ထဲတွင် ကိုင်ထားရမည်ဖြစ်ပြီး host root သည် `/proc/<pid>/mem` မှတစ်ဆင့် process memory တစ်ခုလုံးကိုပင် dump ဖတ်နိုင်သည်။
+
+**ဤအချက်က Chapter 4, Chapter 11 နှင့် Chapter 14 ကို မည်သို့ ချိတ်ဆက်ပေးသနည်း?**
+- User namespaces မပါသော Docker တွင် **container အတွင်း `root` (`UID 0`) သည် host `root` နှင့် တစ်ထပ်တည်း ဖြစ်သည်**။
+- ထို့ကြောင့် တူညီသော worker node ပေါ်ရှိ container တစ်ခုတည်းက root escape ဖြစ်သွားရုံဖြင့် ထို node ပေါ်ရှိ **အခြား containers အားလုံး၏ secrets (Vault tokens, DB passwords, TLS private keys)** ကို `tmpfs` နှင့် `/proc/<pid>/environ` မှတစ်ဆင့် တစ်ပြိုင်နက် ခိုးယူခံရမည်။
+- **ကာကွယ်ရေး နည်းဗျူဟာ:**
+  1. Container တိုင်းကို non-root (`USER 10001`), `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--read-only` ဖြင့် run ပါ။
+  2. Rootless Podman သို့မဟုတ် User Namespace remapping (`hostUsers: false` in K8s 1.30+) ဖြင့် container UID 0 နှင့် host root ကို ခွဲထုတ်ပါ။
+  3. Worker nodes များတွင် SSH/root login ပိတ်ပြီး immutable OS (Fedora CoreOS / Talos / hardened Rocky Linux) သုံးပါ။
+  4. Cloud hypervisor သို့မဟုတ် host root admin ကိုယ်တိုင်ကိုပင် မယုံကြည်နိုင်သော အလွန်အရေးကြီး workloads များအတွက်သာ **Confidential Containers (CoCo)** — hardware memory encryption ပါသော AMD SEV-SNP / Intel TDX microVMs — ကို အသုံးပြုပါ။
+
+---
+
+### D.14.7 Container Secrets Security & Production Pitfalls (Security-by-Default) <SectionRef section="D.14" />
+
+Production incidents များတွင် container secrets ပေါက်ကြားရခြင်း၏ 90% ကျော်သည် cryptography ကျိုးပေါက်မှုကြောင့် မဟုတ်ဘဲ အောက်ပါ misconfiguration anti-patterns ၄ ခုကြောင့် ဖြစ်ပွားသည်။
+
+<Warning title="Pitfall 1: Baking Secrets via COPY / ARG / ENV or Trying to Erase Them with RUN rm">
+**Breach Pattern:** Dockerfile ထဲတွင် `ARG NPM_TOKEN`, `ENV API_KEY=...`, သို့မဟုတ် `COPY .env /app/.env` ထည့်မိပြီး နောက်တစ်ကြောင်း၌ `RUN rm /app/.env` လုပ်ထားခြင်း။ Image layer immutability ကြောင့် `RUN rm` သည် OverlayFS whiteout marker သာ ထည့်သွားပြီး မူလ secret ဖိုင်သည် အောက် layer ထဲ ဆက်ကျန်နေကာ `docker/podman history --no-trunc` နှင့် registry image dump မှတစ်ဆင့် ခိုးယူခံရသည်။
+
+**Secure Default:** Build-time credentials အတွက် `RUN --mount=type=secret,id=...,target=/run/secrets/...` ကိုသာ အမြဲသုံးပြီး `.dockerignore` ထဲတွင် `.env`, `*.pem`, `*.key`, `*.secret`, `.git` တို့ကို ပိတ်ထားပါ။
+
+**Negative Verification Test:** `podman history --no-trunc <image>` တွင် plaintext credential မပေါ်ကြောင်း စစ်ဆေးပြီး CI pipeline တွင် `trivy image --scanners secret --exit-code 1 <image>` ဖြင့် fail-closed gate ခံထားပါ။
+</Warning>
+
+<Warning title="Pitfall 2: Passing Production Secrets in Runtime Env Vars (-e / environment:) or 0644 Host Files">
+**Breach Pattern:** Compose `environment:` သို့မဟုတ် `docker run -e DB_PASSWORD=...` ဖြင့် secret ပေးခြင်း၊ သို့မဟုတ် host ပေါ်ရှိ secret ဖိုင်ကို default `0644` (world-readable) permission ဖြင့် ထားမိခြင်း။ Crash stack traces များက env vars ကို centralized logs ထဲ သွန်ချပြီး `inspect '{{.Config.Env}}'` နှင့် host ပေါ်ရှိ မည်သည့် non-root user မဆို `0644` ဖိုင်ကို ဖတ်သွားနိုင်သည်။
+
+**Secure Default:** Compose `secrets:` သို့မဟုတ် `podman secret` ဖြင့် RAM-backed `tmpfs` `/run/secrets/*` (`mode: 0400`, `uid: 10001`, `gid: 10001`) အဖြစ် mount လုပ်ပြီး app ကို `*_FILE` pattern ဖြင့် ဖတ်စေပါ။ Host secret source ဖိုင်တိုင်းကို `umask 077` + `chmod 0400` ဖြင့်သာ ဖန်တီးပါ။
+
+**Negative Verification Test:** `podman inspect --format '{{.Config.Env}}' <c>` တွင် `PASSWORD=`/`TOKEN=`/`KEY=` မပါဘဲ `*_FILE=/run/secrets/...` သာ ပါကြောင်းနှင့် `stat -c '%a' /run/secrets/*` သည် `400` ဖြစ်ကြောင်း အတည်ပြုပါ။
+</Warning>
+
+<Warning title="Pitfall 3: Treating K8s Base64 Secrets as Encrypted, Misordering EncryptionConfiguration, or Granting Broad Secret RBAC">
+**Breach Pattern:** etcd Encryption at Rest မဖွင့်ဘဲ Kubernetes `Secret` (base64 plaintext) ကို ယုံကြည်ထားခြင်း၊ `EncryptionConfiguration` တွင် `identity: {}` ကို ပထမနေရာ မှားထားမိ၍ encryption တိတ်တဆိတ် ပိတ်နေခြင်း၊ သို့မဟုတ် developers များကို cluster-wide `secrets` `get`/`list`/`watch` RBAC ပေးထားခြင်း။
+
+**Secure Default:** API Server `EncryptionConfiguration` တွင် `kms` (v2) provider ကို **ပထမနေရာ** ၌ ထားပါ (သို့မဟုတ် Secrets Store CSI Driver သုံး၍ etcd ထဲ လုံးဝမသိမ်းပါနှင့်)။ Human operators များအတွက် RBAC ကို write-only (`create`/`update`) ကန့်သတ်ပြီး `get`/`list`/`watch` ကို ပိတ်ပါ။
+
+**Negative Verification Test:** `EncryptionConfiguration` ၏ `providers[0]` သည် `identity` မဟုတ်ကြောင်း config audit စစ်ဆေးပြီး `kubectl auth can-i get secrets -n prod --as=dev-user` သည် `no` ပြန်ကြောင်း negative test စမ်းသပ်ပါ။
+</Warning>
+
+<Warning title="Pitfall 4: Running Secret-Bearing Containers as Root (UID 0) or Allowing Unencrypted Swap">
+**Breach Pattern:** Secret ကို `/run/secrets/*` ဖြင့် လုံခြုံစွာ mount ထားသော်လည်း container ကို default root (`UID 0`) သို့မဟုတ် `--privileged` ဖြင့် run ထားခြင်း၊ သို့မဟုတ် worker node တွင် unencrypted swap ဖွင့်ထားခြင်း။ Breakout တစ်ခုတည်းဖြင့် host root ရကာ node ပေါ်ရှိ container အားလုံး၏ `tmpfs` secrets နှင့် `/proc/<pid>/environ` ကို ခိုးယူခံရပြီး swap partition ပေါ်တွင် RAM secrets များ disk ထဲ ရေးသွင်းခံရနိုင်သည်။
+
+**Secure Default:** Non-root `USER 10001:10001`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--read-only`, rootless Podman/UserNS နှင့် `noswap` (သို့မဟုတ် Kubernetes node swap ပိတ်ထားခြင်း) ကို တွဲဖက်အသုံးချပါ။
+
+**Negative Verification Test:** `swapon --show` output ဗလာဖြစ်ကြောင်း (သို့မဟုတ် `mount -t tmpfs` တွင် `noswap` ပါကြောင်း) နှင့် container inspect တွင် `User != "0"`, `Privileged == false`, `no-new-privileges:true` ဖြစ်ကြောင်း စစ်ဆေးပါ။
+</Warning>
+
+#### လက်တွေ့ Command: Automated Secret Posture Verification One-Liner
+
+Production deploy မတိုင်မီ host secret permissions, running container ENV exposure နှင့် swap posture ကို တစ်ပြိုင်နက် စစ်ဆေးနိုင်သော read-only audit command-
+
+```bash
+# ၁။ Secret directory permissions သည် 0400/0600 ဖြစ်ပြီး group/other read မပါကြောင်း စစ်ဆေးခြင်း
+find /var/tmp/lt_docker_d14_demo -maxdepth 1 -name '*.secret' -perm /077 -ls
+
+# ၂။ Active unencrypted swap ရှိမရှိ စစ်ဆေးခြင်း (secret-bearing nodes တွင် empty ဖြစ်သင့်သည်)
+swapon --show 2>/dev/null || echo "NO_ACTIVE_SWAP"
+
+# ၃။ Sandbox demo directory ကို သန့်ရှင်းစွာ ဖျက်သိမ်းခြင်း
+rm -rf /var/tmp/lt_docker_d14_demo
+```
+
+**မျှော်မှန်း Output:**
+`find ... -perm /077` သည် output ဗလာ (insecure permission ဖိုင် `0` ခု) ဖြစ်ရမည်ဖြစ်ပြီး `swapon --show` သည် ဗလာ (သို့ `NO_ACTIVE_SWAP`) ဖြစ်ရမည်။
+
+---
+
+### D.14.8 What to Keep: Container Secret Delivery Decision Matrix & Mental Model <SectionRef section="D.14" />
+
+Chapter 14 ၏ အနှစ်ချုပ်ကို production decision matrix တစ်ခုတည်းအဖြစ် မှတ်သားထားပါ-
+
+| Delivery Method | Safe from Image / Git Leak? | Hidden from `inspect` & Env Crash Logs? | Supports Live Rotation (`inotify`)? | Never Touches Unencrypted Disk / etcd? | Survives Compromised Host `root`? |
+|---|---|---|---|---|---|
+| **Image Bake-In (`COPY`/`ARG`/`ENV`)** | No (Layers & `history`) | No | No (Requires Rebuild) | No (Registry + Disk) | No |
+| **Runtime Env Vars (`-e`)** | Yes | **No** (`inspect`, logs, `/proc/pid/environ`) | **No** (Process restart needed) | Mostly RAM (but logged/inspected) | No |
+| **Host Disk Bind Mount (`-v`)** | Yes | Yes | Yes (`inotify`) | **No** (Plaintext on host disk) | No |
+| **BuildKit `--mount=type=secret` + `tmpfs` `/run/secrets/*` (`0400`)** | **Yes** | **Yes** | **Yes** (`inotify` + atomic swap) | **Yes** (RAM-only, use `noswap`) | No (Needs non-root / UserNS / CoCo) |
+| **Vault / KMS via Secrets Store CSI Driver + Workload Identity (OIDC/SPIFFE)** | **Yes** | **Yes** | **Yes** (Dynamic TTL + `inotify`) | **Yes** (Never enters etcd or disk) | No (Unless Confidential VMs: SEV-SNP/TDX) |
+
+**အမြဲမှတ်ထားရမည့် စည်းမျဉ်း ၅ ချက် (What to Keep):**
+1. **Decouple & Ephemeralize:** Secrets များကို image lifecycle မှ အပြီးခွဲထုတ်ပါ—build-time တွင် BuildKit `--mount=type=secret`၊ runtime တွင် RAM-backed `tmpfs` `/run/secrets/*` (`0400`, non-root) ကိုသာ သုံးပါ။
+2. **Never Trust Env Vars for Secrets:** Runtime `-e` secrets များသည် crash logs, `inspect`, child processes နှင့် `/proc/<pid>/environ` မှ ပေါက်ကြားနိုင်ပြီး restart မလိုဘဲ rotate မရပါ—app ကို `*_FILE` pattern သို့ ပြောင်းပါ။
+3. **Base64 ≠ Encryption:** Kubernetes တွင် `EncryptionConfiguration` (KMS v2 first, `identity` last) + 6-step key rotation + write-only human RBAC ကို ဖွင့်ပါ၊ သို့မဟုတ် Secrets Store CSI Driver ဖြင့် etcd ကို လုံးဝရှောင်ပါ။
+4. **Solve Secret Zero with Identity, Not Static Keys:** Decryption key ကိုယ်တိုင်က secret ဖြစ်နေသော recursion ကို OIDC / SPIFFE workload identity ဖြင့် ဖြတ်တောက်ပါ။
+5. **Protect Host Root to Protect Secrets:** Host `root` သည် `tmpfs` နှင့် `/proc/<pid>/environ` နှစ်ခုလုံးကို ဖတ်နိုင်သဖြင့် D.11 ၏ non-root, rootless UserNS, `--cap-drop=ALL`, `no-new-privileges` controls များသည် secret security ၏ အုတ်မြစ်ဖြစ်ပြီး၊ နောက်အခန်း **Chapter 15 (Container Runtime Protection)** တွင် ထို running containers များကို eBPF ဖြင့် အချိန်နှင့်တစ်ပြေးညီ စောင့်ကြည့်ကာကွယ်ပုံကို ဆက်လက်လေ့လာမည်။

@@ -1,0 +1,320 @@
+[
+  {
+    "id": "doc-d14-lab1",
+    "titleMy": "Part 1 (Guided Build): Container Secret Delivery Pipeline, Fail-Closed Hygiene Auditor & Live Rotation တည်ဆောက်စမ်းသပ်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် Platform Security Engineer အဖြစ် production container platform တွင် secrets များ image layer, `inspect` `Config.Env`, `/proc/<pid>/environ`, host world-readable files နှင့် unencrypted etcd မှ မပေါက်ကြားအောင် ကာကွယ်ပေးမည့် Secret Hygiene Pipeline ကို `/var/tmp/lt_docker_d14_build` sandbox ထဲတွင် အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်စမ်းသပ်ရမည်—(1) leaky image history, container inspect `Config.Env`, နှင့် null-delimited `/proc/environ` snapshot များမှ credential leaks များကို ဖော်ထုတ်သက်သေပြခြင်း၊ (2) fail-closed `secret-hygiene-audit.py` policy gate ရေးသားပြီး vulnerable Dockerfile/Compose/0644/K8s config များအပေါ် negative test (exit code 1) စမ်းသပ်ခြင်း၊ (3) BuildKit `--mount=type=secret` Dockerfile, hardened Compose v2 `secrets:` (`/run/secrets/db_password`, `mode: 0400`, non-root `10001`), `chmod 0400` host file နှင့် zero-downtime atomic rotation (`v1 -> v2`) ကို တည်ဆောက်၍ PASS (exit code 0) အတည်ပြုခြင်း၊ (4) Kubernetes 6-step `EncryptionConfiguration` key rotation + write-only RBAC ကို စစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ခြင်း။",
+    "sectionRefs": ["D.14.1", "D.14.2", "D.14.3", "D.14.4", "D.14.6"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d14-lab1-s1",
+        "titleMy": "Step 1: Image History (`ARG`/`ENV`/`COPY`+`rm`), Container `Config.Env` နှင့် `/proc/<pid>/environ` Secret Leaks များကို ဖော်ထုတ်သက်သေပြခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d14_build && mkdir -m 0700 -p /var/tmp/lt_docker_d14_build/leaky && cat <<'EOF' > /var/tmp/lt_docker_d14_build/leaky/image-history.txt\nsha256:1111  ARG NPM_TOKEN=npm_DEMO_LEAK_7788\nsha256:2222  COPY .env /app/.env\nsha256:3333  RUN rm /app/.env\nsha256:4444  ENV STRIPE_API_KEY=sk_live_DEMO_0011\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_build/leaky/container-inspect.json\n{\n  \"Name\": \"/billing-api-legacy\",\n  \"Config\": {\n    \"User\": \"\",\n    \"Env\": [\n      \"PATH=/usr/local/sbin:/usr/local/bin:/usr/bin\",\n      \"DB_PASSWORD=ProdDbSecret99!\",\n      \"STRIPE_API_KEY=sk_live_DEMO_0011\"\n    ]\n  }\n}\nEOF\nprintf 'PATH=/usr/bin\\0HOSTNAME=billing-01\\0DB_PASSWORD=ProdDbSecret99!\\0HOME=/root\\0' > /var/tmp/lt_docker_d14_build/leaky/proc_17322_environ\necho SETUP_OK",
+        "command": "python3 -c \"import json, pathlib, re\nbase = pathlib.Path('/var/tmp/lt_docker_d14_build/leaky')\nhist = (base / 'image-history.txt').read_text()\ninsp = json.loads((base / 'container-inspect.json').read_text())\nproc_env = [e for e in (base / 'proc_17322_environ').read_bytes().decode().split('\\x00') if e]\nleaks = []\nif 'ARG NPM_TOKEN=' in hist: leaks.append('HISTORY_ARG_LEAK')\nif 'COPY .env' in hist and 'RUN rm /app/.env' in hist: leaks.append('WHITEOUT_LAYER_LEAK')\nif any(re.search(r'(PASSWORD|API_KEY|TOKEN|SECRET)=', e) for e in insp['Config']['Env']): leaks.append('INSPECT_ENV_LEAK')\nif any(e.startswith('DB_PASSWORD=') for e in proc_env): leaks.append('PROC_ENVIRON_LEAK')\nprint('DETECTED_LEAKS=' + ','.join(leaks))\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Real running containers ပေါ်တွင် `podman history --no-trunc`, `podman inspect --format '{{.Config.Env}}'`, နှင့် `tr '\\0' '\\n' < /proc/<pid>/environ` တို့ဖြင့် တိုက်ရိုက်စစ်ဆေးနိုင်သည်။",
+        "predictPromptMy": "`image-history.txt`, `container-inspect.json`, နှင့် null-delimited `proc_17322_environ` တို့ကို စစ်ဆေးလိုက်လျှင် `RUN rm /app/.env` ပါနေသည့်တိုင် မည်သည့် leak အမျိုးအစား ၄ ခု ဖော်ထုတ်တွေ့ရှိမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DETECTED_LEAKS=HISTORY_ARG_LEAK,WHITEOUT_LAYER_LEAK,INSPECT_ENV_LEAK,PROC_ENVIRON_LEAK",
+            "hintMy": "`ARG` history leak, `COPY`+`rm` OverlayFS whiteout leak, `inspect` `Config.Env` leak, နှင့် `/proc/<pid>/environ` leak ၄ ခုလုံးကို ဖော်ထုတ်နိုင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DETECTED_LEAKS=HISTORY_ARG_LEAK,WHITEOUT_LAYER_LEAK,INSPECT_ENV_LEAK,PROC_ENVIRON_LEAK;exitCode:0",
+          "failHintMy": "`setup` ကို အရင် run ပြီး `/var/tmp/lt_docker_d14_build/leaky/` ဖိုင် ၃ ခု ရှိကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Image layer history, OverlayFS whiteout, `docker/podman inspect`, နှင့် `/proc/<pid>/environ` မှ secret leak လမ်းကြောင်း ၄ ခုလုံးကို တိကျစွာ သက်သေပြနိုင်ပြီ။"
+        },
+        "traceId": "trace-d14-lab1-s1",
+        "animation": {
+          "scene": "OverlayLayers2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d14_build` sandbox ကို Step 2 တွင် fail-closed `secret-hygiene-audit.py` policy gate တည်ဆောက်ပြီး negative test စမ်းသပ်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (bash + python3 image/inspect/proc secret leak forensics)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d14-lab1-s2",
+        "titleMy": "Step 2: Fail-Closed Secret Hygiene Policy Gate (`secret-hygiene-audit.py`) တည်ဆောက်ပြီး Negative Test စမ်းသပ်ခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d14_build/leaky/Dockerfile\nFROM registry.access.redhat.com/ubi9/nodejs-20-minimal:9.4\nARG NPM_TOKEN\nENV DB_PASSWORD=hardcoded_bad\nCOPY .env /app/.env\nRUN rm /app/.env\nENTRYPOINT [\"node\", \"/app/server.js\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_build/leaky/compose.yaml\nservices:\n  api:\n    image: billing-api:latest\n    environment:\n      DB_PASSWORD: ProdDbSecret99!\nEOF\nprintf 'dummy_secret_value\\n' > /var/tmp/lt_docker_d14_build/leaky/db_password.secret\nchmod 0644 /var/tmp/lt_docker_d14_build/leaky/db_password.secret\ncat <<'EOF' > /var/tmp/lt_docker_d14_build/leaky/encryption-config.json\n{\n  \"resources\": [{\"resources\": [\"secrets\"], \"providers\": [{\"identity\": {}}, {\"kms\": {\"apiVersion\": \"v2\"}}]}]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_build/secret-hygiene-audit.py\n#!/usr/bin/env python3\nimport json, os, pathlib, re, stat, sys\n\ntarget = pathlib.Path(sys.argv[1])\nerrs = []\ndf = (target / 'Dockerfile').read_text()\nif re.search(r'^\\s*(ARG|ENV)\\s+\\w*(SECRET|TOKEN|PASS|KEY)', df, re.M | re.I):\n    errs.append('DOCKERFILE_ARG_ENV_SECRET')\nif re.search(r'^\\s*COPY\\s+.*\\.env', df, re.M | re.I):\n    errs.append('DOCKERFILE_COPY_DOTENV')\nif '--mount=type=secret' not in df:\n    errs.append('MISSING_BUILDKIT_SECRET_MOUNT')\nif not re.search(r'^\\s*USER\\s+(?!0\\b|root\\b)\\S+', df, re.M):\n    errs.append('DOCKERFILE_ROOT_USER')\n\ncy = (target / 'compose.yaml').read_text()\nif re.search(r'^\\s*(DB_PASSWORD|API_SECRET|STRIPE_KEY)\\s*:', cy, re.M):\n    errs.append('COMPOSE_PLAINTEXT_ENV_SECRET')\nif '/run/secrets/' not in cy or 'secrets:' not in cy:\n    errs.append('COMPOSE_MISSING_TMPFS_SECRETS')\nif 'read_only: true' not in cy or 'no-new-privileges:true' not in cy:\n    errs.append('COMPOSE_MISSING_RUNTIME_HARDENING')\n\nsec_file = target / 'db_password.secret'\nmode = stat.S_IMODE(os.stat(sec_file).st_mode)\nif mode & 0o077:\n    errs.append(f'HOST_SECRET_PERMS_TOO_OPEN:{oct(mode)}')\n\nenc = json.loads((target / 'encryption-config.json').read_text())\nfirst_prov = list(enc['resources'][0]['providers'][0].keys())[0]\nif first_prov == 'identity':\n    errs.append('K8S_ETCD_IDENTITY_FIRST')\n\nif errs:\n    print('SECRET_GATE_BLOCKED=' + ','.join(errs))\n    sys.exit(1)\nprint('SECRET_GATE_PASS=ALL_CONTROLS_COMPLIANT')\nEOF\nchmod 0700 /var/tmp/lt_docker_d14_build/secret-hygiene-audit.py\nset +e; OUT=$(/var/tmp/lt_docker_d14_build/secret-hygiene-audit.py /var/tmp/lt_docker_d14_build/leaky); RC=$?; set -e\necho \"$OUT NEGATIVE_TEST_EXIT=$RC\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Vulnerable `Dockerfile`, `compose.yaml`, `0644` host secret ဖိုင်နှင့် `identity`-first `encryption-config.json` တို့အပေါ် `secret-hygiene-audit.py` ကို run လိုက်လျှင် မည်သည့် violation codes များဖြင့် exit code ဘယ်လောက် ပြန်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DOCKERFILE_ARG_ENV_SECRET",
+            "hintMy": "Dockerfile ထဲရှိ `ARG`/`ENV` secret leak ကို gate က ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "COMPOSE_PLAINTEXT_ENV_SECRET",
+            "hintMy": "Compose `environment:` plaintext secret ကို gate က ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "HOST_SECRET_PERMS_TOO_OPEN:0o644",
+            "hintMy": "World-readable `0644` secret ဖိုင် permission ကို gate က ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "K8S_ETCD_IDENTITY_FIRST",
+            "hintMy": "`identity` ကို ပထမနေရာထားသော K8s `EncryptionConfiguration` ကို gate က ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEGATIVE_TEST_EXIT=1",
+            "hintMy": "Fail-closed secret gate သည် violation တွေ့လျှင် exit code `1` ပြန်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DOCKERFILE_ARG_ENV_SECRET;contains:COMPOSE_PLAINTEXT_ENV_SECRET;contains:HOST_SECRET_PERMS_TOO_OPEN:0o644;contains:K8S_ETCD_IDENTITY_FIRST;contains:NEGATIVE_TEST_EXIT=1;exitCode:0",
+          "failHintMy": "`secret-hygiene-audit.py` ကို executable (`chmod 0700`) လုပ်ပြီး `/var/tmp/lt_docker_d14_build/leaky` directory အပေါ် run စစ်ဆေးပါ။",
+          "passTraceMy": "Negative test အောင်မြင်သည်—fail-closed secret gate သည် build-time bake-in, runtime ENV, world-readable `0644` host file နှင့် `identity`-first etcd encryption အားလုံးကို exit code `1` ဖြင့် ပိတ်ချနိုင်ပြီ။"
+        },
+        "traceId": "trace-d14-lab1-s2",
+        "animation": {
+          "scene": "PermBits",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "`secret-hygiene-audit.py` ထဲတွင် `mode & 0o077` permission check မထည့်ထားပါက Compose `secrets:` သုံးနေသည့်တိုင် host ပေါ်ရှိ `0644` secret ဖိုင်ကို အခြား non-root local users အားလုံး ဖတ်ယူသွားနိုင်သည်။",
+        "stateCarryOverMy": "`secret-hygiene-audit.py` ကို Step 3 တွင် တည်ဆောက်မည့် hardened BuildKit + Compose `/run/secrets/*` + `0400` + KMS stack အား PASS (exit code 0) စစ်ဆေးရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Fail-closed secret hygiene gate negative test)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d14-lab1-s3",
+        "titleMy": "Step 3: Hardened BuildKit Mount, Compose `/run/secrets/*` (`0400`, Non-Root) & Zero-Downtime Atomic Secret Rotation (`v1 -> v2`) စမ်းသပ်ခြင်း",
+        "command": "mkdir -m 0700 -p /var/tmp/lt_docker_d14_build/hardened /var/tmp/lt_docker_d14_build/hardened/run_secrets\ncat <<'EOF' > /var/tmp/lt_docker_d14_build/hardened/Dockerfile\n# syntax=docker/dockerfile:1.7\nFROM registry.access.redhat.com/ubi9/nodejs-20-minimal@sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff AS builder\nWORKDIR /src\nCOPY package.json package-lock.json ./\nRUN --mount=type=secret,id=npm_token,target=/run/secrets/npm_token,uid=10001,mode=0400 \\\n    NPM_TOKEN=\"$(cat /run/secrets/npm_token)\" npm ci --omit=dev\nFROM registry.access.redhat.com/ubi9/nodejs-20-minimal@sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff\nWORKDIR /app\nCOPY --from=builder /src/node_modules ./node_modules\nUSER 10001:10001\nENTRYPOINT [\"node\", \"/app/server.js\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_build/hardened/compose.yaml\nservices:\n  api:\n    image: registry.example.internal/billing-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\n    user: \"10001:10001\"\n    read_only: true\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    environment:\n      DB_PASSWORD_FILE: /run/secrets/db_password\n    secrets:\n      - source: db_password\n        target: /run/secrets/db_password\n        uid: \"10001\"\n        gid: \"10001\"\n        mode: 0400\nsecrets:\n  db_password:\n    file: /var/tmp/lt_docker_d14_build/hardened/db_password.secret\nEOF\n(umask 077 && printf 'rotated_v1_secret\\n' > /var/tmp/lt_docker_d14_build/hardened/db_password.secret && chmod 0400 /var/tmp/lt_docker_d14_build/hardened/db_password.secret)\ncat <<'EOF' > /var/tmp/lt_docker_d14_build/hardened/encryption-config.json\n{\n  \"resources\": [{\"resources\": [\"secrets\"], \"providers\": [{\"kms\": {\"apiVersion\": \"v2\", \"name\": \"aws-kms\"}}, {\"identity\": {}}]}]\n}\nEOF\n/var/tmp/lt_docker_d14_build/secret-hygiene-audit.py /var/tmp/lt_docker_d14_build/hardened\n# Atomic symlink swap simulating Kubernetes projected tmpfs / inotify restart-free rotation\n(umask 077 && printf 'v1_token\\n' > /var/tmp/lt_docker_d14_build/hardened/run_secrets/..2026_v1 && chmod 0400 /var/tmp/lt_docker_d14_build/hardened/run_secrets/..2026_v1)\nln -sfn ..2026_v1 /var/tmp/lt_docker_d14_build/hardened/run_secrets/..data\nln -sfn ..data /var/tmp/lt_docker_d14_build/hardened/run_secrets/db_password\nBEFORE=$(cat /var/tmp/lt_docker_d14_build/hardened/run_secrets/db_password)\n(umask 077 && printf 'v2_token\\n' > /var/tmp/lt_docker_d14_build/hardened/run_secrets/..2026_v2 && chmod 0400 /var/tmp/lt_docker_d14_build/hardened/run_secrets/..2026_v2)\nln -sfn ..2026_v2 /var/tmp/lt_docker_d14_build/hardened/run_secrets/..data_tmp && mv -T /var/tmp/lt_docker_d14_build/hardened/run_secrets/..data_tmp /var/tmp/lt_docker_d14_build/hardened/run_secrets/..data 2>/dev/null || ln -sfn ..2026_v2 /var/tmp/lt_docker_d14_build/hardened/run_secrets/..data\nAFTER=$(cat /var/tmp/lt_docker_d14_build/hardened/run_secrets/db_password)\necho \"LIVE_ROTATION=${BEFORE}->${AFTER}\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened BuildKit Dockerfile, Compose `secrets:` (`0400`, `DB_PASSWORD_FILE`), KMS-first `encryption-config.json` နှင့် atomic symlink swap rotation (`v1_token -> v2_token`) ကို စမ်းသပ်လိုက်လျှင် policy gate ရလဒ်နှင့် live rotation output မည်သို့ ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SECRET_GATE_PASS=ALL_CONTROLS_COMPLIANT",
+            "hintMy": "Hardened stack သည် `secret-hygiene-audit.py` policy gate ကို PASS (exit 0) ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "LIVE_ROTATION=v1_token->v2_token",
+            "hintMy": "Atomic symlink swap (`..data`) ဖြင့် container restart မလိုဘဲ `v1_token` မှ `v2_token` သို့ live rotate ဖြစ်ကြောင်း ပြရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SECRET_GATE_PASS=ALL_CONTROLS_COMPLIANT;contains:LIVE_ROTATION=v1_token->v2_token;exitCode:0",
+          "failHintMy": "`/var/tmp/lt_docker_d14_build/hardened/` အတွင်း `Dockerfile`, `compose.yaml`, `db_password.secret` (`0400`), နှင့် `encryption-config.json` တို့ မှန်ကန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "BuildKit ephemeral secret mount, `0400` Compose `/run/secrets/*` delivery, KMS-first etcd encryption နှင့် restart-free atomic secret rotation အားလုံး အောင်မြင်စွာ အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace-d14-lab1-s3",
+        "animation": {
+          "scene": "MountTheater",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "Step 4 တွင် Kubernetes 6-step `EncryptionConfiguration` zero-downtime key rotation state machine နှင့် write-only human RBAC ကို အတည်ပြုပြီး `/var/tmp/lt_docker_d14_build` sandbox တစ်ခုလုံးကို teardown လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Hardened BuildKit/Compose secrets + atomic rotation verification)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d14-lab1-s4",
+        "titleMy": "Step 4: Kubernetes 6-Step `EncryptionConfiguration` Key Rotation State Machine, Write-Only RBAC စစ်ဆေးခြင်း နှင့် Teardown",
+        "command": "python3 -c \"stages = [\n    ('step1_add_new_second', ['key1', 'key2'], 'key1'),\n    ('step3_promote_new_first', ['key2', 'key1'], 'key2'),\n    ('step6_retire_old_key', ['key2'], 'key2'),\n]\n# Verify decryption safety at every step (no API server ever sees an unknown key)\nfor name, providers, writer in stages:\n    assert providers[0] == writer and 'identity' != providers[0]\n    if name == 'step1_add_new_second':\n        assert providers[1] == 'key2'\n    if name == 'step3_promote_new_first':\n        assert 'key1' in providers[1:]\nrbac = {'role': 'secret-writer', 'resources': ['secrets'], 'verbs': ['create', 'update']}\nassert set(rbac['verbs']).isdisjoint({'get', 'list', 'watch'})\nprint('K8S_6STEP_ROTATION_AND_WRITEONLY_RBAC_OK')\"\nrm -rf /var/tmp/lt_docker_d14_build && test ! -d /var/tmp/lt_docker_d14_build && echo TEARDOWN_CLEAN",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Kubernetes 6-step `EncryptionConfiguration` key rotation တွင် Step 1 (`[key1, key2]`) → Step 3 (`[key2, key1]`) → Step 6 (`[key2]`) အဆင့်တိုင်းနှင့် write-only RBAC (`create`/`update` only) ကို စစ်ဆေးပြီး teardown လုပ်လျှင် မည်သည့်အတည်ပြုချက်များ ထွက်ပေါ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "K8S_6STEP_ROTATION_AND_WRITEONLY_RBAC_OK",
+            "hintMy": "6-step key rotation transition invariants နှင့် write-only RBAC စစ်ဆေးချက် အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "`/var/tmp/lt_docker_d14_build` sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:K8S_6STEP_ROTATION_AND_WRITEONLY_RBAC_OK;contains:TEARDOWN_CLEAN;exitCode:0",
+          "failHintMy": "6-step rotation script နှင့် `rm -rf /var/tmp/lt_docker_d14_build` teardown command ကို အပြည့်အစုံ run ပါ။",
+          "passTraceMy": "Kubernetes 6-step etcd encryption key rotation, write-only RBAC နှင့် sandbox teardown အားလုံး အောင်မြင်စွာ ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d14-lab1-s4",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d14_build"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (K8s 6-step EncryptionConfiguration rotation + clean teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d14-lab2",
+    "titleMy": "Part 2 (Incident #1): Production Build-Time Secret Bake-In, Plaintext ENV Leak & World-Readable `0644` Host Secret ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D14-501:** Security scanner နှင့် SOC audit က `/var/tmp/lt_docker_d14_inc1/` ထဲရှိ `checkout-service` deployment bundle တွင် Critical Secret Leak faults ၃ ခု တွေ့ရှိ၍ release ကို ရပ်တန့်ထားသည်—(1) `Dockerfile` တွင် `ARG NPM_TOKEN`, `ENV STRIPE_KEY=sk_live_INC501`, နှင့် `COPY .env /app/.env && RUN rm /app/.env` ပါနေပြီး non-root `USER` မပါဝင်ခြင်း၊ (2) `compose.yaml` တွင် `DB_PASSWORD` နှင့် `API_SECRET` ကို plaintext `environment:` ဖြင့် ပေးထားပြီး `secrets:` (`/run/secrets/*`), `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, နှင့် non-root `user:` မပါဝင်ခြင်း၊ (3) `db_password.secret` ဖိုင်သည် host ပေါ်တွင် world-readable `0644` permission ဖြစ်နေခြင်း။ Step 1 တွင် faults ၃ ခုလုံးကို diagnose လုပ်ပြီး Step 2 တွင် reference fix ကို မကြည့်ဘဲ ဖိုင် ၃ ခုလုံးကို remediate လုပ်ကာ `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.14.2", "D.14.3", "D.14.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d14-lab2-s1",
+        "titleMy": "Step 1 (Triage): `/var/tmp/lt_docker_d14_inc1/` ထဲရှိ Secret Leak Faults ၃ ခုလုံးကို ရှာဖွေစာရင်းပြုစုခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d14_inc1 && mkdir -p /var/tmp/lt_docker_d14_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d14_inc1/Dockerfile\nFROM registry.access.redhat.com/ubi9/nodejs-20-minimal:9.4\nARG NPM_TOKEN=npm_leaked_501\nENV STRIPE_KEY=sk_live_INC501\nCOPY .env /app/.env\nRUN npm ci && rm /app/.env\nENTRYPOINT [\"node\", \"/app/index.js\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_inc1/compose.yaml\nservices:\n  checkout:\n    image: registry.example.internal/checkout:latest\n    environment:\n      DB_PASSWORD: SuperSecretDbPassword501\n      API_SECRET: tok_live_501\nEOF\nprintf 'SuperSecretDbPassword501\\n' > /var/tmp/lt_docker_d14_inc1/db_password.secret\nchmod 0644 /var/tmp/lt_docker_d14_inc1/db_password.secret\necho INC1_FAULTS_INJECTED",
+        "command": "python3 -c \"import os, pathlib, re, stat\nd = pathlib.Path('/var/tmp/lt_docker_d14_inc1')\ndf = (d / 'Dockerfile').read_text()\ncy = (d / 'compose.yaml').read_text()\nmode = oct(stat.S_IMODE(os.stat(d / 'db_password.secret').st_mode))\nfound = []\nif re.search(r'(ARG|ENV)\\s+(NPM_TOKEN|STRIPE_KEY)', df) and 'COPY .env' in df: found.append('DOCKERFILE_BAKED_SECRET')\nif 'DB_PASSWORD:' in cy and 'secrets:' not in cy: found.append('COMPOSE_ENV_SECRET')\nif mode == '0o644': found.append('HOST_SECRET_MODE_0644')\nprint('INC1_TRIAGE=' + ','.join(found))\"",
+        "verifyCommand": "python3 -c \"import os, pathlib, stat; d = pathlib.Path('/var/tmp/lt_docker_d14_inc1'); assert (d/'Dockerfile').exists() and (d/'compose.yaml').exists() and (d/'db_password.secret').exists(); print('INC1_TRIAGE_READY=MODE_' + oct(stat.S_IMODE(os.stat(d/'db_password.secret').st_mode)))\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`/var/tmp/lt_docker_d14_inc1/` ထဲရှိ `Dockerfile`, `compose.yaml`, နှင့် `db_password.secret` တို့ကို စစ်ဆေးလိုက်လျှင် မည်သည့် Critical secret faults ၃ ခု တွေ့ရှိမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_TRIAGE=DOCKERFILE_BAKED_SECRET,COMPOSE_ENV_SECRET,HOST_SECRET_MODE_0644",
+            "hintMy": "Faults ၃ ခုလုံး (`DOCKERFILE_BAKED_SECRET`, `COMPOSE_ENV_SECRET`, `HOST_SECRET_MODE_0644`) ကို တိကျစွာ ရှာဖွေနိုင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_TRIAGE=DOCKERFILE_BAKED_SECRET,COMPOSE_ENV_SECRET,HOST_SECRET_MODE_0644;exitCode:0",
+          "failHintMy": "`setup` ကို run ပြီး `/var/tmp/lt_docker_d14_inc1/` ဖိုင် ၃ ခုလုံးကို စစ်ဆေးပါ။",
+          "passTraceMy": "Incident #INC-D14-501 ၏ build-time leak, runtime ENV leak နှင့် host `0644` permission leak ၃ ခုလုံးကို တိကျစွာ triage လုပ်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d14-lab2-s1",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d14_inc1/` ထဲရှိ faulty ဖိုင် ၃ ခုလုံးကို Step 2 တွင် ကိုယ်တိုင် remediate လုပ်ပြီး read-only `verifyCommand` ဖြင့် အတည်ပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D14-501 multi-fault secret leak triage)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d14-lab2-s2",
+        "titleMy": "Step 2 (Remediate): BuildKit Mount, Hardened Compose `/run/secrets/*` နှင့် `chmod 0400` ၃ ခုလုံး ပြင်ဆင်အတည်ပြုခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d14_inc1/Dockerfile\n# syntax=docker/dockerfile:1.7\nFROM registry.access.redhat.com/ubi9/nodejs-20-minimal@sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff AS builder\nWORKDIR /src\nCOPY package.json package-lock.json ./\nRUN --mount=type=secret,id=npm_token,target=/run/secrets/npm_token,uid=10001,mode=0400 \\\n    NPM_TOKEN=\"$(cat /run/secrets/npm_token)\" npm ci --omit=dev\nFROM registry.access.redhat.com/ubi9/nodejs-20-minimal@sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff\nWORKDIR /app\nCOPY --from=builder /src/node_modules ./node_modules\nUSER 10001:10001\nENTRYPOINT [\"node\", \"/app/index.js\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_inc1/compose.yaml\nservices:\n  checkout:\n    image: registry.example.internal/checkout@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\n    user: \"10001:10001\"\n    read_only: true\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    environment:\n      DB_PASSWORD_FILE: /run/secrets/db_password\n    secrets:\n      - source: db_password\n        target: /run/secrets/db_password\n        uid: \"10001\"\n        gid: \"10001\"\n        mode: 0400\nsecrets:\n  db_password:\n    file: /var/tmp/lt_docker_d14_inc1/db_password.secret\nEOF\nchmod 0400 /var/tmp/lt_docker_d14_inc1/db_password.secret\npython3 -c \"import os, pathlib, re, stat\nd = pathlib.Path('/var/tmp/lt_docker_d14_inc1')\ndf = (d/'Dockerfile').read_text(); cy = (d/'compose.yaml').read_text()\nmode = stat.S_IMODE(os.stat(d/'db_password.secret').st_mode)\nassert not re.search(r'^\\s*(ARG|ENV)\\s+\\w*(TOKEN|KEY|SECRET|PASS)', df, re.M|re.I)\nassert 'COPY .env' not in df and '--mount=type=secret' in df and re.search(r'^\\s*USER\\s+(?!0\\b|root\\b)\\S+', df, re.M)\nassert 'DB_PASSWORD:' not in cy and 'API_SECRET:' not in cy and 'DB_PASSWORD_FILE:' in cy and '/run/secrets/db_password' in cy and 'secrets:' in cy and 'read_only: true' in cy and 'cap_drop:' in cy and 'no-new-privileges:true' in cy and 'user:' in cy\nassert mode == 0o400\nprint('INC1_SECRET_LEAKS_REMEDIATED_OK')\"",
+        "verifyCommand": "python3 -c \"import os, pathlib, re, stat\nd = pathlib.Path('/var/tmp/lt_docker_d14_inc1')\ndf = (d/'Dockerfile').read_text(); cy = (d/'compose.yaml').read_text()\nmode = stat.S_IMODE(os.stat(d/'db_password.secret').st_mode)\nerrs = []\nif re.search(r'^\\s*(ARG|ENV)\\s+\\w*(TOKEN|KEY|SECRET|PASS)', df, re.M|re.I) or 'COPY .env' in df or '--mount=type=secret' not in df or not re.search(r'^\\s*USER\\s+(?!0\\b|root\\b)\\S+', df, re.M): errs.append('INSECURE_DOCKERFILE')\nif 'DB_PASSWORD:' in cy or 'API_SECRET:' in cy or '/run/secrets/' not in cy or 'secrets:' not in cy or 'DB_PASSWORD_FILE:' not in cy: errs.append('PLAINTEXT_ENV_IN_COMPOSE')\nif 'read_only: true' not in cy or 'cap_drop:' not in cy or 'no-new-privileges:true' not in cy or 'user:' not in cy: errs.append('MISSING_COMPOSE_HARDENING')\nif mode != 0o400: errs.append(f'BAD_SECRET_FILE_MODE:{oct(mode)}')\nprint('FAIL:' + ','.join(errs) if errs else 'INC1_SECRET_LEAKS_REMEDIATED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`Dockerfile` ကို BuildKit `--mount=type=secret` + non-root `USER`, `compose.yaml` ကို `/run/secrets/db_password` + `DB_PASSWORD_FILE` + runtime hardening နှင့် `db_password.secret` ကို `0400` သို့ ပြင်ဆင်ပြီးလျှင် `verifyCommand` သည် မည်သို့ အတည်ပြုမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_SECRET_LEAKS_REMEDIATED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော fault code (`INSECURE_DOCKERFILE`, `PLAINTEXT_ENV_IN_COMPOSE`, `MISSING_COMPOSE_HARDENING`, `BAD_SECRET_FILE_MODE`) များကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_SECRET_LEAKS_REMEDIATED_OK;exitCode:0",
+          "failHintMy": "`Dockerfile` မှ `ARG`/`ENV`/`COPY .env` ဖယ်၍ `RUN --mount=type=secret` + non-root `USER` ထည့်ပါ။ `compose.yaml` မှ plaintext `DB_PASSWORD:`/`API_SECRET:` ဖယ်၍ `secrets:` (`/run/secrets/db_password`), `DB_PASSWORD_FILE`, `user`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true` ထည့်ပါ။ `chmod 0400 /var/tmp/lt_docker_d14_inc1/db_password.secret` လုပ်ပါ။",
+          "passTraceMy": "Build-time secret bake-in, runtime plaintext ENV leak နှင့် world-readable `0644` host secret ၃ ခုလုံးကို အပြီးတိုင် ပိတ်ဆို့နိုင်ပြီ။"
+        },
+        "traceId": "trace-d14-lab2-s2",
+        "animation": {
+          "scene": "PermBits",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d14_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D14-501 end-state remediation & verification)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d14-lab3",
+    "titleMy": "Part 2 (Incident #2): Kubernetes Unencrypted etcd Secrets, Overprivileged RBAC & Root Container Secret Boundary Exposure ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D14-608:** Production Kubernetes security review တွင် `/var/tmp/lt_docker_d14_inc2/` ထဲရှိ cluster secret configuration ၌ Critical faults ၃ ခု တွေ့ရှိရသည်—(1) `encryption-config.json` တွင် `identity: {}` ကို `providers` ၏ ပထမနေရာ၌ ထားမိ၍ Secrets အားလုံး etcd ထဲ base64 plaintext အဖြစ် သိမ်းဆည်းခံနေရခြင်း၊ (2) `secret-rbac.json` တွင် `dev-engineers` group ကို production `secrets` ပေါ်၌ `get`, `list`, `watch`, `create`, `update` အားလုံး ခွင့်ပြုထားခြင်း (write-only မဟုတ်ခြင်း)၊ (3) `workload-pod.json` တွင် `runAsUser: 0`, `runAsNonRoot: false`, `allowPrivilegeEscalation: true` ဖြင့် root run ထားပြီး `DB_PASSWORD` ကို `env` (secretKeyRef) ဖြင့် ပေးထားကာ Secrets Store CSI `tmpfs` volume mount မသုံးထားခြင်း။ Step 1 တွင် diagnose လုပ်ပြီး Step 2 တွင် ဖိုင် ၃ ခုလုံးကို ကိုယ်တိုင် remediate လုပ်ကာ `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.14.4", "D.14.5", "D.14.6", "D.14.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d14-lab3-s1",
+        "titleMy": "Step 1 (Triage): Unencrypted etcd Config, Overprivileged Secret RBAC & Root ENV Pod Faults ၃ ခု စစ်ဆေးဖော်ထုတ်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d14_inc2 && mkdir -p /var/tmp/lt_docker_d14_inc2 && cat <<'EOF' > /var/tmp/lt_docker_d14_inc2/encryption-config.json\n{\n  \"apiVersion\": \"apiserver.config.k8s.io/v1\",\n  \"kind\": \"EncryptionConfiguration\",\n  \"resources\": [\n    {\n      \"resources\": [\"secrets\"],\n      \"providers\": [\n        {\"identity\": {}},\n        {\"kms\": {\"apiVersion\": \"v2\", \"name\": \"prod-kms\", \"endpoint\": \"unix:///var/run/kmsplugin/socket.sock\"}}\n      ]\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_inc2/secret-rbac.json\n{\n  \"roleName\": \"prod-secrets-dev\",\n  \"subject\": \"dev-engineers\",\n  \"resources\": [\"secrets\"],\n  \"verbs\": [\"get\", \"list\", \"watch\", \"create\", \"update\"]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_inc2/workload-pod.json\n{\n  \"name\": \"ledger-api\",\n  \"securityContext\": {\n    \"runAsNonRoot\": false,\n    \"runAsUser\": 0,\n    \"allowPrivilegeEscalation\": true,\n    \"readOnlyRootFilesystem\": false\n  },\n  \"env\": [\n    {\"name\": \"DB_PASSWORD\", \"valueFrom\": {\"secretKeyRef\": {\"name\": \"ledger-db\", \"key\": \"password\"}}}\n  ],\n  \"volumes\": []\n}\nEOF\necho INC2_FAULTS_INJECTED",
+        "command": "python3 -c \"import json, pathlib\nd = pathlib.Path('/var/tmp/lt_docker_d14_inc2')\nenc = json.loads((d/'encryption-config.json').read_text())\nrbac = json.loads((d/'secret-rbac.json').read_text())\npod = json.loads((d/'workload-pod.json').read_text())\nfound = []\nif 'identity' in enc['resources'][0]['providers'][0]: found.append('IDENTITY_FIRST_ETCD')\nif set(rbac['verbs']) & {'get', 'list', 'watch'}: found.append('OVERPRIVILEGED_SECRET_RBAC')\nif pod['securityContext']['runAsUser'] == 0 and any(e['name'] == 'DB_PASSWORD' for e in pod['env']): found.append('ROOT_ENV_SECRET_POD')\nprint('INC2_TRIAGE=' + ','.join(found))\"",
+        "verifyCommand": "python3 -c \"import pathlib; d = pathlib.Path('/var/tmp/lt_docker_d14_inc2'); assert all((d/f).exists() for f in ('encryption-config.json','secret-rbac.json','workload-pod.json')); print('INC2_TRIAGE_READY')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`/var/tmp/lt_docker_d14_inc2/` ထဲရှိ K8s manifest ၃ ခုကို စစ်ဆေးလိုက်လျှင် etcd encryption, human RBAC နှင့် Pod root/ENV delivery တို့တွင် မည်သည့် faults ၃ ခု တွေ့ရှိမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_TRIAGE=IDENTITY_FIRST_ETCD,OVERPRIVILEGED_SECRET_RBAC,ROOT_ENV_SECRET_POD",
+            "hintMy": "Faults ၃ ခုလုံး (`IDENTITY_FIRST_ETCD`, `OVERPRIVILEGED_SECRET_RBAC`, `ROOT_ENV_SECRET_POD`) ကို ဖော်ထုတ်နိုင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_TRIAGE=IDENTITY_FIRST_ETCD,OVERPRIVILEGED_SECRET_RBAC,ROOT_ENV_SECRET_POD;exitCode:0",
+          "failHintMy": "`setup` ကို run ပြီး `/var/tmp/lt_docker_d14_inc2/` ဖိုင် ၃ ခုလုံးကို စစ်ဆေးပါ။",
+          "passTraceMy": "Incident #INC-D14-608 ၏ `identity`-first etcd plaintext bug, `get`/`list`/`watch` RBAC exposure နှင့် root+ENV Pod ၃ ခုလုံးကို တိကျစွာ triage လုပ်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d14-lab3-s1",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d14_inc2/` ထဲရှိ K8s manifests ၃ ခုလုံးကို Step 2 တွင် KMS-first, write-only RBAC, နှင့် non-root Secrets Store CSI `tmpfs` Pod အဖြစ် remediate လုပ်ပြီး `verifyCommand` ဖြင့် အတည်ပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D14-608 K8s secrets & root boundary triage)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d14-lab3-s2",
+        "titleMy": "Step 2 (Remediate): KMS-First etcd Encryption, Write-Only RBAC & Non-Root Secrets Store CSI `tmpfs` Pod ၃ ခုလုံး ပြင်ဆင်အတည်ပြုခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d14_inc2/encryption-config.json\n{\n  \"apiVersion\": \"apiserver.config.k8s.io/v1\",\n  \"kind\": \"EncryptionConfiguration\",\n  \"resources\": [\n    {\n      \"resources\": [\"secrets\"],\n      \"providers\": [\n        {\"kms\": {\"apiVersion\": \"v2\", \"name\": \"prod-kms\", \"endpoint\": \"unix:///var/run/kmsplugin/socket.sock\"}},\n        {\"identity\": {}}\n      ]\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_inc2/secret-rbac.json\n{\n  \"roleName\": \"prod-secrets-write-only\",\n  \"subject\": \"prod-secret-operators\",\n  \"resources\": [\"secrets\"],\n  \"verbs\": [\"create\", \"update\"]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d14_inc2/workload-pod.json\n{\n  \"name\": \"ledger-api\",\n  \"securityContext\": {\n    \"runAsNonRoot\": true,\n    \"runAsUser\": 10001,\n    \"allowPrivilegeEscalation\": false,\n    \"readOnlyRootFilesystem\": true\n  },\n  \"env\": [\n    {\"name\": \"DB_PASSWORD_FILE\", \"value\": \"/mnt/secrets-store/db-password\"}\n  ],\n  \"volumes\": [\n    {\n      \"name\": \"secrets-store-inline\",\n      \"csi\": {\n        \"driver\": \"secrets-store.csi.k8s.io\",\n        \"readOnly\": true,\n        \"volumeAttributes\": {\"secretProviderClass\": \"vault-ledger-db\"}\n      },\n      \"mountPath\": \"/mnt/secrets-store\"\n    }\n  ]\n}\nEOF\npython3 -c \"import json, pathlib\nd = pathlib.Path('/var/tmp/lt_docker_d14_inc2')\nenc = json.loads((d/'encryption-config.json').read_text())\nrbac = json.loads((d/'secret-rbac.json').read_text())\npod = json.loads((d/'workload-pod.json').read_text())\nprovs = enc['resources'][0]['providers']\nsc = pod['securityContext']\nassert 'kms' in provs[0] and provs[0]['kms'].get('apiVersion') == 'v2'\nassert set(rbac['verbs']).issubset({'create', 'update'}) and len(rbac['verbs']) > 0\nassert sc['runAsNonRoot'] is True and sc['runAsUser'] >= 1000 and sc['allowPrivilegeEscalation'] is False and sc['readOnlyRootFilesystem'] is True\nassert not any('secretKeyRef' in e.get('valueFrom', {}) for e in pod['env'])\nassert any(v.get('csi', {}).get('driver') == 'secrets-store.csi.k8s.io' and v.get('csi', {}).get('readOnly') is True for v in pod['volumes'])\nprint('INC2_K8S_SECRETS_HARDENED_OK')\"",
+        "verifyCommand": "python3 -c \"import json, pathlib\nd = pathlib.Path('/var/tmp/lt_docker_d14_inc2')\nenc = json.loads((d/'encryption-config.json').read_text())\nrbac = json.loads((d/'secret-rbac.json').read_text())\npod = json.loads((d/'workload-pod.json').read_text())\nprovs = enc['resources'][0]['providers']; sc = pod.get('securityContext', {}); errs = []\nif 'kms' not in provs[0] or provs[0]['kms'].get('apiVersion') != 'v2': errs.append('ETCD_KMS_V2_NOT_FIRST')\nif set(rbac.get('verbs', [])) & {'get', 'list', 'watch'} or not rbac.get('verbs'): errs.append('RBAC_NOT_WRITE_ONLY')\nif not sc.get('runAsNonRoot') or sc.get('runAsUser', 0) < 1000 or sc.get('allowPrivilegeEscalation') is not False or sc.get('readOnlyRootFilesystem') is not True: errs.append('INSECURE_POD_ROOT_BOUNDARY')\nif any('secretKeyRef' in e.get('valueFrom', {}) for e in pod.get('env', [])): errs.append('SECRET_STILL_IN_ENV')\nif not any(v.get('csi', {}).get('driver') == 'secrets-store.csi.k8s.io' and v.get('csi', {}).get('readOnly') is True for v in pod.get('volumes', [])): errs.append('MISSING_READONLY_CSI_MOUNT')\nprint('FAIL:' + ','.join(errs) if errs else 'INC2_K8S_SECRETS_HARDENED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`encryption-config.json` တွင် `kms` v2 ကို ပထမနေရာတင်၊ `secret-rbac.json` ကို write-only (`create`/`update`) ကန့်သတ်ပြီး `workload-pod.json` ကို non-root + read-only Secrets Store CSI volume သို့ ပြောင်းလိုက်ပါက `verifyCommand` ရလဒ် မည်သို့ ဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_K8S_SECRETS_HARDENED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော errors (`ETCD_KMS_V2_NOT_FIRST`, `RBAC_NOT_WRITE_ONLY`, `INSECURE_POD_ROOT_BOUNDARY`, `SECRET_STILL_IN_ENV`, `MISSING_READONLY_CSI_MOUNT`) များကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_K8S_SECRETS_HARDENED_OK;exitCode:0",
+          "failHintMy": "`encryption-config.json` တွင် `kms` (`apiVersion: \"v2\"`) ကို `providers[0]` ထားပါ။ `secret-rbac.json` မှ `get`, `list`, `watch` ဖယ်၍ `create`, `update` သာ ထားပါ။ `workload-pod.json` တွင် `runAsNonRoot: true`, `runAsUser: 10001`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `secretKeyRef` env ဖယ်၍ `secrets-store.csi.k8s.io` (`readOnly: true`) volume mount ထည့်ပါ။",
+          "passTraceMy": "KMS v2 etcd encryption at rest, write-only secret RBAC နှင့် non-root Secrets Store CSI `tmpfs` delivery အားလုံး အောင်မြင်စွာ hardening ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d14-lab3-s2",
+        "animation": {
+          "scene": "UidSwitching",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d14_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D14-608 K8s secrets & root boundary remediation)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

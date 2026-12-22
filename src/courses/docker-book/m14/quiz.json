@@ -1,0 +1,224 @@
+[
+  {
+    "id": "QD14.1",
+    "type": "mcq",
+    "conceptIds": [
+      "docker.secrets.properties-lifecycle"
+    ],
+    "sectionRef": "D.14.1",
+    "promptMy": "Developer တစ်ဦးက 'Database password ကို AES-256 ဖြင့် encrypt လုပ်ပြီး container image ထဲ ထည့်ပေးလိုက်လျှင် image ကို registry မှ pull လုပ်သူများ မဖတ်နိုင်တော့၍ secret delivery ပြဿနာ ပြေလည်သွားပြီ' ဟု အကြံပြုသည်။ ဤအယူအဆ ဘာကြောင့် fundamentally မပြေလည်သနည်း။",
+    "options": [
+      "Container က ထို encrypted password ကို ပြန်ဖြည်ရန် decryption key လိုအပ်ပြီး ထို key ကိုယ်တိုင်သည် နောက်ထပ် secret ('Secret Zero') ဖြစ်နေသည့်အပြင် secret ကို rotate လုပ်တိုင်း image rebuild လုပ်နေရမည့် lifecycle coupling ပါ ဖြစ်ပွားစေသောကြောင့် ဖြစ်သည်",
+      "AES-256 encryption သည် Linux container filesystems များပေါ်တွင် CPU hardware instruction မရှိဘဲ အလုပ်မလုပ်နိုင်သောကြောင့် ဖြစ်သည်",
+      "Container image config JSON သည် encrypted binary bytes များကို သိမ်းဆည်းခွင့် မပြုဘဲ plain ASCII စာသားသာ လက်ခံသောကြောင့် ဖြစ်သည်",
+      "Database password ကို image ထဲ encrypt လုပ်ထည့်ထားလျှင် Docker daemon က container ကို start လုပ်ပေးမည် မဟုတ်သောကြောင့် ဖြစ်သည်"
+    ],
+    "answer": "Container က ထို encrypted password ကို ပြန်ဖြည်ရန် decryption key လိုအပ်ပြီး ထို key ကိုယ်တိုင်သည် နောက်ထပ် secret ('Secret Zero') ဖြစ်နေသည့်အပြင် secret ကို rotate လုပ်တိုင်း image rebuild လုပ်နေရမည့် lifecycle coupling ပါ ဖြစ်ပွားစေသောကြောင့် ဖြစ်သည်",
+    "explainMy": "*Container Security* Chapter 14.1 တွင် ရှင်းပြထားသည့်အတိုင်း secret ကို encrypt လုပ်ရုံဖြင့် ပြဿနာမပြီးဆုံးပါ—container ဆီသို့ decryption key ကို ဘယ်လိုလုံခြုံစွာ ပေးမည်နည်းဟူသော recursive bootstrapping ('Secret Zero') ပြဿနာ ထပ်ပေါ်လာသည်။ ထို့အပြင် secret lifecycle ကို image build lifecycle နှင့် ခွဲထားရမည်ဖြစ်ပြီး OIDC/SPIFFE workload identity ဖြင့် runtime ကျမှ secret manager မှ ရယူသင့်သည်။",
+    "distractorWhyMy": {
+      "AES-256 encryption သည် Linux container filesystems များပေါ်တွင် CPU hardware instruction မရှိဘဲ အလုပ်မလုပ်နိုင်သောကြောင့် ဖြစ်သည်": "AES-256 သည် software fallback ဖြင့်ဖြစ်စေ AES-NI ဖြင့်ဖြစ်စေ Linux container တိုင်းတွင် ပုံမှန်အလုပ်လုပ်သည်—ပြဿနာမှာ key distribution (Secret Zero) နှင့် lifecycle coupling ဖြစ်သည်။",
+      "Container image config JSON သည် encrypted binary bytes များကို သိမ်းဆည်းခွင့် မပြုဘဲ plain ASCII စာသားသာ လက်ခံသောကြောင့် ဖြစ်သည်": "Encrypted data ကို base64/hex ဖြင့် file သို့မဟုတ် config ထဲ ထည့်၍ရသော်လည်း decryption key ကို ဘယ်လိုပေးမည်နည်းဟူသော ပြဿနာ မပြေလည်ပါ။",
+      "Database password ကို image ထဲ encrypt လုပ်ထည့်ထားလျှင် Docker daemon က container ကို start လုပ်ပေးမည် မဟုတ်သောကြောင့် ဖြစ်သည်": "Docker/Podman သည် image ထဲရှိ encrypted files များကို မတားဆီးပါ—security flaw သာ ဖြစ်သည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QD14.2",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "docker.images.layers-whiteout-secrets",
+      "docker.build.buildkit-secrets"
+    ],
+    "sectionRef": "D.14.2",
+    "promptMy": "အောက်ပါ Dockerfile ကို build လုပ်ပြီးနောက် private registry သို့ push လုပ်ရန် ပြင်ဆင်ထားသည်။ `RUN rm -f /root/.npmrc` ပါနေသည့်တိုင် **secret ပေါက်ကြားမှု (critical vulnerability)** ဖြစ်စေမည့် အကြောင်းရင်းအမှန်ကို ရွေးချယ်ပါ-\n\n```dockerfile\nFROM node:20-slim\nARG NPM_TOKEN\nCOPY .npmrc /root/.npmrc\nRUN npm ci --omit=dev\nRUN rm -f /root/.npmrc\nENV APP_ENV=production\nCMD [\"node\", \"server.js\"]\n```",
+    "options": [
+      "`COPY .npmrc` သည် immutable image layer တစ်ခုအဖြစ် သိမ်းဆည်းသွားပြီး နောက် layer ၏ `RUN rm -f /root/.npmrc` သည် OverlayFS whiteout marker သာ ထပ်ထည့်ပေးသဖြင့် `.npmrc` သည် အောက် layer blob ထဲ၌ ကျန်နေကာ `ARG NPM_TOKEN` သည်လည်း `history --no-trunc` တွင် ပေါ်နေနိုင်သည်—BuildKit `RUN --mount=type=secret` ကိုသာ သုံးရမည်",
+      "`RUN rm -f /root/.npmrc` သည် build ပြီးသည်နှင့် အောက် layer ထဲမှ `.npmrc` ကို အပြီးတိုင် ဖျက်ပေးသော်လည်း `ENV APP_ENV=production` ကြောင့် secret ပေါက်ကြားသွားခြင်း ဖြစ်သည်",
+      "`CMD [\"node\", \"server.js\"]` ကို exec form သုံးထားသဖြင့် `/root/.npmrc` ကို runtime တွင် အလိုအလျောက် ပြန်ဖန်တီးပေးခြင်း ဖြစ်သည်",
+      "Docker/Podman build တွင် `ARG` များကို RAM ထဲ၌သာ ကိုင်ထားပြီး image metadata ထဲ မည်သည့်အခါမျှ မသိမ်းသဖြင့် ဤ Dockerfile တွင် secret leak လုံးဝမရှိပါ"
+    ],
+    "answer": "`COPY .npmrc` သည် immutable image layer တစ်ခုအဖြစ် သိမ်းဆည်းသွားပြီး နောက် layer ၏ `RUN rm -f /root/.npmrc` သည် OverlayFS whiteout marker သာ ထပ်ထည့်ပေးသဖြင့် `.npmrc` သည် အောက် layer blob ထဲ၌ ကျန်နေကာ `ARG NPM_TOKEN` သည်လည်း `history --no-trunc` တွင် ပေါ်နေနိုင်သည်—BuildKit `RUN --mount=type=secret` ကိုသာ သုံးရမည်",
+    "explainMy": "Container image layers များသည် immutable ဖြစ်၍ `COPY .npmrc` layer ထဲ ဝင်သွားပြီးသော secret ကို နောက် `RUN rm` layer ဖြင့် ဖျက်၍မရပါ—OverlayFS whiteout (`.wh..npmrc`) သာ ထည့်သွားပြီး image tarball ကို ဖြည်ကြည့်သူတိုင်း `.npmrc` ကို ပြန်ဖတ်နိုင်သည်။ ထို့အပြင် `ARG` တန်ဖိုးများသည် `docker/podman history --no-trunc` တွင် ပေါ်တတ်၍ build-time credentials အတွက် `RUN --mount=type=secret` ကိုသာ အမြဲသုံးရမည်။",
+    "distractorWhyMy": {
+      "`RUN rm -f /root/.npmrc` သည် build ပြီးသည်နှင့် အောက် layer ထဲမှ `.npmrc` ကို အပြီးတိုင် ဖျက်ပေးသော်လည်း `ENV APP_ENV=production` ကြောင့် secret ပေါက်ကြားသွားခြင်း ဖြစ်သည်": "`RUN rm` သည် အောက် layer blob ကို မဖျက်နိုင်ဘဲ whiteout သာ ထည့်သည်၊ `ENV APP_ENV=production` သည် non-secret config သာ ဖြစ်သည်။",
+      "`CMD [\"node\", \"server.js\"]` ကို exec form သုံးထားသဖြင့် `/root/.npmrc` ကို runtime တွင် အလိုအလျောက် ပြန်ဖန်တီးပေးခြင်း ဖြစ်သည်": "Exec form `CMD` သည် PID 1 signal handling အတွက်သာ ဖြစ်ပြီး ဖျက်ထားသော ဖိုင်ကို ပြန်မဖန်တီးပါ။",
+      "Docker/Podman build တွင် `ARG` များကို RAM ထဲ၌သာ ကိုင်ထားပြီး image metadata ထဲ မည်သည့်အခါမျှ မသိမ်းသဖြင့် ဤ Dockerfile တွင် secret leak လုံးဝမရှိပါ": "`ARG` သည် image build history (`history --no-trunc`) တွင် ပေါ်နိုင်ပြီး `COPY .npmrc` layer သည်လည်း image ထဲ အပြီးကျန်နေသည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QD14.3",
+    "type": "output-interpret",
+    "conceptIds": [
+      "docker.secrets.env-vs-tmpfs"
+    ],
+    "sectionRef": "D.14.2",
+    "promptMy": "Production container တစ်ခုကို `-e DB_PASS=...` ဖြင့် စတင်ပြီးနောက် အောက်ပါ outputs ၂ ခု ရရှိသည်-\n\n```\n$ podman container inspect --format '{{.Config.Env}}' 13bcf\n[DB_PASS=ProdSecret#2026 PATH=/usr/local/sbin:/usr/local/bin:/usr/bin]\n\n$ tr '\\0' '\\n' < /proc/17322/environ | grep DB_PASS\nDB_PASS=ProdSecret#2026\n```\n\nဤ output နှင့် Linux process mechanics အရ runtime environment variables (`-e`) ဖြင့် secret ပေးခြင်း၏ **အဓိက အားနည်းချက်များ** ကို အမှန်ကန်ဆုံး ဖော်ပြထားသည်မှာ အဘယ်နည်း။",
+    "options": [
+      "Container metadata ဖတ်ခွင့် (`inspect`) ရှိသူများ၊ host ပေါ်မှ `/proc/<pid>/environ` ဖတ်နိုင်သူများ၊ crash dump logs ကြည့်သူများနှင့် child processes များအားလုံး secret ကို မြင်နိုင်သည့်အပြင် process စတင်ပြီးနောက် အပြင်မှ live rotate လုပ်၍ မရဘဲ container restart ချရမည်",
+      "`podman container inspect` တွင် `DB_PASS` ပေါ်နေခြင်းမှာ container ကို `--read-only` မထည့်ထား၍သာ ဖြစ်ပြီး `--read-only` ထည့်လိုက်လျှင် `Config.Env` မှ ပျောက်သွားမည်",
+      "Environment variable ကို host ပေါ်မှ `export DB_PASS=newpass` လုပ်လိုက်ရုံဖြင့် run နေသော PID `17322` ထဲသို့ restart မလိုဘဲ အလိုအလျောက် rotate ဖြစ်သွားမည်",
+      "`/proc/17322/environ` သည် container စတင်ချိန် ၁၀ စက္ကန့်အတွင်းသာ ရှိနေပြီး နောက်ပိုင်းတွင် Linux kernel က အလိုအလျောက် ဖျက်ပေးသည်"
+    ],
+    "answer": "Container metadata ဖတ်ခွင့် (`inspect`) ရှိသူများ၊ host ပေါ်မှ `/proc/<pid>/environ` ဖတ်နိုင်သူများ၊ crash dump logs ကြည့်သူများနှင့် child processes များအားလုံး secret ကို မြင်နိုင်သည့်အပြင် process စတင်ပြီးနောက် အပြင်မှ live rotate လုပ်၍ မရဘဲ container restart ချရမည်",
+    "explainMy": "Runtime `-e` environment variables များသည် `docker/podman inspect`, `/proc/<pid>/environ`, unhandled exception crash dumps နှင့် child process inheritance တို့မှတစ်ဆင့် ပေါက်ကြားနိုင်သည်။ ထို့အပြင် Linux တွင် process environment block ကို process စတင်ချိန် (`execve`) တစ်ကြိမ်တည်းသာ တည်ဆောက်သဖြင့် အပြင်မှ live rotate လုပ်မရဘဲ container restart လိုအပ်သည်။",
+    "distractorWhyMy": {
+      "`podman container inspect` တွင် `DB_PASS` ပေါ်နေခြင်းမှာ container ကို `--read-only` မထည့်ထား၍သာ ဖြစ်ပြီး `--read-only` ထည့်လိုက်လျှင် `Config.Env` မှ ပျောက်သွားမည်": "`--read-only` သည် root filesystem ရေးခွင့်ကိုသာ ပိတ်ပြီး `Config.Env` metadata သို့မဟုတ် `/proc/<pid>/environ` ကို မဖုံးကွယ်ပါ။",
+      "Environment variable ကို host ပေါ်မှ `export DB_PASS=newpass` လုပ်လိုက်ရုံဖြင့် run နေသော PID `17322` ထဲသို့ restart မလိုဘဲ အလိုအလျောက် rotate ဖြစ်သွားမည်": "Host shell တွင် `export` လုပ်ခြင်းသည် လက်ရှိ run နေပြီးသား process ၏ environment block ကို လုံးဝ မပြောင်းလဲနိုင်ပါ။",
+      "`/proc/17322/environ` သည် container စတင်ချိန် ၁၀ စက္ကန့်အတွင်းသာ ရှိနေပြီး နောက်ပိုင်းတွင် Linux kernel က အလိုအလျောက် ဖျက်ပေးသည်": "Process အသက်ရှင်နေသရွေ့ `/proc/<pid>/environ` သည် kernel တွင် အမြဲရှိနေသည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QD14.4",
+    "type": "command-fill",
+    "conceptIds": [
+      "docker.build.buildkit-secrets"
+    ],
+    "sectionRef": "D.14.3",
+    "promptMy": "Dockerfile build အဆင့်တွင် `npm_token` secret ကို image layer နှင့် `history` ထဲ လုံးဝမကျန်စေဘဲ `/run/secrets/npm_token` တွင် ခေတ္တ mount လုပ်သုံးမည့် BuildKit `RUN` flag ကို ဖြည့်ပါ- `RUN ______ NPM_TOKEN=\"$(cat /run/secrets/npm_token)\" npm ci`",
+    "answer": "--mount=type=secret,id=npm_token,target=/run/secrets/npm_token",
+    "acceptableAnswers": [
+      "--mount=type=secret,id=npm_token,target=/run/secrets/npm_token",
+      "--mount=type=secret,id=npm_token",
+      "--mount=type=secret,id=npm_token,dst=/run/secrets/npm_token",
+      "--mount=type=secret,id=npm_token,destination=/run/secrets/npm_token"
+    ],
+    "explainMy": "BuildKit နှင့် Podman build တွင် `RUN --mount=type=secret,id=npm_token,target=/run/secrets/npm_token` (default target မှာ `/run/secrets/<id>` ဖြစ်၍ `id=npm_token` ချည်းလည်း ရသည်) ကို သုံးခြင်းဖြင့် ထို `RUN` အဆင့်တစ်ခုတည်းအတွက်သာ secret ဖိုင်ကို mount ပေးပြီး layer commit မလုပ်မီ unmount ပြုလုပ်ပေးသည်။",
+    "difficulty": "core"
+  },
+  {
+    "id": "QD14.5",
+    "type": "mcq",
+    "conceptIds": [
+      "docker.compose.secrets",
+      "docker.secrets.env-vs-tmpfs"
+    ],
+    "sectionRef": "D.14.3",
+    "promptMy": "Container ထဲသို့ runtime secrets ပေးပို့ရာတွင် RAM-backed `tmpfs` mounted file (`/run/secrets/db_password`, `mode 0400`, non-root owner) ကို အသုံးပြုခြင်းသည် environment variables (`-e`) နှင့် host disk bind mount နှစ်ခုလုံးထက် ဘာကြောင့် ပိုမိုကောင်းမွန်သနည်း။",
+    "options": [
+      "Secret ကို unencrypted disk ပေါ် မရေးဘဲ RAM ထဲ၌သာ ကိုင်ထားနိုင်ပြီး (`noswap`/swap ပိတ်ထားလျှင်)၊ `inspect '{{.Config.Env}}'` နှင့် env crash dumps တွင် မပေါ်ဘဲ၊ Linux `inotify` ဖြင့် container restart မလိုဘဲ live rotate လုပ်နိုင်သောကြောင့် ဖြစ်သည်",
+      "`tmpfs` ပေါ်တွင် ထားသော ဖိုင်များကို host `root` user ကိုယ်တိုင်ကပင် `mount -t tmpfs` ဖြင့် လုံးဝ မြင်နိုင်/ဖတ်နိုင်ခြင်း မရှိသောကြောင့် ဖြစ်သည်",
+      "`tmpfs` mount သည် container စက်ပိတ်ပြီးနောက်ပင် SSD ပေါ်တွင် အလိုအလျောက် encrypted backup ကျန်ခဲ့စေသောကြောင့် ဖြစ်သည်",
+      "`/run/secrets/*` ဖိုင်များကို container ထဲရှိ မည်သည့် UID မဆို `0400` permission မလိုဘဲ အမြဲ ဖတ်နိုင်သောကြောင့် ဖြစ်သည်"
+    ],
+    "answer": "Secret ကို unencrypted disk ပေါ် မရေးဘဲ RAM ထဲ၌သာ ကိုင်ထားနိုင်ပြီး (`noswap`/swap ပိတ်ထားလျှင်)၊ `inspect '{{.Config.Env}}'` နှင့် env crash dumps တွင် မပေါ်ဘဲ၊ Linux `inotify` ဖြင့် container restart မလိုဘဲ live rotate လုပ်နိုင်သောကြောင့် ဖြစ်သည်",
+    "explainMy": "In-memory `tmpfs` secret files များသည် disk persistence ကို ရှောင်ရှားနိုင်ပြီး (`noswap`/disabled swap ဖြင့်)၊ `Config.Env` / crash env dumps / child inheritance leak များကို ပိတ်ဆို့ကာ host/orchestrator ဘက်မှ atomic update လုပ်ချိန်တွင် Linux `inotify` event မှတစ်ဆင့် container restart မလိုဘဲ live secret rotation ကို ပံ့ပိုးပေးသည်။",
+    "distractorWhyMy": {
+      "`tmpfs` ပေါ်တွင် ထားသော ဖိုင်များကို host `root` user ကိုယ်တိုင်ကပင် `mount -t tmpfs` ဖြင့် လုံးဝ မြင်နိုင်/ဖတ်နိုင်ခြင်း မရှိသောကြောင့် ဖြစ်သည်": "Chapter 14.4 တွင် သက်သေပြထားသည့်အတိုင်း host `root` သည် `sudo mount -t tmpfs` ဖြင့် mounted secret directory ကို ရှာပြီး plaintext ဖတ်နိုင်သည်။",
+      "`tmpfs` mount သည် container စက်ပိတ်ပြီးနောက်ပင် SSD ပေါ်တွင် အလိုအလျောက် encrypted backup ကျန်ခဲ့စေသောကြောင့် ဖြစ်သည်": "`tmpfs` သည် volatile RAM filesystem ဖြစ်ပြီး container ရပ်ခြင်း/စက်ပိတ်ခြင်းနှင့်အတူ ပျောက်ကွယ်သွားသည်။",
+      "`/run/secrets/*` ဖိုင်များကို container ထဲရှိ မည်သည့် UID မဆို `0400` permission မလိုဘဲ အမြဲ ဖတ်နိုင်သောကြောင့် ဖြစ်သည်": "DAC permissions များသည် `tmpfs` တွင်လည်း ပုံမှန်အလုပ်လုပ်၍ app UID (`10001:10001`) နှင့် `mode: 0400` ကို တိကျစွာ ကိုက်ညီအောင် သတ်မှတ်ရသည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QD14.6",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "docker.secrets.k8s-etcd-encryption"
+    ],
+    "sectionRef": "D.14.4",
+    "promptMy": "Kubernetes security audit တစ်ခုတွင် production cluster ၏ API Server `EncryptionConfiguration` နှင့် developer RBAC policy ကို အောက်ပါအတိုင်း တွေ့ရှိရသည်။ **Production secrets များ etcd ထဲ plaintext အဖြစ် ကျန်နေပြီး human operators များ ဖတ်ယူနိုင်စေမည့် critical bugs ၂ ခု** ကို ရွေးချယ်ပါ-\n\n```yaml\napiVersion: apiserver.config.k8s.io/v1\nkind: EncryptionConfiguration\nresources:\n  - resources: [secrets]\n    providers:\n      - identity: {}\n      - kms:\n          apiVersion: v2\n          name: aws-kms\n          endpoint: unix:///var/run/kmsplugin/socket.sock\n# RBAC Role for dev-team:\n# resources: [\"secrets\"], verbs: [\"get\", \"list\", \"watch\", \"create\", \"update\"]\n```",
+    "options": [
+      "`providers:` list တွင် `identity: {}` ကို ပထမနေရာ၌ မှားထားမိသဖြင့် API Server က အသစ်ရေးသမျှ Secrets များကို KMS ဖြင့် encrypt မလုပ်ဘဲ base64 plaintext အဖြစ် etcd ထဲ သိမ်းနေခြင်းနှင့်၊ `dev-team` RBAC တွင် `get`/`list`/`watch` ခွင့်ပြုထား၍ write-only မဖြစ်ဘဲ secrets အားလုံး ဖတ်နိုင်နေခြင်း",
+      "`kms:` provider တွင် `apiVersion: v2` သုံးထား၍ deprecated ဖြစ်နေခြင်းနှင့် `resources: [secrets]` နေရာတွင် `configmaps` မပါသဖြင့် encryption အလုပ်မလုပ်ခြင်း",
+      "`identity: {}` သည် AES-256-GCM encryption ဖြစ်သဖြင့် လုံခြုံသော်လည်း RBAC တွင် `delete` verb မပါ၍ rotation လုပ်မရခြင်း",
+      "Kubernetes Secrets များသည် base64 ဖြင့် အလိုအလျောက် encrypted ဖြစ်ပြီးသားဖြစ်၍ `EncryptionConfiguration` ဖိုင်တစ်ခုလုံး မလိုအပ်ခြင်း"
+    ],
+    "answer": "`providers:` list တွင် `identity: {}` ကို ပထမနေရာ၌ မှားထားမိသဖြင့် API Server က အသစ်ရေးသမျှ Secrets များကို KMS ဖြင့် encrypt မလုပ်ဘဲ base64 plaintext အဖြစ် etcd ထဲ သိမ်းနေခြင်းနှင့်၊ `dev-team` RBAC တွင် `get`/`list`/`watch` ခွင့်ပြုထား၍ write-only မဖြစ်ဘဲ secrets အားလုံး ဖတ်နိုင်နေခြင်း",
+    "explainMy": "Kubernetes `EncryptionConfiguration` တွင် **ပထမဆုံး provider** ကိုသာ write/encrypt အတွက် သုံးပြီး ကျန် entries များကို decrypt အတွက်သာ သုံးသည်။ ထို့ကြောင့် `identity: {}` (plaintext) ကို ပထမနေရာထားလျှင် encryption တစ်ခုလုံး တိတ်တဆိတ် ပိတ်နေမည်။ `kms` v2 ကို ပထမနေရာတင်ပြီး human RBAC မှ `get`/`list`/`watch` ကို ဖယ်၍ write-only (`create`/`update`) သို့ ကန့်သတ်ရမည်။",
+    "distractorWhyMy": {
+      "`kms:` provider တွင် `apiVersion: v2` သုံးထား၍ deprecated ဖြစ်နေခြင်းနှင့် `resources: [secrets]` နေရာတွင် `configmaps` မပါသဖြင့် encryption အလုပ်မလုပ်ခြင်း": "KMS `v2` သည် modern recommended API ဖြစ်ပြီး (v1 ကသာ deprecated) `secrets` တစ်ခုတည်းကို encrypt လုပ်ရန် `configmaps` ထည့်စရာမလိုပါ။",
+      "`identity: {}` သည် AES-256-GCM encryption ဖြစ်သဖြင့် လုံခြုံသော်လည်း RBAC တွင် `delete` verb မပါ၍ rotation လုပ်မရခြင်း": "`identity: {}` သည် encryption လုံးဝမလုပ်သော no-op (plaintext) provider ဖြစ်သည်။",
+      "Kubernetes Secrets များသည် base64 ဖြင့် အလိုအလျောက် encrypted ဖြစ်ပြီးသားဖြစ်၍ `EncryptionConfiguration` ဖိုင်တစ်ခုလုံး မလိုအပ်ခြင်း": "Base64 သည် reversible encoding သာဖြစ်ပြီး encryption မဟုတ်ပါ (`base64 -d` ဖြင့် ၁ စက္ကန့်အတွင်း ပြန်ဖတ်နိုင်သည်)။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QD14.7",
+    "type": "mcq",
+    "conceptIds": [
+      "docker.secrets.k8s-etcd-encryption"
+    ],
+    "sectionRef": "D.14.4",
+    "promptMy": "Multi-master (HA) Kubernetes cluster တစ်ခုတွင် etcd Secrets များအတွက် `EncryptionConfiguration` key ကို `key1` မှ `key2` သို့ downtime မရှိဘဲ rotate လုပ်ရာတွင်၊ **ဘာကြောင့် `key2` ကို ပထမဆုံး entry အဖြစ် တန်းမထည့်ဘဲ ဒုတိယနေရာ (`[key1, key2]`) တွင် အရင်ထည့်ပြီး API Servers အားလုံးကို ပထမအကြိမ် restart လုပ်ရသနည်း**။",
+    "options": [
+      "HA cluster ရှိ API Server တစ်လုံးက `key2` ဖြင့် Secret အသစ် စတင် encrypt ရေးလိုက်ချိန်တွင် ကျန် API Servers များက `key2` ကို မသိသေး၍ decrypt ဖတ်မရဘဲ cluster outage ဖြစ်မည့် race condition ကို ကာကွယ်ရန် ဖြစ်သည်",
+      "Kubernetes API Server သည် `EncryptionConfiguration` ထဲတွင် keys ၂ ခု အနည်းဆုံး မပါလျှင် boot တက်၍ မရသောကြောင့် ဖြစ်သည်",
+      "ဒုတိယနေရာတွင် ထားမှသာ etcd က ရှိပြီးသား Secrets အားလုံးကို အလိုအလျောက် `key2` ဖြင့် background re-encrypt လုပ်ပေးသောကြောင့် ဖြစ်သည်",
+      "`key2` ကို ပထမနေရာ တန်းထည့်လိုက်လျှင် API Server က `key1` ဖြင့် သိမ်းထားသော Secrets အားလုံးကို ချက်ချင်း ဖျက်ပစ်သောကြောင့် ဖြစ်သည်"
+    ],
+    "answer": "HA cluster ရှိ API Server တစ်လုံးက `key2` ဖြင့် Secret အသစ် စတင် encrypt ရေးလိုက်ချိန်တွင် ကျန် API Servers များက `key2` ကို မသိသေး၍ decrypt ဖတ်မရဘဲ cluster outage ဖြစ်မည့် race condition ကို ကာကွယ်ရန် ဖြစ်သည်",
+    "explainMy": "*Container Security* Chapter 14 (p. 226) ၏ 6-step rotation အတိုင်း Step 1–2 တွင် `key2` ကို ဒုတိယနေရာထည့်၍ API Servers အားလုံး restart လုပ်ခြင်းဖြင့် server တိုင်း `key2` ကို decrypt လုပ်တတ်သွားစေသည်။ ထို့နောက်မှ Step 3–4 တွင် `[key2, key1]` သို့ နေရာလဲ restart လုပ်ပြီး Step 5 တွင် Secrets အားလုံး re-encrypt လုပ်ကာ Step 6 တွင် `key1` ကို ဖယ်ရှားရသည်။",
+    "distractorWhyMy": {
+      "Kubernetes API Server သည် `EncryptionConfiguration` ထဲတွင် keys ၂ ခု အနည်းဆုံး မပါလျှင် boot တက်၍ မရသောကြောင့် ဖြစ်သည်": "API Server သည် single active provider key ဖြင့် ပုံမှန် boot တက်နိုင်သည်—2-key overlap သည် zero-downtime rotation အတွက်သာ လိုအပ်သည်။",
+      "ဒုတိယနေရာတွင် ထားမှသာ etcd က ရှိပြီးသား Secrets အားလုံးကို အလိုအလျောက် `key2` ဖြင့် background re-encrypt လုပ်ပေးသောကြောင့် ဖြစ်သည်": "etcd သည် ရှိပြီးသား secrets ကို အလိုအလျောက် re-encrypt မလုပ်ပါ—Step 5 (`kubectl get secrets -A -o json | kubectl replace -f -`) ကို လက်တွေ့ run ပေးရသည်။",
+      "`key2` ကို ပထမနေရာ တန်းထည့်လိုက်လျှင် API Server က `key1` ဖြင့် သိမ်းထားသော Secrets အားလုံးကို ချက်ချင်း ဖျက်ပစ်သောကြောင့် ဖြစ်သည်": "API Server သည် secrets ကို မဖျက်ပါ—`key2` မသိသေးသော peer API Servers များက decrypt ဖတ်မရဘဲ error တက်ခြင်းသာ ဖြစ်သည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QD14.8",
+    "type": "mcq",
+    "conceptIds": [
+      "docker.secrets.csi-vs-eso",
+      "docker.secrets.k8s-etcd-encryption"
+    ],
+    "sectionRef": "D.14.5",
+    "promptMy": "Security compliance မူဝါဒအရ production database credentials များကို HashiCorp Vault ထဲ၌သာ သိမ်းဆည်းရမည်ဖြစ်ပြီး **Kubernetes etcd database ထဲသို့ လုံးဝ (even encrypted) မရောက်စေရ** ဟု သတ်မှတ်ထားသည်။ မည်သည့် Kubernetes integration architecture ကို ရွေးချယ်ရမည်နည်း၊ နှင့် မည်သည့် option ကို ရှောင်ကြဉ်ရမည်နည်း။",
+    "options": [
+      "**Secrets Store CSI Driver** ကို သုံး၍ Vault မှ Pod ၏ in-memory `tmpfs` volume ထဲ တိုက်ရိုက် mount လုပ်ရမည်ဖြစ်ပြီး၊ optional `secretObjects` (native K8s Secret sync) ကို မဖွင့်ဘဲ ရှောင်ကြဉ်ရမည်",
+      "**External Secrets Operator (ESO)** ကို သုံးရမည်—ESO သည် Vault မှ secrets များကို Kubernetes etcd ထဲ လုံးဝ မသိမ်းဘဲ Pod memory ထဲ တိုက်ရိုက်ထည့်ပေးသောကြောင့် ဖြစ်သည်",
+      "**Secrets Store CSI Driver** တွင် `secretObjects` sync ကို ဖွင့်ထားမှသာ etcd ထဲ secret မရောက်အောင် တားဆီးနိုင်မည်",
+      "Native Kubernetes `Secret` ကို `envFrom` ဖြင့် သုံးလိုက်လျှင် etcd ထဲ မသိမ်းဘဲ kubelet RAM ထဲ၌သာ သိမ်းပေးမည်"
+    ],
+    "answer": "**Secrets Store CSI Driver** ကို သုံး၍ Vault မှ Pod ၏ in-memory `tmpfs` volume ထဲ တိုက်ရိုက် mount လုပ်ရမည်ဖြစ်ပြီး၊ optional `secretObjects` (native K8s Secret sync) ကို မဖွင့်ဘဲ ရှောင်ကြဉ်ရမည်",
+    "explainMy": "*Container Security* Chapter 14 (p. 225) တွင် နှိုင်းယှဉ်ထားသည့်အတိုင်း Secrets Store CSI Driver သည် external store မှ Pod `tmpfs` volume ထဲ တိုက်ရိုက် mount ပေး၍ etcd ထဲ လုံးဝမရောက်စေပါ (သို့သော် `secretObjects` sync ဖွင့်လိုက်လျှင် native K8s Secret အဖြစ် etcd ထဲ ပြန်ရောက်သွားမည်)။ External Secrets Operator (ESO) သည် native K8s Secret အဖြစ် sync လုပ်ပေး၍ app ပြင်စရာမလိုသော်လည်း etcd ထဲတွင် သိမ်းဆည်းခံရသည်။",
+    "distractorWhyMy": {
+      "**External Secrets Operator (ESO)** ကို သုံးရမည်—ESO သည် Vault မှ secrets များကို Kubernetes etcd ထဲ လုံးဝ မသိမ်းဘဲ Pod memory ထဲ တိုက်ရိုက်ထည့်ပေးသောကြောင့် ဖြစ်သည်": "ပြောင်းပြန်ဖြစ်နေသည်—ESO သည် external secrets များကို native Kubernetes `Secret` resources များအဖြစ် sync လုပ်ပေးသဖြင့် etcd ထဲ သိမ်းဆည်းခံရသည်။",
+      "**Secrets Store CSI Driver** တွင် `secretObjects` sync ကို ဖွင့်ထားမှသာ etcd ထဲ secret မရောက်အောင် တားဆီးနိုင်မည်": "`secretObjects` sync ကို ဖွင့်ခြင်းသည် native K8s `Secret` ဖန်တီး၍ etcd ထဲ သိမ်းလိုက်ခြင်းဖြစ်သဖြင့် CSI Driver ၏ etcd-free အားသာချက်ကို ပယ်ဖျက်လိုက်သည်။",
+      "Native Kubernetes `Secret` ကို `envFrom` ဖြင့် သုံးလိုက်လျှင် etcd ထဲ မသိမ်းဘဲ kubelet RAM ထဲ၌သာ သိမ်းပေးမည်": "Native Kubernetes `Secret` object တိုင်းသည် Kubernetes API resource ဖြစ်၍ etcd ထဲတွင် သိမ်းဆည်းခံရသည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QD14.9",
+    "type": "output-interpret",
+    "conceptIds": [
+      "docker.secrets.root-access-boundary",
+      "docker.breakout.root-default-override"
+    ],
+    "sectionRef": "D.14.6",
+    "promptMy": "Kubernetes worker node တစ်ခုပေါ်တွင် host `root` access ရရှိသွားသော attacker တစ်ဦးက အောက်ပါ commands များ run လိုက်ရာ Pod ၏ TLS certificate နှင့် token ကို ချက်ချင်း ဖတ်ယူသွားနိုင်သည်-\n\n```\n$ sudo mount -t tmpfs\ntmpfs on /var/lib/kubelet/pods/691c...5f8a/volumes/kubernetes.io~projected/kube-api-access-lbgtt type tmpfs (rw,relatime,noswap)\n$ sudo cat /var/lib/kubelet/pods/691c...5f8a/volumes/kubernetes.io~projected/kube-api-access-lbgtt/token\neyJhbGciOiJSUzI1NiIsImtpZCI6...\n```\n\nဤသက်သေအရ **container secret security နှင့် container root (`UID 0`) တို့၏ ဆက်စပ်မှု** ကို အမှန်ကန်ဆုံး ကောက်ချက်ချထားသည်မှာ အဘယ်နည်း။",
+    "options": [
+      "Secret ကို RAM-backed `tmpfs` ဖိုင်အဖြစ် mount ထားသည့်တိုင် host `root` သည် node ပေါ်ရှိ containers အားလုံး၏ secrets ကို အတားအဆီးမရှိ ဖတ်နိုင်သဖြင့်—userns မပါသော container `UID 0` breakout တစ်ခုတည်းက node ပေါ်ရှိ co-located workloads အားလုံး၏ secrets ကို ခိုးယူသွားနိုင်၍ non-root `USER`, rootless/UserNS နှင့် host root ကန့်သတ်မှုများ မဖြစ်မနေ လိုအပ်သည်",
+      "ဤ leak ဖြစ်ရခြင်းမှာ `tmpfs` တွင် `noswap` ပါနေသောကြောင့် ဖြစ်ပြီး `noswap` ဖြုတ်လိုက်လျှင် host `root` ဖတ်မရတော့ပါ",
+      "`tmpfs` အစား `-e TOKEN=...` environment variable ဖြင့် ပေးခဲ့လျှင် host `root` သည် ထို token ကို လုံးဝ ဖတ်နိုင်မည် မဟုတ်ပါ",
+      "Kubelet projected volume ကို `chmod 0400` ပြောင်းလိုက်ရုံဖြင့် host `root` user ၏ `cat` command ကို အပြီးတိုင် ပိတ်ဆို့နိုင်သည်"
+    ],
+    "answer": "Secret ကို RAM-backed `tmpfs` ဖိုင်အဖြစ် mount ထားသည့်တိုင် host `root` သည် node ပေါ်ရှိ containers အားလုံး၏ secrets ကို အတားအဆီးမရှိ ဖတ်နိုင်သဖြင့်—userns မပါသော container `UID 0` breakout တစ်ခုတည်းက node ပေါ်ရှိ co-located workloads အားလုံး၏ secrets ကို ခိုးယူသွားနိုင်၍ non-root `USER`, rootless/UserNS နှင့် host root ကန့်သတ်မှုများ မဖြစ်မနေ လိုအပ်သည်",
+    "explainMy": "*Container Security* Chapter 14.4 ('Secrets Are Accessible by Root') ၏ အဓိကသင်ခန်းစာမှာ host `root` သည် mounted `tmpfs` files, `/proc/<pid>/environ`, နှင့် `/proc/<pid>/mem` အားလုံးကို ဖတ်နိုင်ခြင်း ဖြစ်သည်။ User namespaces မပါသော container root (`UID 0`) သည် host root ဖြစ်၍ container runtime isolation (non-root, UserNS/rootless, `--cap-drop=ALL`, `no-new-privileges`) နှင့် host root hardening သည် secret security ၏ မရှိမဖြစ် အုတ်မြစ်ဖြစ်သည်။",
+    "distractorWhyMy": {
+      "ဤ leak ဖြစ်ရခြင်းမှာ `tmpfs` တွင် `noswap` ပါနေသောကြောင့် ဖြစ်ပြီး `noswap` ဖြုတ်လိုက်လျှင် host `root` ဖတ်မရတော့ပါ": "`noswap` သည် RAM secrets များ swap disk ထဲ မရောက်အောင် ကာကွယ်ပေးသော security option ဖြစ်ပြီး host `root` access နှင့် မသက်ဆိုင်ပါ။",
+      "`tmpfs` အစား `-e TOKEN=...` environment variable ဖြင့် ပေးခဲ့လျှင် host `root` သည် ထို token ကို လုံးဝ ဖတ်နိုင်မည် မဟုတ်ပါ": "Host `root` သည် `/proc/<pid>/environ` ကို `sudo cat` လုပ်ရုံဖြင့် environment variable secrets များကိုလည်း အလွယ်တကူ ဖတ်နိုင်သည်။",
+      "Kubelet projected volume ကို `chmod 0400` ပြောင်းလိုက်ရုံဖြင့် host `root` user ၏ `cat` command ကို အပြီးတိုင် ပိတ်ဆို့နိုင်သည်": "Host `root` တွင် `CAP_DAC_OVERRIDE` / `CAP_DAC_READ_SEARCH` ရှိသဖြင့် `0400` DAC permission ကို ကျော်၍ ဖတ်နိုင်သည်။ (`0400` သည် non-root users များကိုသာ တားဆီးသည်။)"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QD14.10",
+    "type": "command-fill",
+    "conceptIds": [
+      "docker.secrets.k8s-etcd-encryption"
+    ],
+    "sectionRef": "D.14.4",
+    "promptMy": "Kubernetes `EncryptionConfiguration` 6-step key rotation ၏ Step 4 တွင် key အသစ်ကို ပထမနေရာတင်၍ API Servers အားလုံး restart လုပ်ပြီးပြီ။ Step 5 အနေဖြင့် cluster အတွင်း ရှိပြီးသား Secrets အားလုံးကို key အသစ်ဖြင့် etcd ထဲ ပြန်လည် encrypt လုပ်ရန် pipeline command ကို ဖြည့်ပါ- `kubectl get secrets --all-namespaces -o json | ______`",
+    "answer": "kubectl replace -f -",
+    "acceptableAnswers": [
+      "kubectl replace -f -",
+      "kubectl replace -f-"
+    ],
+    "explainMy": "Step 4 အပြီးတွင် အသစ်ရေးသော Secrets များသာ key အသစ်ဖြင့် encrypt ဖြစ်ပြီး ယခင် Secrets များသည် key အဟောင်းဖြင့် etcd ထဲ ကျန်နေသေးသည်။ `kubectl get secrets --all-namespaces -o json | kubectl replace -f -` ဖြင့် Secrets အားလုံးကို API Server မှတစ်ဆင့် ပြန်ရေးလိုက်မှသာ active first key အသစ်ဖြင့် re-encrypt ဖြစ်သွားပြီး Step 6 တွင် key အဟောင်းကို ဘေးကင်းစွာ ဖယ်ရှားနိုင်မည်။",
+    "difficulty": "deep"
+  }
+]

@@ -1,0 +1,46 @@
+{
+  "id": "doc-m14",
+  "code": "D.14",
+  "level": "Advanced",
+  "titleEn": "Passing Secrets to Containers",
+  "titleMy": "Container Secret Management နှင့် Leak ကာကွယ်ခြင်း",
+  "summaryMy": "Application containers များအတွက် database password, API token နှင့် private keys ကဲ့သို့ secrets များကို image layer, `ARG`/`ENV`, logs နှင့် `/proc/<pid>/environ` မှ မပေါက်ကြားအောင် မည်သို့ ဘေးကင်းစွာ ပေးပို့မည်နည်း။ *Container Security* Chapter 14 အတိုင်း secret properties, Secret Zero ပြဿနာ, BuildKit `--mount=type=secret`, in-memory `tmpfs` (`/run/secrets/*`) နှင့် `inotify` live rotation, Kubernetes etcd encryption at rest နှင့် 6-step key rotation, Secrets Store CSI Driver vs External Secrets Operator, နှင့် host root access boundary များကို လက်တွေ့လေ့လာမည်။",
+  "deepDiveMy": [
+    "**Secret Properties, Lifecycle Decoupling & Secret Zero (14.1):** Secret တစ်ခုသည် at-rest/in-transit encrypted ဖြစ်ရမည်၊ plaintext ကို memory ထဲ၌သာ ကိုင်ထားရမည်၊ revoke/rotate လွယ်ကူရမည်၊ application image lifecycle နှင့် သီးခြားခွဲထားရမည်၊ လူသားများအတွက် write-only ဖြစ်ပြီး လိုအပ်သော container တစ်ခုတည်းကိုသာ ပေးရမည်။ Encryption key ကိုယ်တိုင်က secret ဖြစ်နေသော bootstrapping ('Secret Zero') ပြဿနာကို SPIFFE/OIDC workload identity ဖြင့် ဖြေရှင်းရသည်။",
+    "**Why Image Bake-In & Environment Variables Fail (14.2):** Image layer ထဲ `COPY`/`ARG`/`ENV` ဖြင့် ထည့်ထားသော secret သည် `RUN rm` လုပ်ရုံဖြင့် OverlayFS whiteout သာ ထည့်သွားပြီး layer ထဲ ဆက်ကျန်နေသည်။ Runtime `-e` env vars များသည် crash dump logs, `docker/podman inspect --format '{{.Config.Env}}'`, child process inheritance နှင့် `/proc/<pid>/environ` မှတစ်ဆင့် ပေါက်ကြားနိုင်ပြီး process စတင်ပြီးနောက် အပြင်မှ live rotate လုပ်၍ မရပါ။",
+    "**BuildKit Secret Mounts, `tmpfs` `/run/secrets/*` & `inotify` Rotation (14.2):** Build-time တွင် `RUN --mount=type=secret` ကို သုံးခြင်းဖြင့် image layer နှင့် `history` ထဲ secret လုံးဝမကျန်စေဘဲ၊ runtime တွင် RAM-backed `tmpfs` (`/run/secrets/*`, `chmod 0400`, non-root owner) ဖြင့် Compose v2 `secrets:` သို့မဟုတ် `podman secret` သုံးကာ Linux `inotify` ဖြင့် container restart မလိုဘဲ rotate လုပ်နိုင်သည်။",
+    "**Kubernetes Secrets, etcd Encryption at Rest & External Secret Stores (14.3):** Native Kubernetes Secrets များသည် default အားဖြင့် etcd ထဲတွင် base64-encoded plaintext သာ ဖြစ်၍ API Server `EncryptionConfiguration` (KMS v2 first, never `identity` first) နှင့် 6-step key rotation လုပ်ရသည်။ Secrets Store CSI Driver သည် external store (Vault/KMS) မှ pod `tmpfs` ထဲ တိုက်ရိုက် mount ပေး၍ etcd ထဲ လုံးဝမရောက်စေဘဲ၊ External Secrets Operator (ESO) သည် native K8s `Secret` အဖြစ် sync လုပ်ပေး၍ legacy apps များနှင့် ကိုက်ညီသည်။",
+    "**Secrets Are Accessible by Root & Host Boundary Defense (14.4):** Secret ကို `tmpfs` file ဖြင့်ပေးသည်ဖြစ်စေ env var ဖြင့်ပေးသည်ဖြစ်စေ host `root` သည် `mount -t tmpfs` path နှင့် `/proc/<pid>/environ` မှတစ်ဆင့် plaintext ကို အလွယ်တကူ ဖတ်နိုင်သည်။ User namespaces မပါသော container `UID 0` သည် host `root` နှင့် အတူတူဖြစ်၍ non-root `USER`, rootless Podman, `no-new-privileges`, `noswap` နှင့် host root ကန့်သတ်မှုများ မဖြစ်မနေ တွဲဖက်ရမည်။"
+  ],
+  "commands": [
+    {
+      "cmd": "podman container inspect --format '{{.Config.Env}}' <container>",
+      "noteMy": "Running container ထဲ `-e` / Dockerfile `ENV` ဖြင့် ပေးထားသော plaintext environment variables များ `inspect` မှ မြင်နေရကြောင်း စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "podman build --secret id=npm_token,src=./npm.token -t app:secure .",
+      "noteMy": "BuildKit ephemeral secret mount (`RUN --mount=type=secret`) ဖြင့် image layer ထဲ secret မကျန်အောင် build လုပ်ခြင်း"
+    },
+    {
+      "cmd": "podman secret create db_password ./db_password.txt && podman run --rm --user 10001:10001 --secret db_password,type=mount,target=/run/secrets/db_password,uid=10001,mode=0400 <image>",
+      "noteMy": "Rootless Podman တွင် secret ကို in-memory `tmpfs` `/run/secrets/db_password` အဖြစ် `0400` non-root permission ဖြင့် mount လုပ်ခြင်း"
+    },
+    {
+      "cmd": "tr '\\0' '\\n' < /proc/<pid>/environ",
+      "noteMy": "Linux kernel `/proc/<pid>/environ` မှ process environment variables များကို null-byte ခွဲ၍ စစ်ဆေးခြင်း (host root access boundary သက်သေပြရန်)"
+    },
+    {
+      "cmd": "kubectl get secrets --all-namespaces -o json | kubectl replace -f -",
+      "noteMy": "Kubernetes `EncryptionConfiguration` key rotation Step 5 တွင် ရှိပြီးသား Secrets အားလုံးကို encryption key အသစ်ဖြင့် etcd ထဲ ပြန်လည် encrypt လုပ်ခြင်း"
+    }
+  ],
+  "beyondMy": "Security Evidence Contract (D.14): Secrets များကို Git repo, Dockerfile `ARG`/`ENV`, image layers, သို့မဟုတ် plaintext runtime environment variables ထဲတွင် မည်သည့်အခါမျှ မသိမ်းဆည်းပါနှင့်။ Build-time တွင် BuildKit `--mount=type=secret`, runtime တွင် RAM-backed `tmpfs` (`/run/secrets/*`, `0400`, non-root UID, `noswap`), Kubernetes တွင် KMS-backed etcd encryption သို့မဟုတ် Secrets Store CSI Driver + write-only RBAC ကို အမြဲအသုံးပြုပြီး၊ lab စမ်းသပ်မှုအားလုံးကို `/var/tmp/lt_docker_d14_*` isolated sandbox အတွင်းသာ ပြုလုပ်ပါ။",
+  "keyPointsMy": [
+    "Good secrets are encrypted at rest and in transit, held unencrypted only in memory, revocable and rotatable independently of container image builds, write-only for humans, and scoped strictly to the containers that need them.",
+    "Never bake secrets into images (`COPY`, `ARG`, `ENV`) — `RUN rm` only adds an OverlayFS whiteout while the secret persists in lower layers; use BuildKit `RUN --mount=type=secret` for build-time credentials.",
+    "Avoid passing runtime secrets as environment variables (`-e`): they leak via crash dump logs, `docker/podman inspect`, child process inheritance, and `/proc/<pid>/environ`, and cannot be rotated without restarting the container.",
+    "Prefer in-memory `tmpfs` secret files (`/run/secrets/*`, `mode: 0400`, non-root owner) via Compose v2 `secrets:`, `podman secret`, or Kubernetes projected/CSI volumes, enabling restart-free live rotation with Linux `inotify`.",
+    "Kubernetes Secrets are only base64-encoded in etcd by default; enable API Server `EncryptionConfiguration` with KMS v2 first (never `identity` first), use the 6-step key rotation procedure, or use the Secrets Store CSI Driver to keep secrets out of etcd completely.",
+    "Host `root` can always read both `tmpfs` secret mounts and `/proc/<pid>/environ`; therefore container secret security depends directly on running non-root (`USER 10001`), rootless Podman/UserNS, `--cap-drop=ALL`, and locking down host root access."
+  ]
+}
