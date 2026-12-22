@@ -1,0 +1,139 @@
+[
+  {
+    "id": "trace-d9-lab1-s1",
+    "command": "write hardened compose.yaml + Podman Quadlet payments-api.container && validate",
+    "sectionRef": "D.9.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell heredoc များသည် `/var/tmp/lt_docker_d9_build/manifests/` အတွင်း declarative `compose.yaml` နှင့် Rocky Linux 9/10 rootless Podman Quadlet (`payments-api.container`) ဖိုင်နှစ်ခုကို ရေးသွင်းသည်။",
+        "whyMy": "Ad-hoc `docker run` flags များကို terminal history ထဲတွင် မှတ်ထားမည့်အစား version-controlled declarative files အဖြစ် သိမ်းဆည်းမှသာ reproducibility နှင့် peer review ရရှိသည်။",
+        "evidence": "compose.yaml + payments-api.container created",
+        "verifyWith": "ls -la /var/tmp/lt_docker_d9_build/manifests/",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "VFS မှတစ်ဆင့် manifest ဖိုင်နှစ်ခုကို ဖတ်ယူပြီး deprecated `version:` key မပါဝင်ခြင်း၊ immutable `@sha256:` digest, non-root `10001:10001`, `read_only: true`, `cap_drop: ALL`, `no-new-privileges:true`, loopback port `127.0.0.1:8080:8080`, `internal: true` network နှင့် secret file mounts များ ပါဝင်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Security-by-default baseline ကို declarative manifest အဆင့်ကတည်းက ပုံသေသတ်မှတ်ထားမှသာ container restart သို့မဟုတ် host migration တိုင်းတွင် privilege drift မဖြစ်ပွားနိုင်ပါ။",
+        "evidence": "COMPOSE_HARDENED_OK QUADLET_HARDENED_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d9-lab1-s2",
+    "command": "git init --bare + receive.denyNonFastForwards=true + force-push negative test",
+    "sectionRef": "D.9.6",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Bare GitOps remote repository (`/var/tmp/lt_docker_d9_build/gitops-remote.git`) ကို ဖန်တီးပြီး server config တွင် `receive.denyNonFastForwards`, `receive.denyDeletes` နှင့် `receive.fsckObjects` ကို `true` သတ်မှတ်သည်။",
+        "whyMy": "GitOps repository သည် production control plane ဖြစ်သောကြောင့် history rewrite (`git push --force`) နှင့် branch delete များကို server အဆင့်မှ ပိတ်ဆို့ထားရသည်။",
+        "evidence": "DENY_FF=true TAG_PUSHED=v1.0.0",
+        "verifyWith": "git --git-dir=/var/tmp/lt_docker_d9_build/gitops-remote.git config --list",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git commit --amend` ဖြင့် commit history ပြောင်းလဲပြီး `git push --force origin main` စမ်းသပ်သည့်အခါ `git-receive-pack` က non-fast-forward update ကို ငြင်းပယ်၍ exit code `1` ပြန်ပေးသည်။",
+        "whyMy": "Force push သည် audit trail ကို ပျက်စီးစေသည့်အပြင် Flux နှင့် ArgoCD ကဲ့သို့ GitOps controllers များ၏ commit tracking ကို desync ဖြစ်စေနိုင်၍ negative test ဖြင့် တကယ် block ဖြစ်ကြောင်း အတည်ပြုရသည်။",
+        "evidence": "FORCE_PUSH_BLOCKED=1",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d9-lab1-s3",
+    "command": "./iac-policy-gate.sh bad-compose.yaml (negative) && ./iac-policy-gate.sh compose.yaml (positive)",
+    "sectionRef": "D.9.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Executable `iac-policy-gate.sh` ကို vulnerable `bad-compose.yaml` နှင့် hardened `gitops-work/compose.yaml` နှစ်ခုလုံးပေါ်တွင် အစဉ်လိုက် run ပြီး exit code များကို ဖမ်းယူသည်။",
+        "whyMy": "Pre-merge Policy-as-Code scanning (`trivy config`, `conftest`, `checkov`) သည် vulnerable configuration PR များကို GitOps main branch သို့ မဝင်မီ fail-closed ပိတ်ချပေးသည်။",
+        "evidence": "NEG_EXIT=1 | POS_EXIT=0",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Policy evaluator သည် `bad-compose.yaml` ထဲရှိ `DEPRECATED_VERSION_KEY`, `UNPINNED_IMAGE_DIGEST`, `PRIVILEGED_CONTAINER`, `MISSING_READ_ONLY`, `PUBLIC_0_0_0_0_PORT_BIND` နှင့် `PLAINTEXT_ENV_SECRET` များကို ဖမ်းမိ၍ `sys.exit(1)` ထွက်ပြီး hardened manifest ကိုသာ `IAC_GATE_PASS=0_VIOLATIONS` ခွင့်ပြုသည်။",
+        "whyMy": "Policy gate တိုင်းကို vulnerable fixture ဖြင့် negative test စစ်ဆေးမှသာ misconfiguration များကို တကယ်တားဆီးနိုင်ကြောင်း ယုံကြည်စိတ်ချနိုင်မည်။",
+        "evidence": "IAC_GATE_PASS=0_VIOLATIONS",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d9-lab1-s4",
+    "command": "./reconciler.sh (initial sync → manual drift injection → automatic self-heal → teardown)",
+    "sectionRef": "D.9.3",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Pull-based `reconciler.sh` သည် `gitops-remote.git` မှ read-only fetch/clone လုပ်ယူပြီး `iac-policy-gate.sh` ဖြင့် စစ်ဆေးကာ desired `compose.yaml` ကို `live-runtime/` သို့ apply လုပ်သည်။",
+        "whyMy": "Pull-based GitOps model တွင် cluster/host အတွင်းရှိ reconciler ကသာ Git မှ read-only ဆွဲယူသဖြင့် ပြင်ပ CI runner သို့မဟုတ် humans များထံ production write credentials ပေးစရာမလိုတော့ပါ။",
+        "evidence": "SYNC1: DRIFT_DETECTED=1 RECONCILED_TO_GIT=OK",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Unauthorized manual drift အဖြစ် `live-runtime/compose.yaml` ထဲ `privileged: true` ထည့်လိုက်သည့်အခါ နောက်တစ်ကြိမ် reconcile loop တွင် `sha256sum` မတူညီကြောင်း သိရှိပြီး Git desired state အတိုင်း အလိုအလျောက် ပြန်ရေးချ (self-heal) ပေးသည်။",
+        "whyMy": "Continuous reconciliation သည် human emergency edits သို့မဟုတ် attacker tampering ကြောင့် ဖြစ်ပေါ်သော silent configuration drift ကို အချိန်တိုအတွင်း ပြန်လည်ဖယ်ရှားပေးသည်။",
+        "evidence": "HEAL: DRIFT_DETECTED=1 RECONCILED_TO_GIT=OK | VERIFY: IN_SYNC=1",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d9_build` ဖြင့် sandbox directory အားလုံးကို host ပေါ်တွင် အကြွင်းအကျန်မရှိအောင် ရှင်းလင်းသည်။",
+        "whyMy": "Lab teardown ကို အမြဲသန့်ရှင်းစွာ ပြုလုပ်ခြင်းဖြင့် isolated `/var/tmp/lt_*` workspace စည်းကမ်းကို ထိန်းသိမ်းသည်။",
+        "evidence": "TEARDOWN_CLEAN",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d9-lab2-s1",
+    "command": "remediate compose.yaml, orders-api.container & iac-gate.sh + verifyCommand",
+    "sectionRef": "D.9.7",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_docker_d9_inc1/` အတွင်းရှိ `compose.yaml`, `orders-api.container` နှင့် `iac-gate.sh` ဖိုင် ၃ ခုကို read/write ပြင်ဆင်ပြီး vulnerable defaults များကို ဖယ်ရှားသည်။",
+        "whyMy": "Deprecated `version:`, `:latest`, `privileged: true`, `0.0.0.0` port exposure နှင့် plaintext `DB_PASSWORD` များသည် host escape နှင့် secret leak လမ်းကြောင်းများ ဖြစ်သည်။",
+        "evidence": "3 incident files remediated",
+        "verifyWith": "cat /var/tmp/lt_docker_d9_inc1/compose.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Read-only `verifyCommand` သည် Compose, Quadlet နှင့် IaC gate script ၃ ခုလုံးတွင် `@sha256:` digest, non-root user, `read_only`, `cap_drop: ALL`, `no-new-privileges`, `127.0.0.1` loopback bind, secret file mount နှင့် `--severity HIGH,CRITICAL --exit-code 1` အပြည့်အစုံ မှန်ကန်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "End-state verification ဖြင့် incident ticket #INC-D9-112 ၏ fault ၃ ခုလုံး အမှန်တကယ် ပိတ်ဆို့ပြီးကြောင်း သက်သေပြသည်။",
+        "evidence": "INC1_IAC_COMPOSE_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d9-lab3-s1",
+    "command": "remediate gitops-branch-policy.json, reconciler-rbac.json & deployment-manifest.yaml + verifyCommand",
+    "sectionRef": "D.9.6",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_docker_d9_inc2/` ထဲရှိ `deployment-manifest.yaml` မှ `metrics-exfil-sidecar` (`privileged: true`) နှင့် unpinned `?ref=main` ကို ဖယ်ရှားပြီး immutable `@sha256:` OCI chart digest ဖြင့် အစားထိုးသည်။",
+        "whyMy": "Malicious Manifest Injection နှင့် GitOps Dependency Confusion ကို ဖယ်ရှားပြီး immutable digest pinning ဖြင့် supply-chain integrity ကို ပြန်လည်ထိန်းသိမ်းသည်။",
+        "evidence": "malicious sidecar removed & chart pinned",
+        "verifyWith": "cat /var/tmp/lt_docker_d9_inc2/deployment-manifest.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`gitops-branch-policy.json` တွင် signed commits/tags, reviewer approval, status checks, separate manifest repo နှင့် no force push ဖွင့်ထားကြောင်းနှင့် `reconciler-rbac.json` တွင် read-only Git/human access, OIDC short-lived auth, FIDO2 MFA နှင့် Admission Controller enforcement ပွင့်နေကြောင်း `verifyCommand` က အတည်ပြုသည်။",
+        "whyMy": "GitOps repo သည် production control plane ဖြစ်သဖြင့် repo policy, identity auth, reconciler least privilege နှင့် admission enforcement ၄ လွှာလုံး ခိုင်မာမှသာ malicious manifest injection ကို တားဆီးနိုင်မည်။",
+        "evidence": "INC2_GITOPS_HARDENED_OK",
+        "beyondBook": false
+      }
+    ]
+  }
+]

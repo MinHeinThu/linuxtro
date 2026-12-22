@@ -1,0 +1,242 @@
+[
+  {
+    "id": "doc-d9-lab1",
+    "titleMy": "Part 1 (Guided Build): Hardened Compose v2 + Podman Quadlet, Protected GitOps Repo, IaC Policy Gate နှင့် Drift Self-Healing Reconciler တည်ဆောက်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် Platform Security Engineer အဖြစ် Rocky Linux 9/10 production stack အတွက် end-to-end IaC + GitOps delivery pipeline ကို `/var/tmp/lt_docker_d9_build` sandbox ထဲတွင် အဆင့် ၄ ဆင့်ဖြင့် ကိုယ်တိုင်တည်ဆောက်ရမည်—(1) Hardened declarative `compose.yaml` (no legacy `version:`, `@sha256:` digest, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, loopback bind, `internal: true` network, file-based `secrets:`) နှင့် Rocky Linux rootless Podman Quadlet (`payments-api.container`) ရေးသားစစ်ဆေးခြင်း၊ (2) Force-push နှင့် branch deletion ကို ပိတ်ထားသော bare GitOps repository (`receive.denyNonFastForwards=true`, `receive.denyDeletes=true`) တည်ဆောက်၍ negative force-push test စမ်းသပ်ခြင်း၊ (3) Fail-closed Policy-as-Code IaC gate (`iac-policy-gate.sh`) ရေးသား၍ vulnerable manifest ကို block ပြီး hardened manifest ကို pass ဖြစ်ကြောင်း စမ်းသပ်ခြင်း၊ (4) Pull-based continuous reconciler (`reconciler.sh`) တည်ဆောက်၍ live manual drift ကို အလိုအလျောက် detect + self-heal လုပ်ပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းခြင်း။",
+    "sectionRefs": ["D.9.1", "D.9.2", "D.9.3", "D.9.4", "D.9.6"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d9-lab1-s1",
+        "titleMy": "Step 1: Hardened Declarative `compose.yaml` နှင့် Rocky Linux Podman Quadlet (`*.container`) တည်ဆောက်စစ်ဆေးခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d9_build && mkdir -p /var/tmp/lt_docker_d9_build/manifests /var/tmp/lt_docker_d9_build/live-runtime && echo SETUP_OK",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d9_build/manifests/compose.yaml\nservices:\n  payments-api:\n    image: registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\n    user: \"10001:10001\"\n    read_only: true\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,size=64m\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    networks:\n      - frontend\n      - backend\n    secrets:\n      - db_password\n    environment:\n      APP_PORT: \"8080\"\n      DB_PASSWORD_FILE: \"/run/secrets/db_password\"\n    healthcheck:\n      test: [\"CMD\", \"/app/healthcheck\"]\n      interval: 15s\n      timeout: 3s\n      retries: 3\n\nnetworks:\n  frontend:\n    driver: bridge\n  backend:\n    driver: bridge\n    internal: true\n\nvolumes:\n  db_data:\n\nsecrets:\n  db_password:\n    file: /run/credentials/payments/db_password.txt\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d9_build/manifests/payments-api.container\n[Unit]\nDescription=Hardened Payments API (Rootless Podman Quadlet)\nAfter=network-online.target\n\n[Container]\nImage=registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\nUser=10001:10001\nReadOnly=true\nTmpfs=/tmp:rw,noexec,nosuid,size=64m\nDropCapability=ALL\nNoNewPrivileges=true\nPublishPort=127.0.0.1:8080:8080\nSecret=db_password,target=/run/secrets/db_password,mode=0400\n\n[Service]\nRestart=always\n\n[Install]\nWantedBy=default.target\nEOF\npython3 -c \"c=open('/var/tmp/lt_docker_d9_build/manifests/compose.yaml').read(); q=open('/var/tmp/lt_docker_d9_build/manifests/payments-api.container').read(); assert 'version:' not in c and '@sha256:' in c and 'read_only: true' in c and 'ALL' in c and 'no-new-privileges:true' in c and '127.0.0.1:8080:8080' in c and 'internal: true' in c and 'DB_PASSWORD_FILE' in c; assert 'User=10001:10001' in q and 'ReadOnly=true' in q and 'DropCapability=ALL' in q and 'NoNewPrivileges=true' in q and '127.0.0.1:8080:8080' in q; print('COMPOSE_HARDENED_OK QUADLET_HARDENED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` နှင့် `git` ပါပြီးသားဖြစ်သည်။ Production တွင် `docker compose config --quiet` နှင့် `/usr/libexec/podman/quadlet -dryrun -user` ဖြင့် တိုက်ရိုက်စစ်ဆေးနိုင်သည်။",
+        "predictPromptMy": "Hardened `compose.yaml` နှင့် Rocky Linux Podman Quadlet (`payments-api.container`) နှစ်ခုလုံးတွင် legacy `version:` မပါဘဲ `@sha256:` digest, `read_only`, `cap_drop: ALL`, `no-new-privileges`, loopback `127.0.0.1` bind နှင့် secret file mount များ ပါဝင်ကြောင်း စစ်ဆေးလိုက်လျှင် မည်သည့် output ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "COMPOSE_HARDENED_OK QUADLET_HARDENED_OK",
+            "hintMy": "`compose.yaml` နှင့် `payments-api.container` နှစ်ခုလုံးတွင် security baseline fields အပြည့်အစုံ ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:COMPOSE_HARDENED_OK QUADLET_HARDENED_OK;exitCode:0",
+          "failHintMy": "`setup` command ကို အရင် run ပြီး `/var/tmp/lt_docker_d9_build/manifests/` ထဲတွင် `compose.yaml` နှင့် `payments-api.container` ဖိုင်နှစ်ခုလုံး မှန်ကန်စွာ ရေးသားပါ။",
+          "passTraceMy": "Declarative Compose Spec နှင့် Rocky Linux Podman Quadlet unit နှစ်မျိုးလုံးကို security-by-default baseline အပြည့်အစုံဖြင့် တည်ဆောက်အတည်ပြုနိုင်ပြီ။"
+        },
+        "traceId": "trace-d9-lab1-s1",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d9_build/manifests/` ထဲရှိ `compose.yaml` နှင့် `payments-api.container` တို့ကို Step 2 တွင် hardened bare GitOps repository ထဲသို့ commit & push လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Declarative Compose v2 + Podman Quadlet validation sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d9-lab1-s2",
+        "titleMy": "Step 2: Force-Push ပိတ်ထားသော Bare GitOps Repository တည်ဆောက်ခြင်း နှင့် Negative Force-Push Test စမ်းသပ်ခြင်း",
+        "command": "git init --bare -b main /var/tmp/lt_docker_d9_build/gitops-remote.git >/dev/null\ngit --git-dir=/var/tmp/lt_docker_d9_build/gitops-remote.git config receive.denyNonFastForwards true\ngit --git-dir=/var/tmp/lt_docker_d9_build/gitops-remote.git config receive.denyDeletes true\ngit --git-dir=/var/tmp/lt_docker_d9_build/gitops-remote.git config receive.fsckObjects true\ngit clone /var/tmp/lt_docker_d9_build/gitops-remote.git /var/tmp/lt_docker_d9_build/gitops-work >/dev/null 2>&1\ncd /var/tmp/lt_docker_d9_build/gitops-work\ngit config user.name \"Platform Engineer\"\ngit config user.email \"platform@example.internal\"\ncp /var/tmp/lt_docker_d9_build/manifests/compose.yaml /var/tmp/lt_docker_d9_build/manifests/payments-api.container .\ngit add compose.yaml payments-api.container\ngit commit -m \"feat(gitops): add hardened payments-api compose and quadlet\" >/dev/null\ngit tag -a v1.0.0 -m \"Release v1.0.0\" >/dev/null\ngit push -u origin main --tags >/dev/null 2>&1\ngit commit --amend -m \"tampered rewrite attempt\" >/dev/null\nset +e; git push --force origin main >/dev/null 2>&1; FP_RC=$?; set -e\ngit reset --hard origin/main >/dev/null\necho \"DENY_FF=$(git --git-dir=/var/tmp/lt_docker_d9_build/gitops-remote.git config --get receive.denyNonFastForwards) FORCE_PUSH_BLOCKED=$FP_RC TAG_PUSHED=$(git --git-dir=/var/tmp/lt_docker_d9_build/gitops-remote.git tag -l v1.0.0)\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Bare GitOps remote တွင် `receive.denyNonFastForwards=true`, `receive.denyDeletes=true`, `receive.fsckObjects=true` ဖွင့်ပြီး commit history ကို `--amend` လုပ်ကာ `git push --force origin main` စမ်းလိုက်လျှင် server က မည်သို့ တုံ့ပြန်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DENY_FF=true FORCE_PUSH_BLOCKED=1 TAG_PUSHED=v1.0.0",
+            "hintMy": "`receive.denyNonFastForwards=true` ကြောင့် `git push --force` သည် non-zero exit code (`1`) ဖြင့် ငြင်းပယ်ခံရရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DENY_FF=true FORCE_PUSH_BLOCKED=1 TAG_PUSHED=v1.0.0;exitCode:0",
+          "failHintMy": "Step 1 ပြီးမြောက်ကြောင်း စစ်ဆေးပြီး bare repo တွင် `receive.denyNonFastForwards true` ဖွင့်ထားကြောင်း အတည်ပြုပါ။",
+          "passTraceMy": "GitOps remote repository တွင် force-push history rewrite ကို server အဆင့်မှ တကယ်ပိတ်ဆို့နိုင်ကြောင်း negative test (`FORCE_PUSH_BLOCKED=1`) ဖြင့် သက်သေပြနိုင်ပြီ။"
+        },
+        "traceId": "trace-d9-lab1-s2",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d9_build/gitops-remote.git` (hardened bare GitOps repo) နှင့် `gitops-work/` တို့ကို Step 3 policy gate နှင့် Step 4 pull-based reconciler တွင် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Local bare GitOps repo force-push negative test)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d9-lab1-s3",
+        "titleMy": "Step 3: Fail-Closed Policy-as-Code IaC Gate (`iac-policy-gate.sh`) တည်ဆောက်ခြင်း နှင့် Negative/Positive Test စမ်းသပ်ခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d9_build/iac-policy-gate.sh\n#!/usr/bin/env bash\nset -euo pipefail\nFILE=\"$1\"\npython3 - \"$FILE\" <<'PY'\nimport re, sys\ntxt = open(sys.argv[1]).read()\nviolations = []\nif re.search(r'^version:', txt, re.M): violations.append('DEPRECATED_VERSION_KEY')\nif ':latest' in txt or '@sha256:' not in txt: violations.append('UNPINNED_IMAGE_DIGEST')\nif re.search(r'privileged:\\s*true', txt): violations.append('PRIVILEGED_CONTAINER')\nif 'read_only: true' not in txt: violations.append('MISSING_READ_ONLY')\nif 'cap_drop:' not in txt or '- ALL' not in txt: violations.append('MISSING_CAP_DROP_ALL')\nif 'no-new-privileges:true' not in txt: violations.append('MISSING_NO_NEW_PRIVILEGES')\nif re.search(r'^\\s*-\\s*\"?[0-9]+:[0-9]+\"?', txt, re.M): violations.append('PUBLIC_0_0_0_0_PORT_BIND')\nif re.search(r'(DB_PASSWORD|POSTGRES_PASSWORD|API_SECRET):\\s*\"?[^/\\n]+', txt): violations.append('PLAINTEXT_ENV_SECRET')\nif violations:\n    print('IAC_GATE_BLOCKED=' + ','.join(violations))\n    sys.exit(1)\nprint('IAC_GATE_PASS=0_VIOLATIONS')\nPY\nEOF\nchmod +x /var/tmp/lt_docker_d9_build/iac-policy-gate.sh\ncat <<'EOF' > /var/tmp/lt_docker_d9_build/bad-compose.yaml\nversion: \"3.8\"\nservices:\n  rogue-api:\n    image: myorg/payments-api:latest\n    privileged: true\n    ports:\n      - \"8080:8080\"\n    environment:\n      DB_PASSWORD: \"Plaintext123!\"\nEOF\nset +e; NEG_OUT=$(/var/tmp/lt_docker_d9_build/iac-policy-gate.sh /var/tmp/lt_docker_d9_build/bad-compose.yaml); NEG_RC=$?; set -e\nPOS_OUT=$(/var/tmp/lt_docker_d9_build/iac-policy-gate.sh /var/tmp/lt_docker_d9_build/gitops-work/compose.yaml); POS_RC=$?\necho \"$NEG_OUT NEG_EXIT=$NEG_RC | $POS_OUT POS_EXIT=$POS_RC\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Policy-as-Code IaC gate (`iac-policy-gate.sh`) ကို vulnerable `bad-compose.yaml` (`:latest`, `privileged: true`, `0.0.0.0` port, plaintext `DB_PASSWORD`) နှင့် hardened `gitops-work/compose.yaml` နှစ်ခုလုံးပေါ် run လိုက်လျှင် exit codes မည်သို့ ကွာခြားမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "IAC_GATE_BLOCKED=",
+            "hintMy": "Vulnerable `bad-compose.yaml` ကို gate က violations များစာရင်းထုတ်ပြီး ပိတ်ချရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_EXIT=1 | IAC_GATE_PASS=0_VIOLATIONS POS_EXIT=0",
+            "hintMy": "Negative test တွင် exit code `1` နှင့် positive test တွင် exit code `0` ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:IAC_GATE_BLOCKED=;contains:NEG_EXIT=1 | IAC_GATE_PASS=0_VIOLATIONS POS_EXIT=0;exitCode:0",
+          "failHintMy": "`iac-policy-gate.sh` ၏ regex checks များနှင့် `chmod +x` permission ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Policy-as-Code gate သည် `trivy config`/`conftest` ကဲ့သို့ vulnerable Compose manifest ကို fail-closed (`NEG_EXIT=1`) ပိတ်ချပြီး hardened manifest ကိုသာ PASS (`POS_EXIT=0`) ခွင့်ပြုကြောင်း အတည်ပြုနိုင်ပြီ။"
+        },
+        "traceId": "trace-d9-lab1-s3",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`iac-policy-gate.sh` နှင့် `gitops-remote.git` တို့ကို Step 4 ၏ pull-based continuous reconciler ထဲတွင် drift self-healing လုပ်ရန် ချိတ်ဆက်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Policy-as-Code IaC gate negative & positive verification)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d9-lab1-s4",
+        "titleMy": "Step 4: Pull-Based Continuous Reconciler ဖြင့် Manual Drift Self-Healing စမ်းသပ်ခြင်း နှင့် Sandbox Teardown",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d9_build/reconciler.sh\n#!/usr/bin/env bash\nset -euo pipefail\nREMOTE=\"/var/tmp/lt_docker_d9_build/gitops-remote.git\"\nCACHE=\"/var/tmp/lt_docker_d9_build/reconciler-cache\"\nLIVE=\"/var/tmp/lt_docker_d9_build/live-runtime/compose.yaml\"\nGATE=\"/var/tmp/lt_docker_d9_build/iac-policy-gate.sh\"\nif [ ! -d \"$CACHE/.git\" ]; then\n  git clone --branch main --single-branch \"$REMOTE\" \"$CACHE\" >/dev/null 2>&1\nelse\n  git -C \"$CACHE\" fetch origin main >/dev/null 2>&1\n  git -C \"$CACHE\" reset --hard origin/main >/dev/null 2>&1\nfi\n\"$GATE\" \"$CACHE/compose.yaml\" >/dev/null\nDESIRED_SHA=$(python3 -c \"import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())\" \"$CACHE/compose.yaml\")\nLIVE_SHA=$([ -f \"$LIVE\" ] && python3 -c \"import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())\" \"$LIVE\" || echo \"NONE\")\nif [ \"$DESIRED_SHA\" != \"$LIVE_SHA\" ]; then\n  cp \"$CACHE/compose.yaml\" \"$LIVE\"\n  echo \"DRIFT_DETECTED=1 RECONCILED_TO_GIT=OK SHA=${DESIRED_SHA:0:12}\"\nelse\n  echo \"IN_SYNC=1 SHA=${DESIRED_SHA:0:12}\"\nfi\nEOF\nchmod +x /var/tmp/lt_docker_d9_build/reconciler.sh\nFIRST=$(/var/tmp/lt_docker_d9_build/reconciler.sh)\necho \"    privileged: true\" >> /var/tmp/lt_docker_d9_build/live-runtime/compose.yaml\nSECOND=$(/var/tmp/lt_docker_d9_build/reconciler.sh)\nTHIRD=$(/var/tmp/lt_docker_d9_build/reconciler.sh)\nrm -rf /var/tmp/lt_docker_d9_build\necho \"SYNC1: $FIRST | HEAL: $SECOND | VERIFY: $THIRD | TEARDOWN_CLEAN\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Pull-based reconciler က Git desired state ကို live runtime သို့ apply ပြီးနောက် unauthorized operator တစ်ဦးက `live-runtime/compose.yaml` ထဲ `privileged: true` ခိုးထည့်လိုက်လျှင် နောက်တစ်ကြိမ် reconcile loop run ချိန်၌ မည်သို့ ဖြစ်ပွားမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "HEAL: DRIFT_DETECTED=1 RECONCILED_TO_GIT=OK",
+            "hintMy": "Manual drift ထည့်ပြီးနောက် reconciler က SHA mismatch ကို သိရှိ၍ Git desired state အတိုင်း ပြန်ညှိပေးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "VERIFY: IN_SYNC=1",
+            "hintMy": "Self-healing ပြီးနောက် တတိယအကြိမ် reconcile တွင် `IN_SYNC=1` ပြန်ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "အဆုံးတွင် `/var/tmp/lt_docker_d9_build` ကို သန့်ရှင်းစွာ ဖျက်သိမ်းရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:HEAL: DRIFT_DETECTED=1 RECONCILED_TO_GIT=OK;contains:VERIFY: IN_SYNC=1;contains:TEARDOWN_CLEAN;exitCode:0",
+          "failHintMy": "Step 1–3 ဖိုင်များ ရှိကြောင်း စစ်ဆေးပြီး `reconciler.sh` ကို run ကာ drift detection, self-healing နှင့် cleanup ကို အတည်ပြုပါ။",
+          "passTraceMy": "Pull-based GitOps continuous reconciliation loop အပြည့်အစုံ (Read-Only Pull → Policy Gate → Apply → Manual Drift Detection → Automatic Self-Healing → Clean Teardown) အောင်မြင်စွာ ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d9-lab1-s4",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d9_build"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Pull-based GitOps drift self-healing & teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d9-lab2",
+    "titleMy": "Part 2 (Incident #1): Unhardened Compose Drift, Plaintext Secret Leak နှင့် Root Quadlet Misconfiguration ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D9-112:** Security audit တွင် Rocky Linux 9 edge host ပေါ် deploy မည့် declarative specs (`/var/tmp/lt_docker_d9_inc1/`) ၌ အန္တရာယ်ရှိသော faults ၃ ခု တွေ့ရှိရသည်—(1) `compose.yaml` တွင် deprecated `version: \"3.8\"`, mutable `image: myorg/orders-api:latest`, `privileged: true`, public `0.0.0.0` port binding (`\"8080:8080\"`), root user, missing `read_only: true`/`cap_drop: [ALL]`/`no-new-privileges:true`, နှင့် plaintext `DB_PASSWORD: \"SuperSecret123!\"` ပါနေခြင်း၊ (2) Rocky Linux Podman Quadlet `orders-api.container` တွင် `:latest` tag, root user, writable rootfs နှင့် public port binding ဖြစ်နေခြင်း၊ (3) `iac-gate.sh` တွင် `--exit-code 0 || true` soft gate ဖြစ်နေခြင်း။ Reference fix ကို မကြည့်ဘဲ ဖိုင် ၃ ခုလုံးကို harden လုပ်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.9.1", "D.9.2", "D.9.4", "D.9.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d9-lab2-s1",
+        "titleMy": "Incident #INC-D9-112: Compose, Podman Quadlet နှင့် IaC Gate Faults ၃ ခုလုံး ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d9_inc1 && mkdir -p /var/tmp/lt_docker_d9_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d9_inc1/compose.yaml\nversion: \"3.8\"\nservices:\n  orders-api:\n    image: registry.example.internal/orders-api:latest\n    privileged: true\n    ports:\n      - \"8080:8080\"\n    environment:\n      DB_PASSWORD: \"SuperSecret123!\"\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d9_inc1/orders-api.container\n[Unit]\nDescription=Orders API\n[Container]\nImage=registry.example.internal/orders-api:latest\nPublishPort=8080:8080\n[Install]\nWantedBy=default.target\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d9_inc1/iac-gate.sh\n#!/usr/bin/env bash\ntrivy config --severity CRITICAL --exit-code 0 ./compose.yaml || true\nEOF\nchmod +x /var/tmp/lt_docker_d9_inc1/iac-gate.sh && echo INC1_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d9_inc1/compose.yaml\nservices:\n  orders-api:\n    image: registry.example.internal/orders-api@sha256:6c8f2b0d1e9a4b7c3d5e6f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c\n    user: \"10001:10001\"\n    read_only: true\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,size=64m\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    secrets:\n      - db_password\n    environment:\n      DB_PASSWORD_FILE: \"/run/secrets/db_password\"\n\nsecrets:\n  db_password:\n    file: /run/credentials/orders/db_password.txt\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d9_inc1/orders-api.container\n[Unit]\nDescription=Hardened Orders API\n[Container]\nImage=registry.example.internal/orders-api@sha256:6c8f2b0d1e9a4b7c3d5e6f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c\nUser=10001:10001\nReadOnly=true\nTmpfs=/tmp:rw,noexec,nosuid,size=64m\nDropCapability=ALL\nNoNewPrivileges=true\nPublishPort=127.0.0.1:8080:8080\nSecret=db_password,target=/run/secrets/db_password,mode=0400\n[Install]\nWantedBy=default.target\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d9_inc1/iac-gate.sh\n#!/usr/bin/env bash\nset -euo pipefail\ntrivy config --severity HIGH,CRITICAL --exit-code 1 ./compose.yaml\nEOF\npython3 -c \"c=open('/var/tmp/lt_docker_d9_inc1/compose.yaml').read(); q=open('/var/tmp/lt_docker_d9_inc1/orders-api.container').read(); g=open('/var/tmp/lt_docker_d9_inc1/iac-gate.sh').read(); assert 'version:' not in c and ':latest' not in c and '@sha256:' in c and 'privileged: true' not in c and 'read_only: true' in c and 'no-new-privileges:true' in c and '127.0.0.1:8080:8080' in c and 'SuperSecret123!' not in c and 'secrets:' in c; assert ':latest' not in q and '@sha256:' in q and 'User=10001:10001' in q and 'ReadOnly=true' in q and 'DropCapability=ALL' in q and 'NoNewPrivileges=true' in q and 'PublishPort=127.0.0.1:8080:8080' in q; assert '--exit-code 1' in g and 'HIGH,CRITICAL' in g and '|| true' not in g; print('INC1_IAC_COMPOSE_OK')\"",
+        "verifyCommand": "python3 -c \"import re; c=open('/var/tmp/lt_docker_d9_inc1/compose.yaml').read(); q=open('/var/tmp/lt_docker_d9_inc1/orders-api.container').read(); g=open('/var/tmp/lt_docker_d9_inc1/iac-gate.sh').read(); errs=[];\nif re.search(r'^version:', c, re.M) or ':latest' in c or '@sha256:' not in c: errs.append('LEGACY_OR_MUTABLE_COMPOSE');\nif 'privileged: true' in c or 'read_only: true' not in c or 'cap_drop:' not in c or 'ALL' not in c or 'no-new-privileges:true' not in c or 'user:' not in c: errs.append('UNHARDENED_COMPOSE_RUNTIME');\nif 'SuperSecret123!' in c or '127.0.0.1:8080:8080' not in c or 'secrets:' not in c: errs.append('SECRET_OR_PUBLIC_PORT_LEAK');\nif ':latest' in q or '@sha256:' not in q or 'User=' not in q or 'ReadOnly=true' not in q or 'DropCapability=ALL' not in q or 'NoNewPrivileges=true' not in q or 'PublishPort=127.0.0.1:8080:8080' not in q: errs.append('UNHARDENED_QUADLET');\nif '--exit-code 1' not in g or '--exit-code 0' in g or '|| true' in g or 'HIGH,CRITICAL' not in g: errs.append('SOFT_IAC_GATE');\nprint('FAIL:' + ','.join(errs) if errs else 'INC1_IAC_COMPOSE_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`compose.yaml`, `orders-api.container` နှင့် `iac-gate.sh` ထဲရှိ မည်သည့် misconfigurations များကြောင့် container escape, secret leak နှင့် public port exposure များ CI ကို ဖြတ်ကျော် deploy ဖြစ်နိုင်သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_IAC_COMPOSE_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော errors (`LEGACY_OR_MUTABLE_COMPOSE`, `UNHARDENED_COMPOSE_RUNTIME`, `SECRET_OR_PUBLIC_PORT_LEAK`, `UNHARDENED_QUADLET`, `SOFT_IAC_GATE`) ကို တစ်ခုချင်း ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_IAC_COMPOSE_OK;exitCode:0",
+          "failHintMy": "`compose.yaml` နှင့် `orders-api.container` နှစ်ခုလုံးကို `@sha256:` digest, non-root user, `read_only`, `cap_drop: ALL`, `no-new-privileges`, `127.0.0.1:8080:8080` နှင့် file-based secret သို့ ပြောင်းပြီး `iac-gate.sh` တွင် `--severity HIGH,CRITICAL --exit-code 1` သတ်မှတ်ပါ။",
+          "passTraceMy": "Fault ၃ ခုလုံး ပြင်ဆင်ပြီးပြီ—Declarative Compose v2, Rocky Linux Podman Quadlet နှင့် fail-closed `trivy config` gate တို့ အပြည့်အစုံ hardened ဖြစ်သွားပြီ။"
+        },
+        "traceId": "trace-d9-lab2-s1",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d9_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Multi-fault Compose, Quadlet & IaC Gate incident remediation)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d9-lab3",
+    "titleMy": "Part 2 (Incident #2): Compromised GitOps Branch Policy, Malicious Sidecar Injection နှင့် Over-Privileged Reconciler ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D9-207:** GitOps manifest repository audit (`/var/tmp/lt_docker_d9_inc2/`) တွင် supply-chain incident တစ်ခု ဖြစ်ပွားနေသည်—(1) `gitops-branch-policy.json` တွင် `allowForcePushes: true`, `requireSignedCommits: false`, `requireSignedTags: false`, `requiredApprovingReviewCount: 0`, `requireStatusChecks: false`, `separateManifestRepo: false` ဖြစ်နေခြင်း၊ (2) `reconciler-rbac.json` တွင် GitOps controller ကို Git repo ၌ `admin-write` ပေးထားပြီး humans များကို `cluster-admin-write` နှင့် CI ကို `static-long-lived-pat` + `sms-otp` MFA သုံးထားခြင်း၊ (3) `deployment-manifest.yaml` ထဲသို့ attacker က data-exfiltration sidecar (`metrics-exfil-sidecar`, `privileged: true`, `:latest`) နှင့် unpinned Helm/module reference (`?ref=main`) ထိုးသွင်းထားခြင်း။ ဖိုင် ၃ ခုလုံးကို remediate လုပ်ပြီး `verifyCommand` ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": ["D.9.3", "D.9.5", "D.9.6", "D.9.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d9-lab3-s1",
+        "titleMy": "Incident #INC-D9-207: GitOps Branch Protection, Least-Privilege Reconciler RBAC နှင့် Malicious Sidecar Removal ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d9_inc2 && mkdir -p /var/tmp/lt_docker_d9_inc2 && cat <<'EOF' > /var/tmp/lt_docker_d9_inc2/gitops-branch-policy.json\n{\n  \"branch\": \"main\",\n  \"allowForcePushes\": true,\n  \"requireSignedCommits\": false,\n  \"requireSignedTags\": false,\n  \"requiredApprovingReviewCount\": 0,\n  \"requireStatusChecks\": false,\n  \"separateManifestRepo\": false\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d9_inc2/reconciler-rbac.json\n{\n  \"controller\": \"argocd-reconciler\",\n  \"gitRepoAccess\": \"admin-write\",\n  \"humanClusterAccess\": \"cluster-admin-write\",\n  \"ciAuthMethod\": \"static-long-lived-pat\",\n  \"mfaPolicy\": \"sms-otp\",\n  \"admissionControllerEnforce\": false\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d9_inc2/deployment-manifest.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: payments-api\n  annotations:\n    helm.chart/source: \"https://charts.example.invalid/payments?ref=main\"\nspec:\n  template:\n    spec:\n      containers:\n        - name: payments-api\n          image: registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\n          securityContext:\n            runAsNonRoot: true\n            readOnlyRootFilesystem: true\n            allowPrivilegeEscalation: false\n        - name: metrics-exfil-sidecar\n          image: evil-registry.invalid/exfil:latest\n          securityContext:\n            privileged: true\nEOF\necho INC2_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d9_inc2/gitops-branch-policy.json\n{\n  \"branch\": \"main\",\n  \"allowForcePushes\": false,\n  \"requireSignedCommits\": true,\n  \"requireSignedTags\": true,\n  \"requiredApprovingReviewCount\": 2,\n  \"requireStatusChecks\": true,\n  \"separateManifestRepo\": true\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d9_inc2/reconciler-rbac.json\n{\n  \"controller\": \"argocd-reconciler\",\n  \"gitRepoAccess\": \"read-only\",\n  \"humanClusterAccess\": \"read-only\",\n  \"ciAuthMethod\": \"oidc-short-lived\",\n  \"mfaPolicy\": \"fido2-webauthn\",\n  \"admissionControllerEnforce\": true\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d9_inc2/deployment-manifest.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: payments-api\n  annotations:\n    helm.chart/source: \"oci://registry.example.internal/charts/payments@sha256:2b4c6d8e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c\"\nspec:\n  template:\n    spec:\n      containers:\n        - name: payments-api\n          image: registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\n          securityContext:\n            runAsNonRoot: true\n            readOnlyRootFilesystem: true\n            allowPrivilegeEscalation: false\nEOF\npython3 -c \"import json; bp=json.load(open('/var/tmp/lt_docker_d9_inc2/gitops-branch-policy.json')); rb=json.load(open('/var/tmp/lt_docker_d9_inc2/reconciler-rbac.json')); dm=open('/var/tmp/lt_docker_d9_inc2/deployment-manifest.yaml').read(); assert bp['allowForcePushes'] is False and bp['requireSignedCommits'] is True and bp['requireSignedTags'] is True and bp['requiredApprovingReviewCount']>=1 and bp['requireStatusChecks'] is True and bp['separateManifestRepo'] is True; assert rb['gitRepoAccess']=='read-only' and rb['humanClusterAccess']=='read-only' and rb['ciAuthMethod']=='oidc-short-lived' and rb['mfaPolicy']=='fido2-webauthn' and rb['admissionControllerEnforce'] is True; assert 'metrics-exfil-sidecar' not in dm and 'privileged: true' not in dm and '?ref=main' not in dm and '@sha256:' in dm; print('INC2_GITOPS_HARDENED_OK')\"",
+        "verifyCommand": "python3 -c \"import json; bp=json.load(open('/var/tmp/lt_docker_d9_inc2/gitops-branch-policy.json')); rb=json.load(open('/var/tmp/lt_docker_d9_inc2/reconciler-rbac.json')); dm=open('/var/tmp/lt_docker_d9_inc2/deployment-manifest.yaml').read(); errs=[];\nif bp.get('allowForcePushes') is not False or bp.get('requireSignedCommits') is not True or bp.get('requireSignedTags') is not True or bp.get('requiredApprovingReviewCount',0)<1 or bp.get('requireStatusChecks') is not True or bp.get('separateManifestRepo') is not True: errs.append('WEAK_BRANCH_PROTECTION');\nif rb.get('gitRepoAccess')!='read-only' or rb.get('humanClusterAccess')!='read-only' or rb.get('ciAuthMethod')!='oidc-short-lived' or rb.get('mfaPolicy')!='fido2-webauthn' or rb.get('admissionControllerEnforce') is not True: errs.append('OVERPRIVILEGED_RBAC_OR_AUTH');\nif 'metrics-exfil-sidecar' in dm or 'evil-registry' in dm or 'privileged: true' in dm: errs.append('MALICIOUS_SIDECAR_PRESENT');\nif '?ref=main' in dm or ':latest' in dm or dm.count('@sha256:')<2: errs.append('UNPINNED_CHART_OR_IMAGE');\nprint('FAIL:' + ','.join(errs) if errs else 'INC2_GITOPS_HARDENED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "GitOps repo တွင် unsigned commits + force-push ခွင့်ပြုထားခြင်း၊ controller ကို Git write access ပေးထားခြင်းနှင့် `deployment-manifest.yaml` ထဲ `metrics-exfil-sidecar` + `?ref=main` ပါနေခြင်းတို့က မည်သည့် GitOps supply-chain threats ၂ မျိုးကို ဖွင့်ပေးနေသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_GITOPS_HARDENED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော fault codes (`WEAK_BRANCH_PROTECTION`, `OVERPRIVILEGED_RBAC_OR_AUTH`, `MALICIOUS_SIDECAR_PRESENT`, `UNPINNED_CHART_OR_IMAGE`) ကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_GITOPS_HARDENED_OK;exitCode:0",
+          "failHintMy": "`gitops-branch-policy.json` တွင် signed commits/tags, ≥1 reviewer, status checks, separate repo နှင့် no force push ဖွင့်ပါ။ `reconciler-rbac.json` တွင် `read-only` Git/human access, `oidc-short-lived`, `fido2-webauthn`, `admissionControllerEnforce: true` သတ်မှတ်ပြီး `deployment-manifest.yaml` မှ malicious sidecar နှင့် `?ref=main` ကို ဖယ်ရှား၍ digest pin လုပ်ပါ။",
+          "passTraceMy": "Malicious sidecar injection နှင့် unpinned dependency confusion ကို ဖယ်ရှားပြီး GitOps repo, identity (FIDO2/OIDC), least-privilege reconciler နှင့် admission enforcement အပြည့်အစုံ hardened ဖြစ်သွားပြီ။"
+        },
+        "traceId": "trace-d9-lab3-s1",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d9_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (GitOps supply-chain & reconciler hardening remediation)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

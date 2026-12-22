@@ -1,0 +1,511 @@
+### D.9.1 Infrastructure as Code (IaC): ClickOps မှ Reproducible Infrastructure သို့ (9.1) <SectionRef section="D.9" />
+
+Software တွေဟာ ကွန်ပျူတာတစ်လုံးတည်းပေါ်မှာ ရပ်တည်နေတာ မဟုတ်ပါဘူး။ Production မှာ စက်များစွာ (VMs သို့မဟုတ် bare-metal hosts)၊ အဲဒီစက်တွေကို ချိတ်ဆက်ထားတဲ့ network (VPC, subnets, firewalls)၊ storage volumes တွေနဲ့ managed databases/messaging services တွေ အားလုံးပေါင်းစုထားတာကို **Infrastructure** လို့ ခေါ်ပါတယ်။
+
+အဲဒီ infrastructure ကို တည်ဆောက်ပုံဟာ အထဲမှာ run နေတဲ့ container တွေရဲ့ လုံခြုံရေး (security posture) အပေါ် တိုက်ရိုက် အကျိုးသက်ရောက်ပါတယ်။
+
+#### ဘာကြောင့် Manual Provisioning (ClickOps) က အန္တရာယ်များတာလဲ?
+
+လက်တွေ့ဘဝ ဥပမာတစ်ခုနဲ့ ယှဉ်ကြည့်ပါ—စားသောက်ဆိုင်ခွဲ ၁၀ ဆိုင်ဖွင့်မယ့် စားဖိုမှူးတစ်ယောက်က ဟင်းချက်နည်း စာအုပ်မရေးဘဲ ပါးစပ်နဲ့မှတ်ထားတဲ့အတိုင်း ဆိုင်တစ်ဆိုင်ချင်းစီမှာ ဆားတစ်ဇွန်း၊ ငရုတ်ကောင်းတစ်ဇွန်း ခန့်မှန်းထည့်ပြီး ချက်မယ်ဆိုရင် ဘာဖြစ်မလဲ? ဆိုင်တစ်ဆိုင်နဲ့တစ်ဆိုင် အရသာ လုံးဝမတူတော့သလို၊ တစ်ဆိုင်မှာ မှားပြီး ဓာတ်မတည့်တဲ့ပစ္စည်း ပါသွားရင်တောင် ဘယ်သူက ဘယ်အချိန်မှာ ဘာထည့်လိုက်မှန်း ပြန်ရှာမရတော့ပါဘူး။
+
+Cloud သို့မဟုတ် Linux server တွေပေါ်မှာ engineer တွေက Web Console ကနေ လက်နဲ့လိုက်နှိပ်တာ (**ClickOps**) ဒါမှမဟုတ် SSH ဝင်ပြီး `docker run ...` command အရှည်ကြီးတွေ လက်နဲ့ရိုက်ထည့်တာဟာ အဲဒီလိုပဲ **<TermTooltip term="Configuration Drift" meaningMy="Production server သို့မဟုတ် cluster ၏ လက်ရှိ run နေသော အခြေအနေသည် မူလသတ်မှတ်ထားသော စံချိန်စံညွှန်း/code ဖိုင်များနှင့် တဖြည်းဖြည်း ကွဲလွဲသွားခြင်း" sectionRef="D.9" />** (Configuration Drift) ဖြစ်စေပါတယ်-
+- Staging မှာ firewall ပိတ်ထားပေမယ့် Production မှာ emergency troubleshooting လုပ်ရင်း port `0.0.0.0:5432` ဖွင့်မိပြီး ပြန်ပိတ်ဖို့ မေ့ကျန်ခဲ့နိုင်ပါတယ်။
+- Disaster recovery လုပ်ဖို့ region အသစ်မှာ စက်တွေ ပြန်ထောင်ရတဲ့အခါ ဘယ် flag တွေ၊ ဘယ် security group တွေ ထည့်ထားမှန်း ဘယ်သူမှ အတိအကျ မမှတ်မိတော့ပါဘူး။
+
+#### Infrastructure as Code (IaC) ဆိုတာ ဘာလဲ?
+
+*Container Security* (2nd Edition) Chapter 9 မှာ ရှင်းပြထားတဲ့ **<TermTooltip term="Infrastructure as Code (IaC)" meaningMy="VMs, VPC networking, storage နှင့် managed cloud services များကို လက်ဖြင့် command ရိုက်/console နှိပ်မည့်အစား version-controlled text/code ဖိုင်များဖြင့် ဖော်ပြပြီး အလိုအလျောက် တည်ဆောက်သော နည်းလမ်း" sectionRef="D.9" />** ဆိုတာ infrastructure တစ်ခုလုံး (VMs, OS, VPC, subnets, managed databases, EKS/ECS clusters) ကို လူကိုယ်တိုင် command တွေ လိုက်ရိုက်မည့်အစား **text configuration files များ** အဖြစ် ရေးသားဖော်ပြပြီး **Terraform / OpenTofu**, **AWS CloudFormation**, သို့မဟုတ် **Pulumi** လို automation tool တွေထဲ ထည့်သွင်းတည်ဆောက်စေတာ ဖြစ်ပါတယ်။
+
+IaC ဖိုင်တွေကို **Git** source control ထဲ သိမ်းလိုက်တဲ့အခါ အားသာချက် ၄ ခု ချက်ချင်း ရလာပါတယ်-
+1. **Reproducibility:** Dev, Staging, Prod သို့မဟုတ် disaster-recovery region အသစ်တိုင်းကို တစ်ပုံစံတည်း ပြန်တည်ဆောက်နိုင်သည်။
+2. **Version History & Easy Backout:** မှားယွင်းတဲ့ network/firewall change တစ်ခု တက်သွားရင် Git history ကနေ ချက်ချင်း ပြန်ချ (revert) နိုင်သည်။
+3. **Peer Review & Collaboration:** တစ်ယောက်တည်း စိတ်ထင်ရာ မပြင်နိုင်ဘဲ Pull Request (PR) ဖြင့် လုပ်ဖော်ကိုင်ဖက်များက security review လုပ်ပြီးမှ merge နိုင်သည်။
+4. **Audit Trail:** ဘယ်အချိန်က ဘယ်သူ ဘာကြောင့် ဘယ် resource ကို ပြောင်းလဲခဲ့သလဲဆိုတာ incident troubleshooting နှင့် compliance audit အတွက် အပြည့်အစုံ မှတ်တမ်းကျန်နေသည်။
+
+#### IaC မှ GitOps ဆီ ဘာကြောင့် တစ်ဆင့်တက်ရသလဲ?
+
+Autoscaling မှလွဲ၍ အောက်ခြေ cloud infrastructure (VPC, VM pools, managed clusters) တွေဟာ နေ့စဉ်အကြိမ်ပေါင်းများစွာ ပြောင်းလဲလေ့ မရှိပါဘူး။ ပုံမှန်အားဖြင့် region အသစ်ထောင်တဲ့အခါ engineer က `tofu apply` / `terraform apply` run တာ ဒါမှမဟုတ် pipeline ခလုတ်နှိပ်ပြီး တည်ဆောက်ကြပါတယ်။
+
+ဒါပေမဲ့ cloud-native container workloads တွေကျတော့ တစ်နေ့ကို အကြိမ်များစွာ deploy, scale, config update လုပ်နေရတာပါ။ အဲဒီလို အမြဲပြောင်းလဲနေတဲ့ workload configuration တွေအတွက် IaC ရဲ့ အတွေးအခေါ်ကို တစ်ဆင့်ထပ်မြှင့်ပြီး automated, continuous deployment လုပ်ပေးတဲ့ စနစ်ကတော့ **GitOps** ဖြစ်ပါတယ်။
+
+#### Inline Commands: IaC Repo Audit နှင့် Pre-Apply Static Config Scan
+
+Terraform/OpenTofu သို့မဟုတ် Compose IaC repository တစ်ခုကို deploy မလုပ်မီ Git audit history စစ်ဆေးခြင်းနှင့် static misconfiguration scan (`trivy config`) ပြုလုပ်ပုံကို ကြည့်ပါ-
+
+```bash
+# 1. IaC repository ထဲတွင် မည်သူက မည်သည့် infra/config ဖိုင်ကို နောက်ဆုံးပြင်ခဲ့ကြောင်း စစ်ဆေးခြင်း
+#    --stat = ပြောင်းလဲသော ဖိုင်စာရင်းနှင့် line အရေအတွက်ပြ, -n 5 = နောက်ဆုံး 5 commits
+git log --stat --show-signature -n 5 -- infra/ compose.yaml
+
+# 2. Terraform / OpenTofu plan ကို apply မလုပ်မီ ဘာတွေ Create/Change/Destroy ဖြစ်မလဲ ကြိုစစ်ခြင်း
+#    -out=tfplan = review လုပ်ပြီးသား plan အတိအကျကိုသာ နောက်မှ apply လုပ်ရန် သိမ်းထားခြင်း
+tofu plan -out=tfplan
+
+# 3. IaC / Compose / K8s manifests များထဲရှိ security misconfigs များကို fail-closed စစ်ဆေးခြင်း
+#    --severity HIGH,CRITICAL = အရေးကြီး misconfigs သာ စစ်, --exit-code 1 = တွေ့လျှင် CI fail ချ
+trivy config --severity HIGH,CRITICAL --exit-code 1 ./infra
+```
+
+**Expected Output (clean hardened IaC directory):**
+
+```text
+2026-01-18T08:12:04Z  INFO  Misconfiguration scanning is enabled
+2026-01-18T08:12:04Z  INFO  Detected config files  num=3
+
+infra/network.tf (terraform)
+============================
+Tests: 14 (SUCCESSES: 14, FAILURES: 0)
+Failures: 0 (HIGH: 0, CRITICAL: 0)
+```
+
+> **Flag မှတ်ချက်:** `git log --show-signature` သည် commit တစ်ခုချင်းစီတွင် cryptographically verified signature ပါမပါ ချက်ချင်းပြသပေးပြီး `trivy config --exit-code 1` သည် public S3 bucket, `0.0.0.0/0` SSH/DB ingress, သို့မဟုတ် `privileged: true` container spec များကို apply မလုပ်မီ ကြိုတင်ပိတ်ချပေးသည်။
+
+---
+
+### D.9.2 Declarative Container Workloads: Docker Compose v2 နှင့် Rocky Linux 9/10 Podman Quadlet (9.1–9.2) <SectionRef section="D.9" />
+
+Chapter 9 ၏ IaC မူဝါဒကို container workloads များပေါ် လက်တွေ့အသုံးချရာတွင် Kubernetes cluster မသုံးသေးသော single-host / edge / staging environments များ၌ အဓိက declarative format ၂ မျိုးကို Rocky Linux 9/10 ပေါ်တွင် အသုံးပြုကြသည်—(1) **Docker Compose v2 / Podman Compose (`compose.yaml`)** နှင့် (2) **Podman Quadlet (`*.container`)** systemd units များဖြစ်သည်။
+
+#### ဘာကြောင့် Ad-Hoc `docker run` အစား Declarative `compose.yaml` သုံးရသလဲ?
+
+Production app တစ်ခု (API + PostgreSQL DB + private internal network + named volume + healthcheck + secret file + capability drop + read-only rootfs) ကို `docker run` command တွေနဲ့ လက်နဲ့လိုက်ထောင်ကြည့်ရင် command တစ်ကြောင်းမှာ flag ၁၅ ခုလောက် ပါနေပါလိမ့်မယ်။ Server reboot ကျသွားတဲ့အခါ ဒါမှမဟုတ် တခြား engineer တစ်ယောက်က restart လုပ်တဲ့အခါ `--cap-drop=ALL` ဒါမှမဟုတ် `127.0.0.1:` bind ကို တစ်ချက်မေ့ကျန်လိုက်တာနဲ့ security boundary တစ်ခုလုံး ပျက်စီးသွားပါတယ်။
+
+Declarative **`compose.yaml`** (Modern Compose Specification) ကို သုံးလိုက်တဲ့အခါ:
+- **Modern Tooling Note:** Legacy Python `docker-compose` (v1, hyphen ပါသော command) သည် End-of-Life ဖြစ်သွားပြီဖြစ်၍ Docker တွင် **`docker compose`** (v2 Go plugin) သို့မဟုတ် Rocky Linux 9/10 တွင် **`podman compose`** ကိုသာ သုံးပါ။
+- **No Deprecated `version:` Key:** ခေတ်မီ Compose Specification တွင် top-level `version: "3.8"` ကို မသုံးတော့ဘဲ ဖယ်ရှားရသည်။
+- **Security-by-Default in Every Service Block:** `read_only: true`, `tmpfs`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, non-root `user:`, `@sha256:` pinned image digest, `127.0.0.1` loopback binding, `internal: true` backend network, named volumes, `healthcheck`, `profiles`, နှင့် `/run/secrets/*` file-based `secrets:` တို့ကို code အဖြစ် Git ထဲမှာ အတိအကျ မှတ်တမ်းတင်ထားနိုင်သည်။
+
+#### Production-Hardened `compose.yaml` Blueprint ဥပမာ
+
+```yaml
+services:
+  payments-api:
+    image: registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - frontend
+      - backend
+    secrets:
+      - db_password
+    environment:
+      APP_PORT: "8080"
+      DB_PASSWORD_FILE: "/run/secrets/db_password"
+    healthcheck:
+      test: ["CMD", "/app/healthcheck"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      payments-db:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+          pids: 64
+    restart: unless-stopped
+
+  payments-db:
+    image: docker.io/library/postgres@sha256:6b2a7d1e4f8c9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b
+    user: "70:70"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /var/run/postgresql:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - backend
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    secrets:
+      - db_password
+    environment:
+      POSTGRES_DB: "payments"
+      POSTGRES_USER: "payments_app"
+      POSTGRES_PASSWORD_FILE: "/run/secrets/db_password"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments_app -d payments"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  db-diagnostics:
+    image: docker.io/library/postgres@sha256:6b2a7d1e4f8c9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b
+    profiles: ["debug"]
+    networks:
+      - backend
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  frontend:
+    driver: bridge
+  backend:
+    driver: bridge
+    internal: true
+
+volumes:
+  db_data:
+
+secrets:
+  db_password:
+    file: /run/credentials/payments/db_password.txt
+```
+
+> **ဒီဇိုင်းမှတ်ချက်:**
+> 1. `backend` network တွင် `internal: true` ဖွင့်ထား၍ `payments-db` သည် host port publish မရှိသလို internet egress လည်း လုံးဝမထွက်နိုင်ပါ။
+> 2. `db-diagnostics` service ကို `profiles: ["debug"]` ထည့်ထားသဖြင့် ပုံမှန် `docker compose up -d` လုပ်ချိန်တွင် production ပေါ် မတက်ဘဲ လိုအပ်မှ `--profile debug` ဖြင့် ခေါ်သုံးနိုင်သည်။
+> 3. `POSTGRES_PASSWORD_FILE: /run/secrets/db_password` ဖြင့် plaintext password ကို `environment:` ထဲ မထည့်ဘဲ tmpfs secret file မှ ဖတ်စေသည်။
+
+#### Rocky Linux 9/10 Native Declarative Containers: Podman Quadlet (`*.container`)
+
+Rocky Linux 9/10 ပေါ်တွင် rootless Podman ကို production systemd service အဖြစ် run သည့်အခါ အရင် Podman 3 ခေတ်က သုံးခဲ့သော `podman generate systemd` သည် **deprecated** ဖြစ်သွားပြီဖြစ်ပြီး ခေတ်မီ declarative နည်းလမ်းမှာ **<TermTooltip term="Podman Quadlet" meaningMy="Podman 4.4+ နှင့် Rocky Linux 9/10 တွင် INI-style declarative `.container`/`.network`/`.volume` ဖိုင်များကို boot/reload အချိန်၌ systemd service units အဖြစ် အလိုအလျောက် ပြောင်းလဲပေးသော native systemd generator" sectionRef="D.9" />** ဖြစ်ပါသည်။
+
+Rootless user အတွက် `~/.config/containers/systemd/payments-api.container` (သို့မဟုတ် system-wide `/etc/containers/systemd/`) ထဲတွင် Git-tracked declarative unit ဖိုင်တစ်ခု ရေးထားရုံဖြင့် systemd က boot-time startup, restart policy, journald logging နှင့် cgroup resource isolation အားလုံးကို အလိုအလျောက် တာဝန်ယူပေးသည်-
+
+```ini
+[Unit]
+Description=Hardened Payments API (Rootless Podman Quadlet)
+After=network-online.target
+
+[Container]
+Image=registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+User=10001:10001
+ReadOnly=true
+Tmpfs=/tmp:rw,noexec,nosuid,size=64m
+DropCapability=ALL
+NoNewPrivileges=true
+PublishPort=127.0.0.1:8080:8080
+Secret=db_password,target=/run/secrets/db_password,mode=0400
+HealthCmd=/app/healthcheck
+HealthInterval=15s
+
+[Service]
+Restart=always
+TimeoutStartSec=90
+
+[Install]
+WantedBy=default.target
+```
+
+#### Inline Commands: Compose Config Validation နှင့် Quadlet Dry-Run စစ်ဆေးခြင်း
+
+```bash
+# 1. Compose YAML syntax, variable interpolation နှင့် merged final spec ကို deploy မလုပ်မီ စစ်ဆေးခြင်း
+#    --quiet = error ရှိမှသာ output/non-zero exit ထုတ်ပေး (CI validation အတွက် အထူးသင့်တော်)
+docker compose -f compose.yaml config --quiet && echo "COMPOSE_VALID_OK"
+
+# 2. Podman Compose ဖြင့် resolved config ကို ကြည့်ခြင်း (Rocky Linux 9/10)
+podman compose -f compose.yaml config | grep -E 'image:|read_only:|cap_drop:|no-new-privileges'
+
+# 3. Rootless Podman Quadlet ဖိုင်မှ ထွက်မည့် systemd unit ကို မစတင်မီ dry-run စစ်ဆေးခြင်း
+#    -dryrun = ဖိုင်မရေးဘဲ stdout တွင် generated unit ပြ, -user = ~/.config/containers/systemd/ စစ်
+/usr/libexec/podman/quadlet -dryrun -user
+
+# 4. Quadlet unit ကို systemd user daemon ထဲ တင်ပြီး status စစ်ဆေးခြင်း
+systemctl --user daemon-reload && systemctl --user status payments-api.service --no-pager
+```
+
+**Expected Output:**
+
+```text
+COMPOSE_VALID_OK
+    image: registry.example.internal/payments-api@sha256:9f86d081...
+    read_only: true
+    cap_drop:
+      - ALL
+      - no-new-privileges:true
+```
+
+> **Flag မှတ်ချက်:** `docker compose config --quiet` သည် YAML indentation မှားခြင်း၊ မရှိသော secret/network ညွှန်းခြင်း၊ သို့မဟုတ် schema မကိုက်ညီခြင်းတို့ကို container မတင်မီ exit code non-zero ဖြင့် ချက်ချင်း ဖမ်းပေးသည်။ `/usr/libexec/podman/quadlet -dryrun -user` သည် Quadlet ဖိုင်ထဲရှိ typo များကို `systemctl --user daemon-reload` မလုပ်မီ အတည်ပြုပေးသည်။
+
+---
+
+### D.9.3 GitOps မူဝါဒ ၄ ချက်နှင့် Pull-Based Continuous Reconciliation (9.2) <SectionRef section="D.9" />
+
+2017 ခုနှစ်တွင် Alexis Richardson က **<TermTooltip term="GitOps" meaningMy="System ၏ desired state configuration အားလုံးကို Git repository ထဲတွင် declarative code အဖြစ် သိမ်းဆည်းပြီး automated controller က အလိုအလျောက် ဆွဲယူညှိပေး (reconcile) သော operational methodology" sectionRef="D.9" />** ဟူသော အသုံးအနှုန်းကို စတင်မိတ်ဆက်ခဲ့သည်။ ယနေ့ခေတ်တွင် CNCF graduated open-source projects များဖြစ်သော **ArgoCD** နှင့် **Flux** တို့သည် Kubernetes ပေါ်တွင် GitOps ကို အသုံးအများဆုံး controllers များဖြစ်ကြပြီး **Crossplane** နှင့် **Cluster API** တို့က Kubernetes controller model ကိုပင် cloud infrastructure management အထိ ချဲ့ထွင်အသုံးချကြသည်။
+
+#### Beginner Mental Model: Push-Based CI vs Pull-Based GitOps
+
+စက်ရုံကြီးတစ်ရုံ (Production Cluster) ထဲက စက်ပစ္စည်းတွေကို ချိန်ညှိပုံ ၂ မျိုးကို ယှဉ်ကြည့်ပါ-
+
+1. **Push-Based CI/CD (Traditional):** ရုံးချုပ်က CI runner ကို စက်ရုံတံခါးမကြီးသော့ (cluster admin `kubeconfig` သို့မဟုတ် production SSH root key) ပေးလိုက်ပြီး code ပြောင်းတိုင်း ပြင်ပကနေ စက်ရုံထဲ ဝင်ရောက် `kubectl apply` / `ssh docker compose up` လုပ်ခိုင်းတာ ဖြစ်ပါတယ်။
+   - **Security Risk:** CI runner တစ်ခု compromise ဖြစ်သွားတာနဲ့ attacker ဟာ production cluster ရဲ့ admin သော့ကို တန်းရသွားပါတယ်။ ဒါ့အပြင် deploy ပြီးနောက်ပိုင်း တစ်ယောက်ယောက်က production ထဲ ခိုးဝင်ပြင်သွားရင် CI runner က လုံးဝ မသိတော့ပါဘူး (drift blind spot)။
+2. **Pull-Based GitOps:** လူသားတွေနဲ့ ပြင်ပ CI runner တွေကို စက်ရုံတံခါးသော့ **လုံးဝ မပေးတော့ပါဘူး**။ အဲဒီအစား စက်ရုံအတွင်းမှာပဲ နေထိုင်တဲ့ ယုံကြည်ရတဲ့ စက်ရုပ် (**GitOps Controller** — ArgoCD/Flux) က ရုံးချုပ်ရဲ့ Git repository (Blueprint Board) ကို **read-only** လှမ်းဖတ်ပြီး စက်ရုံရဲ့ လက်ရှိအခြေအနေနဲ့ မကိုက်ညီတာတွေ့တာနဲ့ အလိုအလျောက် ပြန်ညှိပေး (**<TermTooltip term="Continuous Reconciliation" meaningMy="GitOps controller သည် Git repository ထဲရှိ desired state နှင့် cluster ၏ လက်ရှိ actual state ကို အဆက်မပြတ် နှိုင်းယှဉ်ပြီး ကွဲလွဲမှု (drift) ရှိတိုင်း desired state အတိုင်း အလိုအလျောက် ပြန်ညှိပေးသော control loop" sectionRef="D.9" />**) ပါတယ်။
+
+| ရှုထောင့် | Push-Based CI/CD | Pull-Based GitOps (ArgoCD / Flux) |
+|---|---|---|
+| **Cluster Write Credentials** | ပြင်ပ CI runner & deploy scripts များတွင် သိမ်းထားရသည် | Cluster အတွင်းရှိ GitOps controller တစ်ခုတည်းသာ ကိုင်ထားသည် |
+| **Network Direction** | CI မှ Production API Server သို့ Inbound ဖွင့်ပေးရသည် | Controller မှ Git repo သို့ Outbound read-only ဆွဲယူသည် |
+| **Human Production Access** | Admin write access ရှိနေတတ်သည် | Humans များသည် Git PR မှသာ ပြင်ပြီး cluster တွင် Read-Only RBAC သာ ရသည် |
+| **Drift Detection & Healing** | Deploy ပြီးလျှင် မသိတော့ (manual drift ကျန်နေမည်) | Control loop က အဆက်မပြတ် စစ်ပြီး drift ကို အလိုအလျောက် ပြန်ပြင်သည် |
+| **Audit Trail** | CI logs နှင့် manual `kubectl` commands များ ပြန့်ကြဲနေသည် | Git commit history + PR approvals သည် single source of truth ဖြစ်သည် |
+
+#### OpenGitOps မူဝါဒ ၄ ချက် (The Four GitOps Principles)
+
+*Container Security* Chapter 9 (OpenGitOps standard) အရ စစ်မှန်သော GitOps စနစ်တိုင်းတွင် အောက်ပါ မူဝါဒ ၄ ချက် အပြည့်အစုံ ပါဝင်ရမည်-
+
+1. **Declarative (လိုချင်သော အခြေအနေကိုသာ ဖော်ပြခြင်း):**
+   - Imperative script များက "အရင် stop လုပ်၊ ပြီးရင် container အသစ် create လုပ်၊ port ဖွင့်" ဟု step-by-step ညွှန်ကြားသဖြင့် မူလ starting state မတူလျှင် error တက်သည်။
+   - Declarative YAML (`compose.yaml`, Kubernetes manifests) ကမူ "replicas 3 ခု၊ digest `@sha256:...` ဖြင့် run နေရမည်" ဟူသော **desired state** ကိုသာ ဖော်ပြပြီး starting state ဘာပဲဖြစ်နေနေ desired state ရောက်အောင် tooling က တွက်ချက်လုပ်ဆောင်ပေးသည်။
+2. **Versioned and Immutable (ဗားရှင်းမှတ်တမ်းရှိပြီး တိုက်ရိုက်ပြင်ခွင့်မရှိခြင်း):**
+   - Manifest ဖိုင်များကို Git ထဲတွင် သိမ်းထားသဖြင့် ဘယ်သူ (who)၊ ဘယ်အချိန် (when)၊ ဘာကြောင့် (why via commit message/PR) ပြင်ခဲ့ကြောင်း အပြည့်အစုံ ခြေရာခံနိုင်သည်။
+   - **Immutable rule:** Git repo ထဲက ဖိုင်ကို မပြင်ဘဲ running system ပေါ် တိုက်ရိုက် ဝင်ပြင်ခွင့် (on-the-fly hot-edit) ကို **trusted senior admins များကိုပင် ခွင့်မပြုပါ**—ပြောင်းလဲမှုတိုင်း Git PR မှတစ်ဆင့်သာ သွားရမည်။
+3. **Pulled Automatically (အလိုအလျောက် ဆွဲယူခြင်း):**
+   - GitOps software agents (Flux/ArgoCD) များသည် လူသားက deploy ခလုတ်နှိပ်စရာမလိုဘဲ Git repository မှ desired state အသစ်ကို အလိုအလျောက် pull လုပ်ယူသည်။
+4. **Continuously Reconciled (အဆက်မပြတ် နှိုင်းယှဉ်ညှိနှိုင်းခြင်း):**
+   - Reconciler loop သည် `actual state == desired state` ဟုတ်မဟုတ် အဆက်မပြတ် စစ်ဆေးသည်။ Git ထဲတွင် commit အသစ်ဝင်လျှင် cluster ကို အသစ်တင်ပေးသကဲ့သို့၊ တစ်ယောက်ယောက် (သို့မဟုတ် attacker) က live cluster ကို လက်ဖြင့် ဝင်ပြင်သွားလျှင်လည်း reconciler က drift ကို သိရှိပြီး Git ထဲက desired state အတိုင်း ချက်ချင်း ပြန်ချပေးသည်။
+
+#### Inline Commands: GitOps Reconciliation Status နှင့် Drift Diff စစ်ဆေးခြင်း
+
+```bash
+# 1. Flux GitOps controller က Git commit ဘယ် revision ကို reconcile လုပ်ထားကြောင်း စစ်ဆေးခြင်း
+flux get sources git -A
+flux get kustomizations -A
+
+# 2. ArgoCD တွင် Git desired state နှင့် Live cluster state ကွဲလွဲမှု (drift) ရှိမရှိ နှိုင်းယှဉ်ခြင်း
+argocd app diff payments-prod
+
+# 3. Single-host Compose/Quadlet GitOps pull-sync pattern တွင် remote HEAD နှင့် applied SHA နှိုင်းယှဉ်ခြင်း
+#    git ls-remote သည် read-only ref query ဖြစ်ပြီး clone/push မလိုဘဲ latest commit SHA ကို စစ်နိုင်သည်
+git ls-remote --heads https://git.example.internal/platform/gitops-prod.git main
+```
+
+**Expected Output:**
+
+```text
+NAME           REVISION           SUSPENDED  READY  MESSAGE
+payments-prod  main@sha1:8c4f21a  False      True   Applied revision: main@sha1:8c4f21a
+
+8c4f21a9d3b7e60512a4f9c8d0e1b2c3a4d5e6f7	refs/heads/main
+```
+
+> **Flag မှတ်ချက်:** `flux get kustomizations -A` ၏ `REVISION` column သည် cluster ထဲတွင် လက်ရှိ apply ဖြစ်နေသော exact Git commit hash ကို သက်သေပြပြီး `argocd app diff` သည် OutOfSync drift ရှိပါက line-by-line diff ထုတ်ပြပေးသည်။
+
+---
+
+### D.9.4 Deployment Security အပေါ် IaC နှင့် GitOps ၏ အကျိုးသက်ရောက်မှု ၈ ချက် (9.3) <SectionRef section="D.9" />
+
+*Container Security* Chapter 9 (pp. 146–147) တွင် IaC နှင့် GitOps သည် automation သက်သက်သာမက production deployment security ကို အခြေခံကျကျ မြှင့်တင်ပေးသည့် အချက် **၈ ချက်** ကို အသေးစိတ် ဖော်ပြထားသည်-
+
+1. **Version History (Audit Trail):** Config ပြောင်းလဲမှုတိုင်း Git commit log ထဲတွင် author, timestamp နှင့် diff အတိအကျ ကျန်ရှိ၍ forensic investigation နှင့် compliance audit များအတွက် အခိုင်အမာ သက်သေဖြစ်သည်။
+2. **Change Management (Dual-Control Review):** Git permissions နှင့် Pull Request approval rules များဖြင့် author ကိုယ်တိုင် merge မလုပ်နိုင်အောင် တားပြီး အနည်းဆုံး reviewer တစ်ဦး (security policies နှင့် RBAC ဖိုင်များအတွက် Security/Platform team) ၏ sign-off ပါမှ production သို့ ရောက်စေသည်။
+3. **Drift Prevention (Self-Healing Against Tampering):** Attacker သို့မဟုတ် on-call engineer တစ်ဦးက live cluster/host config ကို ဝင်ပြင်လိုက်လျှင်ပင် GitOps continuous reconciliation က မကြာမီ desired state အတိုင်း အလိုအလျောက် ပြန်ညှိပေးသဖြင့် silent backdoor drift များ ကြာရှည်မနေနိုင်ပါ။
+4. **Configuration Scanning (Policy-as-Code Gates):** Image CVE scanning (D.8) ကဲ့သို့ပင် IaC နှင့် GitOps manifests များကို merge မလုပ်မီ **`trivy config`**, **`checkov`**, **`conftest`** (OPA/Rego), နှင့် **`kubescape`** ကဲ့သို့သော policy scanners များဖြင့် အလိုအလျောက် စစ်ဆေးပြီး non-compliant PR များကို ပိတ်ချနိုင်သည်။
+5. **Reduced Permission Requirements (Least Privilege for Humans):** GitOps model တွင် လူသား engineers များသည် Kubernetes cluster သို့ direct write access လုံးဝ မလိုအပ်တော့ပါ။ လူသားများ၏ `kubectl` access ကို RBAC ဖြင့် **read-only** (`get`, `list`, `watch`) သာ ကန့်သတ်ထားပြီး cluster-write permission ကို in-cluster GitOps controller တစ်ခုတည်းထံသာ ပေးအပ်ခြင်းဖြင့် accidental misconfiguration နှင့် credential theft blast radius ကို များစွာ လျှော့ချနိုင်သည်။
+6. **Secrets Management Integration:** **Secrets (passwords, API tokens, TLS private keys) များကို Git repository ထဲသို့ plaintext အဖြစ် လုံးဝ မထည့်ရပါ!** (Kubernetes `Secret` YAML ၏ base64 သည် encoding သာဖြစ်ပြီး encryption မဟုတ်ပါ။) GitOps workflow တွင် **HashiCorp Vault**, Bitnami **SealedSecrets** (public-key encrypted CRD ကိုသာ Git ထဲသိမ်းပြီး in-cluster controller က decrypt လုပ်သည်), Mozilla **SOPS**, သို့မဟုတ် **External Secrets Operator (ESO)** တို့နှင့် တွဲဖက်၍ runtime မှသာ secret ကို ဆွဲယူရသည် (Chapter 14 တွင် အသေးစိတ် ဆက်လေ့လာမည်)။
+7. **Rapid, Reliable Rollback:** Release အသစ်ကြောင့် production incident ဖြစ်လာပါက `git revert <bad-commit>` လုပ်ပြီး merge လိုက်ရုံဖြင့် GitOps controller က ယခင်အလုပ်လုပ်ခဲ့သော known-good state သို့ တိကျစွာ ပြန်ချပေးသည်။
+8. **Configuration as Living Documentation:** Git ထဲရှိ declarative manifests နှင့် PR discussions များကိုယ်တိုင်သည် စနစ်မည်သို့ run နေကြောင်း အမှန်ကန်ဆုံး documentation ဖြစ်၍ လက်တွေ့နှင့် ကွဲလွဲသွားတတ်သော separate wiki စာမျက်နှာများ မလိုအပ်တော့ပါ။
+
+#### Inline Commands: Policy-as-Code Scanning (`trivy config` နှင့် `conftest` Rego)
+
+```bash
+# 1. Compose သို့မဟုတ် Kubernetes YAML manifests များကို Trivy config scanner ဖြင့် fail-closed စစ်ဆေးခြင်း
+trivy config \
+  --severity HIGH,CRITICAL \
+  --exit-code 1 \
+  ./deploy/compose.yaml
+
+# 2. Custom OPA/Rego policy ဖြင့် organization-specific rules (digest pinning, no privileged, loopback ports) စစ်ဆေးခြင်း
+#    -p policy/ = Rego policy ဖိုင်များရှိရာ directory
+conftest test ./deploy/compose.yaml -p ./policy/
+
+# 3. Checkov ဖြင့် Terraform, Docker Compose နှင့် Kubernetes manifests များကို ပူးတွဲစစ်ဆေးခြင်း
+checkov -d ./deploy --framework docker_compose,kubernetes --compact --quiet
+```
+
+**Expected Output (when a policy violation exists — fail-closed negative test):**
+
+```text
+FAIL - ./deploy/compose.yaml - main - Service 'payments-api' must pin image by @sha256 digest (found ':latest')
+FAIL - ./deploy/compose.yaml - main - Service 'payments-api' must set read_only: true and cap_drop: [ALL]
+
+4 tests, 2 passed, 0 warnings, 2 failures, 0 exceptions
+```
+
+> **Flag မှတ်ချက်:** `conftest test` သည် violation တစ်ခုတွေ့ရုံဖြင့် non-zero exit code (`1`) ပြန်ပေးသောကြောင့် GitHub Actions / GitLab CI ၏ required status check အဖြစ် ချိတ်ဆက်ထားပါက insecure manifest PR ကို merge မလုပ်နိုင်အောင် တားဆီးပေးသည်။
+
+---
+
+### D.9.5 GitOps ၏ အဓိက Supply-Chain ခြိမ်းခြောက်မှုများ: Malicious Manifest Injection & Dependency Confusion (9.3) <SectionRef section="D.9" />
+
+GitOps ကို သုံးလိုက်ခြင်းကြောင့် Kubernetes cluster သို့မဟုတ် production host ကိုယ်တိုင်၏ attack surface သည် သိသိသာသာ လျော့နည်းသွားပါသည်။ သို့သော် security တွင် အမြဲသတိရရမည့် နိယာမတစ်ခု ရှိသည်—**အန္တရာယ်သည် ပျောက်ကွယ်သွားခြင်းမဟုတ်ဘဲ ထိန်းချုပ်ရာနေရာအသစ် (Git repository နှင့် GitOps tooling) သို့ ရွေ့ပြောင်းသွားခြင်း ဖြစ်သည်**။
+
+GitOps controller သည် Git repository ထဲတွင် ရေးထားသည့် desired state ကို **အပြည့်အဝ ယုံကြည်ပြီး သစ္စာရှိရှိ (faithfully) deploy လုပ်ပေးမည့် automated robot** ဖြစ်သောကြောင့် Git repo သည် ယခုအခါ **Production Control Plane** ဖြစ်လာပြီဖြစ်သည်။ *Container Security* Chapter 9 (p. 147) တွင် GitOps ၏ အကြီးမားဆုံး supply-chain ခြိမ်းခြောက်မှု ၂ မျိုးကို ထောက်ပြထားသည်-
+
+#### Threat 1: Malicious Manifest Injection (အန္တရာယ်ရှိ Manifest ထိုးသွင်းခြင်း)
+
+**<TermTooltip term="Malicious Manifest Injection" meaningMy="GitOps repository ၏ write access ရရှိသွားသော attacker က deployment YAML/Compose ဖိုင်များကို ပြင်ဆင်၍ unauthorized workload, RBAC escalation, သို့မဟုတ် data-exfiltration sidecar container ထည့်သွင်းကာ GitOps controller ကိုယ်တိုင် deploy လုပ်စေသော တိုက်ခိုက်မှု" sectionRef="D.9" />** သည် GitOps ၏ တိုက်ရိုက်အကျဆုံး ခြိမ်းခြောက်မှု ဖြစ်သည်။
+
+Attacker တစ်ဦးက developer account သို့မဟုတ် leaked CI token မှတစ်ဆင့် GitOps manifest repository ထဲသို့ commit ရေးခွင့်ရသွားပါက:
+- **Unauthorized Workloads:** Crypto-miner သို့မဟုတ် reverse-shell container image တစ်ခုကို deployment ထဲ ထည့်သွင်းနိုင်သည်။
+- **Privilege & RBAC Escalation:** ServiceAccount ကို `cluster-admin` bind လုပ်ခြင်း၊ `privileged: true` သို့မဟုတ် host `/var/run/docker.sock` mount ထည့်ခြင်းဖြင့် host escape လမ်းကြောင်း ဖွင့်နိုင်သည်။
+- **Data-Exfiltration Sidecar Container:** ရှိပြီးသား `payments-api` pod/compose stack ထဲသို့ `metrics-helper` ဟု အမည်လှလှပေးထားသော malicious sidecar container တစ်ခု တိတ်တဆိတ် ထည့်သွင်းပြီး shared volume သို့မဟုတ် network namespace မှတစ်ဆင့် customer data/secrets များကို ပြင်ပသို့ ခိုးထုတ်နိုင်သည်။
+
+တခြား defense layers (Admission Control, signed commit verification, runtime eBPF detection) များ မခံထားပါက ArgoCD/Flux သည် ထို malicious commit ကို စက္ကန့်ပိုင်းအတွင်း production cluster တစ်ခုလုံးသို့ ဖြန့်ချိပေးလိုက်မည် ဖြစ်သည်။
+
+#### Threat 2: GitOps Dependency Confusion (Module / Helm Chart မှားယွင်းဆွဲယူစေခြင်း)
+
+Chapter 7 တွင် လေ့လာခဲ့သော **Dependency Confusion** တိုက်ခိုက်မှုသည် application packages (npm/PyPI) များတွင်သာမက GitOps pipeline များတွင်ပါ ဖြစ်ပွားနိုင်သည်။
+
+GitOps deployment နှင့် IaC pipelines များသည် deploy လုပ်ချိန်တွင် ပြင်ပ references များကို resolve လုပ်ရလေ့ရှိသည်—ဥပမာ:
+- **Terraform / OpenTofu modules** (`source = "registry.terraform.io/..."` သို့မဟုတ် unpinned git branch `?ref=main`)
+- **Helm charts** (private chart name နှင့် တူညီသော version နံပါတ်မြင့် malicious chart ကို public Helm/OCI registry ပေါ် တင်ထားခြင်း)
+- **Kustomize remote bases** (commit SHA pin မလုပ်ထားဘဲ mutable branch tag ညွှန်းထားခြင်း)
+
+Pipeline က private registry namespace ကို အတိအကျ ကန့်သတ်မထားခြင်း သို့မဟုတ် immutable digest/version lockfile မသုံးခြင်းကြောင့် public registry မှ attacker ၏ malicious Helm chart / Terraform module ကို မှားယွင်းဆွဲယူပြီး production cluster ထဲ deploy လုပ်မိနိုင်သည်။
+
+#### Inline Commands: Malicious Manifest Injection နှင့် Unpinned Reference Pre-Merge Audit
+
+```bash
+# 1. PR branch နှင့် main ကြားတွင် dangerous container/RBAC patterns နှင့် sidecar အသစ်များ ပါမပါ စစ်ဆေးခြင်း
+git diff origin/main...HEAD -- deploy/ | grep -nE '^\+.*(privileged:[[:space:]]*true|hostPID:|hostNetwork:|docker\.sock|cluster-admin|:latest)'
+
+# 2. Terraform / Kustomize / Helm references များတွင် mutable branch (?ref=main) သို့မဟုတ် unpinned chart ပါမပါ စစ်ဆေးခြင်း
+grep -rnE '(\?ref=(main|master|latest)|version:[[:space:]]*["'\'']?\*)' deploy/ infra/ || echo "NO_UNPINNED_REFS"
+```
+
+**Expected Output (clean PR with no dangerous additions):**
+
+```text
+NO_UNPINNED_REFS
+```
+
+> **Flag မှတ်ချက်:** `git diff origin/main...HEAD` သည် base branch မှ PR branch ၏ အသစ်ထည့်သွင်းသော lines (`+`) များကိုသာ တိကျစွာ စစ်ထုတ်ပေးသဖြင့် CI PR review gate ထဲတွင် malicious sidecar သို့မဟုတ် RBAC escalation များကို အလျင်အမြန် ဖမ်းမိစေသည်။
+
+---
+
+### D.9.6 GitOps Security Best Practices: Git Repo, Identity နှင့် Reconciler Hardening (9.4) <SectionRef section="D.9" />
+
+GitOps repository သည် production control plane ဖြစ်လာသည့်အတွက် *Container Security* Chapter 9 (pp. 148–149) တွင် အောက်ပါ GitOps hardening controls **၁၀ ချက်** ကို စနစ်တကျ တွဲဖက်ကျင့်သုံးရန် ညွှန်ကြားထားသည်-
+
+1. **Require Signed Commits (Cryptographic Author Proof):**
+   - Git commit author email (`git config user.email`) သည် မည်သူမဆို အလွယ်တကူ အတုလုပ် (spoof) နိုင်သည်။ ထို့ကြောင့် commit တိုင်းကို GPG သို့မဟုတ် ခေတ်မီ **SSH commit signing** (`gpg.format = ssh`, `git commit -S`) ဖြင့် လက်မှတ်ထိုးခိုင်းပြီး GitHub/GitLab branch ruleset နှင့် Flux/ArgoCD controller နှစ်ဖက်လုံးတွင် signature စစ်ဆေး (verify) ရမည်။
+2. **Require Signed Release Tags (Trusted Rollback Targets):**
+   - Production incident ဖြစ်၍ ယခင် version သို့ rollback ပြန်ချရသည့်အခါ `v1.4.2` tag သည် attacker ပြောင်းထားသော commit မဟုတ်ဘဲ ယုံကြည်ရသော maintainer က sign ထိုးထားသည့် known-good release ဖြစ်ကြောင်း သေချာစေရန် **signed annotated tags (`git tag -s`)** ကို သုံးရသည်။
+3. **Branch Protection & Mandatory Peer Review:**
+   - `main` / `production` branch သို့ တိုက်ရိုက် push ခွင့်ပိတ်ပြီး Pull Request မှတစ်ဆင့် author မဟုတ်သော အနည်းဆုံး reviewer ၁ ဦး (security policies, RBAC နှင့် network manifests များအတွက် `CODEOWNERS` ဖြင့် Security/Platform team approval) ပါမှ merge ခွင့်ပြုရမည်။
+4. **Disallow Force Pushes (`denyNonFastForwards`):**
+   - `git push --force` သည် commit history ကို ပြန်ရေး (rewrite) နိုင်၍ audit trail ၏ ယုံကြည်စိတ်ချရမှုကို ဖျက်ဆီးသည်။ ထို့အပြင် commit များ ပျောက်သွားစေသော force push သည် Flux နှင့် ArgoCD ကဲ့သို့ GitOps controllers များ၏ revision tracking ကို ရှုပ်ထွေးပျက်စီး (desync) စေနိုင်သည်။
+5. **Phishing-Resistant Multifactor Authentication (FIDO2 / WebAuthn):**
+   - Git hosting platform ဝင်ရောက်ရာတွင် MFA မဖြစ်မနေ ဖွင့်ထားရမည်။ SMS OTP နှင့် TOTP code များသည် real-time phishing proxy များဖြင့် ခိုးယူခံရနိုင်သဖြင့် **<TermTooltip term="FIDO2 / WebAuthn" meaningMy="Fast IDentity Online — Phishing proxy များဖြင့် ခိုးယူမရအောင် domain-bound cryptographic challenge-response ကို အသုံးပြုပြီး user ၏ hardware security key သို့မဟုတ် device passkey နှင့် ချိတ်ဆက်ထားသော passwordless MFA စနစ်" sectionRef="D.9" />** (hardware security keys / device passkeys) ကို ဦးစားပေး သုံးရမည်။
+6. **Short-Lived OIDC Credentials Instead of Long-Lived PATs:**
+   - CI/CD workflows များတွင် long-lived **Personal Access Tokens (PATs)** များ သိမ်းထားခြင်းသည် leak ဖြစ်နိုင်ခြေများပြီး auto-rotate မဖြစ်ပါ။ ထိုအစား **<TermTooltip term="OIDC (OpenID Connect)" meaningMy="CI/CD job ၏ identity ကို cryptographically signed short-lived JWT token ဖြင့် သက်သေပြပြီး cloud provider သို့မဟုတ် secret store မှ မိနစ်ပိုင်းသာ သက်တမ်းရှိသော temporary credentials များ ထုတ်ယူသည့် authentication protocol" sectionRef="D.9" />** ဖြင့် ephemeral, short-lived credentials များကိုသာ သုံး၍ secrets ဆွဲယူခြင်း၊ image push ခြင်းနှင့် deploy လုပ်ခြင်းတို့ကို ပြုလုပ်ရမည်။
+7. **Require Passing Security Status Checks Before Merge:**
+   - `docker compose config --quiet`, `trivy config --exit-code 1`, `conftest`, secret scanner နှင့် YAML lint status checks အားလုံး PASS ဖြစ်မှသာ PR merge ခလုတ် ဖွင့်ပေးရမည်။
+8. **Least-Privilege Repo & Reconciler Access (Read-Only Git for Controllers):**
+   - Team management ဖြင့် ယုံကြည်ရသူများသာ review/merge ခွင့်ရအောင် ကန့်သတ်ပါ။ အထူးသတိပြုရမည့်အချက်မှာ **Flux သို့မဟုတ် ArgoCD ကဲ့သို့ GitOps controller သည် cluster သို့ write permission လိုအပ်သော်လည်း Git repository တွင် READ-ONLY permission တစ်ခုတည်းသာ လိုအပ်သည်** (controller token ပေါက်ကြားလျှင်ပင် Git repo ထဲ backdoor commit ပြန်ရေးမထည့်နိုင်စေရန်)။
+9. **Separate Application Code Repo from IaC/GitOps Manifest Repo:**
+   - Application source code repo နှင့် IaC/GitOps deployment manifest repo ကို သီးခြားခွဲထားပါ။ App repo တွင် feature developer အားလုံး write/PR လုပ်နိုင်သော်လည်း production manifest repo ကို ပိုမိုတင်းကျပ်သော reviewers, `CODEOWNERS` နှင့် restricted access ထားနိုင်၍ app repo compromise ဖြစ်လျှင်ပင် production blast radius ကို ကန့်သတ်နိုင်သည်။
+10. **Audit Logging, Admission Controllers & Runtime Security (Defense in Depth):**
+    - GitHub/GitLab audit logs နှင့် secret push protection များ ဖွင့်ထားသည့်အပြင် cluster အတွင်း၌ **Admission Controllers (Kyverno/OPA)** နှင့် **Runtime Security (Falco/Tetragon eBPF)** များ ခံထားခြင်းဖြင့် Git repo ပေါက်သွားသည့်တိုင် unauthorized/unsigned/privileged container များ deploy ဖြစ်မသွားအောင် နောက်ဆုံးခံတပ်အဖြစ် ကာကွယ်ပေးသည်။
+
+#### Inline Commands: Signed Commits/Tags နှင့် Bare GitOps Repo Protection Setup
+
+```bash
+# 1. Modern SSH key ဖြင့် Git commit နှင့် release tag signing ဖွင့်လှစ်ခြင်း
+git config --local gpg.format ssh
+git config --local user.signingkey ~/.ssh/id_ed25519.pub
+git config --local commit.gpgsign true
+git config --local tag.gpgsign true
+
+# 2. Signed commit နှင့် signed annotated release tag ဖန်တီးပြီး signature ပြန်စစ်ခြင်း
+git commit -S -m "chore(deploy): pin payments-api digest sha256:9f86d081"
+git tag -s v1.4.2 -m "Release v1.4.2 — hardened Compose & Quadlet spec"
+git verify-commit HEAD && git verify-tag v1.4.2
+
+# 3. Self-hosted bare GitOps repository တွင် force-push နှင့် branch deletion ကို server အဆင့်မှ ပိတ်ခြင်း
+git --git-dir=/srv/git/gitops-prod.git config receive.denyNonFastForwards true
+git --git-dir=/srv/git/gitops-prod.git config receive.denyDeletes true
+git --git-dir=/srv/git/gitops-prod.git config receive.fsckObjects true
+```
+
+**Expected Output:**
+
+```text
+Good "git" signature for platform-eng@example.internal with ED25519 key SHA256:4kP9...
+Good "git" signature for platform-eng@example.internal with ED25519 key SHA256:4kP9...
+```
+
+> **Flag မှတ်ချက်:** `receive.denyNonFastForwards true` သည် server-side force push (`git push --force`) အားလုံးကို ပယ်ချပြီး `receive.fsckObjects true` သည် corrupted သို့မဟုတ် tampered Git objects များ push ဝင်လာခြင်းကို လက်မခံဘဲ ပိတ်ဆို့သည်။
+
+---
+
+### D.9.7 Infrastructure as Code, Compose & GitOps Security & Pitfalls (9.3–9.4) <SectionRef section="D.9" />
+
+Production environments များတွင် IaC, Compose နှင့် GitOps တည်ဆောက်ရာ၌ အဖြစ်အများဆုံး security misconfigurations ၄ ခု၊ ၎င်းတို့၏ secure default fix များနှင့် negative verification tests များကို အောက်တွင် စုစည်းဖော်ပြထားသည်-
+
+<Warning title="Pitfall 1: Ad-Hoc Production Mutations, Mutable :latest Tags & Unhardened compose.yaml">
+Engineer များက production host ပေါ် SSH ဝင်ပြီး manual `docker run` ပြင်ခြင်း သို့မဟုတ် `compose.yaml` ထဲတွင် `image: myorg/api:latest`, `privileged: true`, `ports: ["8080:8080"]` (`0.0.0.0` exposure), root user, writable rootfs နှင့် plaintext `DB_PASSWORD` in `environment:` ထားရှိခြင်းသည် drift, firewall bypass, secret leakage နှင့် container escape အန္တရာယ်အားလုံးကို တစ်ပြိုင်နက် ဖွင့်ပေးသလို ဖြစ်စေသည်။
+</Warning>
+
+- **Secure Default Fix:** Top-level `version:` ကို ဖြုတ်ပြီး declarative `compose.yaml` (သို့မဟုတ် Rocky Linux Podman Quadlet `*.container`) တွင် `@sha256:` immutable digest, `user: "10001:10001"`, `read_only: true`, `tmpfs: [/tmp:rw,noexec,nosuid,size=64m]`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, `127.0.0.1:8080:8080` loopback port binding, `internal: true` backend network နှင့် `secrets:` file mount ကို အမြဲသတ်မှတ်ပါ။
+- **Negative Verification Test:** `privileged: true` သို့မဟုတ် `:latest` ပါသော test fixture `compose.yaml` ပေါ်တွင် `trivy config --severity HIGH,CRITICAL --exit-code 1` (သို့မဟုတ် `conftest`) ကို run ကြည့်ပြီး exit code `1` ဖြင့် **တကယ် block ဖြစ်ကြောင်း** အတည်ပြုပါ။
+
+<Warning title="Pitfall 2: Push-Based CI Holding Static Cluster Admin Keys & Long-Lived Git PATs">
+CI/CD pipeline variables ထဲတွင် cluster-admin `KUBECONFIG`, production SSH private key, သို့မဟုတ် write-access Personal Access Token (PAT) များကို static secret အဖြစ် သိမ်းထားပါက တတိယအဖွဲ့အစည်း CI action တစ်ခု သို့မဟုတ် build log leak တစ်ခုတည်းဖြင့် attacker က production cluster တစ်ခုလုံးကို ထိန်းချုပ်သွားနိုင်သည်။
+</Warning>
+
+- **Secure Default Fix:** Pull-based GitOps reconciler (ArgoCD/Flux) သို့ ပြောင်းလဲပြီး controller ကို **Git read-only deploy key** နှင့် scoped cluster RBAC သာ ပေးပါ။ CI workflows များတွင် static PATs/cloud keys များအစား **OIDC short-lived tokens** ကို သုံးပြီး human `kubectl` access ကို **read-only RBAC** သို့ ချုံ့ပါ။
+- **Negative Verification Test:** Human developer kubeconfig ဖြင့် `kubectl auth can-i create deployments -n prod` စစ်ကြည့်ပါက `no` ပြန်ရမည်ဖြစ်ပြီး GitOps controller ၏ Git deploy key ဖြင့် `git push` စမ်းကြည့်ပါက `permission denied (read-only)` ဖြင့် ငြင်းပယ်ခံရကြောင်း စစ်ဆေးပါ။
+
+<Warning title="Pitfall 3: Plaintext Secrets in Git & Force-Push History Tampering">
+`.env` ဖိုင်များ၊ `compose.yaml` ထဲက plaintext `POSTGRES_PASSWORD` သို့မဟုတ် base64-encoded Kubernetes `Secret` YAML များကို Git ထဲ commit လုပ်မိလျှင် clone လုပ်ခွင့်ရှိသူတိုင်းနှင့် Git history ထဲတွင် အမြဲတမ်း ပေါက်ကြားသွားသည်။ ထို့အပြင် `main` branch တွင် `git push --force` ဖွင့်ထားခြင်းသည် audit trail ကို ဖျက်ပစ်နိုင်ပြီး GitOps controller ၏ sync state ကို ပျက်စီးစေသည်။
+</Warning>
+
+- **Secure Default Fix:** Plaintext secrets များကို Git ထဲ လုံးဝ မသိမ်းဘဲ **External Secrets Operator (ESO)**, **SealedSecrets**, **Vault** သို့မဟုတ် Compose external `secrets:` file (`/run/secrets/*`) ကို သုံးပါ။ Git repo တွင် `receive.denyNonFastForwards true`, `receive.denyDeletes true` နှင့် secret push protection ကို မဖြစ်မနေ ဖွင့်ထားပါ။
+- **Negative Verification Test:** Test branch မှ non-fast-forward `git push --force` စမ်းကြည့်ပါက `remote rejected (non-fast-forward)` error ဖြင့် server က ပိတ်ချကြောင်း သက်သေပြပါ။
+
+<Warning title="Pitfall 4: Single Monorepo Without Signed Commits Enabling Malicious Sidecar Injection">
+App source code နှင့် production GitOps manifests များကို repo တစ်ခုတည်းတွင် ရောထားပြီး unsigned commits, reviewer 0 ဦး နှင့် admission control မရှိပါက compromised app-dev credential တစ်ခုတည်းဖြင့် `compose.yaml` / Deployment YAML ထဲသို့ data-exfiltration sidecar container ထည့်သွင်းပြီး စက္ကန့်ပိုင်းအတွင်း production သို့ deploy ဖြစ်သွားနိုင်သည်။
+</Warning>
+
+- **Secure Default Fix:** App code repo နှင့် GitOps manifest repo ကို ခွဲထားပါ။ Manifest repo တွင် **signed commits + signed tags**, **FIDO2 MFA**, **≥1 independent CODEOWNER reviewer**, **required `trivy config`/`conftest` status checks** နှင့် cluster-side **Admission Controller (Kyverno/OPA)** ကို တွဲဖက်ဖွင့်ထားပါ။
+
+#### Inline Hardening Audit Command (Compose & GitOps Security Gate Check)
+
+```bash
+# 1. Compose manifest ထဲတွင် insecure anti-patterns (:latest, privileged, 0.0.0.0 bind, plaintext PASSWORD) ပါမပါ စစ်ဆေးခြင်း
+grep -nE '(:latest|privileged:[[:space:]]*true|PASSWORD:[[:space:]]*[^$]|"[0-9]+:[0-9]+")' compose.yaml \
+  && echo "INSECURE_COMPOSE_FOUND" || echo "COMPOSE_POLICY_CLEAN"
+
+# 2. Bare GitOps repo တွင် force-push နှင့် branch delete protection ပွင့်နေကြောင်း အတည်ပြုခြင်း
+git --git-dir=/srv/git/gitops-prod.git config --get receive.denyNonFastForwards
+git --git-dir=/srv/git/gitops-prod.git config --get receive.denyDeletes
+```
+
+**Expected Output:**
+
+```text
+COMPOSE_POLICY_CLEAN
+true
+true
+```
+
+---
+
+## Module D.9 Summary (What to Keep)
+
+- **IaC Replaces ClickOps & Drift (9.1):** Virtual machines, VPC networking, storage နှင့် managed services များကို manual CLI/console ဖြင့် မတည်ဆောက်ဘဲ Git-versioned declarative IaC files (Terraform/OpenTofu, CloudFormation, Pulumi) ဖြင့် ဖော်ပြခြင်းဖြင့် reproducibility, peer review, audit trail နှင့် easy rollback ရရှိသည်။
+- **Hardened Declarative Compose v2 & Rocky Linux Podman Quadlet (9.1–9.2):** Ad-hoc `docker run` drift ကို ဖယ်ရှားရန် deprecated `version:` key မပါသော `compose.yaml` (သို့မဟုတ် Rocky 9/10 native systemd Podman Quadlet `*.container`) တွင် `@sha256:` digest pinning, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, loopback ports, `internal: true` backend network နှင့် file-based `secrets:` ကို စံအဖြစ် သတ်မှတ်ပြီး `docker compose config` / `quadlet -dryrun` ဖြင့် စစ်ဆေးပါ။
+- **OpenGitOps 4 Principles & Pull Security Boundary (9.2):** **Declarative**, **Versioned & Immutable**, **Pulled Automatically**, နှင့် **Continuously Reconciled** မူဝါဒ ၄ ချက်ဖြင့် ArgoCD/Flux controller က cluster အတွင်းမှ read-only pull လုပ်ပေးသဖြင့် humans များကို read-only `kubectl` RBAC သာ ပေးထားနိုင်ပြီး drift ကို အလိုအလျောက် ပြန်ညှိပေးသည်။
+- **Policy Scanning, Secrets & GitOps Supply-Chain Threats (9.3):** PR merge မလုပ်မီ `trivy config`/`conftest`/`checkov`/`kubescape` gate များ ခံထားပြီး plaintext secrets ကို Git ထဲ လုံးဝ မထည့်ဘဲ Vault/SealedSecrets/ESO ကို သုံးပါ။ Git repo သည် control plane ဖြစ်လာသဖြင့် **Malicious Manifest Injection** (exfil sidecars, RBAC tampering) နှင့် **GitOps Dependency Confusion** (Terraform modules / Helm charts) ကို အထူးသတိထား ကာကွယ်ပါ။
+- **GitOps Repo & Identity Hardening (9.4):** Signed commits (`git commit -S`) နှင့် signed release tags (`git tag -s`), branch protection + PR approvals, force-push ပိတ်ဆို့ခြင်း (`receive.denyNonFastForwards`), phishing-resistant **FIDO2 MFA**, long-lived PATs အစား **OIDC short-lived credentials**, GitOps reconciler အတွက် **read-only Git access**, app vs manifest repo ခွဲထားခြင်း နှင့် Admission Control / Runtime Security တို့ကို အလွှာလိုက် တွဲဖက်အသုံးပြုပါ။
