@@ -1,104 +1,403 @@
-### Stage 1 — Beginner (Mental Model)
+### D.8.1 Vulnerability Research, CVE, NVD နှင့် Distribution Advisories (8.1) <SectionRef section="D.8" />
 
-Podman ကို "အိမ်ဖော်မပါဘဲ အလုပ်တစ်ခုတည်း ကိုယ်တိုင်လုပ်တဲ့ လုပ်သား" လို့ မြင်ပါ။ Docker မှာတော့ အလုပ်ရှင် daemon တစ်ယောက် အမြဲ နောက်ကွယ်မှာ ရှိပါတယ်။ D.8 မှာ Podman ရဲ့ rootless သဘောတရားကို လေ့လာပါမယ်။
+Software vulnerability ဆိုတာကို လက်တွေ့ဘဝနဲ့ ယှဉ်ကြည့်ရင် **မော်တော်ကား စက်ရုံက ထုတ်လုပ်ပြီးသား ကားမော်ဒယ်တစ်ခုမှာ ဘရိတ်စနစ် ချို့ယွင်းချက် (safety flaw) တွေ့လို့ Recall Notice ထုတ်ရတာနဲ့ တစ်ထပ်တည်းတူပါတယ်**။ Software တစ်ခု ပိုရှုပ်ထွေးလေ၊ code လိုင်းတွေ ပိုများလေ အဲဒီထဲမှာ attacker က အသုံးချ (exploit) နိုင်တဲ့ အားနည်းချက် (flaw) တွေ ပါဝင်နိုင်ခြေ ပိုများလေပါပဲ။
 
-#### D.8.1 Daemonless & Rootless Podman vs Docker (*Container Security* Ch 4) <SectionRef section="D.8" />
+#### ဘာကြောင့် Vulnerability Patching က အရင်ကထက် အဆများစွာ ပိုအရေးကြီးလာတာလဲ?
 
-**Rocky Linux 9/10** နှင့် **RHEL** enterprise production servers များတွင် Red Hat ၏ official container engine မှာ **<TermTooltip term="Podman" meaningMy="Root daemon (dockerd) မလိုဘဲ Linux user process အောက်တွင် Rootless + SELinux native ဖြင့် OCI containers run ပေးသော daemonless container engine" sectionRef="D.8" />** ဖြစ်သည်။
+အရင် traditional server ခေတ်တုန်းက security team တွေဟာ တစ်လတစ်ခါ (30–45 day patch cycle) server တွေကို patch လုပ်လေ့ရှိကြပါတယ်။ ဒါပေမဲ့ *Container Security* (2nd Edition) Chapter 8 မှာ ကိုးကားထားတဲ့ **Mandiant 2024 report** အရ threat actor တွေဟာ vulnerability တစ်ခု ပေါ်လာပြီး **ပျမ်းမျှ ၅ ရက် (5 days)** အတွင်းမှာပဲ လက်တွေ့ တိုက်ခိုက်မှု (exploit) စတင်လာကြပါပြီ။
 
-| နှိုင်းယှဉ်ချက် | Docker (`dockerd`) | Podman (Rocky Linux / RHEL Default) |
-|---|---|---|
-| **Architecture** | Client-Server (`dockerd` background daemon running as **root**) | **Daemonless** (direct `fork/exec` via `conmon` + `crun`/`runc`) |
-| **Rootless Default** | Requires manual rootless setup | **Rootless by default** (unprivileged user တိုင်း တန်း run နိုင်) |
-| **Systemd Integration** | Separate daemon manages containers | Native **Systemd Quadlet** (`.container` units managed by `systemctl`) |
-| **SELinux Compatibility** | Works, requires manual config care | First-class RHEL/Rocky **SELinux Enforcing** support (`:Z` / `:z`) |
-| **Kubernetes Parity** | Single containers / Compose | Native `podman pod` & `podman kube play` (K8s Pod YAML တန်း run နိုင်) |
+ဒါ့အပြင် ဒီနေ့ခေတ်မှာ vulnerability ရှာဖွေသူတွေဟာ လူသား security researchers တွေတင် မကတော့ပါဘူး—**AI-assisted vulnerability discovery** တွေပါ အရှိန်အဟုန်နဲ့ ဝင်ရောက်လာနေပါပြီ။ ဥပမာ Microsoft က `unpatched.ai` လို automated platform ကို high-severity bugs များအတွက် credit ပေးခဲ့ရသလို၊ DARPA ၏ AI Cyber Challenge (Linux kernel, Jenkins, SQLite) နှင့် Google OSS-Fuzz တို့က AI fuzzing ဖြင့် real bugs များ ရှာတွေ့နေကြပါတယ်။ တစ်ဖက်မှာလည်း AI ကို သုံးပြီး တကယ်မဟုတ်တဲ့ fake bug reports (**AI-slop**) တွေ ပို့ကြလို့ open-source maintainers တွေ အချိန်ကုန်ပြီး burnout ဖြစ်ရတဲ့ ပြဿနာလည်း ရှိပါတယ်။
 
-##### Rootless User Namespace UID Remapping ဘယ်လို အလုပ်လုပ်သလဲ?
-Rootless Podman container အတွင်း `id` ရိုက်ကြည့်လျှင် `uid=0(root)` ဟု ပြသော်လည်း host Rocky Linux ပေါ်တွင် `ps -ef` စစ်ကြည့်လျှင် သင့် non-root user UID (ဥပမာ `uid=1000`) နှင့် `/etc/subuid` / `/etc/subgid` ထဲမှ unprivileged subordinate UIDs (`100000–165535`) အဖြစ်သာ run နေသည်။ ထို့ကြောင့် attacker က container escape လုပ်နိုင်လျှင်ပင် **host ပေါ်တွင် root privileges လုံးဝမရနိုင်ပါ**!
+#### Responsible Disclosure, CVE, CNA နှင့် NVD ဘယ်လို ချိတ်ဆက်သလဲ?
+
+Security researcher တစ်ယောက်က OpenSSL သို့မဟုတ် Bash ထဲမှာ ပြင်းထန်တဲ့ bug တစ်ခု တွေ့လိုက်တဲ့အခါ ချက်ချင်း internet ပေါ် တင်လိုက်ရင် attacker တွေအတွက် အခွင့်ကောင်းကြီး ဖြစ်သွားပါမယ်။ ဒါကြောင့် **Responsible Security Disclosure** (Coordinated Vulnerability Disclosure) စနစ်ကို သုံးကြပါတယ်—researcher က vendor/maintainer ကို အရင်အကြောင်းကြားပြီး သတ်မှတ်ရက် (ဥပမာ ရက် ၉၀) အတွင်း patch ထုတ်နိုင်အောင် အချိန်ပေးပြီးမှ အများပြည်သူကို ကြေညာတာပါ။
+
+အဲဒီ vulnerability တိုင်းကို ကမ္ဘာတစ်ဝန်း တူညီစွာ ညွှန်းဆိုနိုင်ဖို့ **<TermTooltip term="CVE" meaningMy="Common Vulnerabilities and Exposures — MITRE နှင့် CNAs များက အများသိ software security flaws တိုင်းအတွက် သတ်မှတ်ပေးသော unique identifier (ဥပမာ CVE-2014-6271)" sectionRef="D.8" />** (Common Vulnerabilities and Exposures) နံပါတ်တစ်ခု ပေးပါတယ်။ ဥပမာ 2014 ခုနှစ်က နာမည်ကြီး Shellshock bug ဟာ `CVE-2014-6271` ဖြစ်ပါတယ်။ ဒီစနစ်ကို **MITRE** က ကြီးကြပ်ပြီး Red Hat, Microsoft, Oracle, GitHub အပါအဝင် **400+ CNAs (CVE Numbering Authorities)** တွေက မိမိတို့ product နယ်ပယ်အလိုက် CVE ID တွေ ထုတ်ပေးနိုင်ပါတယ်။
+
+CVE ထုတ်ပြီးတဲ့အခါ အမေရိကန် **NVD (National Vulnerability Database)** (နှင့် EU/နိုင်ငံအလိုက် advisories များ) မှာ ဘယ် software version တွေ ထိခိုက်သလဲ၊ CVSS severity score ဘယ်လောက်လဲဆိုတာ မှတ်တမ်းတင်ပါတယ်။
+
+#### NVD တစ်ခုတည်းကိုပဲ ကြည့်ရင် ဘာကြောင့် False Positive ဖြစ်ရသလဲ? (Shellshock & Backporting)
+
+Beginner အများစု မှားတတ်တဲ့ အချက်တစ်ခု ရှိပါတယ်—*"NVD ထဲမှာ bash 4.2 က vulnerable လို့ ရေးထားရင် ငါ့ Rocky Linux / Ubuntu server ပေါ်က bash 4.2 လည်း vulnerable ပဲ"* လို့ တန်းကောက်ချက်ချမိတာပါ။
+
+တကယ်တမ်း enterprise Linux distributions တွေဖြစ်တဲ့ **Red Hat / Rocky Linux** နဲ့ **Ubuntu / Debian** တို့ဟာ **<TermTooltip term="Backporting" meaningMy="Upstream software version နံပါတ်အသစ် (major/minor upgrade) မပြောင်းဘဲ security fix patch ကိုသာ လက်ရှိ stable distro package version ထဲသို့ ပြန်ထည့်ပေးခြင်း" sectionRef="D.8" />** နည်းလမ်းကို သုံးပါတယ်။
+- ဥပမာ **Shellshock (`CVE-2014-6271`)** မှာ NVD က GNU `bash 1.14.0` မှ `4.3` အထိ vulnerable ဟု ဖော်ပြထားသော်လည်း Ubuntu 12.04 ၏ `bash 4.2-2ubuntu2.2` ထဲတွင် Ubuntu security team က fix ကို backport ထည့်ပြီးသားဖြစ်၍ **လုံးဝ လုံခြုံပါသည်**။
+- အလားတူ Rocky Linux 9 / RHEL 9 တွင် `openssl-3.0.7-27.el9_4` ကို ကြည့်လိုက်လျှင် upstream version `3.0.7` ဟုသာ မြင်ရသော်လည်း `-27.el9_4` release suffix ထဲတွင် Red Hat ၏ security backports များစွာ ပါဝင်နေပါသည်။
+
+ထို့ကြောင့် image တစ်ခု တကယ် vulnerable ဖြစ်မဖြစ် စစ်ဆေးသည့်အခါ NVD တစ်ခုတည်းမဟုတ်ဘဲ **distribution-specific security advisories** (ဥပမာ Red Hat ၏ **OVAL feed** — fixed CVEs သီးသန့် နှင့် **Red Hat Security Data API** — unfixed/under-investigation CVEs ပါ ပါဝင်သည်) ကို တွဲဖက်တိုက်စစ်ရပါသည်။
+
+#### Inline Commands: Rocky Linux / Container RPM Backport နှင့် Security Advisories စစ်ဆေးခြင်း
+
+Rocky Linux 9/10 host သို့မဟုတ် UBI/Rocky container image အတွင်း ဘယ် package version တွေ တင်ထားသလဲ၊ ဘယ် CVE တွေ backport patch ပါပြီးသားလဲဆိုတာ ချက်ချင်း စစ်ဆေးကြည့်နိုင်ပါသည်-
 
 ```bash
-# 1. Podman သည် Rootless + SELinux Enforcing ဖြစ်ကြောင်း စစ်ဆေးခြင်း
-podman info --format 'Rootless={{.Host.Security.Rootless}} SELinux={{.Host.Security.SELinuxEnabled}}'
+# 1. Installed RPM packages များကို exact Name-Version-Release.Arch ပုံစံဖြင့် စစ်ဆေးခြင်း
+#    -q = query, -a = all installed packages, --qf = custom query format
+rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -E '^(bash|openssl-libs|glibc)-' | sort
 
-# 2. သင့် user အတွက် kernel User Namespace UID/GID mapping ranges စစ်ဆေးခြင်း
-cat /etc/subuid /etc/subgid
+# 2. Package release suffix ထဲတွင် CVE security patch backport ပါမပါ changelog ဖြင့် အတည်ပြုခြင်း
+#    --changelog = Red Hat/Rocky maintainers ရေးထားသော patch မှတ်တမ်း
+rpm -q --changelog openssl-libs | grep -iE 'CVE-[0-9]{4}-[0-9]+' | head -n 5
 
-# 3. Docker CLI parity (podman-docker package ရှိလျှင် docker alias အဖြစ်ပါ သုံးနိုင်)
-podman run --rm alpine:3.21 id
+# 3. Rocky Linux 9/10 ပေါ်တွင် available security updates (RHSA/RLSA advisories) စာရင်းကြည့်ခြင်း
+dnf updateinfo list --security --available
+```
+
+**Expected Output (Rocky Linux 9.4 example):**
+
+```text
+bash-5.1.8-9.el9.x86_64
+glibc-2.34-100.el9_4.2.x86_64
+openssl-libs-3.0.7-27.el9_4.x86_64
+
+- Resolves: CVE-2024-0727 PKCS12 decoding NULL pointer dereference
+- Resolves: CVE-2023-5678 excessive time spent checking DH keys
+```
+
+> **Flag မှတ်ချက်:** `-qa` သည် installed RPM database (`/var/lib/rpm/rpmdb.sqlite`) ကို တိုက်ရိုက်ဖတ်ခြင်းဖြစ်ပြီး container vulnerability scanners များဖြစ်သော Trivy နှင့် Grype တို့ကလည်း container image layer ထဲရှိ ထို RPM/APK/DPKG database ဖိုင်များကိုပဲ ဖတ်၍ distro advisory feed နှင့် တိုက်စစ်ကြခြင်းဖြစ်သည်။
+
+---
+
+### D.8.2 OS Packages vs Application-Level Dependencies နှင့် Risk Management / VEX (8.2) <SectionRef section="D.8" />
+
+Container image တစ်ခုကို **အထပ်နှစ်ထပ်ပါတဲ့ ထမင်းဘူး** လို့ မြင်ကြည့်ပါ။ အောက်ထပ်မှာ Linux base image က ပါလာတဲ့ **OS packages** (`glibc`, `openssl`, `curl`, `bash` — `rpm`/`dnf`, `apk`, `dpkg`/`apt` ဖြင့် တင်ထားသည်) တွေ ရှိပြီး၊ အပေါ်ထပ်မှာ သင့် developer တွေ ထည့်ထားတဲ့ **Application-Level Libraries** (`npm`, `pip`, `Maven`, `Go modules`, `Cargo`) တွေ ရှိပါတယ်။
+
+#### ဘာကြောင့် OS Packages ကိုပဲ Scan လုပ်ရုံနဲ့ မလုံလောက်တာလဲ?
+
+Traditional VM/host တွေမှာ app တွေအားလုံးက host တစ်ခုတည်းရဲ့ shared OS libraries တွေကို မျှသုံးရလို့ dependency version conflict (dependency hell) ဖြစ်တတ်ပါတယ်။ Container တွေကတော့ container တစ်ခုချင်းစီမှာ ကိုယ်ပိုင် root filesystem ပါလာလို့ အဲဒီပြဿနာကို ဖြေရှင်းပေးပါတယ်။ ဒါပေမဲ့ application တိုင်းလိုလိုဟာ third-party open-source libraries ဒါဇင်/ရာချီ သုံးကြပြီး CVEs အများစုဟာ **OS layer ထက် Application dependency lockfiles တွေထဲမှာ ပိုပုန်းအောင်းနေတတ်ပါတယ်**-
+
+| Dependency Layer | Package Manager / Lockfile | Image ထဲတွင် Scanner ဖတ်သော Metadata |
+|---|---|---|
+| **Rocky / RHEL / UBI OS** | `dnf` / `rpm` | `/var/lib/rpm/rpmdb.sqlite` (or `Packages`) |
+| **Alpine OS** | `apk` | `/lib/apk/db/installed` |
+| **Debian / Ubuntu OS** | `apt` / `dpkg` | `/var/lib/dpkg/status` |
+| **Node.js App** | `npm` / `pnpm` / `yarn` | `package-lock.json`, `node_modules/**/package.json` |
+| **Python App** | `pip` / `uv` / `poetry` | `requirements.txt`, `*.dist-info/METADATA` |
+| **Java App** | Maven / Gradle | `*.jar` (`MANIFEST.MF`, `pom.properties`) |
+| **Compiled Go / Rust / C** | `go.mod` / `Cargo.lock` | Go ELF `.note.go.buildinfo`, Rust `cargo-auditable`, ELF symbols |
+
+#### Standalone Static Binaries (`FROM scratch`) နှင့် Unmanaged Binaries Blind Spot
+
+Go သို့မဟုတ် Rust ဖြင့် compile လုပ်ထားသော standalone static binary ကို `FROM scratch` (OS package manager လုံးဝမပါသော empty base image) ထဲ ထည့် run ခြင်းသည် Chapter 7 တွင် လေ့လာခဲ့သည့်အတိုင်း attack surface ကို အများဆုံး လျှော့ချပေးပါသည်။ သို့သော် OS package database မရှိတော့သဖြင့် scanner က အထဲက library version တွေကို ဘယ်လိုသိမလဲ?
+- Modern Go compiler သည် built-in module versions များကို compiled binary ၏ ELF section ဖြစ်သော **`.note.go.buildinfo`** ထဲတွင် အလိုအလျောက် မြှုပ်နှံပေးထားသည်။ `syft`, `trivy`, `grype` တို့သည် ထို section ကို ဖတ်၍ Go dependency CVEs များကို တိကျစွာ ဖော်ထုတ်နိုင်သည်။
+- **သတိပြုရန် Blind Spot:** အကယ်၍ Dockerfile ထဲတွင် `curl -fsSL https://.../libfoo.tar.gz | tar -xz` သို့မဟုတ် `wget` ဖြင့် C/custom binary များကို package manager မသုံးဘဲ တိုက်ရိုက်ဆွဲထည့်ထားပါက package database ထဲတွင် မှတ်တမ်းမရှိသဖြင့် scanner များက **လုံးဝမမြင်ဘဲ လွတ်သွားနိုင် (false negative)** ပါသည်။
+
+#### Vulnerability Risk Management, Reachability နှင့် VEX (Vulnerability Exploitability eXchange)
+
+Production software တိုင်းလိုလိုတွင် known vulnerabilities အနည်းငယ် ရှိနေနိုင်သည်။ သို့သော် CVE တစ်ခု **image ထဲတွင် ရှိနေရုံ (present)** ဖြင့် **တိုက်ခိုက်ခံရနိုင်သည် (exploitable)** ဟု မဆိုလိုပါ။
+
+ဥပမာ library တစ်ခုထဲတွင် `decent_code()` နှင့် `poorly_written()` ဟူ၍ function နှစ်ခု ပါသည်ဆိုပါစို့။ သင့် application သည် `decent_code()` တစ်ခုတည်းကိုသာ import လုပ်ခေါ်သုံးပြီး `poorly_written()` ကို ဘယ်တော့မှ မခေါ်ပါက ထို vulnerability သည် **<TermTooltip term="Reachability" meaningMy="Vulnerable ဖြစ်နေသော library function သို့မဟုတ် code path ကို application execution flow မှ တကယ်ခေါ်ဆိုရောက်ရှိနိုင်ခြင်း ရှိမရှိ စိစစ်ခြင်း" sectionRef="D.8" />** မရှိသဖြင့် လက်တွေ့ exploit လုပ်မရသော false positive ဖြစ်နေနိုင်သည်။
+
+ဤသို့သော triage ဆုံးဖြတ်ချက်များကို လူတစ်ယောက်က spreadsheet ထဲ မှတ်ထားမည့်အစား စက်များ (scanners & CI gates) အလိုအလျောက် ဖတ်နိုင်စေရန် **<TermTooltip term="VEX (Vulnerability Exploitability eXchange)" meaningMy="CVE တစ်ခုသည် သီးသန့် software artifact တစ်ခုအပေါ် တကယ်ထိခိုက်မှုရှိမရှိ (affected, not_affected, fixed, under_investigation) ဖော်ပြသော machine-readable security document format" sectionRef="D.8" />** ကို အသုံးပြုသည်။ VEX document (OpenVEX, CycloneDX VEX, CSAF) တွင် status ၄ မျိုးသာ ရှိသည်-
+
+1. **`affected`**: Vulnerability ပါဝင်ပြီး ဤ artifact တွင် exploit ဖြစ်နိုင်သည် (patch/mitigate ချက်ချင်းလုပ်ရမည်)။
+2. **`not_affected`**: Vulnerability သည် ဤ artifact နှင့် မသက်ဆိုင် (ဥပမာ `vulnerable_code_not_in_execute_path` — unreachable)။
+3. **`fixed`**: ဤ version တွင် vulnerability ကို patch ပြင်ဆင်ပြီးဖြစ်သည်။
+4. **`under_investigation`**: ထိခိုက်မှုရှိမရှိ security team က စုံစမ်းစစ်ဆေးနေဆဲဖြစ်သည်။
+
+Software vendor သို့မဟုတ် platform security team သည် VEX document ကို cryptographic signature ထိုးပြီး OCI registry ထဲတွင် image နှင့်အတူ တွဲသိမ်းနိုင်သည်။
+
+#### Inline Commands: Binary Metadata စစ်ဆေးခြင်း နှင့် OpenVEX Filtering
+
+```bash
+# 1. Compiled Go binary ထဲတွင် embedded ဖြစ်နေသော Go version & third-party module versions စစ်ဆေးခြင်း
+#    -m = print module dependency info embedded in .note.go.buildinfo
+go version -m /usr/local/bin/myservice | head -n 12
+
+# 2. Container image အတွင်းရှိ OS package manifest နှင့် app lockfile များကို SBOM (CycloneDX) ထုတ်ကြည့်ခြင်း
+#    syft (သို့) trivy ဖြင့် OS + language deps နှစ်မျိုးလုံးကို JSON format ထုတ်နိုင်သည်
+trivy image --format cyclonedx --output sbom.cdx.json registry.access.redhat.com/ubi9/ubi-minimal:9.4
+
+# 3. OpenVEX document (app.openvex.json) ကို scanner ထဲ ထည့်သွင်း၍ not_affected CVEs များကို စစ်ထုတ်ခြင်း
+#    --vex = OpenVEX JSON ဖိုင်ညွှန်ပေးခြင်း၊ --severity = ပြသမည့် အဆင့်ရွေးခြင်း
+trivy image --vex app.openvex.json --severity HIGH,CRITICAL myorg/payments-api@sha256:9f86d081...
+```
+
+**Expected Output (OpenVEX filtering snippet):**
+
+```text
+2026-01-15T09:12:04Z INFO  VEX filtering enabled  file="app.openvex.json"
+2026-01-15T09:12:05Z INFO  Suppressed vulnerabilities  count=1  cve="CVE-2024-28180"  status="not_affected"
+myorg/payments-api (go.mod)
+Total: 0 (HIGH: 0, CRITICAL: 0)
 ```
 
 ---
 
-### Stage 2 — Intermediate (Core Mechanics)
+### D.8.3 Container Image Scanning, Immutability နှင့် Regular Rescanning (8.3) <SectionRef section="D.8" />
 
-Rootless ဖြစ်လို့ လုံခြုံပြီးသားလို့ မထင်ပါနဲ့ — SELinux label မှားသုံးရင် data မဖတ်နိုင်တာ ဒါမှမဟုတ် host system ပျက်တာတွေ ဖြစ်နိုင်ပါတယ်။
+စားသောက်ကုန် စက်ရုံတစ်ခုကို စဉ်းစားကြည့်ပါ။ စက်ရုံက ထုတ်လိုက်တဲ့ ခေါက်ဆွဲခြောက်အထုပ် ၅၀၀ ကို စတိုးဆိုင်စင်ပေါ် တင်ပြီးမှ တစ်ထုပ်ချင်းစီ ဖောက်စစ်နေမယ့်အစား **စက်ရုံထုတ် မူရင်း batch template ကို တစ်ခါတည်း ဓာတ်ခွဲစစ်ဆေးပြီး အထုပ်တိုင်းကို ချိပ်ပိတ် (sealed/immutable)** ထားတာက အများကြီး ပိုမြန်ပြီး ပိုစိတ်ချရပါတယ်။
 
-#### D.8.2 Rocky Linux SELinux Enforcing & Bind Mount Labels (`:Z` vs `:z`)
+#### Network Port Scanners (`nmap`/`nessus`) vs Container Image Scanners (`trivy`/`grype`)
 
-Rocky Linux တွင် **SELinux** သည် default `Enforcing` mode ဖြစ်ပြီး container တိုင်းကို confined `container_t` security context ဖြင့် isolate လုပ်ထားသည်။ Host directory တစ်ခု (default label `user_home_t` သို့ `var_t`) ကို container ထဲ bind mount လုပ်လိုက်လျှင် SELinux က container ဖတ်/ရေးခွင့်ကို **`Permission denied`** ဖြင့် block လုပ်မည်။
+- **`nmap` / `nessus`** ကဲ့သို့သော network vulnerability scanners များသည် running server ကို အပြင်မှ network probe ပို့၍ open ports နှင့် exposed service banners များကို စစ်ဆေးသည်။
+- **Container Image Scanners (`trivy`, `grype`, Docker Scout, Harbor, Aqua)** များသည် container image layers များ၏ root filesystem ကို အတွင်းမှ ဖတ်ရှုပြီး installed OS packages, language lockfiles နှင့် binaries များကို vulnerability databases နှင့် တိုက်စစ်သည်။ ဤလုပ်ငန်းစဉ်သည် **<TermTooltip term="SBOM" meaningMy="Software Bill of Materials — container image သို့မဟုတ် software artifact ထဲတွင် ပါဝင်သော OS packages, libraries နှင့် versions အားလုံး၏ စာရင်းအပြည့်အစုံ (SPDX / CycloneDX)" sectionRef="D.8" />** ထုတ်ယူခြင်းနှင့် အခြေခံတူညီ၍ Trivy ကဲ့သို့သော modern tools များက scan နှင့် SBOM နှစ်မျိုးလုံးကို တစ်ပြိုင်နက် လုပ်ပေးနိုင်သည်။
 
-- **❌ ဘယ်တော့မှ `setenforce 0` (SELinux ပိတ်ခြင်း) မလုပ်ပါနှင့်!**
-- **✅ မှန်ကန်သော ဖြေရှင်းနည်း (`:Z` vs `:z`):**
-  - **`:Z` (Private Relabel — Default Choice):** Host directory ကို ဤ container တစ်ခုတည်းသာ ဖတ်/ရေးနိုင်သော unique MCS label (`container_file_t:s0:c123,c456`) ပြောင်းပေး၍ အခြား containers များ ဝင်ဖတ်မရအောင် ကာကွယ်ပေးသည်။
-  - **`:z` (Shared Relabel):** Containers ၂ ခုနှင့်အထက် တူညီသော host directory ကို share ဖတ်/ရေးရမည့်အခါ သုံးသည်။
+#### ဘာကြောင့် Container Immutability သည် Image Scanning ၏ မရှိမဖြစ် အခြေခံဖြစ်သနည်း?
+
+Cloud-native cluster တစ်ခုတွင် တူညီသော image တစ်ခုတည်းမှ running container instances **၅၀၀** ခန့် run နေနိုင်သည်။ Running container တစ်ခုချင်းစီကို လိုက် scan လုပ်နေမည့်အစား **source image တစ်ခုတည်းကိုသာ scan လုပ်ခြင်း** သည် အဆ ၅၀၀ ပိုထိရောက်သည်။
+
+သို့သော် ဤမဟာဗျူဟာ အလုပ်ဖြစ်ရန် container များသည် **<TermTooltip term="Immutable Container" meaningMy="Container စတင် run ပြီးနောက်ပိုင်း runtime အတွင်း package အသစ် download လုပ်ခြင်း၊ code ပြင်ဆင်ခြင်း လုံးဝမလုပ်ဘဲ image ထဲပါသည့်အတိုင်းသာ မပြောင်းမလဲ run သော container ပုံစံ" sectionRef="D.8" />** ဖြစ်နေရမည်။ အကယ်၍ team တစ်ခုက *"image ပြန် build ဖို့ ပျင်းလို့ running container ထဲ `exec` ဝင်ပြီး `dnf update -y` သို့မဟုတ် startup script ထဲမှာ `curl` နဲ့ script ဆွဲ run လိုက်မယ်"* ဟု လုပ်မိလျှင် ဘေးအန္တရာယ် ၄ ခု ချက်ချင်း ဖြစ်ပေါ်လာသည်-
+
+1. **Replica Drift & Unreproducible Incidents:** Container instance A နှင့် instance B သည် မတူညီသော အချိန်တွင် boot ဖြစ်သဖြင့် package version မတူတော့ဘဲ production bug ကို dev တွင် ပြန်မဖန်တီးနိုင်တော့ပါ။
+2. **Invalidated SBOM:** Image build အချိန်က ထုတ်ထားသော SBOM သည် လက်ရှိ run နေသော code နှင့် မကိုက်ညီတော့သဖြင့် vulnerability & license audit အားလုံး မှားယွင်းကုန်မည်။
+3. **Broken Provenance & Signatures:** Chapter 7 တွင် sign ထိုးထားသော Cosign attestation သည် image ထဲက software ကိုသာ အာမခံပြီး runtime တွင် ဆွဲသွင်းလိုက်သော malware/package ကို မကာကွယ်နိုင်တော့ပါ။
+4. **Lost CI/CD Gate Control:** Security tests နှင့် automated scan checks များကို ကျော်ဖြတ်၍ untrusted code တိုက်ရိုက် production ရောက်သွားမည်။
+
+Immutability ကို best practice အဖြစ် ပြောနေရုံမဟုတ်ဘဲ kernel level တွင် အတင်းအကျပ် ချုပ်ကိုင်ရန် `--read-only` root filesystem + `--tmpfs` ကို သုံးပြီး runtime တွင် image ထဲမပါသော executable အသစ် run ခြင်းကို ပိတ်ဆို့သည့် **<TermTooltip term="Drift Prevention" meaningMy="Container စတင် run ပြီးနောက် original image ထဲတွင် မပါဝင်သော executable/binary အသစ်များ ရေးသား run ခြင်းကို read-only rootfs သို့မဟုတ် eBPF runtime policy ဖြင့် အလိုအလျောက် တားဆီးခြင်း" sectionRef="D.8" />** (Chapter 15 တွင် eBPF ဖြင့် အသေးစိတ် ဆက်လေ့လာမည်) ကို တွဲဖက်အသုံးပြုသည်။
+
+#### ဘာကြောင့် Build-Time မှာ တစ်ခါတည်း Scan လုပ်ရုံနဲ့ လုံးဝမလုံလောက်တာလဲ? (Heartbleed Lesson)
+
+Image တစ်ခုကို ယနေ့ build လုပ်ပြီး scan စစ်လိုက်ရာ **0 CVEs** ဖြင့် အောင်မြင်သွားသည်ဆိုပါစို့။ နောက် ၃ လအကြာတွင် သင့် code တစ်လုံးမှ မပြောင်းသော်လည်း ထို image သည် **CRITICAL vulnerable** ဖြစ်သွားနိုင်ပါသည်။
+
+အထင်ရှားဆုံး သာဓကမှာ **Heartbleed (`CVE-2014-0160`)** ဖြစ်သည်။ OpenSSL ၏ TLS heartbeat length-check bug သည် နှစ်ပေါင်းများစွာကတည်းက production code ထဲတွင် ရှိနေခဲ့ပြီး 2014 ဧပြီလရောက်မှ security researchers များက ရှာဖွေကြေညာနိုင်ခဲ့သည်။ Buffer length check မပါသဖြင့် attacker သည် crafted heartbeat packet ပို့ရုံဖြင့် server ၏ active memory ထဲမှ passwords, private keys နှင့် medical records များကို ဖတ်ယူနိုင်ခဲ့သည်။
+
+ထို့ကြောင့် build-time scan တစ်ခုတည်း မလုံလောက်ဘဲ-
+- Deploy လုပ်ထားသော image များအားလုံးကို **24 နာရီတစ်ကြိမ် (daily)** နောက်ဆုံး CVE/advisory database နှင့် ပြန်လည် **rescan** လုပ်ရမည်။
+- Stored **SBOM** ရှိပြီးသားဆိုလျှင် gigabyte ချီသော image ကို ပြန် pull/unpack လုပ်စရာမလိုဘဲ SBOM JSON ကို CVE DB နှင့် စက္ကန့်ပိုင်းအတွင်း ပြန်တိုက်စစ်နိုင်သည်။
+- Kubernetes environments များတွင် **Trivy Operator** သည် running workload images များကို အလိုအလျောက် rescan လုပ်ပြီး **Prometheus metrics** ထုတ်ပေးသဖြင့် Grafana dashboard နှင့် alertmanager မှတစ်ဆင့် CVE အသစ်ပေါ်တိုင်း ချက်ချင်း သိရှိနိုင်သည်။
+
+#### Inline Commands: Trivy / Grype Scanning နှင့် Immutable `--read-only` Enforcement
 
 ```bash
-# Private relabel (:Z) + read-only (:ro) ဖြင့် SELinux Enforcing ပေါ်တွင် ဘေးကင်းစွာ mount ခြင်း
-mkdir -p /var/tmp/demo_cfg && echo "APP_ENV=prod" > /var/tmp/demo_cfg/app.env
-podman run --rm -v /var/tmp/demo_cfg:/cfg:ro,Z alpine:3.21 cat /cfg/app.env
+# 1. Production CI/CD standard Trivy scan command (fail-closed gate)
+#    --severity HIGH,CRITICAL = HIGH နှင့် CRITICAL များကိုသာ focus လုပ်မည်
+#    --exit-code 1            = သတ်မှတ် severity တွေ့ပါက exit code 1 ပြန်၍ pipeline ကို ရပ်မည်
+#    --ignore-unfixed         = vendor patch မထွက်သေးသော (unfixed/wontfix) CVEs ကြောင့် build မပိတ်မိစေရန်
+trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed registry.access.redhat.com/ubi9/ubi-minimal:9.4
 
-# Host ပေါ်တွင် SELinux context (container_file_t) ပြောင်းသွားကြောင်း စစ်ဆေးခြင်း
-ls -ldZ /var/tmp/demo_cfg
+# 2. Stored SBOM ကို Grype ဖြင့် 24h rescanning အမြန်လုပ်ခြင်း (image layers ပြန် pull စရာမလို)
+#    --only-fixed = fix version ရှိပြီးသား CVEs ကိုသာ စစ်မည်
+#    --fail-on high = HIGH သို့မဟုတ် CRITICAL တွေ့လျှင် non-zero exit code ပြန်မည်
+grype sbom:sbom.cdx.json --only-fixed --fail-on high
+
+# 3. Container Immutability ကို --read-only rootfs + noexec tmpfs ဖြင့် enforce လုပ်ခြင်း
+podman run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  registry.access.redhat.com/ubi9/ubi-minimal:9.4 \
+  sh -c 'touch /usr/bin/malware 2>&1 || true; touch /tmp/cache.ok && ls -l /tmp/cache.ok'
 ```
 
-<Warning title="NEVER Use :Z on System Directories Like /etc, /usr, or /home">
-`:Z` သည် mount လုပ်လိုက်သော host directory အောက်ရှိ ဖိုင်အားလုံး၏ SELinux label ကို `container_file_t` သို့ recursive relabel လုပ်ပစ်သည်။ `/etc` သို့ `/home/user` တစ်ခုလုံးကို `:Z` ဖြင့် mount လုပ်မိလျှင် SSH login နှင့် host system services များ ပျက်သွားနိုင်၍ **dedicated app subdirectory** (ဥပမာ `/srv/myapp/data:Z`) ကိုသာ အမြဲ mount ပါ!
+**Expected Output:**
+
+```text
+touch: cannot touch '/usr/bin/malware': Read-only file system
+-rw-r--r--. 1 root root 0 Jan 15 09:20 /tmp/cache.ok
+```
+
+> **Flag မှတ်ချက်:** `--tmpfs /tmp:rw,noexec,nosuid` ကြောင့် application သည် temporary cache ဖိုင်များကို `/tmp` ထဲ ရေးနိုင်သော်လည်း attacker က `/tmp` ထဲသို့ malicious binary ဆွဲချပြီး `chmod +x && /tmp/exploit` လုပ်ရန် ကြိုးစားလျှင် **`noexec`** flag က kernel အဆင့်မှ `Permission denied` ဖြင့် ပိတ်ချပေးမည်။
+
+---
+
+### D.8.4 Why Vulnerability Scanners Disagree: Feeds, Subpackages, Static Binaries & Multiplatform (8.4) <SectionRef section="D.8" />
+
+လက်တွေ့ production တွင် container image တစ်ခုတည်းကို `trivy`, `grype`, နှင့် Docker Scout သုံးမျိုးစလုံးနှင့် scan ကြည့်လိုက်လျှင် **CVE အရေအတွက် မတူညီတာ** ကို သေချာပေါက် တွေ့ရပါလိမ့်မယ်။ ဘာကြောင့်လဲဆိုတော့ ဓာတ်ခွဲခန်း ၃ ခုက ကိုးကားတဲ့ ရောဂါစာရင်းဇယားနဲ့ စစ်ဆေးပုံ protocol မတူသလိုပဲ vulnerability scanners တွေကြားမှာ အဓိက ကွာခြားချက် **၇ ချက်** ရှိနေလို့ပါ-
+
+| ကွာခြားချက် အကြောင်းရင်း | ဖြစ်ပေါ်ပုံ ယန္တရား (*Container Security* Ch 8) | ရလဒ်အပေါ် သက်ရောက်မှု |
+|---|---|---|
+| **1. Sources of Information** | Scanner တစ်ခုက NVD တစ်ခုတည်းကိုသာ ဖတ်ပြီး နောက်တစ်ခုက Red Hat OVAL (fixed only) သို့မဟုတ် Red Hat Security Data API (includes unfixed) ကို ဖတ်ခြင်း | NVD-only scanner တွင် backport patches ကြောင့် **False Positives** အလွန်များမည် |
+| **2. Out-of-Date / Changed Feeds** | Alpine Linux က `alpine-secdb` ကို ရပ်လိုက်ပြီး `aports` build metadata သို့ ပြောင်းလိုက်သကဲ့သို့ distro advisory format ပြောင်းလဲခြင်း | Feed parser မွမ်းမံမထားသော scanner များသည် **stale/missed CVEs** ပြမည် |
+| **3. Won't Fix Vulnerabilities** | Distro maintainer က risk အလွန်နည်းသည် သို့မဟုတ် exploit မဖြစ်နိုင်ဟု ဆုံးဖြတ်၍ `wontfix` သတ်မှတ်ထားသော CVEs များ | Scanner default တွင် ဖော်ပြခြင်း vs `--ignore-unfixed` ဖြင့် ဖျောက်ခြင်း ကွာမည် |
+| **4. VEX Input Support** | Scanner ထဲသို့ signed OpenVEX / CSAF document ထည့်ပေးနိုင်ခြင်း | VEX ဖတ်နိုင်သော scanner သည် `not_affected` CVEs ကို ဖြုတ်ပေးသဖြင့် noise နည်းမည် |
+| **5. Subpackage Vulnerabilities** | Ubuntu `bind` package တွင် documentation သီးသန့်ဖြစ်သော `bind9-doc` subpackage တစ်ခုတည်းသာ install လုပ်ထားခြင်း | Subpackage မခွဲနိုင်သော scanner က `bind` server CVEs အားလုံးကို **False Positive** ပြမည် |
+| **6. Package Name Differences** | Source package name နှင့် binary name မတူခြင်း — ဥပမာ Debian `shadow` source package ထဲမှ `login`, `passwd`, `uidmap` binaries ထွက်လာခြင်း | Mapping မသိသော scanner တွင် **False Negative** (CVE လွတ်သွားခြင်း) ဖြစ်မည် |
+| **7. Static Binaries & Multiplatform** | `FROM scratch` static Go/Rust binaries နှင့် `linux/amd64` vs `linux/arm64` image variants များတွင် ပါဝင်သော library/architecture မတူညီခြင်း | Default local-arch scan သည် ARM64 production image ၏ CVEs ကို **လုံးဝမစစ်မိ** ဖြစ်နိုင်သည် |
+
+#### Multiplatform Image Scanning ၏ အရေးကြီးပုံ
+
+Chapter 6 တွင် လေ့လာခဲ့သည့်အတိုင်း OCI image index (manifest list) တစ်ခုတည်းအောက်တွင် `linux/amd64` နှင့် `linux/arm64` image variants နှစ်ခုလုံး ပါဝင်နိုင်သည်။ Architecture မတူလျှင် compile လုပ်ထားသော OS packages နှင့် C/assembly libraries များလည်း မတူညီနိုင်သဖြင့် **AMD64 တွင် clean ဖြစ်နေသော image သည် ARM64 တွင် CRITICAL CVE ရှိနေနိုင်သည်**။ Default အားဖြင့် scanner သည် သင့်စက်၏ local architecture ကိုသာ ဆွဲစစ်သဖြင့် production deploy မည့် target platform ကို `--platform` ဖြင့် အတိအကျ သတ်မှတ်စစ်ဆေးရမည်။
+
+#### CVE တင်မကဘဲ Modern Scanners များ စစ်ဆေးပေးနိုင်သော အပို Security Checks များ
+
+Modern image scanners (`trivy`, `grype` + `syft`, Aqua/Harbor) များသည် CVE matching တစ်ခုတည်းသာမက အောက်ပါ အန္တရာယ်များကိုပါ တစ်ပြိုင်နက် စစ်ဆေးပေးနိုင်သည်-
+- **Known Malware / YARA Rules:** Image filesystem ထဲတွင် crypto-miner သို့မဟုတ် malware signature ပါဝင်မှု ရှိမရှိ စစ်ခြင်း။
+- **Setuid (`SUID`) Binaries:** Chapter 2 တွင် လေ့လာခဲ့သော privilege escalation vector ဖြစ်သည့် SUID binaries များကို ရှာဖွေခြင်း။
+- **Root User Config & Misconfigurations:** `USER root` ဖြင့် run ထားခြင်း၊ `HEALTHCHECK` မပါခြင်း၊ insecure Dockerfile practices များကို စစ်ဆေးခြင်း။
+- **Hardcoded Secrets & Sensitive Data:** API keys, AWS credentials, private SSH keys နှင့် PII (credit card / SSN) များ image layers ထဲ ကျန်နေခြင်းကို ဖမ်းယူခြင်း။
+- **Policy / License Violations & SBOM Drift:** Non-compliant open-source licenses နှင့် expected SBOM မှ ကွဲလွဲသော unauthorized component အသစ် ဝင်လာမှုကို နှိုင်းယှဉ်စစ်ဆေးခြင်း။
+
+#### Inline Commands: Multiplatform, Multi-Scanner & Unfixed vs Fixed Comparison
+
+```bash
+# 1. x86_64 CI runner ပေါ်မှနေ၍ AWS Graviton (ARM64) production variant ကို သီးသန့် scan လုပ်ခြင်း
+#    --platform linux/arm64 = OCI manifest list မှ ARM64 variant ကို အတိအကျ ရွေးစစ်မည်
+#    --scanners vuln,secret,misconfig = CVE + Hardcoded Secrets + Dockerfile/Config flaws ပူးတွဲစစ်မည်
+trivy image --platform linux/arm64 --scanners vuln,secret,misconfig \
+  --severity HIGH,CRITICAL registry.access.redhat.com/ubi9/ubi-minimal:9.4
+
+# 2. JSON output ထဲမှ Fixed version ရှိသော CVEs နှင့် Unfixed/Won't-Fix CVEs ကို jq ဖြင့် ခွဲထုတ်ကြည့်ခြင်း
+trivy image -f json -q registry.access.redhat.com/ubi9/ubi-minimal:9.4 | \
+  jq '[.Results[]?.Vulnerabilities[]? | {id: .VulnerabilityID, pkg: .PkgName, sev: .Severity, status: .Status, fix: (.FixedVersion // "NONE")}] | group_by(.status) | map({status: .[0].status, count: length})'
+```
+
+**Expected Output:**
+
+```json
+[
+  { "status": "affected", "count": 2 },
+  { "status": "fixed", "count": 1 },
+  { "status": "will_not_fix", "count": 4 }
+]
+```
+
+> **Triage Tip:** Scanner error (false positive/negative) အနည်းငယ် ရှိနိုင်သော်လည်း *"scanner တွေက 100% မတိကျလို့ မသုံးတော့ဘူး"* ဟု ဘယ်တော့မှ မဆုံးဖြတ်ပါနှင့်။ Shellshock ကဲ့သို့ ဆယ်စုနှစ်ချီ သက်တမ်းရှိ code များတွင်ပင် critical CVEs ပေါ်တတ်သဖြင့် scanner တစ်ခုကို standard ရွေးပြီး distro feed + VEX ဖြင့် ချိန်ညှိသုံးခြင်းက မစစ်ဘဲထားခြင်းထက် အဆပေါင်းများစွာ ပိုလုံခြုံပါသည်။
+
+---
+
+### D.8.5 Shifting Left in CI/CD, Admission Control & Fast Image Patching (8.5) <SectionRef section="D.8" />
+
+Vulnerability scanning ကို **လေဆိပ် လုံခြုံရေး စစ်ဆေးဂိတ် ၄ ဆင့်** လို့ မြင်ကြည့်ပါ။ အိမ်ကထွက်ခါနီး ကိုယ့်အိတ်ကိုယ် စစ်တာ (**Developer Desktop**), check-in counter မှာ X-ray ဖြတ်တာ (**CI Build Gate**), ကုန်လှောင်ရုံထဲ သိမ်းထားတဲ့ ပစ္စည်းတွေကို နေ့တိုင်း ပြန်စစ်တာ (**Registry 24h Scan**), နဲ့ လေယာဉ်ပေါ် မတက်ခင် boarding pass + security stamp ပါမှ ပေးတက်တာ (**Admission Control**) တို့ ဖြစ်ပါတယ်။
+
+#### Shift-Left Vulnerability Management: CI/CD Pipeline ၏ စစ်ဆေးဂိတ် ၄ ဆင့်
+
+Traditional server ခေတ်တွင် OS package patching ကို production ရောက်ပြီးမှ security/ops team က လုပ်ရသဖြင့် pipeline ၏ ညာဘက်အစွန်ဆုံး (far right) တွင် ရှိခဲ့သည်။ Container တွင်မူ app တိုင်းက ကိုယ်ပိုင် dependencies ကို image ထဲ ထည့်ပေါင်းထားသဖြင့် security team ကို မစောင့်ဘဲ **developer workflow ၏ ဘယ်ဘက်အစောဆုံး (Shift Left)** တွင် အလိုအလျောက် စစ်ဆေးပြင်ဆင်နိုင်လာသည်-
+
+1. **Developer Local Scanning:** Developer က `git push` မလုပ်မီ laptop ပေါ်တွင် `trivy fs .` နှင့် `trivy image` ဖြင့် local build ကို ကြိုစစ်ပြီး vulnerable dependency ကို ချက်ချင်း bump လုပ်နိုင်သည်။
+2. **Scan on Build (CI Fail-Closed Gate):** CI pipeline (GitHub Actions, GitLab CI, AWS CodeBuild) က image build လုပ်ပြီးပြီးချင်း registry သို့ မပို့မီ scan စစ်သည်။ သတ်မှတ် severity threshold (`HIGH,CRITICAL`) ကျော်လွန်သော fixed CVE တွေ့ပါက **`--exit-code 1`** ဖြင့် build ကို ချက်ချင်း fail လုပ်ပြီး vulnerable artifact ကို registry ထဲ မရောက်အောင် တားဆီးသည်။
+3. **Registry Continuous Scanning:** Push ပြီးသား signed images များ (SBOM + provenance attestations တွဲလျက်) ကို Harbor, Docker Scout, ECR, GAR တို့က နေ့စဉ် (24h) ပြန် scan လုပ်၍ အသစ်ပေါ်လာသော CVEs များအတွက် alert ထုတ်ပေးသည်။
+4. **Admission Control (Prevent Bypassing Scans):** Scan စစ်ထားရုံဖြင့် တစ်ယောက်ယောက်က manual `kubectl apply` သို့မဟုတ် bypass လုပ်၍ unscanned image တစ်ခုကို deploy လုပ်လိုက်နိုင်သည်။ ထို့ကြောင့် Kubernetes cluster တွင် **Kyverno** သို့မဟုတ် **OPA Gatekeeper** ကဲ့သို့သော Admission Controller ဖြင့် **"trusted signer ၏ Cosign signature + recent vulnerability scan attestation (0 CRITICAL CVEs)"** ပါမှသာ Pod schedule ခွင့်ပြုရမည်။
+
+#### Patch Velocity: Compliance Timeline vs Attacker Reality
+
+အစိုးရနှင့် compliance စံနှုန်းများတွင်ပင်-
+- **FedRAMP Continuous Monitoring:** High-risk vendor dependencies များကို **30 ရက်** အတွင်း mitigate လုပ်ရန်၊
+- **CISA Binding Operational Directive:** Critical vulnerabilities များကို **15 ရက်** အတွင်း remediate လုပ်ရန် သတ်မှတ်ထားသည်။
+
+သို့သော် Mandiant ၏ **5-day average time-to-exploit** အရ ၁၅ ရက် သို့မဟုတ် ရက် ၃၀ စောင့်နေခြင်းသည် attacker ကို တံခါးဖွင့်ပေးထားသလို ဖြစ်နေသည်။ ထို့ကြောင့် Cloud-Native Patching Loop ၄ ဆင့်ကို အမြန်ဆုံး အလိုအလျောက် လည်ပတ်နိုင်အောင် တည်ဆောက်ရမည်-
+
+1. **Detect:** Continuous image/SBOM scan က fixed CVE အသစ်ကို ထောက်လှမ်းမိသည်။
+2. **Update Source:** Base image digest သို့မဟုတ် lockfile (`go.mod`, `package-lock.json`, `requirements.txt`) ကို **Dependabot** သို့မဟုတ် **Renovate** automated PR ဖြင့် patched version သို့ မြှင့်တင်သည်။
+3. **Rebuild & Verify:** CI pipeline က fresh `--pull --no-cache` image ကို rebuild လုပ်ပြီး unit/integration tests + vulnerability gate + Cosign signing ပြန်ဖြတ်သည်။
+4. **Rolling Upgrade:** Zero-downtime rolling deployment ဖြင့် old vulnerable container instances များကို ဖြုတ်ချပြီး patched instances အသစ်များဖြင့် အစားထိုးသည်။
+
+#### Inline Commands: Patched Image Rebuild & Fail-Closed CI Gate Verification
+
+```bash
+# 1. Base image digest/patch အသစ်ကို stale build cache မကျန်အောင် pull + rebuild လုပ်ခြင်း
+#    --pull     = registry မှ updated base image layer ကို အသစ်ဆွဲယူမည်
+#    --no-cache = cached vulnerable dnf/npm layers ဟောင်းများကို ပြန်မသုံးဘဲ အသစ် build မည်
+podman build --pull --no-cache -t myorg/payments-api:1.4.2 .
+
+# 2. CI Pipeline Fail-Closed Gate: fixed HIGH/CRITICAL တွေ့ပါက exit 1 ဖြင့် push/deploy ကို ပိတ်ချခြင်း
+trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed \
+  --vex app.openvex.json myorg/payments-api:1.4.2
+
+# 3. CI အောင်မြင်မှသာ immutable digest ကို ရယူပြီး downstream deploy manifest တွင် pin လုပ်ခြင်း
+podman inspect --format '{{index .RepoDigests 0}}' myorg/payments-api:1.4.2
+```
+
+**Expected Output (Fail-Closed Gate Passed):**
+
+```text
+myorg/payments-api:1.4.2 (redhat 9.4)
+Total: 0 (HIGH: 0, CRITICAL: 0)
+
+go.mod (gomod)
+Total: 0 (HIGH: 0, CRITICAL: 0)
+```
+
+---
+
+### D.8.6 Zero-Day Vulnerabilities နှင့် Defense-in-Depth Beyond Scanners (8.6) <SectionRef section="D.8" />
+
+ယခုအထိ ကျွန်တော်တို့ လေ့လာခဲ့သမျှသည် **known, published CVEs** များအတွက် ဖြစ်သည်။ သို့သော် security engineer တိုင်း မဖြစ်မနေ နားလည်ထားရမည့် အန္တရာယ်အကြီးဆုံး အမျိုးအစားတစ်ခု ရှိသေးသည်—**Zero-Day Vulnerabilities** ဖြစ်သည်။
+
+#### Zero-Day ဆိုတာ ဘာလဲ? ဘာကြောင့် Scanner က မဖမ်းနိုင်တာလဲ?
+
+**<TermTooltip term="Zero-Day Vulnerability" meaningMy="Vendor မှ patch/fix မထုတ်ရသေးမီ (fix ထွက်ပြီး 0 ရက်သာ ရှိသေးချိန်) တွင် attacker များက ရှာဖွေသိရှိ သို့မဟုတ် တိုက်ခိုက်အသုံးချနေသော မကြေညာရသေးသည့် software vulnerability" sectionRef="D.8" />** (0-day) ဆိုသည်မှာ သူခိုးတစ်ယောက်က သော့ပြင်ဆရာတောင် မသိသေးတဲ့ လျှို့ဝှက်ပြတင်းပေါက်တစ်ခုကို ရှာတွေ့ထားတာနဲ့ တူပါတယ်။ Fix မထုတ်ရသေးခင် (0 days since patch release) မှာပဲ exploit လုပ်ခံရတာကြောင့် "zero-day" လို့ ခေါ်တာပါ။
+
+Mandiant report အရ **2023 ခုနှစ်တွင် တကယ် exploit လုပ်ခံရသော vulnerabilities များ၏ 70% သည် Zero-Days များ ဖြစ်ကြသည်**။ ထို့အပြင် Zero-Day သည် third-party open-source libraries များတွင်သာမက **သင့်အဖွဲ့ကိုယ်တိုင် ရေးသားသော custom application code** တွင်လည်း ရှိနိုင်ပြီး၊ ယနေ့ခေတ်တွင် sophisticated attackers များနှင့် nation-state groups များသည် AI tooling ဖြင့် ရှာတွေ့ထားသော unpublished zero-days များကို vendor သို့ မတိုင်ဘဲ လျှို့ဝှက်သိမ်းဆည်း အသုံးချနေကြသည်။
+
+**အရေးကြီးသော သင်ခန်းစာ:** Vulnerability database တွင် မပါသေးသော bug ကို မည်သည့် CVE scanner (`trivy`, `grype`, Docker Scout) ကမှ ရှာမတွေ့နိုင်ပါ။ ထို့ကြောင့် `0 CVEs` ဟူသော scan result သည် **minimum baseline** သာဖြစ်ပြီး 100% လုံခြုံမှု မဟုတ်ပါ။
+
+#### Zero-Day Exploit ကို လက်တွေ့ ဘယ်လို ကာကွယ်ထိန်းချုပ်မလဲ? (Defense-in-Depth)
+
+Zero-day bug တစ်ခုကြောင့် သင့် web API တွင် RCE (Remote Code Execution) ဖြစ်သွားသည့်တိုင် attacker က ဘာမှဆက်လုပ်မရအောင် အလွှာလိုက် ပိတ်ဆို့ထားရမည်-
+
+1. **Minimal Attack Surface (Ch 6–7):** Distroless / `ubi-micro` / `scratch` base image သုံး၍ `sh`, `bash`, `curl`, `wget`, `nc` တို့ကို image ထဲမှ ဖယ်ရှားထားပါ (attacker shell မရနိုင်)။
+2. **Non-Root & Least Privilege (Ch 2 & 4):** Non-root `USER 10001`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, rootless Podman user namespaces ဖြင့် privilege escalation ပိတ်ထားပါ။
+3. **Immutable Rootfs & Sandboxing (Ch 10):** `--read-only` root filesystem + `--tmpfs /tmp:rw,noexec,nosuid` + Seccomp / SELinux (`container_t`) ဖြင့် malware dropper ရေးချခွင့်နှင့် kernel exploit syscalls များကို ပိတ်ထားပါ။
+4. **Runtime Anomaly Detection & eBPF Mitigation (Ch 15):** Patch အသစ် rebuild လုပ်နေစဉ် ကြားကာလတွင်ပင် **Falco** သို့မဟုတ် **Tetragon (eBPF)** ဖြင့် မူမမှန်သော process execution, unexpected network egress နှင့် file access များကို real-time ထောက်လှမ်း ပိတ်ဆို့ပါ။
+
+#### Inline Command: Zero-Day Blast-Radius Posture Audit စစ်ဆေးခြင်း
+
+Running container တစ်ခုသည် zero-day exploit ဝင်လာလျှင် ခံနိုင်ရည်ရှိမရှိ `podman inspect` (သို့ `docker inspect`) ဖြင့် ချက်ချင်း စစ်ဆေးနိုင်သည်-
+
+```bash
+# Container ၏ Zero-Day Containment Posture ၄ ချက် (User, ReadonlyRootfs, CapDrop, SecurityOpt) စစ်ဆေးခြင်း
+# --format = Go template ဖြင့် security-critical fields များကိုသာ တိုက်ရိုက်ထုတ်ကြည့်ခြင်း
+podman inspect my-hardened-api --format \
+  'User={{.Config.User}} ReadOnly={{.HostConfig.ReadonlyRootfs}} CapDrop={{.HostConfig.CapDrop}} SecOpt={{.HostConfig.SecurityOpt}}'
+```
+
+**Expected Output (Hardened Posture):**
+
+```text
+User=10001:10001 ReadOnly=true CapDrop=[ALL] SecOpt=[no-new-privileges:true]
+```
+
+> **Verification Goal:** အကယ်၍ `User=` (empty/root), `ReadOnly=false`, သို့မဟုတ် `CapDrop=[]` ဖြစ်နေပါက Trivy scan တွင် `0 CVEs` ပြနေသည့်တိုင် zero-day RCE တစ်ခုတည်းဖြင့် container အတွင်း malware drop လုပ်ပြီး lateral movement ဆက်လုပ်နိုင်မည်ဖြစ်သည်။
+
+---
+
+### D.8.7 Image Vulnerability Security & Pitfalls (Production Hardening) <SectionRef section="D.8" />
+
+လက်တွေ့ enterprise DevOps/SRE ပတ်ဝန်းကျင်များတွင် vulnerability scanner တပ်ဆင်ထားပါလျက်နှင့် production breach ဖြစ်သွားရသည့် အဖြစ်အများဆုံး misconfigurations ၄ ခုနှင့် ၎င်းတို့ကို ပိတ်ဆို့စစ်ဆေးရမည့် နည်းလမ်းများမှာ အောက်ပါအတိုင်း ဖြစ်သည်-
+
+<Warning title="Pitfall 1: Soft/Informational CI Gate (--exit-code 0 / || true) & Mutable :latest Tags">
+CI pipeline ထဲတွင် `trivy image --exit-code 0 myapp:latest || true` ဟု ရေးထားလျှင် CRITICAL RCE vulnerability တွေ့နေသည့်တိုင် CI job သည် အစိမ်းရောင် (PASS) ဖြစ်ပြီး vulnerable image သည် production သို့ တန်းရောက်သွားမည်။ ထို့အပြင် `:latest` tag ကို scan လုပ်ပြီး နောက်တစ်မိနစ်အကြာ deploy လုပ်ချိန်တွင် `:latest` သည် အခြား image digest တစ်ခုသို့ ပြောင်းသွားနိုင် (TOCTOU tag hijacking) သည်။
 </Warning>
 
----
+- **Secure Default Fix:** CI gate တွင် mutable tag အစား immutable image ID / `@sha256:<digest>` ကို `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed` ဖြင့် fail-closed စစ်ဆေးပြီး `|| true` ကို လုံးဝ ဖယ်ရှားပါ။
+- **Negative Verification Test:** Known vulnerable test fixture (`HIGH`/`CRITICAL` fixed CVE ပါသော test image/JSON) ပေါ်တွင် gate script ကို run ကြည့်ပြီး exit code `1` ဖြင့် **တကယ် block ဖြစ်ကြောင်း** (`echo "exit=$?"` → `exit=1`) သက်သေပြပါ။
 
-### Stage 3 — Advanced (Production Internals)
+<Warning title="Pitfall 2: Permanent Blanket .trivyignore Without Expiry or VEX Justification">
+Build ကျနေသည်ကို အမြန်ကျော်ချင်၍ developer များက `.trivyignore` ထဲတွင် CRITICAL CVE IDs များကို reason နှင့် expiry date မပါဘဲ ထည့်ပိတ်ထားလေ့ရှိသည်။ လပေါင်းများစွာ ကြာသွားသောအခါ ထို vulnerability ကို မည်သူမျှ မမှတ်မိတော့ဘဲ production တွင် အမြဲတမ်း ပွင့်နေသော backdoor ဖြစ်သွားသည်။
+</Warning>
 
-Production server မှာ container ကို boot-time ကတည်းက auto-start ဖြစ်ပြီး `systemctl`/`journalctl` နဲ့ စီမံနိုင်ဖို့ Quadlet ကို သုံးပါတယ်။
+- **Secure Default Fix:** `.trivyignore` တွင် blanket suppression မသုံးဘဲ **OpenVEX (`app.openvex.json`)** ဖြင့် `status: "not_affected"`, `justification` (ဥပမာ `vulnerable_code_not_in_execute_path`), နှင့် review timestamp တို့ကို signed artifact အဖြစ် ထိန်းသိမ်းပါ။ Temporary exception လိုအပ်ပါက expiry date (`exp:YYYY-MM-DD`) မဖြစ်မနေ ထည့်သွင်းပြီး expired entries များကို CI က fail ချပါ။
 
-#### D.8.3 Production Rootless Containers on Rocky Linux with Systemd Quadlet
+<Warning title="Pitfall 3: Unmanaged curl|sh Binaries & Live Runtime Patching (dnf update in Container)">
+Dockerfile ထဲတွင် `curl -fsSL ... | tar -xz` ဖြင့် OS package manager ပြင်ပမှ binary ဆွဲထည့်ခြင်းသည် OS package database တွင် မပေါ်၍ scanner blind spot ဖြစ်စေသည်။ အလားတူ running container entrypoint ထဲတွင် `dnf upgrade -y` သို့မဟုတ် `apt-get upgrade` run ခြင်းသည် container immutability, SBOM accuracy နှင့် Cosign provenance အားလုံးကို ဖျက်ဆီးပစ်သည်။
+</Warning>
 
-Rocky Linux 9/10 server ပေါ်တွင် Kubernetes မလိုဘဲ container service များကို boot-time auto-start + `systemctl` + `journalctl` ဖြင့် စီမံရန် modern **Systemd Quadlet** (`.container` ဖိုင်) ကို သုံးသည်-
+- **Secure Default Fix:** OS packages များကို distro package manager (`microdnf`/`dnf`/`apk`) ဖြင့်သာ တင်ပြီး custom compiled binaries များကို reproducible multi-stage build (SBOM + checksum verification ပါဝင်သော) ဖြင့် ထည့်သွင်းပါ။ Runtime တွင် `--read-only` rootfs ဖွင့်၍ live mutation ကို kernel အဆင့်မှ ပိတ်ပါ။
+- **Negative Verification Test:** Running container ထဲတွင် `touch /usr/bin/probe` run ကြည့်ပါက `Read-only file system` error ဖြင့် ငြင်းပယ်ခံရကြောင်း စစ်ဆေးပါ။
 
-```ini
-# ~/.config/containers/systemd/api.container
-[Unit]
-Description=Production Go API (Rootless Podman Quadlet)
-After=network-online.target
+<Warning title="Pitfall 4: Single-Arch Scan Blindness & Stale Unrebuilt Base Images">
+x86_64 CI runner တွင် `--platform` မထည့်ဘဲ scan လုပ်ပြီး AWS Graviton (`linux/arm64`) cluster ပေါ် deploy လုပ်ခြင်းသည် production architecture ၏ CVEs များကို လုံးဝမစစ်မိ ဖြစ်စေသည်။ ထို့အပြင် code မပြောင်းသဖြင့် လချီ rebuild မလုပ်သော service images များတွင် base OS CVEs များစွာ စုပုံနေတတ်သည်။
+</Warning>
 
-[Container]
-Image=ghcr.io/myorg/api@sha256:<digest>
-PublishPort=127.0.0.1:8080:8080
-ReadOnly=true
-Tmpfs=/tmp:rw,noexec,nosuid,size=64m
-DropCapability=ALL
-NoNewPrivileges=true
-Volume=/srv/api/cfg:/app/cfg:ro,Z
+- **Secure Default Fix:** Multiplatform images များအတွက် CI matrix တွင် `--platform linux/amd64` နှင့် `--platform linux/arm64` နှစ်ခုလုံးကို scan လုပ်ပါ။ ထို့အပြင် code PR မရှိလျှင်ပင် **scheduled nightly/weekly base-image rebuilds + 24h SBOM rescanning** ကို အလိုအလျောက် run ထားပါ။
 
-[Service]
-Restart=always
-
-[Install]
-WantedBy=default.target
-```
+#### Inline Hardening Audit Command (Fail-Closed + Negative Test Pattern)
 
 ```bash
-# User systemd units reload ပြီး start/enable + reboot ပြီးနောက် user logout ဖြစ်နေလည်း ဆက် run စေရန် linger ဖွင့်ခြင်း
-systemctl --user daemon-reload
-systemctl --user enable --now api.service
-loginctl enable-linger "$USER"
+# 1. CI script ထဲတွင် soft-gate anti-patterns (--exit-code 0, || true, :latest) ပါမပါ စစ်ဆေးခြင်း
+grep -nE '(--exit-code[= ]0|\|\|[[:space:]]*true|:latest)' ci-scan.sh && echo "INSECURE_GATE_FOUND" || echo "GATE_CONFIG_CLEAN"
+
+# 2. Multiplatform + VEX + Fail-Closed Hardened Command Template
+trivy image \
+  --platform linux/arm64 \
+  --scanners vuln,secret,misconfig \
+  --severity HIGH,CRITICAL \
+  --ignore-unfixed \
+  --vex app.openvex.json \
+  --exit-code 1 \
+  registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+```
+
+**Expected Output:**
+
+```text
+GATE_CONFIG_CLEAN
 ```
 
 ---
 
 ## Module D.8 Summary (What to Keep)
 
-- Podman သည် daemonless နှင့် **Rootless by default** ဖြစ်ပြီး `/etc/subuid` User Namespace remapping ကြောင့် container escape ဖြစ်လျှင်ပင် host root မရနိုင်ပါ။
-- Rocky Linux SELinux `Enforcing` ပေါ်တွင် `setenforce 0` မလုပ်ဘဲ dedicated app bind mounts များတွင် **`:Z`** (private) သို့ **`:z`** (shared) suffix ထည့်သုံးပါ (`/etc`, `/home` ကို `:Z` ဘယ်တော့မှ မလုပ်ရ!)။
-- Single-host Rocky Linux production deployments များအတွက် **Systemd Quadlet** + `loginctl enable-linger` ဖြင့် native `systemctl` lifecycle + `journalctl` logging ရယူနိုင်သည်။
+- **CVE + Distro Advisories (8.1):** MITRE/CNAs နှင့် NVD တစ်ခုတည်းကိုသာ မှီခိုလျှင် RHEL/Rocky/Ubuntu ၏ **backported security patches** များကြောင့် false positives များစွာ ထွက်ပေါ်သည်။ Distribution-specific advisories (Red Hat OVAL / Security Data API) နှင့် `rpm -q --changelog` ကို အမြဲတွဲဖက် စစ်ဆေးပါ။
+- **OS + App Dependencies & VEX (8.2):** `rpm`/`apk`/`dpkg` OS packages အပြင် `go.mod`, `package-lock.json`, `pip`, Maven နှင့် Go ELF `.note.go.buildinfo` များကိုပါ scan လုပ်ပါ။ `curl | sh` unmanaged binaries ကို ရှောင်ပြီး **OpenVEX** (`affected`, `not_affected`, `fixed`, `under_investigation`) ဖြင့် auditable reachability triage လုပ်ပါ။
+- **Immutability & Continuous Rescanning (8.3):** Running container ထဲ live patch (`dnf update`) လုပ်ခြင်းသည် drift ဖြစ်စေပြီး SBOM/provenance ကို ဖျက်ဆီးသည်။ `--read-only` rootfs ဖြင့် immutability ထိန်းပြီး Heartbleed ကဲ့သို့ အသစ်ပေါ်လာမည့် CVEs များအတွက် **24h SBOM/registry rescanning** အမြဲဖွင့်ထားပါ။
+- **Why Scanners Disagree (8.4):** Advisory feeds, Alpine `aports` transitions, `won't fix` handling, subpackages (`bind9-doc`), source-vs-binary package names (`shadow` → `passwd`), နှင့် `--platform` architecture differences များကြောင့် scanner output မတူနိုင်ကြောင်း နားလည်ထားပါ။
+- **Shift-Left CI Gates, Admission Control & Zero-Days (8.5–8.6):** Mandiant ၏ 5-day time-to-exploit နှင့် 70% zero-day exploit reality အရ developer local scan → fail-closed CI gate (`--exit-code 1`) → 24h registry scan → Kyverno/OPA admission control → fast rebuild/rolling upgrade + zero-day runtime containment (`--read-only`, non-root, `--cap-drop=ALL`, eBPF) ကို အလွှာလိုက် တွဲဖက်တည်ဆောက်ပါ။

@@ -1,1 +1,152 @@
-[]
+[
+  {
+    "id": "trace-d8-lab1-s1",
+    "command": "python3 (SBOM OS vs App inventory + scan report actionable CVE filter)",
+    "sectionRef": "D.8.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `/var/tmp/lt_docker_d8_build/` sandbox အတွင်း CycloneDX SBOM နှင့် Trivy-compatible scan report ဖိုင်နှစ်ခုကို ဖတ်မည့် `python3` process ကို စတင်သည်။",
+        "whyMy": "Container image တစ်ခု၏ risk ကို သိရန် OS packages (`rpm`/`apk`/`dpkg`) သာမက language dependencies (`go.mod`, `package-lock.json`) နှစ်မျိုးလုံးကို ပူးတွဲစစ်ဆေးရသည်။",
+        "evidence": "OS_PKGS=2 APP_PKGS=2",
+        "verifyWith": "cat /var/tmp/lt_docker_d8_build/sbom.cdx.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "VFS မှတစ်ဆင့် JSON ဖိုင်နှစ်ခုကို read-only ဖတ်ယူပြီး package PURL များ (`pkg:rpm/rocky/...` vs `pkg:golang/...`) ကို အမျိုးအစားခွဲသည်။",
+        "whyMy": "Real container scanners များသည်လည်း image overlay layers ထဲရှိ `/var/lib/rpm/rpmdb.sqlite` နှင့် `go.mod`/`.note.go.buildinfo` များကို ဤနည်းအတိုင်း ဖတ်ယူသည်။",
+        "evidence": "pkg:rpm/rocky/openssl-libs@3.0.7-27.el9_4",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "User-space filter သည် distro backport (`fixed_by_backport`) နှင့် `will_not_fix` CVEs များကို ခွဲထုတ်ပြီး fixed version ရှိသော `HIGH`/`CRITICAL` CVEs ၂ ခုကိုသာ actionable စာရင်းထုတ်ပေးသည်။",
+        "whyMy": "NVD တစ်ခုတည်းကြည့်လျှင် RHEL/Rocky backported packages များကို false positive မှားပြနိုင်၍ distribution advisory status နှင့် fix availability ကို အမြဲစစ်ရသည်။",
+        "evidence": "ACTIONABLE_FIXED=CVE-2023-44487,CVE-2024-28180",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d8-lab1-s2",
+    "command": "cat > app.openvex.json && python3 validate OpenVEX",
+    "sectionRef": "D.8.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell heredoc သည် OpenVEX v0.2.0 schema အတိုင်း `app.openvex.json` ဖိုင်ကို `/var/tmp/lt_docker_d8_build/` ထဲသို့ ရေးသွင်းသည်။",
+        "whyMy": "Blanket `.trivyignore` အစား machine-readable VEX document ကို သုံးခြင်းဖြင့် မည်သည့် artifact တွင် မည်သည့် CVE က ဘာကြောင့် not_affected ဖြစ်ကြောင်း audit trail အပြည့်အစုံ ရရှိသည်။",
+        "evidence": "app.openvex.json written",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Validator script သည် `status == not_affected`, `justification == vulnerable_code_not_in_execute_path`, နှင့် review expiry field များ မှန်ကန်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "VEX status ၄ မျိုး (`affected`, `not_affected`, `fixed`, `under_investigation`) အနက် unreachable code path ကို `not_affected` ဖြင့်သာ တိကျစွာ ဖော်ပြပြီး reachable `CVE-2023-44487` ကိုမူ မဖုံးကွယ်ဘဲ ချန်ထားရသည်။",
+        "evidence": "VEX_VALID=CVE-2024-28180:not_affected:vulnerable_code_not_in_execute_path",
+        "verifyWith": "cat /var/tmp/lt_docker_d8_build/app.openvex.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d8-lab1-s3",
+    "command": "./ci-vuln-gate.sh scan-report.json app.openvex.json (negative test)",
+    "sectionRef": "D.8.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် executable `ci-vuln-gate.sh` ကို unpatched `scan-report.json` နှင့် `app.openvex.json` ဖြင့် run ပြီး exit status (`$?`) ကို ဖမ်းယူသည်။",
+        "whyMy": "Security control တိုင်းကို positive path သာမက negative test (vulnerable input ပေး၍ တကယ် fail/block ဖြစ်မဖြစ်) စမ်းသပ်မှသာ CI gate အလုပ်လုပ်ကြောင်း ယုံကြည်နိုင်မည်။",
+        "evidence": "NEGATIVE_TEST_EXIT=1",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Gate logic သည် OpenVEX ၏ `not_affected` set (`CVE-2024-28180`) နှင့် unfixed `will_not_fix` CVEs များကို ဖယ်ထုတ်ပြီးနောက် ကျန်ရှိနေသေးသော fixed CRITICAL `CVE-2023-44487` ကို တွေ့ရှိ၍ `sys.exit(1)` ဖြင့် fail-closed ရပ်တန့်သည်။",
+        "whyMy": "`trivy image --severity HIGH,CRITICAL --ignore-unfixed --vex app.openvex.json --exit-code 1` ၏ အတွင်းအလုပ်လုပ်ပုံနှင့် တစ်ထပ်တည်းတူညီပြီး vulnerable image ကို registry push မလုပ်မီ ပိတ်ချပေးသည်။",
+        "evidence": "GATE_BLOCKED=CVE-2023-44487(golang.org/x/net->v0.23.0)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d8-lab1-s4",
+    "command": "patch dependency + immutable rebuild rescan + teardown",
+    "sectionRef": "D.8.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Patched dependency (`golang.org/x/net@v0.23.0`) ပါဝင်သော `sbom-patched.cdx.json` နှင့် digest အသစ် (`@sha256:9b3e8d`) ဖြင့် `scan-report-patched.json` တို့ကို အသစ်ထုတ်ပေးသည်။",
+        "whyMy": "Cloud-native patching တွင် running container ကို live modify မလုပ်ဘဲ lockfile/base image ကို bump ၍ immutable image digest အသစ် build လုပ်ရသည်။",
+        "evidence": "myorg/payments-api@sha256:9b3e8d",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Re-scan တွင် `ci-vuln-gate.sh` သည် blocking fixed HIGH/CRITICAL CVE `0` ခုဖြစ်ကြောင်း အတည်ပြုပြီး exit code `0` (`GATE_PASS`) ပြန်ပေးသည်။",
+        "whyMy": "Mandiant ၏ 5-day exploit window ထက် မြန်အောင် automated bump → rebuild → rescan → rolling upgrade လုပ်နိုင်မှသာ exposure window ကို ချုံ့နိုင်မည်။",
+        "evidence": "GATE_PASS=0_BLOCKING_CVES",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d8_build` ဖြင့် lab sandbox ဖိုင်အားလုံးကို host ပေါ်တွင် အကြွင်းအကျန်မရှိအောင် ရှင်းလင်းသည်။",
+        "whyMy": "Isolated `/var/tmp/lt_*` sandbox ကို အဆုံးသတ်တွင် teardown လုပ်ခြင်းဖြင့် host workspace သန့်ရှင်းနေစေသည်။",
+        "evidence": "TEARDOWN_CLEAN",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d8-lab2-s1",
+    "command": "Remediate INC-D8-104 (scan-pipeline.sh, .trivyignore, Dockerfile)",
+    "sectionRef": "D.8.7",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "CI pipeline script (`scan-pipeline.sh`) ထဲမှ `--exit-code 0`, `|| true`, နှင့် mutable `:latest` tag များကို ဖယ်ရှားပြီး `--platform linux/arm64 --severity HIGH,CRITICAL --exit-code 1` နှင့် immutable `@sha256:` digest သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Soft gate (`|| true`) နှင့် single-arch x86_64 scan တို့သည် ARM64 production cluster ပေါ်သို့ CRITICAL CVE များ လွတ်ထွက်သွားစေသော အဓိက root cause များဖြစ်သည်။",
+        "evidence": "--platform linux/arm64 --severity HIGH,CRITICAL --exit-code 1",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`.trivyignore` ထဲမှ permanent `CVE-2023-44487` suppression ကို ဖယ်ရှားပြီး `Dockerfile` တွင် pinned `@sha256:` base image, `microdnf` package install နှင့် non-root `USER 10001` သို့ ပြင်ဆင်သည်။",
+        "whyMy": "Unmanaged `curl | tar` binary သည် OS package database တွင် မပေါ်၍ scanner blind spot ဖြစ်စေပြီး blanket `.trivyignore` သည် critical vulnerability ကို အမြဲတမ်း ဖုံးကွယ်ပစ်သည်။",
+        "evidence": "INC1_HARDENED_OK",
+        "verifyWith": "grep -nE 'exit-code|platform|sha256' /var/tmp/lt_docker_d8_inc1/scan-pipeline.sh",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d8-lab3-s1",
+    "command": "Remediate INC-D8-209 (entrypoint.sh, deploy-spec.json, admission-policy.json)",
+    "sectionRef": "D.8.6",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`entrypoint.sh` ထဲမှ runtime `dnf upgrade -y` နှင့် `curl | bash` mutation ကို ဖယ်ရှားပြီး clean `exec /app/server` သာ ချန်ထားသည်။",
+        "whyMy": "Runtime package downloads များသည် container immutability, SBOM accuracy နှင့် signed provenance attestations အားလုံးကို ချက်ချင်း ပျက်စီးစေသည်။",
+        "evidence": "exec /app/server",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`deploy-spec.json` တွင် non-root `User: 10001:10001`, `ReadonlyRootfs: true`, `Tmpfs: /tmp:rw,noexec,nosuid`, `CapDrop: [ALL]`, နှင့် `NoNewPrivileges: true` တို့ကို သတ်မှတ်သည်။",
+        "whyMy": "Scanner များ မဖမ်းနိုင်သော zero-day exploit (Mandiant ~70%) ဝင်လာသည့်တိုင် kernel-enforced read-only rootfs နှင့် least privilege က malware dropper ရေးချခြင်းနှင့် privilege escalation ကို ပိတ်ဆို့ပေးသည်။",
+        "evidence": "ReadonlyRootfs=true CapDrop=[ALL] NoNewPrivileges=true",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`admission-policy.json` ကို `Audit` မှ `Enforce` သို့ ပြောင်းပြီး `requireScanAttestation: true`, `blockCriticalCve: true`, `maxScanAgeHours: 24` သတ်မှတ်၍ verifier ဖြင့် စစ်ဆေးသည်။",
+        "whyMy": "Admission Control enforcement မပါလျှင် CI scan ကို ကျော်ဖြတ်၍ manual deploy လုပ်နိုင်ပြီး 24h freshness limit ဖြင့် Heartbleed ကဲ့သို့ အသစ်ပေါ်လာသော CVEs များကို ထိန်းချုပ်နိုင်သည်။",
+        "evidence": "INC2_IMMUTABLE_ZERO_DAY_OK",
+        "beyondBook": false
+      }
+    ]
+  }
+]

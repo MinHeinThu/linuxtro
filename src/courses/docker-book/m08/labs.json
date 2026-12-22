@@ -1,1 +1,248 @@
-[]
+[
+  {
+    "id": "doc-d8-lab1",
+    "titleMy": "Part 1 (Guided Build): Image Vulnerability Triage, OpenVEX Filtering နှင့် Fail-Closed CI Gate Pipeline တည်ဆောက်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် Platform Security Engineer အဖြစ် Rocky Linux 9 base image ပေါ်တွင် run မည့် payments-api container ၏ vulnerability triage pipeline ကို `/var/tmp/lt_docker_d8_build` sandbox ထဲတွင် အဆင့် ၄ ဆင့်ဖြင့် ကိုယ်တိုင်တည်ဆောက်ရမည်—(1) OS + App SBOM နှင့် raw Trivy-compatible scan report ကို ခွဲခြားစစ်ဆေးခြင်း၊ (2) unreachable library CVE အတွက် OpenVEX (`not_affected`) document ရေးသားခြင်း၊ (3) fail-closed CI vulnerability gate (`--severity HIGH,CRITICAL --exit-code 1`) တည်ဆောက်ပြီး negative test ဖြင့် vulnerable build ကို ပိတ်ချပြခြင်း၊ (4) vulnerable dependency ကို immutable rebuild + rescan ဖြင့် PASS ဖြစ်အောင် ပြင်ဆင်ပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းခြင်း။",
+    "sectionRefs": ["D.8.1", "D.8.2", "D.8.3", "D.8.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d8-lab1-s1",
+        "titleMy": "Step 1: OS vs App SBOM Inventory နှင့် Actionable Fixed CVE ခွဲခြားစစ်ဆေးခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d8_build && mkdir -p /var/tmp/lt_docker_d8_build && cat <<'EOF' > /var/tmp/lt_docker_d8_build/sbom.cdx.json\n{\"bomFormat\":\"CycloneDX\",\"specVersion\":\"1.5\",\"components\":[{\"type\":\"library\",\"name\":\"openssl-libs\",\"version\":\"3.0.7-27.el9_4\",\"purl\":\"pkg:rpm/rocky/openssl-libs@3.0.7-27.el9_4?arch=x86_64\"},{\"type\":\"library\",\"name\":\"libxml2\",\"version\":\"2.9.13-3.el9\",\"purl\":\"pkg:rpm/rocky/libxml2@2.9.13-3.el9?arch=x86_64\"},{\"type\":\"library\",\"name\":\"golang.org/x/net\",\"version\":\"v0.17.0\",\"purl\":\"pkg:golang/golang.org/x/net@v0.17.0\"},{\"type\":\"library\",\"name\":\"github.com/go-jose/go-jose/v3\",\"version\":\"v3.0.1\",\"purl\":\"pkg:golang/github.com/go-jose/go-jose/v3@v3.0.1\"}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d8_build/scan-report.json\n{\"ArtifactName\":\"myorg/payments-api@sha256:4a7f1c\",\"Results\":[{\"Target\":\"rocky 9.4 (rpm)\",\"Class\":\"os-pkgs\",\"Vulnerabilities\":[{\"VulnerabilityID\":\"CVE-2024-0727\",\"PkgName\":\"openssl-libs\",\"InstalledVersion\":\"3.0.7-27.el9_4\",\"FixedVersion\":\"\",\"Severity\":\"MEDIUM\",\"Status\":\"fixed_by_backport\"},{\"VulnerabilityID\":\"CVE-2023-29469\",\"PkgName\":\"libxml2\",\"InstalledVersion\":\"2.9.13-3.el9\",\"FixedVersion\":\"\",\"Severity\":\"HIGH\",\"Status\":\"will_not_fix\"}]},{\"Target\":\"go.mod (gomod)\",\"Class\":\"lang-pkgs\",\"Vulnerabilities\":[{\"VulnerabilityID\":\"CVE-2023-44487\",\"PkgName\":\"golang.org/x/net\",\"InstalledVersion\":\"v0.17.0\",\"FixedVersion\":\"v0.23.0\",\"Severity\":\"CRITICAL\",\"Status\":\"fixed\"},{\"VulnerabilityID\":\"CVE-2024-28180\",\"PkgName\":\"github.com/go-jose/go-jose/v3\",\"InstalledVersion\":\"v3.0.1\",\"FixedVersion\":\"v3.0.3\",\"Severity\":\"HIGH\",\"Status\":\"fixed\"}]}]}\nEOF\necho SETUP_OK",
+        "command": "python3 -c \"import json; sbom=json.load(open('/var/tmp/lt_docker_d8_build/sbom.cdx.json')); rep=json.load(open('/var/tmp/lt_docker_d8_build/scan-report.json')); os_c=[c['name'] for c in sbom['components'] if 'pkg:rpm/' in c['purl']]; app_c=[c['name'] for c in sbom['components'] if 'pkg:golang/' in c['purl']]; vulns=[v for r in rep['Results'] for v in r['Vulnerabilities']]; actionable=[v['VulnerabilityID'] for v in vulns if v['Severity'] in ('HIGH','CRITICAL') and v['Status']=='fixed' and v['FixedVersion']]; skipped=[v['VulnerabilityID'] for v in vulns if v['Status'] in ('will_not_fix','fixed_by_backport')]; print(f'OS_PKGS={len(os_c)} APP_PKGS={len(app_c)}'); print('ACTIONABLE_FIXED=' + ','.join(actionable)); print('NON_ACTIONABLE=' + ','.join(skipped))\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Production image scan အတွက် `trivy` သို့မဟုတ် `grype` ကို ထပ်မံ install လုပ်နိုင်သည်။",
+        "predictPromptMy": "SBOM ထဲတွင် OS RPM packages နှင့် Go application dependencies နှစ်မျိုးလုံး ပါနေပြီး scan report ထဲတွင် `fixed_by_backport`, `will_not_fix`, နှင့် fixed `HIGH`/`CRITICAL` CVEs များ ရောနေသည်။ မည်သည့် CVE ၂ ခုသာ actionable fixed HIGH/CRITICAL ဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "OS_PKGS=2 APP_PKGS=2",
+            "hintMy": "SBOM ထဲတွင် OS RPM package ၂ ခုနှင့် Go application library ၂ ခု ပါဝင်ကြောင်း စစ်ဆေးပါ။"
+          },
+          {
+            "kind": "contains",
+            "value": "ACTIONABLE_FIXED=CVE-2023-44487,CVE-2024-28180",
+            "hintMy": "Status=fixed ဖြစ်ပြီး FixedVersion ရှိသော HIGH/CRITICAL CVEs ၂ ခုသာ actionable list ထဲ ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NON_ACTIONABLE=CVE-2024-0727,CVE-2023-29469",
+            "hintMy": "Rocky backport patch ပါပြီးသား CVE နှင့် will_not_fix CVE များကို non-actionable အဖြစ် ခွဲထုတ်နိုင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:OS_PKGS=2 APP_PKGS=2;contains:ACTIONABLE_FIXED=CVE-2023-44487,CVE-2024-28180;exitCode:0",
+          "failHintMy": "`setup` command ကို အရင် run ပြီး `/var/tmp/lt_docker_d8_build/sbom.cdx.json` နှင့် `scan-report.json` ဖိုင်နှစ်ခုလုံး ရှိကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "OS backport/will_not_fix noise ကို ဖယ်ထုတ်ပြီး actionable fixed Go dependency CVEs ၂ ခု (`CVE-2023-44487`, `CVE-2024-28180`) ကို တိကျစွာ ခွဲခြားနိုင်ပြီ။"
+        },
+        "traceId": "trace-d8-lab1-s1",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d8_build/` ထဲရှိ `sbom.cdx.json` နှင့် `scan-report.json` တို့ကို Step 2 ၏ OpenVEX triage နှင့် Step 3 ၏ fail-closed CI gate တည်ဆောက်ရာတွင် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (bash + python3 Trivy/CycloneDX local sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d8-lab1-s2",
+        "titleMy": "Step 2: Unreachable Library CVE အတွက် OpenVEX (`not_affected`) Document ရေးသားအတည်ပြုခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d8_build/app.openvex.json\n{\n  \"@context\": \"https://openvex.dev/ns/v0.2.0\",\n  \"@id\": \"https://security.example.internal/vex/payments-api-2026-01\",\n  \"author\": \"Platform Security Team\",\n  \"timestamp\": \"2026-01-15T09:00:00Z\",\n  \"version\": 1,\n  \"statements\": [\n    {\n      \"vulnerability\": {\"name\": \"CVE-2024-28180\"},\n      \"products\": [{\"@id\": \"pkg:oci/payments-api@sha256:4a7f1c\"}],\n      \"status\": \"not_affected\",\n      \"justification\": \"vulnerable_code_not_in_execute_path\",\n      \"impact_statement\": \"payments-api only verifies JWS signatures and never calls JWE decompression.\",\n      \"review_expires\": \"2026-04-15\"\n    }\n  ]\n}\nEOF\npython3 -c \"import json; v=json.load(open('/var/tmp/lt_docker_d8_build/app.openvex.json')); st=v['statements'][0]; assert st['status']=='not_affected' and st['justification']=='vulnerable_code_not_in_execute_path' and st['vulnerability']['name']=='CVE-2024-28180'; print('VEX_VALID=' + st['vulnerability']['name'] + ':' + st['status'] + ':' + st['justification'])\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "သင့် app သည် `go-jose` ၏ JWE decompression function ကို လုံးဝမခေါ်သဖြင့် `CVE-2024-28180` ကို `.trivyignore` ဖြင့် အမြဲပိတ်မည့်အစား OpenVEX document ဖြင့် မည်သည့် status နှင့် justification ထည့်သင့်သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VEX_VALID=CVE-2024-28180:not_affected:vulnerable_code_not_in_execute_path",
+            "hintMy": "OpenVEX statement တွင် `status: not_affected` နှင့် `justification: vulnerable_code_not_in_execute_path` ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:VEX_VALID=CVE-2024-28180:not_affected:vulnerable_code_not_in_execute_path;exitCode:0",
+          "failHintMy": "`/var/tmp/lt_docker_d8_build/app.openvex.json` ဖိုင်၏ JSON syntax နှင့် `statements[0]` fields များကို စစ်ဆေးပါ။",
+          "passTraceMy": "Machine-readable OpenVEX document ဖန်တီးပြီး Reachable CRITICAL `CVE-2023-44487` ကို မဖုံးကွယ်ဘဲ Unreachable `CVE-2024-28180` တစ်ခုတည်းကိုသာ auditable `not_affected` သတ်မှတ်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d8-lab1-s2",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`app.openvex.json` ဖိုင်ကို Step 3 ၏ fail-closed CI vulnerability gate script ထဲတွင် `--vex` filter input အဖြစ် ချိတ်ဆက်စမ်းသပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (OpenVEX v0.2.0 schema validation)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d8-lab1-s3",
+        "titleMy": "Step 3: Fail-Closed CI Vulnerability Gate (`--exit-code 1`) တည်ဆောက်ခြင်း နှင့် Negative Test စမ်းသပ်ခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d8_build/ci-vuln-gate.sh\n#!/usr/bin/env bash\nset -euo pipefail\nREPORT=\"$1\"\nVEX=\"$2\"\npython3 - \"$REPORT\" \"$VEX\" <<'PY'\nimport json, sys\nrep = json.load(open(sys.argv[1]))\nvex = json.load(open(sys.argv[2]))\nnot_affected = {s['vulnerability']['name'] for s in vex.get('statements', []) if s.get('status') == 'not_affected'}\nblocking = []\nfor res in rep.get('Results', []):\n    for v in res.get('Vulnerabilities', []):\n        if v['Severity'] in ('HIGH', 'CRITICAL') and v['Status'] == 'fixed' and v.get('FixedVersion'):\n            if v['VulnerabilityID'] not in not_affected:\n                blocking.append(f\"{v['VulnerabilityID']}({v['PkgName']}->{v['FixedVersion']})\")\nif blocking:\n    print('GATE_BLOCKED=' + ','.join(blocking))\n    sys.exit(1)\nprint('GATE_PASS=0_BLOCKING_CVES')\nPY\nEOF\nchmod +x /var/tmp/lt_docker_d8_build/ci-vuln-gate.sh\nset +e; OUT=$(/var/tmp/lt_docker_d8_build/ci-vuln-gate.sh /var/tmp/lt_docker_d8_build/scan-report.json /var/tmp/lt_docker_d8_build/app.openvex.json); RC=$?; set -e\necho \"$OUT NEGATIVE_TEST_EXIT=$RC\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "VEX ဖြင့် `CVE-2024-28180` ကို `not_affected` စစ်ထုတ်ပြီးနောက် `--ignore-unfixed` နှင့် fail-closed CI gate (`--exit-code 1`) ကို unpatched `scan-report.json` ပေါ် run လိုက်လျှင် မည်သည့် CVE ကြောင့် exit code ဘယ်လောက် ပြန်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "GATE_BLOCKED=CVE-2023-44487(golang.org/x/net->v0.23.0)",
+            "hintMy": "Reachable CRITICAL CVE (`CVE-2023-44487`) ကြောင့် gate က build ကို တားဆီးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEGATIVE_TEST_EXIT=1",
+            "hintMy": "Fail-closed CI gate သည် vulnerable artifact ပေါ်တွင် exit code `1` ပြန်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:GATE_BLOCKED=CVE-2023-44487;contains:NEGATIVE_TEST_EXIT=1;exitCode:0",
+          "failHintMy": "`ci-vuln-gate.sh` တွင် executable permission (`chmod +x`) နှင့် exit code 1 logic မှန်ကန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Negative test အောင်မြင်သည်—OpenVEX `not_affected` နှင့် `will_not_fix` များကို စနစ်တကျ ကျော်သွားသော်လည်း reachable CRITICAL `CVE-2023-44487` ကြောင့် CI gate သည် exit code `1` ဖြင့် fail-closed ပိတ်ချနိုင်ကြောင်း သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace-d8-lab1-s3",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "gate script ထဲတွင် `sys.exit(1)` ကို `sys.exit(0)` သို့မဟုတ် command နောက်တွင် `|| true` ထည့်မိလျှင် CRITICAL CVE ပါသည့် image သည် CI ကို PASS ဖြစ်ပြီး production ရောက်သွားမည်။",
+        "stateCarryOverMy": "`ci-vuln-gate.sh` နှင့် `app.openvex.json` ကို Step 4 တွင် patched immutable rebuild artifact ပေါ် run ၍ PASS (exit 0) စစ်ဆေးပြီးနောက် sandbox တစ်ခုလုံးကို teardown လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Fail-closed CI Trivy+VEX gate negative test)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d8-lab1-s4",
+        "titleMy": "Step 4: Vulnerable Dependency ကို Immutable Rebuild & Re-Scan ဖြင့် PASS လုပ်ခြင်း နှင့် Teardown",
+        "command": "python3 -c \"import json; sbom=json.load(open('/var/tmp/lt_docker_d8_build/sbom.cdx.json')); [c.update({'version':'v0.23.0','purl':'pkg:golang/golang.org/x/net@v0.23.0'}) for c in sbom['components'] if c['name']=='golang.org/x/net']; json.dump(sbom, open('/var/tmp/lt_docker_d8_build/sbom-patched.cdx.json','w')); rep=json.load(open('/var/tmp/lt_docker_d8_build/scan-report.json')); rep['ArtifactName']='myorg/payments-api@sha256:9b3e8d'; rep['Results'][1]['Vulnerabilities']=[v for v in rep['Results'][1]['Vulnerabilities'] if v['VulnerabilityID']!='CVE-2023-44487']; json.dump(rep, open('/var/tmp/lt_docker_d8_build/scan-report-patched.json','w'))\"\n/var/tmp/lt_docker_d8_build/ci-vuln-gate.sh /var/tmp/lt_docker_d8_build/scan-report-patched.json /var/tmp/lt_docker_d8_build/app.openvex.json\nrm -rf /var/tmp/lt_docker_d8_build && test ! -d /var/tmp/lt_docker_d8_build && echo TEARDOWN_CLEAN",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Running container ထဲ live patch မလုပ်ဘဲ `golang.org/x/net` ကို `v0.23.0` သို့ bump ပြီး immutable digest အသစ်ဖြင့် rebuild + rescan လုပ်လိုက်လျှင် CI gate ၏ ရလဒ် မည်သို့ ပြောင်းလဲသွားမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "GATE_PASS=0_BLOCKING_CVES",
+            "hintMy": "Patched artifact ကို rescan လုပ်သောအခါ blocking CVE 0 ခုဖြင့် `GATE_PASS=0_BLOCKING_CVES` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "စမ်းသပ်ပြီးနောက် `/var/tmp/lt_docker_d8_build` ကို သန့်ရှင်းစွာ ဖျက်သိမ်းရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:GATE_PASS=0_BLOCKING_CVES;contains:TEARDOWN_CLEAN;exitCode:0",
+          "failHintMy": "Step 1–3 ဖိုင်များ ရှိမရှိ စစ်ဆေးပြီး patched SBOM + scan report ပေါ်တွင် `ci-vuln-gate.sh` ကို ပြန် run ပါ။",
+          "passTraceMy": "Cloud-native patching loop အပြည့်အစုံ (Detect → Bump Dependency → Immutable Rebuild → VEX-aware Gate Pass → Clean Teardown) အောင်မြင်စွာ ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d8-lab1-s4",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d8_build"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Immutable rebuild + rescan + teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d8-lab2",
+    "titleMy": "Part 2 (Incident #1): Broken CI Vulnerability Gate, Blanket `.trivyignore` နှင့် Unmanaged Binary Blind Spot ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D8-104:** AWS Graviton (`linux/arm64`) cluster ပေါ်သို့ CRITICAL CVE (`CVE-2023-44487`) ပါဝင်သော `payments-api` image တစ်ခု CI pipeline ကို အောင်မြင်စွာ ဖြတ်ကျော် deploy ဖြစ်သွားသည်။ `/var/tmp/lt_docker_d8_inc1/` ထဲတွင် Security Fault ၃ ခု ပုန်းအောင်းနေသည်—(1) `scan-pipeline.sh` တွင် `--exit-code 0`, `|| true`, `:latest` mutable tag နှင့် `--platform linux/arm64` မပါဘဲ `CRITICAL` တစ်ခုတည်းသာ စစ်ထားခြင်း၊ (2) `.trivyignore` ထဲတွင် `CVE-2023-44487` ကို expiry date / VEX မပါဘဲ အမြဲပိတ်ထားခြင်း၊ (3) `Dockerfile` တွင် mutable `FROM rockylinux:9` နှင့် unmanaged `curl | tar` binary install ပါဝင်နေခြင်း။ Reference fix ကို မကြည့်ဘဲ ဖိုင် ၃ ခုလုံးကို harden လုပ်ပြီး `verifyCommand` ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": ["D.8.2", "D.8.4", "D.8.5", "D.8.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d8-lab2-s1",
+        "titleMy": "Incident #INC-D8-104: CI Pipeline Gate, `.trivyignore` နှင့် Dockerfile Blind Spot ၃ ခုလုံး ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d8_inc1 && mkdir -p /var/tmp/lt_docker_d8_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d8_inc1/scan-pipeline.sh\n#!/usr/bin/env bash\ntrivy image --severity CRITICAL --exit-code 0 registry.example.internal/payments-api:latest || true\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d8_inc1/.trivyignore\nCVE-2023-44487\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d8_inc1/Dockerfile\nFROM rockylinux:9\nRUN curl -fsSL https://downloads.example.invalid/custom-agent.tar.gz | tar -xz -C /usr/local/bin\nCOPY app /app/server\nENTRYPOINT [\"/app/server\"]\nEOF\nchmod +x /var/tmp/lt_docker_d8_inc1/scan-pipeline.sh && echo INC1_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d8_inc1/scan-pipeline.sh\n#!/usr/bin/env bash\nset -euo pipefail\ntrivy image \\\n  --platform linux/arm64 \\\n  --severity HIGH,CRITICAL \\\n  --ignore-unfixed \\\n  --vex app.openvex.json \\\n  --exit-code 1 \\\n  registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d8_inc1/.trivyignore\n# No blanket CRITICAL ignores; use signed app.openvex.json for reachability triage.\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d8_inc1/Dockerfile\nFROM registry.access.redhat.com/ubi9/ubi-minimal@sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff\nRUN microdnf install -y ca-certificates && microdnf clean all\nCOPY app /app/server\nUSER 10001:10001\nENTRYPOINT [\"/app/server\"]\nEOF\npython3 -c \"s=open('/var/tmp/lt_docker_d8_inc1/scan-pipeline.sh').read(); ig=open('/var/tmp/lt_docker_d8_inc1/.trivyignore').read(); df=open('/var/tmp/lt_docker_d8_inc1/Dockerfile').read(); assert '--exit-code 1' in s and 'HIGH,CRITICAL' in s and '--platform linux/arm64' in s and '@sha256:' in s and '|| true' not in s and ':latest' not in s; assert 'CVE-2023-44487' not in ig; assert '@sha256:' in df and 'curl ' not in df and 'USER 10001' in df; print('INC1_HARDENED_OK')\"",
+        "verifyCommand": "python3 -c \"s=open('/var/tmp/lt_docker_d8_inc1/scan-pipeline.sh').read(); ig=open('/var/tmp/lt_docker_d8_inc1/.trivyignore').read(); df=open('/var/tmp/lt_docker_d8_inc1/Dockerfile').read(); errs=[];\nif '--exit-code 1' not in s or '--exit-code 0' in s or '|| true' in s: errs.append('SOFT_GATE');\nif 'HIGH,CRITICAL' not in s: errs.append('MISSING_HIGH_SEVERITY');\nif '--platform linux/arm64' not in s: errs.append('MISSING_ARM64_PLATFORM');\nif ':latest' in s or '@sha256:' not in s: errs.append('MUTABLE_TAG_IN_SCAN');\nif 'CVE-2023-44487' in ig: errs.append('BLANKET_CRITICAL_IGNORE');\nif '@sha256:' not in df or 'curl ' in df or 'wget ' in df: errs.append('UNMANAGED_OR_UNPINNED_DOCKERFILE');\nprint('FAIL:' + ','.join(errs) if errs else 'INC1_HARDENED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`scan-pipeline.sh`, `.trivyignore`, နှင့် `Dockerfile` ထဲမှ မည်သည့် misconfiguration ၃ ခုကြောင့် CRITICAL CVE နှင့် ARM64/unmanaged binary flaws များ CI ကို ဖြတ်ကျော်သွားခဲ့သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_HARDENED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော fault code (`SOFT_GATE`, `MISSING_ARM64_PLATFORM`, `BLANKET_CRITICAL_IGNORE`, `UNMANAGED_OR_UNPINNED_DOCKERFILE`) များကို တစ်ခုချင်း ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_HARDENED_OK;exitCode:0",
+          "failHintMy": "`scan-pipeline.sh` တွင် `--platform linux/arm64`, `--severity HIGH,CRITICAL`, `--exit-code 1`, `@sha256:` ပါရမည် (`|| true` နှင့် `:latest` ဖြုတ်ပါ)။ `.trivyignore` မှ `CVE-2023-44487` ကို ဖယ်ပြီး `Dockerfile` တွင် `@sha256:` pin + `curl` ဖယ်ရှားပါ။",
+          "passTraceMy": "Fault ၃ ခုလုံး ပြင်ဆင်ပြီးပြီ—CI gate သည် ARM64 immutable digest ကို fail-closed (`--exit-code 1`) စစ်ဆေးပြီး blanket CRITICAL ignore နှင့် unmanaged `curl` blind spot တို့ကို ဖယ်ရှားနိုင်ပြီ။"
+        },
+        "traceId": "trace-d8-lab2-s1",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d8_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Multi-fault CI/Trivy/Dockerfile incident remediation)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d8-lab3",
+    "titleMy": "Part 2 (Incident #2): Runtime Package Mutation Drift နှင့် Zero-Day Blast-Radius Exposure ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D8-209:** Nightly security audit တွင် production workload specs (`/var/tmp/lt_docker_d8_inc2/`) ၌ အန္တရာယ်ရှိသော anti-patterns ၃ ခု တွေ့ရှိရသည်—(1) `entrypoint.sh` က container start တိုင်း `dnf upgrade -y` နှင့် `curl` run နေသဖြင့် immutability, SBOM နှင့် Cosign provenance ပျက်စီးနေခြင်း၊ (2) `deploy-spec.json` တွင် `User: 0:0`, `ReadonlyRootfs: false`, `CapDrop: []`, `NoNewPrivileges: false` ဖြစ်နေ၍ zero-day exploit ဝင်လာလျှင် attacker က binary ရေးချပြီး privilege escalate လုပ်နိုင်ခြင်း၊ (3) `admission-policy.json` တွင် `validationFailureAction: Audit` နှင့် `requireScanAttestation: false` ဖြစ်နေ၍ unscanned/vulnerable images များ cluster ထဲ ဝင်ခွင့်ရနေခြင်း။ ဖိုင် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.8.3", "D.8.5", "D.8.6", "D.8.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d8-lab3-s1",
+        "titleMy": "Incident #INC-D8-209: Runtime Mutation ဖယ်ရှားခြင်း၊ Zero-Day Containment နှင့် Admission Enforcement ဖွင့်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d8_inc2 && mkdir -p /var/tmp/lt_docker_d8_inc2 && cat <<'EOF' > /var/tmp/lt_docker_d8_inc2/entrypoint.sh\n#!/usr/bin/env bash\ndnf upgrade -y && curl -fsSL https://updates.example.invalid/patch.sh | bash\nexec /app/server\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d8_inc2/deploy-spec.json\n{\n  \"Image\": \"registry.example.internal/orders-api:latest\",\n  \"User\": \"0:0\",\n  \"ReadonlyRootfs\": false,\n  \"Tmpfs\": [],\n  \"CapDrop\": [],\n  \"NoNewPrivileges\": false\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d8_inc2/admission-policy.json\n{\n  \"name\": \"verify-image-vuln-scan\",\n  \"validationFailureAction\": \"Audit\",\n  \"requireScanAttestation\": false,\n  \"blockCriticalCve\": false,\n  \"maxScanAgeHours\": 720\n}\nEOF\nchmod +x /var/tmp/lt_docker_d8_inc2/entrypoint.sh && echo INC2_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d8_inc2/entrypoint.sh\n#!/usr/bin/env bash\nset -euo pipefail\nexec /app/server\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d8_inc2/deploy-spec.json\n{\n  \"Image\": \"registry.example.internal/orders-api@sha256:6c8f2b0d1e9a4b7c3d5e6f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c\",\n  \"User\": \"10001:10001\",\n  \"ReadonlyRootfs\": true,\n  \"Tmpfs\": [\"/tmp:rw,noexec,nosuid,size=64m\"],\n  \"CapDrop\": [\"ALL\"],\n  \"NoNewPrivileges\": true\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d8_inc2/admission-policy.json\n{\n  \"name\": \"verify-image-vuln-scan\",\n  \"validationFailureAction\": \"Enforce\",\n  \"requireScanAttestation\": true,\n  \"blockCriticalCve\": true,\n  \"maxScanAgeHours\": 24\n}\nEOF\npython3 -c \"import json; ep=open('/var/tmp/lt_docker_d8_inc2/entrypoint.sh').read(); ds=json.load(open('/var/tmp/lt_docker_d8_inc2/deploy-spec.json')); ap=json.load(open('/var/tmp/lt_docker_d8_inc2/admission-policy.json')); assert 'dnf ' not in ep and 'curl ' not in ep and 'exec /app/server' in ep; assert ds['User']!='0:0' and ds['ReadonlyRootfs'] is True and 'ALL' in ds['CapDrop'] and ds['NoNewPrivileges'] is True and '@sha256:' in ds['Image']; assert ap['validationFailureAction']=='Enforce' and ap['requireScanAttestation'] is True and ap['blockCriticalCve'] is True and ap['maxScanAgeHours']<=24; print('INC2_IMMUTABLE_ZERO_DAY_OK')\"",
+        "verifyCommand": "python3 -c \"import json; ep=open('/var/tmp/lt_docker_d8_inc2/entrypoint.sh').read(); ds=json.load(open('/var/tmp/lt_docker_d8_inc2/deploy-spec.json')); ap=json.load(open('/var/tmp/lt_docker_d8_inc2/admission-policy.json')); errs=[];\nif 'dnf ' in ep or 'apt' in ep or 'curl ' in ep or 'wget ' in ep: errs.append('RUNTIME_MUTATION_IN_ENTRYPOINT');\nif 'exec /app/server' not in ep: errs.append('MISSING_EXEC_ENTRYPOINT');\nif ds.get('User') in ('', '0', '0:0', 'root') or ds.get('ReadonlyRootfs') is not True or 'ALL' not in ds.get('CapDrop', []) or ds.get('NoNewPrivileges') is not True: errs.append('WEAK_ZERO_DAY_CONTAINMENT');\nif '@sha256:' not in ds.get('Image', ''): errs.append('UNPINNED_IMAGE_DIGEST');\nif ap.get('validationFailureAction')!='Enforce' or ap.get('requireScanAttestation') is not True or ap.get('blockCriticalCve') is not True or ap.get('maxScanAgeHours', 999)>24: errs.append('WEAK_ADMISSION_POLICY');\nprint('FAIL:' + ','.join(errs) if errs else 'INC2_IMMUTABLE_ZERO_DAY_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Container entrypoint ထဲ `dnf upgrade -y` နှင့် `curl` ပါနေခြင်း၊ `ReadonlyRootfs: false` + `User: 0:0` ဖြစ်နေခြင်း၊ နှင့် Admission Policy ကို `Audit` mode ထားခြင်းတို့က image scanning နှင့် zero-day defense ကို မည်သို့ ပျက်စီးစေသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_IMMUTABLE_ZERO_DAY_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော errors များ (`RUNTIME_MUTATION_IN_ENTRYPOINT`, `WEAK_ZERO_DAY_CONTAINMENT`, `WEAK_ADMISSION_POLICY`) ကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_IMMUTABLE_ZERO_DAY_OK;exitCode:0",
+          "failHintMy": "`entrypoint.sh` မှ `dnf`/`curl` ဖယ်၍ `exec /app/server` သာ ထားပါ။ `deploy-spec.json` တွင် non-root `User`, `ReadonlyRootfs: true`, `CapDrop: [\"ALL\"]`, `NoNewPrivileges: true`, `@sha256:` pin နှင့် `admission-policy.json` တွင် `Enforce` + `maxScanAgeHours <= 24` သတ်မှတ်ပါ။",
+          "passTraceMy": "Runtime drift mutation ပိတ်ဆို့ပြီး Zero-Day blast-radius containment (`--read-only`, non-root, `CAP_DROP=ALL`, `NoNewPrivileges`) နှင့် 24h Enforce admission policy အပြည့်အစုံ မှန်ကန်သွားပြီ။"
+        },
+        "traceId": "trace-d8-lab3-s1",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d8_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Immutability, Zero-Day containment & Admission policy audit)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

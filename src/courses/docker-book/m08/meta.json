@@ -1,30 +1,45 @@
 {
   "id": "doc-m8",
   "code": "D.8",
-  "level": "Advanced",
-  "titleEn": "Track H: Podman & Rootless RHEL/Rocky Linux Workflows",
-  "titleMy": "Daemonless Podman vs Docker, Rootless Containers, SELinux `:Z` Bind Mounts & RHEL Preference",
-  "summaryMy": "Rocky Linux 9/10 နှင့် RHEL enterprise environments များတွင် Docker daemon မလိုဘဲ **Rootless** နှင့် **SELinux** native integration ပါဝင်သော **Podman** သည် standard container engine ဖြစ်သည်။",
+  "level": "Intermediate",
+  "titleEn": "Software Vulnerabilities in Images",
+  "titleMy": "Image Vulnerability Scanning, CVE Triage နှင့် Patching",
+  "summaryMy": "Container images များထဲရှိ OS packages နှင့် application dependencies များမှ software vulnerabilities (CVEs) များကို ရှာဖွေခြင်း၊ distribution backport advisories နှင့် VEX ဖြင့် false positives စစ်ထုတ်ခြင်း၊ CI/CD fail-closed scan gate + admission control တည်ဆောက်ခြင်းနှင့် zero-day defense-in-depth နည်းဗျူဟာများကို *Container Security* Chapter 8 အတိုင်း လက်တွေ့လေ့လာမည်။",
   "deepDiveMy": [
-    "**Daemonless & User-Namespace Rootless Architecture (*Container Security* Ch 4):** Docker သည် root-privileged `dockerd` daemon တစ်ခုအောက်တွင် run သော်လည်း Podman သည် daemon မရှိဘဲ user process အောက်တွင် fork/exec လုပ်ကာ **User Namespace** (`/etc/subuid`, `/etc/subgid`) ဖြင့် container အတွင်း `uid=0` ကို host ပေါ်တွင် unprivileged UID (ဥပမာ `100000+`) အဖြစ် remap လုပ်၍ container escape ဖြစ်လျှင်ပင် host root မရနိုင်ပါ။",
-    "**CLI Parity:** `podman pull`, `podman run`, `podman ps`, `podman build`, `podman logs`, `podman inspect` တို့သည် Docker CLI နှင့် 100% နီးပါးတူညီပြီး `podman-docker` package ဖြင့် `docker` alias သုံးနိုင်သည်။",
-    "**Rocky Linux SELinux `:Z` Label:** SELinux `Enforcing` mode တွင် host directory ကို container ထဲ bind mount လုပ်လျှင် `-v ./data:/app/data:Z` (private MCS label) သို့ `:z` (shared across containers) ထည့်မှ `Permission denied` မဖြစ်ဘဲ container-to-container isolation ကို kernel အဆင့်မှ ထိန်းပေးမည်။",
-    "**When Podman Is Preferred:** RHEL/Rocky production hosts, strict Rootless security compliance, နှင့် `systemd` Quadlet integration (containers ကို native systemd units အဖြစ် boot-time စီမံခြင်း)။"
+    "**CVE, NVD & Distribution Backporting (8.1):** MITRE နှင့် CNAs များက CVE IDs သတ်မှတ်ပြီး NVD တွင် မှတ်တမ်းတင်သော်လည်း Red Hat/Rocky Linux နှင့် Ubuntu တို့သည် security fixes များကို older package version ထဲသို့ backport လုပ်လေ့ရှိ၍ NVD တစ်ခုတည်းကိုသာ မှီခိုလျှင် false positives များစွာ ထွက်ပေါ်သည်။",
+    "**OS vs App Dependencies & VEX Risk Management (8.2):** `rpm`/`apk`/`dpkg` OS packages သာမက `package-lock.json`, `go.mod`, `pip`, Maven နှင့် statically linked Go binaries (`.note.go.buildinfo`) များကိုပါ SBOM/scanner ဖြင့် စစ်ဆေးရပြီး OpenVEX (`affected`, `not_affected`, `fixed`, `under_investigation`) ဖြင့် reachability triage လုပ်ရသည်။",
+    "**Immutable Image Scanning & Continuous Rescanning (8.3):** Running containers များထဲ `dnf update` ဝင်လုပ်ခြင်းသည် drift ဖြစ်စေပြီး SBOM/attestation ကို ဖျက်ဆီးသည်။ Immutable image ကို build-time တွင်သာမက Heartbleed ကဲ့သို့ အသစ်ပေါ်လာမည့် CVEs များအတွက် 24 နာရီတစ်ကြိမ် registry/SBOM rescanning လုပ်ရသည်။",
+    "**Why Scanners Disagree & Multiplatform Scanning (8.4):** Advisory feed ကွာခြားချက် (Red Hat OVAL vs Security Data API, Alpine `aports`), `won't fix` policy, subpackage false positives (`bind`/`bind9-doc`), package name mapping (`shadow` → `passwd`), နှင့် ARM64/AMD64 multiplatform variant များကြောင့် scanner output မတူညီနိုင်သည်။",
+    "**Shift-Left CI/CD Gates, Admission Control & Zero-Days (8.5–8.6):** Mandiant ၏ 5-day time-to-exploit နှင့် 70% zero-day exploit reality အရ developer desktop → CI fail-closed gate (`--exit-code 1`) → registry rescan → Kyverno/OPA admission control → fast rebuild/rolling upgrade + runtime sandboxing (`--read-only`, non-root, eBPF) ကို အလွှာလိုက် တွဲဖက်သုံးရသည်။"
   ],
   "commands": [
     {
-      "cmd": "podman run --rm -v /tmp/demo:/data:Z alpine:3.20 ls -ldZ /data",
-      "noteMy": "Rocky Linux SELinux enforcing ပေါ်တွင် :Z private relabel ဖြင့် bind mount စမ်းသပ်ခြင်း"
+      "cmd": "trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed <image>@sha256:<digest>",
+      "noteMy": "CI/CD pipeline တွင် fixed HIGH/CRITICAL CVEs တွေ့ပါက build ကို fail-closed (exit 1) ပိတ်ချခြင်း"
     },
     {
-      "cmd": "podman info --format '{{.Host.Security.Rootless}} SELinux={{.Host.Security.SELinuxEnabled}}'",
-      "noteMy": "Podman သည် Rootless နှင့် SELinux enforcing ဖြစ်ကြောင်း တိုက်ရိုက် verify လုပ်ခြင်း"
+      "cmd": "trivy image --platform linux/arm64 --scanners vuln,secret,misconfig <image>",
+      "noteMy": "Multiplatform image ၏ target architecture (ARM64) အတွက် vulnerability, secrets နှင့် misconfig ပူးတွဲစစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "trivy image --vex app.openvex.json --severity HIGH,CRITICAL <image>",
+      "noteMy": "Signed OpenVEX document ဖြင့် unreachable (`not_affected`) CVEs များကို စနစ်တကျ စစ်ထုတ်ခြင်း"
+    },
+    {
+      "cmd": "rpm -q --changelog bash | grep -i CVE | head -n 5",
+      "noteMy": "Rocky Linux / RHEL RPM package ထဲတွင် security backport patch ပါဝင်ပြီးကြောင်း တိုက်ရိုက်အတည်ပြုခြင်း"
+    },
+    {
+      "cmd": "grype sbom:sbom.cdx.json --only-fixed --fail-on high",
+      "noteMy": "Stored SBOM ကို နောက်ဆုံး CVE database နှင့် ပြန်တိုက်စစ်၍ 24h continuous rescanning အမြန်လုပ်ခြင်း"
     }
   ],
-  "beyondMy": "Security Evidence Contract (Track H): Rootless Podman container အတွင်း `id` သည် `uid=0(root)` ပြသော်လည်း host ပေါ်တွင် `ps -ef` စစ်ကြည့်ပါက သင်၏ non-root user UID အဖြစ်သာ run နေကြောင်း (User Namespace remapping) မြင်ရမည်။",
+  "beyondMy": "Security Evidence Contract (D.8): Image vulnerability scanner က `0 CVEs` ပြသခြင်းသည် known published CVEs မရှိကြောင်းသာ သက်သေပြနိုင်ပြီး zero-day exploit ကို မတားနိုင်ပါ။ ထို့ကြောင့် CI fail-closed gate + 24h SBOM rescanning + immutable `--read-only` rootfs + non-root runtime confinement တို့ကို အမြဲတွဲဖက် အသုံးပြုပါ။",
   "keyPointsMy": [
-    "Podman is daemonless and Rootless by default with drop-in Docker CLI compatibility.",
-    "On SELinux-enforcing Rocky Linux, append `:Z` (private) or `:z` (shared) to bind mounts.",
-    "Prefer Podman on RHEL/Rocky hosts and security-sensitive rootless workflows."
+    "Always consult distribution-specific advisories (Red Hat OVAL / Security Data API, Ubuntu USN) alongside NVD so backported patches are not misread as unpatched CVEs.",
+    "Scan both OS packages (`rpm`/`apk`/`dpkg`) and application lockfiles/compiled binaries (`go.mod`, `package-lock.json`, `.note.go.buildinfo`), and never install unmanaged binaries with `curl | sh`.",
+    "Treat containers as strictly immutable: never patch live containers at runtime; rebuild patched images in CI and rescan deployed SBOMs every 24 hours.",
+    "Use OpenVEX (`affected`, `not_affected`, `fixed`, `under_investigation`) for auditable triage instead of permanent blind `.trivyignore` suppressions.",
+    "Enforce fail-closed CI gates (`--severity HIGH,CRITICAL --exit-code 1`) backed by Admission Control (Kyverno/OPA), and defend against zero-days with minimal images, read-only rootfs, and runtime monitoring."
   ]
 }
