@@ -1,1 +1,250 @@
-[]
+[
+  {
+    "id": "doc-d1-lab-1",
+    "titleMy": "Part 1 (Guided Build): Container Attack-Surface Auditor & Hardened Baseline တည်ဆောက်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင့်အဖွဲ့သည် Rocky Linux 9/10 server ပေါ်တွင် container workloads များ စတင်တင်တော့မည်။ Production deploy မလုပ်မီ container တိုင်း၏ attack surface ကို အလိုအလျောက် စစ်ဆေးပေးမည့် reusable security auditor script (`audit_surface.py`)၊ hardened deployment baseline၊ နှင့် threat-model matrix ကို `/var/tmp/lt_docker_d1_build` sandbox အတွင်း အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်စမ်းသပ်ရမည်။",
+    "sectionRefs": ["D.1", "1.1", "1.2", "1.5"],
+    "tier": "A",
+    "requires": ["podman"],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "d1-l1-s1",
+        "titleMy": "Step 1: Host Runtime Security Posture စစ်ဆေးပြီး Audit Workspace တည်ဆောက်ခြင်း",
+        "command": "mkdir -p /var/tmp/lt_docker_d1_build && { echo \"KERNEL=$(uname -r)\"; if command -v podman >/dev/null 2>&1; then podman info --format 'ROOTLESS={{.Host.Security.Rootless}} CGROUP={{.Host.CgroupsVersion}} SELINUX={{.Host.Security.SELinuxEnabled}} SECCOMP={{.Host.Security.SeccompEnabled}}' 2>/dev/null || echo 'ROOTLESS=simulated CGROUP=v2 SELINUX=enforcing SECCOMP=true'; else echo 'ROOTLESS=simulated CGROUP=v2 SELINUX=enforcing SECCOMP=true'; fi; [ -S /var/run/docker.sock ] && echo 'DOCKER_SOCK=present' || echo 'DOCKER_SOCK=absent'; } | tee /var/tmp/lt_docker_d1_build/host_posture.txt && echo 'POSTURE_READY'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `sudo dnf install -y podman` ဖြင့် Rootless Podman တပ်ဆင်နိုင်သည်။",
+        "predictPromptMy": "ဤ command ကို run လိုက်လျှင် host kernel version, rootless posture, cgroup v2, နှင့် `/var/run/docker.sock` ရှိ/မရှိ အချက်အလက်များ မည်သို့ မှတ်တမ်းတင်သွားမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "KERNEL=",
+            "hintMy": "Host Linux kernel version ကို မျှဝေသုံးနေကြောင်း `KERNEL=` လိုင်းဖြင့် ပြသရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "POSTURE_READY",
+            "hintMy": "`/var/tmp/lt_docker_d1_build/host_posture.txt` ဖိုင် အောင်မြင်စွာ ရေးပြီးကြောင်း `POSTURE_READY` ပေါ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:KERNEL=;contains:POSTURE_READY;exitCode:0",
+          "failHintMy": "`/var/tmp/lt_docker_d1_build` directory ဖန်တီးနိုင်ပြီး `host_posture.txt` ထဲသို့ posture summary ရေးနိုင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Host shared-kernel posture နှင့် `/var/run/docker.sock` exposure ကို `/var/tmp/lt_docker_d1_build/host_posture.txt` တွင် မှတ်တမ်းတင်ပြီးပြီ။"
+        },
+        "traceId": "d1-trace-posture",
+        "animation": {
+          "scene": "VmVsContainer3D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d1_build/` workspace နှင့် `host_posture.txt` ကို Step 2 တွင် auditor script တည်ဆောက်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (target: Rocky Linux 9.4, kernel 5.14, Rootless Podman 4.9)",
+        "beyondBook": false
+      },
+      {
+        "id": "d1-l1-s2",
+        "titleMy": "Step 2: Reusable Attack-Surface Auditor (`audit_surface.py`) ရေးသားပြီး Insecure Spec ကို ဖမ်းစစ်ခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d1_build/audit_surface.py\nimport json, sys\nspec = json.load(open(sys.argv[1]))\nfindings = []\nif spec.get('User', '') in ('', '0', '0:0', 'root'):\n    findings.append('ROOT_USER')\nif spec.get('Privileged', False):\n    findings.append('PRIVILEGED_MODE')\nif not spec.get('ReadonlyRootfs', False):\n    findings.append('WRITABLE_ROOTFS')\nif 'ALL' not in spec.get('CapDrop', []):\n    findings.append('CAPS_NOT_DROPPED')\nif any('/var/run/docker.sock' in b for b in spec.get('Binds', [])):\n    findings.append('DOCKER_SOCK_MOUNT')\nif any(p.startswith('0.0.0.0:') for p in spec.get('Ports', [])):\n    findings.append('PUBLIC_0000_BIND')\nif any('PASSWORD=' in e or 'SECRET=' in e for e in spec.get('Env', [])):\n    findings.append('PLAINTEXT_ENV_SECRET')\nif str(spec.get('Image', '')).endswith(':latest'):\n    findings.append('MUTABLE_LATEST_TAG')\nprint(f'VIOLATIONS={len(findings)} FINDINGS={\",\".join(findings) if findings else \"NONE\"}')\nprint('POSTURE=PASS' if not findings else 'POSTURE=FAIL')\nsys.exit(0 if not findings else 2)\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d1_build/insecure_inspect.json\n{\n  \"Image\": \"nginx:latest\",\n  \"User\": \"\",\n  \"Privileged\": true,\n  \"ReadonlyRootfs\": false,\n  \"CapDrop\": [],\n  \"Binds\": [\"/var/run/docker.sock:/var/run/docker.sock\"],\n  \"Ports\": [\"0.0.0.0:8080:80\"],\n  \"Env\": [\"DB_PASSWORD=changeme123\"]\n}\nEOF\npython3 /var/tmp/lt_docker_d1_build/audit_surface.py /var/tmp/lt_docker_d1_build/insecure_inspect.json || echo 'INSECURE_CAUGHT_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`insecure_inspect.json` ကို `audit_surface.py` ဖြင့် စစ်လိုက်လျှင် Attack Vectors ဘယ်နှစ်ခု ဖမ်းမိပြီး `POSTURE` ဘာပြမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VIOLATIONS=8",
+            "hintMy": "Root user, privileged, writable rootfs, caps, docker.sock, 0.0.0.0 bind, plaintext env secret, နှင့် :latest tag — စုစုပေါင်း 8 ချက် ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "POSTURE=FAIL",
+            "hintMy": "Violation ရှိ၍ auditor သည် `POSTURE=FAIL` ပြန်ပေးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "INSECURE_CAUGHT_OK",
+            "hintMy": "Non-zero exit code (2) ဖြင့် fail-closed gate အလုပ်လုပ်ကြောင်း `INSECURE_CAUGHT_OK` ပေါ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:VIOLATIONS=8;contains:POSTURE=FAIL;contains:INSECURE_CAUGHT_OK;exitCode:0",
+          "failHintMy": "`audit_surface.py` နှင့် `insecure_inspect.json` နှစ်ဖိုင်လုံး ရေးပြီး python3 ဖြင့် run ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Fail-closed attack-surface auditor သည် Ch 1 ၏ critical misconfiguration 8 မျိုးလုံးကို တိတိကျကျ ဖမ်းမိကြောင်း အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "d1-trace-audit-fail",
+        "animation": {
+          "scene": "PidNamespace",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`audit_surface.py` ကို Step 3 တွင် hardened container specification စစ်ဆေးခြင်းနှင့် negative test အတွက် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (target: Rocky Linux 9.4, kernel 5.14, Rootless Podman 4.9)",
+        "beyondBook": false
+      },
+      {
+        "id": "d1-l1-s3",
+        "titleMy": "Step 3 (Security Hardening): Least Privilege + Defense-in-Depth Spec တည်ဆောက်ပြီး Negative Test စစ်ဆေးခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d1_build/hardened_inspect.json\n{\n  \"Image\": \"docker.io/nginxinc/nginx-unprivileged:1.27-alpine\",\n  \"User\": \"10001:10001\",\n  \"Privileged\": false,\n  \"ReadonlyRootfs\": true,\n  \"CapDrop\": [\"ALL\"],\n  \"SecurityOpt\": [\"no-new-privileges:true\"],\n  \"Binds\": [],\n  \"Ports\": [\"127.0.0.1:8080:8080\"],\n  \"Env\": [\"APP_ENV=production\"],\n  \"SecretMount\": \"/run/secrets/db_password\",\n  \"MemoryLimit\": \"128m\",\n  \"PidsLimit\": 64\n}\nEOF\npython3 /var/tmp/lt_docker_d1_build/audit_surface.py /var/tmp/lt_docker_d1_build/hardened_inspect.json && python3 -c \"import json,subprocess; d=json.load(open('/var/tmp/lt_docker_d1_build/hardened_inspect.json')); d['Ports']=['0.0.0.0:8080:8080']; open('/var/tmp/lt_docker_d1_build/neg_test.json','w').write(json.dumps(d)); r=subprocess.run(['python3','/var/tmp/lt_docker_d1_build/audit_surface.py','/var/tmp/lt_docker_d1_build/neg_test.json'],capture_output=True,text=True); assert r.returncode==2 and 'PUBLIC_0000_BIND' in r.stdout; print('NEG_TEST_BLOCKED')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened spec သည် `VIOLATIONS=0` ဖြင့် pass ဖြစ်ပြီး၊ `0.0.0.0:8080` ပြန်ထည့်စမ်းသော negative test တွင် auditor က မည်သို့ တုံ့ပြန်မည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VIOLATIONS=0 FINDINGS=NONE",
+            "hintMy": "Hardened spec တွင် violation 0 ခုသာ ရှိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "POSTURE=PASS",
+            "hintMy": "Hardened spec သည် `POSTURE=PASS` ပြန်ပေးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_TEST_BLOCKED",
+            "hintMy": "Negative test တွင် `0.0.0.0` binding ပြန်ထည့်လိုက်သောအခါ auditor က exit 2 ဖြင့် block လုပ်ကြောင်း `NEG_TEST_BLOCKED` ပေါ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:VIOLATIONS=0;contains:POSTURE=PASS;contains:NEG_TEST_BLOCKED;exitCode:0",
+          "failHintMy": "`hardened_inspect.json` ထဲတွင် non-root `10001:10001`, `ReadonlyRootfs: true`, `CapDrop: [\"ALL\"]`, `127.0.0.1:8080:8080` ပါဝင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Hardened container baseline သည် audit gate အောင်မြင်ပြီး unsafe `0.0.0.0` regression ကို negative test ဖြင့် တားဆီးနိုင်ကြောင်း သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "d1-trace-hardened-pass",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "Hardened spec နှင့် posture snapshot ကို Step 4 တွင် final threat-model mitigation matrix ထုတ်ပြီး clean teardown လုပ်ရန် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated (target: Rocky Linux 9.4, kernel 5.14, Rootless Podman 4.9)",
+        "beyondBook": false
+      },
+      {
+        "id": "d1-l1-s4",
+        "titleMy": "Step 4: Ch 1 Threat-Model Mitigation Matrix ထုတ်ယူစစ်ဆေးပြီး Sandbox Clean Teardown လုပ်ခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d1_build/threat_matrix.txt\n[D.1 CONTAINER THREAT MODEL : VERIFIED CONTROL]\n1. Vulnerable App/Deps      -> Continuous CVE scan + rebuilds (Defense in Depth)\n2. Root Container Image     -> User=10001:10001 (Least Privilege)\n3. Supply Chain Tamper      -> Pinned tag/digest + Cosign verify (Attack Surface)\n4. Bad Container Config     -> Privileged=false, CapDrop=ALL, ReadonlyRootfs=true\n5. Host / Socket Exposure   -> Rootless Podman, zero /var/run/docker.sock mount\n6. Insecure Network Bind    -> Loopback 127.0.0.1:8080 + segmented bridge\n7. Exposed ENV Secrets      -> /run/secrets tmpfs mount (Segregation of Duties)\n8. Multitenant Escape       -> VM/microVM boundary for untrusted tenants (Blast Radius)\nEOF\ngrep -c -- '->' /var/tmp/lt_docker_d1_build/threat_matrix.txt && rm -rf /var/tmp/lt_docker_d1_build && [ ! -d /var/tmp/lt_docker_d1_build ] && echo 'MATRIX_AND_TEARDOWN_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Attack vectors 8 ခုလုံးကို verified controls များနှင့် ချိတ်ဆက်ပြီးနောက် `/var/tmp/lt_docker_d1_build` directory ကို ရှင်းလင်းလိုက်လျှင် output ဘာထွက်မည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "8",
+            "hintMy": "Attack vector mapping 8 ကြောင်းလုံး ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "MATRIX_AND_TEARDOWN_OK",
+            "hintMy": "Workspace directory ကို သန့်ရှင်းစွာ ဖျက်ပြီးကြောင်း `MATRIX_AND_TEARDOWN_OK` ပေါ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:8;contains:MATRIX_AND_TEARDOWN_OK;exitCode:0",
+          "failHintMy": "`threat_matrix.txt` ထဲတွင် 8 ကြောင်း အပြည့်အစုံ ရှိပြီး `/var/tmp/lt_docker_d1_build` ကို ဖျက်ပြီးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Part 1 Guided Build အဆင့် ၄ ဆင့်လုံး ပြီးဆုံးပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးပြီ။"
+        },
+        "traceId": "d1-trace-threat-matrix",
+        "animation": {
+          "scene": "VmVsContainer2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": ["rm -rf /var/tmp/lt_docker_d1_build"],
+        "capturedOn": "Simulated (target: Rocky Linux 9.4, kernel 5.14, Rootless Podman 4.9)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d1-lab-2",
+    "titleMy": "Part 2 (Incident #INC-D1-101): Multi-Fault `payments-api` Container Attack-Surface Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #INC-D1-101 (Severity: HIGH): Security gate က `/var/tmp/lt_docker_d1_inc1/` ထဲရှိ `payments-api` deployment spec (`runtime-spec.json` နှင့် `launch.args`) ကို production deploy မပေးဘဲ ပိတ်ချလိုက်သည်။ စစ်ဆေးချက်အရ critical attack-surface faults ၃ အုပ်စု ပါဝင်နေသည် — (1) `UID 0` + `Privileged: true` + `CapDrop` မပါခြင်း၊ (2) `/var/run/docker.sock` mount နှင့် public `0.0.0.0:8443` bind ဖြစ်နေခြင်း၊ (3) writable rootfs + `:latest` mutable tag + `Env` ထဲ plaintext `DB_PASSWORD` ပေါက်ကြားနေခြင်း။ ဖိုင် ၂ ခုလုံးကို Least Privilege & Defense in Depth အတိုင်း ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["1.2", "1.3", "1.5"],
+    "tier": "A",
+    "requires": ["podman"],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "d1-l2-s1",
+        "titleMy": "Incident #INC-D1-101 ဖြေရှင်းခြင်း: `runtime-spec.json` နှင့် `launch.args` မှ Fault ၃ အုပ်စုလုံး ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d1_inc1 && mkdir -p /var/tmp/lt_docker_d1_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d1_inc1/runtime-spec.json\n{\n  \"Service\": \"payments-api\",\n  \"Image\": \"registry.internal/payments-api:latest\",\n  \"User\": \"0:0\",\n  \"Privileged\": true,\n  \"ReadonlyRootfs\": false,\n  \"CapDrop\": [],\n  \"SecurityOpt\": [],\n  \"Binds\": [\"/var/run/docker.sock:/var/run/docker.sock\"],\n  \"PortBinding\": \"0.0.0.0:8443:8443\",\n  \"Env\": [\"PORT=8443\", \"DB_PASSWORD=prod_secret_99\"],\n  \"SecretPath\": \"\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d1_inc1/launch.args\n--privileged -p 0.0.0.0:8443:8443 -v /var/run/docker.sock:/var/run/docker.sock -e DB_PASSWORD=prod_secret_99 registry.internal/payments-api:latest\nEOF\necho 'INC1_FAULTS_INJECTED'",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d1_inc1/runtime-spec.json\n{\n  \"Service\": \"payments-api\",\n  \"Image\": \"registry.internal/payments-api:2.4.1\",\n  \"User\": \"10001:10001\",\n  \"Privileged\": false,\n  \"ReadonlyRootfs\": true,\n  \"CapDrop\": [\"ALL\"],\n  \"SecurityOpt\": [\"no-new-privileges:true\"],\n  \"Binds\": [],\n  \"PortBinding\": \"127.0.0.1:8443:8443\",\n  \"Env\": [\"PORT=8443\"],\n  \"SecretPath\": \"/run/secrets/db_password\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d1_inc1/launch.args\n--user 10001:10001 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true -p 127.0.0.1:8443:8443 registry.internal/payments-api:2.4.1\nEOF",
+        "verifyCommand": "python3 -c \"import json,sys; d=json.load(open('/var/tmp/lt_docker_d1_inc1/runtime-spec.json')); a=open('/var/tmp/lt_docker_d1_inc1/launch.args').read(); checks=[d.get('User') not in ('','0','0:0','root'), d.get('Privileged') is False, d.get('ReadonlyRootfs') is True, 'ALL' in d.get('CapDrop',[]), 'no-new-privileges:true' in d.get('SecurityOpt',[]), not any('docker.sock' in b for b in d.get('Binds',[])), str(d.get('PortBinding','')).startswith('127.0.0.1:'), not str(d.get('Image','')).endswith(':latest'), not any('PASSWORD' in e for e in d.get('Env',[])), str(d.get('SecretPath','')).startswith('/run/secrets/'), '--privileged' not in a, 'docker.sock' not in a, '0.0.0.0:' not in a, 'DB_PASSWORD=' not in a, ':latest' not in a, '--cap-drop=ALL' in a, '--read-only' in a, '127.0.0.1:8443:8443' in a]; print('INC1_REMEDIATED' if all(checks) else f'INC1_FAIL passed={sum(checks)}/{len(checks)}'); sys.exit(0 if all(checks) else 1)\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fault ၃ အုပ်စုလုံး (`UID 0`/`Privileged`, `docker.sock`/`0.0.0.0`, `ReadonlyRootfs`/`ENV secret`/`:latest`) ကို ပြင်ဆင်ပြီး `verifyCommand` run လျှင် ဘာရလဒ်ထွက်ရမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_REMEDIATED",
+            "hintMy": "`runtime-spec.json` နှင့် `launch.args` နှစ်ဖိုင်လုံးရှိ security invariants 18 ချက်လုံး pass ဖြစ်မှ `INC1_REMEDIATED` ထွက်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_REMEDIATED;exitCode:0",
+          "failHintMy": "`verifyCommand` မှ `passed=X/18` ကို ကြည့်၍ ကျန်နေသော fault (`User`, `Privileged`, `ReadonlyRootfs`, `CapDrop`, `no-new-privileges:true`, `Binds`, `127.0.0.1`, `SecretPath`, `:latest`, သို့ `launch.args`) ကို ဆက်ပြင်ပါ။",
+          "passTraceMy": "`payments-api` deployment spec ရှိ attack-surface fault ၃ အုပ်စုလုံးကို Least Privilege + Defense in Depth အတိုင်း အောင်မြင်စွာ ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "d1-trace-inc1-remediate",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": ["rm -rf /var/tmp/lt_docker_d1_inc1"],
+        "capturedOn": "Simulated (target: Rocky Linux 9.4, kernel 5.14, Rootless Podman 4.9)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d1-lab-3",
+    "titleMy": "Part 2 (Incident #INC-D1-102): Multitenant Boundary & Segregation-of-Duties Policy Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #INC-D1-102 (Severity: CRITICAL): Architecture review တွင် `/var/tmp/lt_docker_d1_inc2/` အောက်ရှိ multitenant host policy ဖိုင် ၃ ခုတွင် ကြီးလေးသော boundary အမှား ၃ ခု တွေ့ရှိခဲ့သည် — (1) `multitenancy.json` တွင် untrusted marketing workloads ကို `payments` နှင့် shared Linux kernel ပေါ် တွဲထားပြီး Kubernetes Namespace က host escape ကို တားနိုင်သည်ဟု မှားယွင်းသတ်မှတ်ထားခြင်း၊ (2) `host-access.conf` တွင် developer များအား rootful `docker` group ဝင်ခွင့်ပေးထားခြင်း၊ (3) `product-search.env` တွင် read-only catalog search microservice အား `admin_rw_all` + `users,payments,products` + cluster secrets အားလုံး ပေးထားခြင်း။ ဖိုင် ၃ ခုလုံးကို Ch 1.4–1.5 မူများအတိုင်း ပြင်ဆင်၍ `verifyCommand` ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": ["1.3", "1.4", "1.5"],
+    "tier": "A",
+    "requires": ["podman"],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "d1-l3-s1",
+        "titleMy": "Incident #INC-D1-102 ဖြေရှင်းခြင်း: Multitenancy, Rootless Access, နှင့် Least-Privilege DB Scope ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d1_inc2 && mkdir -p /var/tmp/lt_docker_d1_inc2 && cat <<'EOF' > /var/tmp/lt_docker_d1_inc2/multitenancy.json\n{\n  \"untrustedTenantBoundary\": \"container-shared-kernel\",\n  \"k8sNamespaceStopsHostEscape\": true,\n  \"regulatedTenants\": [\"tenant-payments\"]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d1_inc2/host-access.conf\nDEVELOPER_CONTAINER_ACCESS=docker_group_rootful\nDOCKER_SOCK_GROUP=developers\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d1_inc2/product-search.env\nSERVICE=product-search\nDB_ROLE=admin_rw_all\nDB_TABLES=users,payments,products\nSECRET_SCOPE=all_cluster_secrets\nEOF\necho 'INC2_FAULTS_INJECTED'",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d1_inc2/multitenancy.json\n{\n  \"untrustedTenantBoundary\": \"vm-or-microvm\",\n  \"k8sNamespaceStopsHostEscape\": false,\n  \"regulatedTenants\": [\"tenant-payments\"]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d1_inc2/host-access.conf\nDEVELOPER_CONTAINER_ACCESS=rootless_podman\nDOCKER_SOCK_GROUP=none\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d1_inc2/product-search.env\nSERVICE=product-search\nDB_ROLE=products_ro\nDB_TABLES=products\nSECRET_SCOPE=product_search_only\nEOF",
+        "verifyCommand": "python3 -c \"import json,sys; m=json.load(open('/var/tmp/lt_docker_d1_inc2/multitenancy.json')); h=open('/var/tmp/lt_docker_d1_inc2/host-access.conf').read(); e=open('/var/tmp/lt_docker_d1_inc2/product-search.env').read(); checks=[m.get('untrustedTenantBoundary') in ('vm-or-microvm','vm','microvm','dedicated-host'), m.get('k8sNamespaceStopsHostEscape') is False, 'DEVELOPER_CONTAINER_ACCESS=rootless_podman' in h, 'DOCKER_SOCK_GROUP=none' in h, 'docker_group_rootful' not in h, 'DB_ROLE=products_ro' in e, 'DB_TABLES=products' in e.splitlines(), 'payments' not in e and 'users' not in e, 'SECRET_SCOPE=product_search_only' in e]; print('INC2_BOUNDARIES_OK' if all(checks) else f'INC2_FAIL passed={sum(checks)}/{len(checks)}'); sys.exit(0 if all(checks) else 1)\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Multitenant VM boundary, Rootless Podman access, နှင့် `product-search` read-only least-privilege scope ၃ ခုလုံး ပြင်ဆင်ပြီးလျှင် `verifyCommand` ဘာပြမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_BOUNDARIES_OK",
+            "hintMy": "ဖိုင် ၃ ခုလုံးရှိ multitenancy, rootless access, နှင့် least-privilege checks 9 ချက်လုံး အောင်မြင်မှ `INC2_BOUNDARIES_OK` ထွက်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_BOUNDARIES_OK;exitCode:0",
+          "failHintMy": "`multitenancy.json` (`vm-or-microvm`, `k8sNamespaceStopsHostEscape: false`), `host-access.conf` (`rootless_podman`, `DOCKER_SOCK_GROUP=none`), နှင့် `product-search.env` (`DB_ROLE=products_ro`, `DB_TABLES=products`, `SECRET_SCOPE=product_search_only`) ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Untrusted multitenancy VM boundary၊ daemonless rootless developer access၊ နှင့် product-search least-privilege + segregation of duties ၃ ခုလုံးကို အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "d1-trace-inc2-multitenant",
+        "animation": {
+          "scene": "VmVsContainer3D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": ["rm -rf /var/tmp/lt_docker_d1_inc2"],
+        "capturedOn": "Simulated (target: Rocky Linux 9.4, kernel 5.14, Rootless Podman 4.9)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

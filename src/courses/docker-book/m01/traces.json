@@ -1,1 +1,144 @@
-[]
+[
+  {
+    "id": "d1-trace-posture",
+    "command": "podman info --format 'ROOTLESS={{.Host.Security.Rootless}} CGROUP={{.Host.CgroupsVersion}} SELINUX={{.Host.Security.SELinuxEnabled}} SECCOMP={{.Host.Security.SeccompEnabled}}'",
+    "sectionRef": "D.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် isolated workspace `/var/tmp/lt_docker_d1_build` ကို ဖန်တီးပြီး `uname -r`, `podman info`, နှင့် `/var/run/docker.sock` socket ရှိ/မရှိ စစ်ဆေးသော command pipeline ကို run သည်။",
+        "whyMy": "Container အားလုံးသည် host Linux kernel တစ်ခုတည်းကို မျှဝေသုံးသောကြောင့် container မတင်မီ host runtime ၏ security posture ကို အရင် baseline ယူထားရသည်။",
+        "evidence": "KERNEL=5.14.0 ... ROOTLESS=true CGROUP=v2 SELINUX=true SECCOMP=true DOCKER_SOCK=absent",
+        "verifyWith": "cat /var/tmp/lt_docker_d1_build/host_posture.txt",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Rootless Podman CLI သည် root daemon မလိုဘဲ လက်ရှိ user ၏ UID mapping, cgroup v2 delegation, နှင့် OCI runtime (`crun`) metadata ကို ဖတ်ယူသည်။",
+        "whyMy": "Rootful `dockerd` (`/var/run/docker.sock`) မရှိဘဲ daemonless rootless model သုံးခြင်းက shared machine ပေါ်တွင် host-root escalation မျက်နှာပြင်ကို လျှော့ချပေးသည်။",
+        "evidence": "ROOTLESS=true, DOCKER_SOCK=absent",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Linux kernel သည် cgroup v2 unified hierarchy, SELinux enforcing state, နှင့် seccomp syscall filter support ကို `/sys/fs/cgroup` နှင့် `/proc` မှတစ်ဆင့် ပြန်ပို့သည်။",
+        "whyMy": "Container isolation boundary သည် kernel features (Namespaces + Cgroups + SELinux + Seccomp) ပေါင်းစပ်မှုအပေါ် တိုက်ရိုက်မူတည်နေသောကြောင့် ဖြစ်သည်။",
+        "evidence": "CGROUP=v2 SELINUX=true SECCOMP=true",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "d1-trace-audit-fail",
+    "command": "python3 /var/tmp/lt_docker_d1_build/audit_surface.py /var/tmp/lt_docker_d1_build/insecure_inspect.json",
+    "sectionRef": "1.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Herdoc (`cat <<'EOF'`) ဖြင့် fail-closed policy checker `audit_surface.py` နှင့် အားနည်းချက် ၈ ခုပါသော `insecure_inspect.json` ကို `/var/tmp/lt_docker_d1_build` ထဲ ရေးချသည်။",
+        "whyMy": "Threat modeling ကို စာရွက်ပေါ်မှာသာ မထားဘဲ CI/CD နှင့် pre-deploy gate တွင် အလိုအလျောက် စစ်ဆေးနိုင်သော code အဖြစ် ပြောင်းလဲခြင်း ဖြစ်သည်။",
+        "evidence": "audit_surface.py + insecure_inspect.json created",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Python auditor သည် inspect JSON ထဲမှ `User`, `Privileged`, `ReadonlyRootfs`, `CapDrop`, `Binds`, `Ports`, `Env`, `Image` fields ၈ ခုလုံးကို threat-model rules ဖြင့် တိုက်စစ်သည်။",
+        "whyMy": "Attack vector တစ်ခုချင်းစီ (root user, privileged escape, docker.sock mount, 0.0.0.0 bind, plaintext ENV secret, mutable `:latest` tag) သည် chained container escape ၏ ကွင်းဆက်များ ဖြစ်သောကြောင့် တစ်ခုမျှ လွတ်မသွားအောင် စစ်ရသည်။",
+        "evidence": "VIOLATIONS=8 ... POSTURE=FAIL (exit code 2)",
+        "verifyWith": "python3 /var/tmp/lt_docker_d1_build/audit_surface.py /var/tmp/lt_docker_d1_build/insecure_inspect.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "d1-trace-hardened-pass",
+    "command": "python3 /var/tmp/lt_docker_d1_build/audit_surface.py /var/tmp/lt_docker_d1_build/hardened_inspect.json",
+    "sectionRef": "1.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Hardened specification (`User=10001:10001`, `Privileged=false`, `ReadonlyRootfs=true`, `CapDrop=[\"ALL\"]`, `no-new-privileges:true`, `127.0.0.1:8080`, `/run/secrets/db_password`) ကို auditor ဖြင့် စစ်ဆေးရာ `VIOLATIONS=0` ဖြင့် အောင်မြင်သည်။",
+        "whyMy": "Least Privilege, Defense in Depth, Attack Surface Reduction, နှင့် Blast Radius Limiting မူများကို config level တွင် အတိအကျ ထည့်သွင်းထားသောကြောင့် ဖြစ်သည်။",
+        "evidence": "VIOLATIONS=0 FINDINGS=NONE / POSTURE=PASS",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Negative test သည် hardened spec ထဲသို့ `0.0.0.0:8080:8080` public port bind ပြန်ထည့်ကြည့်ပြီး auditor က exit code 2 (`PUBLIC_0000_BIND`) ဖြင့် ချက်ချင်း ပိတ်ချကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Security control တစ်ခုသည် valid config ကို pass ပေးရုံသာမက unsafe regression ဝင်လာလျှင် တကယ် block လုပ်နိုင်ကြောင်း negative test ဖြင့် အမြဲ သက်သေပြရသည်။",
+        "evidence": "NEG_TEST_BLOCKED (returncode=2, PUBLIC_0000_BIND)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "d1-trace-threat-matrix",
+    "command": "grep -c -- '->' /var/tmp/lt_docker_d1_build/threat_matrix.txt && rm -rf /var/tmp/lt_docker_d1_build",
+    "sectionRef": "1.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Threat-to-Control mapping 8 ကြောင်းကို `threat_matrix.txt` တွင် မှတ်တမ်းတင်ပြီး `grep -c` ဖြင့် အရေအတွက် စစ်ဆေးကာ `/var/tmp/lt_docker_d1_build` directory တစ်ခုလုံးကို သန့်ရှင်းစွာ ဖျက်သိမ်းသည်။",
+        "whyMy": "Lab တိုင်း၏ အဆုံးတွင် temporary artifacts များ မကျန်အောင် clean teardown လုပ်ခြင်းသည် host hygiene နှင့် reproducible testing အတွက် မရှိမဖြစ် အလေ့အကျင့် ဖြစ်သည်။",
+        "evidence": "8 / MATRIX_AND_TEARDOWN_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "d1-trace-inc1-remediate",
+    "command": "python3 verify /var/tmp/lt_docker_d1_inc1/{runtime-spec.json,launch.args}",
+    "sectionRef": "1.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Remediation သည် `payments-api` ၏ `User` ကို `10001:10001` ပြောင်းပြီး `Privileged: false`, `CapDrop: [\"ALL\"]`, `no-new-privileges:true`, နှင့် pinned image `2.4.1` သို့ ပြင်ဆင်သည်။",
+        "whyMy": "App CVE ကြောင့် container ထဲ RCE ရသွားလျှင်တောင် root privilege နှင့် capability escalation လမ်းကြောင်းကို ဖြတ်တောက်ရန် ဖြစ်သည်။",
+        "evidence": "User=10001:10001, Privileged=false, CapDrop=[ALL]",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/run/docker.sock` bind mount ကို ဖယ်ရှားပြီး `ReadonlyRootfs: true` ဖွင့်ကာ `DB_PASSWORD` ကို `Env` မှ ဖယ်၍ `/run/secrets/db_password` secret mount သို့ ရွှေ့သည်။",
+        "whyMy": "`docker.sock` mount သည် host root takeover ဖြစ်စေနိုင်ပြီး၊ `Env` ထဲက password သည် `inspect`/logs မှ ပေါက်ကြားနိုင်သောကြောင့် ဖြစ်သည်။",
+        "evidence": "Binds=[], ReadonlyRootfs=true, SecretPath=/run/secrets/db_password",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Port binding ကို `0.0.0.0:8443:8443` မှ `127.0.0.1:8443:8443` သို့ ပြောင်းလဲခြင်းဖြင့် host firewall ကျော်၍ public exposure မဖြစ်အောင် ပိတ်ဆို့သည်။",
+        "whyMy": "Reverse proxy နောက်ကွယ် API ကို loopback interface တွင်သာ bind လုပ်ခြင်းသည် network attack surface ကို လျှော့ချပေးသည်။",
+        "evidence": "INC1_REMEDIATED (18/18 invariants verified)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "d1-trace-inc2-multitenant",
+    "command": "python3 verify /var/tmp/lt_docker_d1_inc2/{multitenancy.json,host-access.conf,product-search.env}",
+    "sectionRef": "1.4",
+    "steps": [
+      {
+        "layer": "hardware",
+        "whatMy": "`multitenancy.json` တွင် untrusted tenant များအတွက် shared Linux kernel container boundary အစား `vm-or-microvm` hardware virtualization boundary ကို ပြောင်းလဲသတ်မှတ်ပြီး `k8sNamespaceStopsHostEscape: false` ဟု အမှန်ပြင်သည်။",
+        "whyMy": "Container isolation သည် VM လောက် မခိုင်မာဘဲ Kubernetes Namespace/RBAC သည် API-level သာဖြစ်၍ host-level container escape ကို မကာကွယ်နိုင်သောကြောင့် ဖြစ်သည်။",
+        "evidence": "untrustedTenantBoundary=vm-or-microvm, k8sNamespaceStopsHostEscape=false",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`host-access.conf` တွင် developer များအား rootful `docker` group ဝင်ခွင့်ပိတ်၍ User-Namespace အခြေခံ `rootless_podman` (`DOCKER_SOCK_GROUP=none`) သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Rootful `docker` group အဖွဲ့ဝင်ဖြစ်ခြင်းသည် host root access ရရှိခြင်းနှင့် အတူတူဖြစ်သောကြောင့် shared Linux host တွင် လုံးဝ မပေးသင့်ပါ။",
+        "evidence": "DEVELOPER_CONTAINER_ACCESS=rootless_podman, DOCKER_SOCK_GROUP=none",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`product-search.env` တွင် `DB_ROLE=products_ro`, `DB_TABLES=products`, `SECRET_SCOPE=product_search_only` ဟု ကန့်သတ်ပြီး `users`/`payments` tables နှင့် cluster-wide secrets ကို ဖြုတ်ချသည်။",
+        "whyMy": "Least Privilege နှင့် Segregation of Duties မူများအရ microservice တစ်ခုသည် ၎င်း၏ အလုပ်အတွက် မဖြစ်မနေလိုသော data နှင့် secret ကိုသာ အနည်းဆုံး ခွင့်ပြုချက်ဖြင့် ရယူရမည်။",
+        "evidence": "INC2_BOUNDARIES_OK (9/9 policy invariants verified)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
