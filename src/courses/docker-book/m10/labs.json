@@ -1,0 +1,233 @@
+[
+  {
+    "id": "doc-d10-lab1",
+    "titleMy": "Part 1 (Guided Build): Custom Seccomp-BPF Profile, SELinux MCS + Read-Only Rootfs နှင့် Sandboxed RuntimeClass Stack တည်ဆောက်စမ်းသပ်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် Rocky Linux 9/10 Platform Security Engineer အဖြစ် production container isolation stack တစ်ခုလုံးကို `/var/tmp/lt_docker_d10_build` sandbox ထဲတွင် အဆင့် ၄ ဆင့်ဖြင့် ကိုယ်တိုင်တည်ဆောက် စမ်းသပ်ရမည်—(1) Default-deny (`SCMP_ACT_ERRNO`) custom OCI seccomp-BPF profile တည်ဆောက်ပြီး dangerous syscalls (`clock_settime`, `init_module`, `keyctl`, `ptrace`) ကို negative test ဖြင့် `EPERM` ပိတ်ပြခြင်း၊ (2) SELinux MCS private mount (`:Z`) + `--read-only` rootfs + non-executable `/tmp` runtime spec တည်ဆောက်၍ cross-container MCS denial နှင့် write/exec denial ကို စစ်ဆေးခြင်း၊ (3) untrusted multi-tenant workloads များအတွက် gVisor (`runsc`) နှင့် Kata/Firecracker (`kata-fc`) `RuntimeClass` policy သတ်မှတ်ခြင်း၊ (4) end-to-end isolation posture စစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ခြင်း။",
+    "sectionRefs": ["D.10.1", "D.10.3", "D.10.4", "D.10.5"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d10-lab1-s1",
+        "titleMy": "Step 1: Default-Deny (`SCMP_ACT_ERRNO`) Custom OCI Seccomp Profile တည်ဆောက်ခြင်း နှင့် Negative Test",
+        "setup": "rm -rf /var/tmp/lt_docker_d10_build && mkdir -p /var/tmp/lt_docker_d10_build && cat <<'EOF' > /var/tmp/lt_docker_d10_build/syscall-probes.json\n{\n  \"legitimate\": [\"read\", \"write\", \"openat\", \"close\", \"epoll_wait\", \"accept4\", \"clone3\", \"rseq\"],\n  \"attack_vectors\": [\"clock_settime\", \"init_module\", \"keyctl\", \"ptrace\", \"mount\", \"reboot\"]\n}\nEOF\necho SETUP_OK",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d10_build/seccomp-web.json\n{\n  \"defaultAction\": \"SCMP_ACT_ERRNO\",\n  \"defaultErrnoRet\": 1,\n  \"architectures\": [\"SCMP_ARCH_X86_64\", \"SCMP_ARCH_AARCH64\"],\n  \"syscalls\": [\n    {\n      \"names\": [\n        \"read\", \"write\", \"openat\", \"close\", \"fstat\", \"mmap\", \"mprotect\",\n        \"brk\", \"rt_sigreturn\", \"exit\", \"exit_group\", \"epoll_wait\",\n        \"socket\", \"bind\", \"listen\", \"accept4\", \"clone3\", \"rseq\"\n      ],\n      \"action\": \"SCMP_ACT_ALLOW\"\n    }\n  ]\n}\nEOF\npython3 -c \"import json; prof=json.load(open('/var/tmp/lt_docker_d10_build/seccomp-web.json')); probes=json.load(open('/var/tmp/lt_docker_d10_build/syscall-probes.json')); assert prof['defaultAction']=='SCMP_ACT_ERRNO' and prof['defaultErrnoRet']==1; allowed={n for r in prof['syscalls'] if r['action']=='SCMP_ACT_ALLOW' for n in r['names']}; ok_app=[s for s in probes['legitimate'] if s in allowed]; blocked=[s for s in probes['attack_vectors'] if s not in allowed]; assert len(ok_app)==len(probes['legitimate']) and len(blocked)==len(probes['attack_vectors']); print(f'SECCOMP_DEFAULT={prof[\\\"defaultAction\\\"]} LEG_ALLOW={len(ok_app)}/{len(probes[\\\"legitimate\\\"])} ATTACK_BLOCKED_EPERM={len(blocked)}/{len(probes[\\\"attack_vectors\\\"])}')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ တကယ့် container တွင် စမ်းလိုပါက `podman run --rm --security-opt seccomp=/var/tmp/lt_docker_d10_build/seccomp-web.json ...` ဖြင့် တပ်ဆင်နိုင်သည်။",
+        "predictPromptMy": "Default-deny (`SCMP_ACT_ERRNO`, `errnoRet: 1`) OCI seccomp allowlist ထဲတွင် web app syscalls (modern `clone3`, `rseq` အပါအဝင်) ကိုသာ ခွင့်ပြုထားပါက attacker က `clock_settime`, `init_module`, `keyctl`, `ptrace` ခေါ်လျှင် kernel BPF filter က မည်သို့ တုံ့ပြန်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SECCOMP_DEFAULT=SCMP_ACT_ERRNO LEG_ALLOW=8/8 ATTACK_BLOCKED_EPERM=6/6",
+            "hintMy": "`seccomp-web.json` တွင် `defaultAction: SCMP_ACT_ERRNO` ဖြစ်ပြီး legitimate syscalls 8/8 ခွင့်ပြုကာ attack vectors 6/6 လုံး `EPERM` ဖြင့် ပိတ်ခံရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SECCOMP_DEFAULT=SCMP_ACT_ERRNO;contains:ATTACK_BLOCKED_EPERM=6/6;exitCode:0",
+          "failHintMy": "`setup` ကို အရင် run ပြီး `/var/tmp/lt_docker_d10_build/seccomp-web.json` တွင် `defaultAction: SCMP_ACT_ERRNO` နှင့် legitimate allowlist အပြည့်အစုံ ပါကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Default-deny (`SCMP_ACT_ERRNO`) seccomp profile တည်ဆောက်ပြီး modern syscalls (`clone3`, `rseq`) ခွင့်ပြုကာ dangerous syscalls 6 မျိုးလုံး (`clock_settime`, `init_module`, `keyctl`, `ptrace`, `mount`, `reboot`) ကို `EPERM` ဖြင့် ပိတ်ဆို့နိုင်ကြောင်း negative test အောင်မြင်ပြီ။"
+        },
+        "traceId": "trace-d10-lab1-s1",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": ["shell-parse", "syscalls", "kernel-path", "evidence"]
+        },
+        "breakItMy": "`defaultAction` ကို `SCMP_ACT_ALLOW` ဟု မှားရေးမိပါက allowlist ထဲ မပါသော dangerous syscalls (`init_module`, `keyctl`, `clock_settime`) အားလုံး ခွင့်ပြုခံရပြီး fail-open ဖြစ်သွားမည်။",
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d10_build/seccomp-web.json` ဖိုင်ကို Step 2 ၏ Rocky Linux SELinux MCS + Read-Only Rootfs runtime spec ထဲတွင် တိုက်ရိုက် ချိတ်ဆက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (OCI Seccomp-BPF JSON profile evaluator)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d10-lab1-s2",
+        "titleMy": "Step 2: SELinux MCS (`:Z`) Bind Mount နှင့် `--read-only --tmpfs /tmp:noexec,nosuid` Runtime Spec တည်ဆောက်ခြင်း",
+        "command": "mkdir -p /var/tmp/lt_docker_d10_build/appdata\ncat <<'EOF' > /var/tmp/lt_docker_d10_build/runtime-spec.json\n{\n  \"name\": \"payments-web\",\n  \"user\": \"10001:10001\",\n  \"readonlyRootfs\": true,\n  \"capDrop\": [\"ALL\"],\n  \"noNewPrivileges\": true,\n  \"seccompProfile\": \"/var/tmp/lt_docker_d10_build/seccomp-web.json\",\n  \"selinux\": {\n    \"enforcing\": true,\n    \"processDomain\": \"system_u:system_r:container_t:s0:c101,c202\"\n  },\n  \"mounts\": [\n    {\n      \"source\": \"/var/tmp/lt_docker_d10_build/appdata\",\n      \"destination\": \"/data\",\n      \"type\": \"bind\",\n      \"selinuxFlag\": \":Z\",\n      \"label\": \"system_u:object_r:container_file_t:s0:c101,c202\"\n    },\n    {\n      \"destination\": \"/tmp\",\n      \"type\": \"tmpfs\",\n      \"options\": [\"rw\", \"noexec\", \"nosuid\", \"nodev\", \"size=64m\"]\n    }\n  ]\n}\nEOF\npython3 -c \"import json, os; s=json.load(open('/var/tmp/lt_docker_d10_build/runtime-spec.json')); assert os.path.isfile(s['seccompProfile']); bm=s['mounts'][0]; tm=s['mounts'][1]; proc_mcs=s['selinux']['processDomain'].split(':')[-1]; file_mcs=bm['label'].split(':')[-1]; other_mcs='c303,c404'; assert s['readonlyRootfs'] is True and 'noexec' in tm['options'] and 'nosuid' in tm['options']; assert not bm['source'].startswith(('/etc','/var/lib','/usr','/home')) and bm['selinuxFlag']==':Z'; assert proc_mcs==file_mcs and other_mcs!=file_mcs; print(f'ROOTFS_RO=DENY_EROFS TMP_EXEC=DENY_NOEXEC OWNER_MCS_ALLOW={proc_mcs} PEER_MCS_DENY={other_mcs}')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Container A (`container_t:s0:c101,c202`) က dedicated `./appdata:/data:Z` ကို mount ထားပြီး `--read-only` + `--tmpfs /tmp:rw,noexec,nosuid` ဖွင့်ထားလျှင် (1) `/` ပေါ် ဖိုင်ရေးခြင်း၊ (2) `/tmp` ထဲ binary run ခြင်း၊ (3) Container B (`c303,c404`) က `/data` ကို ဝင်ဖတ်ခြင်း ၃ ခုလုံး မည်သို့ ဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ROOTFS_RO=DENY_EROFS TMP_EXEC=DENY_NOEXEC OWNER_MCS_ALLOW=c101,c202 PEER_MCS_DENY=c303,c404",
+            "hintMy": "Read-only rootfs, non-exec `/tmp`, private `:Z` MCS category match နှင့် peer container MCS block ၄ ချက်လုံး မှန်ကန်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ROOTFS_RO=DENY_EROFS;contains:TMP_EXEC=DENY_NOEXEC;contains:PEER_MCS_DENY=c303,c404;exitCode:0",
+          "failHintMy": "`runtime-spec.json` တွင် `readonlyRootfs: true`, `/tmp` options `noexec`/`nosuid`, dedicated appdata path နှင့် `:Z` MCS label matching ကို စစ်ဆေးပါ။",
+          "passTraceMy": "SELinux MCS (`c101,c202`) က Container B (`c303,c404`) ၏ cross-container ဝင်ရောက်မှုကို ပိတ်ဆို့ပြီး, `--read-only` rootfs နှင့် `noexec` `/tmp` တို့က malware dropper write/exec ကို ပိတ်ဆို့ကြောင်း အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace-d10-lab1-s2",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": ["shell-parse", "syscalls", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`seccomp-web.json` နှင့် `runtime-spec.json` တို့ကို Step 3 ၏ multi-tenant `RuntimeClass` (`gvisor` / `kata-fc`) policy နှင့် တွဲဖက်၍ Step 4 တွင် end-to-end စစ်ဆေးမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (SELinux MCS :Z & Read-Only Rootfs policy check)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d10-lab1-s3",
+        "titleMy": "Step 3: Untrusted Multi-Tenant Workloads အတွက် gVisor (`runsc`) နှင့် Kata/Firecracker `RuntimeClass` Policy တည်ဆောက်ခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d10_build/runtime-classes.json\n{\n  \"classes\": [\n    {\n      \"name\": \"standard-hardened\",\n      \"handler\": \"crun\",\n      \"kernelBoundary\": \"shared-host-kernel\",\n      \"hostEbpfVisible\": true,\n      \"allowedTrustTiers\": [\"trusted-internal\"]\n    },\n    {\n      \"name\": \"gvisor\",\n      \"handler\": \"runsc\",\n      \"kernelBoundary\": \"user-space-sentry-gofer\",\n      \"hostEbpfVisible\": false,\n      \"allowedTrustTiers\": [\"semi-trusted-api\", \"untrusted-parser\"]\n    },\n    {\n      \"name\": \"kata-fc\",\n      \"handler\": \"kata-fc\",\n      \"kernelBoundary\": \"dedicated-guest-kernel-firecracker\",\n      \"hostEbpfVisible\": false,\n      \"allowedTrustTiers\": [\"untrusted-multitenant\", \"ai-code-sandbox\"]\n    }\n  ],\n  \"workloads\": [\n    {\"name\": \"internal-billing\", \"trustTier\": \"trusted-internal\", \"runtimeClass\": \"standard-hardened\"},\n    {\"name\": \"pdf-thumbnailer\", \"trustTier\": \"untrusted-parser\", \"runtimeClass\": \"gvisor\"},\n    {\"name\": \"customer-code-exec\", \"trustTier\": \"untrusted-multitenant\", \"runtimeClass\": \"kata-fc\"}\n  ]\n}\nEOF\npython3 -c \"import json; rc=json.load(open('/var/tmp/lt_docker_d10_build/runtime-classes.json')); by_name={c['name']:c for c in rc['classes']}; mapped=[];\nfor w in rc['workloads']:\n    cls=by_name[w['runtimeClass']]\n    assert w['trustTier'] in cls['allowedTrustTiers']\n    if 'untrusted' in w['trustTier']: assert cls['kernelBoundary']!='shared-host-kernel'\n    mapped.append(f\\\"{w['name']}->{cls['handler']}:{cls['kernelBoundary']}\\\")\nprint('RUNTIME_MAP=' + ';'.join(mapped))\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`customer-code-exec` (untrusted multi-tenant) နှင့် `pdf-thumbnailer` (untrusted parser) တို့ကို shared-kernel `crun`/`runc` ပေါ် မတင်ဘဲ `kata-fc` နှင့် `runsc` (gVisor) ပေါ် ခွဲတင်လိုက်လျှင် security boundary နှင့် host eBPF visibility မည်သို့ ပြောင်းလဲမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "RUNTIME_MAP=internal-billing->crun:shared-host-kernel;pdf-thumbnailer->runsc:user-space-sentry-gofer;customer-code-exec->kata-fc:dedicated-guest-kernel-firecracker",
+            "hintMy": "Untrusted workloads များသည် shared host kernel မဟုတ်ဘဲ `runsc` (Sentry+Gofer) သို့မဟုတ် `kata-fc` (Firecracker dedicated guest kernel) ပေါ်တွင်သာ run ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:pdf-thumbnailer->runsc:user-space-sentry-gofer;contains:customer-code-exec->kata-fc:dedicated-guest-kernel-firecracker;exitCode:0",
+          "failHintMy": "`runtime-classes.json` ထဲတွင် untrusted workload များအတွက် `gvisor` (`runsc`) နှင့် `kata-fc` handler များ မှန်ကန်စွာ သတ်မှတ်ထားကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Trust-tier အလိုက် runtime ၃ မျိုး (`crun`, `runsc` Sentry+Gofer, `kata-fc` Firecracker microVM) ကို မှန်ကန်စွာ ခွဲခြားသတ်မှတ်နိုင်ပြီး shared-kernel 0-day risk ကို လျှော့ချနိုင်ပြီ။"
+        },
+        "traceId": "trace-d10-lab1-s3",
+        "animation": {
+          "scene": "VmVsContainer2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d10_build/` အတွင်းရှိ artifacts ၃ ခုလုံး (`seccomp-web.json`, `runtime-spec.json`, `runtime-classes.json`) ကို Step 4 တွင် end-to-end စစ်ဆေးပြီး clean teardown လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Kubernetes RuntimeClass sandbox isolation policy)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d10-lab1-s4",
+        "titleMy": "Step 4: End-to-End Defense-in-Depth Isolation Audit နှင့် Clean Sandbox Teardown",
+        "command": "python3 -c \"import json; sc=json.load(open('/var/tmp/lt_docker_d10_build/seccomp-web.json')); rs=json.load(open('/var/tmp/lt_docker_d10_build/runtime-spec.json')); rc=json.load(open('/var/tmp/lt_docker_d10_build/runtime-classes.json')); assert sc['defaultAction']=='SCMP_ACT_ERRNO'; assert rs['readonlyRootfs'] is True and rs['selinux']['enforcing'] is True and 'ALL' in rs['capDrop'] and rs['noNewPrivileges'] is True; assert any(c['handler']=='runsc' for c in rc['classes']) and any(c['handler']=='kata-fc' for c in rc['classes']); print('ISOLATION_STACK_VERIFIED=SECCOMP+SELINUX_MCS+RO_ROOTFS+RUNTIMECLASS')\"\nrm -rf /var/tmp/lt_docker_d10_build && test ! -d /var/tmp/lt_docker_d10_build && echo TEARDOWN_CLEAN",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Layered isolation stack တစ်ခုလုံး (Seccomp default-deny + SELinux Enforcing MCS + Read-Only Rootfs + Sandboxed RuntimeClasses) ကို စစ်ဆေးပြီးနောက် sandbox directory ကို ဖျက်သိမ်းလိုက်လျှင် မည်သည့်အတည်ပြုချက် ၂ ခု ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ISOLATION_STACK_VERIFIED=SECCOMP+SELINUX_MCS+RO_ROOTFS+RUNTIMECLASS",
+            "hintMy": "Step 1–3 artifacts အားလုံး မှန်ကန်စွာ ချိတ်ဆက်အလုပ်လုပ်ကြောင်း အတည်ပြုရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "စမ်းသပ်ပြီးနောက် `/var/tmp/lt_docker_d10_build` ကို သန့်ရှင်းစွာ ဖျက်သိမ်းရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ISOLATION_STACK_VERIFIED=SECCOMP+SELINUX_MCS+RO_ROOTFS+RUNTIMECLASS;contains:TEARDOWN_CLEAN;exitCode:0",
+          "failHintMy": "Step 1–3 ဖိုင်များအားလုံး `/var/tmp/lt_docker_d10_build/` ထဲ ရှိကြောင်း စစ်ဆေးပြီး audit + teardown command ကို ပြန် run ပါ။",
+          "passTraceMy": "End-to-end container sandboxing build (Seccomp-BPF + SELinux MCS + Read-Only Rootfs + gVisor/Kata RuntimeClass + Clean Teardown) အောင်မြင်စွာ ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d10-lab1-s4",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d10_build"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (End-to-end isolation audit + teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d10-lab2",
+    "titleMy": "Part 2 (Incident #1): `seccomp=unconfined`, Host `/etc:Z` SELinux Relabeling နှင့် Writable/Executable `/tmp` Incident ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D10-108:** Rocky Linux 9 production node ပေါ်တွင် deploy လုပ်မည့် `orders-api` stack (`/var/tmp/lt_docker_d10_inc1/`) ကို pre-flight security audit စစ်ဆေးရာ catastrophic isolation faults ၃ ခု တွေ့ရှိရသည်—(1) `compose.yaml` ထဲတွင် `seccomp=unconfined`, `label=disable`, `read_only: false`, `/tmp:rw,exec` နှင့် host OS ကို ပျက်စီးစေမည့် `- /etc:/host-etc:Z` bind mount ပါဝင်နေခြင်း၊ (2) `seccomp-profile.json` တွင် `defaultAction: SCMP_ACT_ALLOW` ဖြစ်နေပြီး `clock_settime`, `init_module`, `keyctl`, `ptrace` ကို မပိတ်ထားခြင်း၊ (3) `podman-run.sh` တွင် `--security-opt apparmor=unconfined --security-opt label=disable --cap-add=SYS_ADMIN` ပါဝင်နေခြင်း။ Reference fix ကို မကြည့်ဘဲ ဖိုင် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": ["D.10.1", "D.10.2", "D.10.3", "D.10.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d10-lab2-s1",
+        "titleMy": "Incident #INC-D10-108: Compose, Seccomp Profile နှင့် Podman Script Isolation Faults ၃ ခုလုံး ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d10_inc1 && mkdir -p /var/tmp/lt_docker_d10_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d10_inc1/compose.yaml\nservices:\n  orders-api:\n    image: registry.example.internal/orders-api:latest\n    read_only: false\n    security_opt:\n      - seccomp=unconfined\n      - label=disable\n    tmpfs:\n      - /tmp:rw,exec\n    volumes:\n      - /etc:/host-etc:Z\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d10_inc1/seccomp-profile.json\n{\n  \"defaultAction\": \"SCMP_ACT_ALLOW\",\n  \"architectures\": [\"SCMP_ARCH_X86_64\"],\n  \"syscalls\": []\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d10_inc1/podman-run.sh\n#!/usr/bin/env bash\npodman run -d --name orders-api \\\n  --security-opt apparmor=unconfined \\\n  --security-opt label=disable \\\n  --cap-add=SYS_ADMIN \\\n  -v /etc:/host-etc:Z \\\n  registry.example.internal/orders-api:latest\nEOF\nchmod +x /var/tmp/lt_docker_d10_inc1/podman-run.sh && echo INC1_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d10_inc1/compose.yaml\nservices:\n  orders-api:\n    image: registry.example.internal/orders-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\n    user: \"10001:10001\"\n    read_only: true\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n      - seccomp=/var/tmp/lt_docker_d10_inc1/seccomp-profile.json\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,nodev,size=64m\n    volumes:\n      - ./appdata:/data:Z\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d10_inc1/seccomp-profile.json\n{\n  \"defaultAction\": \"SCMP_ACT_ERRNO\",\n  \"defaultErrnoRet\": 1,\n  \"architectures\": [\"SCMP_ARCH_X86_64\", \"SCMP_ARCH_AARCH64\"],\n  \"syscalls\": [\n    {\n      \"names\": [\"read\", \"write\", \"openat\", \"close\", \"fstat\", \"mmap\", \"brk\", \"exit_group\", \"epoll_wait\", \"socket\", \"bind\", \"listen\", \"accept4\", \"clone3\", \"rseq\"],\n      \"action\": \"SCMP_ACT_ALLOW\"\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d10_inc1/podman-run.sh\n#!/usr/bin/env bash\nset -euo pipefail\npodman run -d --name orders-api \\\n  --user 10001:10001 \\\n  --read-only \\\n  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \\\n  --cap-drop=ALL \\\n  --security-opt no-new-privileges:true \\\n  --security-opt seccomp=/var/tmp/lt_docker_d10_inc1/seccomp-profile.json \\\n  -v ./appdata:/data:Z \\\n  registry.example.internal/orders-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\nEOF\nchmod +x /var/tmp/lt_docker_d10_inc1/podman-run.sh\npython3 -c \"import json, re; c=open('/var/tmp/lt_docker_d10_inc1/compose.yaml').read(); s=json.load(open('/var/tmp/lt_docker_d10_inc1/seccomp-profile.json')); p=open('/var/tmp/lt_docker_d10_inc1/podman-run.sh').read(); assert 'seccomp=unconfined' not in c and 'label=disable' not in c and 'read_only: true' in c and 'noexec' in c and 'nosuid' in c and '/etc:' not in c and './appdata:/data:Z' in c; allowed={n for r in s.get('syscalls',[]) if r.get('action')=='SCMP_ACT_ALLOW' for n in r.get('names',[])}; assert s.get('defaultAction')=='SCMP_ACT_ERRNO' and not ({'clock_settime','init_module','keyctl','ptrace'} & allowed); assert 'unconfined' not in p and 'label=disable' not in p and 'SYS_ADMIN' not in p and '--read-only' in p and '--cap-drop=ALL' in p and '/etc:' not in p; print('INC1_ISOLATION_HARDENED_OK')\"",
+        "verifyCommand": "python3 -c \"import json; c=open('/var/tmp/lt_docker_d10_inc1/compose.yaml').read(); s=json.load(open('/var/tmp/lt_docker_d10_inc1/seccomp-profile.json')); p=open('/var/tmp/lt_docker_d10_inc1/podman-run.sh').read(); errs=[];\nif 'seccomp=unconfined' in c or 'seccomp=unconfined' in p or 'apparmor=unconfined' in p: errs.append('SECCOMP_OR_APPARMOR_UNCONFINED');\nif 'label=disable' in c or 'label=disable' in p: errs.append('SELINUX_LABEL_DISABLED');\nif '/etc:' in c or '/etc:' in p or '/var:' in c or '/home:' in c: errs.append('HOST_SYSTEM_DIR_RELABEL_Z');\nif 'read_only: true' not in c or 'noexec' not in c or 'nosuid' not in c: errs.append('WRITABLE_ROOTFS_OR_EXEC_TMP');\nallowed={n for r in s.get('syscalls',[]) if r.get('action')=='SCMP_ACT_ALLOW' for n in r.get('names',[])};\nif s.get('defaultAction')!='SCMP_ACT_ERRNO' or ({'clock_settime','init_module','keyctl','ptrace'} & allowed): errs.append('WEAK_SECCOMP_PROFILE');\nif 'SYS_ADMIN' in p or '--read-only' not in p or '--cap-drop=ALL' not in p or 'no-new-privileges' not in p: errs.append('UNSAFE_PODMAN_RUN');\nprint('FAIL:' + ','.join(errs) if errs else 'INC1_ISOLATION_HARDENED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`compose.yaml`, `seccomp-profile.json` နှင့် `podman-run.sh` ထဲရှိ misconfigurations များကို ဒီအတိုင်း Rocky Linux 9 host ပေါ် run လိုက်ပါက မည်သည့် host-level နှင့် container-level catastrophe များ ဖြစ်ပေါ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_ISOLATION_HARDENED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော fault codes (`SECCOMP_OR_APPARMOR_UNCONFINED`, `SELINUX_LABEL_DISABLED`, `HOST_SYSTEM_DIR_RELABEL_Z`, `WRITABLE_ROOTFS_OR_EXEC_TMP`, `WEAK_SECCOMP_PROFILE`, `UNSAFE_PODMAN_RUN`) ကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_ISOLATION_HARDENED_OK;exitCode:0",
+          "failHintMy": "`unconfined`/`label=disable`/`SYS_ADMIN`/`/etc:Z` အားလုံးကို ဖယ်ရှားပြီး `read_only: true`, `/tmp:rw,noexec,nosuid`, dedicated `./appdata:/data:Z`, `--cap-drop=ALL`, နှင့် `SCMP_ACT_ERRNO` allowlist သို့ ပြင်ဆင်ပါ။",
+          "passTraceMy": "Fault ၃ ခုလုံး ပြင်ဆင်ပြီးပြီ—host `/etc` SELinux relabeling catastrophe ကို တားဆီးပြီး default-deny seccomp, SELinux MCS, read-only rootfs နှင့် non-exec `/tmp` အပြည့်အစုံ ဖွင့်လှစ်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d10-lab2-s1",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": ["shell-parse", "syscalls", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d10_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Multi-fault Seccomp/SELinux/Read-Only incident remediation)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d10-lab3",
+    "titleMy": "Part 2 (Incident #2): Shared-Kernel Multi-Tenant Risk, Kernel Upgrade Seccomp Regression နှင့် SELinux `:z` vs `:Z` Incident ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D10-214:** Multi-tenant SaaS cluster တွင် Rocky Linux kernel + glibc upgrade အပြီး production incidents ၃ ခု တစ်ပြိုင်နက် ဖြစ်ပွားနေသည် (`/var/tmp/lt_docker_d10_inc2/`)—(1) `tenant-runner-pod.json` (untrusted customer code execution) သည် `runtimeClassName: \"\"` (shared-kernel `runc`), `seccompProfile.type: \"Unconfined\"`, နှင့် `readOnlyRootFilesystem: false` ဖြစ်နေခြင်း၊ (2) `api-seccomp.json` (internal Go/glibc API allowlist) သည် kernel upgrade အပြီး thread creation တွင် `EPERM` ဖြင့် crash နေသည် (`clone3` နှင့် `rseq` syscalls မပါသေးခြင်း—`defaultAction` ကို `SCMP_ACT_ALLOW` မပြောင်းဘဲ `SCMP_ACT_ERRNO` အတိုင်း ထိန်းထား၍ ထို ၂ ခုကိုသာ ထည့်ရမည်)၊ (3) `selinux-policy-check.json` တွင် `mode: \"Disabled\"` နှင့် multi-container shared volume အတွက် `:Z` (private) မှားသုံးထား၍ second container က ဖတ်မရဖြစ်နေခြင်း (`:z` သုံးရမည်)။ ဖိုင် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.10.1", "D.10.3", "D.10.4", "D.10.5", "D.10.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d10-lab3-s1",
+        "titleMy": "Incident #INC-D10-214: Sandboxed RuntimeClass, Seccomp `clone3`/`rseq` Upgrade Fix နှင့် SELinux Enforcing `:z`/`:Z` ညှိနှိုင်းခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d10_inc2 && mkdir -p /var/tmp/lt_docker_d10_inc2 && cat <<'EOF' > /var/tmp/lt_docker_d10_inc2/tenant-runner-pod.json\n{\n  \"name\": \"untrusted-customer-runner\",\n  \"runtimeClassName\": \"\",\n  \"seccompProfile\": {\"type\": \"Unconfined\"},\n  \"readOnlyRootFilesystem\": false,\n  \"allowPrivilegeEscalation\": true\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d10_inc2/api-seccomp.json\n{\n  \"defaultAction\": \"SCMP_ACT_ERRNO\",\n  \"defaultErrnoRet\": 1,\n  \"architectures\": [\"SCMP_ARCH_X86_64\", \"SCMP_ARCH_AARCH64\"],\n  \"syscalls\": [\n    {\n      \"names\": [\"read\", \"write\", \"openat\", \"close\", \"mmap\", \"brk\", \"exit_group\", \"epoll_wait\"],\n      \"action\": \"SCMP_ACT_ALLOW\"\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d10_inc2/selinux-policy-check.json\n{\n  \"hostDistro\": \"Rocky Linux 9.4\",\n  \"mode\": \"Disabled\",\n  \"privateSingleContainerFlag\": \":z\",\n  \"sharedMultiContainerFlag\": \":Z\"\n}\nEOF\necho INC2_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d10_inc2/tenant-runner-pod.json\n{\n  \"name\": \"untrusted-customer-runner\",\n  \"runtimeClassName\": \"kata-fc\",\n  \"seccompProfile\": {\"type\": \"RuntimeDefault\"},\n  \"readOnlyRootFilesystem\": true,\n  \"allowPrivilegeEscalation\": false\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d10_inc2/api-seccomp.json\n{\n  \"defaultAction\": \"SCMP_ACT_ERRNO\",\n  \"defaultErrnoRet\": 1,\n  \"architectures\": [\"SCMP_ARCH_X86_64\", \"SCMP_ARCH_AARCH64\"],\n  \"syscalls\": [\n    {\n      \"names\": [\"read\", \"write\", \"openat\", \"close\", \"mmap\", \"brk\", \"exit_group\", \"epoll_wait\", \"clone3\", \"rseq\"],\n      \"action\": \"SCMP_ACT_ALLOW\"\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d10_inc2/selinux-policy-check.json\n{\n  \"hostDistro\": \"Rocky Linux 9.4\",\n  \"mode\": \"Enforcing\",\n  \"privateSingleContainerFlag\": \":Z\",\n  \"sharedMultiContainerFlag\": \":z\"\n}\nEOF\npython3 -c \"import json; pod=json.load(open('/var/tmp/lt_docker_d10_inc2/tenant-runner-pod.json')); sc=json.load(open('/var/tmp/lt_docker_d10_inc2/api-seccomp.json')); se=json.load(open('/var/tmp/lt_docker_d10_inc2/selinux-policy-check.json')); allowed={n for r in sc['syscalls'] if r['action']=='SCMP_ACT_ALLOW' for n in r['names']}; assert pod['runtimeClassName'] in ('kata-fc','kata-clh','gvisor') and pod['seccompProfile']['type']=='RuntimeDefault' and pod['readOnlyRootFilesystem'] is True and pod['allowPrivilegeEscalation'] is False; assert sc['defaultAction']=='SCMP_ACT_ERRNO' and {'clone3','rseq'}.issubset(allowed) and not ({'init_module','keyctl','clock_settime'} & allowed); assert se['mode']=='Enforcing' and se['privateSingleContainerFlag']==':Z' and se['sharedMultiContainerFlag']==':z'; print('INC2_SANDBOX_REMEDIATED_OK')\"",
+        "verifyCommand": "python3 -c \"import json; pod=json.load(open('/var/tmp/lt_docker_d10_inc2/tenant-runner-pod.json')); sc=json.load(open('/var/tmp/lt_docker_d10_inc2/api-seccomp.json')); se=json.load(open('/var/tmp/lt_docker_d10_inc2/selinux-policy-check.json')); errs=[];\nif pod.get('runtimeClassName') not in ('kata-fc','kata-clh','gvisor'): errs.append('SHARED_KERNEL_UNTRUSTED_TENANT');\nif pod.get('seccompProfile',{}).get('type')!='RuntimeDefault' or pod.get('readOnlyRootFilesystem') is not True or pod.get('allowPrivilegeEscalation') is not False: errs.append('WEAK_POD_SECURITY_CONTEXT');\nallowed={n for r in sc.get('syscalls',[]) if r.get('action')=='SCMP_ACT_ALLOW' for n in r.get('names',[])};\nif sc.get('defaultAction')!='SCMP_ACT_ERRNO': errs.append('SECCOMP_FAIL_OPEN');\nif not {'clone3','rseq'}.issubset(allowed): errs.append('MISSING_UPGRADE_SYSCALLS');\nif {'init_module','keyctl','clock_settime'} & allowed: errs.append('DANGEROUS_SYSCALL_ALLOWED');\nif se.get('mode')!='Enforcing': errs.append('SELINUX_NOT_ENFORCING');\nif se.get('privateSingleContainerFlag')!=':Z' or se.get('sharedMultiContainerFlag')!=':z': errs.append('SWAPPED_SELINUX_MOUNT_FLAGS');\nprint('FAIL:' + ','.join(errs) if errs else 'INC2_SANDBOX_REMEDIATED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Kernel/glibc upgrade ပြီးနောက် `clone3`/`rseq` မပါ၍ app crash နေခြင်းကို `defaultAction: SCMP_ACT_ALLOW` ပြောင်းမည့်အစား ဘယ်လိုပြင်ရမည်နည်း။ Multi-container shared volume နှင့် single-container private volume တွင် `:z` နှင့် `:Z` ကို ဘယ်လို ခွဲသုံးရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_SANDBOX_REMEDIATED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော errors (`SHARED_KERNEL_UNTRUSTED_TENANT`, `MISSING_UPGRADE_SYSCALLS`, `SELINUX_NOT_ENFORCING`, `SWAPPED_SELINUX_MOUNT_FLAGS`) ကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_SANDBOX_REMEDIATED_OK;exitCode:0",
+          "failHintMy": "`tenant-runner-pod.json` တွင် `kata-fc` (သို့ `gvisor`) + `RuntimeDefault` + `readOnlyRootFilesystem: true`, `api-seccomp.json` တွင် `SCMP_ACT_ERRNO` မပြောင်းဘဲ `clone3`/`rseq` ထည့်ခြင်း၊ `selinux-policy-check.json` တွင် `Enforcing` + private `:Z` / shared `:z` သတ်မှတ်ပါ။",
+          "passTraceMy": "Incident ၃ ခုလုံး ပြင်ဆင်ပြီးပြီ—untrusted tenant ကို sandboxed RuntimeClass (`kata-fc`) ပေါ် ရွှေ့နိုင်ပြီး fail-closed seccomp allowlist ကို `clone3`/`rseq` ဖြင့် update လုပ်ကာ SELinux Enforcing `:Z`/`:z` ကို မှန်ကန်စွာ သတ်မှတ်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d10-lab3-s1",
+        "animation": {
+          "scene": "VmVsContainer2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d10_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Sandboxed RuntimeClass, Seccomp upgrade & SELinux :Z/:z incident)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,45 @@
+{
+  "id": "doc-m10",
+  "code": "D.10",
+  "level": "Intermediate",
+  "titleEn": "Strengthening Container Isolation",
+  "titleMy": "Seccomp, AppArmor, SELinux နှင့် Sandboxed Runtimes",
+  "summaryMy": "Namespaces နှင့် cgroups တို့ထက် တစ်ဆင့်ပိုမြင့်သော container sandboxing နည်းပညာများ—Seccomp-BPF syscall filtering, AppArmor နှင့် Rocky Linux 9/10 default SELinux (MCS `:Z`/`:z`) Mandatory Access Control, `--read-only` rootfs, gVisor (`runsc`) user-space kernel, Kata Containers / Firecracker microVMs နှင့် Unikernels တို့ကို *Container Security* Chapter 10 အတိုင်း လက်တွေ့လေ့လာမည်။",
+  "deepDiveMy": [
+    "**Sandboxing & Seccomp-BPF (10.1):** Namespaces က container များကို တစ်ခုနှင့်တစ်ခု မမြင်အောင် ခွဲထုတ်ပေးပြီး Sandboxing ကမူ container compromised ဖြစ်သွားလျှင်ပင် kernel ဆီ ခေါ်ခွင့်ရှိသော system calls များကို ကန့်သတ်သည်။ `seccomp-bpf` ဖြင့် Moby/Docker default profile က syscalls 400+ အနက် 40+ (`clock_settime`, `init_module`, `keyctl` စသည်) ကို ပိတ်ဆို့ထားပြီး kernel/glibc upgrade တိုင်း new syscalls (`clone3`, `rseq`) ကို စစ်ဆေးညှိနှိုင်းရသည်။",
+    "**AppArmor Path-Based MAC (10.2):** Linux Security Modules (LSMs) သည် file owner သို့မဟုတ် container root ကိုယ်တိုင်ပင် မကျော်နိုင်သော Mandatory Access Control (MAC) ကို အကောင်အထည်ဖော်သည်။ AppArmor သည် executable path အလိုက် capabilities နှင့် file access ကို `complain`/`enforce` mode ဖြင့် ထိန်းချုပ်ပြီး Debian/Ubuntu Docker hosts များတွင် `docker-default` profile ဖြင့် အလုပ်လုပ်သည်။",
+    "**SELinux MCS & Read-Only Rootfs on Rocky Linux 9/10 (10.3):** Rocky Linux 9/10, RHEL နှင့် Fedora တွင် default LSM မှာ **SELinux** ဖြစ်သည်။ Process domain (`container_t`) + file type (`container_file_t`) + MCS categories (`s0:cX,cY`) ဖြင့် container အချင်းချင်းကိုပါ ခွဲထုတ်ပေးပြီး DAC နှင့် SELinux နှစ်ခုလုံး ခွင့်ပြုမှ အလုပ်လုပ်သည်။ Bind mount တွင် `:Z` (private) နှင့် `:z` (shared) ကို မှန်ကန်စွာ သုံးရပြီး host system directories (`/etc`, `/var`) ပေါ် `:Z` ဘယ်တော့မှ မသုံးရ။ `--read-only --tmpfs /tmp:rw,noexec,nosuid` ဖြင့် immutable runtime ကို တွဲဖက်ပိတ်ဆို့ရသည်။",
+    "**gVisor (`runsc`) User-Space Kernel (10.4):** Seccomp/LSM များသည် shared host kernel ကို ဆက်သုံးနေ၍ Dirty COW ကဲ့သို့ kernel bugs များကို အပြည့်မတားနိုင်ပါ။ gVisor သည် **Sentry** (user-space kernel) နှင့် **Gofer** (filesystem proxy) ဖြင့် syscalls များကို ကြားဖြတ် paravirtualize လုပ်ပြီး host `ps` မှပင် container process များကို မမြင်ရအောင် VM နီးပါး ခွဲထုတ်ပေးသည်။",
+    "**Kata Containers, MicroVMs & Unikernels (10.5–10.6):** Untrusted multi-tenant workloads များအတွက် Kata Containers သည် Firecracker, Cloud Hypervisor, Edera သို့မဟုတ် Apple Containerization ကဲ့သို့ minimal device model (~100ms startup) micro-VMM များဖြင့် container တစ်ခုလျှင် သီးခြား guest kernel ပေးသည်။ Host eBPF visibility လျော့ကျခြင်းနှင့် RAM/CPU overhead ကို trade-off အဖြစ် ချိန်ဆရပြီး၊ Unikernels (IBM Nabla 7 syscalls, Unikraft) သည် application နှင့် library OS ကို တစ်ခုတည်း ပေါင်းစပ် compile လုပ်သည့် အစွန်းရောက် attack-surface reduction နည်းလမ်းဖြစ်သည်။"
+  ],
+  "commands": [
+    {
+      "cmd": "grep -E '^(Seccomp|Seccomp_filters):' /proc/self/status",
+      "noteMy": "လက်ရှိ process တွင် Seccomp mode (`0`=disabled, `1`=strict, `2`=filter/BPF) နှင့် active BPF filters အရေအတွက် စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "cat /sys/kernel/security/lsm && getenforce",
+      "noteMy": "Linux kernel တွင် ဖွင့်ထားသော LSMs (`selinux` vs `apparmor`) နှင့် Rocky Linux SELinux mode (`Enforcing`) စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "podman run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop=ALL --security-opt=no-new-privileges:true --security-opt=seccomp=./seccomp-web.json -v ./appdata:/data:Z registry.access.redhat.com/ubi9/ubi-minimal:9.4 id",
+      "noteMy": "Custom seccomp profile, SELinux private MCS label (`:Z`), read-only rootfs နှင့် non-executable `/tmp` ပေါင်းစပ် run ခြင်း"
+    },
+    {
+      "cmd": "ls -lZ ./appdata && ps -eZ | grep container_t",
+      "noteMy": "Rocky Linux တွင် SELinux file type (`container_file_t`) နှင့် running container process domain (`container_t:s0:cX,cY`) စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "docker run --runtime=runsc --rm alpine:3.21 uname -a",
+      "noteMy": "gVisor (`runsc`) user-space Sentry kernel sandbox အတွင်း container စမ်းသပ် run ခြင်း"
+    }
+  ],
+  "beyondMy": "Security Evidence Contract (D.10): Seccomp, AppArmor နှင့် SELinux တို့သည် shared host kernel အပေါ်တွင် user-space exploit surface ကို ပြင်းပြင်းထန်ထန် လျှော့ချပေးနိုင်သော်လည်း kernel zero-day escape ကို 100% မတားနိုင်ပါ။ ထို့ကြောင့် internal workloads များတွင် `RuntimeDefault` seccomp + SELinux Enforcing + `--read-only` rootfs ကို မဖြစ်မနေဖွင့်ထားပြီး untrusted multi-tenant code များအတွက် gVisor သို့မဟုတ် Kata/Firecracker microVM boundary ကို ရွေးချယ်ပါ။",
+  "keyPointsMy": [
+    "Seccomp-BPF filters Linux syscalls per process; keep `RuntimeDefault` (blocks 40+ dangerous syscalls like `clock_settime`, `init_module`, `keyctl`) or a curated allowlist, and test profiles after kernel/glibc upgrades for new syscalls (`clone3`, `rseq`).",
+    "AppArmor and SELinux are Mandatory Access Control (MAC) Linux Security Modules that neither file owners nor container root can override; an action must pass BOTH DAC and MAC checks.",
+    "On Rocky Linux 9/10, SELinux (`container_t` + MCS categories) is the default LSM—use `:Z` for single-container private mounts, `:z` for multi-container shared mounts, and NEVER apply `:Z`/`:z` to host system directories (`/etc`, `/var`, `/home`).",
+    "Combine `--read-only` rootfs with `--tmpfs /tmp:rw,noexec,nosuid,nodev` so compromised apps cannot drop binaries or modify files inside the container.",
+    "For untrusted multi-tenant code where shared-kernel CVEs (like Dirty COW) are unacceptable, move to gVisor (`runsc` Sentry + Gofer) or Kata Containers / Firecracker microVMs (dedicated guest kernel), weighing performance and host-eBPF visibility trade-offs."
+  ]
+}

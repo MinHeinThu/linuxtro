@@ -1,0 +1,161 @@
+[
+  {
+    "id": "trace-d10-lab1-s1",
+    "command": "Write default-deny OCI seccomp-web.json + evaluate legitimate vs attack syscalls",
+    "sectionRef": "D.10.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `/var/tmp/lt_docker_d10_build/seccomp-web.json` ကို `defaultAction: SCMP_ACT_ERRNO` (`errnoRet: 1`) ဖြင့် ရေးသွင်းပြီး OCI seccomp evaluator script ကို စတင်သည်။",
+        "whyMy": "Container runtime (`runc`/`crun`) သည် container process `execve()` မလုပ်ခင် ဤ JSON profile ကို BPF bytecode အဖြစ် ပြောင်း၍ kernel ထဲ load လုပ်ပေးသည်။",
+        "evidence": "SECCOMP_DEFAULT=SCMP_ACT_ERRNO",
+        "verifyWith": "cat /var/tmp/lt_docker_d10_build/seccomp-web.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "Legitimate application syscalls ၈ ခု (`read`, `write`, `openat`, `close`, `epoll_wait`, `accept4`, `clone3`, `rseq`) သည် allowlist နှင့် ကိုက်ညီ၍ `SCMP_ACT_ALLOW` ဖြင့် ဖြတ်သန်းခွင့်ရသည်။",
+        "whyMy": "Modern Linux kernel နှင့် glibc/Go runtimes များသည် thread spawn နှင့် scheduling အတွက် `clone3` နှင့် `rseq` ကဲ့သို့ syscalls အသစ်များကို ခေါ်သုံးကြ၍ allowlist ထဲ ထည့်ပေးရသည်။",
+        "evidence": "LEG_ALLOW=8/8",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel seccomp-BPF filter သည် allowlist ပြင်ပရှိ dangerous syscalls ၆ ခု (`clock_settime`, `init_module`, `keyctl`, `ptrace`, `mount`, `reboot`) ကို `errnoRet: 1` (`EPERM`) ဖြင့် ချက်ချင်း ငြင်းပယ်သည်။",
+        "whyMy": "Compromised container process သည် host နာရီပြောင်းခြင်း၊ kernel module တင်ခြင်း၊ non-namespaced kernel keyring ဖတ်ခြင်းတို့ကို kernel hook အဆင့်မှပင် ပိတ်ဆို့ခံရသည်။",
+        "evidence": "ATTACK_BLOCKED_EPERM=6/6",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d10-lab1-s2",
+    "command": "Build Rocky SELinux MCS (:Z) + Read-Only Rootfs + noexec /tmp runtime-spec.json",
+    "sectionRef": "D.10.3",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Dedicated `/var/tmp/lt_docker_d10_build/appdata` directory ကို `:Z` private label (`container_file_t:s0:c101,c202`) ဖြင့် bind mount လုပ်ပြီး root filesystem ကို `readonlyRootfs: true` သတ်မှတ်သည်။",
+        "whyMy": "Host system directories (`/etc`, `/var`, `/home`) ကို `:Z` မကပ်ဘဲ dedicated subdirectory ကိုသာ relabel လုပ်ခြင်းဖြင့် host OS ပျက်စီးမှုကို ရှောင်ရှားပြီး `/` ပေါ် write မှန်သမျှ `EROFS` ဖြင့် ပိတ်ဆို့သည်။",
+        "evidence": "ROOTFS_RO=DENY_EROFS",
+        "verifyWith": "cat /var/tmp/lt_docker_d10_build/runtime-spec.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "RAM-backed `/tmp` `tmpfs` mount ပေါ်တွင် `noexec,nosuid,nodev` flags တပ်ထားသဖြင့် attacker dropper binary ကို `/tmp` ထဲမှ `execve()` ခေါ်လျှင် `EACCES` ဖြင့် ပိတ်ခံရသည်။",
+        "whyMy": "Read-only rootfs ဖွင့်ထားသည့်တိုင် writable `/tmp` တွင် `exec` ခွင့်ပြုထားပါက stage-2 payload run နိုင်နေသေး၍ `noexec,nosuid` မဖြစ်မနေ တွဲသုံးရသည်။",
+        "evidence": "TMP_EXEC=DENY_NOEXEC",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "SELinux LSM hook သည် process domain (`container_t:s0:c101,c202`) နှင့် file label (`container_file_t:s0:c101,c202`) ကိုက်ညီသော owner container ကိုသာ ခွင့်ပြုပြီး peer container (`c303,c404`) ကို AVC denial ဖြင့် ပိတ်ချသည်။",
+        "whyMy": "DAC permissions အပြင် SELinux MAC + MCS category enforcement နှစ်ခုလုံး ခွင့်ပြုမှ ဝင်ခွင့်ရသဖြင့် multi-container host ပေါ်တွင် cross-container data theft ကို တားဆီးနိုင်သည်။",
+        "evidence": "OWNER_MCS_ALLOW=c101,c202 PEER_MCS_DENY=c303,c404",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d10-lab1-s3",
+    "command": "Configure gVisor (runsc) & Kata/Firecracker (kata-fc) RuntimeClass isolation tiers",
+    "sectionRef": "D.10.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Workload trust-tier policy သည် internal billing ကို hardened `crun` ပေါ်၊ untrusted PDF parser ကို gVisor (`runsc`) ပေါ်၊ untrusted multi-tenant code ကို Kata/Firecracker (`kata-fc`) ပေါ် ခွဲဝေသတ်မှတ်သည်။",
+        "whyMy": "Workload အားလုံးကို runtime တစ်မျိုးတည်းပေါ် တင်မည့်အစား threat model အလိုက် performance နှင့် kernel isolation boundary ကို ချိန်ညှိရွေးချယ်ရသည်။",
+        "evidence": "pdf-thumbnailer->runsc:user-space-sentry-gofer",
+        "verifyWith": "cat /var/tmp/lt_docker_d10_build/runtime-classes.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "gVisor သည် Sentry user-space kernel + Gofer proxy ဖြင့် host kernel syscall exposure ကို ဖြတ်တောက်ပြီး Kata/Firecracker သည် container တစ်ခုလျှင် သီးခြား guest Linux kernel ပေး၍ shared-kernel CVE escape ကို ပိတ်ဆို့သည်။",
+        "whyMy": "Seccomp နှင့် SELinux တစ်ခုတည်းသည် Dirty COW ကဲ့သို့ shared host kernel bugs ကို အပြည့်မတားနိုင်၍ untrusted tenant workloads များတွင် hardware virtualization / user-space kernel boundary လိုအပ်သည်။",
+        "evidence": "customer-code-exec->kata-fc:dedicated-guest-kernel-firecracker",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d10-lab1-s4",
+    "command": "End-to-end isolation stack verification + clean sandbox teardown",
+    "sectionRef": "D.10.6",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Unified audit script သည် `seccomp-web.json`, `runtime-spec.json` နှင့် `runtime-classes.json` ၃ ခုလုံး၏ defense-in-depth controls များ ကိုက်ညီမှုရှိကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Seccomp + SELinux MCS + Read-Only Rootfs + Sandboxed RuntimeClass တို့ကို သီးခြားစီမဟုတ်ဘဲ စနစ်တကျ တွဲဖက်စစ်ဆေးမှသာ production posture ခိုင်မာမည်။",
+        "evidence": "ISOLATION_STACK_VERIFIED=SECCOMP+SELINUX_MCS+RO_ROOTFS+RUNTIMECLASS",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d10_build` ဖြင့် lab artifacts အားလုံးကို ဖျက်သိမ်းပြီး directory မရှိတော့ကြောင်း `test ! -d` ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "Isolated `/var/tmp/lt_*` sandbox ကို အဆုံးသတ်တွင် teardown လုပ်ခြင်းဖြင့် host filesystem သန့်ရှင်းနေစေသည်။",
+        "evidence": "TEARDOWN_CLEAN",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d10-lab2-s1",
+    "command": "Remediate INC-D10-108 (compose.yaml, seccomp-profile.json, podman-run.sh)",
+    "sectionRef": "D.10.7",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`compose.yaml` နှင့် `podman-run.sh` ထဲမှ host `/etc:/host-etc:Z` mount ကို ဖယ်ရှားပြီး dedicated `./appdata:/data:Z`, `read_only: true`, နှင့် `/tmp:rw,noexec,nosuid,nodev` သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Host `/etc` ပေါ် `:Z` ကပ်လိုက်လျှင် host system files များ `container_file_t` ဖြစ်သွားပြီး `sshd`/`systemd` ပျက်စီးကာ host lockout ဖြစ်နိုင်သည်။",
+        "evidence": "./appdata:/data:Z read_only=true noexec,nosuid",
+        "verifyWith": "grep -nE 'read_only|noexec|appdata' /var/tmp/lt_docker_d10_inc1/compose.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`seccomp-profile.json` ကို fail-open `SCMP_ACT_ALLOW` မှ default-deny `SCMP_ACT_ERRNO` allowlist သို့ ပြောင်းပြီး `clock_settime`, `init_module`, `keyctl`, `ptrace` တို့ကို ပိတ်ဆို့သည်။",
+        "whyMy": "Default-allow empty seccomp profile သည် `seccomp=unconfined` နှင့် အတူတူနီးပါးဖြစ်၍ kernel syscall attack surface ကို လုံးဝ မကန့်သတ်နိုင်ပါ။",
+        "evidence": "defaultAction=SCMP_ACT_ERRNO",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`seccomp=unconfined`, `apparmor=unconfined`, `label=disable` နှင့် `--cap-add=SYS_ADMIN` တို့ကို ဖယ်ရှားကာ `--cap-drop=ALL` နှင့် `no-new-privileges:true` ဖြင့် kernel confinement ပြန်လည်ဖွင့်လှစ်သည်။",
+        "whyMy": "Seccomp/LSM နှင့် capability drop ကို အတူတွဲ enforce လုပ်မှသာ compromised container process ၏ host escape လမ်းကြောင်းများကို ပိတ်နိုင်မည်။",
+        "evidence": "INC1_ISOLATION_HARDENED_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d10-lab3-s1",
+    "command": "Remediate INC-D10-214 (tenant-runner-pod.json, api-seccomp.json, selinux-policy-check.json)",
+    "sectionRef": "D.10.5",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`tenant-runner-pod.json` တွင် shared-kernel default runtime အစား `runtimeClassName: kata-fc`, `seccompProfile.type: RuntimeDefault`, `readOnlyRootFilesystem: true`, နှင့် `allowPrivilegeEscalation: false` တို့ကို သတ်မှတ်သည်။",
+        "whyMy": "Untrusted customer code execution ကို dedicated guest kernel microVM (`kata-fc`) ထဲ ခွဲထုတ်မှသာ shared host kernel 0-day exploit မှ multi-tenant blast radius ကို ကာကွယ်နိုင်မည်။",
+        "evidence": "runtimeClassName=kata-fc RuntimeDefault",
+        "verifyWith": "cat /var/tmp/lt_docker_d10_inc2/tenant-runner-pod.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`api-seccomp.json` တွင် `defaultAction: SCMP_ACT_ERRNO` fail-closed မူကို မဖျက်ဘဲ kernel/glibc upgrade အတွက် လိုအပ်သော `clone3` နှင့် `rseq` syscalls ၂ ခုကိုသာ allowlist ထဲ တိကျစွာ ပေါင်းထည့်သည်။",
+        "whyMy": "OS/library upgrade ကြောင့် syscall အသစ်လိုအပ်လာလျှင် seccomp ကို ပိတ်ပစ်မည့်အစား လိုအပ်သည့် exact syscalls များကိုသာ allowlist ထဲ ထည့်ပေးရမည်။",
+        "evidence": "SCMP_ACT_ERRNO + clone3,rseq",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`selinux-policy-check.json` တွင် Rocky Linux SELinux `mode: Enforcing`, single-container private mount `:Z`, နှင့် multi-container shared mount `:z` သို့ မှန်ကန်စွာ ပြင်ဆင်သည်။",
+        "whyMy": "Multi-container shared volume တွင် `:Z` မှားသုံးလျှင် unique MCS category ကပ်သွား၍ အခြား container များ ဖတ်မရဖြစ်ပြီး `:z` သုံးမှသာ shared access ရရှိမည်။",
+        "evidence": "INC2_SANDBOX_REMEDIATED_OK",
+        "beyondBook": false
+      }
+    ]
+  }
+]

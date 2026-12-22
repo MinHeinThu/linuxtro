@@ -1,0 +1,480 @@
+### D.10.1 Sandboxing Mental Model နှင့် Seccomp-BPF Syscall Filtering (10.1) <SectionRef section="D.10" />
+
+Chapter 3 (cgroups) နှင့် Chapter 4 (namespaces) တို့တွင် container များသည် shared host တစ်ခုတည်းပေါ်၌ run နေသော်လည်း တစ်ခုနှင့်တစ်ခု မမြင်ရအောင် မည်သို့ ခွဲထုတ်ထားသည်ကို လေ့လာခဲ့ပြီး ဖြစ်သည်။ ယခု Chapter 10 တွင် ထိုအခြေခံ isolation ထက် တစ်ဆင့်ပိုမြင့်သော **<TermTooltip term="Sandboxing" meaningMy="Application သို့မဟုတ် container တစ်ခုသည် compromised ဖြစ်သွားလျှင်ပင် system resources နှင့် kernel operations များကို အသုံးပြုနိုင်စွမ်း ကန့်သတ်ထားသော လုံခြုံရေး အကာအရံနည်းလမ်း" sectionRef="D.10" />** နည်းပညာများကို လေ့လာကြပါမည်။
+
+#### ဘာကြောင့် Namespaces တစ်ခုတည်းနဲ့ မလုံလောက်တာလဲ? (အခန်းတံခါး vs လက်နက်ကန့်သတ်ချက်)
+
+လက်တွေ့ဘဝ ဥပမာတစ်ခုဖြင့် မြင်ကြည့်ပါ။ **Namespaces** ဆိုသည်မှာ တိုက်ခန်းတစ်ခုထဲတွင် ဧည့်သည် နှစ်ယောက်ကို **သီးခြားအခန်းတံခါး ပိတ်ထားပေးခြင်း** နှင့် တူသည်—တစ်ခန်းထဲကလူက နောက်တစ်ခန်းထဲမှာ ဘယ်သူရှိမှန်း မသိနိုင်ပါ။ သို့သော် **Sandboxing** ဆိုသည်မှာ ထိုအခန်းထဲသို့ ဝင်သွားသော ဧည့်သည်၏လက်ထဲတွင် ဘယ်ပစ္စည်းကိုသာ ကိုင်ခွင့်ရှိမည်၊ ဘယ်ခလုတ် (ဥပမာ မီးဖိုမိန်းခလုတ်၊ ရေပိုက်မိန်းခလုတ်) ကို လုံးဝ နှိပ်ခွင့်မရှိဟု **လုပ်ဆောင်ခွင့် (actions) ကို တင်းတင်းကျပ်ကျပ် ကန့်သတ်ထားခြင်း** ဖြစ်သည်။
+
+Container တစ်ခုကို start လုပ်တိုင်း အထဲတွင် မည်သည့် application code ပဲ run ရမည်ဆိုသည်ကို ကျွန်ုပ်တို့ ကြိုတင်သိထားသည်။ အကယ်၍ web API application ထဲရှိ bug တစ်ခုကြောင့် attacker က code execution ရသွားလျှင် attacker သည် ပုံမှန် web app ဘယ်တော့မှ မလုပ်သော အရာများ (ဥပမာ kernel module တင်ခြင်း၊ host နာရီပြောင်းခြင်း၊ debugger `ptrace` ချိတ်ခြင်း) ကို လုပ်ရန် ကြိုးစားလိမ့်မည်။ ထိုသို့ abnormal actions များကို kernel အဆင့်မှ ကြိုတင်ပိတ်ဆို့ပေးသည့် ပထမဆုံး sandboxing ကိရိယာမှာ **<TermTooltip term="Seccomp (Secure Computing Mode)" meaningMy="Linux process တစ်ခုက host kernel ဆီ ခေါ်ဆိုခွင့်ရှိသော system calls (syscalls) များကို BPF filter ဖြင့် ခွင့်ပြု/ပိတ်ဆို့ ထိန်းချုပ်ပေးသော kernel ယန္တရား" sectionRef="D.10" />** ဖြစ်သည်။
+
+#### 2005 Original Seccomp မှ 2012 `seccomp-bpf` သို့ ပြောင်းလဲပုံ
+
+Chapter 2 တွင် လေ့လာခဲ့သည့်အတိုင်း application တစ်ခုသည် ဖိုင်ဖွင့်ရန်၊ network ပို့ရန်၊ memory တောင်းရန် စသည်တို့အတွက် Linux kernel ဆီ **system calls (syscalls)** များ ခေါ်ဆိုရသည်။
+
+1. **Strict Seccomp (2005):** Linux kernel ထဲ စတင်မိတ်ဆက်စဉ်က process တစ်ခု seccomp mode ဝင်လိုက်သည်နှင့် syscalls **၄ ခုတည်း** ကိုသာ ခေါ်ခွင့်ပေးခဲ့သည်—`sigreturn` (signal handler မှ ပြန်ထွက်ခြင်း), `exit` (process ပိတ်ခြင်း), နှင့် seccomp မဝင်ခင် ဖွင့်ပြီးသား file descriptors များပေါ်တွင်သာ `read` နှင့် `write` လုပ်ခြင်းတို့ဖြစ်သည်။ လုံခြုံလွန်းသော်လည်း လက်တွေ့ production web apps များ အလုပ်မဖြစ်နိုင်အောင် ကန့်သတ်လွန်းနေခဲ့သည်။
+2. **Seccomp-BPF (2012):** **Berkeley Packet Filters (BPF)** (နောင် Chapter 15 တွင် လေ့လာမည့် eBPF ၏ ရှေ့ပြေးနည်းပညာ) ကို သုံး၍ process တစ်ခုချင်းစီအတွက် ကိုယ်ပိုင် JSON/BPF profile ဖြင့် မည်သည့် syscall opcode နှင့် parameters များကို ခွင့်ပြုမည်၊ ပိတ်ဆို့မည်ကို တိကျစွာ ရေးသားနိုင်လာသည်။
+
+Seccomp filter rule တစ်ခုနှင့် ကိုက်ညီသော syscall ဝင်လာလျှင် kernel က လုပ်ဆောင်နိုင်သော အဓိက actions များမှာ-
+- `SCMP_ACT_ALLOW` — syscall ကို ပုံမှန်အတိုင်း ခွင့်ပြုသည်
+- `SCMP_ACT_ERRNO` — syscall ကို မ run ဘဲ `EPERM` (`Operation not permitted`) error ပြန်ပေးသည် (container profiles အများစုတွင် ဤ action ကို သုံးသည်)
+- `SCMP_ACT_KILL_PROCESS` / `SCMP_ACT_KILL_THREAD` — ချိုးဖောက်သော process ကို ချက်ချင်း သတ်ပစ်သည်
+- `SCMP_ACT_LOG` / `SCMP_ACT_TRACE` — audit log မှတ်ခြင်း သို့မဟုတ် tracer process (`ptrace`) ဆီ လွှဲပေးခြင်း
+
+#### Docker / Moby Default Seccomp Profile က ဘယ် Syscalls တွေကို ပိတ်ထားသလဲ?
+
+Linux kernel တွင် syscalls **400+ ကျော်** ရှိသည့်အနက် Docker/Podman/containerd တို့ အသုံးပြုသော **Moby default seccomp profile** သည် container app အများစု ဘယ်တော့မှ မလိုအပ်သော **အန္တရာယ်ရှိ syscalls 40+ ကျော်** ကို default ပိတ်ဆို့ထားသည်-
+
+| Blocked Syscall Group | ဥပမာ Syscalls | ဘာကြောင့် Container တွင် ပိတ်ထားရသနည်း? |
+|---|---|---|
+| **Host Clock Control** | `clock_adjtime`, `clock_settime`, `settimeofday` | Container တစ်ခုက host စက်၏ system clock ကို ပြောင်းပစ်လျှင် TLS certs, cron, logs နှင့် distributed consensus အားလုံး ပျက်စီးမည်။ |
+| **Kernel Modules** | `create_module`, `delete_module`, `init_module`, `finit_module` | Container ထဲမှ host Linux kernel ထဲသို့ rootkit/module ထိုးထည့်ခြင်းကို ပိတ်ဆို့သည်။ |
+| **Non-Namespaced Keyring** | `request_key`, `keyctl`, `add_key` | Linux kernel keyring သည် namespaces အပြည့်အစုံ မခွဲထားသဖြင့် cross-container / host key leak နှင့် kernel CVE risk ရှိသည်။ |
+| **Kernel Exec / Reboot** | `kexec_load`, `reboot`, `swapon`, `swapoff` | Host OS ကို reboot ချခြင်း သို့မဟုတ် kernel အသစ် load လုပ်ခြင်းကို တားဆီးသည်။ |
+| **Filesystem / Debug Abuse** | `mount`, `umount2`, `bpf`, `ptrace` (older kernels) | Host filesystem mount escape နှင့် အခြား process memory စစ်ဆေးထိုးဖောက်မှုကို ကန့်သတ်သည်။ |
+
+Kubernetes တွင်လည်း v1.22 မှစ၍ `podSecurityContext.seccompProfile.type: RuntimeDefault` ဖြင့် containerd/CRI-O ၏ default Moby seccomp profile ကို အလွယ်တကူ ဖွင့်နိုင်သလို၊ `type: Localhost` ဖြင့် custom per-application profile ကိုလည်း တပ်ဆင်နိုင်သည်။
+
+#### Custom Seccomp Profile ဖန်တီးနည်း နှင့် Kernel Upgrade Maintenance သတိပြုချက်
+
+Default profile ထက် ပိုတင်းကျပ်သော (မိမိ app လိုအပ်သည့် syscalls အတိအကျကိုသာ ခွင့်ပြုသော) allowlist profile ဖန်တီးလိုလျှင် နည်းလမ်း ၃ မျိုး ရှိသည်-
+1. **`strace` tracing:** Application ၏ test paths အားလုံးကို `strace -c -f` ဖြင့် run ပြီး ခေါ်သမျှ syscalls များကို မှတ်တမ်းယူခြင်း (Jess Frazelle သည် Docker default seccomp profile ကို ဤနည်းဖြင့် တည်ဆောက်စမ်းသပ်ခဲ့သည်)။
+2. **Kubernetes Security Profiles Operator (SPO):** Workload run နေစဉ် ခေါ်သော syscalls များကို record လုပ်ပြီး Seccomp, AppArmor, SELinux profiles များ အလိုအလျောက် ထုတ်ပေးနိုင်သော open-source operator ဖြစ်သည်။
+3. **Commercial / eBPF Runtime Profilers:** Running workload behaviour ကို စောင့်ကြည့်၍ automated profile ထုတ်ပေးသော tools များ။
+
+> **Book Warning — Syscall Evolution & Kernel Upgrades:** *Container Security* (2nd Edition) တွင် Liz Rice သတိပေးထားသည့်အတိုင်း ပထမ edition မှ ဒုတိယ edition ကြားတွင်ပင် Linux kernel ထဲသို့ **syscalls အသစ် ၁၀၀ ခန့်** ထပ်တိုးလာခဲ့သည်။ Developer များသည် syscall ကို တိုက်ရိုက်မရေးဘဲ glibc / Go / Python libraries မှတစ်ဆင့် ခေါ်သုံးကြသဖြင့် OS kernel သို့မဟုတ် base image library ကို upgrade လုပ်လိုက်သောအခါ app သည် syscall အသစ် (`clone3`, `faccessat2`, `rseq` စသည်) ကို စတင်ခေါ်လာနိုင်သည်။ ထိုအခါ ဟောင်းနေသော strict allowlist seccomp profile က legitimate app ကို `EPERM` ဖြင့် ချက်ချင်း crash စေနိုင်သဖြင့် kernel/library upgrade တိုင်း staging တွင် seccomp profile ကို ပြန်စစ်ဆေး update လုပ်ရမည်။
+
+#### Inline Commands: Seccomp Status စစ်ဆေးခြင်း နှင့် Custom Profile Negative Test
+
+Rocky Linux 9/10 host သို့မဟုတ် container အတွင်း seccomp status စစ်ဆေးခြင်းနှင့် custom deny/allowlist seccomp profile စမ်းသပ်ခြင်းကို ချက်ချင်း လုပ်ကြည့်နိုင်သည်-
+
+```bash
+# 1. Process တစ်ခုတွင် Seccomp active ဖြစ်မဖြစ် စစ်ဆေးခြင်း
+#    Seccomp: 0 = disabled, 1 = strict (2005), 2 = filter/seccomp-bpf
+grep -E '^(Seccomp|Seccomp_filters):' /proc/self/status
+
+# 2. Custom OCI Seccomp profile ဥပမာ (mkdir syscall ကိုသာ စမ်းသပ်ပိတ်ထားသော demo profile)
+cat <<'EOF' > /var/tmp/seccomp-deny-mkdir.json
+{
+  "defaultAction": "SCMP_ACT_ALLOW",
+  "architectures": ["SCMP_ARCH_X86_64", "SCMP_ARCH_AARCH64"],
+  "syscalls": [
+    {
+      "names": ["mkdir", "mkdirat"],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1
+    }
+  ]
+}
+EOF
+
+# 3. Rootless Podman (သို့ Docker) တွင် custom seccomp profile တပ်၍ negative test စမ်းခြင်း
+#    --security-opt seccomp=<path> = OCI seccomp JSON profile ကို container process ပေါ် တင်ခြင်း
+podman run --rm --security-opt seccomp=/var/tmp/seccomp-deny-mkdir.json \
+  registry.access.redhat.com/ubi9/ubi-minimal:9.4 sh -c 'mkdir /tmp/testdir'
+echo "exit_code=$?"
+
+# 4. Sandbox temp ဖိုင် ပြန်ရှင်းခြင်း
+rm -f /var/tmp/seccomp-deny-mkdir.json
+```
+
+**Expected Output:**
+
+```text
+Seccomp:	2
+Seccomp_filters:	1
+mkdir: cannot create directory '/tmp/testdir': Operation not permitted
+exit_code=1
+```
+
+> **Flag & Output ရှင်းလင်းချက်:** `Seccomp: 2` သည် `seccomp-bpf` filter active ဖြစ်နေကြောင်း သက်သေပြပြီး၊ container ထဲတွင် `mkdir` ခေါ်လိုက်သောအခါ kernel BPF filter က `errnoRet: 1` (`EPERM` — `Operation not permitted`) ဖြင့် ချက်ချင်း ပိတ်ဆို့လိုက်ကြောင်း တွေ့ရမည်။ Production တွင်မူ `defaultAction: SCMP_ACT_ALLOW` (denylist) ထက် **`defaultAction: SCMP_ACT_ERRNO` (allowlist)** ကိုသာ အသုံးပြုရသည်။
+
+---
+
+### D.10.2 AppArmor: Path-Based Mandatory Access Control (10.2) <SectionRef section="D.10" />
+
+Seccomp သည် "ဘယ် syscall ခေါ်ခွင့်ရှိလဲ" ကိုသာ စစ်ဆေးပေးနိုင်သော်လည်း "ဘယ်ဖိုင် path (`/etc/shadow` vs `/var/www/html`) ကို ဖတ်ခွင့်ရှိလဲ" ဆိုသည့် fine-grained file/object context ကို မသိပါ။ ထိုအပိုင်းကို **<TermTooltip term="LSM (Linux Security Module)" meaningMy="Linux kernel အတွင်း security hooks များတပ်ဆင်၍ AppArmor သို့မဟုတ် SELinux ကဲ့သို့ Mandatory Access Control မူဝါဒများကို ကျင့်သုံးပေးသော kernel framework" sectionRef="D.10" />** များက တာဝန်ယူသည်။
+
+#### DAC နှင့် MAC ကွာခြားချက် (အိမ်ပိုင်ရှင်သော့ vs ဗဟိုလုံခြုံရေးစည်းကမ်း)
+
+Chapter 2 တွင် လေ့လာခဲ့သော standard Linux `rwx` file permissions များသည် **<TermTooltip term="DAC (Discretionary Access Control)" meaningMy="ဖိုင်ပိုင်ရှင် (owner) သို့မဟုတ် root က မိမိစိတ်ကြိုက် chmod/chown ဖြင့် အခြား user များထံ ဖိုင်ဝင်ရောက်ခွင့် ပေးနိုင်/ပိတ်နိုင်သော Linux standard permission စနစ်" sectionRef="D.10" />** ဖြစ်သည်။ ဖိုင်ပိုင်ရှင် (သို့မဟုတ် root) ဖြစ်နေလျှင် `chmod 777` ဖြင့် အခြားသူများကို ဖွင့်ပေးလိုက်နိုင်သည်။
+
+ဆန့်ကျင်ဘက်အားဖြင့် AppArmor နှင့် SELinux တို့က အကောင်အထည်ဖော်သော **<TermTooltip term="MAC (Mandatory Access Control)" meaningMy="System administrator က ဗဟိုမူဝါဒ (central policy) အဖြစ် သတ်မှတ်ထားပြီး သာမန် user များသာမက compromised ဖြစ်နေသော container root ကိုယ်တိုင်ပင် ပြင်ဆင်ကျော်ဖြတ်ခွင့် မရှိသော access control စနစ်" sectionRef="D.10" />** တွင် ဗဟို policy က တားမြစ်ထားလျှင် ဖိုင်ပိုင်ရှင်ကိုယ်တိုင် သို့မဟုတ် container UID 0 ဖြစ်နေလျှင်ပင် kernel က လုံးဝ ဝင်ခွင့်မပေးပါ။
+
+#### AppArmor ဘယ်လို အလုပ်လုပ်သလဲ?
+
+**AppArmor ("Application Armor")** သည် Ubuntu, Debian နှင့် SUSE Linux distributions များတွင် default ဖွင့်ထားလေ့ရှိသော LSM ဖြစ်ပြီး Docker, containerd နှင့် CRI-O တို့က တိုက်ရိုက် support လုပ်သည်။
+- AppArmor သည် **executable file path** တစ်ခုချင်းစီနှင့် profile တစ်ခုကို ချိတ်ဆက်ပြီး ထို program ခွင့်ပြုထားသော **capabilities** နှင့် **file access paths** (`r`, `w`, `x`, `deny`) များကို သတ်မှတ်ပေးသည်။
+- **Complain mode vs Enforce mode:** Profile အသစ်ရေးစတွင် **complain mode** ဖြင့် run ပြီး policy ချိုးဖောက်မှုအားလုံးကို မပိတ်သေးဘဲ kernel log တွင် မှတ်တမ်းယူသည်။ Violation မရှိတော့အောင် profile ကို ညှိပြီးမှ **enforce mode** သို့ ပြောင်း၍ တကယ် ပိတ်ဆို့သည်။
+- Custom profile ဖိုင်များကို `/etc/apparmor.d/` အောက်တွင် ထားပြီး `apparmor_parser` ဖြင့် kernel ထဲသို့ load လုပ်ရသည်။
+- **Docker Default AppArmor Profile (`docker-default`):** Docker daemon (`dockerd`) စတင်ချိန်တွင် memory ထဲ၌ `docker-default` profile ကို အလိုအလျောက် တည်ဆောက်ပြီး `apparmor_parser` မှတစ်ဆင့် kernel ထဲ load လုပ်ပေးသည် (ထို့ကြောင့် `/etc/apparmor.d/` ထဲတွင် ဖိုင်အနေဖြင့် မမြင်ရတတ်ပါ)။ ထို profile သည် container အတွင်း `ptrace` သုံးခြင်း၊ `/proc/sysrq-trigger` ရေးခြင်းနှင့် raw filesystem mounts များကို ပိတ်ဆို့ပေးသည်။
+
+> **Rocky Linux 9/10 Modern Note:** စာအုပ်တွင် AppArmor ကို Debian/Ubuntu အခြေခံဖြင့် ရှင်းပြထားသော်လည်း **Rocky Linux 9/10, RHEL 9/10 နှင့် Fedora** တို့တွင် default enabled LSM မှာ AppArmor မဟုတ်ဘဲ **SELinux** ဖြစ်သည်။ ထို့ကြောင့် Rocky Linux ပေါ်တွင် `cat /sys/kernel/security/lsm` run လျှင် `selinux` ကိုသာ မြင်ရမည်ဖြစ်ပြီး Ubuntu/Debian nodes များပေါ်တွင်သာ `apparmor` ကို မြင်ရမည်။ Kubernetes v1.30+ တွင်လည်း legacy Pod annotations အစား built-in `securityContext.appArmorProfile` field ကို GA (Generally Available) အဖြစ် တရားဝင် အသုံးပြုနိုင်ပြီ ဖြစ်သည်။
+
+#### Inline Commands: Active LSMs စစ်ဆေးခြင်း နှင့် AppArmor Profile Inspection
+
+```bash
+# 1. Host Linux kernel တွင် မည်သည့် LSMs များ ဖွင့်ထားသနည်း စစ်ဆေးခြင်း (Rocky 9/10 vs Ubuntu)
+cat /sys/kernel/security/lsm
+
+# 2. Ubuntu/Debian AppArmor host ပေါ်တွင် loaded profiles စစ်ဆေးခြင်း
+#    (Rocky Linux တွင် /sys/kernel/security/apparmor မရှိပါ — Section D.10.3 SELinux ကို သုံးသည်)
+if [ -r /sys/kernel/security/apparmor/profiles ]; then
+  sudo apparmor_status | head -n 15
+else
+  echo "AppArmor inactive on this host; check SELinux via 'getenforce'."
+fi
+
+# 3. Docker container တစ်ခုတွင် မည်သည့် AppArmor profile တပ်ထားသနည်း inspect လုပ်ခြင်း
+#    --format = Go template ဖြင့် AppArmorProfile field တစ်ခုတည်း ထုတ်ကြည့်ခြင်း
+docker inspect --format '{{.AppArmorProfile}}' my-web-container 2>/dev/null || echo "Simulated: docker-default"
+```
+
+**Expected Output (Ubuntu AppArmor host vs Rocky Linux 9/10 SELinux host):**
+
+```text
+# On Rocky Linux 9/10:
+lockdown,capability,yama,selinux,bpf
+AppArmor inactive on this host; check SELinux via 'getenforce'.
+
+# On Ubuntu 24.04 with Docker:
+lockdown,capability,landlock,yama,apparmor,bpf
+docker-default
+```
+
+Custom AppArmor profile တစ်ခုကို Docker တွင် တပ်ဆင်လိုလျှင် `--security-opt="apparmor=my-custom-profile"` (သို့ `apparmor:<profile>`) ဖြင့် run နိုင်ပြီး၊ အောက်ပါအတိုင်း sensitive paths များကို တိကျစွာ ပိတ်ဆို့နိုင်သည်-
+
+```text
+#include <tunables/global>
+profile container-web-restricted flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  file,
+  deny /etc/shadow r,
+  deny /proc/sysrq-trigger rwklx,
+  deny @{PROC}/kcore r,
+  deny mount,
+}
+```
+
+---
+
+### D.10.3 SELinux, MCS Isolation နှင့် Read-Only Rootfs on Rocky Linux 9/10 (10.3) <SectionRef section="D.10" />
+
+Rocky Linux 9/10, RHEL 9/10 နှင့် Fedora ပေါ်တွင် container runtime (`podman` နှင့် `CRI-O`) များကို production ချသည့်အခါ အဓိက kernel defense မှာ **<TermTooltip term="SELinux (Security-Enhanced Linux)" meaningMy="NSA မှ စတင်ပြီး Red Hat က ထိန်းသိမ်းသော label-based Mandatory Access Control LSM ဖြစ်ကာ process domain နှင့် file type + MCS categories ဖြင့် container များကို တင်းကျပ်စွာ ခွဲထုတ်ပေးသည်" sectionRef="D.10" />** ဖြစ်သည်။
+
+#### SELinux ကို အလွယ်ဆုံး နားလည်နည်း (Badge Domain + File Color Label + Room Number MCS)
+
+SELinux ကို လူအများစုက ခက်ခဲသည်ဟု ထင်၍ `setenforce 0` ဖြင့် ပိတ်ပစ်တတ်ကြသည်။ တကယ်တမ်း အခြေခံ mental model သည် အလွန်ရိုးရှင်းသည်-
+1. **Process Domain (ဝန်ထမ်းလည်ဆွဲကတ် badge):** Linux ပေါ်ရှိ process တိုင်းတွင် SELinux context (domain) တစ်ခု ရှိသည်။ Podman/CRI-O ဖြင့် run သော container process အားလုံးသည် **`container_t`** domain အောက်တွင် run သည်။
+2. **File Type (ဖိုင်ပေါ်က အရောင်တံဆိပ်):** Disk ပေါ်ရှိ ဖိုင်တိုင်း၊ directory တိုင်းတွင် SELinux file type တစ်ခု ကပ်ထားသည်။ ဥပမာ container ဖိုင်များက **`container_file_t`**၊ host `/etc` ဖိုင်များက **`etc_t`**၊ host `/var` ဖိုင်များက **`var_t`**၊ user home files များက **`user_home_t`** ဖြစ်သည်။
+3. **Policy Rule:** SELinux policy က *"`container_t` domain သည် `container_file_t` ဖိုင်များကိုသာ ဖတ်/ရေးခွင့်ရှိပြီး `etc_t` သို့မဟုတ် `user_home_t` ကို လုံးဝ ထိခွင့်မရှိ"* ဟု kernel အဆင့်မှ တင်းကျပ်စွာ ချုပ်ကိုင်ထားသည်။
+4. **MCS (Multi-Category Security) — Container အချင်းချင်း ခွဲထုတ်ခြင်း:** Container A နှင့် Container B နှစ်ခုလုံးသည် `container_t` ဖြစ်နေပါက A က B ၏ `container_file_t` ဖိုင်ကို မဖတ်မိအောင် Podman/CRI-O သည် container တစ်ခုချင်းစီကို unique **MCS category pair** တစ်ခုစီ ပေးထားသည်—ဥပမာ Container A သည် `s0:c101,c202`၊ Container B သည် `s0:c303,c404` ဖြစ်သည်။ Category မတူလျှင် kernel က ချက်ချင်း `Permission denied` (`AVC denied`) ပိတ်ချသည်။
+
+**အရေးကြီးသော စည်းမျဉ်း:** SELinux permissions သည် user ID (UID 0 / root) နှင့် လုံးဝမသက်ဆိုင်ဘဲ labels ပေါ်တွင်သာ အခြေခံသည်။ သို့သော် DAC နှင့် အတူတွဲအလုပ်လုပ်သဖြင့် action တစ်ခု အောင်မြင်ရန် **DAC နှင့် SELinux နှစ်ခုလုံး (BOTH)** က ခွင့်ပြုမှသာ အလုပ်လုပ်မည်။ Container ထဲရှိ attacker က root (`UID 0`) ရသွားပြီး host file တစ်ခုကို မတော်တဆ ရောက်သွားလျှင်ပင် SELinux label မကိုက်ပါက kernel က ချက်ချင်း တားဆီးပေးသည်။
+
+#### Rocky Linux 9/10 Bind Mount Flags: `:Z` vs `:z` နှင့် Read-Only Rootfs
+
+Rocky Linux SELinux Enforcing host ပေါ်တွင် host directory တစ်ခု (ဥပမာ `./appdata` — default type `user_home_t`) ကို container ထဲ bind mount လုပ်လိုက်လျှင် container (`container_t`) က `Permission denied` ဖြစ်နေမည်။ ဤသည်မှာ SELinux က host ဖိုင်များကို ကာကွယ်နေခြင်း ဖြစ်သည်။ ဖြေရှင်းရန် `setenforce 0` **လုံးဝ မလုပ်ရ** — Podman/Docker ၏ built-in SELinux relabeling flags ကိုသာ သုံးရမည်-
+
+| Flag | Label Result | အသုံးပြုရမည့် အခြေအနေ |
+|---|---|---|
+| **`:Z` (uppercase)** | `container_file_t:s0:cX,cY` (Private unshared MCS label) | **Container တစ်ခုတည်း** သီးသန့်သုံးမည့် volume (အလုံခြုံဆုံး default)။ အခြား container များ ဝင်ဖတ်ခွင့်မရှိ။ |
+| **`:z` (lowercase)** | `container_file_t:s0` (Shared label) | **Container ၂ ခုနှင့်အထက်** တူညီသော volume ကို မျှဝေဖတ်/ရေးရမည့် အခြေအနေ။ |
+| **`:ro`** | Read-Only mount (`:ro,Z` သို့ `:ro,z` တွဲသုံးနိုင်) | Config ဖိုင်များကို container က ဖတ်ရုံသာ ဖတ်ပြီး ပြင်ခွင့်မပေးလိုသည့်အခါ။ |
+
+ထို့အပြင် container image root filesystem ကိုယ်တိုင်ကိုလည်း **`--read-only`** ဖွင့်ထားပြီး app အတွက် ယာယီ scratch space လိုအပ်သည့် `/tmp` ကိုသာ **`--tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m`** ဖြင့် RAM-backed non-executable mount ပေးထားခြင်းဖြင့် attacker က container ထဲ malware binary ရေးချ run ခြင်းကို လုံးဝ ပိတ်ဆို့နိုင်သည်။
+
+#### Inline Commands: SELinux Status, `:Z` Relabeling နှင့် Read-Only Rootfs စစ်ဆေးခြင်း
+
+```bash
+# 1. Rocky Linux 9/10 ပေါ်တွင် SELinux Enforcing mode ရှိကြောင်း အတည်ပြုခြင်း
+getenforce
+sestatus | grep -E '^(SELinux status|Current mode|Loaded policy)'
+
+# 2. Dedicated app directory ဖန်တီးပြီး relabel မလုပ်ခင် SELinux context ကြည့်ခြင်း
+#    -lZ = long listing + SELinux security context (user:role:type:level)
+mkdir -p /var/tmp/lt_demo_appdata
+ls -ldZ /var/tmp/lt_demo_appdata
+
+# 3. Hardened Podman run: Read-only rootfs + non-exec /tmp + private SELinux :Z + drop all caps
+podman run --rm \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  -v /var/tmp/lt_demo_appdata:/data:Z \
+  registry.access.redhat.com/ubi9/ubi-minimal:9.4 \
+  sh -c 'echo ok > /data/health.txt && ls -Z /data/health.txt && touch /etc/should-fail 2>&1 || true'
+
+# 4. SELinux policy denial logs (AVC denials) ရှိမရှိ စစ်ဆေးခြင်း (Enforcing/Permissive triage)
+#    Permissive mode သည် AppArmor ၏ complain mode ကဲ့သို့ log မှတ်ပြီး မပိတ်သော်လည်း prod တွင် Enforcing သာ ထားရမည်
+sudo ausearch -m avc -ts recent 2>/dev/null | tail -n 5
+
+# 5. Cleanup
+rm -rf /var/tmp/lt_demo_appdata
+```
+
+**Expected Output (Rocky Linux 9/10 Enforcing):**
+
+```text
+Enforcing
+SELinux status:                 enabled
+Current mode:                   enforcing
+Loaded policy name:             targeted
+drwxr-xr-x. 2 user user unconfined_u:object_r:user_tmp_t:s0 /var/tmp/lt_demo_appdata
+system_u:object_r:container_file_t:s0:c214,c891 /data/health.txt
+touch: cannot touch '/etc/should-fail': Read-only file system
+```
+
+> **Static Profiles များ၏ အကန့်အသတ် (Book p. 156):** Seccomp, AppArmor နှင့် SELinux သုံးခုလုံးသည် battle-tested ဖြစ်သော်လည်း (1) app ပြောင်းတိုင်း fine-grained profile ထိန်းသိမ်းရခက်သဖြင့် လူများက ပိတ်ပစ်ချင်တတ်ကြသည်၊ (2) အရေးအကြီးဆုံးအချက်မှာ ၎င်းတို့အားလုံးသည် **shared host Linux kernel** ကို ဆက်လက်အသုံးပြုနေဆဲ ဖြစ်သည်။ ထို့ကြောင့် Linux kernel ကိုယ်တိုင်တွင် **Dirty COW (`CVE-2016-5195`)** ကဲ့သို့ memory/kernel vulnerability ရှိနေပါက ထို exploit path ကို syscall profile က မတားထားနိုင်သရွေ့ Seccomp/AppArmor/SELinux တစ်ခုတည်းဖြင့် kernel breakout ကို အပြည့်အဝ မကာကွယ်နိုင်ပါ။
+
+---
+
+### D.10.4 gVisor (`runsc`): User-Space Kernel Sandboxing (10.4) <SectionRef section="D.10" />
+
+Standard container (shared kernel) နှင့် full Virtual Machine (dedicated hardware virtualization) နှစ်ခုကြားတွင် ရှိသော အလယ်အလတ် sandboxing နည်းပညာမှာ Google ၏ open-source **<TermTooltip term="gVisor (runsc)" meaningMy="Application syscalls များကို host Linux kernel ဆီ တိုက်ရိုက်မပို့ဘဲ Go ဖြင့် ရေးသားထားသော user-space kernel (Sentry) နှင့် filesystem proxy (Gofer) တို့က ကြားဖြတ် paravirtualize လုပ်ပေးသော OCI container sandbox runtime" sectionRef="D.10" />** ဖြစ်သည်။
+
+#### gVisor ဘယ်လို အလုပ်လုပ်သလဲ? (ကိုယ်ရံတော် Sentry နှင့် စာရေး Gofer)
+
+ပုံမှန် `runc` container တွင် app က `open()`, `socket()`, `mmap()` syscalls များခေါ်လိုက်တိုင်း host Linux kernel ဆီ တိုက်ရိုက်ရောက်သွားသည်။ gVisor တွင်မူ app နှင့် host kernel ကြား၌ **user-space guest kernel** တစ်ထပ် ခံထားသည်-
+1. **Sentry (ကိုယ်ရံတော် User-Space Kernel):** Memory-safe language ဖြစ်သော **Go** ဖြင့် ရေးသားထားသည့် Sentry သည် application ၏ Linux syscalls အများစုကို ကြားဖြတ်ဖမ်းယူပြီး user-space အတွင်း၌ပင် paravirtualize လုပ်၍ ပြန်လည်အကောင်အထည်ဖော်ပေးသည်။ ထို့ကြောင့် container process သည် host kernel ဆီ တိုက်ရိုက် syscall မခေါ်နိုင်တော့ဘဲ host kernel attack surface အလွန်ကျဉ်းသွားသည်။ Sentry ကိုယ်တိုင်ကိုလည်း strict **seccomp** ဖြင့် ထပ်မံ sandbox လုပ်ထားသဖြင့် host filesystem ကို တိုက်ရိုက်ထိခွင့်မရှိပါ။
+2. **Gofer (သီးခြား Filesystem Proxy):** Sentry သည် ဖိုင်ဖတ်/ရေးရန် လိုအပ်လာသည့်အခါ host filesystem ကို ကိုယ်တိုင်မထိဘဲ သီးခြား isolated process ဖြစ်သော **Gofer** ထံ (9P / LISAFS protocol ဖြင့်) လွှဲပြောင်းတောင်းဆိုသည်။
+
+#### Host Perspective vs Container Perspective (`runsc`)
+
+gVisor သည် OCI runtime specification နှင့် ကိုက်ညီသော **`runsc`** executable ကို ပေးထားသဖြင့် `runc` အစား တိုက်ရိုက် အစားထိုးနိုင်သည် (`docker run --runtime=runsc ...` သို့မဟုတ် Kubernetes `RuntimeClass: gvisor`)။
+
+စာအုပ် (pp. 157–158) တွင် ပြထားသည့် စိတ်ဝင်စားဖွယ် လက်တွေ့အချက်မှာ host ပေါ်မှ `ps` ကြည့်လိုက်သည့်အခါ ပေါ်လာသော မြင်ကွင်း ဖြစ်သည်-
+- **Container / `runsc ps` အမြင်:** `PID 1 = sh`, `PID 2 = sleep 100` ဟု ပုံမှန်အတိုင်း မြင်ရသည်။
+- **Host OS `ps fax` အမြင်:** `runsc-gofer` နှင့် `runsc-sandbox` (Sentry) နှင့် ၎င်းအောက်ရှိ `[exe]` child threads များ (`/proc/<pid>/exe -> /usr/bin/runsc`) ကိုသာ မြင်ရပြီး **`ps -eaf | grep sleep` ရှာလျှင် ဘာမှ မတွေ့ရပါ**။ ဤအပြုအမူသည် ပုံမှန် container ထက် **Virtual Machine** နှင့် ပိုတူပြီး host ပေါ်တွင် attacker က root ရသွားလျှင်ပင် sandbox အတွင်းရှိ process memory နှင့် ကြားတွင် ပိုမိုခိုင်မာသော အကာအရံ ရှိနေသည် (သို့သော် host root သည် `runsc exec` ကိုမူ ခေါ်သုံးနိုင်သေးသည်)။
+
+#### gVisor ၏ Limitations နှင့် Performance Trade-offs
+
+- **Syscall Compatibility:** gVisor သည် Linux syscalls 100% လုံးကို မရေးထားပါ (သို့သော် language runtimes အများစုသည် fallback syscalls သုံးနိုင်၍ apps အများစု အလုပ်လုပ်ပြီး၊ ခေတ်သစ် gVisor သည် ML workloads များအတွက် **GPU/TPU** passthrough ကိုပါ support လုပ်နေပြီ ဖြစ်သည်)။
+- **Performance Overhead:** Syscalls များကို user-space Sentry တွင် ကြားဖြတ်ကိုင်တွယ်ရသဖြင့် syscall-heavy နှင့် disk I/O-heavy workloads များတွင် latency တက်နိုင်သည်။ ခေတ်သစ် gVisor သည် legacy `ptrace` platform အစား ပိုမြန်သော **`systrap`** (default) နှင့် bare-metal hosts များအတွက် **`--platform=kvm`** mode ကို ထောက်ပံ့ထားသည်။
+- **Note:** gVisor သည် syscall interception ကိုသာ ပြောင်းလဲခြင်းဖြစ်ပြီး **namespaces, cgroups နှင့် `pivot_root`** တို့ကို ဆက်လက် အသုံးပြုနေဆဲ ဖြစ်သည်။
+
+#### Inline Commands: gVisor (`runsc`) Runtime စမ်းသပ်ခြင်း နှင့် Kubernetes `RuntimeClass`
+
+```bash
+# 1. Docker တွင် gVisor (runsc) runtime ဖြင့် container run ပြီး kernel version နှိုင်းယှဉ်ကြည့်ခြင်း
+#    --runtime=runsc = ပုံမှန် runc အစား gVisor Sentry user-space kernel ကို ရွေးချယ်ခြင်း
+docker run --runtime=runsc --rm alpine:3.21 uname -a
+
+# 2. OCI bundle တစ်ခုပေါ်တွင် runsc list နှင့် runsc ps ဖြင့် sandbox processes စစ်ဆေးခြင်း
+sudo runsc list
+sudo runsc ps my-sandbox-sh
+
+# 3. Host perspective တွင် container အတွင်းက sleep process ကို ps ဖြင့် မမြင်ရကြောင်း စစ်ဆေးခြင်း
+ps fax | grep -E 'runsc-(gofer|sandbox)' | grep -v grep
+ps -eaf | grep '[s]leep 100' || echo "HIDDEN_FROM_HOST_PS (isolated inside gVisor Sentry)"
+```
+
+**Expected Output (gVisor host / simulated):**
+
+```text
+Linux 8f3a1c2d9e4b 4.4.0 #1 SMP Sun Jan 10 15:06:54 PST 2016 x86_64 Linux
+ID              PID    STATUS   BUNDLE                  OWNER
+my-sandbox-sh   32258  running  /var/tmp/alpine-bundle  root
+UID   PID  PPID  CMD
+5000  1    0     sh
+5000  2    1     sleep 100
+26170 ?  Ssl  0:00  \_ runsc-gofer --root=/var/run/runsc gofer ...
+26175 ?  Ssl  0:14  \_ runsc-sandbox --root=/var/run/runsc boot ...
+HIDDEN_FROM_HOST_PS (isolated inside gVisor Sentry)
+```
+
+> **Output မှတ်ချက်:** gVisor container ထဲတွင် `uname -a` run လိုက်ပါက host Rocky Linux 9 kernel (`5.14.0-...`) မပေါ်ဘဲ gVisor Sentry က ပြန်ပေးသော emulated kernel version (`4.4.0 ...`) ကို မြင်ရခြင်းကပင် host kernel နှင့် တိုက်ရိုက်မထိကြောင်း ချက်ချင်း သက်သေပြနေသည်။
+
+---
+
+### D.10.5 Kata Containers နှင့် Lightweight MicroVMs (10.5) <SectionRef section="D.10" />
+
+အကယ်၍ untrusted customer code (ဥပမာ multi-tenant SaaS, serverless functions, untrusted CI build runners, AI/LLM code interpreter) များကို run ရမည်ဖြစ်၍ **shared kernel ကို လုံးဝ မသုံးချင်ဘဲ hardware virtualization boundary (dedicated guest kernel)** လိုအပ်လာလျှင် မည်သို့လုပ်မည်နည်း?
+
+#### Kata Containers နှင့် Micro-VMM များ ဘာကြောင့် ~100ms အတွင်း Boot တက်နိုင်သလဲ?
+
+Chapter 5 တွင် လေ့လာခဲ့သည့်အတိုင်း traditional VM များသည် legacy BIOS, PCI bus, floppy/USB/sound controllers များကို emulate လုပ်ပြီး device enumeration လုပ်နေရသဖြင့် boot တက်ချိန် ဆယ်စက္ကန့်မှ မိနစ်အထိ ကြာမြင့်ကာ ephemeral containers များအတွက် မသင့်တော်ခဲ့ပါ။
+
+**<TermTooltip term="Kata Containers" meaningMy="OpenInfra Foundation ၏ open-source project ဖြစ်ပြီး standard OCI container images များကို container/pod တစ်ခုလျှင် သီးခြား lightweight microVM (dedicated guest Linux kernel) အတွင်း ထည့်သွင်း run ပေးသော runtime" sectionRef="D.10" />** နှင့် **<TermTooltip term="Micro-VMM (Micro Virtual Machine Monitor)" meaningMy="Container workloads များအတွက် မလိုအပ်သော legacy hardware emulation များကို ဖယ်ထုတ်ပြီး minimal virtio device model ဖြင့် ~100ms အတွင်း VM boot တက်နိုင်အောင် ဖန်တီးထားသော lightweight hypervisor (ဥပမာ Firecracker, Cloud Hypervisor)" sectionRef="D.10" />** များသည် container တစ်ခုတွင် မလိုအပ်သော device enumeration နှင့် legacy emulation အားလုံးကို ဖယ်ထုတ်ပြီး **minimal device model** နှင့် stripped guest kernel ကိုသာ သုံးသဖြင့် **~100 milliseconds** အတွင်း hardware-isolated VM တစ်လုံးကို စတင်နိုင်ကြသည်။
+
+*Container Security* (2nd Edition, pp. 159–160) တွင် မီးမောင်းထိုးပြထားသော ခေတ်သစ် micro-VMM / lightweight VM project ၄ ခုမှာ-
+
+| Project | Language / Architecture | အဓိက အားသာချက် နှင့် အသုံးပြုပုံ |
+|---|---|---|
+| **Firecracker** | **Rust** (memory-safe), KVM | AWS မှ ဖန်တီးပြီး **AWS Lambda နှင့် Fargate** တွင် scale ဖြင့် အသုံးပြုသည်။ အသေးငယ်ဆုံး attack surface နှင့် အမြန်ဆုံး startup time (~100ms)။ |
+| **Cloud Hypervisor** | **Rust**, KVM / MSHV | ပိုမိုရှုပ်ထွေးသော workloads များ—**nested virtualization, Windows guest OS, GPU passthrough**—ကို support လုပ်သည်။ |
+| **Edera** | **Rust** (Xen-based hypervisor rewrite) | Conventional containers ထက် ပိုခိုင်မာသော lightweight VM-like **"zones"** များဖြင့် security-first container isolation ပေးသည်။ |
+| **Apple Containerization** | **Swift** (open-source macOS hypervisor) | macOS ပေါ်တွင် shared Linux VM တစ်လုံးတည်းထဲ containers အားလုံး စုမထည့်ဘဲ container တစ်ခုချင်းစီကို ကိုယ်ပိုင် lightweight Linux VM ဖြင့် run ပေးသည်။ |
+
+#### Security Win နှင့် Operational Trade-offs (အထူးသတိပြုရမည့် eBPF Visibility)
+
+- **Security Win:** Container တစ်ခုချင်းစီတွင် **ကိုယ်ပိုင် guest kernel** ရှိသဖြင့် attacker သည် guest kernel ကို 0-day ဖြင့် ဖောက်နိုင်လျှင်ပင် host ဆီ ရောက်ရန် ပိုမိုခက်ခဲသော **virtualization / hypervisor escape** ကို ထပ်မံကျော်ဖြတ်ရမည်။
+- **Operational Trade-offs:**
+  1. **Memory & CPU Overhead:** VM တိုင်းအတွက် guest kernel + micro-VMM memory overhead ရှိသဖြင့် trusted internal single-tenant workloads များတွင် မလိုအပ်ဘဲ resource ကုန်ကျနိုင်သည်။ Shared volumes နှင့် GPU features များတွင်လည်း ကန့်သတ်ချက် ရှိနိုင်သည်။
+  2. **Host-Level eBPF Visibility Loss (Book p. 160):** Shared host kernel မရှိတော့သဖြင့် host kernel ပေါ်တွင် တပ်ထားသော **eBPF observability နှင့် runtime security tools (Falco, Tetragon, Cilium eBPF)** များသည် microVM အတွင်းရှိ container processes များကို တိုက်ရိုက် မမြင်နိုင်တော့ပါ။ Monitoring/security လိုအပ်လျှင် VM/pod တစ်ခုချင်းစီထဲတွင် agent/sidecar ထည့်ရသည့် ပုံစံသို့ ပြန်ရောက်သွားနိုင်သည်။
+
+#### Inline Commands: KVM Virtualization Readiness နှင့် Kubernetes `RuntimeClass` Configuration
+
+Kata Containers / Firecracker microVMs များ run ရန် host တွင် hardware virtualization (`/dev/kvm`) ရှိရမည်။ Rocky Linux 9/10 host ပေါ်တွင် စစ်ဆေးပုံနှင့် Kubernetes `RuntimeClass` သတ်မှတ်ပုံမှာ အောက်ပါအတိုင်း ဖြစ်သည်-
+
+```bash
+# 1. Host CPU တွင် Intel VT-x (vmx) သို့ AMD-V (svm) နှင့် /dev/kvm ရှိမရှိ စစ်ဆေးခြင်း
+grep -cE '(vmx|svm)' /proc/cpuinfo
+ls -l /dev/kvm 2>/dev/null || echo "No /dev/kvm (bare-metal or nested virt required for Kata/Firecracker)"
+
+# 2. Kata Containers / Firecracker သို့ gVisor အတွက် Kubernetes RuntimeClass ဥပမာ
+cat <<'EOF' > /var/tmp/lt_runtimeclass_demo.yaml
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: kata-fc
+handler: kata-fc
+overhead:
+  podFixed:
+    memory: "160Mi"
+    cpu: "250m"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: untrusted-code-runner
+spec:
+  runtimeClassName: kata-fc
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: runner
+      image: registry.example.internal/code-runner@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+EOF
+grep -E 'runtimeClassName|handler|readOnlyRootFilesystem' /var/tmp/lt_runtimeclass_demo.yaml
+rm -f /var/tmp/lt_runtimeclass_demo.yaml
+```
+
+**Expected Output:**
+
+```text
+handler: kata-fc
+  runtimeClassName: kata-fc
+        readOnlyRootFilesystem: true
+```
+
+---
+
+### D.10.6 Unikernels နှင့် Isolation Strategy ရွေးချယ်ခြင်း (10.6) <SectionRef section="D.10" />
+
+MicroVMs များသည် Linux guest OS ကို အတတ်နိုင်ဆုံး ချုံ့ထားသော်လည်း general-purpose OS တစ်ခု ဖြစ်နေဆဲဖြစ်သည်။ ထိုထက်ပင် ပိုမိုအစွန်းရောက်စွာ attack surface ကို ချုံ့ချလိုက်သော နည်းပညာမှာ **<TermTooltip term="Unikernel" meaningMy="Application code နှင့် ၎င်းတကယ်လိုအပ်သော OS library components (library OS) အနည်းငယ်ကိုသာ single-address-space machine image တစ်ခုတည်းအဖြစ် ပေါင်းစပ် compile လုပ်ပြီး hypervisor ပေါ် တိုက်ရိုက် boot တက်စေသော နည်းပညာ" sectionRef="D.10" />** ဖြစ်သည်။
+
+#### Unikernel Mental Model (စူပါမားကတ် vs တစ်ဟင်းစာ ချက်ပြုတ်ကိရိယာ)
+
+General-purpose VM OS တစ်ခုသည် ဟင်းတစ်ခွက်ချက်ရန် မီးဖိုချောင်ပစ္စည်း ၁၀၀၀ လုံးပါသော စူပါမားကတ်ကြီးတစ်ခုလုံးကို သယ်သွားခြင်းနှင့် တူသည်။ **Unikernel** သည် ထိုဟင်းတစ်ခွက်ချက်ရန် တကယ်လိုအပ်သော ဒယ်အိုးတစ်လုံး၊ ဇွန်းတစ်ချောင်းနှင့် ပါဝင်ပစ္စည်းကိုသာ တစ်သားတည်း ပေါင်းစပ် compile လုပ်ထားသည့် single-purpose machine image ဖြစ်သည်။
+- Hypervisor ပေါ်တွင် တိုက်ရိုက် boot တက်နိုင်သဖြင့် **VM-level hardware isolation** နှင့် **Firecracker ကဲ့သို့ မြန်ဆန်သော startup time** ရရှိသည်။
+- Shell (`/bin/sh`), package managers, မသုံးသော kernel drivers နှင့် unused syscalls များ လုံးဝ မပါဝင်တော့သဖြင့် attack surface အလွန်သေးငယ်သည်။
+- **IBM Nabla (historical milestone):** လက်ရှိတွင် inactive နီးပါးဖြစ်နေသော်လည်း container world တွင် unikernel concept ကို စမ်းသပ်ခဲ့သည့် ထင်ရှားသော project ဖြစ်သည်။ Nabla containers များသည် application syscalls အားလုံးကို unikernel library OS ထဲတွင် ကိုင်တွယ်ပြီး host Linux kernel ဆီသို့ seccomp profile ဖြင့် ကန့်သတ်ထားသော **syscalls ၇ ခုတည်း (just 7 system calls)** ကိုသာ ခေါ်ဆိုခွင့်ပေးခဲ့သည်။
+- **Unikraft (Linux Foundation):** ခေတ်သစ် cloud applications များအတွက် active ဖြစ်နေသော open-source unikernel ecosystem ဖြစ်သည်။
+- **ကန့်သတ်ချက်:** Unikernels များသည် standard OCI containers များ မဟုတ်ဘဲ application တိုင်းကို unikernel image အဖြစ် သီးသန့် compile/build လုပ်ရသဖြင့် general enterprise workloads များတွင် တွေ့ရနည်းသေးသည်။
+
+#### Isolation Tier ရွေးချယ်မှု Decision Matrix
+
+မည်သည့် isolation နည်းပညာကို ရွေးမည်ဆိုသည်မှာ သင့် workload ၏ **risk profile (trust boundary)**၊ performance budget နှင့် cloud/platform support ပေါ် မူတည်သည်-
+
+| Isolation Tier | Kernel Boundary | Attack Surface | Performance & Ops Cost | အသင့်တော်ဆုံး Workload |
+|---|---|---|---|---|
+| **`runc`/`crun` + Default Seccomp + SELinux (`:Z`) + `--read-only`** | Shared host kernel | Medium-Low (filtered syscalls + MAC) | Near-native; full host eBPF observability | Trusted single-tenant internal microservices (baseline for ALL containers) |
+| **gVisor (`runsc` Sentry + Gofer)** | User-space Go kernel (intercepted syscalls) | Very Low host kernel exposure | Moderate syscall/I/O overhead; partial syscall gaps | Semi-trusted SaaS, untrusted file/image parsers, GKE Sandbox |
+| **Kata Containers / Firecracker / Cloud Hypervisor** | Dedicated guest Linux kernel per VM/pod | Minimal (needs hypervisor escape) | Higher RAM/CPU overhead; loses host-level eBPF visibility | Untrusted multi-tenant code, serverless, CI build runners, AI/LLM code sandboxes |
+| **Unikernels (Unikraft / Nabla)** | Dedicated minimal library OS on hypervisor | Ultra-minimal (e.g., Nabla 7 syscalls) | Requires custom app build/recompilation; hard to debug | Specialized edge/network appliances & ultra-low-latency single-purpose services |
+
+> **Dynamic Sandboxing (Chapter 15 Preview):** Static profiles (Seccomp/AppArmor/SELinux) များသည် container start လုပ်ချိန်တွင် တစ်ခါတည်း ပိတ်သတ်မှတ်ရသော်လည်း Chapter 15 တွင် လေ့လာမည့် **eBPF runtime security tools (Falco, Tetragon)** များသည် running container များပေါ်တွင် dynamic policy update နှင့် real-time behavioral enforcement ကို တွဲဖက်ပေးနိုင်သည်။
+
+#### Inline Command: Container Isolation Posture Unified Audit
+
+```bash
+# Container တစ်ခု၏ Isolation Controls ၅ ချက် (Runtime, Seccomp/SecurityOpt, SELinux/AppArmor, ReadOnly, CapDrop) ကို တစ်ကြိမ်တည်း စစ်ဆေးခြင်း
+podman inspect my-api-prod --format \
+  'Runtime={{.OCIRuntime}} ReadOnly={{.HostConfig.ReadonlyRootfs}} CapDrop={{.HostConfig.CapDrop}} SecOpt={{.HostConfig.SecurityOpt}} MountLabel={{.MountLabel}}' \
+  2>/dev/null || echo "Simulated: Runtime=crun ReadOnly=true CapDrop=[ALL] SecOpt=[no-new-privileges:true seccomp=/etc/seccomp/web.json] MountLabel=system_u:object_r:container_file_t:s0:c101,c202"
+```
+
+**Expected Output:**
+
+```text
+Simulated: Runtime=crun ReadOnly=true CapDrop=[ALL] SecOpt=[no-new-privileges:true seccomp=/etc/seccomp/web.json] MountLabel=system_u:object_r:container_file_t:s0:c101,c202
+```
+
+---
+
+### D.10.7 Container Isolation Security & Pitfalls (Production Hardening) <SectionRef section="D.10" />
+
+Seccomp, AppArmor, SELinux နှင့် sandboxed runtimes များ တပ်ဆင်ထားပါလျက်နှင့် လက်တွေ့ production incident များ ဖြစ်ပွားရသည့် အန္တရာယ်အကြီးဆုံး misconfiguration ၄ ခုနှင့် ၎င်းတို့ကို ပိတ်ဆို့စစ်ဆေးရမည့် နည်းလမ်းများမှာ အောက်ပါအတိုင်း ဖြစ်သည်-
+
+<Warning title="Pitfall 1: Disabling Seccomp or LSM (seccomp=unconfined, label=disable, setenforce 0) to Silence Errors">
+Container app တစ်ခု `EPERM` သို့မဟုတ် `Permission denied` တက်လာသောအခါ root cause မရှာဘဲ `--security-opt seccomp=unconfined`, `--security-opt label=disable`, `--security-opt apparmor=unconfined` သို့မဟုတ် host ပေါ်တွင် `setenforce 0` run လိုက်ခြင်းသည် container ၏ kernel-level defense အားလုံးကို တစ်ချက်တည်း ဖြုတ်ချပစ်ခြင်း ဖြစ်သည်။ ထိုအခါ compromised app သည် `keyctl`, `ptrace`, `clock_settime` နှင့် host files များကို ထိခိုက်နိုင်သွားသည်။
+</Warning>
+
+- **Secure Default Fix:** Seccomp ကို အမြဲ `RuntimeDefault` (သို့မဟုတ် tested `SCMP_ACT_ERRNO` allowlist) ထားပြီး Rocky Linux တွင် SELinux ကို `Enforcing` အမြဲထားပါ။ Error တက်ပါက `ausearch -m avc -ts recent` သို့မဟုတ် `strace` ဖြင့် မည်သည့် syscall/label တစ်ခုတည်း လိုအပ်သည်ကို တိကျစွာ ရှာဖွေ၍ ထိုတစ်ခုကိုသာ ခွင့်ပြုပါ။
+- **Negative Verification Test:** `grep -E 'seccomp=unconfined|label=disable|apparmor=unconfined' compose.yaml` သည် match `0` ခု ဖြစ်ရမည်ဖြစ်ပြီး၊ container ထဲမှ forbidden syscall ခေါ်ကြည့်လျှင် `EPERM` ပြန်ရမည်။
+
+<Warning title="Pitfall 2: Applying SELinux :Z or :z to Host System Directories (/etc, /var, /home, /usr)">
+Rocky Linux 9/10 တွင် `podman run -v /etc:/host-etc:Z` သို့မဟုတ် `-v /home:/data:Z` ဟု မှားရိုက်လိုက်ပါက runtime သည် host OS ၏ `/etc` သို့မဟုတ် `/home` တစ်ခုလုံးကို `container_file_t` အဖြစ် recursively relabel လုပ်ပစ်မည်။ ရလဒ်အနေဖြင့် host ပေါ်ရှိ `sshd`, `systemd`, `sudo` ကဲ့သို့ critical daemons များ ဖိုင်ဖတ်မရတော့ဘဲ **host OS တစ်ခုလုံး ပျက်စီး (lockout) သွားနိုင်** သလို container က host system files များကို ဝင်ခွင့်ပါ ရသွားမည်။
+</Warning>
+
+- **Secure Default Fix:** `:Z` နှင့် `:z` ကို **container အတွက် သီးသန့်ဖန်တီးထားသော subdirectory** (ဥပမာ `/srv/app/data:/data:Z` သို့မဟုတ် named volume) ပေါ်တွင်သာ သုံးပါ။ Single-container private data အတွက် `:Z`၊ multi-container shared volume အတွက် `:z` ကို ခွဲခြားသုံးပြီး read-only configs များအတွက် `:ro,Z` ထည့်ပါ။
+
+<Warning title="Pitfall 3: Writable Root Filesystem & Executable /tmp tmpfs">
+Seccomp နှင့် SELinux ဖွင့်ထားသည့်တိုင် container rootfs သည် writable ဖြစ်နေပြီး `/tmp` တွင် execution ခွင့်ပြုထားပါက web app RCE vulnerability တစ်ခုတည်းဖြင့် attacker သည် `/tmp/payload` သို့ stage-2 malware binary ရေးချ၍ `chmod +x && /tmp/payload` run သွားနိုင်သည်။
+</Warning>
+
+- **Secure Default Fix:** Production containers အားလုံးတွင် `--read-only` rootfs နှင့် `--tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m` (Compose တွင် `read_only: true` + `tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m"]`) ကို default သတ်မှတ်ပါ။
+- **Negative Verification Test:** Container အတွင်း `touch /usr/local/probe` run ကြည့်လျှင် `Read-only file system` ဖြစ်ရမည်ဖြစ်ပြီး `/tmp/test.sh` ကို တိုက်ရိုက် execute လုပ်ကြည့်လျှင် `Permission denied` (`noexec`) ဖြစ်ရမည်။
+
+<Warning title="Pitfall 4: Running Untrusted Multi-Tenant Code on Shared-Kernel runc Only">
+Customer-submitted Python/JS scripts, untrusted CI builds သို့မဟုတ် LLM-generated code များကို `runc` + Seccomp/SELinux တစ်ခုတည်းဖြင့် multi-tenant node ပေါ်တွင် တွဲ run ခြင်းသည် shared Linux kernel vulnerability (Dirty COW, `io_uring`, netfilter CVEs) တစ်ခုတည်းဖြင့် tenant အားလုံးနှင့် host root ကို ပေါက်ထွက်သွားစေနိုင်သည်။
+</Warning>
+
+- **Secure Default Fix:** Untrusted multi-tenant workloads များကို Kubernetes `RuntimeClass` ဖြင့် **gVisor (`runsc`)** သို့မဟုတ် **Kata Containers / Firecracker microVM (`kata-fc`)** သီးခြား node pool ပေါ်တွင် isolate လုပ်၍ run ပါ။
+
+#### Inline Hardening Audit & Negative Verification Command
+
+```bash
+# 1. Compose / Podman manifests ထဲတွင် dangerous isolation disable flags & host :Z mounts စစ်ဆေးခြင်း
+grep -nE '(seccomp=unconfined|label=disable|apparmor=unconfined|/(etc|var|usr|home|root):[^ ]*:[Zz])' compose.yaml \
+  && echo "INSECURE_ISOLATION_CONFIG_FOUND" \
+  || echo "ISOLATION_CONFIG_CLEAN"
+
+# 2. Hardened container runtime negative test (Read-only rootfs + noexec /tmp နှစ်ခုလုံး တကယ်ပိတ်ကြောင်း စစ်ဆေးခြင်း)
+podman run --rm \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  registry.access.redhat.com/ubi9/ubi-minimal:9.4 \
+  sh -c 'touch /probe 2>&1 || true; printf "#!/bin/sh\necho PWNED\n" > /tmp/p.sh; chmod +x /tmp/p.sh; /tmp/p.sh 2>&1 || echo "NOEXEC_BLOCKED_OK"'
+```
+
+**Expected Output:**
+
+```text
+ISOLATION_CONFIG_CLEAN
+touch: cannot touch '/probe': Read-only file system
+sh: /tmp/p.sh: Permission denied
+NOEXEC_BLOCKED_OK
+```
+
+---
+
+## Module D.10 Summary (What to Keep)
+
+- **Sandboxing & Seccomp-BPF (10.1):** Namespaces သည် visibility ကို ခွဲထုတ်ပြီး Seccomp-BPF သည် process တစ်ခုချင်းစီ ခေါ်ခွင့်ရှိသော syscalls များကို ကန့်သတ်သည်။ Moby/Docker default seccomp profile (`RuntimeDefault`) သည် `clock_settime`, `init_module`, `keyctl` အပါအဝင် dangerous syscalls 40+ ကို ပိတ်ထားပြီး custom allowlist profiles များကို kernel/glibc upgrade တိုင်း new syscalls (`clone3`, `rseq`) အတွက် ပြန်စစ်ရသည်။
+- **AppArmor Path-Based MAC (10.2):** Linux Security Modules (LSMs) သည် container root ပင် မကျော်နိုင်သော Mandatory Access Control (MAC) ကို အကောင်အထည်ဖော်သည်။ AppArmor သည် Debian/Ubuntu hosts များတွင် `complain` → `enforce` workflow နှင့် `docker-default` profile ဖြင့် file paths နှင့် capabilities ကို ကန့်သတ်သည်။
+- **SELinux MCS & Read-Only Rootfs on Rocky Linux 9/10 (10.3):** Rocky Linux 9/10 ၏ default LSM မှာ **SELinux** (`Enforcing`) ဖြစ်ပြီး `container_t` domain, `container_file_t` type နှင့် MCS categories (`s0:cX,cY`) ဖြင့် container အချင်းချင်းကိုပါ ခွဲထုတ်သည်။ Dedicated app directory များပေါ်တွင်သာ `:Z` (private) သို့ `:z` (shared) သုံးပါ (host `/etc`, `/var`, `/home` ပေါ် ဘယ်တော့မှ မသုံးပါနှင့်)။ `--read-only --tmpfs /tmp:rw,noexec,nosuid,nodev` ဖြင့် runtime write/exec path ကို ပိတ်ပါ။
+- **gVisor (`runsc`) User-Space Kernel (10.4):** Seccomp/LSM များသည် shared host kernel CVEs (Dirty COW စသည်) ကို အပြည့်မတားနိုင်ပါ။ gVisor သည် **Sentry** (user-space kernel) နှင့် **Gofer** (filesystem proxy) တို့ဖြင့် syscalls များကို ကြားဖြတ် paravirtualize လုပ်ပြီး host `ps` မှ container processes များကို ဖုံးကွယ်ပေးကာ VM နီးပါး isolation ပေးသည်။
+- **Kata Containers, MicroVMs & Unikernels (10.5–10.6):** Untrusted multi-tenant code များအတွက် Kata Containers + minimal device model micro-VMMs (**Firecracker, Cloud Hypervisor, Edera, Apple Containerization**) သည် ~100ms startup ဖြင့် dedicated guest kernel boundary ပေးသည် (host eBPF visibility loss နှင့် resource overhead ကို ချိန်ဆရမည်)။ **Unikernels** (IBM Nabla 7 syscalls, Unikraft) သည် app နှင့် library OS ကို တစ်ခုတည်း compile လုပ်သည့် အစွန်းရောက် attack-surface reduction နည်းလမ်းဖြစ်သည်။
