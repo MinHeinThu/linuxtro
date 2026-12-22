@@ -1,1 +1,188 @@
-[]
+[
+  {
+    "id": "trace.d4.host-ns-baseline",
+    "command": "lsns -p $$ && readlink /proc/$$/ns/*",
+    "sectionRef": "D.4.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `lsns -p $$` နှင့် `readlink /proc/$$/ns/*` ကို run ၍ လက်ရှိ process ၏ PID (`$$`) ကို argument အဖြစ် ပေးပို့သည်။",
+        "whyMy": "Linux တွင် process တိုင်းသည် namespace အမျိုးအစား ၈ မျိုး (`uts`, `pid`, `mnt`, `net`, `user`, `ipc`, `cgroup`, `time`) တစ်ခုစီ၏ namespace တစ်ခုတည်းထဲတွင် အမြဲရှိနေသည်။",
+        "evidence": "lsns -p $$ lists 8 namespace entries for the current shell",
+        "verifyWith": "lsns -p $$",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`readlink` သည် procfs pseudo-filesystem ရှိ `/proc/<pid>/ns/*` symbolic links များကို `readlinkat()` syscall ဖြင့် ဖတ်ယူသည်။",
+        "whyMy": "Kernel သည် namespace object တစ်ခုချင်းစီကို `nsfs` အတွင်း unique inode နံပါတ် (`type:[inode]`) ဖြင့် ဖော်ပြပေးသဖြင့် process ၂ ခု namespace တူ/မတူကို inode ID ယှဉ်၍ တိကျစွာ စစ်ဆေးနိုင်သည်။",
+        "evidence": "user=user:[4026531837], time=time:[4026531834] (8 lines saved)",
+        "verifyWith": "readlink /proc/$$/ns/*",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel task struct ၏ `nsproxy` နှင့် `cred->user_ns` pointers များမှ လက်ရှိ host baseline namespace IDs ၈ ခုကို ပြန်ထုတ်ပေးသည်။",
+        "whyMy": "Host baseline inode IDs များကို သိမ်းထားမှသာ နောက်တစ်ဆင့်တွင် ဖန်တီးမည့် isolated container/sandbox သည် host namespace နှင့် အမှန်တကယ် ကွဲထွက်သွားကြောင်း သက်သေပြနိုင်မည်။",
+        "evidence": "HOST_NS_BASELINE_OK",
+        "verifyWith": "cat /var/tmp/lt_docker_d4_build/host-ns.txt",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d4.unshare-sandbox",
+    "command": "unshare --user --map-root-user --uts --pid --fork --mount-proc --ipc sh -c '...'",
+    "sectionRef": "D.4.2",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`unshare` သည် `unshare(CLONE_NEWUSER | CLONE_NEWUTS | CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWIPC)` ခေါ်ပြီး `/proc/self/uid_map` ထဲသို့ `0 <host_uid> 1` ရေးထည့်ကာ child `sh` ကို `clone()`/`fork()` လုပ်သည်။",
+        "whyMy": "`--fork` ပါဝင်မှသာ child `sh` ကိုယ်တိုင်က PID namespace အသစ်၏ PID 1 ဖြစ်လာပြီး `Cannot fork` error မဖြစ်ဘဲ child commands များ ဆက် run နိုင်မည်။",
+        "evidence": "INNER_PID=1, INNER_UID=0",
+        "verifyWith": "unshare --user --map-root-user --pid --fork --mount-proc sh -c 'echo $$ && id'",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`--mount-proc` ကြောင့် `unshare` သည် private mount namespace အတွင်း `/proc` ကို `mount(\"proc\", \"/proc\", \"proc\", ...)` ဖြင့် အသစ်ပြန် mount ပေးသည်။",
+        "whyMy": "`ps` သည် `/proc` ထဲရှိ PID directories များကို ဖတ်သဖြင့် သီးခြား `/proc` မmount ဘဲ PID namespace တစ်ခုတည်းသာ ဖန်တီးပါက host processes အားလုံးကို ဆက်မြင်နေမည်။",
+        "evidence": "ps -eo pid,comm shows only PID 1 (sh) and ps",
+        "verifyWith": "unshare --user --map-root-user --pid --fork --mount-proc ps -eo pid,comm",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "UTS namespace အသစ်အတွင်း `sethostname(\"sandbox-d4\")` သည် ထို UTS struct ကိုသာ ပြောင်းလဲပြီး host UTS namespace ကို မထိခိုက်စေဘဲ `uts`/`pid` inode IDs များ ကွဲပြားသွားသည်။",
+        "whyMy": "Namespaces များသည် kernel memory အတွင်း resource views များကို ခွဲထုတ်ပေးသော်လည်း process သည် host kernel တစ်ခုတည်းပေါ်တွင် ဆက် run နေသည်။",
+        "evidence": "INNER_HOST=sandbox-d4, host hostname unchanged -> ISOLATED_NS_VERIFIED",
+        "verifyWith": "diff -u /var/tmp/lt_docker_d4_build/host-ns.txt /var/tmp/lt_docker_d4_build/isolated-ns.txt",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d4.userns-oci-hardening",
+    "command": "Write OCI config.json (user NS + uidMappings) & negative test cat /etc/shadow inside userns",
+    "sectionRef": "D.4.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`/etc/subuid` & `/etc/subgid` subordinate ID ranges ကို စစ်ဆေးပြီး OCI `config.json` ထဲတွင် 7 isolated namespaces နှင့် `containerID: 0 -> hostID: 100000` (`size: 65536`) mapping ကို သတ်မှတ်သည်။",
+        "whyMy": "Rootless Podman နှင့် OCI runtimes များသည် `uidMappings`/`gidMappings` ဖြင့် container UID 0 ကို host unprivileged UID အပိုင်းအခြားဆီ map လုပ်ခြင်းဖြင့် host root takeover ကို ကာကွယ်သည်။",
+        "evidence": "bundle/config.json includes user namespace + hostID 100000 mapping",
+        "verifyWith": "cat /var/tmp/lt_docker_d4_build/bundle/config.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`unshare --user --map-root-user` အတွင်း `uid=0(root)` ဖြစ်နေသော shell က host `/etc/shadow` ကို `openat(\"/etc/shadow\", O_RDONLY)` ဖြင့် ဖွင့်ရန် ကြိုးစားသည်။",
+        "whyMy": "Negative test ဖြင့် user-namespace root သည် host ပေါ်ရှိ root-only resources များအပေါ် အာဏာမရှိကြောင်း လက်တွေ့သက်သေပြရန် ဖြစ်သည်။",
+        "evidence": "INNER_UID=0 HOST_MAPPED_UID>=1000 -> openat(/etc/shadow) = -1 EACCES",
+        "verifyWith": "unshare --user --map-root-user sh -c 'id && cat /proc/self/uid_map'",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Linux kernel (5.8+ namespace-root semantics) သည် `/etc/shadow` ၏ inode owner ဖြစ်သော initial user namespace ၏ UID 0 နှင့် caller ၏ mapped host UID (`>= 1000`) ကို စစ်ဆေးပြီး `EACCES` ဖြင့် ချက်ချင်း ပိတ်ဆို့သည်။",
+        "whyMy": "User Namespace capabilities များသည် ထို user namespace အတွင်းရှိ resources များအပေါ်၌သာ အကျုံးဝင်ပြီး host root-owned ဖိုင်များအပေါ် အာဏာမသက်ရောက်ပါ။",
+        "evidence": "SHADOW_BLOCKED_EACCES -> USERNS_HARDENING_NEGATIVE_PASS",
+        "verifyWith": "unshare --user --map-root-user cat /etc/shadow",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d4.mount-oci-teardown",
+    "command": "unshare --user --map-root-user --mount mount --bind src dst && validate OCI config.json && rm -rf sandbox",
+    "sectionRef": "D.4.3",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "Private Mount Namespace အတွင်း `mount(src, dst, NULL, MS_BIND, NULL)` syscall ဖြင့် directory ကို bind mount လုပ်သည်။",
+        "whyMy": "`docker run -v` / `podman run -v` သည် container ၏ Mount Namespace အတွင်း ဤ bind-mount ယန္တရားဖြင့်သာ host directory ကို ချိတ်ဆက်ပေးသည်။",
+        "evidence": "probe.txt visible inside Mount NS, 0 files visible in dst on host",
+        "verifyWith": "findmnt -n /var/tmp/lt_docker_d4_build/dst",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Child process exit ဖြစ်သွားသည်နှင့် kernel VFS သည် private Mount Namespace နှင့် ၎င်းအတွင်းရှိ bind mount ကို အလိုအလျောက် tear down လုပ်ပစ်သဖြင့် host mount table သန့်ရှင်းကျန်ရစ်သည်။",
+        "whyMy": "Production runtimes များသည် ဤ Mount Namespace ကို `pivot_root` နှင့် တွဲသုံး၍ host old root ကို လုံးဝဖြုတ်ချခြင်းဖြင့် `chroot` ထက် ခိုင်မာသော filesystem isolation ရရှိသည်။",
+        "evidence": "ls -A dst on host returns 0",
+        "verifyWith": "ls -A /var/tmp/lt_docker_d4_build/dst",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Python validator သည် OCI `config.json` တွင် 7 isolated namespaces (zero `path`, zero `time`) နှင့် non-zero `hostID` mappings မှန်ကန်ကြောင်း စစ်ဆေးပြီး `/var/tmp/lt_docker_d4_build` ကို clean teardown လုပ်သည်။",
+        "whyMy": "Automated spec invariant checks များသည် CI/CD တွင် host-namespace leak နှင့် root-to-root UID mapping misconfigurations များကို deploy မတိုင်မီ တားဆီးပေးသည်။",
+        "evidence": "OCI_SPEC_OK -> D4_BUILD_VERIFIED_AND_CLEANED",
+        "verifyWith": "test ! -d /var/tmp/lt_docker_d4_build",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d4.incident-ns-leak",
+    "command": "Remove host pid/net/ipc from compose.yaml + fix OCI config.json pid path & uidMappings + capture userns proof",
+    "sectionRef": "D.4.8",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`compose.yaml` မှ `network_mode: \"host\"`, `pid: \"host\"`, နှင့် `ipc: \"host\"` ကို ဖယ်ရှားပြီး isolated `app_net` bridge နှင့် `127.0.0.1:8080:8080` localhost port binding သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Host network/PID/IPC namespace sharing သည် container ၏ isolation နံရံများကို ဖြိုချပြီး host loopback services, host processes, နှင့် shared memory ကို exposure ဖြစ်စေသည်။",
+        "evidence": "compose.yaml enforces isolated namespaces + non-root 10001 + cap_drop ALL + no-new-privileges",
+        "verifyWith": "cat /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "OCI `bundle/config.json` မှ `\"path\": \"/proc/1/ns/pid\"` ကို ဖယ်ရှားပြီး `{\"type\": \"user\"}` ထည့်ကာ `uidMappings`/`gidMappings` ကို `hostID: 100000`, `size: 65536` သို့ remap လုပ်သည်။",
+        "whyMy": "OCI spec တွင် `path` မပါမှ runtime က namespace အသစ်ဖန်တီးပြီး `hostID >= 1000` ဖြစ်မှ container UID 0 သည် host root မဟုတ်တော့ဘဲ unprivileged UID ဖြစ်သွားမည်။",
+        "evidence": "7 isolated namespaces (no path) + containerID 0 -> hostID 100000",
+        "verifyWith": "cat /var/tmp/lt_docker_d4_inc1/bundle/config.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`unshare --user --map-root-user` ဖြင့် live kernel `uid_map` သက်သေကို `audit/isolation-proof.txt` ထဲ သိမ်းဆည်းပြီး read-only verifier က fault ၃ ခုလုံး ပြေလည်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Config ဖိုင်ပြင်ရုံသာမက kernel-level `uid_map` evidence ပါ မှတ်တမ်းတင်ထားခြင်းဖြင့် incident remediation ကို audit-ready ဖြစ်စေသည်။",
+        "evidence": "uid=0(root) mapped to host UID >= 1000 -> INCIDENT_D4_1_RESOLVED",
+        "verifyWith": "cat /var/tmp/lt_docker_d4_inc1/audit/isolation-proof.txt",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d4.incident-unshare-proc",
+    "command": "Fix bin/run-isolated.sh (--fork --mount-proc --ipc) + subuid.conf (100000:65536) + ns-policy.env",
+    "sectionRef": "D.4.2",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`bin/run-isolated.sh` တွင် `--fork`, `--mount-proc`, နှင့် `--ipc` flags များ ဖြည့်စွက်လိုက်သဖြင့် kernel သည် child `sh` ကို PID 1 အဖြစ် fork လုပ်ပြီး private `/proc` ကို mount ပေးသည်။",
+        "whyMy": "`--fork` မပါလျှင် ပထမ child command exit ဖြစ်သည်နှင့် `Cannot fork` ဖြစ်ပြီး `--mount-proc` မပါလျှင် `ps` သည် host `/proc` မှ host PIDs အားလုံးကို ဆက်ပြနေမည်။",
+        "evidence": "PID=1 HOST=worker-isolated PROCS<=4 -> NS_SANDBOX_OK",
+        "verifyWith": "/var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`config/ns-policy.env` တွင် `USE_CHROOT_ONLY=false`, `SHARE_HOST_NET=false`, `ENABLE_TIME_NS=false` သတ်မှတ်၍ `pivot_root` + Mount NS isolation နှင့် distributed clock consistency ကို enforce လုပ်သည်။",
+        "whyMy": "`chroot` တစ်ခုတည်းသည် host old root mount ကို မဖြုတ်ချနိုင်၍ `pivot_root` လိုအပ်ပြီး Time NS သည် log/metric skew နှင့် timestamp obfuscation အန္တရာယ်ကြောင့် default ပိတ်ထားရသည်။",
+        "evidence": "SHARE_HOST_NET=false, USE_CHROOT_ONLY=false, ENABLE_TIME_NS=false",
+        "verifyWith": "cat /var/tmp/lt_docker_d4_inc2/config/ns-policy.env",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`config/subuid.conf` ကို host root UID 0 နှင့် မထပ်သော `appuser:100000:65536` သို့ ပြောင်းလဲပြီး live execution ဖြင့် end-state အားလုံးကို အတည်ပြုသည်။",
+        "whyMy": "Subordinate UID range သည် host UID 0 သို့မဟုတ် အခြား real host users များနှင့် ဘယ်တော့မှ မထပ်စေရပါ — သို့မှသာ rootless container UIDs များသည် host ပေါ်၌ အပြည့်အဝ unprivileged ဖြစ်မည်။",
+        "evidence": "INCIDENT_D4_2_RESOLVED",
+        "verifyWith": "cat /var/tmp/lt_docker_d4_inc2/config/subuid.conf",
+        "beyondBook": false
+      }
+    ]
+  }
+]

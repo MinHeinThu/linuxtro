@@ -1,1 +1,324 @@
-[]
+[
+  {
+    "id": "LD.4.1",
+    "titleMy": "Part 1 (Hands-On Build): Inspect 8 Linux Namespaces, Build an Unprivileged `unshare` Sandbox & Harden OCI `config.json`",
+    "kind": "guided-build",
+    "scenarioMy": "Rocky Linux 9/10 ပေါ်တွင် root (`sudo`) မလိုဘဲ isolated `/var/tmp/lt_docker_d4_build` sandbox ထဲ၌ Linux container isolation workflow ၄ ဆင့်ကို အစမှအဆုံး ဆက်တိုက်တည်ဆောက်စစ်ဆေးမည် — (1) `readlink /proc/$$/ns/*` နှင့် `lsns -p $$` ဖြင့် host process ၏ Linux namespaces ၈ မျိုးလုံး baseline inode IDs များကို မှတ်တမ်းတင်ခြင်း၊ (2) `unshare --user --map-root-user --uts --pid --fork --mount-proc --ipc` ဖြင့် isolated sandbox ဖန်တီး၍ `hostname`, `PID=1`, `/proc/self/uid_map`, နှင့် namespace inode ကွာခြားချက်ကို သက်သေပြခြင်း၊ (3) Security Hardening အနေဖြင့် `/etc/subuid`/`/etc/subgid` စစ်ဆေးကာ user-namespace remapping ပါသော hardened OCI `config.json` တည်ဆောက်ပြီး userns UID 0 သည် host `/etc/shadow` ကို ဖတ်ခွင့်မရှိကြောင်း negative test စစ်ဆေးခြင်း၊ (4) Isolated Mount NS bind mount နှင့် OCI `config.json` invariants များကို အတည်ပြုပြီး clean teardown လုပ်ခြင်း။",
+    "sectionRefs": [
+      "D.4.1",
+      "D.4.2",
+      "D.4.3",
+      "D.4.5",
+      "D.4.6",
+      "D.4.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.4.1.1",
+        "titleMy": "Sandbox ဖန်တီးပြီး Host Process ၏ Linux Namespaces ၈ မျိုး Baseline Inode IDs များကို စစ်ဆေးမှတ်တမ်းတင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d4_build && mkdir -p /var/tmp/lt_docker_d4_build/bundle",
+        "command": "lsns -p $$ && for ns in uts pid mnt net user ipc cgroup time; do printf '%s=%s\n' \"$ns\" \"$(readlink /proc/$$/ns/$ns)\"; done | tee /var/tmp/lt_docker_d4_build/host-ns.txt && test \"$(wc -l < /var/tmp/lt_docker_d4_build/host-ns.txt)\" -eq 8 && grep -q '^user=user:\\[' /var/tmp/lt_docker_d4_build/host-ns.txt && grep -q '^time=time:\\[' /var/tmp/lt_docker_d4_build/host-ns.txt && echo 'HOST_NS_BASELINE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `util-linux` package ၌ `lsns` နှင့် `unshare` ပါဝင်ပြီးဖြစ်သည်။",
+        "predictPromptMy": "`/proc/$$/ns/*` ထဲတွင် namespace ၈ မျိုး (`uts`, `pid`, `mnt`, `net`, `user`, `ipc`, `cgroup`, `time`) လုံး၏ inode IDs များ ထွက်လာပြီး `HOST_NS_BASELINE_OK` ရမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "user=user:[",
+            "hintMy": "`/proc/$$/ns/user` symlink သည် `user:[<inode>]` ပုံစံ ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "time=time:[",
+            "hintMy": "Linux 5.6+ kernel (Rocky 9/10) တွင် `time` namespace ပါဝင်ကြောင်း တွေ့ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "HOST_NS_BASELINE_OK",
+            "hintMy": "Namespace ၈ မျိုးလုံးကို `host-ns.txt` ထဲ သိမ်းဆည်းနိုင်မှ pass ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:user=user:[;contains:time=time:[;contains:HOST_NS_BASELINE_OK",
+          "failHintMy": "`readlink /proc/$$/ns/*` မှ namespace ၈ မျိုးလုံးကို `/var/tmp/lt_docker_d4_build/host-ns.txt` ထဲ မှတ်တမ်းတင်နိုင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Host process သည် Linux namespaces ၈ မျိုးလုံး (`uts`, `pid`, `mnt`, `net`, `user`, `ipc`, `cgroup`, `time`) ၏ တိကျသော kernel inode IDs များအတွင်း ရှိနေကြောင်း baseline မှတ်တမ်းတင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d4.host-ns-baseline",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d4_build/host-ns.txt` ရှိ host namespace inode IDs များကို Step `LD.4.1.2` တွင် isolated `unshare` sandbox ၏ inode IDs များနှင့် တိုက်ဆိုင်စစ်ဆေးရန် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.4.1.2",
+        "titleMy": "Unprivileged `unshare` Sandbox ဖန်တီးပြီး Hostname, `PID=1`, `uid_map` နှင့် Namespace Inode ကွာခြားချက်ကို သက်သေပြပါ",
+        "command": "unshare --user --map-root-user --uts --pid --fork --mount-proc --ipc sh -c 'hostname sandbox-d4 && printf \"INNER_HOST=%s\\nINNER_PID=%s\\nINNER_UID=%s\\n\" \"$(hostname)\" \"$$\" \"$(id -u)\" && ps -eo pid,comm && cat /proc/self/uid_map && for ns in uts pid user ipc; do printf \"%s=%s\\n\" \"$ns\" \"$(readlink /proc/self/ns/$ns)\"; done > /var/tmp/lt_docker_d4_build/isolated-ns.txt' && HOST_UTS=$(grep '^uts=' /var/tmp/lt_docker_d4_build/host-ns.txt) && ISO_UTS=$(grep '^uts=' /var/tmp/lt_docker_d4_build/isolated-ns.txt) && HOST_PID=$(grep '^pid=' /var/tmp/lt_docker_d4_build/host-ns.txt) && ISO_PID=$(grep '^pid=' /var/tmp/lt_docker_d4_build/isolated-ns.txt) && test \"$HOST_UTS\" != \"$ISO_UTS\" && test \"$HOST_PID\" != \"$ISO_PID\" && test \"$(hostname)\" != 'sandbox-d4' && echo 'ISOLATED_NS_VERIFIED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Sandbox အတွင်း `INNER_HOST=sandbox-d4`, `INNER_PID=1`, `INNER_UID=0` ဖြစ်ပြီး `host-ns.txt` နှင့် `isolated-ns.txt` ၏ `uts`/`pid` inode များ ကွဲပြားကာ host hostname မပြောင်းဘဲ `ISOLATED_NS_VERIFIED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INNER_HOST=sandbox-d4",
+            "hintMy": "Isolated UTS namespace အတွင်း hostname ကို `sandbox-d4` သို့ ပြောင်းနိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "INNER_PID=1",
+            "hintMy": "`--pid --fork --mount-proc` ကြောင့် child `sh` သည် PID 1 ဖြစ်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ISOLATED_NS_VERIFIED",
+            "hintMy": "Isolated `uts`/`pid` inode IDs များသည် host baseline နှင့် မတူညီဘဲ host hostname လည်း မပြောင်းလဲရပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INNER_HOST=sandbox-d4;contains:INNER_PID=1;contains:ISOLATED_NS_VERIFIED",
+          "failHintMy": "`unshare --user --map-root-user --uts --pid --fork --mount-proc --ipc` အလုပ်လုပ်ကြောင်းနှင့် `host-ns.txt` ရှိနေကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — `sudo` မလိုဘဲ UTS, PID (`--fork --mount-proc`), User (`--map-root-user`), နှင့် IPC namespaces အသစ်များ ဖန်တီးနိုင်ပြီး host နှင့် kernel inode IDs ကွဲပြားကြောင်း သက်သေပြပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d4.unshare-sandbox",
+        "animation": {
+          "scene": "ForkExecFlow",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d4_build/isolated-ns.txt` နှင့် `bundle/` directory ကို Step `LD.4.1.3` တွင် hardened OCI `config.json` တည်ဆောက်ပြီး negative security test စစ်ဆေးရန် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.4.1.3",
+        "titleMy": "Security Hardening & Negative Test: `/etc/subuid` စစ်ဆေးကာ Hardened OCI `config.json` ဖန်တီးပြီး UserNS Root သည် Host `/etc/shadow` ဖတ်မရကြောင်း အတည်ပြုပါ",
+        "command": "grep -E \"^$(id -un):\" /etc/subuid /etc/subgid 2>/dev/null || echo 'SUBUID_CHECK_NOTE: configure /etc/subuid for multi-UID rootless containers' ; cat <<'EOF' > /var/tmp/lt_docker_d4_build/bundle/config.json\n{\n  \"ociVersion\": \"1.2.0\",\n  \"linux\": {\n    \"namespaces\": [\n      { \"type\": \"pid\" },\n      { \"type\": \"network\" },\n      { \"type\": \"mount\" },\n      { \"type\": \"ipc\" },\n      { \"type\": \"uts\" },\n      { \"type\": \"cgroup\" },\n      { \"type\": \"user\" }\n    ],\n    \"uidMappings\": [\n      { \"containerID\": 0, \"hostID\": 100000, \"size\": 65536 }\n    ],\n    \"gidMappings\": [\n      { \"containerID\": 0, \"hostID\": 100000, \"size\": 65536 }\n    ]\n  }\n}\nEOF\nunshare --user --map-root-user sh -c 'INNER_UID=$(id -u); MAP_HOST=$(awk \"{print \\$2}\" /proc/self/uid_map); echo \"INNER_UID=$INNER_UID HOST_MAPPED_UID=$MAP_HOST\"; if cat /etc/shadow >/dev/null 2>&1; then echo \"LEAK_FAIL\"; exit 1; else echo \"SHADOW_BLOCKED_EACCES\"; fi && test \"$INNER_UID\" -eq 0 && test \"$MAP_HOST\" -ge 1000' && echo 'USERNS_HARDENING_NEGATIVE_PASS'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened OCI `config.json` (7 isolated namespaces + non-zero `hostID: 100000`) ဖန်တီးပြီး `unshare --user --map-root-user` အတွင်း `INNER_UID=0` ဖြစ်နေသော်လည်း `/etc/shadow` ဖတ်ခြင်းက `SHADOW_BLOCKED_EACCES` ဖြင့် ပိတ်ဆို့ခံရကာ `USERNS_HARDENING_NEGATIVE_PASS` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INNER_UID=0",
+            "hintMy": "User namespace အတွင်း process သည် `uid=0(root)` အဖြစ် မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SHADOW_BLOCKED_EACCES",
+            "hintMy": "Host UID သည် unprivileged (`>= 1000`) ဖြစ်၍ host `/etc/shadow` ဖတ်ခွင့် ပိတ်ဆို့ခံရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "USERNS_HARDENING_NEGATIVE_PASS",
+            "hintMy": "Inner UID 0 -> Host UID >= 1000 mapping နှင့် negative test နှစ်ခုလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INNER_UID=0;contains:SHADOW_BLOCKED_EACCES;contains:USERNS_HARDENING_NEGATIVE_PASS",
+          "failHintMy": "Non-root user အနေဖြင့် run နေကြောင်းနှင့် `/var/tmp/lt_docker_d4_build/bundle/config.json` ဖန်တီးနိုင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — User namespace remapping ကြောင့် container အတွင်း UID 0 (`root`) ဖြစ်နေလျှင်ပင် host kernel က unprivileged user အဖြစ်သာ စစ်ဆေးပြီး host `/etc/shadow` ကို ပိတ်ဆို့ကြောင်း negative test ဖြင့် အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d4.userns-oci-hardening",
+        "animation": {
+          "scene": "UidSwitching",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d4_build/bundle/config.json` ကို Step `LD.4.1.4` တွင် programmatic OCI invariant check နှင့် private Mount NS bind-mount စမ်းသပ်မှုပြီးနောက် clean teardown လုပ်ရန် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.4.1.4",
+        "titleMy": "Private Mount Namespace Bind Mount နှင့် OCI `config.json` Invariants စစ်ဆေးပြီး Clean Teardown ပြုလုပ်ပါ",
+        "command": "mkdir -p /var/tmp/lt_docker_d4_build/src /var/tmp/lt_docker_d4_build/dst && echo 'MNT_ISOLATED' > /var/tmp/lt_docker_d4_build/src/probe.txt && unshare --user --map-root-user --mount sh -c 'mount --bind /var/tmp/lt_docker_d4_build/src /var/tmp/lt_docker_d4_build/dst && grep -qx MNT_ISOLATED /var/tmp/lt_docker_d4_build/dst/probe.txt' && test \"$(ls -A /var/tmp/lt_docker_d4_build/dst | wc -l)\" -eq 0 && python3 -c \"import json; d=json.load(open('/var/tmp/lt_docker_d4_build/bundle/config.json'))['linux']; ns=d['namespaces']; types={x['type'] for x in ns}; assert types=={'pid','network','mount','ipc','uts','cgroup','user'}; assert all('path' not in x for x in ns); assert 'time' not in types; assert all(m['hostID']>=1000 and m['size']>=1 for m in d['uidMappings']+d['gidMappings']); print('OCI_SPEC_OK')\" && rm -rf /var/tmp/lt_docker_d4_build && test ! -d /var/tmp/lt_docker_d4_build && echo 'D4_BUILD_VERIFIED_AND_CLEANED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Private mount namespace အတွင်း `mount --bind` မြင်ရသော်လည်း host ဘက် `dst/` ဗလာဖြစ်နေပြီး OCI spec စစ်ဆေးချက် (`OCI_SPEC_OK`) နှင့် teardown ပြီး `D4_BUILD_VERIFIED_AND_CLEANED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "OCI_SPEC_OK",
+            "hintMy": "OCI `config.json` တွင် 7 isolated namespaces (no `path`, no `time`) နှင့် `hostID >= 1000` mappings မှန်ကန်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "D4_BUILD_VERIFIED_AND_CLEANED",
+            "hintMy": "Mount NS isolation စစ်ဆေးပြီး `/var/tmp/lt_docker_d4_build` ကို clean teardown လုပ်ပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:OCI_SPEC_OK;contains:D4_BUILD_VERIFIED_AND_CLEANED",
+          "failHintMy": "Private mount namespace bind mount, OCI `config.json` validation, နှင့် `/var/tmp/lt_docker_d4_build` cleanup အားလုံး ပြီးဆုံးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — 8-namespace baseline → unprivileged `unshare` isolation → UserNS negative test & hardened OCI `config.json` → private Mount NS + clean teardown workflow တစ်ခုလုံး ပြီးမြောက်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d4.mount-oci-teardown",
+        "animation": {
+          "scene": "MountTheater",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`LD.4.1.1`–`LD.4.1.4` မှ တည်ဆောက်စစ်ဆေးခဲ့သော `/var/tmp/lt_docker_d4_build` sandbox တစ်ခုလုံးကို clean teardown လုပ်ပြီးဖြစ်သည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d4_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.4.2",
+    "titleMy": "Part 2 (Incident #D4-INC-01): Remediate Host Namespace Leaks (`pid/net/ipc: host`) & Broken OCI User-Namespace Remapping",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D4-INC-01: Security audit တွင် `/var/tmp/lt_docker_d4_inc1` staging bundle ၌ container isolation ကို ချိုးဖောက်နေသော fault ၃ ခု တစ်ပြိုင်နက် တွေ့ရှိထားသည် — (1) `deploy/compose.yaml` တွင် `pid: \"host\"`, `network_mode: \"host\"`, နှင့် `ipc: \"host\"` ဖွင့်ထားပြီး non-root/capability hardening မပါရှိပါ (host namespace sharing ၃ ခုလုံးကို ဖယ်ရှားပြီး isolated `app_net` network ချိတ်ကာ `user: \"10001:10001\"`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, နှင့် `127.0.0.1:8080:8080` port mapping သို့ ပြင်ပါ)၊ (2) `bundle/config.json` (OCI runtime spec) တွင် `pid` namespace ၌ `\"path\": \"/proc/1/ns/pid\"` ဖြင့် host PID namespace ကို ချိတ်ထားပြီး `\"user\"` namespace မပါသည့်အပြင် `uidMappings`/`gidMappings` က `\"hostID\": 0` (host root identity map) ဖြစ်နေသည် (`pid` မှ `path` ဖယ်ရှား၊ `{\"type\": \"user\"}` ထည့်၊ `uidMappings` နှင့် `gidMappings` ကို `containerID: 0, hostID: 100000, size: 65536` သို့ ပြင်ပါ)၊ (3) `audit/isolation-proof.txt` ထဲသို့ unprivileged `unshare --user --map-root-user` ၏ `id` နှင့် `/proc/self/uid_map` ရလဒ်ကို မှတ်တမ်းတင်ပါ (inner `uid=0(root)` နှင့် non-zero host UID mapping သက်သေပြရန်)။",
+    "sectionRefs": [
+      "D.4.5",
+      "D.4.6",
+      "D.4.7",
+      "D.4.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.4.2.1",
+        "titleMy": "Host Namespace Leaks နှင့် OCI UserNS Remapping Fault ၃ ခုလုံးကို ပြုပြင်ပြီး Read-Only Verifier ဖြင့် `INCIDENT_D4_1_RESOLVED` ရအောင် အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d4_inc1 && mkdir -p /var/tmp/lt_docker_d4_inc1/deploy /var/tmp/lt_docker_d4_inc1/bundle /var/tmp/lt_docker_d4_inc1/audit && cat <<'EOF' > /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml\nservices:\n  checkout-api:\n    image: myorg/checkout-api:2.3.1\n    pid: \"host\"\n    network_mode: \"host\"\n    ipc: \"host\"\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d4_inc1/bundle/config.json\n{\n  \"ociVersion\": \"1.2.0\",\n  \"linux\": {\n    \"namespaces\": [\n      { \"type\": \"pid\", \"path\": \"/proc/1/ns/pid\" },\n      { \"type\": \"network\" },\n      { \"type\": \"mount\" },\n      { \"type\": \"ipc\" },\n      { \"type\": \"uts\" },\n      { \"type\": \"cgroup\" }\n    ],\n    \"uidMappings\": [\n      { \"containerID\": 0, \"hostID\": 0, \"size\": 65536 }\n    ],\n    \"gidMappings\": [\n      { \"containerID\": 0, \"hostID\": 0, \"size\": 65536 }\n    ]\n  }\n}\nEOF\n: > /var/tmp/lt_docker_d4_inc1/audit/isolation-proof.txt",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml\nservices:\n  checkout-api:\n    image: myorg/checkout-api:2.3.1\n    user: \"10001:10001\"\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    networks:\n      - app_net\nnetworks:\n  app_net:\n    driver: bridge\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d4_inc1/bundle/config.json\n{\n  \"ociVersion\": \"1.2.0\",\n  \"linux\": {\n    \"namespaces\": [\n      { \"type\": \"pid\" },\n      { \"type\": \"network\" },\n      { \"type\": \"mount\" },\n      { \"type\": \"ipc\" },\n      { \"type\": \"uts\" },\n      { \"type\": \"cgroup\" },\n      { \"type\": \"user\" }\n    ],\n    \"uidMappings\": [\n      { \"containerID\": 0, \"hostID\": 100000, \"size\": 65536 }\n    ],\n    \"gidMappings\": [\n      { \"containerID\": 0, \"hostID\": 100000, \"size\": 65536 }\n    ]\n  }\n}\nEOF\nunshare --user --map-root-user sh -c 'id && cat /proc/self/uid_map' > /var/tmp/lt_docker_d4_inc1/audit/isolation-proof.txt && ! grep -Eq '(pid:[[:space:]]*\"?host\"?|network_mode:[[:space:]]*\"?host\"?|ipc:[[:space:]]*\"?host\"?|userns_mode:[[:space:]]*\"?host\"?)' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && grep -q 'user: \"10001:10001\"' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && grep -q 'cap_drop:' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && grep -q 'no-new-privileges:true' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && grep -q '127.0.0.1:8080:8080' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && python3 -c \"import json; d=json.load(open('/var/tmp/lt_docker_d4_inc1/bundle/config.json'))['linux']; ns=d['namespaces']; types={x['type'] for x in ns}; assert {'pid','network','mount','ipc','uts','cgroup','user'}.issubset(types); assert all('path' not in x for x in ns); assert all(m['containerID']==0 and m['hostID']>=1000 and m['size']>=65536 for m in d['uidMappings']+d['gidMappings'])\" && grep -q 'uid=0(root)' /var/tmp/lt_docker_d4_inc1/audit/isolation-proof.txt && awk 'NF==3 && $1==0 && $2>=1000 {found=1} END{exit !found}' /var/tmp/lt_docker_d4_inc1/audit/isolation-proof.txt && echo 'INCIDENT_D4_1_RESOLVED'",
+        "verifyCommand": "! grep -Eq '(pid:[[:space:]]*\"?host\"?|network_mode:[[:space:]]*\"?host\"?|ipc:[[:space:]]*\"?host\"?|userns_mode:[[:space:]]*\"?host\"?)' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && grep -q 'user: \"10001:10001\"' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && grep -q 'cap_drop:' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && grep -q 'no-new-privileges:true' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && grep -q '127.0.0.1:8080:8080' /var/tmp/lt_docker_d4_inc1/deploy/compose.yaml && python3 -c \"import json; d=json.load(open('/var/tmp/lt_docker_d4_inc1/bundle/config.json'))['linux']; ns=d['namespaces']; types={x['type'] for x in ns}; assert {'pid','network','mount','ipc','uts','cgroup','user'}.issubset(types); assert all('path' not in x for x in ns); assert all(m['containerID']==0 and m['hostID']>=1000 and m['size']>=65536 for m in d['uidMappings']+d['gidMappings'])\" && grep -q 'uid=0(root)' /var/tmp/lt_docker_d4_inc1/audit/isolation-proof.txt && awk 'NF==3 && $1==0 && $2>=1000 {found=1} END{exit !found}' /var/tmp/lt_docker_d4_inc1/audit/isolation-proof.txt && echo 'INCIDENT_D4_1_RESOLVED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`compose.yaml` မှ host namespace leaks ဖယ်ရှားခြင်း၊ `bundle/config.json` တွင် `user` namespace + non-zero `hostID` remapping နှင့် `pid` path ဖယ်ရှားခြင်း၊ နှင့် `isolation-proof.txt` မှတ်တမ်းတင်ခြင်း အားလုံး မှန်ကန်လျှင် `INCIDENT_D4_1_RESOLVED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_D4_1_RESOLVED",
+            "hintMy": "Fault ၃ ခုလုံးကို ပြုပြင်ပြီး read-only `verifyCommand` run မှ `INCIDENT_D4_1_RESOLVED` ထွက်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_D4_1_RESOLVED",
+          "failHintMy": "`compose.yaml` (zero `pid/net/ipc: host`, non-root + `cap_drop` + `no-new-privileges` + `127.0.0.1` port), `bundle/config.json` (zero `path`, `user` NS present, `hostID >= 1000`, `size >= 65536`), နှင့် `audit/isolation-proof.txt` တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Host PID/Network/IPC namespace leaks နှင့် root-to-root OCI UID mapping တို့ကို အပြည့်အစုံ ဖယ်ရှားပြုပြင်ပြီး user-namespace isolation proof ကို အတည်ပြုနိုင်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d4.incident-ns-leak",
+        "animation": {
+          "scene": "UidSwitching",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d4_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.4.3",
+    "titleMy": "Part 2 (Incident #D4-INC-02): Debug & Fix Broken `unshare` Isolation Script (Missing `--fork --mount-proc`), Invalid `subuid` & Unsafe Policy",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D4-INC-02: Platform team ၏ custom namespace runner `/var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh` သည် production-like isolation tests များတွင် ကျရှုံးနေပြီး fault ၃ ခု တစ်ပြိုင်နက် ဖြစ်ပွားနေသည် — (1) `bin/run-isolated.sh` သည် `unshare --user --map-root-user --pid --uts` ကို `--fork`, `--mount-proc`, နှင့် `--ipc` မပါဘဲ ခေါ်နေ၍ `Cannot fork` သို့မဟုတ် host `/proc` process list ပေါက်ကြားမှု ဖြစ်နေသည် (`--fork --mount-proc --ipc` ဖြည့်၍ child `sh` ကို `PID=1`, isolated `HOSTNAME=worker-isolated`, နှင့် private `/proc` ဖြစ်အောင် ပြင်ပြီး `NS_SANDBOX_OK` ထုတ်ပေးရမည်)၊ (2) `config/subuid.conf` တွင် `appuser:0:65536` ဟု host root UID 0 နှင့် ထပ်နေသည် (`appuser:100000:65536` သို့ ပြင်ပါ)၊ (3) `config/ns-policy.env` တွင် `SHARE_HOST_NET=true`, `USE_CHROOT_ONLY=true`, နှင့် `ENABLE_TIME_NS=true` ဖြစ်နေသည် (isolated network, `pivot_root` + Mount NS, နှင့် default-off Time NS စံနှုန်းအတိုင်း အားလုံးကို `false` သို့ ပြင်ပါ)။",
+    "sectionRefs": [
+      "D.4.2",
+      "D.4.3",
+      "D.4.5",
+      "D.4.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.4.3.1",
+        "titleMy": "`unshare` Script (`--fork --mount-proc --ipc`), `subuid.conf` နှင့် `ns-policy.env` Fault ၃ ခုလုံးကို ပြုပြင်ပြီး Script ကို Run ၍ `INCIDENT_D4_2_RESOLVED` အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d4_inc2 && mkdir -p /var/tmp/lt_docker_d4_inc2/bin /var/tmp/lt_docker_d4_inc2/config && cat <<'EOF' > /var/tmp/lt_docker_d4_inc2/config/subuid.conf\nappuser:0:65536\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d4_inc2/config/ns-policy.env\nSHARE_HOST_NET=true\nUSE_CHROOT_ONLY=true\nENABLE_TIME_NS=true\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh\n#!/usr/bin/env bash\nset -euo pipefail\nunshare --user --map-root-user --pid --uts sh -c '\n  hostname worker-isolated\n  echo \"PID=$$ HOST=$(hostname)\"\n  ps -eo pid,comm\n'\nEOF\nchmod 0750 /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh",
+        "command": "printf 'appuser:100000:65536\n' > /var/tmp/lt_docker_d4_inc2/config/subuid.conf && cat <<'EOF' > /var/tmp/lt_docker_d4_inc2/config/ns-policy.env\nSHARE_HOST_NET=false\nUSE_CHROOT_ONLY=false\nENABLE_TIME_NS=false\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh\n#!/usr/bin/env bash\nset -euo pipefail\nunshare --user --map-root-user --uts --pid --fork --mount-proc --ipc sh -c '\n  hostname worker-isolated\n  PROC_COUNT=$(ps -eo pid= | wc -l)\n  HOST_UID=$(awk \"{print \\$2}\" /proc/self/uid_map)\n  echo \"PID=$$ HOST=$(hostname) INNER_UID=$(id -u) HOST_UID=$HOST_UID PROCS=$PROC_COUNT\"\n  test \"$$\" -eq 1 && test \"$(hostname)\" = \"worker-isolated\" && test \"$PROC_COUNT\" -le 4 && test \"$HOST_UID\" -ge 1000 && echo \"NS_SANDBOX_OK\"\n'\nEOF\nchmod 0750 /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh && grep -qx 'appuser:100000:65536' /var/tmp/lt_docker_d4_inc2/config/subuid.conf && grep -qx 'SHARE_HOST_NET=false' /var/tmp/lt_docker_d4_inc2/config/ns-policy.env && grep -qx 'USE_CHROOT_ONLY=false' /var/tmp/lt_docker_d4_inc2/config/ns-policy.env && grep -qx 'ENABLE_TIME_NS=false' /var/tmp/lt_docker_d4_inc2/config/ns-policy.env && grep -q -- '--fork' /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh && grep -q -- '--mount-proc' /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh && grep -q -- '--ipc' /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh && OUT=$(/var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh) && printf '%s\n' \"$OUT\" && printf '%s\n' \"$OUT\" | grep -q 'PID=1 HOST=worker-isolated' && printf '%s\n' \"$OUT\" | grep -qx 'NS_SANDBOX_OK' && echo 'INCIDENT_D4_2_RESOLVED'",
+        "verifyCommand": "grep -qx 'appuser:100000:65536' /var/tmp/lt_docker_d4_inc2/config/subuid.conf && grep -qx 'SHARE_HOST_NET=false' /var/tmp/lt_docker_d4_inc2/config/ns-policy.env && grep -qx 'USE_CHROOT_ONLY=false' /var/tmp/lt_docker_d4_inc2/config/ns-policy.env && grep -qx 'ENABLE_TIME_NS=false' /var/tmp/lt_docker_d4_inc2/config/ns-policy.env && grep -q -- '--fork' /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh && grep -q -- '--mount-proc' /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh && grep -q -- '--ipc' /var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh && OUT=$(/var/tmp/lt_docker_d4_inc2/bin/run-isolated.sh) && printf '%s\n' \"$OUT\" && printf '%s\n' \"$OUT\" | grep -q 'PID=1 HOST=worker-isolated' && printf '%s\n' \"$OUT\" | grep -qx 'NS_SANDBOX_OK' && echo 'INCIDENT_D4_2_RESOLVED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`--fork --mount-proc --ipc` ဖြည့်စွက်ခြင်း၊ `subuid.conf` ကို `100000` range သို့ ပြင်ခြင်း၊ နှင့် `ns-policy.env` hardening ပြီးနောက် `run-isolated.sh` သည် `PID=1`, `HOST=worker-isolated`, `NS_SANDBOX_OK` ထုတ်ပေးပြီး `INCIDENT_D4_2_RESOLVED` ရမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PID=1 HOST=worker-isolated",
+            "hintMy": "Isolated child shell သည် PID 1 နှင့် hostname `worker-isolated` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NS_SANDBOX_OK",
+            "hintMy": "Private `/proc` ကြောင့် `ps` process count `<= 4` နှင့် host mapped UID `>= 1000` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "INCIDENT_D4_2_RESOLVED",
+            "hintMy": "Policy files ၂ ခုနှင့် live `run-isolated.sh` စစ်ဆေးချက်အားလုံး pass ဖြစ်မှ ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:PID=1 HOST=worker-isolated;contains:NS_SANDBOX_OK;contains:INCIDENT_D4_2_RESOLVED",
+          "failHintMy": "`bin/run-isolated.sh` တွင် `--fork --mount-proc --ipc` ပါဝင်ကြောင်း၊ `subuid.conf` (`appuser:100000:65536`) နှင့် `ns-policy.env` (`false` ၃ ခု) မှန်ကန်ကြောင်း ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — `--fork` မပါ၍ ဖြစ်သော `Cannot fork` နှင့် host `/proc` leak, host-root `subuid` overlap, နှင့် `chroot`-only/`Time` NS policy faults ၃ ခုလုံးကို ဖြေရှင်းအတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d4.incident-unshare-proc",
+        "animation": {
+          "scene": "InitramfsPivot",
+          "phases": [
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d4_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

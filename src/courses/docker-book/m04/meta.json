@@ -1,27 +1,39 @@
 {
   "id": "doc-m4",
   "code": "D.4",
-  "level": "Intermediate",
-  "titleEn": "Track D: Storage, Persistent Volumes & Backup/Restore",
-  "titleMy": "Named Volumes vs Bind Mounts vs `tmpfs`, Backup/Restore (`tar`) & Cleanup (`prune`)",
-  "summaryMy": "Container writable overlay layer သည် ephemeral ဖြစ်၍ container ဖျက်သည်နှင့် data ပျောက်သွားမည်။ Persistent databases အတွက် **Named Volume**, dev code sync အတွက် **Bind Mount**, sensitive temp data အတွက် **`tmpfs`** ခွဲသုံးရမည်။",
+  "level": "Beginner",
+  "titleEn": "Container Isolation",
+  "titleMy": "Linux Namespaces နှင့် Container Isolation (8 Namespaces, pivot_root, veth, User Namespace & OCI Spec)",
+  "summaryMy": "Cgroups သည် container တစ်ခု သုံးစွဲနိုင်သော resources ကို ကန့်သတ်ပြီး **Linux Namespaces** သည် container တစ်ခု **မြင်နိုင်သော အရာများ (visibility)** ကို ကန့်သတ်သည်။ ဤအခန်းတွင် Linux namespaces ၈ မျိုး (`UTS`, `PID`, `Mount`, `Network`, `User`, `IPC`, `Cgroup`, `Time`), `chroot` နှင့် `pivot_root` ကွာခြားချက်၊ `veth` pairs, `/etc/subuid` user-namespace remapping ဖြင့် rootless isolation၊ OCI `config.json`၊ နှင့် host-namespace leak ကာကွယ်ရေးတို့ကို လက်တွေ့တည်ဆောက် စစ်ဆေးမည်။",
   "deepDiveMy": [
-    "**3 Storage Types:** **Named Volume** (Docker/Podman managed under `/var/lib/docker/volumes/`, portable & best for DBs), **Bind Mount** (direct host path `/srv/cfg:/app/cfg:ro` — read-only `:ro` ဦးစားပေး), **`tmpfs`** (RAM-only, disk ပေါ် ဘယ်တော့မှ မရေး၍ secrets/sessions အတွက် အလုံခြုံဆုံး)။",
-    "**Volume Lifecycle & Tar Backup:** `docker volume create pgdata`, `docker volume inspect pgdata`, နှင့် helper alpine container ဖြင့် volume ကို `tar czf /backup/pgdata.tar.gz -C /data .` backup/restore လုပ်နိုင်သည်။",
-    "**Safe Disk Cleanup:** `docker system df` ဖြင့် disk usage စစ်ပြီး `docker system prune` (unused containers/networks/dangling images) နှင့် `docker volume prune` (unused volumes — DB volume မမှားဖျက်မိစေရန် သတိထား!) ရှင်းလင်းပါ။"
+    "**Linux Namespaces 8 Types & Visibility (*Container Security* Ch 4.1):** Process တိုင်းသည် namespace အမျိုးအစား ၈ မျိုး (`UTS`, `PID`, `Mount`, `Network`, `User`, `IPC`, `Cgroup`, `Time`) တစ်ခုစီ၏ namespace တစ်ခုအတွင်း အမြဲရှိနေသည်။ `lsns` (host-wide view အတွက် `sudo lsns`) နှင့် `readlink /proc/$$/ns/*` ဖြင့် namespace inode နံပါတ်များကို စစ်ဆေးနိုင်ပြီး `unshare --uts` ဖြင့် container hostname ကို host နှင့် ခွဲထုတ်နိုင်သည်။",
+    "**PID Namespace (`--fork` + `/proc`) & `pivot_root` vs `chroot` (*Container Security* Ch 4.2–4.3):** PID namespace အသစ်တွင် `--fork` မပါဘဲ `unshare --pid sh` run ပါက ပထမ child command သည် PID 1 ဖြစ်ပြီး ထွက်သွားသည်နှင့် kernel က နောက်ထပ် fork မပေးတော့ဘဲ `Cannot fork` ဖြစ်သည်။ ထို့အပြင် `ps` သည် `/proc` ကို ဖတ်သဖြင့် `--mount-proc` သို့မဟုတ် rootfs အသစ်ထဲ `mount -t proc proc /proc` လိုအပ်သည်။ Production OCI runtimes (`runc`/`crun`) သည် host root mount ကျန်နေနိုင်သော `chroot` အစား Mount Namespace နှင့် တွဲ၍ old root ကို လုံးဝဖြုတ်ချသော `pivot_root` ကို အသုံးပြုသည်။",
+    "**Network (`veth`), IPC, Cgroup & Time Namespaces (*Container Security* Ch 4.4, 4.6):** Network namespace အသစ်သည် `lo` (DOWN) တစ်ခုတည်းဖြင့် စတင်ပြီး `veth` pair ဖြင့် host သို့ ချိတ်ဆက်ကာ သီးခြား routing table ရရှိသည်။ IPC namespace သည် shared memory (`ipcmk`/`ipcs`) ကို ခွဲထုတ်ပြီး Cgroup namespace သည် `/proc/self/cgroup` နှင့် `/sys/fs/cgroup` (cgroups v2) ကို `chroot` ကဲ့သို့ ကန့်သတ်သည်။ Linux 5.6 တွင် ပါလာသော Time namespace သည် `CLOCK_MONOTONIC`/`CLOCK_BOOTTIME` ကို offset လုပ်နိုင်သော်လည်း log/metric ရှုပ်ထွေးမှုနှင့် timestamp ဖုံးကွယ်မှုအန္တရာယ်ကြောင့် container runtimes များတွင် default မဖွင့်ထားပါ။",
+    "**User Namespace, `/etc/subuid` & OCI `config.json` Hardening (*Container Security* Ch 4.5, 4.7–4.8):** User namespace သည် container အတွင်း UID 0 (`root`) ကို host ပေါ်ရှိ unprivileged UID (ဥပမာ `1000` သို့မဟုတ် `/etc/subuid` မှ `100000+`) သို့ remap လုပ်ပေး၍ container escape ဖြစ်လျှင်ပင် host root မရအောင် ကာကွယ်ပေးသည်။ Kubernetes Pod အတွင်းရှိ container များသည် Network/IPC namespaces ကို မျှဝေသော်လည်း Mount/rootfs ကို ခွဲထားသည်။ Production တွင် `--pid=host`, `--net=host`, `--ipc=host` ကို ရှောင်ကြဉ်ပြီး rootless Podman, OCI `uidMappings`, နှင့် Thin/Immutable host OS (Flatcar, Talos, Bottlerocket) တို့ဖြင့် ကာကွယ်ပါ။"
   ],
   "commands": [
     {
-      "cmd": "docker volume create pgdata && docker volume inspect pgdata",
-      "noteMy": "Persistent Named Volume ဖန်တီးပြီး mountpoint စစ်ဆေးခြင်း"
+      "cmd": "readlink /proc/$$/ns/* && lsns -p $$",
+      "noteMy": "လက်ရှိ process ပါဝင်နေသော Linux namespaces ၈ မျိုး၏ inode IDs နှင့် type များကို စစ်ဆေးခြင်း"
     },
     {
-      "cmd": "docker run --rm -v pgdata:/data:ro -v $(pwd):/backup alpine:3.20 tar czf /backup/pgdata.tar.gz -C /data .",
-      "noteMy": "Named volume data ကို read-only mount ဖြင့် tar.gz backup ထုတ်ခြင်း"
+      "cmd": "unshare --user --map-root-user --uts --pid --fork --mount-proc --ipc sh -c 'hostname sandbox && hostname && id && ps -o pid,comm && cat /proc/self/uid_map'",
+      "noteMy": "Root privilege (sudo) မလိုဘဲ unprivileged user namespace ဖြင့် UTS/PID/Mount-proc/IPC isolated sandbox ဖန်တီးစမ်းသပ်ခြင်း"
+    },
+    {
+      "cmd": "grep \"^$(id -un):\" /etc/subuid /etc/subgid && podman unshare cat /proc/self/uid_map",
+      "noteMy": "Rootless Podman သုံးသော subordinate UID/GID ranges နှင့် user-namespace ID mapping ကို စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt=no-new-privileges:true alpine:3.21 sh -c 'id && readlink /proc/self/ns/pid /proc/self/ns/user'",
+      "noteMy": "Hardened rootless non-root container ၏ isolated namespace inode များကို host နှင့် ယှဉ်စစ်ခြင်း"
     }
   ],
+  "warningMy": "NEVER run application containers with host-shared namespaces (`--pid=host`, `--net=host`, `--ipc=host`, `--uts=host`, `--userns=host`) or unmapped UID 0 on rootful Docker — a single misconfiguration or runtime CVE (e.g., CVE-2019-5736) turns container root into instant host root.",
   "keyPointsMy": [
-    "Use Named Volumes for stateful databases, `:ro` Bind Mounts for config, and `tmpfs` for sensitive ephemeral files.",
-    "Always back up volumes before pruning or upgrading database major versions."
+    "Cgroups limit how much a container can USE; Linux Namespaces limit what a container can SEE across 8 types (UTS, PID, Mount, Network, User, IPC, Cgroup, Time).",
+    "PID isolation requires BOTH `--fork` (so the child becomes PID 1 instead of causing `Cannot fork`) AND a dedicated `/proc` mount (`--mount-proc`); production runtimes use `pivot_root` + Mount NS rather than `chroot` alone.",
+    "User Namespaces (`/proc/<pid>/uid_map`, `/etc/subuid`, rootless Podman, Docker `--userns-remap`, K8s `hostUsers: false`) map container UID 0 to an unprivileged host UID so container escape does not yield host root.",
+    "Containers are still normal host Linux processes sharing one host kernel (visible from the host with higher host PIDs); forbid `--pid=host`/`--net=host`/`--ipc=host` and prefer dedicated, minimal, immutable container host OSes."
   ]
 }

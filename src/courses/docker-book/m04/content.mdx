@@ -1,86 +1,481 @@
-### Stage 1 — Beginner (Mental Model)
+## Chapter 4 — Container Isolation
 
-Container ကို "ခေတ္တငှားထားတဲ့ အခန်း" လို့ မြင်ပါ။ ခန်းထဲမှာ ရေးထားတာတွေက ခန်းပြန်အပ်လိုက်တာနဲ့ ပျက်သွားပါတယ်။ တကယ်သိမ်းထားချင်တဲ့ data ဆိုရင် အခန်းအပြင်က သေတ္တာ (volume) ထဲ ထည့်ထားရပါမယ်။
+Container တစ်ခုအတွင်း `podman exec` သို့မဟုတ် `docker exec` ဖြင့် ဝင်ကြည့်လိုက်လျှင် Virtual Machine (VM) တစ်လုံးလို ထင်ရတတ်သည် — `ps` ရိုက်ကြည့်လျှင် ကိုယ့် process လေးတွေပဲ မြင်ရသည်၊ ကိုယ်ပိုင် hostname ရှိသည်၊ ကိုယ်ပိုင် network IP နှင့် routing table ရှိသည်၊ ကိုယ်ပိုင် `/` root filesystem လည်း ရှိနေသည်။ သို့သော် အမှန်တကယ်တွင် **container သည် VM မဟုတ်ပါ**။ Host Linux kernel တစ်ခုတည်းပေါ်၌ run နေသော ပုံမှန် Linux process တစ်ခုကို Linux kernel ၏ ယန္တရား ၃ ခုဖြစ်သော **Namespaces**, **Root Directory ပြောင်းလဲခြင်း (`pivot_root`/`chroot`)**, နှင့် **Control Groups (cgroups)** တို့ဖြင့် ဝိုင်းရံကန့်သတ်ထားခြင်းသာ ဖြစ်သည်။
 
-#### D.4.1 OverlayFS & Why Container Disk Writes Are Ephemeral <SectionRef section="D.4" />
-
-Linux kernel ၏ **<TermTooltip term="OverlayFS (overlay2)" meaningMy="Read-only image layers (lowerdir) အပေါ် writable container layer (upperdir) တင်၍ unified directory (merged) တစ်ခုတည်းလို မြင်ရစေသော union filesystem" sectionRef="D.4" />** သည် read-only image layers (`lowerdir`) အပေါ်တွင် writable layer (`upperdir`) တစ်လွှာတင်၍ container အတွင်း unified filesystem (`merged`) အဖြစ် ပြပေးသည်။
-
-- **Copy-on-Write (CoW):** Container က read-only layer ထဲက ဖိုင်တစ်ခုကို ပြင်လိုက်လျှင် OverlayFS က ထိုဖိုင်ကို `upperdir` ထဲ ကူးယူပြီးမှ ပြင်သည် (အောက်ခံ image layer မပျက်)။
-- **Ephemeral Risk:** Container ကို `docker rm` လုပ်လိုက်သည်နှင့် `upperdir` ပါ ဖျက်ခံရ၍ container writable layer ထဲ ရေးထားသော database files များ **အပြီးပျောက်ဆုံးသွားမည်**။ ထို့အပြင် heavy database I/O ကို OverlayFS ပေါ် run လျှင် performance နှေးသည် — stateful data များအတွက် Volume mounts ကိုသာ အမြဲသုံးရမည်။
+ဤအခန်း (*Container Security* 2nd Ed., Chapter 4) တွင် container isolation ကို အောက်ခြေ Linux CLI မှစ၍ ကိုယ်တိုင်တည်ဆောက် စမ်းသပ်ပြီး container security boundary ၏ အားသာချက်နှင့် ကန့်သတ်ချက်များကို တိကျစွာ နားလည်အောင် လေ့လာကြမည်။
 
 ---
 
-### Stage 2 — Intermediate (Core Mechanics)
+### D.4.1 Linux Namespaces ၈ မျိုးနှင့် Hostname Isolation (UTS) (*Container Security* Ch 4.1) <SectionRef section="D.4.1" />
 
-Data ကို ဘယ်နေရာမှာ သိမ်းမလဲ — Named Volume, Bind Mount, tmpfs ဆိုတဲ့ သုံးမျိုးရှိပါတယ်။ တစ်မျိုးစီရဲ့ အားသာချက်နဲ့ တကယ့် backup/restore လုပ်ပုံကို လေ့လာပါမယ်။
+#### နေ့စဉ်ဥပမာ (Beginner Mental Model)
 
-#### D.4.2 The 3 Storage Types — Named Volumes vs Bind Mounts vs `tmpfs`
+တိုက်ခန်းပေါင်းများစွာ ပါဝင်သော ကွန်ဒိုအဆောက်အဦးတစ်ခုကို မြင်ယောင်ကြည့်ပါ။ အခန်းတိုင်းသည် **တိုက်အုတ်မြစ်နှင့် ရေမီးလိုင်းမကြီး တစ်ခုတည်း (Shared Host Linux Kernel)** ကို မျှဝေသုံးနေကြသည်။
+- **Control Groups (cgroups — အခန်း D.3):** အခန်းတစ်ခန်းလျှင် ရေဘယ်နှဂါလံ၊ မီးဘယ်နှယူနစ်ပဲ သုံးခွင့်ရှိသည်ဟု ကန့်သတ်သော **မီတာဘောက်စ် (how much a process can USE)** ဖြစ်သည်။
+- **Linux Namespaces (အခန်း D.4):** အခန်းနံရံများနှင့် တံခါးများဖြစ်ပြီး အခန်းတစ်ခန်းအတွင်းရှိ လူသည် တခြားအခန်းထဲမှ ပစ္စည်းများ၊ လူများ၊ လိပ်စာများကို မမြင်ရအောင် ကာထားပေးသော **မြင်ကွင်းကန့်သတ်ချက် (what a process can SEE)** ဖြစ်သည်။
 
-| Storage Type | သိမ်းဆည်းရာနေရာ | Performance & Portability | အသင့်တော်ဆုံး နေရာ |
-|---|---|---|---|
-| **1. Named Volume** (`-v pgdata:/var/lib/postgresql/data`) | Docker/Podman managed (`/var/lib/docker/volumes/...`) | Native host disk speed; portable across Linux/macOS | **Production Databases** (PostgreSQL, Redis, Prometheus TSDB) |
-| **2. Bind Mount** (`-v ./nginx.conf:/etc/nginx/nginx.conf:ro`) | Exact host directory/file path | Host path & permissions/SELinux နှင့် တိုက်ရိုက်ချိတ် | Local dev hot-reload, **read-only (`:ro`)** config files |
-| **3. `tmpfs` Mount** (`--tmpfs /tmp:rw,noexec,nosuid,size=64m`) | **Host RAM only** (disk ပေါ် ဘယ်တော့မှ မရေး!) | Ultra-fast; container stop သည်နှင့် RAM မှ ပျောက် | Ephemeral cache, sessions, **decrypted secrets**, `--read-only` rootfs `/tmp` |
+**<TermTooltip term="Linux Namespace" meaningMy="Global Linux system resources (hostname, PIDs, mounts, network, UIDs, IPC, cgroups, clocks) များကို ခွဲခြားထုပ်ပိုးပေး၍ process တစ်စုချင်းစီက ကိုယ်ပိုင်သီးခြားစနစ်တစ်ခုလို မြင်ရစေသော kernel isolation ယန္တရား" sectionRef="D.4.1" />** ၏ မူလအယူအဆသည် Plan 9 operating system မှ ဆင်းသက်လာပြီး Linux kernel 2.4.19 (2002 ခုနှစ်) တွင် **Mount namespace** ကို ပထမဆုံး ထည့်သွင်းခဲ့သည်။ ခေတ်သစ် Linux kernel (Rocky Linux 9/10) တွင် စုစုပေါင်း **Namespace ၈ မျိုး** ရှိပြီး process တိုင်းသည် အမျိုးအစားတစ်ခုစီ၏ namespace တစ်ခုတည်းထဲ၌ အမြဲပါဝင်နေသည်-
 
----
+| # | Namespace Type | `unshare` Flag | ခွဲခြားကန့်သတ်ပေးသည့် Resource | Container တွင် အသုံးပြုပုံ |
+|---|---|---|---|---|
+| 1 | **UTS** (Unix Timesharing System) | `--uts` (`-u`) | Hostname နှင့် NIS domain name | Container တစ်ခုချင်းစီကို သီးခြား hostname ပေးခြင်း |
+| 2 | **PID** (Process ID) | `--pid` (`-p`) | Process ID number space | Container အတွင်း PID 1 မှ ပြန်စ၍ host process များ မမြင်ရစေခြင်း |
+| 3 | **Mount (`mnt`)** | `--mount` (`-m`) | Filesystem mount points table | Container ကိုယ်ပိုင် `/` rootfs နှင့် isolated `-v` bind mounts |
+| 4 | **Network (`net`)** | `--net` (`-n`) | Network interfaces, IP, routing, firewall (`nftables`), ports | Container ကိုယ်ပိုင် IP, loopback (`lo`), `veth` interface |
+| 5 | **User (`user`)** | `--user` (`-U`) | User IDs (UID) နှင့် Group IDs (GID) mapping | Container UID 0 (`root`) ကို host unprivileged UID သို့ remap လုပ်ခြင်း |
+| 6 | **IPC** | `--ipc` (`-i`) | SysV shared memory, message queues, semaphores, POSIX mqueues | Container အချင်းချင်း shared memory ခိုးဖတ်/ပြင်ခြင်းမှ တားဆီးခြင်း |
+| 7 | **Cgroup** | `--cgroup` (`-C`) | `/proc/self/cgroup` နှင့် cgroup root directory view | Host cgroup hierarchy အပြည့်အစုံ မမြင်ရအောင် ကာကွယ်ခြင်း |
+| 8 | **Time** *(Linux 5.6+)* | `--time` (`-T`) | `CLOCK_MONOTONIC` နှင့် `CLOCK_BOOTTIME` offsets | Checkpoint/restore migration (container runtimes တွင် default **မဖွင့်ပါ**) |
 
-#### D.4.3 Volume Lifecycle, Backup & Restore (`tar` Helper Pattern)
+#### `lsns` နှင့် `/proc/$$/ns/*` ဖြင့် လက်ရှိ Namespaces များကို စစ်ဆေးခြင်း
 
-Production database volume ကို backup ယူရာတွင် host filesystem ထဲ `/var/lib/docker/volumes/` ကို တိုက်ရိုက် ဝင်မကိုင်ဘဲ **read-only (`:ro`) helper container** ဖြင့် backup/restore လုပ်ခြင်းသည် အလုံခြုံဆုံးနှင့် portable အဖြစ်ဆုံး pattern ဖြစ်သည်-
+Linux kernel သည် process တစ်ခု ပါဝင်နေသော namespaces ၈ မျိုးလုံးကို `/proc/<pid>/ns/` အောက်တွင် symbolic links များအဖြစ် ပြသထားသည်။ `[...]` ထဲရှိ ဂဏန်းသည် ထို namespace ၏ kernel inode ID ဖြစ်ပြီး process နှစ်ခုသည် inode ID တူညီလျှင် namespace တစ်ခုတည်းထဲ ရှိနေသည်ဟု ဆိုလိုသည်-
 
 ```bash
-# 1. Named volume ဖန်တီးပြီး metadata/mountpoint စစ်ဆေးခြင်း
-docker volume create pgdata
-docker volume inspect pgdata
+# 1. လက်ရှိ shell ($$) ၏ namespace ၈ မျိုးလုံးနှင့် inode IDs ကြည့်ခြင်း
+ls -l /proc/$$/ns/
+readlink /proc/$$/ns/*
 
-# 2. Backup: pgdata volume ကို read-only (:ro) mount ပြီး compressed tar archive ထုတ်ခြင်း
-docker run --rm \
-  -v pgdata:/data:ro \
-  -v "$(pwd)/backups:/backup" \
-  alpine:3.21 \
-  tar czf /backup/pgdata-$(date +%F).tar.gz -C /data .
-
-# 3. Restore: volume အသစ်ထဲသို့ archive ပြန်ဖြည်ထည့်ခြင်း
-docker volume create pgdata_restored
-docker run --rm \
-  -v pgdata_restored:/data \
-  -v "$(pwd)/backups:/backup:ro" \
-  alpine:3.21 \
-  tar xzf /backup/pgdata-2026-12-08.tar.gz -C /data
+# 2. lsns ဖြင့် မိမိ process ၏ namespaces ဇယားကြည့်ခြင်း (host-wide အပြည့်အစုံကြည့်ရန် sudo lsns သုံးရသည်)
+lsns -p $$
 ```
 
-*(PostgreSQL / MySQL live databases များတွင် filesystem-level `tar` ထက် consistent logical dump `pg_dump` ကို backup ယူခြင်းက crash-consistent corruption ကို ပိုမိုကာကွယ်ပေးသည်။)*
+- **`lsns`:** `/proc` filesystem မှ namespace စာရင်းကို ဖတ်ပြသည်။ **သတိပြုရန်-** non-root user ဖြင့် `lsns` ရိုက်လျှင် အခြား user/root ပိုင် namespaces များကို ဖတ်ခွင့်မရှိ၍ incomplete view သာ ပြတတ်သည် — host တစ်ခုလုံးရှိ namespaces အားလုံးကို စစ်လိုလျှင် `sudo lsns` လိုအပ်သည်။
+- **`-p $$`:** လက်ရှိ shell PID (`$$`) ၏ namespaces ၈ ခုကိုသာ စစ်ထုတ်ပြသည်။
+
+**Expected Output (Sample on Rocky Linux 9/10):**
+
+```text
+        NS TYPE   NPROCS   PID USER    COMMAND
+4026531834 time        4  2410 student -bash
+4026531835 cgroup      4  2410 student -bash
+4026531836 pid         4  2410 student -bash
+4026531837 user        4  2410 student -bash
+4026531838 uts         4  2410 student -bash
+4026531839 ipc         4  2410 student -bash
+4026531840 net         4  2410 student -bash
+4026531841 mnt         4  2410 student -bash
+```
+
+#### UTS Namespace ဖြင့် Hostname ခွဲထုတ်ခြင်း
+
+**<TermTooltip term="UTS Namespace" meaningMy="Unix Timesharing System namespace — process တစ်စုအတွက် hostname နှင့် NIS domain name ကို host machine နှင့် အခြား container များမှ သီးခြားခွဲထုတ်ပေးသော Linux namespace" sectionRef="D.4.1" />** သည် အရိုးရှင်းဆုံး namespace ဖြစ်သည်။ Container runtime ဖြင့် container တစ်ခု run လိုက်တိုင်း runtime က container အတွက် UTS namespace အသစ်ဖန်တီးပြီး random container ID ကို hostname အဖြစ် သတ်မှတ်ပေးသည် (`--name hello` ပေးထားသော်လည်း container အတွင်း hostname သည် random ID ဖြစ်နေတတ်သည်)။
+
+Container engine မသုံးဘဲ `unshare` command ဖြင့် ကိုယ်တိုင် UTS namespace စမ်းကြည့်နိုင်သည် (root မလိုဘဲ unprivileged user namespace `--user --map-root-user` နှင့် တွဲသုံးခြင်းက Rocky Linux 9/10 တွင် ဘေးအကင်းဆုံးဖြစ်သည်)-
+
+```bash
+# Host ၏ လက်ရှိ hostname ကို အရင်စစ်ပါ
+hostname
+
+# Unprivileged user namespace + UTS namespace အသစ်ထဲတွင် hostname ပြောင်းစမ်းခြင်း
+unshare --user --map-root-user --uts sh -c 'hostname experiment-box && echo "Inside UTS: $(hostname)"'
+
+# ထွက်လာပြီးနောက် host ၏ hostname မပြောင်းလဲကြောင်း အတည်ပြုပါ
+hostname
+```
+
+- **`unshare`:** Parent process ၏ namespaces များကို မျှဝေမသုံးတော့ဘဲ (unshare) child process အတွက် namespace အသစ်များ ဖန်တီးပေးသော Linux utility။
+- **`--uts`:** Hostname/domain ခွဲထုတ်ရန် UTS namespace အသစ် ဖန်တီးသည်။
+- **`--user --map-root-user`:** `sudo` (host root) မလိုဘဲ unprivileged user ကိုယ်တိုင် namespace အသစ်ဖန်တီးပြီး namespace အတွင်း၌သာ hostname ပြောင်းခွင့် (`CAP_SYS_ADMIN` scoped to that userns) ရရှိစေသည်။
+
+**Expected Output:**
+
+```text
+rocky9-lab
+Inside UTS: experiment-box
+rocky9-lab
+```
 
 ---
 
-### Stage 3 — Advanced (Production Internals)
+### D.4.2 Process ID (PID) Namespace — ဘာကြောင့် `--fork` နှင့် `/proc` မပါမဖြစ် လိုအပ်သနည်း (*Container Security* Ch 4.2) <SectionRef section="D.4.2" />
 
-Production host မှာ disk ပြည့်တာ၊ volume မှားဖျက်တာက အဖြစ်များတဲ့ outage ရင်းမြစ်ပါ။ Prune command တွေရဲ့ အန္တရာယ်ကို သိထားဖို့ လိုပါတယ်။
+#### နေ့စဉ်ဥပမာ (Beginner Mental Model)
 
-#### D.4.4 Disk Space Triage & Safe Pruning
+ကုမ္ပဏီရုံးခန်းတစ်ခုထဲမှ internal extension ဖုန်းနံပါတ်များကို စဉ်းစားကြည့်ပါ။ ရုံးခန်းအတွင်းတွင် ဧည့်ကြိုကောင်တာသည် Extension **`1`**, စာရင်းကိုင်သည် Extension **`10`** ဖြစ်သည်။ သို့သော် မြို့နယ်တစ်ခုလုံး၏ တယ်လီဖုန်းအိတ်ချိန်း (Host Kernel) တွင် ထိုစာရင်းကိုင်၏ တကယ့်ဖုန်းနံပါတ်သည် **`30591`** ဖြစ်သည်။ ဖုန်းစက်တစ်လုံးတည်းပင် ဖြစ်သော်လည်း ရုံးခန်းအတွင်းမှ ကြည့်လျှင် `10`, ပြင်ပမှ ကြည့်လျှင် `30591` ဟု မြင်ရခြင်းမှာ **<TermTooltip term="PID Namespace" meaningMy="Process ID နံပါတ်စဉ်ကို 1 မှ ပြန်စပေး၍ container အတွင်းရှိ process များသည် မိမိ namespace အတွင်းရှိ process များကိုသာ မြင်နိုင်/signal ပို့နိုင်အောင် ခွဲထုတ်ပေးသော namespace" sectionRef="D.4.2" />** ၏ အလုပ်လုပ်ပုံဖြစ်သည်။
 
-Production Docker host များတွင် `/var/lib/docker` disk 100% ပြည့်၍ outages ဖြစ်လေ့ရှိသည်။ `docker system df` ဖြင့် ဘာက disk ယူနေလဲ အရင်စစ်ပြီးမှ သန့်ရှင်းပါ-
+#### ပဟေဋ္ဌိ #၁: `--fork` မပါဘဲ `unshare --pid sh` Run လျှင် ဘာကြောင့် `Cannot fork` ဖြစ်သနည်း?
+
+စာအုပ်တွင် အလွန်အရေးကြီးသော လက်တွေ့ပြဿနာတစ်ခုကို ပြထားသည်-
 
 ```bash
-# Images, containers, volumes, build cache disk usage အသေးစိတ်ကြည့်ခြင်း
-docker system df -v
-
-# Stopped containers, unused networks, dangling images နှင့် build cache ရှင်းခြင်း
-docker system prune
-
-# Dangling (unreferenced) build cache နှင့် 7 ရက်ကျော် unused images ရှင်းခြင်း
-docker builder prune --filter "until=168h"
+# ❌ --fork မပါဘဲ စမ်းကြည့်ပါက (sudo သို့မဟုတ် --user --map-root-user ဖြင့်):
+unshare --user --map-root-user --pid sh
+# $ whoami
+# root
+# $ whoami
+# sh: 2: Cannot fork
+# $ ls
+# sh: 3: Cannot fork
 ```
 
-<Warning title="docker volume prune နှင့် docker system prune --volumes အန္တရာယ်!">
-Database container ကို ခေတ္တ stop/rm လုပ်ထားချိန် `docker volume prune` သို့ `docker system prune --volumes` run လိုက်မိပါက **မည်သည့် container နှင့်မှ မချိတ်ထားသော Named Volume (`pgdata`) ကို "unused" ဟု သတ်မှတ်၍ အပြီးဖျက်ပစ်မည်**။ Production host ပေါ်တွင် `--volumes` flag ကို ဘယ်တော့မှ မသုံးပါနှင့်!
+ပထမ `whoami` က အလုပ်လုပ်ပြီး ဒုတိယ command မှစ၍ အားလုံး **`Cannot fork`** ဖြစ်သွားရခြင်းမှာ Linux kernel ၏ PID namespace စည်းမျဉ်းကြောင့် ဖြစ်သည်-
+1. `unshare(CLONE_NEWPID)` syscall သည် ခေါ်ဆိုသော process ကိုယ်တိုင် (`sh`) ကို PID namespace အသစ်ထဲ မထည့်ဘဲ **နောက်ပိုင်း fork လုပ်မည့် child processes များကိုသာ** PID namespace အသစ်ထဲ ထည့်ပေးသည်။
+2. ထို့ကြောင့် `sh` သည် parent PID namespace ထဲတွင်သာ ကျန်နေခဲ့ပြီး သင်ရိုက်လိုက်သော ပထမ `whoami` command သည် PID namespace အသစ်၏ **PID 1 (init process)** ဖြစ်သွားသည်။
+3. `whoami` က ချက်ချင်း ပြီးဆုံး (exit) သွားသောအခါ PID namespace အသစ်၏ **PID 1 သေသွားပြီ** ဟု kernel က သတ်မှတ်၍ ထို PID namespace ကို ဖျက်သိမ်းလိုက်သဖြင့် နောက်ထပ် `fork()` ခေါ်သမျှ `ENOMEM` / `Cannot fork` ပြန်လာခြင်း ဖြစ်သည်။
+
+**ဖြေရှင်းနည်း (`--fork`):** `unshare --pid --fork sh` ဟု ထည့်ပေးလိုက်လျှင် `unshare` က child process တစ်ခု fork လုပ်ပြီး `sh` ကိုယ်တိုင်က PID namespace အသစ်၏ **PID 1** အဖြစ် ဆက်လက်အသက်ရှင်နေမည်ဖြစ်၍ command များစွာ ဆက်တိုက် run နိုင်သွားသည်။
+
+#### ပဟေဋ္ဌိ #၂: `--pid --fork` ထည့်ပြီးတာတောင် `ps -eaf` က ဘာကြောင့် Host Processes အားလုံး ပြနေသနည်း?
+
+```bash
+# PID namespace အသစ်ရသော်လည်း /proc အသစ် မတင်ရသေးပါက:
+unshare --user --map-root-user --pid --fork sh -c 'echo "My PID inside NS: $$"; ps -eaf | head -n 5'
+```
+
+အံ့ဩစရာကောင်းသည်မှာ `echo $$` က **`1`** ဟု ပြနေသော်လည်း `ps -eaf` က host ၏ `/sbin/init`, `[kthreadd]` နှင့် host process အားလုံးကို ဆက်ပြနေမည်! အကြောင်းမှာ **`ps` command သည် kernel ဆီမှ တိုက်ရိုက်မမေးဘဲ `/proc` virtual filesystem ထဲရှိ နံပါတ် directory များ (`/proc/<pid>/`) ကို ဖတ်ပြနေသောကြောင့်** ဖြစ်သည်။ Host ၏ `/proc` ကို ဆက်မြင်နေသရွေ့ `ps` သည် host process များကိုသာ ပြနေမည်။
+
+ထို့ကြောင့် `unshare` တွင် **`--mount-proc`** flag (Mount namespace အသစ်တစ်ခု အလိုအလျောက်ဖွင့်ပြီး ထို namespace အတွက်သီးသန့် `proc` filesystem ကို `/proc` ပေါ် mount ပေးသည်) ကို တွဲသုံးရသည်-
+
+```bash
+# ✅ PID + Mount-proc အပြည့်အစုံ ခွဲထုတ်စမ်းသပ်ခြင်း (sudo မလို!)
+unshare --user --map-root-user --pid --fork --mount-proc sh -c 'ps -eo pid,ppid,user,comm'
+```
+
+- **`--pid --fork`:** Child `sh` process ကို PID namespace အသစ်၏ **PID 1** အဖြစ် fork ၍ run စေသည်။
+- **`--mount-proc`:** Private mount namespace ဖန်တီးပြီး PID namespace အသစ်နှင့် ကိုက်ညီသော `/proc` အသစ်ကို remount လုပ်ပေးသည်။
+
+**Expected Output:**
+
+```text
+    PID    PPID USER     COMMAND
+      1       0 root     sh
+      2       1 root     ps
+```
+
+ယခုအခါ `ps` သည် container အတွင်းရှိ `sh` (PID `1`) နှင့် `ps` (PID `2`) ၂ ခုတည်းကိုသာ မြင်ရတော့သည်!
+
+---
+
+### D.4.3 Root Directory ပြောင်းလဲခြင်း (`chroot` vs `pivot_root`) နှင့် Mount Namespace (*Container Security* Ch 4.3) <SectionRef section="D.4.3" />
+
+#### နေ့စဉ်ဥပမာ (Beginner Mental Model)
+
+`chroot` သည် အိမ်ကြီးတစ်လုံးအတွင်းရှိ အခန်းတစ်ခန်းကို "ဒီအခန်းက မင်းရဲ့ ကမ္ဘာအစ (`/`) ပဲ" ဟု မျက်မှန်တပ်ပေးလိုက်ခြင်းနှင့် တူသည် — သို့သော် အိမ်ကြီး၏ တခြားအခန်းများ (host mounts) က နောက်ကွယ်တွင် ဆက်ရှိနေဆဲဖြစ်သည်။ **Mount Namespace + `pivot_root`** မှာမူ ထိုအခန်းအသစ်ကို တကယ့် root အဖြစ် လဲလှယ်ပြီး အိမ်ဟောင်းတစ်ခုလုံးကို မြေပုံပေါ်မှ **အပြီးဖြုတ်ချ (unmount)** ပစ်လိုက်ခြင်း ဖြစ်သည်။
+
+#### `chroot` ဘယ်လိုအလုပ်လုပ်ပြီး ဘာကြောင့် လုံခြုံရေးအတွက် မလုံလောက်သနည်း?
+
+`chroot <new_root> <cmd>` သည် process ၏ `/` directory ကို `<new_root>` သို့ ပြောင်းလဲပေးသည်။ အကယ်၍ `<new_root>` ထဲတွင် `/bin/sh` သို့မဟုတ် `ls` binary နှင့် ၎င်းလိုအပ်သော shared libraries မရှိပါက `No such file or directory` error တက်မည် — ထို့ကြောင့် container image (ဥပမာ Alpine minirootfs) သည် app run ရန် လိုအပ်သော `/bin`, `/lib`, `/etc` အားလုံးကို ပါဝင်ထုပ်ပိုးပေးထားရခြင်း ဖြစ်သည်။
+
+သို့သော် `chroot` ကို Linux manual ကိုယ်တိုင်က **security jail မဟုတ်** ဟု သတိပေးထားသည်-
+- `chroot` သည် Mount Namespace ကို မပြောင်းလဲသဖြင့် host ၏ old root mount point နှင့် open file descriptors များကို kernel ထဲတွင် ဆက်ထိန်းထားသည်။
+- Root/privileged process (`CAP_SYS_CHROOT`) တစ်ခုသည် `mkdir` + `chroot` + `chdir("..")` နည်းဖြင့် `chroot` ပြင်ပ host filesystem သို့ အလွယ်တကူ ဖောက်ထွက် (chroot escape) နိုင်သည်။
+
+#### Production Runtimes များသုံးသော `pivot_root` + Mount Namespace
+
+**<TermTooltip term="Mount Namespace" meaningMy="Process တစ်စုအတွက် filesystem mount points စာရင်း (/proc/<pid>/mountinfo) ကို host နှင့် အခြား container များမှ သီးခြားခွဲထုတ်ပေးသော Linux namespace" sectionRef="D.4.3" />** နှင့် **<TermTooltip term="pivot_root" meaningMy="Mount namespace အတွင်း current root filesystem ကို rootfs အသစ်ဖြင့် လဲလှယ်ပြီး host ၏ old root mount ကို umount2(MNT_DETACH) ဖြင့် လုံးဝဖြုတ်ချပေးသော Linux syscall — chroot ထက် container isolation ပိုခိုင်မာသည်" sectionRef="D.4.3" />** ကို တွဲသုံးခြင်းသည် `runc`, `crun`, Docker, နှင့် Podman တို့၏ တကယ့်အလုပ်လုပ်ပုံဖြစ်သည်-
+
+| နှိုင်းယှဉ်ချက် | `chroot` | Mount Namespace + `pivot_root` (OCI Runtime) |
+|---|---|---|
+| Host Old Root ကျန်/မကျန် | Mount table ထဲတွင် **ဆက်ကျန်နေသည်** | `umount2(old_root, MNT_DETACH)` ဖြင့် **လုံးဝဖြုတ်ချသည်** |
+| Host Mounts မြင်နိုင်မှု | Host mounts အားလုံး ဆက်မြင်ရသည် | Private mount table (`mount` / `findmnt` သီးခြား) |
+| Security Boundary | Legacy/demo အတွက်သာ (escape လွယ်သည်) | Production container isolation စံနှုန်း |
+
+#### Mount Namespace နှင့် Bind Mount ကို ကိုယ်တိုင်စမ်းသပ်ခြင်း
+
+`docker run -v /host/dir:/container/dir` သို့မဟုတ် `podman run -v` လုပ်သောအခါ runtime သည် container ၏ Mount Namespace အတွင်း host directory ကို **bind mount** လုပ်ပေးခြင်း ဖြစ်သည်။ ထို့ကြောင့် အခြား container များနှင့် host က ထို mount point ကို မမြင်ရပါ-
+
+```bash
+# Unprivileged user+mount namespace အတွင်း isolated bind mount စမ်းသပ်ခြင်း
+mkdir -p /var/tmp/lt_d4_demo/src /var/tmp/lt_d4_demo/dst
+echo "PRIVATE_MOUNT_OK" > /var/tmp/lt_d4_demo/src/hello.txt
+
+unshare --user --map-root-user --mount sh -c '
+  mount --bind /var/tmp/lt_d4_demo/src /var/tmp/lt_d4_demo/dst
+  echo "Inside mount NS:" $(cat /var/tmp/lt_d4_demo/dst/hello.txt)
+  findmnt -n -o TARGET,FSTYPE /var/tmp/lt_d4_demo/dst
+'
+
+# Host ဘက်မှ ပြန်စစ်ကြည့်လျှင် dst သည် ဗလာဖြစ်နေပြီး mount မမြင်ရပါ!
+echo "Outside on host (files in dst):" $(ls -A /var/tmp/lt_d4_demo/dst | wc -l)
+rm -rf /var/tmp/lt_d4_demo
+```
+
+- **`mount --bind src dst`:** Mount namespace အတွင်း `src` directory ကို `dst` နေရာတွင် တွဲဖက်ချိတ်ဆက်သည်။
+- **`findmnt -n -o TARGET,FSTYPE`:** Mount table ထဲတွင် ထို mount ရှိ/မရှိ စစ်ဆေးသည်။ Mount namespace ပြီးဆုံးသွားသည်နှင့် kernel က private mount ကို အလိုအလျောက် ဖျက်သိမ်းပေးသည် (host ဘက်တွင် ကျန်နေမည့် mount များသာ `umount` လိုအပ်သည်)။
+
+> **Storage Bridge Note:** Container ၏ rootfs ကို Mount Namespace အတွင်း OverlayFS (`lowerdir` read-only image layers + ephemeral `upperdir`) ဖြင့် တွဲတင်ထားသဖြင့် container ဖျက်လိုက်လျှင် `upperdir` ပျောက်သွားမည် — stateful database data များအတွက် Named Volume, read-only config အတွက် `:ro` Bind Mount, နှင့် RAM-only secrets အတွက် `tmpfs` ကို သုံးရသည်။
+
+---
+
+### D.4.4 Network Namespace နှင့် Virtual Ethernet (`veth`) Pairs (*Container Security* Ch 4.4) <SectionRef section="D.4.4" />
+
+#### နေ့စဉ်ဥပမာ (Beginner Mental Model)
+
+**<TermTooltip term="Network Namespace" meaningMy="Process တစ်စုအတွက် ကိုယ်ပိုင် network interfaces, IP addresses, routing tables, port number space, နှင့် firewall rules များကို host မှ သီးခြားခွဲထုတ်ပေးသော Linux namespace" sectionRef="D.4.4" />** သည် အခန်းအသစ်တစ်ခန်းထဲသို့ သီးခြား network switch/patch panel တပ်ဆင်ပေးလိုက်ခြင်းနှင့် တူသည်။ စတင်ဖန်တီးချိန်တွင် အခန်းထဲ၌ မိမိကိုယ်ကိုယ်သာ ခေါ်နိုင်သော loopback (`lo`) တစ်ခုတည်းသာ ရှိပြီး ပြင်ပလောကနှင့် လုံးဝအဆက်အသွယ်ပြတ်နေသည်။ ပြင်ပသို့ ဆက်သွယ်နိုင်ရန် **<TermTooltip term="veth Pair" meaningMy="Virtual Ethernet interface နှစ်ဖက်တွဲ — ကြိုးတစ်ချောင်း၏ အစွန်းနှစ်ဖက်ကဲ့သို့ တစ်ဖက်ကို container network namespace ထဲထည့်ပြီး ကျန်တစ်ဖက်ကို host bridge သို့မဟုတ် root netns နှင့် ချိတ်ဆက်ပေးသော kernel virtual NIC" sectionRef="D.4.4" />** ဆိုသော virtual LAN ကြိုးတစ်ချောင်းဖြင့် container netns နှင့် host netns ကို ချိတ်ဆက်ပေးရသည်။
+
+#### Network Namespace အတွင်း Interface နှင့် Routing Table ကို စစ်ဆေးခြင်း
+
+```bash
+# Unprivileged user+network namespace အသစ်ထဲတွင် network interfaces နှင့် routes စစ်ဆေးခြင်း
+unshare --user --map-root-user --net sh -c 'ip -br addr && echo "--- routes ---" && ip route'
+```
+
+**Expected Output:**
+
+```text
+lo               DOWN           
+--- routes ---
+```
+
+Host ၏ `eth0`/`ens192` နှင့် host routing table များ လုံးဝပျောက်သွားပြီး `lo` (`DOWN`) တစ်ခုတည်းသာ ကျန်တော့သည်ကို တွေ့ရမည်! (မှတ်ချက်- `unshare --net` သည် **anonymous** network namespace ဖန်တီးသဖြင့် `ip netns list` တွင် မပေါ်ဘဲ `lsns -t net` တွင်သာ ပေါ်သည်)။
+
+#### Host နှင့် Container ကြား `veth` Pair ချိတ်ဆက်ပုံ (*Container Security* Ch 4.4)
+
+Container runtime (Docker bridge သို့မဟုတ် CNI plugin) သည် root/CAP_NET_ADMIN ဖြင့် အောက်ပါ အဆင့် ၄ ဆင့်ကို အလိုအလျောက် လုပ်ဆောင်ပေးသည်-
+
+```bash
+# (Reference: host root netns နှင့် container PID <CT_PID> ကြား veth ချိတ်ဆက်ပုံ)
+# 1. veth pair ဖန်တီးပြီး ve1 ကို container netns ထဲ၊ ve2 ကို host PID 1 netns ထဲ ထည့်ခြင်း
+sudo ip link add ve1 netns <CT_PID> type veth peer name ve2 netns 1
+
+# 2. နှစ်ဖက်လုံး UP တင်ခြင်း (UP တင်သည်နှင့် IPv6 link-local fe80::... အလိုအလျောက်ရသည်)
+sudo ip link set ve2 up
+# (container netns အတွင်း): ip link set ve1 up && ip link set lo up
+
+# 3. IPv4 address သတ်မှတ်ခြင်း (IPv4 သည် auto-assign မဖြစ်၍ နှစ်ဖက်လုံး သတ်မှတ်ရသည်)
+sudo ip addr add 192.168.1.200/24 dev ve2
+# (container netns အတွင်း): ip addr add 192.168.1.100/24 dev ve1
+
+# 4. Container အတွင်း သီးခြား routing table ပေါ်လာပြီး host (192.168.1.200) ကို ping နိုင်ပြီ
+# (container netns အတွင်း): ip route && ping -c 2 192.168.1.200
+```
+
+> **Modern Rocky Linux 9/10 Rootless Podman Note:** Unprivileged user သည် host root netns ထဲ `veth` တိုက်ရိုက်မထည့်နိုင်သဖြင့် Rocky Linux 9/10 ရှိ **Rootless Podman** သည် `pasta` (Podman 5+ default) သို့မဟုတ် `slirp4netns` user-space network stack ကို အသုံးပြု၍ root privilege မလိုဘဲ container network namespace ကို ပြင်ပနှင့် ချိတ်ဆက်ပေးသည်။ (Container microsegmentation နှင့် `nftables` ကို အခန်း D.12 တွင် အသေးစိတ် ဆက်လေ့လာမည်။)
+
+---
+
+### D.4.5 User Namespace, `/etc/subuid` နှင့် Rootless Containers (*Container Security* Ch 4.5) <SectionRef section="D.4.5" />
+
+#### နေ့စဉ်ဥပမာ (Beginner Mental Model)
+
+စျေးဝယ်စင်တာကြီးတစ်ခုထဲတွင် ဆိုင်ခန်းသေးလေးတစ်ခန်း ငှားဖွင့်ထားသည်ဟု မြင်ကြည့်ပါ။ သင့်ဆိုင်ခန်းလေးအတွင်းတွင် သင်သည် **"မန်နေဂျာ (UID 0 / root)"** ဖြစ်ပြီး ဆိုင်ခန်းထဲက စင်တွေ၊ ပစ္စည်းတွေကို စိတ်ကြိုက်စီမံနိုင်သည်။ သို့သော် ဆိုင်ခန်းအပြင်ထွက်ပြီး စျေးဝယ်စင်တာကြီး၏ လုံခြုံရေးဂိတ် (Host Kernel) ရှေ့ရောက်သွားသောအခါ လုံခြုံရေးက သင့်ကို မန်နေဂျာအဖြစ် မမြင်ဘဲ သာမန်ဧည့်သည်ကတ်နံပါတ် **`1001`** (`student`/`liz`) အဖြစ်သာ မြင်သည်။ ထို့ကြောင့် သင့်ဆိုင်ခန်းမှ ဖောက်ထွက်နိုင်လျှင်တောင် စျေးဝယ်စင်တာကြီး၏ ပင်မငွေတိုက်ခန်း (Host `/etc/shadow`, Host Kernel, အခြားဆိုင်ခန်းများ) ကို လုံးဝဖွင့်ခွင့်မရှိပါ။
+
+ဤသည်မှာ **<TermTooltip term="User Namespace" meaningMy="Container အတွင်းရှိ UID/GID များ (အထူးသဖြင့် UID 0 root) ကို host ပေါ်ရှိ သာမန် unprivileged UID/GID များသို့ map လုပ်ပေး၍ container escape ဖြစ်လျှင်ပင် host root မရအောင် ကာကွယ်ပေးသော Linux namespace" sectionRef="D.4.5" />** ၏ အစွမ်းဖြစ်သည်။
+
+#### `/proc/<pid>/uid_map` နှင့် `/etc/subuid` အလုပ်လုပ်ပုံ
+
+အခြား namespaces ၇ မျိုးကို ဖန်တီးရန် `CAP_SYS_ADMIN` (ပုံမှန်အားဖြင့် root) လိုအပ်သော်လည်း **User Namespace သည် သာမန် unprivileged user ကိုယ်တိုင် ဖန်တီးနိုင်သော တစ်ခုတည်းသော namespace** ဖြစ်သည်။ ထို့အပြင် user namespace ကို အခြား namespaces များနှင့် **one-shot** တွဲဖန်တီးနိုင်သည် (`unshare --user --uts ...`)။
+
+1. Mapping မထည့်ရသေးမီ `unshare --user bash` ဝင်လိုက်လျှင် container အတွင်း `id` သည် **`uid=65534(nobody)`** ဖြစ်နေသည်။
+2. Mapping ကို `/proc/<pid>/uid_map` နှင့် `/proc/<pid>/gid_map` ဖိုင်များတွင် ကော်လံ ၃ ခုဖြင့် သတ်မှတ်သည်-
+   `<container_start_id>  <host_start_id>  <count>`
+   - ဥပမာ `0 1001 1` ဆိုသည်မှာ container အတွင်း UID **`0`** (`root`) ကို host ပေါ်ရှိ UID **`1001`** သို့ ၁ ခုတည်း map လုပ်ခြင်း ဖြစ်သည်။
+   - ဥပမာ `0 100000 65536` ဆိုသည်မှာ container UID `0..65535` ကို host UID `100000..165535` သို့ map လုပ်ခြင်း ဖြစ်သည်။
+3. Multi-UID containers (ဥပမာ image ထဲတွင် `root=0`, `nginx=101`, `app=10001` ပါဝင်) run နိုင်ရန် Linux တွင် **<TermTooltip term="Subordinate UID (/etc/subuid)" meaningMy="သာမန် host user တစ်ဦးအား rootless user namespaces အတွင်း ခွဲဝေအသုံးပြုခွင့်ပေးထားသော host UID အပိုင်းအခြား (ဥပမာ student:100000:65536) ကို သတ်မှတ်ထားသည့် စနစ်ဖိုင်" sectionRef="D.4.5" />** (`/etc/subuid` နှင့် `/etc/subgid`) ကို `newuidmap`/`newgidmap` helper များဖြင့် သုံးသည်။
+
+```bash
+# 1. Unprivileged user ဖြင့် user+uts namespace ဖန်တီးပြီး uid_map နှင့် hostname ပြောင်းခွင့် စစ်ဆေးခြင်း
+unshare --user --map-root-user --uts sh -c '
+  echo "Inside userns: $(id)"
+  echo "uid_map:"
+  cat /proc/self/uid_map
+  hostname my-userns-box
+  echo "Isolated hostname: $(hostname)"
+'
+
+# 2. Host ပေါ်ရှိ မိမိ၏ subordinate UID/GID ranges စစ်ဆေးခြင်း
+grep "^$(id -un):" /etc/subuid /etc/subgid 2>/dev/null || echo "Configure /etc/subuid via usermod --add-subuids"
+
+# 3. Rootless Podman ရှိ user namespace mapping ကို တိုက်ရိုက်ကြည့်ခြင်း
+podman unshare cat /proc/self/uid_map
+```
+
+- **`--map-root-user` (`-r`):** လက်ရှိ unprivileged host user ကို user namespace အတွင်း UID `0` (`root`) အဖြစ် အလိုအလျောက် map လုပ်ပေးသည်။
+- **Kernel 5.8+ Namespace-Root Semantics:** Container အတွင်း `uid=0(root)` ဖြစ်ပြီး ထို user namespace အတွင်း `CAP_SYS_ADMIN` ရသော်လည်း **host machine ပေါ်ရှိ resources များအပေါ် host root capabilities လုံးဝမရှိပါ**။ Host မှ `ps -fC sleep` ကြည့်လျှင်လည်း ထို process ကို သာမန် user (`liz`/`student`) အဖြစ်သာ မြင်ရသည်။
+
+**Expected Output (Sample on Rocky Linux 9/10):**
+
+```text
+Inside userns: uid=0(root) gid=0(root) groups=0(root)
+uid_map:
+         0       1000          1
+Isolated hostname: my-userns-box
+/etc/subuid:student:100000:65536
+/etc/subgid:student:100000:65536
+         0       1000          1
+         1     100000      65536
+```
+
+> **Modern Ecosystem Note (2025–2026):**
+> - **Rootless Podman** (Rocky Linux 9/10 default) သည် User Namespace ကို အမြဲဖွင့်ထားသည်။
+> - **Docker Engine** တွင် default အားဖြင့် userns ပိတ်ထား၍ `daemon.json` ၌ `"userns-remap": "default"` သို့မဟုတ် **Rootless Docker** ဖွင့်ပေးရသည်။
+> - **Kubernetes 1.33+** (Linux kernel ≥ 6.3 လိုအပ်) တွင် Pod spec ၌ `hostUsers: false` ဖြင့် User Namespace support ကို default enable လုပ်လာပြီဖြစ်သည်။
+
+---
+
+### D.4.6 IPC, Cgroup, Time Namespaces နှင့် OCI `config.json` Runtime Spec (*Container Security* Ch 4.6) <SectionRef section="D.4.6" />
+
+ကျန်ရှိသော Linux namespaces ၃ မျိုးနှင့် ၎င်းတို့ကို OCI runtime (`runc`/`crun`) က JSON spec အဖြစ် မည်သို့သတ်မှတ်သည်ကို ကြည့်ကြမည်။
+
+#### 1. IPC Namespace (Inter-Process Communications)
+
+Linux process များသည် Shared Memory segments, SysV Message Queues, နှင့် Semaphores များဖြင့် အချင်းချင်း data အမြန်ဖလှယ်နိုင်သည်။ Container နှစ်ခုက IPC namespace တစ်ခုတည်း မျှဝေနေပါက container A ၏ memory segment ထဲမှ sensitive data ကို container B က ဖတ်/ပြင်နိုင်သည်။ ထို့ကြောင့် container တိုင်းကို သီးခြား IPC namespace ပေးရသည်-
+
+```bash
+# Host IPC shared memory objects စစ်ပြီး isolated IPC namespace အတွင်း မမြင်ရကြောင်း အတည်ပြုခြင်း
+ipcs -m | head -n 6
+unshare --user --map-root-user --ipc ipcs -m
+```
+
+Isolated `--ipc` namespace အတွင်း `ipcs -m` သည် host ပေါ်ရှိ shared memory segments အားလုံးကို ဖုံးကွယ်ထားပြီး ဗလာဇယားသာ ပြမည်။
+
+#### 2. Cgroup Namespace (cgroups v2 on Rocky Linux 9/10)
+
+Cgroup namespace သည် `/proc/self/cgroup` နှင့် `/sys/fs/cgroup` အတွက် `chroot` ကဲ့သို့ အလုပ်လုပ်ပြီး container သည် မိမိ၏ cgroup ထက် အပေါ်ပိုင်းရှိ host cgroup hierarchy paths များကို မမြင်ရအောင် ကာကွယ်ပေးသည်-
+
+```bash
+# Host ပေါ်တွင် full cgroup path မြင်ရသော်လည်း --cgroup namespace အတွင်း 0::/ သာ မြင်ရသည်
+cat /proc/self/cgroup
+unshare --user --map-root-user --cgroup cat /proc/self/cgroup
+```
+
+**Expected Output:**
+
+```text
+0::/user.slice/user-1000.slice/session-3.scope
+0::/
+```
+
+*(မှတ်ချက်- စာအုပ်တွင် ပြထားသည့်အတိုင်း `/sys/fs/cgroup` ကို container rootfs အတွင်း `mount -t cgroup2 none /sys/fs/cgroup` လုပ်ပြီး `cgroup.procs` ဖတ်ကြည့်ရာ၌ `0` များ ပေါ်နေတတ်ခြင်းမှာ ထို parent cgroup ထဲတွင် ရှိနေသော်လည်း container ၏ PID namespace ပြင်ပ၌ ရှိနေသော process များကို kernel က `0` ဟု ဖုံးကွယ်ပြထားခြင်း ဖြစ်သည်။)*
+
+#### 3. Time Namespace (Linux 5.6+) — ဘာကြောင့် Container Runtimes တွင် Default မဖွင့်သနည်း?
+
+Linux 5.6 တွင် ထည့်သွင်းခဲ့သော **Time Namespace** သည် process ၏ `CLOCK_MONOTONIC` နှင့် `CLOCK_BOOTTIME` (system uptime clocks — `CLOCK_REALTIME` မဟုတ်) ကို offset ပေးနိုင်သည်။ Live process checkpoint/restore migration (CRIU) နှင့် time-dependent bug စမ်းသပ်ရန် အသုံးဝင်သော်လည်း **Docker, Podman, နှင့် Kubernetes တို့တွင် default မဖွင့်ထားပါ**။ အကြောင်းမှာ-
+1. Distributed system တစ်ခုအတွင်း container တစ်ခုနှင့်တစ်ခု အချိန်/uptime မတူညီပါက logs, traces, နှင့် Prometheus metrics များ ချိတ်ဆက်တိုက်ဆိုင်ရန် အလွန်ရှုပ်ထွေးသွားမည်။
+2. Attacker က container အတွင်း clock offset ပြောင်း၍ malicious activity timestamps များကို အတိတ်/အနာဂတ်သို့ လှည့်စားဖုံးကွယ် (timestamp obfuscation) နိုင်သော လုံခြုံရေးအန္တရာယ် ရှိသောကြောင့် ဖြစ်သည်။
+
+#### 4. OCI Runtime Specification (`source/oci-runtime-spec/config-linux.md`) တွင် Namespaces များ သတ်မှတ်ပုံ
+
+`podman run` သို့မဟုတ် `docker run` ရိုက်လိုက်တိုင်း container engine သည် `runc`/`crun` ထံ **OCI `config.json`** ဖိုင်တစ်ခု ထုတ်ပေးသည်။ `linux.namespaces` array ထဲတွင် type တစ်ခု ပါဝင်ပြီး `path` မထည့်ထားပါက runtime က **namespace အသစ်** ဖန်တီးပေးသည်၊ `path` ထည့်ထားပါက ထိုရှိပြီးသား namespace ထဲသို့ **ပူးပေါင်း (join)** ဝင်ရောက်သည် (Kubernetes Pod များက ဤနည်းဖြင့် network/IPC မျှဝေသည်)၊ array ထဲ လုံးဝမထည့်ထားပါက host/runtime namespace ကို အမွေဆက်ခံသွားသည်-
+
+```json
+{
+  "ociVersion": "1.2.0",
+  "linux": {
+    "namespaces": [
+      { "type": "pid" },
+      { "type": "network" },
+      { "type": "mount" },
+      { "type": "ipc" },
+      { "type": "uts" },
+      { "type": "cgroup" },
+      { "type": "user" }
+    ],
+    "uidMappings": [
+      { "containerID": 0, "hostID": 100000, "size": 65536 }
+    ],
+    "gidMappings": [
+      { "containerID": 0, "hostID": 100000, "size": 65536 }
+    ]
+  }
+}
+```
+
+---
+
+### D.4.7 Kubernetes Pods, Host Perspective နှင့် Immutable Container Hosts (*Container Security* Ch 4.7) <SectionRef section="D.4.7" />
+
+#### Kubernetes Pod အတွင်း Namespaces မျှဝေပုံ
+
+Kubernetes **Pod** တစ်ခုတွင် container ၁ ခုထက်ပို၍ (ဥပမာ app container + Envoy sidecar proxy) တွဲဖက် run နိုင်သည်။ ၎င်းတို့ကြားတွင် isolation ကို အောက်ပါအတိုင်း ခွဲဝေထားသည်-
+- **သီးခြားခွဲထားသည် (Isolated):** **Mount Namespace & Rootfs** (container တစ်ခုစီတွင် ကိုယ်ပိုင် image, libraries, dependencies ရှိသည်)။
+- **အတူမျှဝေသည် (Shared):** **Network Namespace** (IP address တစ်ခုတည်း မျှဝေပြီး `127.0.0.1`/`localhost` မှတစ်ဆင့် ဆက်သွယ်သည်) နှင့် **IPC Namespace** (shared memory / UNIX sockets မျှဝေသည်)။
+- **ရွေးချယ်မျှဝေနိုင်သည် (Optional):** **PID Namespace** (`shareProcessNamespace: true` ဖွင့်ထားမှသာ တစ်ခု၏ process ကို တစ်ခုက မြင်/signal ပို့နိုင်သည် — default ပိတ်ထားသည်)။
+
+OCI `config.json` အဆင့်တွင် kubelet သည် pause/infra container ၏ namespace path (ဥပမာ `{"type": "network", "path": "/proc/<pause_pid>/ns/net"}`) ကို Pod ထဲရှိ အခြား container များ၏ spec ထဲ ထည့်ပေးခြင်းဖြင့် ဤမျှဝေမှုကို တည်ဆောက်သည်။
+
+#### Host ဘက်မှ ကြည့်လျှင် Container သည် ပုံမှန် Process တစ်ခုသာ ဖြစ်သည်
+
+Container ကို "containerized process" ဟု ခေါ်ခြင်းက ပိုတိကျသည်။ Container အတွင်း `sleep 1000` ကို run ပြီး container ထဲမှ `ps` ကြည့်လျှင် PID **`10`** ဟု မြင်ရသော်လည်း host terminal မှ `ps -C sleep` ကြည့်လိုက်လျှင် **ထို process တစ်ခုတည်းကိုပင်** host PID **`30591`** အဖြစ် တိုက်ရိုက်မြင်ရသည်-
+
+```bash
+# Container အတွင်း PID နှင့် Host PID နှစ်ခုလုံး တစ်ခုတည်းဖြစ်ကြောင်း NSpid ဖြင့် သက်သေပြခြင်း
+unshare --user --map-root-user --pid --fork --mount-proc sh -c '
+  grep -E "^(Pid|NSpid|Uid):" /proc/self/status
+'
+```
+
+**Expected Output (Sample):**
+
+```text
+Pid:    1
+NSpid:  1
+Uid:    0       0       0       0
+```
+
+Host ဘက်မှ ထို child process ၏ `/proc/<host_pid>/status` ကို ဖတ်ကြည့်ပါက `NSpid: 30591  1` ဟု host PID နှင့် inner PID နှစ်ခုလုံးကို တစ်တန်းတည်း ပြနေမည်။ **အရေးကြီးသော လုံခြုံရေးအဓိပ္ပာယ်-** Host machine ကို root access (သို့မဟုတ် `docker` group membership) ရသွားသော attacker သည် ထို host ပေါ်ရှိ container အားလုံး၏ memory, environment variables, filesystems, နှင့် processes များကို တိုက်ရိုက်မြင်/ထိန်းချုပ်နိုင်သည်။
+
+#### Dedicated & Immutable Container Host Machines (Thin OS)
+
+Shared-kernel သဘောသဘာဝကြောင့် container host machine များကို အောက်ပါ production စံနှုန်းများဖြင့် ကာကွယ်ရသည်-
+1. **Dedicated Hosts:** Container workloads များကို အခြား general-purpose apps / human SSH users များနှင့် ရောမrun ဘဲ သီးသန့် host VMs/bare-metal ပေါ်တွင်သာ run ပါ (user account အနည်းဆုံးထား၍ unauthorized login ကို ချက်ချင်းသိနိုင်သည်)။
+2. **Thin / Minimal Container OS:** Flatcar Container Linux, Talos Linux, AWS Bottlerocket ကဲ့သို့ container run ရန် မရှိမဖြစ် components များသာ ပါဝင်သော OS များက host vulnerability surface ကို အများဆုံး လျှော့ချပေးသည်။
+3. **Immutable Hosts & CIS Benchmarks:** Host OS ကို live patch/SSH ဝင်ပြင်မည့်အစား fresh image ဖြင့် အစားထိုး (replace-don't-patch) ပြီး CIS Linux / Docker / Kubernetes Benchmarks နှင့် host-level login audit alerts များ ထားရှိပါ။
+
+---
+
+### D.4.8 Container Isolation Security & Pitfalls (Security-by-Default) (*Container Security* Ch 4.8) <SectionRef section="D.4.8" />
+
+Namespaces များသည် container isolation ၏ အုတ်မြစ်ဖြစ်သော်လည်း အောက်ပါ misconfiguration ၄ ခုသည် isolation တစ်ခုလုံးကို တစ်ချက်တည်း ပြိုလဲသွားစေနိုင်သည်။
+
+<Warning title="Pitfall 1 — Unmapped Container UID 0 == Host Root (User Namespace မပါခြင်း)">
+**Real Breach Pattern:** Rootful Docker default တွင် User Namespace remapping မပါ၍ container အတွင်း `uid=0(root)` သည် host ပေါ်တွင်လည်း **တကယ့် host `uid=0(root)`** ဖြစ်နေသည်။ Host bind mount တစ်ခု မှားယွင်းမိခြင်း သို့မဟုတ် `runc` runtime vulnerability (ဥပမာ **CVE-2019-5736**) ဖြစ်ပွားပါက container root သည် ချက်ချင်း host root takeover ဖြစ်သွားမည်။
+
+**Secure Default:**
+- Rocky Linux 9/10 တွင် **Rootless Podman** (User Namespace default enabled via `/etc/subuid`) ကို အသုံးပြုပြီး container အတွင်း၌ပါ non-root `--user 10001:10001` ထပ်ဆင့်ကန့်သတ်ပါ။
+- Docker Engine သုံးပါက `userns-remap` သို့မဟုတ် Rootless Docker ဖွင့်ပါ; Kubernetes 1.33+ တွင် `hostUsers: false` ကို သုံးပါ။
 </Warning>
+
+<Warning title="Pitfall 2 — Host Namespace Sharing (--pid=host, --net=host, --ipc=host, --userns=host)">
+**Real Breach Pattern:** Debugging သို့မဟုတ် performance အတွက် `--pid=host`, `--net=host`, `--ipc=host`, သို့မဟုတ် `--userns=host` ထည့် run လိုက်ခြင်းသည် ထို namespace နံရံကို **လုံးဝဖြိုချ** ပစ်လိုက်ခြင်း ဖြစ်သည်။ `--pid=host` ဖြင့် host process အားလုံး၏ command-line secrets ကို မြင်နိုင်/signal ပို့နိုင်သည်; `--net=host` ဖြင့် host loopback services (`127.0.0.1` admin ports, cloud IMDS) ကို ဝင်ရောက်နိုင်သည်; `--ipc=host` ဖြင့် host shared memory ကို ဖတ်/ပြင်နိုင်သည်။
+
+**Secure Default:** Application container များတွင် host namespace sharing flags အားလုံးကို **လုံးဝတားမြစ်** ပြီး isolated user-defined bridge network + private PID/IPC/UTS/Mount/User namespaces ကိုသာ အသုံးပြုပါ။
+</Warning>
+
+#### Secure Baseline Command & Negative Test (ကာကွယ်မှု အလုပ်လုပ်ကြောင်း သက်သေပြခြင်း)
+
+Hardened isolation baseline နှင့် negative test ကို အောက်ပါအတိုင်း တိုက်ရိုက်စစ်ဆေးနိုင်သည်-
+
+```bash
+# 1. Production-grade isolated rootless container baseline (non-root + all caps dropped + isolated namespaces)
+podman run --rm \
+  --user 10001:10001 \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=32m \
+  -p 127.0.0.1:8080:8080 \
+  alpine:3.21 sh -c 'id && readlink /proc/self/ns/pid /proc/self/ns/net /proc/self/ns/user'
+
+# 2. Negative Test (Unprivileged User Namespace): container အတွင်း UID 0 (root) ဖြစ်နေသော်လည်း
+#    host root-only ဖိုင် (/etc/shadow) ကို ဖတ်ကြည့်ပါက Permission denied (EACCES) ဖြင့် ပိတ်ဆို့ခံရမည်!
+unshare --user --map-root-user --uts --pid --fork --mount-proc sh -c '
+  echo "Inner ID: $(id)"
+  echo "UID Map: $(cat /proc/self/uid_map)"
+  if cat /etc/shadow >/dev/null 2>&1; then
+    echo "FAIL: Host root access leaked!"
+  else
+    echo "PASS_NEGATIVE_TEST: UserNS root blocked from reading host /etc/shadow (EACCES)"
+  fi
+'
+```
+
+**Expected Negative Test Output:**
+
+```text
+Inner ID: uid=0(root) gid=0(root) groups=0(root)
+UID Map:          0       1000          1
+PASS_NEGATIVE_TEST: UserNS root blocked from reading host /etc/shadow (EACCES)
+```
+
+အထက်ပါ negative test က သက်သေပြသည်မှာ container အတွင်း `uid=0(root)` ဟု ပြနေသည့်တိုင် User Namespace remapping (`0 -> 1000`) ကြောင့် host kernel က သာမန် user UID `1000` အဖြစ်သာ စစ်ဆေးပြီး host `/etc/shadow` ကို ချက်ချင်း ပိတ်ဆို့လိုက်ခြင်း ဖြစ်သည်။
 
 ---
 
 ## Module D.4 Summary (What to Keep)
 
-- Container writable OverlayFS layer သည် ephemeral ဖြစ်၍ container ဖျက်သည်နှင့် data ပျောက်သွားမည် — stateful data အားလုံးကို Volume mount ဖြင့်သာ ထားပါ။
-- **Named Volume** = stateful databases; **Bind Mount (`:ro`)** = configs/dev sync; **`tmpfs`** (`noexec,nosuid`) = RAM-only secrets & writable scratch for `--read-only` containers။
-- `docker system df -v` ဖြင့် disk စစ်ဆေးပြီး production တွင် `docker volume prune` / `--volumes` ကို မတော်တဆ DB ဖျက်မိခြင်းမှ ရှောင်ကြဉ်ပါ။
+- **Cgroups vs Namespaces:** Cgroups က process တစ်ခု **သုံးနိုင်သော resources** ကို ကန့်သတ်ပြီး **Linux Namespaces** က **မြင်နိုင်သော အရာများ (visibility)** ကို အမျိုးအစား ၈ မျိုး (`UTS`, `PID`, `Mount`, `Network`, `User`, `IPC`, `Cgroup`, `Time`) ဖြင့် ခွဲထုတ်ပေးသည်။
+- **PID & Rootfs Isolation:** PID namespace အသစ်တွင် `--fork` မပါလျှင် PID 1 exit ဖြစ်၍ `Cannot fork` ဖြစ်တတ်ပြီး `ps` သီးခြားဖြစ်စေရန် `--mount-proc` (သီးခြား `/proc`) လိုအပ်သည်။ Production runtimes များသည် `chroot` အစား Mount Namespace + `pivot_root` ဖြင့် host old root ကို လုံးဝဖြုတ်ချသည်။
+- **Network, IPC, Cgroup, Time:** Network namespace သည် `lo` တစ်ခုတည်းဖြင့် စပြီး `veth` pair ဖြင့် host နှင့် ချိတ်ဆက်သည် (`pasta`/`slirp4netns` in rootless Podman); IPC သည် shared memory ခွဲထုတ်ပြီး Cgroup NS သည် `/proc/self/cgroup` ကို `0::/` ပြပေးသည်; Time NS သည် distributed log skew နှင့် timestamp obfuscation အန္တရာယ်ကြောင့် default မဖွင့်ထားပါ။
+- **User Namespace & Security-by-Default:** `/proc/<pid>/uid_map` နှင့် `/etc/subuid` ဖြင့် container UID 0 ကို host unprivileged UID သို့ remap လုပ်ခြင်း (rootless Podman, Docker `--userns-remap`, K8s `hostUsers: false`) သည် host takeover ကာကွယ်ရေး၏ အဓိကဒိုင်းဖြစ်သည်။ `--pid=host`, `--net=host`, `--ipc=host` ကို ရှောင်ကြဉ်ပြီး dedicated minimal/immutable host OSes (Flatcar, Talos, Bottlerocket) ကို ရွေးချယ်ပါ။
