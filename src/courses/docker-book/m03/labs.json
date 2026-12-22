@@ -1,106 +1,313 @@
 [
   {
-    "id": "LD.2",
-    "titleMy": "Audit compose.yaml for Hardcoded Secrets, Missing Healthcheck & 0.0.0.0 DB Exposure",
+    "id": "LD3.1",
+    "titleMy": "Part 1 (Guided Build): cgroups v2 Inspection, Hardened Resource Profile, Rocky 9/10 Quadlet & Policy Verification",
+    "kind": "guided-build",
+    "scenarioMy": "Rocky Linux 9/10 server တစ်လုံးပေါ်တွင် production microservice (`order-api`) ကို resource limits နှင့် security controls အပြည့်ဖြင့် deploy လုပ်ရန် ပြင်ဆင်ရမည်။ Isolated `/var/tmp/lt_docker_d3_build` sandbox ထဲတွင် အဆင့် ၄ ဆင့် ချိတ်ဆက်၍ (၁) host ၏ cgroups v2 unified hierarchy နှင့် active controllers ကို စစ်ဆေးမှတ်တမ်းတင်ခြင်း၊ (၂) exact byte/microsecond math နှင့် hardened `compose.yaml` (`mem_limit`, `memswap_limit`, `cpus`, `pids_limit`) တည်ဆောက်ခြင်း၊ (၃) Rocky 9/10 rootless Podman Quadlet `.container` unit (`MemoryMax`, `MemorySwapMax=0`, `CPUQuota`, `TasksMax`) ရေးသားခြင်း၊ (၄) negative + positive policy gate ဖြင့် အတည်ပြုပြီး sandbox ကို clean teardown လုပ်ခြင်းတို့ကို လက်တွေ့တည်ဆောက်ပါ။",
     "sectionRefs": [
-      "D.3",
-      "D.4",
-      "D.5"
+      "D.3"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LD.2.1",
-        "titleMy": "Insecure compose.yaml မှ DB Host Port Exposure ဖယ်ရှားပြီး Named Volume + Healthcheck ထည့်ပါ",
-        "setup": "rm -rf /tmp/lt_doc_2 && mkdir -p /tmp/lt_doc_2 && cat <<'EOF' > /tmp/lt_doc_2/compose.yaml\nservices:\n  db:\n    image: postgres:latest\n    ports:\n      - \"5432:5432\"\nEOF",
-        "command": "cat <<'EOF' > /tmp/lt_doc_2/compose.yaml\nservices:\n  db:\n    image: postgres:16-alpine\n    volumes:\n      - pgdata:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U postgres\"]\n      interval: 10s\n      retries: 5\nvolumes:\n  pgdata:\nEOF\ngrep -E 'postgres:16-alpine|pgdata:|healthcheck:' /tmp/lt_doc_2/compose.yaml",
+        "id": "LD3.1.1",
+        "titleMy": "Step 1: Host cgroups v2 Unified Mount (`cgroup2fs`), Active Controllers နှင့် Current Process Cgroup စစ်ဆေးမှတ်တမ်းတင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d3_build && mkdir -p /var/tmp/lt_docker_d3_build",
+        "command": "FS_TYPE=$(stat -fc %T /sys/fs/cgroup)\nCONTROLLERS=$(cat /sys/fs/cgroup/cgroup.controllers)\nSELF_CG=$(cat /proc/self/cgroup)\ncat <<EOF > /var/tmp/lt_docker_d3_build/host-cgroup-report.txt\nFS_TYPE=${FS_TYPE}\nCONTROLLERS=${CONTROLLERS}\nSELF_CGROUP=${SELF_CG}\nEOF\ncat /var/tmp/lt_docker_d3_build/host-cgroup-report.txt\n[ \"${FS_TYPE}\" = \"cgroup2fs\" ] && echo \"${CONTROLLERS}\" | grep -q 'memory' && echo \"${CONTROLLERS}\" | grep -q 'pids' && echo \"${SELF_CG}\" | grep -q '^0::/' && echo 'CGROUP_V2_HOST_OK'",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "DB host port exposure မပါတော့ဘဲ pinned `postgres:16-alpine`, named volume `pgdata`, နှင့် `healthcheck` ပါဝင်မည်လား။",
+        "predictPromptMy": "Rocky Linux 9/10 host တွင် `/sys/fs/cgroup` သည် `cgroup2fs` ဖြစ်ပြီး `memory` နှင့် `pids` controllers ပါဝင်ကာ `/proc/self/cgroup` သည် `0::/` ဖြင့် စတင်၍ `CGROUP_V2_HOST_OK` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "postgres:16-alpine",
-            "hintMy": "Pinned image version ဖြစ်ရမည်။"
+            "value": "FS_TYPE=cgroup2fs",
+            "hintMy": "Rocky Linux 9/10 သည် cgroups v2 (`cgroup2fs`) unified hierarchy ကို အသုံးပြုသည်။"
           },
           {
             "kind": "contains",
-            "value": "healthcheck:",
-            "hintMy": "Healthcheck ပါဝင်ရမည်။"
+            "value": "CGROUP_V2_HOST_OK",
+            "hintMy": "memory, pids controllers နှင့် `0::/` unified path ပါဝင်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:postgres:16-alpine;contains:healthcheck:",
-          "failHintMy": "Pinned image version ဖြစ်ရမည်။",
-          "passTraceMy": "Gate pass — Production Dockerfile audit သည် pinned base tag, multi-stage `COPY --from=`, non-root `USER`, နှင့် exec-form `CMD [...]` တို့ ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:FS_TYPE=cgroup2fs;contains:CGROUP_V2_HOST_OK",
+          "failHintMy": "`stat -fc %T /sys/fs/cgroup` သည် `cgroup2fs` ဖြစ်ပြီး `/proc/self/cgroup` သည် `0::/` ဖြင့် စတင်ရမည်။",
+          "passTraceMy": "Gate pass — Host သည် cgroups v2 unified hierarchy (`cgroup2fs`) ပေါ်တွင် `memory`, `cpu`, `pids` controllers များ ဖွင့်ထားကြောင်း အတည်ပြုပြီးဖြစ်သည်။"
         },
-        "traceId": "trace.docker.hardening",
+        "traceId": "trace.d3.cgroup.hierarchy",
         "animation": {
-          "scene": "BridgeNetwork",
+          "scene": "CgroupV1VsV2",
           "phases": [
             "shell-parse",
+            "kernel-path",
             "state-diff",
             "evidence"
           ]
         },
-        "cleanup": [
-          "rm -rf /tmp/lt_doc_2"
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d3_build/host-cgroup-report.txt` နှင့် sandbox directory ကို Step 2 (`LD3.1.2`) တွင် hardened Compose resource profile တည်ဆောက်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (cgroups v2 user sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD3.1.2",
+        "titleMy": "Step 2: Hardened `compose.yaml` Resource Profile (`256m` Zero-Swap, `1.0` CPU, `64` PIDs) နှင့် Kernel Byte/Quota Math တည်ဆောက်ပါ",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d3_build/compose.yaml\nservices:\n  order-api:\n    image: registry.example.internal/acme/order-api:1.4.2\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    mem_limit: 256m\n    memswap_limit: 256m\n    cpus: \"1.0\"\n    pids_limit: 64\n    read_only: true\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,size=32m\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\nEOF\nMEM_BYTES=$((256 * 1024 * 1024))\nPAGE_ROUNDED=$(((100000 / 4096) * 4096))\ncat <<EOF > /var/tmp/lt_docker_d3_build/cgroup-math.txt\nMEMORY_MAX_BYTES=${MEM_BYTES}\nMEMORY_SWAP_MAX=0\nCPU_MAX=100000 100000\nPIDS_MAX=64\nBOOK_100000_PAGE_ROUNDED=${PAGE_ROUNDED}\nEOF\ncat /var/tmp/lt_docker_d3_build/cgroup-math.txt\ngrep -q 'memswap_limit: 256m' /var/tmp/lt_docker_d3_build/compose.yaml && grep -q 'pids_limit: 64' /var/tmp/lt_docker_d3_build/compose.yaml && [ \"${MEM_BYTES}\" = \"268435456\" ] && [ \"${PAGE_ROUNDED}\" = \"98304\" ] && echo 'COMPOSE_CGROUP_BUILD_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`256m` သည် `268435456` bytes ဖြစ်ပြီး `100000` bytes သည် 4 KiB page boundary အရ `98304` သို့ round down ဖြစ်ကာ `COMPOSE_CGROUP_BUILD_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "MEMORY_MAX_BYTES=268435456",
+            "hintMy": "256 MiB = 256 * 1024 * 1024 = 268435456 bytes ဖြစ်သည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "BOOK_100000_PAGE_ROUNDED=98304",
+            "hintMy": "4096-byte page size ဖြင့် round down လုပ်လျှင် 98304 bytes ဖြစ်သည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "COMPOSE_CGROUP_BUILD_OK",
+            "hintMy": "compose.yaml တွင် mem_limit, memswap_limit, cpus, pids_limit အားလုံး ပါဝင်ရမည်။"
+          }
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "gate": {
+          "validator": "contains:MEMORY_MAX_BYTES=268435456;contains:BOOK_100000_PAGE_ROUNDED=98304;contains:COMPOSE_CGROUP_BUILD_OK",
+          "failHintMy": "compose.yaml တွင် `memswap_limit: 256m`, `pids_limit: 64` နှင့် byte math မှန်ကန်ရမည်။",
+          "passTraceMy": "Gate pass — Declarative Compose resource limits နှင့် cgroups v2 byte/page-rounding/quota translation ကို မှန်ကန်စွာ တည်ဆောက်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d3.cgroup.limits",
+        "animation": {
+          "scene": "VirtualMemory2D",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d3_build/compose.yaml` နှင့် `cgroup-math.txt` ကို Step 3 (`LD3.1.3`) ၏ Quadlet unit နှင့် Step 4 (`LD3.1.4`) ၏ policy verification တွင် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (cgroups v2 user sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD3.1.3",
+        "titleMy": "Step 3 (Security Hardening): Rocky Linux 9/10 Rootless Podman Quadlet Unit တွင် systemd Cgroup Directives နှင့် Least-Privilege Controls ထည့်သွင်းပါ",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d3_build/order-api.container\n[Unit]\nDescription=Hardened Order API (Rootless Podman + cgroups v2)\nAfter=network-online.target\n\n[Container]\nImage=registry.example.internal/acme/order-api:1.4.2\nPublishPort=127.0.0.1:8080:8080\nReadOnly=true\nTmpfs=/tmp:rw,noexec,nosuid,size=32m\nDropCapability=ALL\nNoNewPrivileges=true\nPidsLimit=64\n\n[Service]\nRestart=on-failure\nMemoryMax=256M\nMemorySwapMax=0\nCPUQuota=100%\nTasksMax=64\n\n[Install]\nWantedBy=default.target\nEOF\ngrep -q 'MemoryMax=256M' /var/tmp/lt_docker_d3_build/order-api.container && grep -q 'MemorySwapMax=0' /var/tmp/lt_docker_d3_build/order-api.container && grep -q 'CPUQuota=100%' /var/tmp/lt_docker_d3_build/order-api.container && grep -q 'TasksMax=64' /var/tmp/lt_docker_d3_build/order-api.container && grep -q 'DropCapability=ALL' /var/tmp/lt_docker_d3_build/order-api.container && ! grep -q '/sys/fs/cgroup' /var/tmp/lt_docker_d3_build/order-api.container && echo 'QUADLET_HARDENING_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Quadlet `.container` unit တွင် `MemoryMax=256M`, `MemorySwapMax=0`, `CPUQuota=100%`, `TasksMax=64`, `DropCapability=ALL` ပါဝင်ပြီး `/sys/fs/cgroup` mount မပါဘဲ `QUADLET_HARDENING_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "QUADLET_HARDENING_OK",
+            "hintMy": "Quadlet unit တွင် systemd cgroup directives ၄ ခုလုံးနှင့် DropCapability=ALL ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:QUADLET_HARDENING_OK",
+          "failHintMy": "`MemoryMax=256M`, `MemorySwapMax=0`, `CPUQuota=100%`, `TasksMax=64`, `DropCapability=ALL` အားလုံး ပါဝင်ပြီး `/sys/fs/cgroup` mount မပါရပါ။",
+          "passTraceMy": "Gate pass — Rocky Linux 9/10 rootless Podman Quadlet unit တွင် systemd cgroups v2 directives နှင့် least-privilege hardening အပြည့်အစုံ တည်ဆောက်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d3.cgroup.systemd",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d3_build/order-api.container` နှင့် `compose.yaml` တို့ကို Step 4 (`LD3.1.4`) တွင် negative/positive security policy gate စစ်ဆေးပြီးနောက် sandbox တစ်ခုလုံးကို clean teardown လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (cgroups v2 user sandbox)",
+        "beyondBook": true
+      },
+      {
+        "id": "LD3.1.4",
+        "titleMy": "Step 4: Automated Cgroup Policy Gate (Negative Test + Positive Verify) ဖြင့် စစ်ဆေးပြီး Sandbox ကို Clean Teardown လုပ်ပါ",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d3_build/bad-unbounded.yaml\nservices:\n  rogue:\n    image: alpine:3.21\n    mem_limit: 256m\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d3_build/audit-cgroups.sh\n#!/usr/bin/env bash\nset -euo pipefail\nf=\"$1\"\ngrep -q 'mem_limit:' \"$f\" || exit 1\ngrep -q 'memswap_limit:' \"$f\" || exit 1\ngrep -q 'cpus:' \"$f\" || exit 1\ngrep -q 'pids_limit:' \"$f\" || exit 1\n! grep -q 'privileged: true' \"$f\" || exit 1\n! grep -q '/sys/fs/cgroup' \"$f\" || exit 1\nEOF\nchmod +x /var/tmp/lt_docker_d3_build/audit-cgroups.sh\nif ! /var/tmp/lt_docker_d3_build/audit-cgroups.sh /var/tmp/lt_docker_d3_build/bad-unbounded.yaml; then echo 'NEG_UNBOUNDED_BLOCKED'; fi\n/var/tmp/lt_docker_d3_build/audit-cgroups.sh /var/tmp/lt_docker_d3_build/compose.yaml && test -f /var/tmp/lt_docker_d3_build/host-cgroup-report.txt && test -f /var/tmp/lt_docker_d3_build/order-api.container && echo 'BUILD_CGROUP_POLICY_OK'\nrm -rf /var/tmp/lt_docker_d3_build && test ! -d /var/tmp/lt_docker_d3_build && echo 'TEARDOWN_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Unbounded negative fixture သည် reject ဖြစ်၍ `NEG_UNBOUNDED_BLOCKED` ထွက်ပြီး၊ hardened artifacts များ pass ဖြစ်ကာ `BUILD_CGROUP_POLICY_OK` နှင့် clean teardown `TEARDOWN_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG_UNBOUNDED_BLOCKED",
+            "hintMy": "memswap_limit, cpus, pids_limit ပျောက်နေသော bad fixture ကို policy script က ပယ်ချရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "BUILD_CGROUP_POLICY_OK",
+            "hintMy": "Hardened compose.yaml နှင့် Step 1-3 artifacts အားလုံး policy check pass ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_OK",
+            "hintMy": "`/var/tmp/lt_docker_d3_build` ကို သန့်ရှင်းစွာ ဖျက်သိမ်းရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEG_UNBOUNDED_BLOCKED;contains:BUILD_CGROUP_POLICY_OK;contains:TEARDOWN_OK",
+          "failHintMy": "Negative test reject, positive policy pass, နှင့် sandbox teardown ၃ ခုလုံး အောင်မြင်ရမည်။",
+          "passTraceMy": "Gate pass — Negative test ဖြင့် unbounded config ကို block လုပ်နိုင်ကြောင်း အတည်ပြုပြီး hardened build နှင့် clean teardown အားလုံး အောင်မြင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d3.cgroup.hardening",
+        "animation": {
+          "scene": "CgroupV1VsV2",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_docker_d3_build` တစ်ခုလုံးကို clean teardown (`rm -rf`) လုပ်ပြီး host state ကို မူလအတိုင်း ပြန်လည်သန့်ရှင်းပြီးဖြစ်သည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d3_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (cgroups v2 user sandbox)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "LD3.2",
+    "titleMy": "Part 2 (Incident #CG-301): Exit 137 (OOMKilled) Triage, Swap Spillover Fix & Writable /sys/fs/cgroup Removal",
+    "kind": "problem-solving",
+    "scenarioMy": "[INCIDENT TICKET #CG-301] Production `pdf-worker` container သည် load တက်လာချိန်တွင် crash ဖြစ်ကာ `ExitCode 137` ဖြင့် ပြန်ပြန် restart တက်နေပြီး host swap usage ပါ မြင့်တက်နေသည်။ Security review တွင်လည်း container spec ၌ အန္တရာယ်များသော privilege/cgroup misconfiguration တွေ့ရှိထားသည်။ Incident artifacts များကို `/var/tmp/lt_docker_d3_inc1` ထဲတွင် capture လုပ်ထားသည်။\n\nTarget Requirements:\n1. `/var/tmp/lt_docker_d3_inc1/inspect.json` နှင့် `memory.events` ကို စစ်ဆေးပြီး OOM root cause ကို `/var/tmp/lt_docker_d3_inc1/rca.txt` တွင် `ROOT_CAUSE=OOM_KILL_SIGKILL_137` ဟု မှတ်တမ်းတင်ပါ။\n2. `/var/tmp/lt_docker_d3_inc1/compose.yaml` ထဲမှ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပါ:\n   - (က) `mem_limit` ကို `64m` မှ `512m` သို့ တိုးပြီး `memswap_limit: 512m` ထည့်၍ swap spillover ပိတ်ပါ။\n   - (ခ) `cpus: \"1.0\"` နှင့် `pids_limit: 64` ထည့်ပါ။\n   - (ဂ) အန္တရာယ်များသော `privileged: true` နှင့် `/sys/fs/cgroup:/sys/fs/cgroup:rw` bind mount ကို ဖယ်ရှားပြီး `cap_drop: [\"ALL\"]` နှင့် `security_opt: [\"no-new-privileges:true\"]` ထည့်ပါ။",
+    "sectionRefs": [
+      "D.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD3.2.1",
+        "titleMy": "Incident #CG-301: OOMKilled Exit 137 RCA မှတ်တမ်းတင်ပြီး Multi-Fault `compose.yaml` (Swap Spillover, Missing CPU/PIDs, `/sys/fs/cgroup:rw`) ကို ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d3_inc1 && mkdir -p /var/tmp/lt_docker_d3_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d3_inc1/inspect.json\n{\n  \"Name\": \"/pdf-worker\",\n  \"State\": {\n    \"Status\": \"exited\",\n    \"OOMKilled\": true,\n    \"ExitCode\": 137\n  },\n  \"HostConfig\": {\n    \"Memory\": 67108864,\n    \"MemorySwap\": 134217728,\n    \"NanoCpus\": 0,\n    \"PidsLimit\": 0,\n    \"Privileged\": true\n  }\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d3_inc1/memory.events\nlow 0\nhigh 14\nmax 9\noom 3\noom_kill 3\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d3_inc1/compose.yaml\nservices:\n  pdf-worker:\n    image: registry.example.internal/acme/pdf-worker:2.1.0\n    privileged: true\n    mem_limit: 64m\n    volumes:\n      - /sys/fs/cgroup:/sys/fs/cgroup:rw\nEOF",
+        "command": "echo 'ROOT_CAUSE=OOM_KILL_SIGKILL_137' > /var/tmp/lt_docker_d3_inc1/rca.txt\ncat <<'EOF' > /var/tmp/lt_docker_d3_inc1/compose.yaml\nservices:\n  pdf-worker:\n    image: registry.example.internal/acme/pdf-worker:2.1.0\n    mem_limit: 512m\n    memswap_limit: 512m\n    cpus: \"1.0\"\n    pids_limit: 64\n    read_only: true\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\nEOF\ngrep -q '^ROOT_CAUSE=OOM_KILL_SIGKILL_137$' /var/tmp/lt_docker_d3_inc1/rca.txt && echo RCA_OK\ngrep -q 'mem_limit: 512m' /var/tmp/lt_docker_d3_inc1/compose.yaml && grep -q 'memswap_limit: 512m' /var/tmp/lt_docker_d3_inc1/compose.yaml && echo MEM_SWAP_OK\ngrep -q 'cpus:' /var/tmp/lt_docker_d3_inc1/compose.yaml && grep -q 'pids_limit: 64' /var/tmp/lt_docker_d3_inc1/compose.yaml && echo CPU_PIDS_OK\n! grep -q 'privileged: true' /var/tmp/lt_docker_d3_inc1/compose.yaml && ! grep -q '/sys/fs/cgroup' /var/tmp/lt_docker_d3_inc1/compose.yaml && grep -q 'cap_drop:' /var/tmp/lt_docker_d3_inc1/compose.yaml && grep -q 'no-new-privileges:true' /var/tmp/lt_docker_d3_inc1/compose.yaml && echo CGROUP_SECURITY_OK",
+        "verifyCommand": "grep -q '^ROOT_CAUSE=OOM_KILL_SIGKILL_137$' /var/tmp/lt_docker_d3_inc1/rca.txt && echo RCA_OK; grep -q 'mem_limit: 512m' /var/tmp/lt_docker_d3_inc1/compose.yaml && grep -q 'memswap_limit: 512m' /var/tmp/lt_docker_d3_inc1/compose.yaml && echo MEM_SWAP_OK; grep -q 'cpus:' /var/tmp/lt_docker_d3_inc1/compose.yaml && grep -q 'pids_limit: 64' /var/tmp/lt_docker_d3_inc1/compose.yaml && echo CPU_PIDS_OK; ! grep -q 'privileged: true' /var/tmp/lt_docker_d3_inc1/compose.yaml && ! grep -q '/sys/fs/cgroup' /var/tmp/lt_docker_d3_inc1/compose.yaml && grep -q 'cap_drop:' /var/tmp/lt_docker_d3_inc1/compose.yaml && grep -q 'no-new-privileges:true' /var/tmp/lt_docker_d3_inc1/compose.yaml && echo CGROUP_SECURITY_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Incident artifacts များကို စစ်ဆေး၍ OOM RCA မှတ်တမ်းတင်ပြီး `compose.yaml` မှ swap spillover, missing CPU/PIDs, နှင့် `privileged`/`/sys/fs/cgroup:rw` faults အားလုံး ပြင်ဆင်ပြီးလျှင် verify markers ၄ ခုလုံး အောင်မြင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "RCA_OK",
+            "hintMy": "`/var/tmp/lt_docker_d3_inc1/rca.txt` တွင် `ROOT_CAUSE=OOM_KILL_SIGKILL_137` ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "MEM_SWAP_OK",
+            "hintMy": "`mem_limit: 512m` နှင့် `memswap_limit: 512m` နှစ်ခုလုံး တူညီစွာ ထည့်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CPU_PIDS_OK",
+            "hintMy": "`cpus` နှင့် `pids_limit: 64` ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CGROUP_SECURITY_OK",
+            "hintMy": "`privileged: true` နှင့် `/sys/fs/cgroup` mount ကို ဖယ်ရှားပြီး `cap_drop` + `no-new-privileges:true` ထည့်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:RCA_OK;contains:MEM_SWAP_OK;contains:CPU_PIDS_OK;contains:CGROUP_SECURITY_OK",
+          "failHintMy": "RCA မှတ်တမ်း၊ 512m zero-swap, CPU/PIDs limits, နှင့် `/sys/fs/cgroup:rw`/`privileged` ဖယ်ရှားမှု ၄ ချက်လုံး ပြည့်စုံရမည်။",
+          "passTraceMy": "Gate pass — Exit 137 OOMKilled root cause ကို မှန်ကန်စွာ ခွဲခြားပြီး swap spillover နှင့် cgroup-tampering vulnerabilities အားလုံးကို ပြင်ဆင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d3.oom.exit137",
+        "animation": {
+          "scene": "VirtualMemory2D",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`memswap_limit` ကို ဖယ်ထားကြည့်ပါက container memory 512m ပြည့်ချိန် swap ထဲ 512m ထပ်လျှံထွက်ပြီး disk thrashing ဖြစ်မည်ကို နှိုင်းယှဉ်စဉ်းစားပါ။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d3_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline incident triage sandbox)",
         "beyondBook": false
       }
     ]
   },
   {
-    "id": "LD.4",
-    "titleMy": "Internal Tier Network Segmentation & Rootless Podman SELinux `:Z` Triage Lab",
+    "id": "LD3.3",
+    "titleMy": "Part 2 (Incident #CG-302): Fork Bomb DoS Containment (`cgroup.kill`), Unlimited PIDs Fix & Rocky 9/10 Rootless Delegation Repair",
+    "kind": "problem-solving",
+    "scenarioMy": "[INCIDENT TICKET #CG-302] Multi-tenant build-runner server ပေါ်တွင် untrusted CI job တစ်ခုက fork bomb pattern ဖြင့် runaway processes 4,000 ကျော် မွေးထုတ်ခဲ့ရာ host တစ်ခုလုံး နှေးကွေးရပ်တန့်လုနီးပါး ဖြစ်ခဲ့သည်။ Incident snapshot ကို `/var/tmp/lt_docker_d3_inc2` ထဲတွင် သိမ်းဆည်းထားသည်။\n\nTarget Requirements:\n1. `/var/tmp/lt_docker_d3_inc2/cgroup-snapshot/` ထဲရှိ `pids.max` (`max`), `pids.current` (`4092`), `pids.peak` (`4096`) ကို စစ်ဆေးပြီး runaway cgroup ကို race condition မရှိဘဲ atomic ဖြတ်သတ်ရမည့် cgroups v2 command ကို `/var/tmp/lt_docker_d3_inc2/containment.txt` တွင် `ATOMIC_KILL=echo 1 > cgroup.kill` ဟု မှတ်တမ်းတင်ပါ။\n2. `/var/tmp/lt_docker_d3_inc2/containers.conf` တွင် `pids_limit = 0` (unlimited) ဖြစ်နေသည်ကို `pids_limit = 128` သို့ ပြင်ဆင်ပါ။\n3. `/var/tmp/lt_docker_d3_inc2/user-delegate.conf` (Rocky Linux 9/10 rootless systemd delegation drop-in) တွင် `cpuset`, `memory`, နှင့် `pids` controllers ပျောက်နေသည်ကို `Delegate=cpu cpuset io memory pids` ဖြစ်အောင် ပြင်ဆင်ပါ။",
     "sectionRefs": [
-      "D.3",
-      "D.5",
-      "D.6",
-      "D.8"
+      "D.3"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LD.4.1",
-        "titleMy": "Compose `internal: true` backend network + `/run/secrets` file secret + Rocky Linux SELinux `:Z` bind mount config ကို ပြင်ဆင်အတည်ပြုပါ",
-        "setup": "rm -rf /var/tmp/lt_doc_4 && mkdir -p /var/tmp/lt_doc_4 && printf 'environment: [\"DB_PASS=secret\"]\\nvolumes: [\"./data:/data\"]\\n' > /var/tmp/lt_doc_4/compose.yaml",
-        "command": "cat <<'EOF' > /var/tmp/lt_doc_4/compose.yaml\nservices:\n  api:\n    image: ghcr.io/acme/api@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n    read_only: true\n    cap_drop: [\"ALL\"]\n    volumes:\n      - ./config:/etc/app:ro,Z\n    secrets: [db_password]\n    networks: [frontend, backend]\n  db:\n    image: postgres:16-alpine\n    networks: [backend]\nnetworks:\n  frontend: {}\n  backend:\n    internal: true\nsecrets:\n  db_password:\n    file: ./db_password.txt\nEOF\ngrep -q 'internal: true' /var/tmp/lt_doc_4/compose.yaml && grep -q ':ro,Z' /var/tmp/lt_doc_4/compose.yaml && grep -q 'cap_drop:' /var/tmp/lt_doc_4/compose.yaml && echo 'DOCKER_TIER_SELINUX_OK'",
+        "id": "LD3.3.1",
+        "titleMy": "Incident #CG-302: Fork Bomb Atomic Containment, `containers.conf` PIDs Cap နှင့် Rootless systemd Cgroup Delegation ကို ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d3_inc2 && mkdir -p /var/tmp/lt_docker_d3_inc2/cgroup-snapshot && printf 'max\\n' > /var/tmp/lt_docker_d3_inc2/cgroup-snapshot/pids.max && printf '4092\\n' > /var/tmp/lt_docker_d3_inc2/cgroup-snapshot/pids.current && printf '4096\\n' > /var/tmp/lt_docker_d3_inc2/cgroup-snapshot/pids.peak && cat <<'EOF' > /var/tmp/lt_docker_d3_inc2/containers.conf\n[containers]\npids_limit = 0\nlog_driver = \"journald\"\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d3_inc2/user-delegate.conf\n[Service]\nDelegate=cpu io\nEOF",
+        "command": "echo 'ATOMIC_KILL=echo 1 > cgroup.kill' > /var/tmp/lt_docker_d3_inc2/containment.txt\ncat <<'EOF' > /var/tmp/lt_docker_d3_inc2/containers.conf\n[containers]\npids_limit = 128\nlog_driver = \"journald\"\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d3_inc2/user-delegate.conf\n[Service]\nDelegate=cpu cpuset io memory pids\nEOF\ngrep -q '^ATOMIC_KILL=echo 1 > cgroup.kill$' /var/tmp/lt_docker_d3_inc2/containment.txt && echo CONTAINMENT_OK\ngrep -q '^pids_limit = 128$' /var/tmp/lt_docker_d3_inc2/containers.conf && ! grep -q 'pids_limit = 0' /var/tmp/lt_docker_d3_inc2/containers.conf && echo PIDS_LIMIT_OK\ngrep -q '^Delegate=.*cpu' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && grep -q '^Delegate=.*cpuset' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && grep -q '^Delegate=.*io' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && grep -q '^Delegate=.*memory' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && grep -q '^Delegate=.*pids' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && echo DELEGATION_OK",
+        "verifyCommand": "grep -q '^ATOMIC_KILL=echo 1 > cgroup.kill$' /var/tmp/lt_docker_d3_inc2/containment.txt && echo CONTAINMENT_OK; grep -q '^pids_limit = 128$' /var/tmp/lt_docker_d3_inc2/containers.conf && ! grep -q 'pids_limit = 0' /var/tmp/lt_docker_d3_inc2/containers.conf && echo PIDS_LIMIT_OK; grep -q '^Delegate=.*cpu' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && grep -q '^Delegate=.*cpuset' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && grep -q '^Delegate=.*io' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && grep -q '^Delegate=.*memory' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && grep -q '^Delegate=.*pids' /var/tmp/lt_docker_d3_inc2/user-delegate.conf && echo DELEGATION_OK",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Backend `internal: true` network, `:ro,Z` SELinux label, `cap_drop: [ALL]`, နှင့် file secret အားလုံး ပါဝင်ပြီး `DOCKER_TIER_SELINUX_OK` ထွက်မည်လား။",
+        "predictPromptMy": "Fork bomb containment (`echo 1 > cgroup.kill`), `containers.conf` (`pids_limit = 128`), နှင့် Rocky 9/10 `user-delegate.conf` (`Delegate=cpu cpuset io memory pids`) ၃ ခုလုံး ပြင်ဆင်ပြီးလျှင် verify markers ၃ ခုလုံး အောင်မြင်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "DOCKER_TIER_SELINUX_OK",
-            "hintMy": "Internal network, `:ro,Z` label နှင့် `cap_drop` ပါဝင်ရမည်။"
+            "value": "CONTAINMENT_OK",
+            "hintMy": "`containment.txt` တွင် `ATOMIC_KILL=echo 1 > cgroup.kill` ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PIDS_LIMIT_OK",
+            "hintMy": "`containers.conf` တွင် `pids_limit = 0` အစား `pids_limit = 128` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "DELEGATION_OK",
+            "hintMy": "`user-delegate.conf` တွင် `Delegate=cpu cpuset io memory pids` ပါဝင်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:DOCKER_TIER_SELINUX_OK",
-          "failHintMy": "Internal network, `:ro,Z` label နှင့် `cap_drop` ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — Production Dockerfile audit သည် pinned base tag, multi-stage `COPY --from=`, non-root `USER`, နှင့် exec-form `CMD [...]` တို့ ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:CONTAINMENT_OK;contains:PIDS_LIMIT_OK;contains:DELEGATION_OK",
+          "failHintMy": "`cgroup.kill` မှတ်တမ်း၊ `pids_limit = 128`, နှင့် `Delegate=cpu cpuset io memory pids` ၃ ချက်လုံး ပြည့်စုံရမည်။",
+          "passTraceMy": "Gate pass — Fork bomb atomic teardown နှင့် rootless Podman PIDs/Memory cgroup delegation ကို အပြည့်အစုံ ပြင်ဆင်ပြီးဖြစ်သည်။"
         },
-        "traceId": "trace.docker.hardening",
+        "traceId": "trace.d3.forkbomb.pids",
         "animation": {
-          "scene": "BridgeNetwork",
+          "scene": "ForkExecFlow",
           "phases": [
             "shell-parse",
+            "syscalls",
+            "kernel-path",
             "state-diff",
             "evidence"
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_doc_4"
+          "rm -rf /var/tmp/lt_docker_d3_inc2"
         ],
-        "capturedOn": "Rocky Linux 9/10 (offline Compose/Podman audit)",
+        "capturedOn": "Rocky Linux 9/10 (offline incident triage sandbox)",
         "beyondBook": true
       }
     ]

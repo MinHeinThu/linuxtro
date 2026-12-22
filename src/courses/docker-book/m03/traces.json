@@ -1,15 +1,158 @@
 [
   {
-    "id": "trace.docker.hardening",
-    "command": "grep -E '^(FROM|USER|HEALTHCHECK|CMD)' Dockerfile",
+    "id": "trace.d3.cgroup.hierarchy",
+    "command": "stat -fc %T /sys/fs/cgroup && cat /sys/fs/cgroup/cgroup.controllers && cat /proc/self/cgroup",
+    "sectionRef": "D.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell က `stat` နှင့် `cat` commands များကို `&&` chain ဖြင့် အစဉ်လိုက် ခွဲထုတ် run သည်။",
+        "whyMy": "Host ၏ `/sys/fs/cgroup` mount type သည် cgroups v2 (`cgroup2fs`) ဖြစ်ကြောင်း သေချာမှ controllers နှင့် current cgroup ကို ဆက်စစ်ရန်။",
+        "evidence": "cgroup2fs",
+        "verifyWith": "stat -fc %T /sys/fs/cgroup",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "VFS သည် pseudo-filesystem ဖြစ်သော `cgroup2fs` (`/sys/fs/cgroup`) နှင့် `procfs` (`/proc/self/cgroup`) သို့ `statfs()` နှင့် `openat()`/`read()` များ ပို့လွှတ်သည်။",
+        "whyMy": "cgroups ဖိုင်များသည် disk ပေါ်ရှိ ပုံမှန်ဖိုင်မဟုတ်ဘဲ kernel data structures များကို ဖတ်ရှု/ရေးသွင်းနိုင်သည့် virtual interface ဖြစ်သည်။",
+        "evidence": "0::/user.slice/...",
+        "verifyWith": "cat /proc/self/cgroup",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Linux kernel cgroup v2 subsystem က ရရှိနိုင်သော controllers (`cpuset cpu io memory hugetlb pids`) နှင့် process ၏ unified hierarchy path (`0::/...`) ကို ပြန်ထုတ်ပေးသည်။",
+        "whyMy": "cgroups v2 တွင် process တစ်ခုသည် unified tree အတွင်းရှိ cgroup တစ်ခုတည်း၌သာ ပါဝင်ပြီး parent `cgroup.subtree_control` မှ delegation အတိုင်း ထိန်းချုပ်ခံရသည်။",
+        "verifyWith": "cat /sys/fs/cgroup/cgroup.controllers",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d3.cgroup.limits",
+    "command": "compose.yaml (mem_limit: 256m, memswap_limit: 256m, cpus: 1.0, pids_limit: 64) + byte/quota math",
     "sectionRef": "D.3",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "Production Dockerfile audit သည် pinned base tag, multi-stage `COPY --from=`, non-root `USER`, နှင့် exec-form `CMD [...]` တို့ ပါဝင်ကြောင်း စစ်ဆေးသည်။",
-        "whyMy": "Image build မတိုင်မီ security နှင့် graceful shutdown defects များကို ကြိုတင်ဖမ်းနိုင်ရန်။",
-        "verifyWith": "grep -E '^(FROM|USER|CMD)' Dockerfile",
+        "whatMy": "Container runtime (Podman/Docker Compose) သည် human-readable resource limits (`256m`, `1.0`, `64`) ကို OCI runtime spec ၏ `linux.resources` struct အဖြစ် ပြောင်းလဲသည်။",
+        "whyMy": "Developer များက bytes နှင့် microseconds ကို ကိုယ်တိုင်မတွက်ရဘဲ declarative config ဖြင့် တသမတ်တည်း သတ်မှတ်နိုင်ရန်။",
+        "evidence": "268435456 bytes, 100000 100000 us, 64 pids",
+        "verifyWith": "grep -E 'mem_limit|memswap_limit|cpus|pids_limit' /var/tmp/lt_docker_d3_build/compose.yaml",
         "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Runtime သည် container ၏ cgroup directory အတွင်း `memory.max`, `memory.swap.max`, `cpu.max`, နှင့် `pids.max` ဖိုင်များသို့ တန်ဖိုးများ ရေးသွင်းသည်။",
+        "whyMy": "`memswap_limit` ကို `mem_limit` နှင့် တူညီအောင်ထားခြင်းဖြင့် `memory.swap.max` ကို `0` ဖြစ်စေပြီး disk swap spillover ကို ပိတ်ဆို့နိုင်သည်။",
+        "verifyWith": "cat /var/tmp/lt_docker_d3_build/cgroup-math.txt",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel memory controller သည် byte limit ကို 4 KiB (`4096`) page boundary သို့ round down လုပ်ပြီး (ဥပမာ `100000` → `98304`) CPU CFS bandwidth controller က period `100000 us` အလိုက် quota ထိန်းချုပ်သည်။",
+        "whyMy": "Page-aligned memory ceiling နှင့် deterministic CPU quota ဖြင့် noisy-neighbor workload တစ်ခုက host resources အားလုံးကို စုပ်ယူမရအောင် ကာကွယ်ရန်။",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d3.cgroup.systemd",
+    "command": "Podman Quadlet order-api.container (MemoryMax=256M, MemorySwapMax=0, CPUQuota=100%, TasksMax=64)",
+    "sectionRef": "D.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Rocky Linux 9/10 ၏ Podman Quadlet generator သည် `.container` unit ဖိုင်ကို systemd service unit အဖြစ် ဘာသာပြန်သည်။",
+        "whyMy": "Host reboot ပြီးတိုင်း rootless container များကို single cgroup manager (`systemd` driver) အောက်တွင် resource limits နှင့် security flags အပြည့်ဖြင့် ပြန်တက်စေရန်။",
+        "evidence": "MemoryMax=256M, MemorySwapMax=0, CPUQuota=100%, TasksMax=64",
+        "verifyWith": "grep -E 'MemoryMax|MemorySwapMax|CPUQuota|TasksMax|DropCapability' /var/tmp/lt_docker_d3_build/order-api.container",
+        "beyondBook": true
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "systemd PID 1 (သို့မဟုတ် delegated `user@<uid>.service`) သည် unit ၏ `.scope`/`.service` cgroups v2 directory တွင် `memory.max`, `memory.swap.max`, `cpu.max`, `pids.max` တို့ကို အတည်ပြုရေးသွင်းသည်။",
+        "whyMy": "`systemd` နှင့် container runtime ကြား cgroup manager conflict မဖြစ်စေရန်နှင့် `/sys/fs/cgroup:rw` mount မပါဘဲ least-privilege isolation ထိန်းသိမ်းရန်။",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.d3.cgroup.hardening",
+    "command": "audit-cgroups.sh (negative unbounded test + positive hardened verify + clean teardown)",
+    "sectionRef": "D.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Policy verification script က unbounded fixture (negative test) ကို reject ဖြစ်ကြောင်း အရင်စစ်ပြီးမှ hardened Compose နှင့် Quadlet ဖိုင်များကို စစ်ဆေးသည်။",
+        "whyMy": "Security control သည် pass-only စစ်ရုံနှင့် မလုံလောက်ဘဲ unsafe config ကို တကယ် block လုပ်နိုင်ကြောင်း negative test ဖြင့် သက်သေပြရန်။",
+        "evidence": "NEG_UNBOUNDED_BLOCKED + BUILD_CGROUP_POLICY_OK + TEARDOWN_OK",
+        "verifyWith": "test ! -d /var/tmp/lt_docker_d3_build && echo TEARDOWN_OK",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Teardown step သည် `/var/tmp/lt_docker_d3_build` sandbox တစ်ခုလုံးကို `rm -rf` ဖြင့် ရှင်းလင်းဖျက်သိမ်းသည်။",
+        "whyMy": "Lab ပြီးဆုံးချိန်တွင် host filesystem ပေါ်၌ ကျန်ရစ်သော temporary artifacts မရှိစေရန်။",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d3.oom.exit137",
+    "command": "Diagnose OOMKilled ExitCode 137 & Remediate compose.yaml (memory/swap/cpu/pids/no-cgroup-rw)",
+    "sectionRef": "D.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Incident triage တွင် `inspect.json` (`OOMKilled: true`, `ExitCode: 137`) နှင့် `memory.events` (`oom_kill 3`) ကို တွဲဖက်ဖတ်ရှု၍ root cause ကို ခွဲခြားသည်။",
+        "whyMy": "Exit code `137` သည် `128 + 9 (SIGKILL)` ဖြစ်ပြီး `OOMKilled: true` နှင့် တွဲတွေ့မှ cgroup memory ceiling ကျော်လွန်မှုကြောင့် ဖြစ်ကြောင်း အတိအကျ အတည်ပြုနိုင်သည်။",
+        "evidence": "OOMKilled=true, ExitCode=137, oom_kill 3",
+        "verifyWith": "grep -E 'OOMKilled|ExitCode' /var/tmp/lt_docker_d3_inc1/inspect.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Container process ၏ memory allocation သည် `memory.max` (`67108864` bytes) ကျော်လွန်ပြီး reclaim မရနိုင်တော့သောအခါ Linux kernel cgroup OOM killer က `SIGKILL` (9) ပို့၍ process ကို ဖြတ်သတ်သည်။",
+        "whyMy": "တစ်ခုတည်းသော memory-leaking container ကြောင့် host OS နှင့် sibling containers များ မပြိုလဲစေရန်။",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Remediation သည် `mem_limit: 512m` + `memswap_limit: 512m` + `cpus` + `pids_limit: 64` ထည့်ပြီး အန္တရာယ်ရှိသော `privileged: true` နှင့် `/sys/fs/cgroup:rw` bind mount ကို ဖယ်ရှားသည်။",
+        "whyMy": "Writable `/sys/fs/cgroup` mount ကျန်နေပါက compromised container သည် မိမိ၏ cgroup limits ကိုယ်တိုင် `max` ပြန်ပြောင်းနိုင်ပြီး isolation ပျက်စီးမည်။",
+        "verifyWith": "grep -E 'mem_limit|memswap_limit|pids_limit|cap_drop' /var/tmp/lt_docker_d3_inc1/compose.yaml",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d3.forkbomb.pids",
+    "command": "Fork Bomb Containment (cgroup.kill) + containers.conf pids_limit + systemd user delegation",
+    "sectionRef": "D.3",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "Fork bomb (`:(){ :|:& };:`) သည် `clone()`/`fork()` syscall များကို exponential ခေါ်ဆိုသော်လည်း `pids.max` ပြည့်သည်နှင့် kernel က `EAGAIN` (`Resource temporarily unavailable`) ပြန်ပေးသည်။",
+        "whyMy": "Child process တိုင်းသည် parent cgroup ကို inherit လုပ်သောကြောင့် cgroup level တွင် PID count ကို တားဆီးလိုက်သည်နှင့် host process table မပြည့်တော့ပါ။",
+        "evidence": "EAGAIN (Resource temporarily unavailable)",
+        "verifyWith": "cat /var/tmp/lt_docker_d3_inc2/cgroup-snapshot/pids.max",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "cgroups v2 ၏ `echo 1 > cgroup.kill` သည် cgroup (နှင့် sub-cgroups) အတွင်းရှိ runaway processes အားလုံးကို race condition မရှိဘဲ kernel အဆင့်မှ atomic `SIGKILL` ပို့ဖြတ်သတ်သည်။",
+        "whyMy": "User-space `kill -9` loop သည် fork bomb ၏ process မွေးနှုန်းကို မမီနိုင်သော်လည်း `cgroup.kill` သည် တစ်ချက်တည်း အမြစ်ဖြတ်ပေးနိုင်သည်။",
+        "verifyWith": "cat /var/tmp/lt_docker_d3_inc2/containment.txt",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`containers.conf` တွင် `pids_limit = 128` နှင့် Rocky 9/10 systemd drop-in တွင် `Delegate=cpu cpuset io memory pids` ပြင်ဆင်ခြင်းဖြင့် rootless containers အားလုံးတွင် PID/Memory limits အမြဲ enforce ဖြစ်စေသည်။",
+        "whyMy": "Rootless delegation တွင် `pids` နှင့် `memory` ပျောက်နေပါက non-root containers များ၏ cgroup limits များ ထိရောက်စွာ အလုပ်မလုပ်နိုင်ပါ။",
+        "verifyWith": "grep -E 'pids_limit|Delegate=' /var/tmp/lt_docker_d3_inc2/containers.conf /var/tmp/lt_docker_d3_inc2/user-delegate.conf",
+        "beyondBook": true
       }
     ]
   }

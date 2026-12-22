@@ -1,69 +1,470 @@
-### Stage 1 — Beginner (Mental Model)
+## Chapter D.3 — Control Groups (cgroups v2) <SectionRef section="D.3" />
 
-Container နှစ်ခု စကားပြောတာက "အခန်းနှစ်ခုကြား ကြိုးတစ်ချောင်း ဆွဲချိတ်ထားတာ" လိုပါပဲ။ ကြိုးတစ်ဖက်က container ထဲမှာ၊ ကျန်တစ်ဖက်က host ပေါ်က switch (bridge) မှာ ချိတ်ထားပါတယ်။ ဒီအခြေခံပုံကို သိထားရင် networking ပြဿနာတွေ ရှင်းလွယ်ပါတယ်။
+### 3.1 Why Control Groups Exist & cgroups v2 Controllers
 
-#### D.3.1 Under the Hood — How Container Networking Works (*Container Security* Ch 12) <SectionRef section="D.3" />
+အဆောက်အဦတစ်ခု (host Linux server) ထဲမှာ အခန်း ၁၀ ခန်း (containers ၁၀ ခု) ငှားထားတယ်လို့ မြင်ယောင်ကြည့်ပါ။ အခန်းတိုင်းမှာ သီးသန့် ရေမီတာ၊ မီးမီတာ နဲ့ circuit breaker တပ်မထားဘဲ ပင်မမီတာတစ်ခုတည်းကနေ အတူတူ မျှသုံးနေမယ်ဆိုရင် ဘာဖြစ်မလဲ။ အခန်းတစ်ခန်းထဲက အငှားနေသူတစ်ယောက်က air-con ၁၀ လုံး တစ်ပြိုင်နက် ဖွင့်လိုက်တာနဲ့ (သို့မဟုတ် ရေပိုက်ပေါက်ပြီး မပိတ်မိတာနဲ့) တစ်တိုက်လုံး မီးပျက်၊ ရေပြတ်ပြီး တခြား အပြစ်မရှိတဲ့ အခန်း ၉ ခန်းပါ လုပ်ငန်းရပ်သွားပါလိမ့်မယ်။
 
-Container တစ်ခု စတင်လိုက်သည်နှင့် Linux kernel ၏ Network Namespace အတွင်းသို့ container engine က အောက်ပါ plumbing ၃ ခု ဖန်တီးချိတ်ဆက်ပေးသည်-
+Linux containers တွေဟာ Virtual Machine (VM) တွေလို သီးသန့် RAM block နဲ့ သီးသန့် guest OS kernel မရှိဘဲ host Linux kernel တစ်ခုတည်းပေါ်မှာ **ပုံမှန် Linux processes** တွေအဖြစ် အတူတူ run နေကြတာ ဖြစ်ပါတယ်။ ဒါကြောင့် container တစ်ခုထဲမှာ memory leak ဖြစ်သွားရင်၊ CPU 100% စားတဲ့ bug ဝင်သွားရင်၊ ဒါမှမဟုတ် attacker တစ်ယောက်က resource exhaustion (Denial-of-Service) attack လုပ်လာရင် host ပေါ်က တခြား containers တွေနဲ့ system services (`sshd`, `kubelet`, database) တွေပါ ရပ်တန့်မသွားအောင် kernel အဆင့်မှာ resource breaker တပ်ဆင်ပေးတဲ့ ယန္တရားကတော့ <TermTooltip term="Control Group (cgroup)" meaningMy="Process အုပ်စုတစ်ခု သုံးစွဲနိုင်သည့် CPU, Memory, Disk I/O နှင့် Process အရေအတွက် (PIDs) ကို Linux kernel အဆင့်မှ ကန့်သတ်တိုင်းတာပေးသော resource isolation ယန္တရား" sectionRef="D.3" /> ဖြစ်ပါတယ်။
 
-1. **<TermTooltip term="veth Pair" meaningMy="Virtual Ethernet cable တစ်ချောင်းကဲ့သို့ အစွန်း ၂ ဖက် တွဲချိတ်ထားသော Linux virtual network interfaces (တစ်ဖက်က container eth0၊ တစ်ဖက်က host bridge)" sectionRef="D.3" />:** Virtual Ethernet cable တစ်ချောင်း၏ တစ်ဖက်စွန်း (`eth0`) ကို container network namespace ထဲ ထည့်ပြီး အခြားတစ်ဖက်စွန်း (`vethXXXX`) ကို host ပေါ်ရှိ Linux software bridge (`docker0` သို့ custom bridge) တွင် ချိတ်ပေးသည်။
-2. **Linux Bridge & Private Subnet:** Bridge သည် virtual Layer-2 switch အဖြစ် အလုပ်လုပ်ပြီး containers များကို private IP (`172.18.0.2`, `172.18.0.3`) များ ချပေးသည်။
-3. **NAT / `iptables` Masquerade:** Container မှ internet သို့ outbound ထွက်လျှင် host kernel က `SNAT/MASQUERADE` လုပ်ပေးပြီး၊ `-p` port publish လုပ်ထားလျှင် `DNAT` rule ဖြင့် host port မှ container IP:port ဆီ forward လုပ်ပေးသည်။
+*Container Security* (2nd Ed.) Chapter 3 မှာ Liz Rice ရှင်းပြထားသလိုပဲ cgroups သည် container တစ်ခုကို တည်ဆောက်တဲ့ အခြေခံ Linux kernel building blocks တွေထဲက တစ်ခုဖြစ်ပြီး (ကျန် building blocks ဖြစ်တဲ့ namespaces နဲ့ `chroot`/`pivot_root` ကို Chapter D.4 မှာ ဆက်လေ့လာပါမယ်)၊ security ရှုထောင့်ကကြည့်ရင် **noisy-neighbor resource starvation** နဲ့ **fork bomb DoS attacks** တွေကို တားဆီးပေးတဲ့ ပထမဆုံး ကာကွယ်ရေးအလွှာ ဖြစ်ပါတယ်။
 
----
+#### cgroups v2 Unified Hierarchy vs Legacy cgroups v1 (Rocky Linux 9/10)
 
-### Stage 2 — Intermediate (Core Mechanics)
+အွန်လိုင်းက သင်ခန်းစာအဟောင်းတွေ၊ StackOverflow အဖြေအဟောင်းတွေ (တချို့နေရာမှာ စာအုပ်အဟောင်းက path တွေပါ) ကို ဖတ်တဲ့အခါ `/sys/fs/cgroup/memory/...` သို့မဟုတ် `/sys/fs/cgroup/cpu/...` ဆိုတဲ့ path တွေ တွေ့ဖူးပါလိမ့်မယ်။ အဲဒါတွေဟာ **legacy cgroups v1** ရဲ့ ဒီဇိုင်းဖြစ်ပါတယ်။
 
-Network mode ၄ မျိုးရဲ့ DNS၊ isolation နဲ့ production use case တွေကို နှိုင်းယှဉ်ပြီး ကိုယ့် stack အတွက် မှန်ကန်တဲ့ driver ကို ရွေးတတ်အောင် လေ့လာပါမယ်။
+- **Legacy cgroups v1:** Controller တစ်ခုချင်းစီ (memory, cpu, blkio, pids) အတွက် သီးခြား directory tree တစ်ခုစီ ခွဲထားပါတယ်။ ဒါကြောင့် process တစ်ခုဟာ memory tree မှာ တစ်နေရာ၊ cpu tree မှာ တစ်နေရာ ရောက်နေနိုင်ပြီး coordination ပြဿနာတွေ (ဥပမာ writeback I/O accounting မမှန်တာ) ဖြစ်တတ်ပါတယ်။
+- **Modern <TermTooltip term="Unified Hierarchy (cgroups v2)" meaningMy="cgroups v2 တွင် resource controllers အားလုံး (cpu, memory, io, pids) ကို /sys/fs/cgroup အောက်ရှိ တစ်ခုတည်းသော directory tree အောက်၌ စုစည်းစီမံပြီး process တစ်ခုသည် cgroup တစ်ခုတည်း၌သာ ပါဝင်သည့် ခေတ်မီ Linux kernel ဒီဇိုင်း" sectionRef="D.3" />:** Rocky Linux 9/10, RHEL 9/10, Ubuntu 22.04+, Fedora, Kubernetes နှင့် modern Podman/Docker runtimes အားလုံးသည် **cgroups v2** တစ်ခုတည်းကိုသာ default အသုံးပြုပါတယ်။ Controller အားလုံးကို `/sys/fs/cgroup` အောက်ရှိ tree တစ်ခုတည်းမှာ စုစည်းထားပြီး Linux process တိုင်းသည် **cgroup တစ်ခုတည်း (exactly one cgroup)** ရဲ့ အဖွဲ့ဝင်သာ ဖြစ်ပါတယ်။
 
-#### D.3.2 The 4 Docker Network Modes
+<Warning title="Book Errata Note: Legacy v1 Path vs Rocky 9/10 cgroups v2 Path" sectionRef="D.3">
+စာအုပ်အဟောင်းများနှင့် *Container Security* စာမျက်နှာ 48 ရှိ shell prompt တစ်နေရာတွင် `/sys/fs/cgroup/memory/liz` ဟု v1-style path အမှတ်မထင် ပါဝင်နေသော်လည်း စာအုပ်၏ အခြားအပိုင်းများနှင့် Rocky Linux 9/10 real system တွင် cgroups v2 unified hierarchy ကိုသာ သုံးသောကြောင့် `/sys/fs/cgroup/memory/` ဟူသော directory မရှိပါ။ Control files အားလုံး (`memory.max`, `cpu.max`, `pids.max`, `cgroup.procs`) သည် `/sys/fs/cgroup/<group>/` တစ်နေရာတည်းတွင် အတူတူ တည်ရှိပါသည်။
+</Warning>
 
-| Network Driver | DNS by Container Name? | Isolation Level | Production Use Case |
+သင့် Rocky Linux 9/10 host ပေါ်တွင် cgroups v2 mount ဖြစ်နေကြောင်းနှင့် kernel တွင် ရရှိနိုင်သော resource controllers များကို ယခုချက်ချင်း စစ်ဆေးကြည့်နိုင်ပါသည်-
+
+```bash
+# 1. /sys/fs/cgroup သည် cgroups v2 (cgroup2fs) ဖြစ်ကြောင်း စစ်ဆေးခြင်း
+# -f : file အစား filesystem status ကို ဖတ်ရန်
+# -c %T : filesystem type name ကိုသာ ထုတ်ပြရန်
+stat -fc %T /sys/fs/cgroup
+
+# Expected output (Rocky Linux 9/10):
+# cgroup2fs
+
+# 2. Kernel တွင် ရရှိနိုင်သော cgroup controllers အားလုံး ကြည့်ရှုခြင်း
+cat /sys/fs/cgroup/cgroup.controllers
+
+# Expected output:
+# cpuset cpu io memory hugetlb pids rdma misc
+
+# 3. Root cgroup မှ child cgroups များသို့ ဖွင့်ပေးထားသော (delegated) controllers များ စစ်ဆေးခြင်း
+cat /sys/fs/cgroup/cgroup.subtree_control
+
+# Expected output:
+# cpuset cpu io memory pids
+```
+
+Controller တစ်ခုချင်းစီက ဘယ် resource ကို ထိန်းချုပ်သလဲဆိုတာ အခြေခံကနေ မှတ်သားထားပါ-
+
+| Controller | ထိန်းချုပ်သည့် Resource | အဓိက cgroups v2 Files | Container Runtime Use Case |
 |---|---|---|---|
-| **Default `bridge` (`docker0`)** | **No!** (IP ဖြင့်သာ ချိတ်ရ) | Low (containers အားလုံး တစ်ခုတည်းပေါ် ရောနေ) | **Avoid in production** |
-| **User-Defined `bridge`** | **Yes (`127.0.0.11` embedded DNS!)** | **High** (network မတူလျှင် ဆက်သွယ်မရ) | **Production default** (API ↔ DB tier isolation) |
-| **`host`** | Host `/etc/hosts` | **None** (shares host network namespace!) | High-throughput network proxies / monitoring agents only |
-| **`none`** | None | **Maximum** (`lo` loopback တစ်ခုတည်းသာ) | Offline batch jobs, crypto signing, untrusted parsers |
+| `memory` | RAM နှင့် Swap usage | `memory.max`, `memory.high`, `memory.current`, `memory.swap.max`, `memory.events` | Memory leak / OOM blast radius ထိန်းချုပ်ခြင်း |
+| `cpu` | CPU time bandwidth နှင့် weight | `cpu.max`, `cpu.weight`, `cpu.stat`, `cpu.pressure` | Crypto-miner / runaway loop CPU starvation တားဆီးခြင်း |
+| `pids` | Process နှင့် Thread စုစုပေါင်းအရေအတွက် | `pids.max`, `pids.current`, `pids.peak`, `pids.events` | Fork bomb DoS attack ပိတ်ဆို့ခြင်း |
+| `io` | Block device read/write throughput နှင့် IOPS | `io.max`, `io.weight`, `io.stat`, `io.pressure` | Log flood / heavy disk I/O ကြောင့် sibling DB မနှေးအောင် ထိန်းခြင်း |
+| `cpuset` | သတ်မှတ်ထားသော CPU cores / NUMA nodes တွဲပေးခြင်း | `cpuset.cpus`, `cpuset.mems` | Latency-sensitive workload အတွက် CPU pinning |
+
+Controller တစ်ခုကို child cgroup မှာ အလုပ်လုပ်စေချင်ရင် သူ့ရဲ့ **parent cgroup** ရဲ့ `cgroup.subtree_control` file ထဲမှာ `+memory +cpu +pids` ဆိုပြီး အရင် enable လုပ်ထားဖို့ လိုပါတယ်။ Parent မှာ မဖွင့်ပေးထားတဲ့ controller ကို child က ကိုယ်တိုင်ဖွင့်သုံးလို့ မရပါဘူး — ဒါဟာ cgroups v2 ရဲ့ **top-down hierarchical delegation** စည်းမျဉ်း ဖြစ်ပါတယ်။ ထို့အပြင် `systemd-cgls` command ဖြင့် host ပေါ်ရှိ cgroup tree hierarchy တစ်ခုလုံးကို မြင်သာစွာ ကြည့်ရှုနိုင်ပါသည်-
 
 ```bash
-# 1. User-defined bridge network ဖန်တီးခြင်း (automatic container-name DNS ပါဝင်!)
-docker network create app-net
-docker run -d --name api --network app-net myorg/api:1.2.0
-docker run --rm --network app-net alpine:3.21 wget -qO- http://api:8080/healthz
+# systemd မှ စီမံနေသော cgroup hierarchy tree ကို စစ်ဆေးခြင်း
+# --no-pager : pager (less) မဖွင့်ဘဲ terminal တွင် တိုက်ရိုက်ထုတ်ပြရန်
+# -k : kernel threads မပြဘဲ userspace cgroup tree ကို ရှင်းလင်းစွာ ကြည့်ရန်
+systemd-cgls --no-pager -u system.slice | head -n 20
 
-# 2. Network subnet, gateway နှင့် connected containers IP စစ်ဆေးခြင်း
-docker network inspect app-net
+# Expected output (example excerpt):
+# Unit system.slice (/system.slice):
+# ├─sshd.service
+# │ └─1124 /usr/sbin/sshd -D
+# ├─containerd.service
+# │ └─1380 /usr/bin/containerd
+# └─docker-68fb008c5fd3...scope
+#   └─19824 sleep 10000
 ```
 
 ---
 
-### Stage 3 — Advanced (Production Internals)
+### 3.2 Creating and Configuring Cgroups (`/sys/fs/cgroup`)
 
-Port publish လုပ်ပုံနဲ့ tier segmentation က production attack surface ကို တိုက်ရိုက် ဆုံးဖြတ်ပါတယ်။ Database တွေကို လုံးဝ public မဖွစ်ဘဲ internal network ပေါ်မှာသာ ထားတတ်ဖို့ လိုပါတယ်။
+Linux မှာ "everything is a file" ဆိုတဲ့ ဒဿနအတိုင်း cgroup အသစ်တစ်ခု ဖန်တီးဖို့၊ resource limit သတ်မှတ်ဖို့နဲ့ လက်ရှိသုံးစွဲမှုကို ဖတ်ဖို့ သီးသန့် GUI သို့မဟုတ် ရှုပ်ထွေးတဲ့ API call တွေ မလိုပါဘူး။ `/sys/fs/cgroup` pseudo-filesystem အောက်မှာ directory တစ်ခု `mkdir` လုပ်လိုက်တာနဲ့ Linux kernel က အဲဒီ directory ထဲမှာ resource control files နဲ့ stat files တွေကို အလိုအလျောက် ဖန်တီးဖြည့်သွင်းပေးပါတယ်။
 
-#### D.3.3 `EXPOSE` vs `-p` Publishing & Zero-Exposure Data Tiers
-
-- **`EXPOSE 8080` (Dockerfile):** Metadata / documentation သက်သက်သာ ဖြစ်ပြီး host port ကို **လုံးဝ မဖွင့်ပေးပါ**။
-- **`-p 127.0.0.1:8080:8080`:** Host ၏ loopback interface တွင်သာ bind ၍ reverse proxy (Nginx/Caddy) မှတစ်ဆင့်သာ ဝင်ခွင့်ပေးသည်။
-- **`-p 8080:8080`:** Host ၏ `0.0.0.0` (interfaces အားလုံး) တွင် publish လုပ်ပစ်သည်။ **Database (`5432`, `3306`, `6379`) များတွင် `-p` လုံးဝမထည့်ပါနှင့်!**
-
-##### Tier Segmentation & `internal: true` (Lateral Movement Defense)
-Production stack တွင် `frontend-net` နှင့် `backend-data-net` ကို ခွဲထားပြီး data network တွင် **`internal: true`** ဖွင့်ထားပါ-
+အောက်ပါ ဥပမာသည် kernel-level cgroup creation ယန္တရားကို နားလည်ရန် root VM sandbox အတွင်း စမ်းသပ်ပုံ ဖြစ်ပါသည် (Production server များတွင် manual `mkdir` အစား `systemd-run` သို့မဟုတ် Podman/Docker runtime ကိုသာ သုံးသင့်ပြီး host cgroup tree ကို တိုက်ရိုက်မပြင်သင့်ပါ)-
 
 ```bash
-# Outbound internet access လုံးဝပိတ်ထားသော internal-only database network
-docker network create --internal data-net
+# 1. Cgroup directory အသစ် ဖန်တီးခြင်း (kernel မှ control files အလိုအလျောက် ထုတ်ပေးသည်)
+sudo mkdir /sys/fs/cgroup/lt_demo
+ls /sys/fs/cgroup/lt_demo | head -n 15
 
-# API သည် frontend-net နှင့် data-net ၂ ခုလုံးချိတ်နိုင်သော်လည်း DB သည် data-net တစ်ခုတည်းသာ!
-# Web/Frontend container compromised ဖြစ်သွားလျှင်ပင် DB ကို တိုက်ရိုက်မမြင်နိုင် (zero lateral movement)
+# Expected output:
+# cgroup.controllers
+# cgroup.events
+# cgroup.freeze
+# cgroup.kill
+# cgroup.max.depth
+# cgroup.procs
+# cgroup.stat
+# cgroup.subtree_control
+# cpu.max
+# cpu.stat
+# memory.current
+# memory.events
+# memory.high
+# memory.max
+# pids.max
+
+# 2. Default memory limit ကို ဖတ်ကြည့်ခြင်း
+cat /sys/fs/cgroup/lt_demo/memory.max
+
+# Expected output:
+# max
 ```
 
-- **CIS Docker Benchmark 2.1 (`--icc=false`):** `/etc/docker/daemon.json` တွင် `"icc": false` (Inter-Container Communication off) ထားခြင်းဖြင့် default `docker0` bridge ပေါ်ရှိ containers များ အချင်းချင်း မလိုအပ်ဘဲ ဆက်သွယ်ခြင်းကို ပိတ်ဆို့နိုင်သည်။
+အထက်ပါ output ဖြစ်တဲ့ **`max`** ဆိုတဲ့ စကားလုံးကို သေချာသတိထားပါ။ Limit မသတ်မှတ်ထားရင် cgroup ရဲ့ default value ဟာ **`max` (unlimited — အကန့်အသတ်မဲ့)** ဖြစ်ပါတယ်။ Unlimited ဖြစ်နေတဲ့ process တစ်ခုဟာ application memory leak တစ်ခုကြောင့်ဖြစ်စေ၊ attacker က memory exhaustion attack လုပ်တာကြောင့်ဖြစ်စေ host တစ်ခုလုံးရဲ့ RAM ကို ကုန်ခမ်းအောင် ဆွဲသုံးပစ်နိုင်ပါတယ်။
+
+#### Memory Limits (`memory.max`, `memory.high`, `memory.swap.max`) နှင့် Page-Size Rounding
+
+Memory limit သတ်မှတ်ဖို့အတွက် bytes ပမာဏကို `memory.max` file ထဲ ရေးထည့်ပေးရုံပါပဲ။ စိတ်ဝင်စားစရာ kernel detail တစ်ခုရှိပါတယ် — Linux kernel သည် memory ကို **4 KiB (4,096 bytes) pages** များဖြင့် စီမံသောကြောင့် သင်ရေးထည့်လိုက်သော byte ပမာဏသည် 4,096 ၏ ဆတိုးမဟုတ်လျှင် kernel က အနီးဆုံး page size အောက်သို့ အလိုအလျောက် round down လုပ်ပေးပါသည်-
+
+```bash
+# 100,000 bytes ကို memory.max ထဲ ရေးထည့်ပြီး kernel မှ ပြန်ဖတ်ကြည့်ခြင်း
+echo 100000 | sudo tee /sys/fs/cgroup/lt_demo/memory.max
+cat /sys/fs/cgroup/lt_demo/memory.max
+
+# Expected output (24 * 4096 = 98,304 bytes — rounded down to 4 KiB page boundary!):
+# 98304
+
+# Swap spillover မဖြစ်စေရန် memory.swap.max ကို 0 သတ်မှတ်ခြင်း
+echo 0 | sudo tee /sys/fs/cgroup/lt_demo/memory.swap.max
+cat /sys/fs/cgroup/lt_demo/memory.swap.max
+
+# Expected output:
+# 0
+```
+
+Production မှာ `memory.max` တစ်ခုတည်းမကဘဲ memory files ၃ ခုရဲ့ အခန်းကဏ္ဍကို ခွဲခြားသိထားရပါမယ်-
+
+- **`memory.high` (Soft Throttling Threshold):** ဒီပမာဏကျော်လာရင် kernel က process ကို ချက်ချင်းမသတ်သေးဘဲ memory reclaim တွန်းလုပ်ပြီး process ကို နှေးသွားအောင် throttle လုပ်ပေးပါတယ်။
+- **`memory.max` (Hard Ceiling):** ဒီပမာဏကို ကျော်လွန်ပြီး reclaim လုပ်လို့မရတော့တာနဲ့ kernel က cgroup OOM killer ကို ခေါ်ပြီး process ကို `SIGKILL` ပို့ဖြတ်ချပါတယ်။
+- **`memory.swap.max` (Swap Ceiling):** ဒါကို `0` မထားဘဲ `max` ထားမိရင် RAM ပြည့်သွားတဲ့ container ဟာ host disk swap ထဲကို ဆက်လျှံထွက်ပြီး disk I/O thrashing ဖြစ်ကာ တစ်စက်လုံး နှေးကွေးသွားစေနိုင်ပါတယ်။
+
+#### CPU Limits (`cpu.max` Quota & Period)
+
+CPU ကန့်သတ်ချက်ကို cgroups v2 မှာ <TermTooltip term="CPU Quota & Period" meaningMy="cgroups v2 ၏ cpu.max ဖိုင်တွင် '<quota_us> <period_us>' ပုံစံဖြင့် microseconds အတွင်း process အုပ်စုတစ်ခု CPU အသုံးပြုနိုင်သည့် အချိန်အချိုးအစား (ဥပမာ 50000 100000 = 0.5 CPU core)" sectionRef="D.3" /> ပုံစံဖြင့် `cpu.max` ဖိုင်ထဲမှာ သတ်မှတ်ပါတယ်။ Format က `<quota_us> <period_us>` (microseconds နှစ်ခု) ဖြစ်ပါတယ်-
+
+- Default period သည် `100000` microseconds (= `100 ms` = `0.1` second) ဖြစ်ပါတယ်။
+- `100000 100000` ဆိုလျှင် 100 ms တိုင်းမှာ CPU time 100 ms သုံးခွင့်ရှိသည် = **1.0 CPU core** (`--cpus=1`)။
+- `50000 100000` ဆိုလျှင် 100 ms တိုင်းမှာ CPU time 50 ms သာ သုံးခွင့်ရှိသည် = **0.5 CPU core** (`--cpus=0.5`)။ 50 ms ပြည့်သွားတာနဲ့ ကျန် 50 ms ကို kernel scheduler က throttle လုပ်ထားပြီး နောက် period မှ ပြန် run ခွင့်ပေးပါတယ်။
+- `200000 100000` ဆိုလျှင် multi-core machine မှာ **2.0 CPU cores** (`--cpus=2`) နှင့် ညီမျှပါတယ်။
+
+```bash
+# 0.5 CPU core (50,000 us per 100,000 us period) ကန့်သတ်ပြီး cpu.stat တွင် throttle count စစ်ဆေးခြင်း
+echo "50000 100000" | sudo tee /sys/fs/cgroup/lt_demo/cpu.max
+cat /sys/fs/cgroup/lt_demo/cpu.max
+cat /sys/fs/cgroup/lt_demo/cpu.stat
+
+# Expected output:
+# 50000 100000
+# usage_usec 0
+# user_usec 0
+# system_usec 0
+# nr_periods 0
+# nr_throttled 0
+# throttled_usec 0
+```
+
+Production မှာ latency တက်နေတဲ့ container တစ်ခု CPU throttling ခံနေရသလား သိချင်ရင် `cpu.stat` ထဲက `nr_throttled` နဲ့ `throttled_usec` တန်ဖိုးတွေ တက်နေသလား စစ်ဆေးခြင်းဖြင့် ချက်ချင်း အဖြေရှာနိုင်ပါတယ်။
 
 ---
 
-## Module D.3 Summary (What to Keep)
+### 3.3 Assigning a Process to a Cgroup & OOMKilled (Exit 137)
 
-- Containers များသည် `veth` pair + Linux bridge + NAT ဖြင့် ဆက်သွယ်ပြီး user-defined bridge တွင် built-in DNS (`127.0.0.11`) ပါဝင်၍ container name ဖြင့် တိုက်ရိုက်ချိတ်နိုင်သည်။
-- `EXPOSE` သည် documentation သက်သက်သာဖြစ်ပြီး `-p` ကသာ host port ဖွင့်သည် — local/proxy-behind services အတွက် `127.0.0.1:` bind ပါ။
-- Frontend, API, နှင့် Data tiers များကို သီးခြား networks ခွဲပြီး database network ကို **`--internal` (`internal: true`)** ထား၍ zero public port + zero outbound internet ဖြစ်အောင် ကာကွယ်ပါ။
+Cgroup တစ်ခု ဖန်တီးပြီး limit တွေ ရေးထည့်ထားရုံနဲ့ ဘယ် process ကိုမှ မထိန်းချုပ်သေးပါဘူး — စဖန်တီးချိန်မှာ `cgroup.procs` ဖိုင်ဟာ အလွတ် (empty) ဖြစ်နေပါတယ်။ Process တစ်ခုကို cgroup ထဲ ထည့်သွင်းခြင်းနဲ့ inheritance စည်းမျဉ်း ၂ ခုကို နားလည်ထားရပါမယ်-
+
+1. **Parent Inheritance:** Process အသစ်တစ်ခု စတင် (`fork()`/`clone()`) လိုက်တိုင်း သူ့ရဲ့ **parent process ရဲ့ cgroup** ကို အလိုအလျောက် ဆက်ခံ (inherit) ပါတယ်။
+2. **Explicit Assignment (`cgroup.procs`):** Run နေပြီးသား process တစ်ခုကို တခြား cgroup ထဲ ပြောင်းထည့်ချင်ရင် သူ့ရဲ့ PID ကို ပစ်မှတ် cgroup ရဲ့ `cgroup.procs` ဖိုင်ထဲ ရေးထည့်ပေးရပါတယ်။ Process တစ်ခုဟာ cgroups v2 မှာ တစ်ချိန်တည်း cgroup တစ်ခုတည်းရဲ့ အဖွဲ့ဝင်သာ ဖြစ်နိုင်တာကြောင့် cgroup အသစ်ထဲ ရေးထည့်လိုက်တာနဲ့ အဟောင်းထဲကနေ အလိုအလျောက် ထွက်သွားပါတယ်။
+
+Process တစ်ခု ဘယ် cgroup ထဲ ရောက်နေသလဲဆိုတာ `/proc/<pid>/cgroup` ကနေ အမြဲတမ်း စစ်ဆေးနိုင်ပါသည်-
+
+```bash
+# လက်ရှိ shell process ($$) ၏ cgroup membership ကို စစ်ဆေးခြင်း
+# cgroups v2 တွင် prefix သည် အမြဲ '0::' (hierarchy ID 0 = unified v2) ဖြစ်သည်
+cat /proc/$$/cgroup
+
+# Expected output (example on Rocky Linux 9/10):
+# 0::/user.slice/user-1000.slice/session-2.scope
+
+# ဥပမာ PID 29903 ကို lt_demo cgroup ထဲသို့ ပြောင်းရွှေ့ခြင်း (Book Ch 3.3)
+echo 29903 | sudo tee /sys/fs/cgroup/lt_demo/cgroup.procs
+cat /sys/fs/cgroup/lt_demo/cgroup.procs
+cat /proc/29903/cgroup
+
+# Expected output:
+# 29903
+# 0::/lt_demo
+```
+
+#### Memory Limit ကျော်လွန်ချိန် ဘာဖြစ်မလဲ — OOM Killer & Exit Code 137
+
+အခု PID 29903 (shell) ကို `memory.max = 98304` (~96 KiB) သာ ခွင့်ပြုထားတဲ့ `lt_demo` cgroup ထဲ ထည့်လိုက်ပြီး အဲဒီ shell ထဲကနေ ရိုးရှင်းတဲ့ `ls` command တစ်ခု run ကြည့်မယ်ဆိုရင် ဘာဖြစ်မလဲ။ `ls` ဟာ သူ့ parent shell ရဲ့ cgroup ကို inherit လုပ်ပြီး shared libraries (`libc.so`) load လုပ်ရုံနဲ့ 96 KiB ကျော်သွားတာကြောင့် Linux kernel ရဲ့ <TermTooltip term="OOM Killer" meaningMy="Out-Of-Memory Killer — Cgroup သို့မဟုတ် host ၏ memory ceiling (memory.max) ကျော်လွန်သွားသောအခါ kernel က memory ပြန်လည်ရရှိရန် process ကို SIGKILL (signal 9) ပို့၍ ချက်ချင်းဖြတ်သတ်သော ယန္တရား" sectionRef="D.3" /> က ချက်ချင်း ဝင်ရောက်ဖြတ်သတ်ပါတယ်-
+
+```bash
+# 98,304-byte memory limit အောက်ရှိ shell ထဲတွင် ls run ကြည့်ခြင်း
+$ ls
+Killed
+$ echo $?
+137
+```
+
+**ဘာကြောင့် Exit Code `137` ဖြစ်ရသလဲ။**
+Unix/Linux exit code စည်းမျဉ်းအရ process တစ်ခုဟာ signal `N` ကြောင့် သေဆုံးသွားရင် shell နဲ့ container runtime က exit code ကို **`128 + N`** အဖြစ် ပြန်ပေးပါတယ်။ `SIGKILL` ရဲ့ signal number ဟာ **`9`** ဖြစ်တဲ့အတွက် **`128 + 9 = 137`** ဖြစ်လာတာပါ။ (`SIGTERM` = 15 ဆိုရင် `128 + 15 = 143` ဖြစ်ပါတယ်။)
+
+Production မှာ container တစ်ခု `ExitCode 137` နဲ့ ရပ်သွားတဲ့အခါ manual `docker kill` လုပ်ခံရတာလား၊ cgroup memory limit ကျော်လို့ kernel OOM killer သတ်လိုက်တာလား တိတိကျကျ ခွဲခြားဖို့ အောက်ပါ commands ၂ ခုနဲ့ စစ်ဆေးပါ-
+
+```bash
+# 1. Container inspect ဖြင့် OOMKilled flag နှင့် ExitCode ကို တိုက်ရိုက်စစ်ဆေးခြင်း
+# --format : Go template ဖြင့် လိုအပ်သော fields များကိုသာ ရွေးထုတ်ရန်
+podman inspect oom-test --format 'OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}} MemLimit={{.HostConfig.Memory}}'
+
+# Expected output (OOM kill ဖြစ်ခဲ့လျှင်):
+# OOMKilled=true ExitCode=137 MemLimit=104857600
+
+# 2. Cgroup ၏ memory.events နှင့် kernel journal တွင် OOM evidence စစ်ဆေးခြင်း
+cat /sys/fs/cgroup/lt_demo/memory.events
+# Expected output excerpt:
+# low 0
+# high 0
+# max 4
+# oom 1
+# oom_kill 1
+
+# Kernel ring buffer / journal တွင် OOM killer မှတ်တမ်း စစ်ဆေးခြင်း
+# -k : kernel messages (dmesg) ကိုသာ စစ်ထုတ်ရန်
+# -n 20 : နောက်ဆုံး line 20 ကြည့်ရန်
+journalctl -k --no-pager | grep -i -E "oom-kill|memory cgroup out of memory" | tail -n 5
+
+# စမ်းသပ်ပြီးပါက demo cgroup ကို သန့်ရှင်းဖျက်သိမ်းခြင်း (cgroup.procs အလွတ်ဖြစ်မှ rmdir ရသည်)
+sudo rmdir /sys/fs/cgroup/lt_demo
+```
+
+`OOMKilled=true` နဲ့ `memory.events` ထဲမှာ `oom_kill` count တက်နေတာ တွေ့ရင် ၁၀၀% memory cgroup limit ကျော်လွန်မှုကြောင့် ဖြစ်ကြောင်း သေချာပါပြီ။ Application memory leak ကို profile လုပ်ပြင်ဆင်ခြင်း (သို့မဟုတ် memory limit ကို workload requirement နဲ့အညီ မှန်ကန်စွာ ချိန်ညှိခြင်း) လုပ်ရပါမယ်။
+
+---
+
+### 3.4 Cgroups for Containers (`systemd` Driver, Podman/Docker, Compose & K8s)
+
+နေ့စဉ် DevOps/SRE အလုပ်မှာ container တစ်ခု run တိုင်း `/sys/fs/cgroup` ထဲ ကိုယ်တိုင် `mkdir` လုပ်ပြီး `memory.max` ရေးနေစရာ မလိုပါဘူး။ Container runtime (Podman, containerd/Docker, CRI-O) က သင့် CLI flags သို့မဟုတ် YAML config ကို ဖတ်ပြီး cgroups v2 directory နဲ့ files တွေကို အလိုအလျောက် ဖန်တီး၊ assign လုပ်၊ container ရပ်သွားရင် ပြန်ဖျက်ပေးပါတယ်။
+
+#### Cgroup Driver: `systemd` vs `cgroupfs` (Rocky Linux 9/10 Standard)
+
+Linux server တစ်လုံးမှာ cgroup hierarchy ကို စီမံခန့်ခွဲတဲ့ manager နှစ်ခု ပြိုင်တူဝင်ပြင်ရင် conflict ဖြစ်တတ်ပါတယ်။ Rocky Linux 9/10 နှင့် modern Linux distros အားလုံးက **`systemd`** ကို PID 1 init + cgroup manager အဖြစ် သုံးထားတဲ့အတွက် Podman, Docker, နှင့် Kubernetes `kubelet` အားလုံးမှာ **`systemd` cgroup driver** ကိုသာ default သုံးရပါတယ် (Legacy `cgroupfs` driver ကို ရှောင်ပါ)။
+
+- **Rootful Docker (`systemd` driver):** `/sys/fs/cgroup/system.slice/docker-<container_id>.scope/`
+- **Rootless Podman (Rocky Linux 9/10 Preferred!):** `/sys/fs/cgroup/user.slice/user-<uid>.slice/user@<uid>.service/user.slice/libpod-<container_id>.scope/`
+
+```text
+/sys/fs/cgroup/
+├── system.slice/
+│   └── docker-<container_id>.scope/      ← Rootful Docker (systemd driver)
+│       ├── cgroup.procs                  ← Container process PIDs
+│       ├── memory.max                    ← --memory (bytes)
+│       ├── memory.swap.max               ← --memory-swap minus --memory
+│       ├── cpu.max                       ← --cpus (quota_us period_us)
+│       └── pids.max                      ← --pids-limit
+└── user.slice/
+    └── user-1000.slice/
+        └── user@1000.service/
+            └── user.slice/
+                └── libpod-<id>.scope/    ← Rootless Podman (Rocky 9/10 default)
+```
+
+*(မှတ်ချက် — macOS/Windows ပေါ်တွင် Docker Desktop သို့မဟုတ် Podman Machine သုံးနေပါက container runtime သည် hidden Linux VM အတွင်း run နေသောကြောင့် macOS/Windows host ပေါ်တွင် `/sys/fs/cgroup` မရှိပါ။ Rocky Linux 9/10 VM သို့မဟုတ် `podman machine ssh` အတွင်းမှ စစ်ဆေးမှ cgroup filesystem ကို မြင်ရပါမည်။)*
+
+#### CLI Flags မှ cgroups v2 Files သို့ တိကျသော Mapping
+
+Container run လုပ်တဲ့အခါ resource flags တွေ ဘယ်လို translate ဖြစ်သွားသလဲ လက်တွေ့ run ပြီး verify လုပ်ကြည့်ပါမယ် (Rocky 9/10 တွင် rootless `podman` ကို ဦးစားပေးပြီး `docker` နှင့် flag syntax အတူတူ ဖြစ်ပါသည်)-
+
+```bash
+# 1. Memory 256 MiB, Swap 0 (disabled), 1.0 CPU core, Max 64 PIDs ဖြင့် container run ခြင်း
+# --rm                   : container ရပ်လျှင် အလိုအလျောက် ဖျက်သိမ်းရန်
+# -d                     : detached background mode
+# --memory=256m          : memory.max = 256 * 1024 * 1024 = 268,435,456 bytes
+# --memory-swap=256m     : memory နှင့် တူညီအောင်ထားခြင်းဖြင့် swap = 0 (memory.swap.max = 0) ပိတ်ရန်
+# --cpus=1               : cpu.max = 100000 100000 (1.0 CPU core)
+# --pids-limit=64        : pids.max = 64 (fork bomb ကာကွယ်ရန်)
+podman run --rm -d --name cgroup-demo \
+  --memory=256m \
+  --memory-swap=256m \
+  --cpus=1 \
+  --pids-limit=64 \
+  registry.access.redhat.com/ubi9/ubi-minimal:latest sleep 300
+
+# 2. Live resource usage နှင့် limit ကို စစ်ဆေးခြင်း (--no-stream = snapshot တစ်ကြိမ်တည်းထုတ်ရန်)
+podman stats --no-stream cgroup-demo
+
+# Expected output (example):
+# ID            NAME         CPU %   MEM USAGE / LIMIT   MEM %   PIDS
+# 68fb008c5fd3  cgroup-demo  0.00%   1.24MB / 268.4MB    0.46%   1
+
+# 3. Container ၏ host PID နှင့် cgroup path ကို စစ်ဆေး၍ cgroups v2 files များ တိုက်ဆိုင်စစ်ဆေးခြင်း
+PID=$(podman inspect cgroup-demo --format '{{.State.Pid}}')
+CG_REL=$(awk -F: '{print $3}' "/proc/${PID}/cgroup")
+echo "PID=${PID}  CGROUP=/sys/fs/cgroup${CG_REL}"
+cat "/sys/fs/cgroup${CG_REL}/memory.max" \
+    "/sys/fs/cgroup${CG_REL}/memory.swap.max" \
+    "/sys/fs/cgroup${CG_REL}/cpu.max" \
+    "/sys/fs/cgroup${CG_REL}/pids.max"
+
+# Expected output:
+# PID=19824  CGROUP=/sys/fs/cgroup/user.slice/.../libpod-68fb...scope
+# 268435456
+# 0
+# 100000 100000
+# 64
+
+# 4. စမ်းသပ်ပြီး container ကို ပြန်ရပ်ဖျက်ခြင်း
+podman stop cgroup-demo
+```
+
+Kubernetes မှာလည်း ဒီယန္တရားအတိုင်းပါပဲ — Pod YAML ထဲက `resources.limits.memory: "256Mi"` နဲ့ `resources.limits.cpu: "1000m"` ကို `kubelet` + `containerd`/`CRI-O` က node ပေါ်ရှိ cgroups v2 `memory.max` နဲ့ `cpu.max` ဖိုင်တွေထဲ တိုက်ရိုက် ဘာသာပြန် ရေးထည့်ပေးတာ ဖြစ်ပါတယ်။ Kubernetes မှာ per-pod PIDs limit ကိုတော့ node-level `kubelet` config (`podPidsLimit: 1024`) မှတစ်ဆင့် စီမံပါတယ်။
+
+<BeyondBook title="Rocky Linux 9/10 Rootless Podman & systemd Quadlet Cgroup Directives">
+Rocky Linux 9/10 တွင် rootless user တစ်ဦးအနေဖြင့် `--memory`, `--cpus`, `--pids-limit` များ အလုပ်လုပ်စေရန် systemd user session သို့ cgroups v2 controllers delegate ပေးထားရန် လိုအပ်သည် (`/etc/systemd/system/user@.service.d/delegate.conf` တွင် `Delegate=cpu cpuset io memory pids`)။ ထို့အပြင် Podman Quadlet (`~/.config/containers/systemd/api.container`) တွင် `[Service]` အောက်၌ `MemoryMax=256M`, `MemorySwapMax=0`, `CPUQuota=100%`, `TasksMax=64` ဟု declarative သတ်မှတ်ခြင်းဖြင့် host reboot ပြီးတိုင်း cgroups v2 limits များ အတိအကျ ပြန်တက်လာစေနိုင်သည်။
+</BeyondBook>
+
+---
+
+### 3.5 Preventing a Fork Bomb & `cgroup.kill`
+
+<TermTooltip term="Fork Bomb" meaningMy="Process တစ်ခုက မိမိကိုယ်ကိုယ် မရပ်မနား recursive ခွဲပွား (fork) စေခြင်းဖြင့် host ၏ process table (PIDs) နှင့် CPU/Memory ကို စက္ကန့်ပိုင်းအတွင်း ကုန်ခမ်းရပ်တန့်သွားစေသော Denial-of-Service တိုက်ခိုက်မှု" sectionRef="D.3" /> ဆိုတာ ဘာလဲ။ ဥပမာပြောရရင် စာရွက်မိတ္တူကူးစက်ထဲ စာရွက်တစ်ရွက်ထည့်လိုက်တာနဲ့ နှစ်ရွက်ထွက်လာ၊ အဲဒီနှစ်ရွက်စလုံးက နောက်ထပ် နှစ်ရွက်စီ (စုစုပေါင်း ၄ ရွက်) ထပ်ကူး၊ ၄ → ၈ → ၁၆ → ၃၂ → ၆၄ → ၁၀၂၄ → ၃၂,၇၆၈ ဆိုပြီး exponential တိုးပွားသွားကာ စက္ကန့်အနည်းငယ်အတွင်း Linux host ရဲ့ process table (`kernel.pid_max`) တစ်ခုလုံး ပြည့်သွားစေတဲ့ attack ဖြစ်ပါတယ်။ Host PIDs ပြည့်သွားတာနဲ့ admin က SSH ဝင်ပြီး `ps` သို့မဟုတ် `kill` command တောင် အသစ်မဖွင့်နိုင်တော့ဘဲ စက်တစ်ခုလုံး freeze ဖြစ်သွားပါတယ်။
+
+<Warning title="NEVER Run a Fork Bomb on an Uncapped Host!" sectionRef="D.3">
+အောက်ပါ Bash fork bomb syntax (`:(){ :|:& };:`) ကို သင့် laptop သို့မဟုတ် production/shared server ပေါ်တွင် `pids.max` / `--pids-limit` မပါဘဲ **လုံးဝ မrun ပါနှင့်** — စက္ကန့်ပိုင်းအတွင်း host OS freeze ဖြစ်ပြီး hard reboot လုပ်ရမည့် အန္တရာယ်ရှိပါသည်။ စမ်းသပ်လိုပါက dedicated disposable Linux VM ထဲတွင် `--pids-limit` သတ်မှတ်ထားသော container အတွင်း၌သာ စမ်းသပ်ပါ။
+</Warning>
+
+#### Bash Fork Bomb Syntax ခွဲခြမ်းစိတ်ဖြာကြည့်ခြင်း (`:(){ :|:& };:`)
+
+Liz Rice က စာအုပ် Ch 3.5 မှာ ရှင်းပြထားတဲ့ နာမည်ကြီး Bash fork bomb တစ်ကြောင်းတည်းရဲ့ အလုပ်လုပ်ပုံကို token တစ်ခုချင်း ခွဲကြည့်ရင် အရမ်းရှင်းသွားပါမယ်-
+
+- **`:() { ... }`** — `:` (colon) ဆိုတဲ့ နာမည်နဲ့ Bash function တစ်ခု ကြေညာတာပါ (Bash မှာ `:` ဟာ valid function name ဖြစ်ပါတယ်)။
+- **`:|:&`** — Function ကိုယ်ထည်ထဲမှာ `:` က မိမိကိုယ်ကိုယ် ပြန်ခေါ်ပြီး pipe (`|`) နဲ့ နောက်ထပ် `:` invocation တစ်ခုဆီ ပို့ကာ `&` နဲ့ background run ခိုင်းပါတယ်။ Pipe နဲ့ background နှစ်ခုလုံးက child process အသစ် ဖန်တီးတာကြောင့် function တစ်ခါ run တိုင်း **child processes ၂ ခု** မွေးထုတ်ပါတယ်။
+- **`;`** — Function definition ပြီးဆုံးကြောင်း ခွဲခြားပါတယ်။
+- **`:`** — ခုနက ကြေညာလိုက်တဲ့ `:` function ကို ပထမဆုံးအကြိမ် စခေါ်လိုက်တာနဲ့ 1 → 2 → 4 → 8 → 16 ... exponential process cascade စတင်ပါတော့တယ်။
+
+#### `pids.max` နှင့် `pids.current` ဘယ်လို ကာကွယ်သလဲ
+
+Cgroup တစ်ခုမှာ `pids.max = 20` သတ်မှတ်ပြီး shell (`$$`) ကို အဲဒီ cgroup ထဲ ထည့်လိုက်တဲ့အခါ `cat pids.current` ကို run ကြည့်ရင် ဘာနံပါတ် ထွက်မယ် ထင်သလဲ။ **`1` မဟုတ်ဘဲ `2`** ထွက်လာပါတယ်။ ဘာကြောင့်လဲဆိုတော့-
+1. ပထမ process က cgroup ထဲ ထည့်ထားတဲ့ shell ကိုယ်တိုင် (`$$`) ဖြစ်ပြီး၊
+2. ဒုတိယ process က `cat pids.current` ကို run ဖို့ shell က `fork()` လုပ်လိုက်တဲ့ `cat` child process (parent cgroup ကို inherit လုပ်ထားသူ) ဖြစ်လို့ပါပဲ။
+
+အဲဒီ `pids.max = 20` အောက်မှာ fork bomb ဖြစ်ပွားလာတာနဲ့ process အရေအတွက် 20 ပြည့်သွားတဲ့အချိန် kernel က နောက်ထပ် `fork()` / `clone()` syscall တိုင်းကို **`EAGAIN` (`bash: fork: retry: Resource temporarily unavailable`)** နဲ့ ငြင်းပယ်လိုက်ပါတယ်။ Container ထဲမှာသာ error messages တွေ တက်နေပြီး **host ပေါ်က တခြား containers တွေနဲ့ SSH/systemd တွေဟာ ဘာမှမဖြစ်ဘဲ ပုံမှန်အတိုင်း ဆက်အလုပ်လုပ်နေပါလိမ့်မယ်**။
+
+#### Atomic Teardown with <TermTooltip term="cgroup.kill" meaningMy="Linux 5.14+ cgroups v2 တွင် ပါဝင်သော control file — '1' ရေးထည့်လိုက်သည်နှင့် အဆိုပါ cgroup (နှင့် child cgroups) အတွင်းရှိ process အားလုံးကို kernel က race condition မရှိဘဲ တစ်ပြိုင်နက်တည်း (atomically) SIGKILL ပို့ဖြတ်သတ်ပေးသည်" sectionRef="D.3" />
+
+Fork bomb တစ်ခုကို ရိုးရိုး `kill -9` loop နဲ့ လိုက်သတ်ဖို့ ကြိုးစားရင် သင် process တစ်ခု သတ်နေချိန် နောက် process တစ်ခုက child အသစ်တွေ ပြန်မွေးနေလို့ **race condition** ဖြစ်ပြီး မနိုင်တတ်ပါဘူး။ cgroups v2 (Linux 5.14+, Rocky Linux 9/10 supported!) မှာတော့ `cgroup.kill` ဖိုင်ထဲ `1` ရေးထည့်လိုက်ရုံနဲ့ kernel က အဲဒီ cgroup အတွင်းက process အားလုံးကို **atomic single operation** နဲ့ တစ်ပြိုင်နက်တည်း အကုန်ဖြတ်သတ်ပေးပါတယ်-
+
+```bash
+# Container တွင် --pids-limit ဖြင့် fork bomb ကို ကန့်သတ်ကာ စမ်းသပ်စစ်ဆေးခြင်း (Safe negative test)
+# --pids-limit=20 : container အတွင်း စုစုပေါင်း processes/threads 20 ထက် မပိုစေရန်
+podman run --rm --name pids-cap-test --pids-limit=20 \
+  registry.access.redhat.com/ubi9/ubi-minimal:latest \
+  sh -c 'for i in $(seq 1 30); do sleep 5 & done; wait'
+
+# Expected output (20 ပြည့်သည်နှင့် kernel က EAGAIN ဖြင့် ပိတ်ဆို့သည် — host လုံးဝ မထိခိုက်!):
+# sh: fork: retry: Resource temporarily unavailable
+# (သို့မဟုတ်: can't fork: Resource temporarily unavailable)
+
+# Host-level cgroups v2 တွင် runaway cgroup တစ်ခုလုံးကို race condition မရှိဘဲ atomic kill လုပ်ခြင်း
+# (Linux 5.14+ / Rocky Linux 9/10)
+echo 1 | sudo tee /sys/fs/cgroup/system.slice/runaway.scope/cgroup.kill
+```
+
+Container engine မတူရင် default `pids_limit` လည်း မတူကြောင်း သတိပြုပါ — Rocky Linux 9/10 ရဲ့ rootless Podman သည် `/usr/share/containers/containers.conf` မှာ default `pids_limit = 2048` ပါလာတတ်သော်လည်း၊ standard `docker run` တွင် `--pids-limit` မထည့်ပါက **unlimited (`0` / `max`)** ဖြစ်နေပါတယ်။ ဒါကြောင့် workload တိုင်းမှာ ကိုယ့် app လိုအပ်သလောက် explicit `--pids-limit` (ဥပမာ web API အတွက် `64`–`256`) အမြဲသတ်မှတ်ပါ။
+
+---
+
+### 3.6 Security & Pitfalls — Noisy Neighbor DoS, Swap Spillover & Cgroup Hardening
+
+Cgroups သည် resource management tool တစ်ခုသာမက **Availability (CIA triad ၏ 'A') နှင့် Host Isolation ကို ကာကွယ်ပေးသော mandatory security control** ဖြစ်ပါတယ်။ Production မှာ အတွေ့ရအများဆုံး cgroup misconfigurations ၄ မျိုးနဲ့ ဖြေရှင်းနည်းကို သေချာမှတ်သားပါ။
+
+<Warning title="Security Threat → Control: Unbounded Resources, Swap Spillover & Writable /sys/fs/cgroup" sectionRef="D.3">
+**၁။ Real Breach / Misconfiguration Patterns (ဘာကြောင့် ကျိုးပေါက်တတ်သလဲ):**
+- **Unbounded Defaults (`max`):** `--memory`, `--cpus`, `--pids-limit` မပါဘဲ container run ခြင်းသည် compromised container တစ်ခု (သို့မဟုတ် memory-leaking worker) က host RAM/PIDs အားလုံးကို စုပ်ယူပြီး host-wide OOM (sibling databases, `sshd`, `kubelet` ပြုတ်ကျခြင်း) ဖြစ်စေသည်။
+- **Hidden Swap Spillover Trap:** `--memory=256m` တစ်ခုတည်းသာ ထည့်ပြီး `--memory-swap` ချန်ထားမိပါက Docker သည် default အားဖြင့် RAM 256 MiB + Swap 256 MiB (= total 512 MiB) ခွင့်ပြုလိုက်သည်။ App memory leak ဖြစ်ချိန် OOM ဖြင့် fail-fast မဖြစ်ဘဲ host disk swap ကို အလွန်အကျွံ ရေးဖတ် (disk thrashing) ပြီး host တစ်ခုလုံး နှေးကွေးရပ်တန့်စေသည်။
+- **Writable `/sys/fs/cgroup:rw` or `--privileged` Escape:** "Monitoring agent အတွက်" ဟုဆိုကာ `-v /sys/fs/cgroup:/sys/fs/cgroup:rw` သို့မဟုတ် `--privileged` ပေးမိပါက container အတွင်းရှိ compromised process သည် မိမိ၏ `memory.max` / `pids.max` ကို `max` ပြန်ပြောင်းနိုင်သည့်အပြင် legacy cgroups v1 environment များတွင် `notify_on_release` / `release_agent` ကို အသုံးချ၍ host root command execution (container breakout) လုပ်နိုင်သည်။
+- **Missing Rootless Delegation on Rocky 9/10:** Rootless Podman host တွင် `user@.service` drop-in၌ `Delegate=cpu cpuset io memory pids` မဖွင့်ထားပါက unprivileged containers များ၏ memory/PIDs limits များ silent ignore သို့မဟုတ် warning ဖြစ်နိုင်သည်။
+
+**၂။ Secure Default & Hardening Baseline:**
+Container တိုင်းတွင် memory + equal memory-swap (zero swap) + CPU + PIDs limits ကို least-privilege controls (`--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, `--read-only`) နှင့် အမြဲတွဲသုံးပါ။ `/sys/fs/cgroup` ကို container ထဲ **ဘယ်တော့မှ `:rw` mount မလုပ်ပါနှင့်** (read-only telemetry လိုအပ်ပါက host-side cAdvisor/systemd exporter ကိုသာ သုံးပါ)။
+</Warning>
+
+#### Secure Baseline: CLI & Declarative `compose.yaml`
+
+```bash
+# Hardened single container run (Rootless Podman / Docker)
+# --memory=256m --memory-swap=256m : 256 MiB hard cap, zero swap spillover
+# --cpus=1                         : 1.0 CPU core quota
+# --pids-limit=64                  : max 64 processes/threads (fork bomb defense)
+# --cap-drop=ALL                   : Linux capabilities အားလုံး ဖြုတ်ချခြင်း (Ch D.2)
+# --security-opt=no-new-privileges:true : SUID/exec privilege escalation ပိတ်ခြင်း
+# --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m : immutable rootfs + capped tmpfs
+podman run --rm -d --name order-api \
+  --memory=256m \
+  --memory-swap=256m \
+  --cpus=1 \
+  --pids-limit=64 \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,size=32m \
+  -p 127.0.0.1:8080:8080 \
+  registry.example.internal/acme/order-api:1.4.2
+```
+
+Declarative Compose (`compose.yaml`) တွင်လည်း တူညီသော cgroup hardening controls များကို code review + CI policy gate စစ်ဆေးနိုင်အောင် ရေးသားထားပါ-
+
+```yaml
+services:
+  order-api:
+    image: registry.example.internal/acme/order-api:1.4.2
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 256m
+    memswap_limit: 256m   # mem_limit နှင့် တူညီ = swap spillover လုံးဝပိတ်
+    cpus: "1.0"
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+```
+
+#### Verification & Negative Test (Defense အလုပ်လုပ်ကြောင်း သက်သေပြခြင်း)
+
+Security control တစ်ခုကို config ထဲ ထည့်ထားရုံနဲ့ မပြီးပါဘူး — **positive check** (limits မှန်ကန်စွာ ဝင်နေကြောင်း) နဲ့ **negative test** (limit ကျော်ရင် kernel က တကယ်ဖြတ်ချ/ပိတ်ဆို့ကြောင်း) နှစ်ခုလုံး verify လုပ်ရပါမယ်-
+
+```bash
+# 1. Positive Verification: runtime တွင် limits အားလုံး enforce ဖြစ်နေကြောင်း စစ်ဆေးခြင်း
+podman inspect order-api --format \
+  'Memory={{.HostConfig.Memory}} Swap={{.HostConfig.MemorySwap}} NanoCpus={{.HostConfig.NanoCpus}} PidsLimit={{.HostConfig.PidsLimit}} Privileged={{.HostConfig.Privileged}}'
+
+# Expected output:
+# Memory=268435456 Swap=268435456 NanoCpus=1000000000 PidsLimit=64 Privileged=false
+
+# 2. Negative Test (Memory OOM): 32 MiB limit + 0 swap ထားသော disposable container ထဲတွင်
+#    64 MiB allocate လုပ်ကြည့်ပါက kernel OOM killer က Exit 137 ဖြင့် ဖြတ်ချကြောင်း သက်သေပြခြင်း
+podman run --name oom-neg-test --memory=32m --memory-swap=32m \
+  registry.access.redhat.com/ubi9/ubi-minimal:latest \
+  python3 -c 'x = bytearray(64 * 1024 * 1024)'
+echo "ExitCode=$?"
+podman inspect oom-neg-test --format 'OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}'
+podman rm oom-neg-test
+
+# Expected output:
+# ExitCode=137
+# OOMKilled=true ExitCode=137
+```
+
+Host ပေါ်က တခြား services တွေ လုံးဝမထိခိုက်ဘဲ `oom-neg-test` container တစ်ခုတည်းသာ `OOMKilled=true`, `ExitCode=137` နဲ့ ချက်ချင်း ရပ်တန့်သွားတာကို မြင်ရရင် သင့် cgroup isolation defense မှန်ကန်စွာ အလုပ်လုပ်နေကြောင်း အတည်ပြုနိုင်ပါပြီ။
+
+---
+
+## Chapter D.3 Summary (What to Keep)
+
+- **cgroups v2 Unified Hierarchy:** Rocky Linux 9/10, Kubernetes နှင့် modern Podman/Docker တို့သည် `/sys/fs/cgroup` အောက်ရှိ cgroups v2 (`cgroup2fs`) unified tree တစ်ခုတည်းကိုသာ အသုံးပြုပြီး process တိုင်းသည် cgroup တစ်ခုတည်း၌သာ ပါဝင်သည် (legacy v1 `/sys/fs/cgroup/memory/` paths များကို မသုံးပါနှင့်)။
+- **Default သည် `max` (Unlimited) ဖြစ်သည်:** Explicit resource limits မသတ်မှတ်ပါက container တစ်ခုတည်း၏ memory leak, CPU runaway သို့မဟုတ် fork bomb ကြောင့် host တစ်ခုလုံး noisy-neighbor DoS ဖြစ်နိုင်သည်။
+- **Four Mandatory Production Limits:** Container တိုင်းတွင် `--memory`, `--memory-swap` (memory နှင့် တူညီအောင်ထား၍ swap spillover ပိတ်ရန်), `--cpus` (`cpu.max` quota/period), နှင့် `--pids-limit` (`pids.max`) ၄ မျိုးလုံး အမြဲသတ်မှတ်ပါ။
+- **OOMKilled (`Exit 137`) Diagnosis:** Container သည် `memory.max` ကျော်လွန်ပါက kernel OOM killer က `SIGKILL` (9) ပို့၍ `128 + 9 = 137` ဖြင့် ဖြတ်သတ်သည် — `podman`/`docker inspect` ၏ `OOMKilled: true` နှင့် `memory.events` (`oom_kill`) ဖြင့် အတည်ပြုပါ။
+- **Fork Bomb Defense & Atomic Teardown:** Child processes များသည် parent cgroup ကို inherit လုပ်သောကြောင့် `pids.max` / `--pids-limit` သည် exponential fork bomb ကို `EAGAIN` ဖြင့် ပိတ်ဆို့ကာ cgroups v2 ၏ `echo 1 > cgroup.kill` သည် cgroup တစ်ခုလုံးကို race condition မရှိဘဲ atomic ဖြတ်သတ်ပေးသည်။
+- **Next Step (Chapter D.4):** Cgroups သည် process တစ်ခု **ဘယ်လောက် သုံးနိုင်သလဲ (how much)** ကို ကန့်သတ်ပေးပြီး၊ နောက်အခန်း D.4 တွင် လေ့လာမည့် **Linux Namespaces** သည် process တစ်ခု **ဘာတွေကို မြင်နိုင်သလဲ (what it can see)** ကို ခွဲထုတ်ပေးပါသည်။

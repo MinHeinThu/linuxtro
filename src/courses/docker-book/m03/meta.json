@@ -1,24 +1,37 @@
 {
   "id": "doc-m3",
   "code": "D.3",
-  "level": "Intermediate",
-  "titleEn": "Track C: Container Networking, DNS & Tier Segmentation",
-  "titleMy": "Bridge/Host/None/User-Defined Bridge DNS, `-p` vs `EXPOSE`, `internal: true` & `--icc=false`",
-  "summaryMy": "Production container networking တွင် default bridge ကို မသုံးဘဲ **user-defined bridge** (built-in DNS) နှင့် data-tier `internal: true` segmentation ဖြင့် lateral movement ကို ပိတ်ဆို့ရမည်။",
+  "level": "Beginner",
+  "titleEn": "Control Groups",
+  "titleMy": "Control Groups (cgroups v2) နှင့် Resource Limits",
+  "summaryMy": "Linux **cgroups v2** unified hierarchy (`/sys/fs/cgroup`) ဖြင့် containers များ၏ Memory, CPU, I/O နှင့် Process count (`pids.max`) ကို ကန့်သတ်ပြီး noisy-neighbor starvation၊ OOMKilled (`Exit 137`) နှင့် fork bomb DoS တိုက်ခိုက်မှုများမှ ကာကွယ်ပုံ။",
   "deepDiveMy": [
-    "**4 Network Modes:** `bridge` (default, no container-name DNS), **user-defined bridge** (automatic container-name DNS & isolation), `host` (shares host network namespace — no port isolation), `none` (zero network — offline batch/crypto jobs)။",
-    "**`EXPOSE` vs `-p` Publishing:** Dockerfile ထဲရှိ `EXPOSE 8080` သည် documentation metadata သက်သက်သာဖြစ်ပြီး port ကို host ပေါ် မဖွင့်ပေးပါ။ `-p 127.0.0.1:8080:8080` ဟု loopback bind လုပ်မှ host local-only ဖြစ်မည် (`-p 8080:8080` သည် `0.0.0.0` public ဖွင့်ပစ်သည်)။",
-    "**Network Segmentation & CIS 2.1 (`--icc=false`):** Frontend, Backend, နှင့် Data tiers များကို သီးခြား networks ခွဲပြီး Database network တွင် `internal: true` ထား၍ outbound internet access ပိတ်ထားပါ။ Daemon တွင် `--icc=false` ထား၍ default bridge ပေါ် inter-container traffic ပိတ်ထားပါ။"
+    "**cgroups v2 Unified Hierarchy (Rocky Linux 9/10 Default):** Legacy cgroups v1 တွင် controller တစ်ခုချင်းစီအတွက် သီးခြား tree (`/sys/fs/cgroup/memory/`, `/sys/fs/cgroup/cpu/`) ခွဲထားသော်လည်း modern Linux kernel နှင့် Rocky 9/10 တွင် `/sys/fs/cgroup` အောက်၌ unified hierarchy တစ်ခုတည်းသာ ရှိပြီး process တစ်ခုသည် cgroup တစ်ခုတည်း၌သာ ပါဝင်သည်။",
+    "**Resource Files & Container Runtime Mapping:** Container runtimes (Podman/Docker `systemd` driver) သည် container တစ်ခုချင်းစီအတွက် `.scope` cgroup directory ဖန်တီးကာ `--memory=256m` ကို `memory.max` (`268435456` bytes), `--memory-swap=256m` ကို `memory.swap.max=0`, `--cpus=1` ကို `cpu.max` (`100000 100000`), `--pids-limit=64` ကို `pids.max` (`64`) အဖြစ် အလိုအလျောက် ပြောင်းလဲကန့်သတ်ပေးသည်။",
+    "**OOMKilled (Exit 137) & Fork Bomb Containment:** Memory ceiling ကျော်လွန်ပါက kernel cgroup OOM killer က `SIGKILL` (signal 9 → Exit Code `128+9=137`) ပို့၍ offending process ကို ဖြတ်ချပြီး host နှင့် sibling containers များကို ကယ်တင်သည်။ `--pids-limit` သည် exponential fork bomb (`:(){ :|:& };:`) ကို `EAGAIN` ဖြင့် ပိတ်ဆို့ကာ `echo 1 > cgroup.kill` ဖြင့် atomic teardown ပြုလုပ်နိုင်သည်။"
   ],
   "commands": [
     {
-      "cmd": "docker network create appnet && docker network inspect appnet",
-      "noteMy": "Built-in DNS ပါသော user-defined bridge network ဖန်တီးစစ်ဆေးခြင်း"
+      "cmd": "stat -fc %T /sys/fs/cgroup && cat /sys/fs/cgroup/cgroup.controllers",
+      "noteMy": "Host သည် cgroups v2 (`cgroup2fs`) သုံးကြောင်းနှင့် ရရှိနိုင်သော controllers များကို စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "systemd-cgls --no-pager -u system.slice",
+      "noteMy": "systemd driver အောက်ရှိ cgroup tree hierarchy ကို ကြည့်ရှုခြင်း"
+    },
+    {
+      "cmd": "podman run --rm -d --name api-capped --memory=256m --memory-swap=256m --cpus=1 --pids-limit=64 registry.access.redhat.com/ubi9/ubi-minimal:latest sleep 300",
+      "noteMy": "Memory, zero-swap, CPU နှင့် PIDs limits အပြည့်ဖြင့် hardened container run ခြင်း"
+    },
+    {
+      "cmd": "podman inspect api-capped --format '{{.State.OOMKilled}} {{.State.ExitCode}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}'",
+      "noteMy": "Container ၏ OOMKilled, ExitCode နှင့် cgroup resource limits ကို စစ်ဆေးခြင်း"
     }
   ],
   "keyPointsMy": [
-    "Always use user-defined bridge networks for container DNS and tier isolation.",
-    "`EXPOSE` only documents a port; `-p` publishes it (prefer `127.0.0.1:host:container`).",
-    "Keep databases/caches on `internal: true` networks with zero host port exposure."
+    "Rocky Linux 9/10, Kubernetes နှင့် modern Podman/Docker တို့သည် cgroups v2 unified hierarchy (`/sys/fs/cgroup`) ကိုသာ အသုံးပြုသည် — legacy v1 paths (`/sys/fs/cgroup/memory/...`) မသုံးပါနှင့်။",
+    "Default cgroup limit သည် `max` (unlimited) ဖြစ်၍ production container တိုင်းတွင် `--memory`, `--memory-swap` (equal to memory), `--cpus`, နှင့် `--pids-limit` အမြဲသတ်မှတ်ပါ။",
+    "Exit Code 137 (`128 + 9`) နှင့် `OOMKilled: true` သည် container ၏ cgroup `memory.max` ကျော်လွန်၍ kernel OOM killer က `SIGKILL` ပို့လိုက်ခြင်း ဖြစ်သည်။",
+    "`--pids-limit` သည် fork bomb DoS attack ကို `EAGAIN` ဖြင့် ချက်ချင်းတားဆီးပြီး cgroups v2 ၏ `echo 1 > cgroup.kill` သည် cgroup တစ်ခုလုံးကို atomic ဖြတ်သတ်ပေးသည်။"
   ]
 }
