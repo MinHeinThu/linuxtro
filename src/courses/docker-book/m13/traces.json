@@ -1,0 +1,185 @@
+[
+  {
+    "id": "trace-d13-lab1-s1",
+    "command": "openssl req -x509 (Root CA) + openssl x509 -req -extfile server.ext + openssl verify",
+    "sectionRef": "D.13.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် ECDSA P-256 Root CA (`ca.key`/`ca.crt`) နှင့် server CSR (`server.key`/`server.csr`) ဖန်တီးရန် `openssl req` process များကို စတင်ပြီး key permissions ကို `chmod 0600` ချသည်။",
+        "whyMy": "Private key မှ public key ကို တွက်ထုတ်၍ CSR ထဲ ထည့်ပေးပြီး private key ကိုယ်တိုင်က disk ပေါ်တွင် owner-only (`0600`) အဖြစ်သာ ကျန်ခဲ့သည်။",
+        "evidence": "ca.crt (CA:TRUE, keyCertSign, cRLSign)",
+        "verifyWith": "openssl x509 -in /var/tmp/lt_docker_d13_build/ca.crt -noout -ext basicConstraints,keyUsage",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Explicit `server.ext` ဖိုင်မှ `basicConstraints=CA:FALSE`, `extendedKeyUsage=serverAuth` နှင့် `subjectAltName=DNS:payments.internal,DNS:localhost,IP:127.0.0.1` တို့ကို ဖတ်၍ CA private key ဖြင့် `server.crt` ကို sign လုပ်ရေးသားသည်။",
+        "whyMy": "ခေတ်မီ TLS 1.3 clients များသည် legacy `CN` ကို ပယ်ချပြီး X.509 `subjectAltName` (SAN) extension ကိုသာ hostname verification အတွက် စစ်ဆေးသောကြောင့် ဖြစ်သည်။",
+        "evidence": "DNS:payments.internal, DNS:localhost, IP Address:127.0.0.1",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`openssl verify -CAfile ca.crt server.crt` သည် `server.crt` ၏ digital signature ကို `ca.crt` ၏ public key ဖြင့် ပြန်စစ်၍ trust chain မှန်ကန်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "CA trust chain verification အောင်မြင်မှသာ client သည် server identity ကို imposter မဟုတ်ကြောင်း ယုံကြည်နိုင်မည်။",
+        "evidence": "server.crt: OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d13-lab1-s2",
+    "command": "openssl x509 -req (SPIFFE URI SAN X.509-SVID) + rogue self-signed cert",
+    "sectionRef": "D.13.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`client.ext` တွင် `extendedKeyUsage=clientAuth` နှင့် `subjectAltName=URI:spiffe://prod.example.internal/ns/orders/sa/checkout-api` ထည့်၍ 1-day short-lived X.509-SVID (`client.crt`) ကို CA ဖြင့် sign လုပ်သည်။",
+        "whyMy": "Dynamic containers များ၏ IP address သည် အမြဲပြောင်းနေသဖြင့် SPIFFE သည် IP အစား cryptographically signed URI SAN (`spiffe://...`) ဖြင့် workload identity ကို သတ်မှတ်သည်။",
+        "evidence": "URI:spiffe://prod.example.internal/ns/orders/sa/checkout-api",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Negative test အတွက် trusted Root CA နှင့် မချိတ်ဆက်ထားသော self-signed `rogue.crt` ကို သီးခြားဖန်တီးပြီး `client.crt` ၏ CA chain ကို စစ်ဆေးသည်။",
+        "whyMy": "Security control တိုင်းကို valid workload PASS ဖြစ်ရုံသာမက untrusted rogue workload REJECTED ဖြစ်ကြောင်း negative test စမ်းသပ်မှ စိတ်ချရသည်။",
+        "evidence": "client.crt: OK (TLS Web Client Authentication)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d13-lab1-s3",
+    "command": "python3 TLS 1.3 loopback mTLS server (CERT_REQUIRED) + valid/rogue clients",
+    "sectionRef": "D.13.2",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Loopback `127.0.0.1` ephemeral socket ပေါ်တွင် TLS 1.3 mTLS server (`CERT_REQUIRED`) က client connection ကို လက်ခံပြီး server cert ပို့ကာ client cert ကိုပါ ပြန်တောင်းဆိုသည်။",
+        "whyMy": "Mutual TLS တွင် client က server SAN (`payments.internal`) ကို စစ်ရုံသာမက server ကပါ client certificate ကို trusted CA ဖြင့် ပြန်စစ်ဆေးသည်။",
+        "evidence": "VALID_CLIENT=TLSv1.3 MTLS_ALLOW:spiffe://prod.example.internal/ns/orders/sa/checkout-api",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "TCP socket handshake ပြီးနောက် TLS library သည် asymmetric key exchange (ECDHE) ဖြင့် ephemeral symmetric session key ညှိနှိုင်းကာ application payload ကို encrypt ပို့ဆောင်သည်။",
+        "whyMy": "Handshake တွင် asymmetric crypto ဖြင့် authenticate + key agreement လုပ်ပြီး data transfer တွင် မြန်ဆန်သော symmetric cipher (AES-GCM/ChaCha20) ကို သုံးခြင်းဖြစ်သည်။",
+        "evidence": "TLSv1.3 session established",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Untrusted self-signed `rogue.crt` ဖြင့် ချိတ်ဆက်လာသော ဒုတိယ client ကို server ၏ CA verifier က ချက်ချင်း `SSLError` (certificate verify failed) ဖြင့် ပယ်ချဖြတ်တောက်သည်။",
+        "whyMy": "`CERT_REQUIRED` ဖွင့်ထားသော mTLS endpoint သည် CA signature မရှိသော imposter container ကို application layer ဆီပင် မရောက်မီ transport layer တွင် ပိတ်ချနိုင်သည်။",
+        "evidence": "ROGUE_CLIENT=REJECTED_SSL_ERROR",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d13-lab1-s4",
+    "command": "PKI key permission (0600) & leaf CA:FALSE audit + sandbox teardown",
+    "sectionRef": "D.13.7",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`os.stat()` ဖြင့် private keys ၃ ခုလုံး `0o600` ဖြစ်ကြောင်းနှင့် leaf certs ၂ ခုလုံးတွင် `CA:FALSE` + SAN ပါဝင်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Leaf cert တွင် `CA:TRUE` မှားထည့်မိပါက compromised workload သည် sub-certificates အတုများ ဆက်လက်ထုတ်နိုင်မည့် catastrophic PKI bug ဖြစ်စေသည်။",
+        "evidence": "PKI_AUDIT_PASS=KEYS_0600_LEAF_CA_FALSE_SAN_PRESENT",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d13_build` ဖြင့် lab keys နှင့် sandbox ဖိုင်အားလုံးကို host ပေါ်မှ အပြီးရှင်းလင်းသည်။",
+        "whyMy": "Temporary lab private keys များ host ပေါ် မကျန်စေရန် clean teardown လုပ်ခြင်းဖြစ်သည်။",
+        "evidence": "TEARDOWN_CLEAN",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d13-lab2-s1",
+    "command": "Remediate INC-D13-301 (SAN server.crt, 0600 server.key, client-config.json)",
+    "sectionRef": "D.13.2",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`server.key` ကို `0644` မှ `0600` သို့ ပိတ်ချပြီး `DNS:payments.internal` + `serverAuth` ပါသော `server.ext` ဖြင့် `server.crt` အသစ် sign လုပ်သည်။",
+        "whyMy": "World-readable private key သည် container အတွင်း မည်သည့် user ကိုမဆို server impersonation key ပေးနေပြီး၊ SAN မပါသော legacy CN-only cert သည် ခေတ်မီ TLS hostname verification ကို fail ဖြစ်စေသည်။",
+        "evidence": "server.crt: OK + DNS:payments.internal + key 0o600",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`client-config.json` တွင် `insecureSkipVerify: false`, `minTlsVersion: TLS1.3` နှင့် client mTLS cert/key paths များကို မှန်ကန်စွာ သတ်မှတ်သည်။",
+        "whyMy": "`insecureSkipVerify: true` သည် MITM ကို ဖွင့်ပေးပြီး `TLS1.0` သည် deprecated downgrade attacks ကို ခွင့်ပြုနေသဖြင့် fail-closed TLS 1.3 mTLS သို့ ပြန်တင်းကျပ်ရသည်။",
+        "evidence": "INC1_MTLS_CONFIG_HARDENED_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d13-lab2-s2",
+    "command": "Live TLS 1.3 mTLS verification of remediated INC-D13-301 stack",
+    "sectionRef": "D.13.7",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "ပြင်ဆင်ပြီးသော `client-config.json` နှင့် `server.crt` ဖြင့် live loopback TLS 1.3 mTLS handshake စမ်းသပ်ရာ trusted client သည် `payments.internal` SAN match ဖြင့် အောင်မြင်သည်။",
+        "whyMy": "Static config check တစ်ခုတည်းမဟုတ်ဘဲ actual TLS handshake ဖြင့် SAN match နှင့် client auth နှစ်ခုလုံး အလုပ်လုပ်ကြောင်း သက်သေပြခြင်းဖြစ်သည်။",
+        "evidence": "PAYMENTS_MTLS_OK",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Untrusted `rogue.crt` ဖြင့် ထပ်စမ်းသောအခါ server က fail-closed ပယ်ချလိုက်သဖြင့် positive + negative test နှစ်ခုလုံး အောင်မြင်သည်။",
+        "whyMy": "Authentication enforcement သည် တကယ်အလုပ်လုပ်နေကြောင်း rogue client rejection ဖြင့် အတည်ပြုနိုင်သည်။",
+        "evidence": "INC1_LIVE_MTLS_AND_NEGATIVE_TEST_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d13-lab3-s1",
+    "command": "Remediate INC-D13-415 (wg0.conf, mesh-identity-policy.json, ingress-egress-policy.json)",
+    "sectionRef": "D.13.3",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`wg0.conf` တွင် `AllowedIPs = 0.0.0.0/0` အစား node/pod CIDR (`10.192.122.3/32, 10.192.124.0/24`) တိတိကျကျသာ ကန့်သတ်ပြီး `chmod 0600` ချသည်။",
+        "whyMy": "WireGuard cryptokey routing သည် peer တစ်ခုစီ၏ `AllowedIPs` ဖြင့် source IP spoofing ကို drop ပစ်သောကြောင့် `0.0.0.0/0` မဖွင့်ထားရပါ။",
+        "evidence": "AllowedIPs scoped + 0o600",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`mesh-identity-policy.json` ကို `STRICT` mTLS, `certTtlHours: 1` (short-lived), `sharedWorkloadCert: false`, non-empty `spiffeTrustDomain` သို့ ပြောင်းပြီး `ingress-egress-policy.json` တွင် `terminate-mtls-reencrypt`, `DENY_ALL` egress, egress gateway နှင့် network observability ဖွင့်သည်။",
+        "whyMy": "1-year shared certs များသည် revocation blast radius ကြီးမားပြီး Kubernetes တွင် CRL မရှိ၍ short-lived per-workload SPIFFE SVIDs နှင့် default-deny egress + observability မဖြစ်မနေ လိုအပ်သည်။",
+        "evidence": "INC2_ZEROTRUST_HARDENED_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d13-lab3-s2",
+    "command": "openssl ca -revoke stolen-worker.crt && openssl ca -gencrl && openssl verify -crl_check",
+    "sectionRef": "D.13.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "CA database (`index.txt`) ထဲတွင် `stolen-worker.crt` serial ကို Revoked (`R`) မှတ်သားပြီး signed `ca.crl` ဖိုင်အသစ် ထုတ်လုပ်သည်။",
+        "whyMy": "Private key ပေါက်ကြားသွားသော workload ၏ cert ကို expiry date မစောင့်ဘဲ ချက်ချင်း ပယ်ဖျက်ရန် CRL ထုတ်ရသည်။",
+        "evidence": "Revoking Certificate -> ca.crl generated",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`openssl verify -CAfile ca.crt -CRLfile ca.crl -crl_check` စစ်သောအခါ `stolen-worker.crt` သည် `error 23: certificate revoked` ဖြင့် ပိတ်ဆို့ခံရပြီး သီးခြား identity ရှိသော `healthy-worker.crt` သည် `: OK` ဆက်လက်အောင်မြင်သည်။",
+        "whyMy": "Workload တစ်ခုချင်းစီအတွက် unique certificate ထားရှိခြင်းကြောင့် compromised node/pod တစ်ခုတည်းကိုသာ revoke လုပ်နိုင်ပြီး ကျန် production services များ outage မဖြစ်အောင် ကာကွယ်နိုင်သည်။",
+        "evidence": "INC2_CRL_REVOCATION_VERIFIED_OK",
+        "beyondBook": false
+      }
+    ]
+  }
+]

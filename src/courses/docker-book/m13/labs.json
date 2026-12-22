@@ -1,0 +1,321 @@
+[
+  {
+    "id": "doc-d13-lab1",
+    "titleMy": "Part 1 (Guided Build): Local Private PKI, SPIFFE X.509-SVID နှင့် Live TLS 1.3 mTLS Handshake တည်ဆောက်စမ်းသပ်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် Platform Security Engineer အဖြစ် `/var/tmp/lt_docker_d13_build` sandbox ထဲတွင် Zero-Trust microservice communication အတွက် အဆင့် ၄ ဆင့်ပါသော end-to-end mTLS workflow ကို ကိုယ်တိုင်တည်ဆောက်ရမည်—(1) ECDSA P-256 Private Root CA နှင့် SAN-enabled `payments.internal` server certificate ထုတ်၍ chain verify လုပ်ခြင်း၊ (2) `URI:spiffe://prod.example.internal/ns/orders/sa/checkout-api` ပါဝင်သော short-lived client X.509-SVID နှင့် negative test အတွက် untrusted rogue client cert ဖန်တီးခြင်း၊ (3) live loopback TLS 1.3 Mutual TLS (`CERT_REQUIRED`) handshake စမ်းသပ်၍ valid SPIFFE client အောင်မြင်ပြီး rogue client ပယ်ချခံရကြောင်း သက်သေပြခြင်း၊ (4) private key `0600` permissions နှင့် X.509 extensions များကို security audit လုပ်ပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ခြင်း။",
+    "sectionRefs": ["D.13.1", "D.13.2", "D.13.5", "D.13.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d13-lab1-s1",
+        "titleMy": "Step 1: Private Root CA နှင့် SAN-Enabled Server Certificate (`payments.internal`) တည်ဆောက်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d13_build && mkdir -p /var/tmp/lt_docker_d13_build && echo SETUP_OK",
+        "command": "cd /var/tmp/lt_docker_d13_build\nopenssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ca.key -out ca.crt -days 30 -subj \"/CN=Linuxtro Internal Root CA/O=Linuxtro\" -addext \"basicConstraints=critical,CA:TRUE\" -addext \"keyUsage=critical,keyCertSign,cRLSign\"\nchmod 0600 ca.key\nopenssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout server.key -out server.csr -subj \"/CN=payments.internal\"\nchmod 0600 server.key\ncat <<'EOF' > server.ext\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:payments.internal,DNS:localhost,IP:127.0.0.1\nEOF\nopenssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 7 -extfile server.ext\nopenssl verify -CAfile ca.crt server.crt\nopenssl x509 -in server.crt -noout -ext subjectAltName,extendedKeyUsage",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `openssl` (OpenSSL 3.x) နှင့် `python3` ပါပြီးသားဖြစ်သည်။",
+        "predictPromptMy": "Root CA ဖြင့် `server.ext` သုံး၍ sign လုပ်လိုက်သော `server.crt` ကို `openssl verify -CAfile ca.crt` စစ်သောအခါ ဘယ် status ရပြီး `subjectAltName` နှင့် `extendedKeyUsage` ထဲတွင် မည်သည့်တန်ဖိုးများ ပါဝင်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "server.crt: OK",
+            "hintMy": "`ca.crt` ဖြင့် verify လုပ်သောအခါ `server.crt: OK` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "DNS:payments.internal",
+            "hintMy": "Legacy CN တစ်ခုတည်းမဟုတ်ဘဲ SAN ထဲတွင် `DNS:payments.internal` ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TLS Web Server Authentication",
+            "hintMy": "`extendedKeyUsage=serverAuth` သည် `TLS Web Server Authentication` အဖြစ် ပေါ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:server.crt: OK;contains:DNS:payments.internal;contains:TLS Web Server Authentication;exitCode:0",
+          "failHintMy": "`ca.crt`, `server.ext` နှင့် `openssl x509 -req -extfile server.ext` command များကို အစဉ်အတိုင်း run ပါ။",
+          "passTraceMy": "Private Root CA နှင့် SAN-enabled short-lived `server.crt` (7-day TTL) ကို ECDSA P-256 ဖြင့် အောင်မြင်စွာ sign နှင့် verify လုပ်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d13-lab1-s1",
+        "animation": {
+          "scene": "SshKeyHandshake",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d13_build/ca.crt`, `ca.key`, `server.crt`, `server.key` တို့ကို Step 2 တွင် SPIFFE client cert ထုတ်ရန်နှင့် Step 3 တွင် live TLS 1.3 mTLS စမ်းသပ်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Verified locally on OpenSSL 3.x/4.x POSIX shell)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d13-lab1-s2",
+        "titleMy": "Step 2: SPIFFE X.509-SVID Client Certificate နှင့် Negative Test Rogue Client ဖန်တီးခြင်း",
+        "command": "cd /var/tmp/lt_docker_d13_build\ncat <<'EOF' > client.ext\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth\nsubjectAltName=URI:spiffe://prod.example.internal/ns/orders/sa/checkout-api\nEOF\nopenssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout client.key -out client.csr -subj \"/CN=checkout-api\"\nchmod 0600 client.key\nopenssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out client.crt -days 1 -extfile client.ext\nopenssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout rogue.key -out rogue.crt -days 1 -subj \"/CN=rogue-workload\"\nchmod 0600 rogue.key\nopenssl verify -CAfile ca.crt client.crt\nopenssl x509 -in client.crt -noout -ext subjectAltName,extendedKeyUsage",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "SPIFFE X.509-SVID client certificate ၏ `subjectAltName` တွင် IP address အစား မည်သည့် URI format ပါဝင်ပြီး `extendedKeyUsage` က ဘာဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "client.crt: OK",
+            "hintMy": "`client.crt` သည် Root CA (`ca.crt`) ဖြင့် verify အောင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "URI:spiffe://prod.example.internal/ns/orders/sa/checkout-api",
+            "hintMy": "SPIFFE ID သည် X.509 SAN ထဲတွင် `URI:spiffe://...` အဖြစ် ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TLS Web Client Authentication",
+            "hintMy": "Client cert တွင် `extendedKeyUsage=clientAuth` ပါရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:client.crt: OK;contains:URI:spiffe://prod.example.internal/ns/orders/sa/checkout-api;contains:TLS Web Client Authentication;exitCode:0",
+          "failHintMy": "Step 1 အရင်အောင်မြင်ကြောင်း စစ်ပြီး `client.ext` ထဲတွင် `URI:spiffe://...` နှင့် `clientAuth` မှန်ကန်စွာ ထည့်ပါ။",
+          "passTraceMy": "1-day short-lived SPIFFE X.509-SVID (`client.crt`) နှင့် negative test အတွက် untrusted `rogue.crt` နှစ်ခုလုံး အဆင်သင့်ဖြစ်ပြီ။"
+        },
+        "traceId": "trace-d13-lab1-s2",
+        "animation": {
+          "scene": "NetworkStack2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`client.crt`/`client.key` နှင့် `rogue.crt`/`rogue.key` ကို Step 3 ၏ live loopback TLS 1.3 mTLS server တွင် positive + negative test နှစ်ခုလုံး စမ်းသပ်ရန် ဆက်လက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Verified locally on OpenSSL 3.x/4.x SPIFFE X.509-SVID URI SAN)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d13-lab1-s3",
+        "titleMy": "Step 3: Live Loopback TLS 1.3 Mutual TLS (mTLS) Handshake & Rogue Client Rejection Test",
+        "command": "python3 - <<'PY'\nimport ssl, socket, threading\nd = '/var/tmp/lt_docker_d13_build'\nsrv = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\nsrv.minimum_version = ssl.TLSVersion.TLSv1_3\nsrv.load_cert_chain(f'{d}/server.crt', f'{d}/server.key')\nsrv.load_verify_locations(f'{d}/ca.crt')\nsrv.verify_mode = ssl.CERT_REQUIRED\n\nsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\nsock.bind(('127.0.0.1', 0))\nport = sock.getsockname()[1]\nsock.listen(4)\n\ndef serve():\n    for _ in range(2):\n        c, _ = sock.accept()\n        try:\n            with srv.wrap_socket(c, server_side=True) as t:\n                peer = t.getpeercert()\n                uris = [v for k, v in peer.get('subjectAltName', ()) if k == 'URI']\n                t.sendall(('MTLS_ALLOW:' + ','.join(uris)).encode())\n        except ssl.SSLError:\n            pass\n        finally:\n            c.close()\n\nth = threading.Thread(target=serve, daemon=True)\nth.start()\n\n# 1. Positive test: trusted SPIFFE client with strict hostname SAN check\ncli = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)\ncli.minimum_version = ssl.TLSVersion.TLSv1_3\ncli.load_verify_locations(f'{d}/ca.crt')\ncli.load_cert_chain(f'{d}/client.crt', f'{d}/client.key')\nwith socket.create_connection(('127.0.0.1', port)) as raw:\n    with cli.wrap_socket(raw, server_hostname='payments.internal') as t:\n        print('VALID_CLIENT=' + t.version() + ' ' + t.recv(1024).decode())\n\n# 2. Negative test: rogue self-signed client must be rejected by server\nrogue = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)\nrogue.minimum_version = ssl.TLSVersion.TLSv1_3\nrogue.load_verify_locations(f'{d}/ca.crt')\nrogue.load_cert_chain(f'{d}/rogue.crt', f'{d}/rogue.key')\ntry:\n    with socket.create_connection(('127.0.0.1', port)) as raw:\n        with rogue.wrap_socket(raw, server_hostname='payments.internal') as t:\n            data = t.recv(1024)\n            print('ROGUE_CLIENT=' + ('REJECTED_EOF' if not data else 'UNEXPECTED_ALLOW'))\nexcept (ssl.SSLError, ConnectionResetError, BrokenPipeError):\n    print('ROGUE_CLIENT=REJECTED_SSL_ERROR')\n\nth.join(timeout=2)\nsock.close()\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "TLS 1.3 `CERT_REQUIRED` mTLS server ဆီ (1) `client.crt` ဖြင့် ချိတ်လျှင် ဘယ် SPIFFE ID ကို server က ဖတ်ပြပြီး၊ (2) untrusted `rogue.crt` ဖြင့် ချိတ်လျှင် ဘာဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VALID_CLIENT=TLSv1.3 MTLS_ALLOW:spiffe://prod.example.internal/ns/orders/sa/checkout-api",
+            "hintMy": "Trusted client သည် `TLSv1.3` ဖြင့် အောင်မြင်ပြီး SPIFFE ID ကို server က authenticate လုပ်နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ROGUE_CLIENT=REJECTED",
+            "hintMy": "Self-signed untrusted `rogue.crt` သည် mTLS server မှ fail-closed ပယ်ချခံရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:VALID_CLIENT=TLSv1.3 MTLS_ALLOW:spiffe://prod.example.internal/ns/orders/sa/checkout-api;contains:ROGUE_CLIENT=REJECTED;exitCode:0",
+          "failHintMy": "Step 1 နှင့် Step 2 ဖိုင်များ `/var/tmp/lt_docker_d13_build` ထဲတွင် ရှိကြောင်း စစ်ဆေးပြီး ပြန် run ပါ။",
+          "passTraceMy": "Live TLS 1.3 Mutual TLS handshake တွင် client က server SAN (`payments.internal`) ကို စစ်ဆေးနိုင်သကဲ့သို့ server ကလည်း client SPIFFE SVID ကို authenticate လုပ်ပြီး rogue client ကို ပိတ်ချနိုင်ပြီ။"
+        },
+        "traceId": "trace-d13-lab1-s3",
+        "animation": {
+          "scene": "SocketGateway2D",
+          "phases": ["shell-parse", "kernel-path", "state-diff", "evidence"]
+        },
+        "breakItMy": "Server side တွင် `srv.verify_mode = ssl.CERT_NONE` (one-way TLS သာ) ပြောင်းထားပါက `rogue.crt` ပါသော attacker container သည် `payments.internal` ဆီ လွတ်လပ်စွာ ဝင်ရောက်နိုင်သွားမည်။",
+        "stateCarryOverMy": "Step 4 တွင် `/var/tmp/lt_docker_d13_build` ထဲရှိ private keys နှင့် leaf certs များ၏ security posture ကို စစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Verified locally on Python 3 + OpenSSL loopback TLS 1.3 mTLS)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d13-lab1-s4",
+        "titleMy": "Step 4: Key Permissions & Leaf Certificate Security Audit + Clean Teardown",
+        "command": "python3 - <<'PY'\nimport os, subprocess\nd = '/var/tmp/lt_docker_d13_build'\nfor k in ('ca.key', 'server.key', 'client.key'):\n    mode = oct(os.stat(f'{d}/{k}').st_mode & 0o777)\n    assert mode == '0o600', f'{k} mode {mode} != 0o600'\nfor crt in ('server.crt', 'client.crt'):\n    txt = subprocess.check_output(['openssl', 'x509', '-in', f'{d}/{crt}', '-noout', '-text'], text=True)\n    assert 'CA:FALSE' in txt and 'Subject Alternative Name' in txt, f'{crt} failed leaf audit'\nprint('PKI_AUDIT_PASS=KEYS_0600_LEAF_CA_FALSE_SAN_PRESENT')\nPY\nrm -rf /var/tmp/lt_docker_d13_build && test ! -e /var/tmp/lt_docker_d13_build && echo TEARDOWN_CLEAN",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Production PKI audit တွင် leaf certificate များ၌ `basicConstraints` သည် `CA:FALSE` ဖြစ်ရမည့်အပြင် private keys များ၏ file permission သည် ဘယ် octal mode ဖြစ်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PKI_AUDIT_PASS=KEYS_0600_LEAF_CA_FALSE_SAN_PRESENT",
+            "hintMy": "Key permissions `0600`, leaf `CA:FALSE` နှင့် SAN extensions အားလုံး PASS ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "`/var/tmp/lt_docker_d13_build` ကို သန့်ရှင်းစွာ ဖျက်သိမ်းပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:PKI_AUDIT_PASS=KEYS_0600_LEAF_CA_FALSE_SAN_PRESENT;contains:TEARDOWN_CLEAN;exitCode:0",
+          "failHintMy": "Key ဖိုင်များကို `chmod 0600` ချထားကြောင်းနှင့် teardown command ပြီးဆုံးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Private key hygiene (`0600`), leaf `CA:FALSE` constraint, SAN verification နှင့် sandbox teardown အားလုံး ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d13-lab1-s4",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d13_build"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Verified locally on Python 3 + OpenSSL PKI audit & teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d13-lab2",
+    "titleMy": "Part 2 (Incident #1): Broken mTLS Handshake, Legacy CN-Only Cert, `skip-verify` နှင့် `0644` Key Exposure ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D13-301:** `payments.internal` microservice တွင် TLS 1.3 strict mTLS ဖွင့်ပြီးနောက် production traffic ကျဆင်းသွားပြီး security audit က `/var/tmp/lt_docker_d13_inc1/` ထဲတွင် Critical faults ၃ ခု ဖော်ထုတ်ထားသည်—(1) `server.crt` ကို legacy `CN` တစ်ခုတည်းဖြင့် sign လုပ်ထား၍ **Subject Alternative Name (SAN)** (`DNS:payments.internal,DNS:localhost,IP:127.0.0.1`) နှင့် `extendedKeyUsage=serverAuth` မပါဝင်ခြင်း၊ (2) `client-config.json` တွင် developer က အမြန်ပြေလည်အောင် `\"insecureSkipVerify\": true`, `\"minTlsVersion\": \"TLS1.0\"`, နှင့် empty `clientCertPath`/`clientKeyPath` ထားခဲ့၍ MITM vulnerability ဖြစ်နေခြင်း၊ (3) `server.key` သည် `0644` (world-readable) ဖြစ်နေခြင်း။ Reference fix ကို မကြည့်ဘဲ faults ၃ ခုလုံးကို ကိုယ်တိုင်ပြင်ဆင်ပြီး Step 2 တွင် live mTLS negative test ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.13.1", "D.13.2", "D.13.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d13-lab2-s1",
+        "titleMy": "Incident #INC-D13-301 (Step 1): SAN Server Cert Reissue, `client-config.json` Hardening နှင့် `0600` Key Fix",
+        "setup": "rm -rf /var/tmp/lt_docker_d13_inc1 && mkdir -p /var/tmp/lt_docker_d13_inc1 && cd /var/tmp/lt_docker_d13_inc1 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ca.key -out ca.crt -days 30 -subj \"/CN=Inc1 Internal CA\" -addext \"basicConstraints=critical,CA:TRUE\" -addext \"keyUsage=critical,keyCertSign,cRLSign\" && chmod 0600 ca.key && openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout server.key -out server.csr -subj \"/CN=payments.internal\" && chmod 0644 server.key && openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 7 && printf 'basicConstraints=CA:FALSE\\nkeyUsage=digitalSignature\\nextendedKeyUsage=clientAuth\\nsubjectAltName=URI:spiffe://prod.example.internal/ns/orders/sa/api\\n' > client.ext && openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout client.key -out client.csr -subj \"/CN=orders-api\" && chmod 0600 client.key && openssl x509 -req -in client.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out client.crt -days 1 -extfile client.ext && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout rogue.key -out rogue.crt -days 1 -subj \"/CN=rogue\" && chmod 0600 rogue.key && cat <<'EOF' > client-config.json\n{\n  \"serverName\": \"payments.internal\",\n  \"insecureSkipVerify\": true,\n  \"minTlsVersion\": \"TLS1.0\",\n  \"caCertPath\": \"/var/tmp/lt_docker_d13_inc1/ca.crt\",\n  \"clientCertPath\": \"\",\n  \"clientKeyPath\": \"\"\n}\nEOF\necho INC1_FAULTS_INJECTED",
+        "command": "cd /var/tmp/lt_docker_d13_inc1\nchmod 0600 server.key\ncat <<'EOF' > server.ext\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:payments.internal,DNS:localhost,IP:127.0.0.1\nEOF\nopenssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 7 -extfile server.ext\ncat <<'EOF' > client-config.json\n{\n  \"serverName\": \"payments.internal\",\n  \"insecureSkipVerify\": false,\n  \"minTlsVersion\": \"TLS1.3\",\n  \"caCertPath\": \"/var/tmp/lt_docker_d13_inc1/ca.crt\",\n  \"clientCertPath\": \"/var/tmp/lt_docker_d13_inc1/client.crt\",\n  \"clientKeyPath\": \"/var/tmp/lt_docker_d13_inc1/client.key\"\n}\nEOF\necho INC1_REMEDIATION_APPLIED",
+        "verifyCommand": "python3 - <<'PY'\nimport json, os, subprocess\nd = '/var/tmp/lt_docker_d13_inc1'\nerrs = []\nver = subprocess.run(['openssl', 'verify', '-CAfile', f'{d}/ca.crt', f'{d}/server.crt'], capture_output=True, text=True)\nif ver.returncode != 0: errs.append('SERVER_CERT_VERIFY_FAIL')\ntxt = subprocess.check_output(['openssl', 'x509', '-in', f'{d}/server.crt', '-noout', '-text'], text=True)\nif 'DNS:payments.internal' not in txt or 'TLS Web Server Authentication' not in txt: errs.append('MISSING_SAN_OR_SERVER_AUTH')\nmode = oct(os.stat(f'{d}/server.key').st_mode & 0o777)\nif mode != '0o600': errs.append(f'KEY_PERM_{mode}')\ncfg = json.load(open(f'{d}/client-config.json'))\nif cfg.get('insecureSkipVerify') is not False: errs.append('SKIP_VERIFY_ENABLED')\nif cfg.get('minTlsVersion') != 'TLS1.3': errs.append('WEAK_MIN_TLS')\nif not cfg.get('clientCertPath') or not cfg.get('clientKeyPath'): errs.append('MISSING_MTLS_CLIENT_PATHS')\nprint('FAIL:' + ','.join(errs) if errs else 'INC1_MTLS_CONFIG_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`server.crt` တွင် `CN=payments.internal` ပါနေပါလျက် ဘာကြောင့် ခေတ်မီ TLS clients များက fail ဖြစ်ပြီး `insecureSkipVerify: true` ဖွင့်လိုက်ခြင်းက ဘာအန္တရာယ်ဖြစ်စေသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_MTLS_CONFIG_HARDENED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော errors (`MISSING_SAN_OR_SERVER_AUTH`, `KEY_PERM_0o644`, `SKIP_VERIFY_ENABLED`, `WEAK_MIN_TLS`, `MISSING_MTLS_CLIENT_PATHS`) များကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_MTLS_CONFIG_HARDENED_OK;exitCode:0",
+          "failHintMy": "`chmod 0600 server.key` လုပ်ပါ၊ `server.ext` (`DNS:payments.internal` + `serverAuth`) ဖြင့် `server.crt` အသစ် sign လုပ်ပါ၊ `client-config.json` တွင် `insecureSkipVerify: false`, `minTlsVersion: TLS1.3` နှင့် client cert/key paths ဖြည့်ပါ။",
+          "passTraceMy": "SAN-enabled `server.crt`, `0600` private key permissions နှင့် strict TLS 1.3 mTLS `client-config.json` အားလုံး ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace-d13-lab2-s1",
+        "animation": {
+          "scene": "KnownHostsMismatch",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "ပြင်ဆင်ပြီးသော `/var/tmp/lt_docker_d13_inc1/` certificates နှင့် `client-config.json` ကို Step 2 တွင် live TLS 1.3 mTLS positive + rogue negative verification လုပ်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Verified locally on Python 3 + OpenSSL Incident #INC-D13-301)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d13-lab2-s2",
+        "titleMy": "Incident #INC-D13-301 (Step 2): Live TLS 1.3 mTLS End-State & Rogue Client Negative Verification",
+        "command": "python3 - <<'PY'\nimport json, ssl, socket, threading\nd = '/var/tmp/lt_docker_d13_inc1'\ncfg = json.load(open(f'{d}/client-config.json'))\nassert cfg['insecureSkipVerify'] is False and cfg['minTlsVersion'] == 'TLS1.3'\n\nsrv = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\nsrv.minimum_version = ssl.TLSVersion.TLSv1_3\nsrv.load_cert_chain(f'{d}/server.crt', f'{d}/server.key')\nsrv.load_verify_locations(cfg['caCertPath'])\nsrv.verify_mode = ssl.CERT_REQUIRED\n\nsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\nsock.bind(('127.0.0.1', 0))\nport = sock.getsockname()[1]\nsock.listen(4)\n\ndef serve():\n    for _ in range(2):\n        c, _ = sock.accept()\n        try:\n            with srv.wrap_socket(c, server_side=True) as t:\n                t.sendall(b'PAYMENTS_MTLS_OK')\n        except ssl.SSLError:\n            pass\n        finally:\n            c.close()\n\nth = threading.Thread(target=serve, daemon=True)\nth.start()\n\ncli = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)\ncli.minimum_version = ssl.TLSVersion.TLSv1_3\ncli.load_verify_locations(cfg['caCertPath'])\ncli.load_cert_chain(cfg['clientCertPath'], cfg['clientKeyPath'])\nwith socket.create_connection(('127.0.0.1', port)) as raw:\n    with cli.wrap_socket(raw, server_hostname=cfg['serverName']) as t:\n        ok_msg = t.recv(1024).decode()\n\nrogue = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)\nrogue.minimum_version = ssl.TLSVersion.TLSv1_3\nrogue.load_verify_locations(cfg['caCertPath'])\nrogue.load_cert_chain(f'{d}/rogue.crt', f'{d}/rogue.key')\nrejected = False\ntry:\n    with socket.create_connection(('127.0.0.1', port)) as raw:\n        with rogue.wrap_socket(raw, server_hostname=cfg['serverName']) as t:\n            rejected = (t.recv(1024) == b'')\nexcept (ssl.SSLError, ConnectionResetError, BrokenPipeError):\n    rejected = True\n\nth.join(timeout=2)\nsock.close()\nassert ok_msg == 'PAYMENTS_MTLS_OK' and rejected\nprint('INC1_LIVE_MTLS_AND_NEGATIVE_TEST_OK')\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json, ssl, socket, threading\nd = '/var/tmp/lt_docker_d13_inc1'\ncfg = json.load(open(f'{d}/client-config.json'))\nif cfg.get('insecureSkipVerify') is not False or cfg.get('minTlsVersion') != 'TLS1.3':\n    print('FAIL:CONFIG_NOT_HARDENED'); raise SystemExit(1)\nsrv = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)\nsrv.minimum_version = ssl.TLSVersion.TLSv1_3\nsrv.load_cert_chain(f'{d}/server.crt', f'{d}/server.key')\nsrv.load_verify_locations(cfg['caCertPath'])\nsrv.verify_mode = ssl.CERT_REQUIRED\nsock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\nsock.bind(('127.0.0.1', 0))\nport = sock.getsockname()[1]\nsock.listen(4)\ndef serve():\n    for _ in range(2):\n        c, _ = sock.accept()\n        try:\n            with srv.wrap_socket(c, server_side=True) as t:\n                t.sendall(b'PAYMENTS_MTLS_OK')\n        except ssl.SSLError:\n            pass\n        finally:\n            c.close()\nth = threading.Thread(target=serve, daemon=True)\nth.start()\ncli = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)\ncli.minimum_version = ssl.TLSVersion.TLSv1_3\ncli.load_verify_locations(cfg['caCertPath'])\ncli.load_cert_chain(cfg['clientCertPath'], cfg['clientKeyPath'])\nwith socket.create_connection(('127.0.0.1', port)) as raw:\n    with cli.wrap_socket(raw, server_hostname=cfg['serverName']) as t:\n        ok_msg = t.recv(1024).decode()\nrogue = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)\nrogue.minimum_version = ssl.TLSVersion.TLSv1_3\nrogue.load_verify_locations(cfg['caCertPath'])\nrogue.load_cert_chain(f'{d}/rogue.crt', f'{d}/rogue.key')\nrejected = False\ntry:\n    with socket.create_connection(('127.0.0.1', port)) as raw:\n        with rogue.wrap_socket(raw, server_hostname=cfg['serverName']) as t:\n            rejected = (t.recv(1024) == b'')\nexcept (ssl.SSLError, ConnectionResetError, BrokenPipeError):\n    rejected = True\nth.join(timeout=2)\nsock.close()\nprint('INC1_LIVE_MTLS_AND_NEGATIVE_TEST_OK' if (ok_msg == 'PAYMENTS_MTLS_OK' and rejected) else 'FAIL:HANDSHAKE_MISMATCH')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Step 1 ၏ SAN fix နှင့် `client-config.json` hardening မှန်ကန်လျှင် live TLS 1.3 handshake တွင် `payments.internal` hostname verification နှင့် rogue client rejection နှစ်ခုလုံး ဘယ်လိုရလဒ်ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_LIVE_MTLS_AND_NEGATIVE_TEST_OK",
+            "hintMy": "Valid SPIFFE client သည် `payments.internal` SAN match ဖြင့် အောင်မြင်ပြီး rogue client ပယ်ချခံရမှသာ PASS ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_LIVE_MTLS_AND_NEGATIVE_TEST_OK;exitCode:0",
+          "failHintMy": "Step 1 ၏ `verifyCommand` အရင် PASS ဖြစ်အောင် ပြင်ဆင်ပြီးမှ live mTLS စမ်းသပ်ပါ။",
+          "passTraceMy": "Incident #INC-D13-301 အပြည့်အစုံ ပြေလည်ပြီ—strict TLS 1.3 SAN verification နှင့် rogue client rejection နှစ်ခုလုံး live စမ်းသပ်အတည်ပြုနိုင်ပြီ။"
+        },
+        "traceId": "trace-d13-lab2-s2",
+        "animation": {
+          "scene": "SshKeyHandshake",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d13_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Verified locally on Python 3 + OpenSSL live mTLS negative test)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d13-lab3",
+    "titleMy": "Part 2 (Incident #2): Zero-Trust WireGuard/Mesh/Ingress-Egress Policy Hardening နှင့် Compromised Cert Revocation (CRL)",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D13-415:** Multi-tenant cluster Zero-Trust review နှင့် compromised worker incident တစ်ခုအတွင်း `/var/tmp/lt_docker_d13_inc2/` ထဲ၌ critical faults ၄ ခု တွေ့ရှိရသည်—(1) `wg0.conf` တွင် `AllowedIPs = 0.0.0.0/0` ဖွင့်ထားပြီး key ဖိုင် mode သည် `0644` ဖြစ်နေခြင်း၊ (2) `mesh-identity-policy.json` တွင် `mtlsMode: \"PERMISSIVE\"`, `certTtlHours: 8760` (1-year static certs), `sharedWorkloadCert: true`, နှင့် `spiffeTrustDomain: \"\"` ဖြစ်နေခြင်း၊ (3) `ingress-egress-policy.json` တွင် unencrypted internal network ပေါ် `ingressTlsMode: \"terminate-plaintext\"`, `egressDefaultAction: \"ALLOW_ALL\"`, `networkObservability: false` ဖြစ်နေခြင်း၊ (4) Step 2 တွင် private key ပေါက်ကြားသွားသော `pki/stolen-worker.crt` ကို CA CRL ဖြင့် ချက်ချင်း revoke လုပ်၍ `pki/healthy-worker.crt` မထိခိုက်ဘဲ `stolen-worker.crt` တစ်ခုတည်း ပိတ်ဆို့ကြောင်း အတည်ပြုရမည်။",
+    "sectionRefs": ["D.13.3", "D.13.4", "D.13.5", "D.13.6", "D.13.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d13-lab3-s1",
+        "titleMy": "Incident #INC-D13-415 (Step 1): WireGuard `AllowedIPs`, Mesh Short-Lived SPIFFE Policy နှင့် Ingress/Egress Hardening",
+        "setup": "rm -rf /var/tmp/lt_docker_d13_inc2 && mkdir -p /var/tmp/lt_docker_d13_inc2/pki && cat <<'EOF' > /var/tmp/lt_docker_d13_inc2/wg0.conf\n[Interface]\nPrivateKey = SIMULATED_WG_PRIVATE_KEY_DO_NOT_USE_IN_PROD=\nListenPort = 51820\n\n[Peer]\nPublicKey = SIMULATED_WG_PEER_PUBLIC_KEY_NODE_02=\nAllowedIPs = 0.0.0.0/0\nEOF\nchmod 0644 /var/tmp/lt_docker_d13_inc2/wg0.conf\ncat <<'EOF' > /var/tmp/lt_docker_d13_inc2/mesh-identity-policy.json\n{\n  \"mtlsMode\": \"PERMISSIVE\",\n  \"certTtlHours\": 8760,\n  \"sharedWorkloadCert\": true,\n  \"spiffeTrustDomain\": \"\",\n  \"meshArchitecture\": \"sidecar\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d13_inc2/ingress-egress-policy.json\n{\n  \"ingressTlsMode\": \"terminate-plaintext\",\n  \"transparentNodeEncryption\": false,\n  \"egressDefaultAction\": \"ALLOW_ALL\",\n  \"egressGatewayEnabled\": false,\n  \"networkObservability\": false\n}\nEOF\necho INC2_POLICY_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d13_inc2/wg0.conf\n[Interface]\nPrivateKey = SIMULATED_WG_PRIVATE_KEY_DO_NOT_USE_IN_PROD=\nListenPort = 51820\n\n[Peer]\nPublicKey = SIMULATED_WG_PEER_PUBLIC_KEY_NODE_02=\nAllowedIPs = 10.192.122.3/32, 10.192.124.0/24\nEOF\nchmod 0600 /var/tmp/lt_docker_d13_inc2/wg0.conf\ncat <<'EOF' > /var/tmp/lt_docker_d13_inc2/mesh-identity-policy.json\n{\n  \"mtlsMode\": \"STRICT\",\n  \"certTtlHours\": 1,\n  \"sharedWorkloadCert\": false,\n  \"spiffeTrustDomain\": \"prod.example.internal\",\n  \"meshArchitecture\": \"sidecarless\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d13_inc2/ingress-egress-policy.json\n{\n  \"ingressTlsMode\": \"terminate-mtls-reencrypt\",\n  \"transparentNodeEncryption\": true,\n  \"egressDefaultAction\": \"DENY_ALL\",\n  \"egressGatewayEnabled\": true,\n  \"networkObservability\": true\n}\nEOF\necho INC2_POLICIES_REMEDIATED",
+        "verifyCommand": "python3 - <<'PY'\nimport json, os\nd = '/var/tmp/lt_docker_d13_inc2'\nerrs = []\nwg = open(f'{d}/wg0.conf').read()\nif '0.0.0.0/0' in wg or 'AllowedIPs' not in wg: errs.append('BROAD_WG_ALLOWED_IPS')\nif oct(os.stat(f'{d}/wg0.conf').st_mode & 0o777) != '0o600': errs.append('WG_CONF_NOT_0600')\nmesh = json.load(open(f'{d}/mesh-identity-policy.json'))\nif mesh.get('mtlsMode') != 'STRICT' or not (1 <= mesh.get('certTtlHours', 9999) <= 24) or mesh.get('sharedWorkloadCert') is not False or not mesh.get('spiffeTrustDomain'):\n    errs.append('WEAK_MESH_IDENTITY_POLICY')\nie = json.load(open(f'{d}/ingress-egress-policy.json'))\nif ie.get('ingressTlsMode') not in ('terminate-mtls-reencrypt', 'passthrough') or ie.get('egressDefaultAction') != 'DENY_ALL' or ie.get('egressGatewayEnabled') is not True or ie.get('networkObservability') is not True:\n    errs.append('WEAK_INGRESS_EGRESS_POLICY')\nprint('FAIL:' + ','.join(errs) if errs else 'INC2_ZEROTRUST_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "WireGuard peer တွင် `AllowedIPs = 0.0.0.0/0` ထားခြင်း၊ mesh တွင် `certTtlHours: 8760` + `sharedWorkloadCert: true` ထားခြင်းနှင့် `terminate-plaintext` + `ALLOW_ALL` egress တို့က မည်သည့် Zero-Trust အားနည်းချက် ၃ ခု ဖြစ်စေသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_ZEROTRUST_HARDENED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော errors (`BROAD_WG_ALLOWED_IPS`, `WG_CONF_NOT_0600`, `WEAK_MESH_IDENTITY_POLICY`, `WEAK_INGRESS_EGRESS_POLICY`) များကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_ZEROTRUST_HARDENED_OK;exitCode:0",
+          "failHintMy": "`wg0.conf` တွင် specific CIDR + `chmod 0600`၊ `mesh-identity-policy.json` တွင် `STRICT`, `certTtlHours <= 24`, `sharedWorkloadCert: false`, non-empty `spiffeTrustDomain`၊ `ingress-egress-policy.json` တွင် `terminate-mtls-reencrypt` (သို့ `passthrough`), `DENY_ALL`, `egressGatewayEnabled: true`, `networkObservability: true` သတ်မှတ်ပါ။",
+          "passTraceMy": "WireGuard cryptokey routing, short-lived SPIFFE STRICT mTLS policy နှင့် Ingress mTLS re-encrypt + default-deny egress observability အားလုံး harden ပြီးပြီ။"
+        },
+        "traceId": "trace-d13-lab3-s1",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "Step 2 တွင် `/var/tmp/lt_docker_d13_inc2/pki/` အတွင်း compromised workload cert တစ်ခုကို CRL ဖြင့် revoke လုပ်၍ BLAST RADIUS ခွဲထုတ်နိုင်ကြောင်း လက်တွေ့အတည်ပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Verified locally on Python 3 Zero-Trust WireGuard/Mesh/Ingress policy)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d13-lab3-s2",
+        "titleMy": "Incident #INC-D13-415 (Step 2): Compromised Workload Certificate ကို CRL ဖြင့် ချက်ချင်း Revoke လုပ်စစ်ဆေးခြင်း",
+        "setup": "d=/var/tmp/lt_docker_d13_inc2/pki && rm -rf \"$d\" && mkdir -p \"$d/ca_db/newcerts\" && : > \"$d/ca_db/index.txt\" && echo 01 > \"$d/ca_db/crlnumber\" && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout \"$d/ca.key\" -out \"$d/ca.crt\" -days 30 -subj \"/CN=Inc2 Workload CA\" -addext \"basicConstraints=critical,CA:TRUE\" -addext \"keyUsage=critical,keyCertSign,cRLSign\" && chmod 0600 \"$d/ca.key\" && printf '[ca]\\ndefault_ca = CA_default\\n[CA_default]\\ndir = %s/ca_db\\ndatabase = %s/ca_db/index.txt\\nnew_certs_dir = %s/ca_db/newcerts\\ncertificate = %s/ca.crt\\nprivate_key = %s/ca.key\\ncrlnumber = %s/ca_db/crlnumber\\ndefault_md = sha256\\ndefault_crl_days = 7\\ndefault_days = 7\\npolicy = policy_loose\\n[policy_loose]\\ncommonName = supplied\\n' \"$d\" \"$d\" \"$d\" \"$d\" \"$d\" \"$d\" > \"$d/ca.cnf\" && openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout \"$d/stolen-worker.key\" -out \"$d/stolen-worker.csr\" -subj \"/CN=stolen-worker\" && openssl x509 -req -in \"$d/stolen-worker.csr\" -CA \"$d/ca.crt\" -CAkey \"$d/ca.key\" -CAcreateserial -out \"$d/stolen-worker.crt\" -days 7 && openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout \"$d/healthy-worker.key\" -out \"$d/healthy-worker.csr\" -subj \"/CN=healthy-worker\" && openssl x509 -req -in \"$d/healthy-worker.csr\" -CA \"$d/ca.crt\" -CAkey \"$d/ca.key\" -CAcreateserial -out \"$d/healthy-worker.crt\" -days 7 && chmod 0600 \"$d/stolen-worker.key\" \"$d/healthy-worker.key\" && echo INC2_PKI_READY",
+        "command": "d=/var/tmp/lt_docker_d13_inc2/pki\nopenssl ca -batch -config \"$d/ca.cnf\" -revoke \"$d/stolen-worker.crt\"\nopenssl ca -config \"$d/ca.cnf\" -gencrl -out \"$d/ca.crl\"\necho INC2_CRL_GENERATED",
+        "verifyCommand": "python3 - <<'PY'\nimport os, subprocess\nd = '/var/tmp/lt_docker_d13_inc2/pki'\nif not os.path.exists(f'{d}/ca.crl'):\n    print('FAIL:MISSING_CRL'); raise SystemExit(1)\nr_bad = subprocess.run(['openssl', 'verify', '-CAfile', f'{d}/ca.crt', '-CRLfile', f'{d}/ca.crl', '-crl_check', f'{d}/stolen-worker.crt'], capture_output=True, text=True)\nr_ok = subprocess.run(['openssl', 'verify', '-CAfile', f'{d}/ca.crt', '-CRLfile', f'{d}/ca.crl', '-crl_check', f'{d}/healthy-worker.crt'], capture_output=True, text=True)\ncombined_bad = r_bad.stdout + r_bad.stderr\nif r_bad.returncode == 0 or 'revoked' not in combined_bad.lower():\n    print('FAIL:STOLEN_CERT_NOT_REVOKED'); raise SystemExit(1)\nif r_ok.returncode != 0 or ': OK' not in r_ok.stdout:\n    print('FAIL:HEALTHY_CERT_BROKEN'); raise SystemExit(1)\nprint('INC2_CRL_REVOCATION_VERIFIED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`stolen-worker.crt` ကို revoke လုပ်ပြီး `ca.crl` ထုတ်၍ `openssl verify -crl_check` စစ်သောအခါ `stolen-worker.crt` နှင့် `healthy-worker.crt` နှစ်ခုစီ၏ ရလဒ် မည်သို့ကွာခြားမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_CRL_REVOCATION_VERIFIED_OK",
+            "hintMy": "`stolen-worker.crt` သည် `certificate revoked` ဖြင့် fail ဖြစ်ပြီး `healthy-worker.crt` သည် `: OK` ဆက်လက်အောင်မြင်နေရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_CRL_REVOCATION_VERIFIED_OK;exitCode:0",
+          "failHintMy": "`openssl ca -batch -config $d/ca.cnf -revoke $d/stolen-worker.crt` နှင့် `openssl ca -config $d/ca.cnf -gencrl -out $d/ca.crl` နှစ်ခုလုံး run ပြီး verify လုပ်ပါ။",
+          "passTraceMy": "Per-workload unique certificates သုံးထားသဖြင့် `stolen-worker.crt` တစ်ခုတည်းကို CRL ဖြင့် ချက်ချင်းပယ်ဖျက်နိုင်ပြီး `healthy-worker.crt` ကို လုံးဝ outage မဖြစ်စေဘဲ ဆက်လက်အလုပ်လုပ်စေနိုင်ပြီ။"
+        },
+        "traceId": "trace-d13-lab3-s2",
+        "animation": {
+          "scene": "KnownHostsMismatch",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d13_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Verified locally on OpenSSL 3.x/4.x CA CRL revocation)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

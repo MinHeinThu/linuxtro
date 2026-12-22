@@ -1,0 +1,478 @@
+### D.13.1 Secure Connections, X.509 Certificates, Keys, CAs & CSRs (13.1) <SectionRef section="D.13" />
+
+Chapter 12 တွင် container network segmentation (`--internal` bridges, `nftables`, NetworkPolicy) ဖြင့် **ဘယ် container က ဘယ် container ဆီ packet ပို့ခွင့်ရှိမလဲ** ကို ထိန်းချုပ်ခဲ့ပြီးပါပြီ။ သို့သော် network တစ်ခုတည်းထဲတွင် ခွင့်ပြုထားသော container နှစ်ခု (ဥပမာ `checkout-api` နှင့် `payments-service`) အချင်းချင်း စကားပြောနေချိန်၌ လမ်းကြားမှ တိုက်ခိုက်သူတစ်ဦးက packet ကို ခိုးနားထောင်နေလျှင် (eavesdropping) သို့မဟုတ် `payments-service` အယောင်ဆောင်၍ ကြားဖြတ်ဝင်ရောက်လာလျှင် (**Man-in-the-Middle / MITM attack**) firewall rule တစ်ခုတည်းက မကာကွယ်နိုင်ပါ။
+
+ဤအခြေအနေကို ရိုးရှင်းသော နေ့စဉ်ဥပမာတစ်ခုဖြင့် စဉ်းစားကြည့်ပါ—**သင်သည် ဘဏ်သို့ ငွေလွှဲညွှန်ကြားချက် ပို့လိုသောအခါ လုံခြုံမှု ၂ ချက်လုံး တစ်ပြိုင်နက် လိုအပ်သည်-**
+1. **Authentication (မည်သူမည်ဝါ အတည်ပြုခြင်း):** သင်စကားပြောနေသောသူသည် တကယ့်ဘဏ်ဝန်ထမ်း ဟုတ်မဟုတ် (အယောင်ဆောင် မဟုတ်ကြောင်း) အစိုးရထုတ်ပေးထားသော နိုင်ငံကူးလက်မှတ်/ဝန်ထမ်းကတ်ကို စစ်ဆေးခြင်း။
+2. **Encryption (စကားဝှက်ဖြင့် ပေးပို့ခြင်း):** ငွေလွှဲစာရွက်ကို စာအိတ်ချိတ်ပိတ်၍ သော့ခတ်ပို့ခြင်း—လမ်းကြားတွင် စာပို့သမား သို့မဟုတ် ခိုးကြည့်သူက ဖွင့်ဖတ်ခြင်း၊ ဂဏန်းပြောင်းပြင်ခြင်း မလုပ်နိုင်စေရန်။
+
+Web browser များတွင် **HTTPS** (HTTP over TLS) သည် ဤလုပ်ငန်းနှစ်ခုလုံးကို Transport Layer တွင် **<TermTooltip term="TLS (Transport Layer Security)" meaningMy="Network socket နှစ်ခုကြား traffic ကို X.509 certificate ဖြင့် authenticate လုပ်ပြီး symmetric session cipher ဖြင့် encrypt လုပ်ပေးသော ခေတ်မီ transport-layer လုံခြုံရေး protocol (SSL ၏ မျိုးဆက်သစ်၊ လက်ရှိစံနှုန်း TLS 1.3)" sectionRef="D.13" />** ဖြင့် ဆောင်ရွက်ပေးသည်။
+
+> **SSL vs TLS နှင့် "SSL Certificate" အခေါ်အဝေါ် ရှင်းလင်းချက်:**
+> 1995 တွင် Netscape က SSL v2 ကို စတင်ထုတ်ဝေခဲ့ပြီး (v1 သည် လုံခြုံရေးအားနည်းချက်ကြီးမား၍ မထုတ်ဝေခဲ့ပါ)၊ 1999 တွင် IETF က SSL v3.0 ကို အခြေခံ၍ **TLS v1.0** စံနှုန်းကို ပြဋ္ဌာန်းခဲ့သည်။ ယနေ့ခေတ် production စံနှုန်းမှာ **TLS 1.3** ဖြစ်ပြီး TLS 1.0/1.1 ကို deprecate လုပ်ပြီးဖြစ်သည်။ အနှစ် ၂၀ ကျော်ကြာသည်အထိ လူအများက "SSL certificate" ဟု ခေါ်နေကြသော်လည်း နည်းပညာအရ အမှန်ကန်ဆုံးအမည်မှာ **X.509 Certificate** ဖြစ်သည်။
+
+#### X.509 Certificate တစ်ခုထဲတွင် ဘာတွေ ပါဝင်သနည်း?
+
+**<TermTooltip term="X.509 Certificate" meaningMy="ITU X.509 စံနှုန်းအတိုင်း ဖွဲ့စည်းထားသော ဒစ်ဂျစ်တယ် မှတ်ပုံတင်ဖိုင် — ပိုင်ရှင်၏ identity (Subject/SANs), public key, လက်မှတ်ထုတ်ပေးသော CA နှင့် သက်တမ်းကုန်ဆုံးရက် (Validity) တို့ ပါဝင်ပြီး CA ၏ digital signature ဖြင့် အာမခံထားသည်" sectionRef="D.13" />** သည် အခြား components များထံ လွတ်လပ်စွာ ဝေမျှနိုင်သော structured data ဖိုင်ဖြစ်ပြီး အဓိက အစိတ်အပိုင်း ၄ ခု ပါဝင်သည်-
+- **Subject နှင့် Subject Alternative Names (SANs):** ဤ certificate က ကိုယ်စားပြုသော entity ၏ အမည် (ဥပမာ domain name, IP address, သို့မဟုတ် SPIFFE URI)။ ခေတ်ဟောင်းတွင် `Common Name (CN)` တစ်ခုတည်းကို သုံးခဲ့သော်လည်း **ခေတ်မီ TLS 1.3, Go, curl, OpenSSL 3.x နှင့် browser များအားလုံးသည် legacy `CN` ကို ပယ်ချပြီး `SAN` extension ကိုသာ စစ်ဆေးသည်**။ SAN သည် component တစ်ခုအတွက် အမည်များစွာ (`DNS:payments.internal`, `DNS:payments.prod.svc`, `IP:10.88.0.15`) ကို တစ်ပြိုင်နက် ဖော်ပြနိုင်သည်။
+- **Subject's Public Key:** ထို component နှင့် encrypted/verified ဆက်သွယ်ရန် အသုံးပြုမည့် public key။
+- **Issuer (Issuing CA):** ဤ identity မှန်ကန်ကြောင်း လက်မှတ်ထိုး အာမခံပေးလိုက်သော Certificate Authority ၏ အမည်။
+- **Validity Period (`Not Before` / `Not After`):** Certificate စတင်အကျုံးဝင်ချိန်နှင့် သက်တမ်းကုန်ဆုံးမည့် ရက်စွဲ/အချိန်။
+
+#### Public/Private Key Pair (Asymmetric Cryptography) ၏ စွမ်းဆောင်ရည် ၂ မျိုး
+
+Public/Private key pair သည် **Asymmetric Encryption** ဖြစ်သည်။ **Private key ကို အရင်ဖန်တီးပြီး ထို private key မှ သင်္ချာနည်းဖြင့် တွဲဖက် Public key ကို တွက်ထုတ်ယူသည်**။ Public key ကို မည်သူ့ကိုမဆို ပေးနိုင်သော်လည်း **Private key ကိုမူ မည်သည့်အခါမျှ မျှဝေခြင်း မပြုဘဲ secret အဖြစ် (`chmod 0600`) သိမ်းဆည်းရမည်**။
+
+Key pair တစ်စုံသည် အရေးကြီးသော လုပ်ငန်း ၂ ခုလုံးကို လုပ်ဆောင်နိုင်သည်-
+1. **Encryption (လျှို့ဝှက်ပေးပို့ခြင်း):** Public key ဖြင့် encrypt လုပ်လိုက်သော message ကို တွဲဖက် **Private key ကိုင်ဆောင်ထားသူ တစ်ဦးတည်းသာ** decrypt လုပ်ဖတ်နိုင်သည်။
+2. **Digital Signing (လက်မှတ်ထိုး အတည်ပြုခြင်း):** Private key ဖြင့် sign လုပ်လိုက်သော message (သို့မဟုတ် certificate) ကို တွဲဖက် **Public key ရှိသူမည်သူမဆို** verify လုပ်၍ "ဤ message သည် private key ပိုင်ရှင်အစစ်ထံမှ လာပြီး လမ်းတွင် မပြင်ဆင်ခံရကြောင်း" သက်သေပြနိုင်သည်။
+
+#### Certificate Authorities (CA), Certificate Chains နှင့် Private PKI
+
+သင်က သင့် public key ကို တစ်ဖက် service ဆီ တိုက်ရိုက်ပို့ပေးလိုက်လျှင် တစ်ဖက် service က "ဒီ public key ဟာ တကယ့် `payments-service` ရဲ့ key ဟုတ်ပါ့မလား၊ attacker ရဲ့ key များလား?" ဟု မသိနိုင်ပါ။ ထို့ကြောင့် နှစ်ဖက်လုံး ယုံကြည်သော တတိယအဖွဲ့အစည်း **<TermTooltip term="Certificate Authority (CA)" meaningMy="Entity တစ်ခု၏ identity နှင့် public key မှန်ကန်ကြောင်း မိမိ၏ private key ဖြင့် digital signature ထိုး၍ X.509 certificate ထုတ်ပေးသော ယုံကြည်ရသည့် အာဏာပိုင်အဖွဲ့အစည်း" sectionRef="D.13" />** လိုအပ်လာသည်။
+
+- **Certificate Chain (Trust Chain):** Ann ၏ certificate ကို Bob (Intermediate CA) က sign လုပ်ထားပြီး၊ Bob ၏ certificate ကို Carol (**Root CA**) က sign လုပ်ထားသည်။ Chain သည် အဆုံးမရှိ ဆက်သွား၍ မရသဖြင့် နောက်ဆုံးတွင် Carol ၏ **Self-Signed Certificate** (မိမိ၏ identity ကို မိမိ private key ဖြင့် ကိုယ်တိုင် sign ထားသော Root CA cert) ၌ အဆုံးသတ်သည်။ Client စက်၏ Trust Store ထဲတွင် Carol ၏ Root CA cert ကို ကြိုတင်ထည့်သွင်း ယုံကြည်ထားပါက Ann အထိ chain တစ်ခုလုံးကို ယုံကြည်နိုင်သည်။
+- **Public CA vs Private CA:** Public internet website များအတွက် OS/Browser trust store ထဲပါပြီးသား Public CA (ဥပမာ Let's Encrypt) လိုအပ်သော်လည်း၊ Kubernetes, etcd, Docker/Podman internal microservices ကဲ့သို့ **private distributed systems** များတွင် browser များက ယုံကြည်ရန် မလိုဘဲ internal components များ အချင်းချင်း ယုံကြည်ရန်သာ လိုအပ်သဖြင့် **ကိုယ်ပိုင် Private CA (enterprise PKI)** တည်ဆောက်သုံးစွဲကြသည်။
+
+#### Certificate Signing Request (CSR) နှင့် Inline OpenSSL လက်တွေ့တည်ဆောက်ခြင်း
+
+CA ထံမှ certificate တောင်းခံရန် **CSR (Certificate Signing Request)** ဖိုင်ကို ပေးပို့ရသည်။ CSR ထဲတွင် (1) public key, (2) domain/SAN names, (3) organization/subject identity ပါဝင်သည်။
+
+> **အတွေ့ရများသော ရှုပ်ထွေးမှု:** `openssl req` ဖြင့် CSR ဖန်တီးသောအခါ input အဖြစ် **private key** ကို ထည့်ပေးရသဖြင့် "ငါ့ private key က CSR ထဲ ပါသွားပြီလား?" ဟု beginners များ စိုးရိမ်တတ်ကြသည်။ **မပါသွားပါ။** OpenSSL သည် private key မှ public key ကို တွက်ထုတ်၍ CSR ထဲ ထည့်ပြီး၊ ထို CSR ကို private key ဖြင့် self-sign (proof-of-possession) လုပ်ရန်သာ သုံးခြင်းဖြစ်သည်။ Private key သည် workload စက်ပေါ်တွင်သာ ကျန်ခဲ့သည်။
+
+Rocky Linux 9/10 (OpenSSL 3.x) ပေါ်တွင် modern **ECDSA P-256** (RSA-2048 ထက် ပိုမြန်ပြီး key ပိုသေးကာ လုံခြုံရေးပိုမြင့်သည်) ဖြင့် Private Root CA နှင့် SAN-enabled Server Certificate တည်ဆောက်စစ်ဆေးပုံကို အောက်ပါအတိုင်း တိုက်ရိုက်စမ်းသပ်နိုင်သည် (စာအုပ်တွင် `minica`, `ssh-keygen`, `openssl` တို့ကို ညွှန်းထားပြီး Linux sysadmin/SRE များအတွက် `openssl` သည် မည်သည့် distro တွင်မဆို ပါဝင်သော universal tool ဖြစ်သည်)-
+
+```bash
+# Isolated sandbox directory ဖန်တီးခြင်း
+mkdir -p /var/tmp/lt_docker_d13_demo && cd /var/tmp/lt_docker_d13_demo
+
+# 1. Private Root CA (ECDSA P-256) ဖန်တီးခြင်း
+# -x509: CSR အစား self-signed certificate တိုက်ရိုက်ထုတ်ခြင်း
+# -newkey ec -pkeyopt ec_paramgen_curve:prime256v1: ခေတ်မီ ECDSA P-256 key pair
+# -nodes: lab automation အတွက် unencrypted key (prod CA တွင် HSM/KMS ဖြင့် သိမ်းရမည်)
+# -addext: Root CA အတွက် မဖြစ်မနေလိုသော CA:TRUE နှင့် keyCertSign,cRLSign
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout ca.key -out ca.crt -days 30 \
+  -subj "/CN=Linuxtro Internal Root CA/O=Linuxtro" \
+  -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign"
+chmod 0600 ca.key
+
+# 2. Server Private Key + CSR ဖန်တီးခြင်း
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout server.key -out server.csr \
+  -subj "/CN=payments.internal"
+chmod 0600 server.key
+
+# 3. SAN နှင့် Extended Key Usage (serverAuth) ပါသော Extension ဖိုင်ရေး၍ CA ဖြင့် Sign လုပ်ခြင်း
+cat <<'EOF' > server.ext
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:payments.internal,DNS:localhost,IP:127.0.0.1
+EOF
+
+openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+  -out server.crt -days 7 -extfile server.ext
+
+# 4. Certificate chain နှင့် SANs ကို အတည်ပြုစစ်ဆေးခြင်း
+openssl verify -CAfile ca.crt server.crt
+openssl x509 -in server.crt -noout -subject -issuer -dates -ext subjectAltName,extendedKeyUsage
+```
+
+**Expected Output:**
+```text
+server.crt: OK
+subject=CN=payments.internal
+issuer=CN=Linuxtro Internal Root CA, O=Linuxtro
+notBefore=Dec 23 01:10:00 2026 GMT
+notAfter=Dec 30 01:10:00 2026 GMT
+X509v3 Subject Alternative Name:
+    DNS:payments.internal, DNS:localhost, IP Address:127.0.0.1
+X509v3 Extended Key Usage:
+    TLS Web Server Authentication
+```
+
+---
+
+### D.13.2 TLS 1.3 Handshake, Mutual TLS (mTLS) & The Skip-Verify Trap (13.2) <SectionRef section="D.13" />
+
+Transport layer တွင် socket ကို စတင်ဖွင့်၍ ချိတ်ဆက်သော component ကို **Client** ဟုခေါ်ပြီး လက်ခံနားထောင်နေသော component ကို **Server** ဟုခေါ်သည်။ Application layer တွင် microservices နှစ်ခုသည် အဆင့်တူ peers များ ဖြစ်နေစေကာမူ TCP/TLS connection စတင်ချိန်၌ တစ်ဖက်က client နှင့် တစ်ဖက်က server အခန်းကဏ္ဍ ယူရသည်။
+
+#### TLS 1.3 Handshake ဘယ်လို အလုပ်လုပ်သနည်း?
+
+ဘဏ်ဝန်ထမ်းနှင့် လုံခြုံစွာ စကားပြောပုံကို ပြန်မြင်ယောင်ကြည့်ပါ-
+1. **ClientHello + Key Share:** Client က socket ဖွင့်ပြီး သူသုံးနိုင်သော TLS 1.3 cipher suites နှင့် ephemeral key-exchange share (ECDHE) ကို ပို့သည်။
+2. **ServerHello + Certificate + CertificateVerify:** Server က မိမိ၏ **X.509 Certificate** ကို ပြန်ပို့ပြီး၊ handshake transcript ကို မိမိ **private key** ဖြင့် sign လုပ်ပြသည် (certificate ကို ခိုးကူးထားရုံမဟုတ်ဘဲ private key အစစ်ပိုင်ရှင်ဖြစ်ကြောင်း သက်သေပြခြင်း)။
+3. **Client Verification (Authentication):** Client သည် (a) server cert ကို မိမိ trust store ထဲရှိ **CA** က sign ထားမထား၊ (b) သက်တမ်း (`Not Before`–`Not After`) ကျော်မကျော်၊ (c) မိမိခေါ်သော hostname/IP သည် cert ၏ **SAN** ထဲ ပါမပါ စစ်ဆေးသည်။
+4. **Symmetric Session Key Agreement (Performance + Forward Secrecy):** Asymmetric public/private cryptography သည် CPU ကုန်ကျစရိတ် များသဖြင့် handshake အတွင်းသာ သုံးပြီး၊ ကျန် application data အားလုံးကို နှစ်ဖက်သဘောတူထားသော မြန်ဆန်သည့် **ephemeral symmetric key** (ဥပမာ `AES-256-GCM` သို့မဟုတ် `ChaCha20-Poly1305`) ဖြင့် encrypt/decrypt လုပ်သည်။
+
+#### Skip-Verify (`curl -k` / `InsecureSkipVerify: true`) ၏ ကြောက်မက်ဖွယ် အမှား
+
+Development environment တွင် self-signed cert သုံးသောအခါ CA bundle ချိတ်ရန် ပျင်း၍ `curl -k` (`--insecure`) သို့မဟုတ် Go တွင် `tls.Config{InsecureSkipVerify: true}` ဖွင့်တတ်ကြသည်။ **Skip-verify** သည် client က CA signature နှင့် SAN စစ်ဆေးမှုကို လုံးဝကျော်ပစ်လိုက်ခြင်း ဖြစ်သည်။
+
+- **ဘာဖြစ်သွားသနည်း?** Traffic ကို encrypt လုပ်ထားသော်လည်း **Authentication လုံးဝ ပျောက်ဆုံးသွားသည်**။ Network လမ်းကြားရှိ attacker က မိမိကိုယ်ပိုင် self-signed cert ဖြင့် `payments.internal` အယောင်ဆောင် MITM လုပ်လိုက်လျှင် client က ယုံကြည်စွာဖြင့် API tokens နှင့် ငွေပေးချေမှု data များကို attacker ဆီ encrypt လုပ်ပို့ပေးလိုက်မည်။ ထို့ကြောင့် **production တွင် `skip-verify` ကို မည်သည့်အခါမျှ မသုံးရပါ**။
+
+#### Layer 7 Authentication vs Mutual TLS (mTLS)
+
+ပုံမှန် One-Way TLS တွင် Client က Server ကိုသာ စစ်ဆေးပြီး၊ Server က Client မည်သူဖြစ်ကြောင်း မသိသေးပါ။
+- **Human-to-Website (Banking):** Server က user ကို **Layer 7 Authentication** (username + password + MFA/TOTP/YubiKey) ဖြင့် စစ်ဆေးသည်။
+- **Service-to-Service (Containers/Microservices):** `checkout-api` container က `payments-service` container ကို ခေါ်သောအခါ လူသား OTP ရိုက်ထည့်၍ မရပါ။ ထို့ကြောင့် Server ကပါ Client ကို "သင့်ရဲ့ X.509 Certificate ကိုလည်း ပြပါ" ဟု တောင်းဆိုပြီး နှစ်ဖက်အပြန်အလှန် CA signature ဖြင့် စစ်ဆေးသော **<TermTooltip term="Mutual TLS (mTLS)" meaningMy="Client က Server certificate ကို စစ်ဆေးရုံသာမက Server ကလည်း Client ၏ X.509 certificate ကို ပြန်လည်တောင်းဆို verify လုပ်သည့် နှစ်ဖက်အပြန်အလှန် cryptographic authentication ပါဝင်သော TLS ချိတ်ဆက်မှု" sectionRef="D.13" />** ကို အသုံးပြုသည်။
+
+#### Inline Command: `openssl s_client` ဖြင့် TLS 1.3 mTLS Handshake ကို လက်တွေ့စစ်ဆေးခြင်း
+
+Production container သို့မဟုတ် local test server ပေါ်တွင် mTLS အလုပ်လုပ်မလုပ် စစ်ဆေးရန် SRE များ၏ အကောင်းဆုံး diagnostic command မှာ `openssl s_client` ဖြစ်သည်-
+
+```bash
+# Client cert + key နှင့် Trusted CA bundle ထည့်၍ TLS 1.3 mTLS စစ်ဆေးခြင်း
+# -servername: SNI (Server Name Indication) + SAN hostname verification အတွက်
+# -CAfile: Server certificate ကို verify လုပ်မည့် private Root CA
+# -cert / -key: Server ထံ တင်ပြမည့် Client ၏ mTLS identity
+# -verify_return_error: Cert verification မအောင်လျှင် non-zero exit code ဖြင့် ချက်ချင်း fail စေခြင်း
+# -tls1_3: TLS 1.3 protocol တစ်ခုတည်းကိုသာ ခွင့်ပြုခြင်း
+openssl s_client \
+  -connect 127.0.0.1:8443 \
+  -servername payments.internal \
+  -CAfile /var/tmp/lt_docker_d13_demo/ca.crt \
+  -cert /var/tmp/lt_docker_d13_demo/client.crt \
+  -key /var/tmp/lt_docker_d13_demo/client.key \
+  -verify_return_error \
+  -tls1_3 </dev/null
+```
+
+**Expected Output (Healthy mTLS):**
+```text
+CONNECTED(00000003)
+depth=1 CN=Linuxtro Internal Root CA, O=Linuxtro
+verify return:1
+depth=0 CN=payments.internal
+verify return:1
+---
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+Verify return code: 0 (ok)
+```
+
+> **Diagnostic Tip:** `-verify_return_error` မထည့်ထားပါက `openssl s_client` သည် cert fail ဖြစ်နေသော်လည်း exit code `0` ပြန်တတ်သည်။ Script/CI checks များတွင် `-verify_return_error` ကို အမြဲထည့်သုံးပါ။ `Verify return code: 20 (unable to get local issuer certificate)` ဆိုလျှင် CA bundle မှားနေခြင်းဖြစ်ပြီး `Verify return code: 62 (Hostname mismatch)` ဆိုလျှင် SAN ထဲတွင် `-servername` မပါဝင်ခြင်း ဖြစ်သည်။
+
+---
+
+### D.13.3 WireGuard, IPsec & Zero-Trust Networking (13.3) <SectionRef section="D.13" />
+
+TLS/mTLS သည် application socket တစ်ခုချင်းစီ (Layer 4/7) ကို ကာကွယ်ပေးသည်။ သို့သော် container များသည် Linux host nodes များပေါ်တွင် run နေကြသဖြင့်၊ host node တစ်ခုမှ အခြား host node တစ်ခုဆီ ဖြတ်သန်းသော IP traffic အားလုံး (Layer 3) ကို **application code နှင့် container များကို တစ်လုံးမျှ မပြင်ဘဲ** အလိုအလျောက် encrypt လုပ်ပေးနိုင်သော နည်းလမ်းလည်း ရှိသည်—၎င်းတို့မှာ **WireGuard** နှင့် **IPsec** ဖြစ်သည်။
+
+ရိုးရှင်းစွာ နှိုင်းယှဉ်ကြည့်ပါ-
+- **mTLS** = စာအိတ်တစ်စောင်ချင်းစီကို ပေးပို့သူဝန်ထမ်းက ကိုယ်တိုင်ချိတ်ပိတ် လက်မှတ်ထိုးပို့ခြင်း။
+- **WireGuard / IPsec** = ရုံးခွဲ (Node A) နှင့် ရုံးခွဲ (Node B) ကြား သံချပ်ကာ ဥမင်လိုဏ်ခေါင်း (Encrypted Layer-3 Tunnel) တည်ဆောက်ထားသဖြင့် အထဲမှဖြတ်သမျှ စာအိတ်တိုင်း အလိုအလျောက် လုံခြုံသွားခြင်း။
+
+#### Zero-Trust Networking ဆိုသည်မှာ အဘယ်နည်း?
+
+**<TermTooltip term="Zero-Trust Networking" meaningMy="Network အတွင်းပိုင်း (internal LAN/VPC/cluster) ကိုပင် လုံခြုံသည်ဟု မယူဆဘဲ traffic အားလုံးသည် တိုက်ခိုက်ခံရနိုင်သည်ဟု မှတ်ယူကာ East-West နှင့် North-South connection တိုင်းကို encrypt + authenticate လုပ်သော လုံခြုံရေးမူဝါဒ" sectionRef="D.13" />** သည် ခေတ်ဟောင်း "castle-and-moat" (အပြင် firewall ခိုင်လျှင် အတွင်းမှာ plaintext ပြောလို့ရသည်) အယူအဆကို ပယ်ဖျက်သည်။ Attacker တစ်ဦးသည် VPC သို့မဟုတ် compromised pod တစ်ခုထဲ ရောက်နေပြီးသားဟု ယူဆ၍ traffic အားလုံးကို အမြဲ encrypt နှင့် authenticate လုပ်ရမည်။
+
+#### WireGuard: ရိုးရှင်းမြန်ဆန်သော Kernel UDP Tunnel နှင့် FIPS ကန့်သတ်ချက်
+
+WireGuard သည် Linux kernel (5.6+ နှင့် Rocky Linux 9/10 တွင် built-in) ထဲ၌ သီးခြား virtual network interface (`wg0`, `wg1`) ဖန်တီးပြီး IP packets များကို **UDP tunnel** (default port `51820`) ဖြင့် encapsulate + encrypt လုပ်သည်။
+
+WireGuard config (`/etc/wireguard/wg0.conf`, permissions `chmod 0600`) တွင် `[Interface]` ၌ host ၏ `PrivateKey` နှင့် `ListenPort`၊ `[Peer]` တစ်ခုစီ၌ တစ်ဖက် peer ၏ `PublicKey` နှင့် **`AllowedIPs`** (ထို peer ထံမှ လက်ခံခွင့်ပြုထားသော source IP/CIDR) ကို သတ်မှတ်သည်-
+
+```ini
+# /etc/wireguard/wg0.conf (chmod 0600 — private key မဖြစ်မနေ ကာကွယ်ရမည်)
+[Interface]
+PrivateKey = <host-a-private-key-from-wg-genkey>
+ListenPort = 51820
+
+[Peer]
+# Node B (worker-02) ၏ Public Key နှင့် ခွင့်ပြုထားသော Pod CIDR တိတိကျကျသာ
+PublicKey = <host-b-public-key>
+AllowedIPs = 10.192.122.3/32, 10.192.124.0/24
+```
+
+Packet ဝင်လာသောအခါ WireGuard သည် မိမိ private key ဖြင့် decrypt လုပ်ပြီး **source IP သည် ထို peer ၏ `AllowedIPs` ထဲ ပါမပါ စစ်ဆေးကာ မပါလျှင် ချက်ချင်း drop ပစ်သည်** (Cryptokey Routing)။
+
+- **WireGuard ၏ အားသာချက်:** Codebase သေးငယ်ပြီး configure လုပ်ရလွယ်ကူကာ performance အလွန်မြန်သည် (ChaCha20-Poly1305, Curve25519)။
+- **WireGuard ၏ Compliance ကန့်သတ်ချက်:** WireGuard သည် natively **FIPS (Federal Information Processing Standards)** compliant မဟုတ်ပါ—နည်းပညာအားနည်း၍ မဟုတ်ဘဲ WireGuard developers များက FIPS bureaucratic certification မယူသောကြောင့် ဖြစ်သည်။ အစိုးရ/ဘဏ်လုပ်ငန်းကဲ့သို့ FIPS compliance မဖြစ်မနေ လိုအပ်သော regulated environments များတွင် **IPsec** (သို့မဟုတ် wolfSSL ကဲ့သို့ FIPS-validated wrapper) ကို ရွေးချယ်ရသည်။
+
+#### IPsec: Security Associations (SA), Transport vs Tunnel Mode နှင့် FIPS Compliance
+
+IPsec သည် WireGuard လို `wg0` interface အသစ်မဖန်တီးဘဲ ရှိပြီးသား network interfaces (`eth0`, `ens192`) ပေါ်တွင် kernel **XFRM** security policies များ တိုက်ရိုက်ချိတ်ဆက် အလုပ်လုပ်သည်။
+
+1. **Security Association (SA):** IPsec သည် encryption/authentication algorithms များစွာ ရွေးချယ်ခွင့်ပေးသဖြင့် peers နှစ်ခုသည် traffic မပို့မီ မည်သည့် cipher/keys သုံးမည်ကို **Security Association (SA)** အဖြစ် အရင်ညှိနှိုင်းရသည်။
+2. **Transport Mode vs Tunnel Mode:**
+   - **Transport Mode:** IP payload ကိုသာ encrypt လုပ်ပြီး မူလ IP header (src/dst IP) ကို မဖုံးပါ။ Performance ပိုကောင်းပြီး IP addresses များ မလျှို့ဝှက်လိုသော private networks အတွင်း သင့်တော်သည်။
+   - **Tunnel Mode:** မူလ IP header တစ်ခုလုံး (src/dst IP အပါအဝင်) ကိုပါ encrypt လုပ်၍ outer IP header အသစ်ဖြင့် ထုပ်ပိုးသည်။ NAT devices များကို ဖြတ်သန်းနိုင်ပြီး ပိုမိုလုံခြုံသည်။
+
+#### Inline Commands: Rocky Linux 9/10 တွင် WireGuard နှင့် IPsec Status စစ်ဆေးခြင်း
+
+```bash
+# WireGuard key pair ကို umask 077 (0600 permission) ဖြင့် ဘေးကင်းစွာ ဖန်တီးခြင်း
+(umask 077 && wg genkey | tee /var/tmp/lt_docker_d13_demo/wg-node.key | wg pubkey > /var/tmp/lt_docker_d13_demo/wg-node.pub)
+ls -l /var/tmp/lt_docker_d13_demo/wg-node.key
+
+# Live host ပေါ်တွင် active WireGuard interface, peers နှင့် handshake စစ်ဆေးခြင်း
+wg show
+ip -d link show type wireguard
+
+# Live host ပေါ်တွင် IPsec kernel Security Associations (SA) နှင့် XFRM policies စစ်ဆေးခြင်း
+ip xfrm state
+ip xfrm policy
+```
+
+**Expected Output (Key Generation):**
+```text
+-rw------- 1 devops devops 45 Dec 23 01:15 /var/tmp/lt_docker_d13_demo/wg-node.key
+```
+
+#### Kubernetes CNI Transparent Encryption နှင့် ၎င်း၏ လုံခြုံရေးကန့်သတ်ချက်
+
+**Cilium** နှင့် **Calico** ကဲ့သို့ Kubernetes CNI plugins များသည် node-to-node pod traffic အားလုံးကို **WireGuard သို့မဟုတ် IPsec** ဖြင့် transparent encrypt လုပ်ပေးနိုင်သည်။ Compliance checklist များစွာအတွက် လွယ်ကူထိရောက်သော်လည်း အရေးကြီးသော ကန့်သတ်ချက်တစ်ခု ရှိသည်-
+
+> **Host-to-Host Encryption သည် Workload Identity မဟုတ်ပါ!**
+> WireGuard/IPsec သည် **Host (Node) Identity** ကိုသာ authenticate လုပ်ပေးသည်။ Node တစ်ခုတည်းပေါ်တွင် untrusted multitenant pods နှစ်ခု run နေလျှင် သို့မဟုတ် VPC/network တစ်ခုလုံးကို သင်အပြည့်အဝ မပိုင်ဆိုင်/မယုံကြည်နိုင်လျှင် host-level encryption တစ်ခုတည်း မလုံလောက်ပါ—**Container/Pod တစ်ခုချင်းစီအကြား Per-Workload mTLS Authentication** မဖြစ်မနေ လိုအပ်သည်။
+
+---
+
+### D.13.4 Secure Container Connections, Certificate Revocation & Rotation (13.4) <SectionRef section="D.13" />
+
+Containerized environment တွင် keys, certificates နှင့် CAs များကို လက်တွေ့ကိုင်တွယ်ရမည့် အခြေအနေ ၃ မျိုး ရှိသည်-
+1. **Cluster / Control-Plane Administration:** Kubernetes (`kubeadm`) သို့မဟုတ် `etcd` တည်ဆောက်သောအခါ control-plane components (`kube-apiserver`, `etcd`, `kubelet`, `kube-scheduler`) ကြား TLS/mTLS ကို auto-configure လုပ်ပေးသည်။ *သတိပြုရန်:* ဤ control-plane TLS သည် သင့် application containers များနှင့် external traffic ကို အလိုအလျောက် encrypt မလုပ်ပေးပါ။
+2. **Application-Level mTLS:** Developer ကိုယ်တိုင် Go/Python/Java/Nginx app code ထဲတွင် CA bundle, cert, private key load လုပ်၍ mTLS ချိတ်ဆက်ခြင်း။
+3. **Service Mesh Offloading:** Application code မပြင်ဘဲ infrastructure layer (Service Mesh + SPIFFE/SPIRE) က workload ကိုယ်စား mTLS နှင့် cert rotation လုပ်ပေးခြင်း။
+
+#### Certificate Revocation (CRL) နှင့် Identity မမျှဝေရခြင်း၏ အကြောင်းရင်း
+
+Attacker တစ်ဦးက workload တစ်ခု၏ **private key** ကို ခိုးယူသွားမိပြီဆိုပါစို့။ ထို certificate ၏ expiry date မရောက်မချင်း attacker သည် ထို service အဖြစ် အယောင်ဆောင်၍ traffic များကို decrypt လုပ်၊ sensitive API များကို ခေါ်ယူနိုင်နေမည်။
+
+Expiry မစောင့်ဘဲ certificate ကို ချက်ချင်း ပယ်ဖျက်ခြင်းကို **<TermTooltip term="Certificate Revocation List (CRL)" meaningMy="သက်တမ်းမကုန်သေးသော်လည်း private key ပေါက်ကြားမှု သို့မဟုတ် compromise ဖြစ်မှုကြောင့် CA က ချက်ချင်း ပယ်ဖျက်ထားသော certificate serial numbers များကို မှတ်တမ်းတင်ထားသည့် signed စာရင်း" sectionRef="D.13" />** ဖြင့် ဆောင်ရွက်သည်။
+
+- **ဘာကြောင့် Component / User များကြား Certificate တစ်ခုတည်း မမျှသုံးရသနည်း?**
+  - `orders-api`, `billing-api`, နှင့် `reporting-job` ၃ ခုလုံးကို shared wildcard cert တစ်ခုတည်း ပေးထားမိပါက `reporting-job` တစ်ခု compromise ဖြစ်ချိန်တွင် ထို cert ကို revoke လုပ်လိုက်သည်နှင့် ကျန် production services ၂ ခုလုံး outage ဖြစ်သွားမည်။
+  - ထို့အပြင် **Separation of Concerns** ပျောက်ဆုံးသွားပြီး service တစ်ခုချင်းစီအလိုက် least-privilege authorization (ဥပမာ `orders-api` ကိုသာ `POST /charge` ခွင့်ပြုခြင်း) ပေး၍ မရတော့ပါ။
+
+#### Kubernetes Certificate Revocation Gap (Production တွင် မသိမဖြစ် အချက်!)
+
+Kubernetes တွင် `kubelet` များနှင့် human/software clients များသည် API Server ဆီ X.509 client certificate ဖြင့် authenticate လုပ်ကြသည်။ သို့သော် *Container Security* Chapter 13 တွင် အထူးသတိပေးထားသည့်အတိုင်း **Kubernetes API Server သည် Certificate Revocation (CRL/OCSP) ကို Support မလုပ်ပါ!**
+
+- Client certificate တစ်ခု ထုတ်ပေးပြီးသည်နှင့် **expiry date မရောက်မချင်း API Server က ထို cert ဖြင့် TLS authentication ကို ဆက်လက်လက်ခံနေမည်**။
+- ထို့ကြောင့် Kubernetes နှင့် cloud-native systems များတွင် အဓိက ကာကွယ်နည်း ၂ ခု တွဲသုံးရသည်-
+  1. **Short-Lived Certificates + Automated Rotation:** Certificate သက်တမ်းကို 1 နှစ် (8760 နာရီ) မထားဘဲ မိနစ်ပိုင်းမှ နာရီပိုင်း (ဥပမာ 1–24 hours) သာ ထားပြီး automated rotation (kubelet cert rotation, cert-manager, SPIRE) ဖြင့် လဲလှယ်ခြင်း။
+  2. **RBAC Revocation:** Compromised client cert ၏ `CN`/`O` group ကို Kubernetes RBAC bindings မှ ချက်ချင်း ဖြုတ်ချခြင်း—သတိပြုရန်မှာ RBAC ဖြုတ်ချခြင်းက **API authorization (`403 Forbidden`) ကိုသာ ပိတ်ပေးနိုင်ပြီး TLS handshake ကိုယ်တိုင်ကို မပိတ်နိုင်ပါ**။
+
+#### Inline Commands: OpenSSL CRL ဖြင့် Certificate Revoke လုပ်၍ ပိတ်ဆို့ကြောင်း စစ်ဆေးခြင်း
+
+```bash
+# 1. Certificate expiry ကို 24 နာရီ (86400 seconds) အတွင်း ကုန်မကုန် monitoring script ဖြင့် စစ်ဆေးခြင်း
+openssl x509 -in /var/tmp/lt_docker_d13_demo/server.crt -noout -checkend 86400 \
+  && echo "CERT_VALID_GT_24H" || echo "CERT_EXPIRING_SOON"
+
+# 2. Compromised client certificate ကို CA database တွင် revoke လုပ်ပြီး CRL ထုတ်ခြင်း
+openssl ca -batch -config /var/tmp/lt_docker_d13_demo/ca.cnf \
+  -revoke /var/tmp/lt_docker_d13_demo/client.crt
+openssl ca -config /var/tmp/lt_docker_d13_demo/ca.cnf \
+  -gencrl -out /var/tmp/lt_docker_d13_demo/ca.crl
+
+# 3. Negative verification: CRL check ဖွင့်၍ စစ်ဆေးသောအခါ revoked cert ကို error 23 ဖြင့် ပယ်ချရမည်
+openssl verify -CAfile /var/tmp/lt_docker_d13_demo/ca.crt \
+  -CRLfile /var/tmp/lt_docker_d13_demo/ca.crl -crl_check \
+  /var/tmp/lt_docker_d13_demo/client.crt
+```
+
+**Expected Output (Revoked Certificate):**
+```text
+CN=checkout-api
+error 23 at 0 depth lookup: certificate revoked
+error /var/tmp/lt_docker_d13_demo/client.crt: verification failed
+```
+
+---
+
+### D.13.5 Service Meshes (Sidecar vs Sidecarless) & SPIFFE/SPIRE Workload Identity (13.5) <SectionRef section="D.13" />
+
+Microservices 500 ခု၊ pods 5,000 ခု run နေသော production cluster တွင် application တိုင်းထဲ၌ Go/Node/Python TLS libraries များကို manual cert loading + hot-reload ရေးထည့်ပြီး OpenSSL commands ဖြင့် cert 5,000 ကို တစ်နာရီတစ်ခါ rotate လုပ်ရန် မဖြစ်နိုင်ပါ။ ဤ operational challenge ကို ဖြေရှင်းပေးသော ခေတ်မီနည်းပညာ ၂ ခုမှာ **Service Mesh** နှင့် **SPIFFE/SPIRE** ဖြစ်သည်။
+
+#### Sidecar Service Mesh နှင့် Scale ကြီးလာချိန် ဖြစ်ပေါ်သော ပြဿနာများ
+
+မူလ Service Mesh (ဥပမာ Classic Istio, Linkerd) များသည် **Sidecar Model** ကို သုံးခဲ့သည်—Pod တိုင်းထဲသို့ Envoy ကဲ့သို့ proxy container တစ်ခု ထိုးသွင်း (inject) ပေးသည်။ Pod A က Pod B ကို plaintext HTTP ခေါ်လိုက်လျှင် Pod A ၏ sidecar proxy က traffic ကို ကြားဖြတ်ဖမ်းယူပြီး Pod B ၏ sidecar proxy ဆီ **mTLS** ဖြင့် ပို့ပေးကာ Pod B ၏ proxy က decrypt လုပ်၍ app container ထဲ ပေးသွင်းသည်။
+
+သို့သော် *Container Security* Chapter 13.5 တွင် ထောက်ပြထားသည့်အတိုင်း **Sidecar Model တွင် အဓိက အားနည်းချက် ၃ ခု** ရှိသည်-
+1. **Resource Multiplication at Scale:** Pod 1,000 run လျှင် sidecar proxy container 1,000 ထပ်တိုးလာပြီး တစ်ခုချင်းစီက routing tables အတွက် RAM နှင့် TLS encryption အတွက် CPU များစွာ စားသုံးသည်။
+2. **Extra Network Hops & Latency:** Packet တစ်ခုသည် `App A -> Proxy A -> Network -> Proxy B -> App B` ဟူ၍ loopback hops များ ပိုဖြတ်ရသဖြင့် latency တက်သည်။
+3. **Operational & Lifecycle Coupling:** Sidecar သည် application pod ၏ lifecycle နှင့် ကပ်နေသဖြင့် **service mesh proxy CVE patch တစ်ခု upgrade လုပ်တိုင်း production application pods အားလုံးကို restart ချရသည်**။
+
+#### Sidecarless Service Mesh (Cilium & Istio Ambient Mode)
+
+ဤပြဿနာများကြောင့် ခေတ်မီ production teams များသည် **Sidecarless Service Mesh** သို့ ကူးပြောင်းနေကြသည်-
+- **Cilium (eBPF):** Kernel-level eBPF ဖြင့် socket routing, L7 policies, Hubble observability နှင့် WireGuard/IPsec + SPIFFE mutual authentication ကို per-pod sidecar မလိုဘဲ node level တွင် ဆောင်ရွက်သည်။
+- **Istio Ambient Mode:** L4 mTLS encryption နှင့် identity ကို node တစ်ခုလျှင် တစ်ခုတည်းသာ run သော shared `ztunnel` agent က ကိုင်တွယ်ပြီး၊ L7 HTTP routing/policy လိုအပ်မှသာ shared Waypoint proxy ကို သုံးသည်။ App pod restart မလိုဘဲ mesh upgrade လုပ်နိုင်ပြီး RAM/CPU သိသိသာသာ သက်သာသည်။
+
+#### SPIFFE နှင့် SPIRE: IP Address မဟုတ်သော Cryptographic Workload Identity
+
+Cloud-native containers များသည် ephemeral ဖြစ်သည်—pod တစ်ခု crash ဖြစ်၍ node အသစ်ပေါ် ပြန်တက်လာသည်နှင့် **IP address အသစ်** ပြောင်းသွားသည်။ ထို့ကြောင့် IP-based identity သည် မယုံကြည်ရတော့ပါ။
+
+**<TermTooltip term="SPIFFE (Secure Production Identity Framework For Everyone)" meaningMy="Dynamic cloud-native workloads များအတွက် IP address သို့မဟုတ် host machine ပေါ် မမှီခိုဘဲ spiffe://<trust-domain>/<workload> URI ပုံစံ cryptographic identity (SVID) ထုတ်ပေးစီမံရန် CNCF open standard" sectionRef="D.13" />** သည် workload identity ကို **<TermTooltip term="SVID (SPIFFE Verifiable Identity Document)" meaningMy="SPIFFE ID ကို cryptographically သက်သေပြနိုင်သော document — လက်တွေ့တွင် URI SAN (spiffe://...) ပါဝင်သော short-lived X.509 certificate (X.509-SVID) သို့မဟုတ် JWT-SVID အဖြစ် ထုတ်ပေးသည်" sectionRef="D.13" />** ဖြင့် သတ်မှတ်သည်။
+
+**SPIRE (SPIFFE Runtime Environment)** သည် SPIFFE ၏ open-source implementation ဖြစ်ပြီး secret keys များကို image ထဲ မထည့်ဘဲ **အဆင့် ၆ ဆင့်** ဖြင့် အလိုအလျောက် identity ထုတ်ပေးသည်-
+1. **Local Workload API Socket:** Node တစ်ခုစီပေါ်တွင် **SPIRE Agent** run နေပြီး local Unix domain socket (local processes များသာ ချိတ်ခွင့်ရှိသည်) မှတစ်ဆင့် Workload API ကို ဖွင့်ထားသည်။
+2. **Workload Request:** Container/pod စတင်သည်နှင့် local Workload API socket ဆီ SVID တောင်းခံသည်။
+3. **Workload Attestation (No Pre-Shared Secret Needed!):** SPIRE Agent သည် kernel မှတစ်ဆင့် caller process ၏ PID ကို စစ်ဆေးပြီး **Workload Attestor plugins** များ (ဥပမာ Linux `/proc/<pid>/exe` binary hash သို့မဟုတ် Kubernetes cgroup → Pod UID → K8s API metadata: Namespace, ServiceAccount, image digest, labels) ဖြင့် "ဒီ process က တကယ်ဘယ် workload လဲ" ကို ကိုယ်တိုင် အတည်ပြုသည်။
+4. **Key Pair + CSR:** Attestation အောင်မြင်ပါက SPIRE Agent သည် ephemeral key pair အသစ်ဖန်တီးပြီး **SPIRE Server** ဆီ CSR ပို့သည်။
+5. **CA Issuance (X.509-SVID):** SPIRE Server (CA) သည် registered policy အတိုင်း attested metadata ကို SPIFFE ID (ဥပမာ `spiffe://prod.example.internal/ns/orders/sa/checkout-api`) အဖြစ် map လုပ်ပြီး short-lived X.509-SVID (ဥပမာ 1-hour TTL) sign လုပ် ပြန်ပို့သည်။
+6. **In-Memory Delivery & Auto-Rotation:** SPIRE Agent က workload (သို့မဟုတ် service mesh proxy) ဆီ cert + private key ကို ပေးအပ်ပြီး သက်တမ်းမကုန်မီ အလိုအလျောက် rotate လုပ်ပေးသည်။
+
+#### Inline Command: X.509-SVID Style SPIFFE URI SAN Certificate ဖန်တီးစစ်ဆေးခြင်း
+
+```bash
+# SPIFFE URI SAN ပါဝင်သော short-lived client X.509-SVID extension ဖိုင်
+cat <<'EOF' > /var/tmp/lt_docker_d13_demo/spiffe-client.ext
+basicConstraints=CA:FALSE
+keyUsage=digitalSignature
+extendedKeyUsage=clientAuth
+subjectAltName=URI:spiffe://prod.example.internal/ns/orders/sa/checkout-api
+EOF
+
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout /var/tmp/lt_docker_d13_demo/client.key \
+  -out /var/tmp/lt_docker_d13_demo/client.csr \
+  -subj "/CN=checkout-api"
+chmod 0600 /var/tmp/lt_docker_d13_demo/client.key
+
+openssl x509 -req -in /var/tmp/lt_docker_d13_demo/client.csr \
+  -CA /var/tmp/lt_docker_d13_demo/ca.crt \
+  -CAkey /var/tmp/lt_docker_d13_demo/ca.key -CAcreateserial \
+  -out /var/tmp/lt_docker_d13_demo/client.crt -days 1 \
+  -extfile /var/tmp/lt_docker_d13_demo/spiffe-client.ext
+
+# X.509-SVID ထဲမှ SPIFFE URI SAN ကို ထုတ်ယူစစ်ဆေးခြင်း
+openssl x509 -in /var/tmp/lt_docker_d13_demo/client.crt -noout -ext subjectAltName,extendedKeyUsage
+```
+
+**Expected Output:**
+```text
+X509v3 Subject Alternative Name:
+    URI:spiffe://prod.example.internal/ns/orders/sa/checkout-api
+X509v3 Extended Key Usage:
+    TLS Web Client Authentication
+```
+
+---
+
+### D.13.6 Securing External Traffic: Ingress TLS Patterns, Egress Gateways & Observability (13.6) <SectionRef section="D.13" />
+
+Container cluster အတွင်း East-West traffic ကို mTLS / WireGuard ဖြင့် ကာကွယ်ပြီးနောက် **External (North-South) Traffic** နှစ်ဖက်လုံး—**Ingress** (အပြင်မှ အတွင်းဝင်လာသော traffic) နှင့် **Egress** (container မှ အပြင် third-party APIs, AWS S3, payment gateways, external DBs ဆီ ထွက်သော traffic)—ကို စနစ်တကျ ဒီဇိုင်းဆွဲရမည်။
+
+#### Ingress TLS Termination Patterns ၃ မျိုး
+
+External requests များသည် Load Balancer, Kubernetes Ingress / **Gateway API**, သို့မဟုတ် Docker Compose reverse proxy (Nginx/Envoy/Caddy) ကို အရင်ဖြတ်ရသည်။ ဤ entry point တွင် TLS ကို ကိုင်တွယ်နည်း ၃ မျိုး ရှိသည်-
+
+| Pattern | ဘယ်လို အလုပ်လုပ်သလဲ? | ဘယ်အချိန်မှာ သုံးသင့်/မသုံးသင့်? |
+|---|---|---|
+| **1. TLS Termination (Plaintext Backend)** | Ingress တွင် TLS ဖြည်ချပြီး backend container ဆီ plain HTTP ပို့သည်။ | Internal cluster တွင် **WireGuard/IPsec transparent encryption** ဖွင့်ထားပြီး trusted workloads များသာ ရှိချိန်တွင်သာ ဘေးကင်းသည်။ Flat unencrypted network တွင် မသုံးရပါ။ |
+| **2. TLS Passthrough** | Ingress သည် TCP/SNI ကိုသာ ကြည့်၍ TLS stream ကို မဖြည်ဘဲ container (သို့ mesh proxy) အထိ တိုက်ရိုက်ပို့သည်။ | **Untrusted multitenant environments** သို့မဟုတ် ingress operator ကိုယ်တိုင် payload မမြင်သင့်သော strict PCI/HIPAA end-to-end encryption လိုချိန်တွင် သုံးသည်။ |
+| **3. Termination & Re-Encryption (Edge TLS + Internal mTLS)** | Ingress တွင် public TLS ဖြည်ချ (WAF/L7 routing စစ်ဆေး) ပြီး backend container ဆီ **mTLS connection အသစ်** ဖြင့် ပြန် encrypt လုပ်ပို့သည်။ | Production microservices အများစုအတွက် **Gold Standard**—L7 inspection/WAF လည်းရပြီး internal wire ပေါ်တွင်လည်း zero-trust mTLS ထိန်းထားနိုင်သည်။ |
+
+#### Inline Config: Reverse Proxy Termination + Internal mTLS Re-Encryption (Nginx)
+
+```nginx
+# Hardened Edge TLS 1.3 + Backend mTLS Re-Encryption (Docker Compose / Rocky Linux)
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name api.example.internal;
+
+    # External TLS 1.3 only (no TLS 1.0/1.1/1.2 weak ciphers)
+    ssl_protocols TLSv1.3;
+    ssl_certificate     /run/secrets/edge_fullchain.crt;
+    ssl_certificate_key /run/secrets/edge_privkey.key;
+
+    location /payments/ {
+        proxy_pass https://payments.internal:8443;
+        # Backend mTLS re-encryption with strict CA + hostname verification
+        proxy_ssl_protocols           TLSv1.3;
+        proxy_ssl_certificate         /run/secrets/ingress_client.crt;
+        proxy_ssl_certificate_key     /run/secrets/ingress_client.key;
+        proxy_ssl_trusted_certificate /run/secrets/internal_ca.crt;
+        proxy_ssl_verify              on;
+        proxy_ssl_verify_depth        2;
+        proxy_ssl_server_name         on;
+    }
+}
+```
+
+#### Egress Traffic Control နှင့် Egress Gateways
+
+Default အားဖြင့် container များသည် မည်သည့်ပြင်ပ IP ဆီမဆို outbound connection ဖွင့်ခွင့် ရနေတတ်သည်။ Compromised container တစ်ခုက sensitive database dumps များကို attacker server ဆီ **data exfiltration** မလုပ်နိုင်အောင်-
+1. **Default-Deny Egress Policy:** Outbound traffic အားလုံးကို default ပိတ်ထားပြီး (Chapter 12 NetworkPolicy / Cloud Security Groups) လိုအပ်သော explicit destination domain/CIDR/port များကိုသာ allow list ဖွင့်ပေးပါ။
+2. **Egress Gateway (Predictable Static Source IP):** External payment gateway သို့မဟုတ် bank firewall က သင့် container များ၏ dynamic ephemeral IPs များကို allowlist မရေးနိုင်ပါ။ **Cilium Egress Gateway**, **Istio Egress Gateway**, သို့မဟုတ် cloud **NAT Gateway + Route Tables** ကို သုံးခြင်းဖြင့် outbound traffic ကို တိကျသော static IP တစ်ခုမှ ထွက်စေပြီး external firewall rules များကို တင်းကျပ်စွာ ရေးနိုင်သည်။
+
+#### Network Observability နှင့် Logging
+
+Encryption နှင့် policies တပ်ဆင်ပြီးရုံဖြင့် မပြီးသေးပါ—unexpected destination IPs, TLS handshake failure spikes, သို့မဟုတ် abnormal outbound bytes များသည် breach ၏ ပထမဆုံး signal များ ဖြစ်သည်။ **Cilium Hubble** (eBPF flow visibility + DNS/HTTP/TLS telemetry) နှင့် **Istio Kiali** (service mesh mTLS topology map) တို့ဖြင့် inbound/outbound flows များကို စဉ်ဆက်မပြတ် monitor နှင့် log လုပ်ထားရမည် (Chapter 15 တွင် runtime anomaly detection ကို အသေးစိတ် ဆက်လေ့လာမည်)။
+
+---
+
+### D.13.7 Security & Pitfalls: TLS/mTLS & Identity Hardening (Security-by-Default) <SectionRef section="D.13" />
+
+Production TLS/mTLS deployments များတွင် cryptographic algorithms ကျိုးပေါက်ခြင်းထက် **configuration အမှား ၄ မျိုး** ကြောင့် breach နှင့် outage များ အများဆုံး ဖြစ်ပွားလေ့ရှိသည်။ တစ်ခုချင်းစီအတွက် breach pattern, secure default နှင့် negative verification test ကို အောက်တွင် မှတ်သားပါ-
+
+<Warning title="Pitfall 1: Enabling skip-verify (curl -k / InsecureSkipVerify: true) or Legacy TLS 1.0/1.1">
+Private CA chain ချိတ်ဆက်ရခက်၍ client ထဲတွင် `InsecureSkipVerify: true` (သို့မဟုတ် `proxy_ssl_verify off;`) ဖွင့်လိုက်ခြင်းသည် server authentication ကို အပြီးတိုင် ဖြုတ်ပစ်လိုက်ခြင်းဖြစ်ပြီး MITM impersonation ကို ဖိတ်ခေါ်သည်။ ထို့အတူ TLS 1.0/1.1 ဖွင့်ထားခြင်းသည် downgrade attacks နှင့် weak ciphers များကို ခွင့်ပြုနေသည်။
+</Warning>
+
+- **Secure Default / Hardening Command:** Client configs အားလုံးတွင် `insecureSkipVerify: false`, `proxy_ssl_verify on;`, `minTlsVersion: TLS1.3` နှင့် explicit `--CAfile` ကို အမြဲသတ်မှတ်ပါ-
+  ```bash
+  curl --proto '=https' --tlsv1.3 --cacert /etc/pki/internal/ca.crt \
+    --cert /run/secrets/client.crt --key /run/secrets/client.key \
+    https://payments.internal:8443/healthz
+  ```
+- **Negative Verification Test:** Untrusted self-signed cert သုံးထားသော rogue server (သို့မဟုတ် rogue client cert) ဖြင့် ချိတ်စမ်းကြည့်ပြီး handshake သည် **non-zero exit code (`SSL_ERROR` / `certificate verify failed`) ဖြင့် fail-closed ပယ်ချခံရကြောင်း** အတည်ပြုပါ။
+
+<Warning title="Pitfall 2: Legacy CN-Only Certificates Without SANs & Sharing One Cert Across Multiple Workloads">
+`subjectAltName` (SAN) မပါဘဲ legacy `CN` တစ်ခုတည်းဖြင့် sign လုပ်ထားသော certificates များသည် ခေတ်မီ Go/OpenSSL/browser clients များတွင် hostname verification fail ဖြစ်စေပြီး developers များကို `skip-verify` ဖွင့်မိအောင် တွန်းပို့တတ်သည်။ ထို့အပြင် service များစွာအတွက် shared wildcard cert တစ်ခုတည်း သုံးခြင်းသည် blast-radius revocation နှင့် least-privilege auth ကို ဖျက်ဆီးသည်။
+</Warning>
+
+- **Secure Default / Hardening Command:** Workload တစ်ခုချင်းစီအတွက် သီးခြား key pair + explicit `subjectAltName` (`DNS:`, `IP:`, သို့ `URI:spiffe://...`) နှင့် `extendedKeyUsage` (`serverAuth` သို့ `clientAuth`) ခွဲထုတ် sign လုပ်ပါ-
+  ```bash
+  openssl x509 -in server.crt -noout -ext subjectAltName,extendedKeyUsage | grep -E "DNS:|URI:|Server Auth"
+  ```
+- **Negative Verification Test:** `subjectAltName` မပါသော legacy CN-only cert သို့မဟုတ် hostname မကိုက်ညီသော SAN ဖြင့် `openssl s_client -servername payments.internal -verify_return_error` စမ်းကြည့်၍ hostname verification fail ဖြစ်ကြောင်း အတည်ပြုပါ။
+
+<Warning title="Pitfall 3: Long-Lived Static Certificates (1–5 Years) Without Revocation or Automated Rotation">
+1 နှစ်မှ 5 နှစ် သက်တမ်းရှိသော static certificates များသည် (၁) manual rotation မေ့လျော့၍ production outage ဖြစ်စေပြီး၊ (၂) private key ပေါက်ကြားချိန်တွင် **Kubernetes API Server က CRL revocation မလုပ်နိုင်သဖြင့်** attacker ကို လပေါင်းများစွာ ဆက်လက်ဝင်ရောက်ခွင့် ပေးထားသကဲ့သို့ ဖြစ်စေသည်။
+</Warning>
+
+- **Secure Default / Hardening Command:** Workload certs များကို short-lived (1–24 hours via SPIRE / cert-manager / mesh) ထားပြီး expiry monitoring gate (`-checkend`) နှင့် CRL revocation pipeline စစ်ဆေးပါ-
+  ```bash
+  # Certificate validity duration သည် short-lived policy အတွင်း ရှိမရှိ စစ်ဆေးခြင်း
+  openssl x509 -in client.crt -noout -dates
+  ```
+- **Negative Verification Test:** Revoked certificate တစ်ခုကို `openssl verify -CAfile ca.crt -CRLfile ca.crl -crl_check revoked.crt` ဖြင့် စမ်းသပ်၍ `error 23 at 0 depth lookup: certificate revoked` (exit code `2`) ပြန်လာကြောင်း အတည်ပြုပါ။
+
+<Warning title="Pitfall 4: World-Readable Private Keys (0644), Keys Baked in Images, Broad WireGuard AllowedIPs (0.0.0.0/0) & Open Egress">
+Private key (`*.key`, `wg0.conf`) ကို `0644` ထားခြင်း သို့မဟုတ် container image layer ထဲ `COPY` လုပ်ထည့်ခြင်းသည် container အတွင်းရှိ မည်သည့် non-root process သို့မဟုတ် registry reader ကိုမဆို impersonation key ပေးလိုက်ခြင်းဖြစ်သည်။ ထို့အတူ WireGuard peer တွင် `AllowedIPs = 0.0.0.0/0` ဖွင့်ထားခြင်းနှင့် container egress `ALLOW_ALL` ထားခြင်းသည် lateral spoofing နှင့် data exfiltration လမ်းကြောင်း ဖွင့်ပေးထားသည်။
+</Warning>
+
+- **Secure Default / Hardening Command:** Private key ဖိုင်တိုင်းကို `chmod 0600` (သို့ runtime tmpfs `/run/secrets/*` / SPIRE memory delivery) ထားပြီး WireGuard `AllowedIPs` ကို node/pod CIDR တိတိကျကျသာ ကန့်သတ်ပါ-
+  ```bash
+  stat -c '%a %n' /var/tmp/lt_docker_d13_demo/server.key /var/tmp/lt_docker_d13_demo/client.key
+  # Expected: 600 ...
+  ```
+- **Negative Verification Test:** Audit script ဖြင့် `0644` key permissions, `AllowedIPs = 0.0.0.0/0`, သို့မဟုတ် `egressDefaultAction: ALLOW_ALL` ပါသော config ကို စစ်ဆေး၍ non-zero exit code ဖြင့် fail-closed ပိတ်ချကြောင်း အတည်ပြုပါ။
+
+---
+
+### D.13.8 What to Keep: Production TLS, mTLS & Zero-Trust Checklist <SectionRef section="D.13" />
+
+ဤအခန်းပြီးဆုံးချိန်တွင် production container infrastructure တစ်ခုလုံးအတွက် မေ့မရအောင် မှတ်သားထားရမည့် အနှစ်ချုပ် ၄ ချက်မှာ-
+
+1. **TLS Endpoint တိုင်းအတွက် မဖြစ်မနေ လိုအပ်သော ပစ္စည်း ၃ မျိုး:**
+   - **Private Key:** လုံးဝမမျှဝေရသော secret (`chmod 0600` / tmpfs / in-memory SPIRE delivery)။
+   - **Own X.509 Certificate:** လွတ်လပ်စွာ ဝေမျှနိုင်ပြီး explicit **SANs** (`DNS`, `IP`, `URI:spiffe://...`) နှင့် `extendedKeyUsage` ပါဝင်သော identity ဖိုင်။
+   - **Trusted CA Bundle:** တစ်ဖက် peer ၏ certificate chain ကို verify လုပ်ရန် ယုံကြည်ရသော Root/Intermediate CA certs။
+2. **Encryption Layer ရွေးချယ်မှု Decision Matrix:**
+   - **Node-to-node transparent encryption (app မပြင်လို၊ FIPS မလို):** CNI + **WireGuard** (`wg0`, UDP `51820`, scoped `AllowedIPs`)။
+   - **Node-to-node transparent encryption (FIPS compliance လိုအပ်):** CNI + **IPsec** (Tunnel mode across NAT / Transport mode inside private LAN)။
+   - **Per-workload identity & multitenant zero-trust:** **mTLS** + **SPIFFE/SPIRE** (short-lived X.509-SVIDs) ကို **Sidecarless Service Mesh** (Cilium / Istio Ambient Mode) ဖြင့် offload လုပ်ခြင်း။
+3. **Revocation vs Rotation Discipline:**
+   - Workload တစ်ခုလျှင် သီးခြား identity တစ်ခုသာ သုံးပါ (ဘယ်တော့မှ shared cert မသုံးပါနှင့်)။
+   - Kubernetes API Server သည် CRL revocation မလုပ်နိုင်၍ **short-lived certificates + automated rotation + RBAC removal** ကို စံထားပါ။
+4. **External Boundary Hygiene:**
+   - Ingress တွင် **Termination + mTLS Re-Encryption** (သို့မဟုတ် untrusted multitenant အတွက် **TLS Passthrough**) သုံးပါ။
+   - Outbound data exfiltration ကာကွယ်ရန် **default-deny egress** + **Egress Gateway** + **Hubble/Kiali network observability** ကို အမြဲဖွင့်ထားပြီး၊ Chapter 14 တွင် ထို private keys နှင့် credentials များကို container ထဲ လုံခြုံစွာ ပေးသွင်းနည်း (Passing Secrets to Containers) ကို ဆက်လက်လေ့လာပါမည်။

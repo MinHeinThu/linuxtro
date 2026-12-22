@@ -1,0 +1,50 @@
+{
+  "id": "doc-m13",
+  "code": "D.13",
+  "level": "Advanced",
+  "titleEn": "Securely Connecting Components",
+  "titleMy": "TLS/mTLS, X.509, Zero-Trust နှင့် SPIFFE Identity",
+  "summaryMy": "Distributed cloud-native containers များကြားနှင့် external ingress/egress လမ်းကြောင်းများတစ်လျှောက် Man-in-the-Middle (MITM) နှင့် impersonation တိုက်ခိုက်မှုများကို ကာကွယ်ရန် X.509 certificates (SANs), asymmetric public/private key pairs, private Certificate Authorities (CA), TLS 1.3 နှင့် Mutual TLS (mTLS), WireGuard/IPsec transparent node encryption, certificate revocation နှင့် Kubernetes ၏ CRL ကန့်သတ်ချက်၊ sidecar vs sidecarless service meshes, SPIFFE/SPIRE automated workload identity (SVID) နှင့် ingress/egress security တို့ကို *Container Security* Chapter 13 အတိုင်း လက်တွေ့တည်ဆောက် လေ့လာမည်။",
+  "deepDiveMy": [
+    "**X.509 Certificates, Asymmetric Keys, Private CAs & CSRs (13.1):** လုံခြုံသော ချိတ်ဆက်မှုတွင် Authentication (identity စစ်ဆေးခြင်း) နှင့် Encryption (traffic ဝှက်ထားခြင်း) နှစ်ပိုင်းစလုံး လိုအပ်သည်။ X.509 certificate ထဲတွင် Subject Alternative Names (SANs), public key, issuing CA နှင့် expiry date ပါဝင်ပြီး၊ private key မှ public key ကို တွက်ထုတ်၍ CSR (Certificate Signing Request) ဖြင့် CA ထံမှ လက်မှတ်ရယူကာ self-signed root CA အထိ trust chain တည်ဆောက်သည်။",
+    "**TLS 1.3 Handshake, Mutual TLS (mTLS) & Skip-Verify Danger (13.2):** TLS handshake တွင် client က server certificate ကို trusted CA နှင့် SAN ဖြင့် စစ်ဆေးပြီးနောက် asymmetric key exchange မှတစ်ဆင့် မြန်ဆန်သော ephemeral symmetric session key ညှိနှိုင်းသည်။ Service-to-service တွင် server ကပါ client certificate ကို ပြန်စစ်သော Mutual TLS (mTLS) ကို သုံးရပြီး `skip-verify` (`curl -k`, `InsecureSkipVerify: true`) သည် authentication ကို ဖြုတ်ပစ်သဖြင့် production တွင် လုံးဝမသုံးရပါ။",
+    "**Zero-Trust Networking with WireGuard & IPsec (13.3):** Zero-trust networking သည် internal cluster traffic ကိုပါ untrusted ဟု သတ်မှတ်၍ encrypt လုပ်သည်။ WireGuard သည် kernel `wg0` interface + UDP port `51820` + cryptokey routing (`AllowedIPs`) ဖြင့် ရိုးရှင်းမြန်ဆန်သော်လည်း natively FIPS-compliant မဟုတ်ပါ။ IPsec သည် existing interface ပေါ်တွင် Security Association (SA) နှင့် Transport/Tunnel modes ဖြင့် FIPS compliance ကိုက်ညီပြီး၊ Cilium/Calico CNI များက node-to-node transparent encryption ပေးနိုင်သော်လည်း untrusted multitenant workloads များအတွက် per-workload mTLS ထပ်လိုသည်။",
+    "**Certificate Revocation, Shared Identity Risk & Kubernetes Rotation (13.4):** Private key ပေါက်ကြားလျှင် expiry မစောင့်ဘဲ CRL (Certificate Revocation List) ဖြင့် ချက်ချင်း ပယ်ဖျက်နိုင်ရန် workload တစ်ခုစီအတွက် သီးခြား identity/certificate ထားရမည်။ Kubernetes API server သည် client certificate revocation (CRL) ကို support မလုပ်သဖြင့် short-lived certificates + automated rotation နှင့် RBAC removal ကို တွဲဖက်အသုံးပြုရသည်။",
+    "**Sidecar vs Sidecarless Service Meshes & SPIFFE/SPIRE SVID (13.5):** Per-pod sidecar proxies များသည် scale ကြီးလာချိန်တွင် memory/CPU overhead, extra network hops နှင့် pod-restart upgrade coupling ဖြစ်စေသဖြင့် Cilium နှင့် Istio Ambient Mode ကဲ့သို့ sidecarless architectures သို့ ကူးပြောင်းနေကြသည်။ SPIFFE/SPIRE သည် local Unix socket Workload API မှတစ်ဆင့် process/cgroup/K8s metadata ကို attest လုပ်ပြီး IP address နှင့် မသက်ဆိုင်သော short-lived X.509-SVID (`spiffe://<trust-domain>/<path>`) များကို အလိုအလျောက် ထုတ်ပေး rotate လုပ်သည်။",
+    "**External Ingress TLS Patterns, Egress Gateways & Observability (13.6):** Ingress layer တွင် (1) TLS Termination (node WireGuard/IPsec ရှိမှသာ ဘေးကင်း), (2) TLS Passthrough (untrusted multitenant workloads အတွက် end-to-end), (3) Termination + mTLS Re-Encryption ၃ မျိုးထဲမှ ရွေးချယ်ရသည်။ Outbound data exfiltration ကာကွယ်ရန် default-deny egress + Egress Gateway (predictable static IP) နှင့် Cilium Hubble / Istio Kiali ကဲ့သို့ network observability ကို တွဲဖက်အသုံးပြုရသည်။"
+  ],
+  "commands": [
+    {
+      "cmd": "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ca.key -out ca.crt -days 30 -subj '/CN=Internal Root CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign'",
+      "noteMy": "ECDSA P-256 ဖြင့် local private Root CA key (`chmod 0600`) နှင့် self-signed CA certificate ဖန်တီးခြင်း"
+    },
+    {
+      "cmd": "openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 7 -extfile server.ext",
+      "noteMy": "Legacy CN တစ်ခုတည်းမဟုတ်ဘဲ explicit `subjectAltName` (DNS/IP/SPIFFE URI) နှင့် `extendedKeyUsage` ပါသော short-lived X.509 cert sign လုပ်ခြင်း"
+    },
+    {
+      "cmd": "openssl x509 -in server.crt -noout -subject -issuer -dates -ext subjectAltName,extendedKeyUsage && openssl verify -CAfile ca.crt server.crt",
+      "noteMy": "Certificate ၏ subject, issuer, validity dates, SAN/EKU extensions နှင့် CA trust chain ကို စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "openssl s_client -connect 127.0.0.1:8443 -servername payments.internal -CAfile ca.crt -cert client.crt -key client.key -verify_return_error -tls1_3",
+      "noteMy": "TLS 1.3 Mutual TLS (mTLS) handshake, SNI, server cert chain နှင့် client cert authentication ကို fail-closed စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "openssl ca -batch -config ca.cnf -revoke client.crt && openssl ca -config ca.cnf -gencrl -out ca.crl && openssl verify -CAfile ca.crt -CRLfile ca.crl -crl_check client.crt",
+      "noteMy": "Compromised certificate ကို revoke လုပ်၍ CRL ထုတ်ပြီး `error 23: certificate revoked` ဖြင့် ပိတ်ဆို့ကြောင်း အတည်ပြုခြင်း"
+    },
+    {
+      "cmd": "wg show && ip -d link show type wireguard && ip xfrm state",
+      "noteMy": "Rocky Linux 9/10 host ပေါ်တွင် WireGuard peer/AllowedIPs နှင့် IPsec Security Association (SA) များကို စစ်ဆေးခြင်း"
+    }
+  ],
+  "beyondMy": "Security Evidence Contract (D.13): Zero-Trust container networking တွင် encryption တစ်ခုတည်းမလုံလောက်ဘဲ cryptographic identity authentication (mTLS / SPIFFE SVID) ပါတွဲဖက်မှသာ MITM နှင့် lateral impersonation ကို တားဆီးနိုင်သည်။ `skip-verify` ပိတ်ခြင်း၊ TLS 1.3 + explicit SANs သုံးခြင်း၊ private keys ကို `0600` ကာကွယ်ခြင်းနှင့် static 1-year certs အစား short-lived automated rotation ကို မဖြစ်မနေ ကျင့်သုံးပြီး lab စမ်းသပ်မှုအားလုံးကို `/var/tmp/lt_docker_d13_*` sandbox အတွင်းသာ ပြုလုပ်ပါ။",
+  "keyPointsMy": [
+    "Every TLS endpoint requires exactly three artifacts: a secret private key (`chmod 0600`, never shared or baked into images), its own X.509 certificate with explicit SANs (`DNS`/`IP`/`URI`), and a trusted CA bundle to validate peers.",
+    "Never use `skip-verify` (`curl -k`, `InsecureSkipVerify: true`) or legacy TLS 1.0/1.1 in production: encryption without CA and SAN verification leaves connections wide open to Man-in-the-Middle impersonation.",
+    "WireGuard (fast UDP `wg0`, non-FIPS) and IPsec (SA + Transport/Tunnel modes, FIPS-compliant) provide transparent node-to-node Zero-Trust encryption via CNIs like Cilium/Calico, but untrusted multitenant workloads still require per-workload mTLS.",
+    "Never share a single certificate across multiple workloads, and remember Kubernetes does not support client certificate revocation (CRL)—enforce short-lived certificates with automated rotation (e.g., SPIFFE/SPIRE X.509-SVIDs) and RBAC controls.",
+    "Choose Ingress TLS Termination (only over encrypted internal networks), TLS Passthrough (multitenant end-to-end), or Termination + mTLS Re-Encryption deliberately, and lock down outbound container traffic with default-deny egress policies, egress gateways, and observability (Hubble/Kiali)."
+  ]
+}
