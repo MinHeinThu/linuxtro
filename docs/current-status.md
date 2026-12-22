@@ -8,7 +8,8 @@
 |---|---|---|---|
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
-| Docker, CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
+| Docker | **legacy, in progress** | 3/17 (D.0–D.2 done) | 2-milestone exams (pending rebuild) |
+| CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
 
@@ -37,9 +38,16 @@
 - GFM tables fixed — commits `9b935ef`, `ea26975`
 - Git install/identity preflight (`G.1.0`, `LG.0`) — commit `3aa94d3`
 
+## Recent Docker work
+
+- Blueprint & manifest (`D.0`–`D.16`, *Container Security* 2nd Ed.) — commit `0e90ae2`
+- D.0 Container Lab Orientation & Core Docker/Podman CLI — ✅ commit `a4deda8` (1,906 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 6 quizzes; wired into `dockerCourse.tsx` + 13 concepts registered in `concepts.ts`)
+- D.1 Container Security Threats — ✅ commit `3365c65` (3,197 words, 7 H3, 9 tooltips, 3 labs / 6 steps, 7 quizzes)
+- D.2 Linux System Calls, Permissions, and Capabilities — ✅ commit `f05734f` (2,293 words, 6 H3, 7 tooltips, 3 labs / 6 steps, 6 quizzes)
+
 ## Next step
 
-**03. Docker** — run `scripts/workflows/course-batch.py` (`docs/blueprints/docker.md` + 3–4 chapters per parallel batch with 2-Part Practical Labs & Security-by-Default).
+**03. Docker** — next parallel batch `D.3`–`D.5` (Control Groups, Container Isolation / Namespaces, Virtual Machines) via `scripts/workflows/course-batch.py`.
 
 ## Open issues
 
