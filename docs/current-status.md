@@ -8,7 +8,7 @@
 |---|---|---|---|
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
-| Docker | **legacy, in progress** | 6/17 (D.0–D.5 done) | 2-milestone exams (pending rebuild) |
+| Docker | **legacy, in progress** | 9/17 (D.0–D.8 done) | 2-milestone exams (pending rebuild) |
 | CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -47,10 +47,13 @@
 - D.3 Control Groups — ✅ commit `f59f4fa` (2,493 words, 6 H3, 6 tooltips, 3 labs / 6 steps, 7 quizzes; 13 concepts for D.3–D.5 registered in `concepts.ts`)
 - D.4 Container Isolation — ✅ commit `707d5c4` (2,899 words, 8 H3, 9 tooltips, 3 labs / 6 steps, 7 quizzes)
 - D.5 Virtual Machines — ✅ commit `867ea96` (2,726 words, 6 H3, 7 tooltips, 3 labs / 6 steps, 6 quizzes)
+- D.6 Container Images — ✅ commit `842b902` (2,756 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 8 quizzes; 14 concepts for D.6–D.8 registered in `concepts.ts`)
+- D.7 Supply Chain Security — ✅ commit `1551b4b` (2,824 words, 8 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes)
+- D.8 Software Vulnerabilities in Images — ✅ commit `52591ed` (3,410 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 8 quizzes)
 
 ## Next step
 
-**03. Docker** — next parallel batch `D.6`–`D.8` (Container Images, Supply Chain Security, Software Vulnerabilities in Images — Intermediate band) via `scripts/workflows/course-batch.py`.
+**03. Docker** — next parallel batch `D.9`–`D.11` (Infrastructure as Code, Compose & GitOps; Strengthening Container Isolation; Breaking Container Isolation — Intermediate band) via `scripts/workflows/course-batch.py`.
 
 ## Open issues
 
