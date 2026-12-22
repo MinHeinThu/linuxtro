@@ -8,7 +8,7 @@
 |---|---|---|---|
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
-| Docker | **legacy, in progress** | 12/17 (D.0–D.11 done) | 2-milestone exams (pending rebuild) |
+| Docker | **legacy, in progress** | 15/17 (D.0–D.14 done) | 2-milestone exams (pending rebuild) |
 | CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -53,10 +53,13 @@
 - D.9 Infrastructure as Code, Compose & GitOps — ✅ commit `2d6bcb6` (3,349 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 7 quizzes; 16 concepts for D.9–D.11 registered in `concepts.ts`)
 - D.10 Strengthening Container Isolation — ✅ commit `b8937b7` (3,436 words, 7 H3, 10 tooltips, 3 labs / 6 steps, 8 quizzes)
 - D.11 Breaking Container Isolation — ✅ commit `231e742` (3,068 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 8 quizzes; `m09`–`m11` wired into `dockerCourse.tsx`)
+- D.12 Container Network Security — ✅ commit `3c0158e` (3,231 words, 7 H3, 6 tooltips, 3 labs / 8 steps, 8 quizzes; 16 concepts for D.12–D.14 registered in `concepts.ts`)
+- D.13 Securely Connecting Components — ✅ commit `14d1bdf` (3,512 words, 8 H3, 8 tooltips, 3 labs / 8 steps, 9 quizzes)
+- D.14 Passing Secrets to Containers — ✅ commit `72ed6cb` (4,029 words, 8 H3, 8 tooltips, 3 labs / 8 steps, 10 quizzes; `m12`–`m14` wired into `dockerCourse.tsx`)
 
 ## Next step
 
-**03. Docker** — next parallel batch `D.12`–`D.14` (Container Network Security; Securely Connecting Components; Passing Secrets to Containers — Advanced band) via `scripts/workflows/course-batch.py`.
+**03. Docker** — final parallel batch `D.15`–`D.16` (Container Runtime Protection; Containers and the OWASP Top 10 — Advanced band) via `scripts/workflows/course-batch.py`, then rebuild the 3 Docker practical exams to ≥3 milestones and flip `src/curriculum/docker.json` to `migrated`.
 
 ## Open issues
 
