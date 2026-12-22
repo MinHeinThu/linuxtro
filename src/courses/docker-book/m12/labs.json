@@ -1,0 +1,350 @@
+[
+  {
+    "id": "doc-d12-lab1",
+    "titleMy": "Part 1 (Guided Build): Multi-Tier Microsegmented Network, Kubernetes NetworkPolicy Suite နှင့် Fail-Closed Network Auditor တည်ဆောက်စမ်းသပ်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် Platform Security Engineer အဖြစ် e-commerce container stack (`edge-proxy`, `search-api`, `payment-api`, `product-db`, `payment-db`) အတွက် flat bridge lateral movement နှင့် unrestricted egress ကို ပိတ်ဆို့မည့် microsegmentation နှင့် network policy validation pipeline ကို `/var/tmp/lt_docker_d12_build` sandbox ထဲတွင် အဆင့် ၄ ဆင့်ဖြင့် ကိုယ်တိုင်တည်ဆောက်ရမည်—(1) `--internal` DB tiers နှင့် `127.0.0.1` loopback port publishing ပါဝင်သော 2-tier Compose + L3/L4 reachability simulator တည်ဆောက်စမ်းသပ်ခြင်း၊ (2) Kubernetes Default-Deny Ingress/Egress + CoreDNS port 53 + label/port-scoped DB `NetworkPolicy` နှင့် L7 Envoy `CiliumNetworkPolicy` suite ရေးသားစစ်ဆေးခြင်း၊ (3) fail-closed `netsec-policy-gate.py` auditor တည်ဆောက်၍ insecure stack ပေါ်တွင် negative test (exit code 1) နှင့် hardened stack ပေါ်တွင် positive test (exit code 0) အတည်ပြုခြင်း၊ (4) Rocky Linux 9/10 `nftables` default-drop container forward policy + `169.254.169.254` IMDS egress block ruleset စစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ခြင်း။",
+    "sectionRefs": ["D.12.1", "D.12.2", "D.12.3", "D.12.4", "D.12.6", "D.12.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d12-lab1-s1",
+        "titleMy": "Step 1: Segmented Multi-Tier Container Topology (`--internal` DB Networks) ဖန်တီးပြီး L3/L4 Reachability စမ်းသပ်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d12_build && mkdir -p /var/tmp/lt_docker_d12_build && echo SETUP_OK",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d12_build/topology.json\n{\n  \"networks\": {\n    \"dmz_net\": {\"driver\": \"bridge\", \"internal\": false, \"icc\": false},\n    \"product_db_internal\": {\"driver\": \"bridge\", \"internal\": true, \"icc\": true},\n    \"payment_db_internal\": {\"driver\": \"bridge\", \"internal\": true, \"icc\": true}\n  },\n  \"workloads\": {\n    \"search-api\": {\"networks\": [\"dmz_net\", \"product_db_internal\"], \"ports\": [\"127.0.0.1:8080:8080\"], \"cap_drop\": [\"ALL\"], \"cap_add\": []},\n    \"product-db\": {\"networks\": [\"product_db_internal\"], \"ports\": [], \"cap_drop\": [\"ALL\"], \"cap_add\": []},\n    \"payment-api\": {\"networks\": [\"dmz_net\", \"payment_db_internal\"], \"ports\": [\"127.0.0.1:8443:8443\"], \"cap_drop\": [\"ALL\"], \"cap_add\": []},\n    \"payment-db\": {\"networks\": [\"payment_db_internal\"], \"ports\": [], \"cap_drop\": [\"ALL\"], \"cap_add\": []}\n  }\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d12_build/simulate-reachability.py\n#!/usr/bin/env python3\nimport json\ntopo = json.load(open('/var/tmp/lt_docker_d12_build/topology.json'))\nnets = topo['networks']\nwls = topo['workloads']\n\ndef check_path(src, dst):\n    if dst == 'internet':\n        has_egress = any(not nets[n]['internal'] for n in wls[src]['networks'])\n        return 'ALLOW_EGRESS' if has_egress else 'DROP_INTERNAL_ONLY'\n    shared = set(wls[src]['networks']) & set(wls[dst]['networks'])\n    allowed_nets = [n for n in shared if nets[n]['icc']]\n    return f'ALLOW_VIA({allowed_nets[0]})' if allowed_nets else 'DROP_NO_SHARED_ROUTE'\n\nfor s, d in [('search-api', 'product-db'), ('search-api', 'payment-db'), ('search-api', 'payment-api'), ('product-db', 'internet')]:\n    print(f'{s} -> {d}: {check_path(s, d)}')\nEOF\nchmod +x /var/tmp/lt_docker_d12_build/simulate-reachability.py\n/var/tmp/lt_docker_d12_build/simulate-reachability.py",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Real Podman host ပေါ်တွင် `podman network create --internal product_db_internal` နှင့် `podman network create --opt isolate=true dmz_net` ဖြင့် တိုက်ရိုက်တည်ဆောက်နိုင်သည်။",
+        "predictPromptMy": "`dmz_net` (`icc: false`) နှင့် သီးခြား `product_db_internal` / `payment_db_internal` (`internal: true`) ခွဲထားသော topology တွင် `search-api -> product-db`, `search-api -> payment-db`, `search-api -> payment-api`, နှင့် `product-db -> internet` ၄ လမ်းကြောင်း၏ ရလဒ်များ မည်သို့ ဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "search-api -> product-db: ALLOW_VIA(product_db_internal)",
+            "hintMy": "`search-api` သည် `product_db_internal` မှတစ်ဆင့် `product-db` ကို ဆက်သွယ်နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "search-api -> payment-db: DROP_NO_SHARED_ROUTE",
+            "hintMy": "`search-api` သည် `payment-db` နှင့် shared network မရှိသဖြင့် `DROP_NO_SHARED_ROUTE` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "search-api -> payment-api: DROP_NO_SHARED_ROUTE",
+            "hintMy": "`dmz_net` တွင် `icc: false` (`isolate=true`) ပိတ်ထားသဖြင့် `search-api -> payment-api` lateral traffic ပိတ်နေရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "product-db -> internet: DROP_INTERNAL_ONLY",
+            "hintMy": "`product-db` သည် `--internal` network ပေါ်တွင်သာ ရှိသဖြင့် internet egress ပိတ်နေရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:search-api -> product-db: ALLOW_VIA(product_db_internal);contains:search-api -> payment-db: DROP_NO_SHARED_ROUTE;contains:product-db -> internet: DROP_INTERNAL_ONLY;exitCode:0",
+          "failHintMy": "`setup` command ကို အရင် run ပြီး `topology.json` နှင့် `simulate-reachability.py` ကို ဖန်တီးစမ်းသပ်ပါ။",
+          "passTraceMy": "Microsegmented multi-tier topology တွင် approved `search-api -> product-db` တစ်ခုတည်းသာ ပွင့်ပြီး `payment-db`, sibling `payment-api`, နှင့် DB internet egress အားလုံး ပိတ်ဆို့နိုင်ပြီ။"
+        },
+        "traceId": "trace-d12-lab1-s1",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d12_build/topology.json` ကို Step 3 တွင် တည်ဆောက်မည့် `netsec-policy-gate.py` auditor ၏ hardened input bundle အဖြစ် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Multi-tier internal bridge & ICC isolation simulator)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d12-lab1-s2",
+        "titleMy": "Step 2: Kubernetes Default-Deny Ingress/Egress, DNS Port 53 နှင့် L7 CiliumNetworkPolicy Suite ရေးသားစစ်ဆေးခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d12_build/netpol-suite.json\n{\n  \"namespace\": \"shop-prod\",\n  \"policies\": [\n    {\n      \"kind\": \"NetworkPolicy\",\n      \"name\": \"default-deny-all\",\n      \"podSelector\": {},\n      \"policyTypes\": [\"Ingress\", \"Egress\"]\n    },\n    {\n      \"kind\": \"NetworkPolicy\",\n      \"name\": \"allow-coredns-egress\",\n      \"podSelector\": {},\n      \"policyTypes\": [\"Egress\"],\n      \"egress\": [{\"toNamespace\": \"kube-system\", \"toPodLabel\": \"k8s-app=kube-dns\", \"ports\": [{\"protocol\": \"UDP\", \"port\": 53}, {\"protocol\": \"TCP\", \"port\": 53}]}]\n    },\n    {\n      \"kind\": \"NetworkPolicy\",\n      \"name\": \"allow-search-to-product-db\",\n      \"podSelector\": {\"app\": \"product-db\"},\n      \"policyTypes\": [\"Ingress\"],\n      \"ingress\": [{\"fromPodLabel\": \"app=product-search\", \"ports\": [{\"protocol\": \"TCP\", \"port\": 5432}]}]\n    },\n    {\n      \"kind\": \"CiliumNetworkPolicy\",\n      \"name\": \"mutual-auth-echo-l7\",\n      \"endpointSelector\": {\"app\": \"echo\"},\n      \"ingress\": [{\"fromPodLabel\": \"app=pod-worker\", \"authentication\": \"required\", \"port\": 3000, \"protocol\": \"TCP\", \"httpRules\": [{\"method\": \"GET\", \"path\": \"/headers\"}]}]\n    }\n  ]\n}\nEOF\npython3 -c \"import json; d=json.load(open('/var/tmp/lt_docker_d12_build/netpol-suite.json')); ps={p['name']:p for p in d['policies']}; assert set(ps['default-deny-all']['policyTypes'])=={'Ingress','Egress'} and ps['default-deny-all']['podSelector']=={}; dns_ports={(x['protocol'],x['port']) for x in ps['allow-coredns-egress']['egress'][0]['ports']}; assert ('UDP',53) in dns_ports and ('TCP',53) in dns_ports; db_ing=ps['allow-search-to-product-db']['ingress'][0]; assert db_ing['fromPodLabel']=='app=product-search' and db_ing['ports'][0]['port']==5432; l7=ps['mutual-auth-echo-l7']['ingress'][0]; assert l7['authentication']=='required' and l7['httpRules'][0]=={'method':'GET','path':'/headers'}; print('NETPOL_SUITE_VALID=DENY_ALL_DNS53_DB5432_L7GET')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Default-Deny Ingress + Egress (`podSelector: {}`) ချမှတ်ထားသော `shop-prod` namespace တွင် CoreDNS UDP/TCP port 53 egress, `product-search -> product-db:5432` L3/L4 rule, နှင့် `CiliumNetworkPolicy` L7 `GET /headers` + `authentication: required` တို့ ပြည့်စုံစွာ ပါဝင်ကြောင်း စစ်ဆေးလျှင် ဘာ output ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NETPOL_SUITE_VALID=DENY_ALL_DNS53_DB5432_L7GET",
+            "hintMy": "Policy ၄ ခုလုံး၏ assertions များ အောင်မြင်၍ `NETPOL_SUITE_VALID=DENY_ALL_DNS53_DB5432_L7GET` ပြရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NETPOL_SUITE_VALID=DENY_ALL_DNS53_DB5432_L7GET;exitCode:0",
+          "failHintMy": "`netpol-suite.json` ထဲတွင် Default-Deny Ingress+Egress, DNS UDP/TCP 53, DB TCP 5432 နှင့် L7 `GET /headers` + `authentication: required` မှန်ကန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Defense-in-depth NetworkPolicy suite (L3/L4 Default-Deny + DNS 53 + Scoped DB 5432 + L7 Envoy GET + mTLS) တည်ဆောက်အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace-d12-lab1-s2",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`netpol-suite.json` ကို Step 3 ၏ fail-closed `netsec-policy-gate.py` auditor တွင် positive compliance test input အဖြစ် ချိတ်ဆက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Kubernetes & Cilium L3/L4/L7 NetworkPolicy suite validation)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d12-lab1-s3",
+        "titleMy": "Step 3 (Security Hardening): Fail-Closed `netsec-policy-gate.py` Auditor တည်ဆောက်၍ Negative & Positive Test စမ်းသပ်ခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d12_build/netsec-policy-gate.py\n#!/usr/bin/env python3\nimport json, sys\n\nbundle = json.load(open(sys.argv[1]))\nerrs = []\n\nfor name, w in bundle.get('workloads', {}).items():\n    for p in w.get('ports', []):\n        if not str(p).startswith('127.0.0.1:'):\n            errs.append(f'PUBLIC_PORT_BYPASS:{name}:{p}')\n    caps = set(w.get('cap_add', []))\n    if caps & {'NET_ADMIN', 'NET_RAW'}:\n        errs.append(f'SIDECAR_NET_CAP_RISK:{name}')\n    if 'db' in name:\n        nets = bundle.get('networks', {})\n        if any(not nets.get(n, {}).get('internal', False) for n in w.get('networks', [])):\n            errs.append(f'DB_NOT_INTERNAL:{name}')\n\ncni = bundle.get('cni', {})\nif not cni.get('enforcesNetworkPolicy', False):\n    errs.append('CNI_SILENT_NETPOL_NOOP')\n\npols = bundle.get('policies', [])\nhas_deny_all = any(p.get('podSelector') == {} and {'Ingress', 'Egress'}.issubset(set(p.get('policyTypes', []))) for p in pols)\nif not has_deny_all:\n    errs.append('MISSING_DEFAULT_DENY_INGRESS_EGRESS')\n\nif errs:\n    print('NETSEC_GATE_BLOCKED=' + ','.join(errs))\n    sys.exit(1)\nprint('NETSEC_GATE_PASS=ALL_CONTROLS_COMPLIANT')\nEOF\nchmod +x /var/tmp/lt_docker_d12_build/netsec-policy-gate.py\ncat <<'EOF' > /var/tmp/lt_docker_d12_build/insecure-bundle.json\n{\n  \"networks\": {\"default_bridge\": {\"driver\": \"bridge\", \"internal\": false, \"icc\": true}},\n  \"workloads\": {\n    \"web-app\": {\"networks\": [\"default_bridge\"], \"ports\": [\"0.0.0.0:8080:80\"], \"cap_add\": [\"NET_ADMIN\"]},\n    \"payment-db\": {\"networks\": [\"default_bridge\"], \"ports\": [\"5432:5432\"], \"cap_add\": []}\n  },\n  \"cni\": {\"name\": \"flannel-basic\", \"enforcesNetworkPolicy\": false},\n  \"policies\": [{\"name\": \"only-ingress\", \"podSelector\": {}, \"policyTypes\": [\"Ingress\"]}]\n}\nEOF\npython3 -c \"import json; t=json.load(open('/var/tmp/lt_docker_d12_build/topology.json')); n=json.load(open('/var/tmp/lt_docker_d12_build/netpol-suite.json')); h={'networks':t['networks'],'workloads':t['workloads'],'cni':{'name':'cilium-ebpf','enforcesNetworkPolicy':True},'policies':n['policies']}; json.dump(h, open('/var/tmp/lt_docker_d12_build/hardened-bundle.json','w'), indent=2)\"\nset +e; NEG_OUT=$(/var/tmp/lt_docker_d12_build/netsec-policy-gate.py /var/tmp/lt_docker_d12_build/insecure-bundle.json); NEG_RC=$?; set -e\necho \"$NEG_OUT NEGATIVE_TEST_EXIT=$NEG_RC\"\n/var/tmp/lt_docker_d12_build/netsec-policy-gate.py /var/tmp/lt_docker_d12_build/hardened-bundle.json",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`insecure-bundle.json` (0.0.0.0 port, `NET_ADMIN`, non-internal DB, non-enforcing CNI, missing Egress deny) နှင့် Step 1+2 မှ ပေါင်းစပ်ထားသော `hardened-bundle.json` တို့အပေါ် `netsec-policy-gate.py` run လိုက်လျှင် မည်သည့် output နှင့် exit codes များ ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PUBLIC_PORT_BYPASS:web-app:0.0.0.0:8080:80",
+            "hintMy": "`0.0.0.0` port binding violation ကို ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SIDECAR_NET_CAP_RISK:web-app",
+            "hintMy": "`NET_ADMIN` capability risk ကို ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CNI_SILENT_NETPOL_NOOP",
+            "hintMy": "Non-enforcing CNI silent ignore violation ကို ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEGATIVE_TEST_EXIT=1",
+            "hintMy": "Fail-closed auditor သည် insecure bundle ကို exit code `1` ဖြင့် block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NETSEC_GATE_PASS=ALL_CONTROLS_COMPLIANT",
+            "hintMy": "Hardened bundle သည် gate ကို PASS (exit code 0) ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:PUBLIC_PORT_BYPASS:web-app:0.0.0.0:8080:80;contains:CNI_SILENT_NETPOL_NOOP;contains:NEGATIVE_TEST_EXIT=1;contains:NETSEC_GATE_PASS=ALL_CONTROLS_COMPLIANT;exitCode:0",
+          "failHintMy": "Step 1 နှင့် Step 2 ဖိုင်များ ရှိကြောင်း စစ်ဆေးပြီး `netsec-policy-gate.py` ကို `chmod +x` ဖြင့် run ပါ။",
+          "passTraceMy": "Fail-closed network security gate သည် 5-vector insecure bundle ကို exit 1 ဖြင့် ပိတ်ချနိုင်ပြီး hardened microsegmented bundle ကို exit 0 ဖြင့် အတည်ပြုနိုင်ပြီ။"
+        },
+        "traceId": "trace-d12-lab1-s3",
+        "animation": {
+          "scene": "NetnsTopology",
+          "phases": ["shell-parse", "kernel-path", "state-diff", "evidence"]
+        },
+        "breakItMy": "`enforcesNetworkPolicy` စစ်ဆေးမှု မပါပါက Flannel-basic ကဲ့သို့ non-enforcing CNI cluster ပေါ်တွင် `NetworkPolicy` YAML များ deploy ဖြစ်သွားပြီး traffic အားလုံး silent open ဖြစ်နေမည်။",
+        "stateCarryOverMy": "Step 4 တွင် Rocky Linux 9/10 `nftables` default-drop container filter ruleset နှင့် IMDS (`169.254.169.254`) egress block ကို စစ်ဆေးပြီး sandbox ကို teardown လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Fail-closed container network security gate negative/positive tests)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d12-lab1-s4",
+        "titleMy": "Step 4: Rocky Linux 9/10 `nftables` Default-Drop Forward Ruleset & IMDS Egress Block စစ်ဆေးခြင်း + Clean Teardown",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d12_build/nft-container-policy.conf\ntable inet lt_container_filter {\n    chain forward {\n        type filter hook forward priority 0; policy drop;\n        ct state established,related accept\n        ip daddr 169.254.169.254 counter drop comment \"block-cloud-imds-ssrf\"\n        ip saddr 10.89.1.0/24 ip daddr 10.89.2.10 tcp dport 5432 accept comment \"allow-search-to-product-db\"\n        ip saddr 10.89.1.0/24 ip daddr 10.89.3.0/24 counter drop comment \"deny-search-to-payment-tier\"\n        counter log prefix \"LT_NETSEC_DROP: \" drop\n    }\n}\nEOF\npython3 -c \"txt=open('/var/tmp/lt_docker_d12_build/nft-container-policy.conf').read(); assert 'table inet lt_container_filter' in txt and 'policy drop;' in txt and 'ip daddr 169.254.169.254 counter drop' in txt and 'tcp dport 5432 accept' in txt and 'log prefix' in txt; print('NFTABLES_POLICY_OK=DEFAULT_DROP_IMDS_BLOCKED_LOGGED')\"\nrm -rf /var/tmp/lt_docker_d12_build && test ! -d /var/tmp/lt_docker_d12_build && echo TEARDOWN_CLEAN",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Rocky Linux 9/10 `nftables` `table inet lt_container_filter` ruleset တွင် `policy drop;`, `169.254.169.254` IMDS drop, `tcp dport 5432 accept` နှင့် forensic `log prefix` ပါဝင်ကြောင်း စစ်ဆေးပြီး teardown လုပ်လျှင် ဘာရလဒ် ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NFTABLES_POLICY_OK=DEFAULT_DROP_IMDS_BLOCKED_LOGGED",
+            "hintMy": "`nftables` policy assertions အားလုံး အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "Sandbox `/var/tmp/lt_docker_d12_build` ကို အကြွင်းအကျန်မရှိ ဖျက်သိမ်းရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NFTABLES_POLICY_OK=DEFAULT_DROP_IMDS_BLOCKED_LOGGED;contains:TEARDOWN_CLEAN;exitCode:0",
+          "failHintMy": "`nft-container-policy.conf` syntax နှင့် `rm -rf /var/tmp/lt_docker_d12_build` teardown ကို စစ်ဆေးပါ။",
+          "passTraceMy": "End-to-end microsegmented topology, K8s/Cilium policy suite, fail-closed auditor, Rocky `nftables` default-drop ruleset နှင့် clean teardown အောင်မြင်စွာ ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d12-lab1-s4",
+        "animation": {
+          "scene": "NetworkStack2D",
+          "phases": ["shell-parse", "kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d12_build"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (nftables default-drop forward policy validation + clean teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d12-lab2",
+    "titleMy": "Part 2 (Incident #1): Flat Bridge Lateral Movement, `0.0.0.0` Firewall Bypass & Sidecar `CAP_NET_ADMIN` Escape ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D12-501:** Production security penetration test တွင် `/var/tmp/lt_docker_d12_inc1/` ထဲရှိ Docker/Podman e-commerce deployment bundle ၌ Critical Network Security faults ၃ ခု တွေ့ရှိခဲ့သည်—(1) `compose.yaml` တွင် `payment-db` ကို `0.0.0.0:5432:5432` နှင့် `search-api` ကို `8080:80` (public `0.0.0.0` bind — host `firewalld` INPUT rules ကို bypass လုပ်နေခြင်း) ဖွင့်ထားခြင်း၊ (2) `search-api` နှင့် `payment-db` နှစ်ခုလုံးကို `enable_icc: true` ဖြစ်သော flat `default_bridge` တစ်ခုတည်းပေါ် တင်ထား၍ compromised `search-api` မှ `payment-db` ဆီ တိုက်ရိုက် lateral movement လုပ်နိုင်နေခြင်း၊ (3) `network-audit.json` ရှိ sidecar-injected `search-api` container တွင် `cap_add: [\"NET_ADMIN\", \"NET_RAW\"]` ပေးထားသဖြင့် shared Pod/service network namespace ထဲမှ sidecar redirect rules ကို ဖျက်ချ၍ mTLS/L7 proxy ကို bypass လုပ်နိုင်နေခြင်း။ Reference fix ကို မကြည့်ဘဲ ဖိုင် ၂ ခုလုံးကို remediate လုပ်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.12.1", "D.12.3", "D.12.5", "D.12.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d12-lab2-s1",
+        "titleMy": "Step 1 (Incident #INC-D12-501): `compose.yaml` နှင့် `network-audit.json` ထဲမှ 3-Fault Network Exposure များ ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d12_inc1 && mkdir -p /var/tmp/lt_docker_d12_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d12_inc1/compose.yaml\nservices:\n  search-api:\n    image: registry.example.internal/search-api@sha256:9f86d081884c\n    ports:\n      - \"8080:80\"\n    cap_add:\n      - NET_ADMIN\n      - NET_RAW\n    networks:\n      - default_bridge\n  payment-db:\n    image: registry.example.internal/postgres@sha256:4c8e9a1b2c3d\n    ports:\n      - \"0.0.0.0:5432:5432\"\n    networks:\n      - default_bridge\nnetworks:\n  default_bridge:\n    driver: bridge\n    internal: false\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d12_inc1/network-audit.json\n{\n  \"networks\": {\n    \"default_bridge\": {\"internal\": false, \"enable_icc\": true}\n  },\n  \"services\": {\n    \"search-api\": {\"networks\": [\"default_bridge\"], \"ports\": [\"0.0.0.0:8080:80\"], \"cap_drop\": [], \"cap_add\": [\"NET_ADMIN\", \"NET_RAW\"]},\n    \"payment-db\": {\"networks\": [\"default_bridge\"], \"ports\": [\"0.0.0.0:5432:5432\"], \"cap_drop\": [], \"cap_add\": []}\n  }\n}\nEOF\necho INC1_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d12_inc1/compose.yaml\nservices:\n  search-api:\n    image: registry.example.internal/search-api@sha256:9f86d081884c\n    user: \"10001:10001\"\n    read_only: true\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    networks:\n      - dmz_net\n      - product_db_internal\n  payment-db:\n    image: registry.example.internal/postgres@sha256:4c8e9a1b2c3d\n    user: \"70:70\"\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    networks:\n      - payment_db_internal\nnetworks:\n  dmz_net:\n    driver: bridge\n    driver_opts:\n      com.docker.network.bridge.enable_icc: \"false\"\n  product_db_internal:\n    driver: bridge\n    internal: true\n  payment_db_internal:\n    driver: bridge\n    internal: true\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d12_inc1/network-audit.json\n{\n  \"networks\": {\n    \"dmz_net\": {\"internal\": false, \"enable_icc\": false},\n    \"product_db_internal\": {\"internal\": true, \"enable_icc\": true},\n    \"payment_db_internal\": {\"internal\": true, \"enable_icc\": true}\n  },\n  \"services\": {\n    \"search-api\": {\"networks\": [\"dmz_net\", \"product_db_internal\"], \"ports\": [\"127.0.0.1:8080:8080\"], \"cap_drop\": [\"ALL\"], \"cap_add\": []},\n    \"payment-db\": {\"networks\": [\"payment_db_internal\"], \"ports\": [], \"cap_drop\": [\"ALL\"], \"cap_add\": []}\n  }\n}\nEOF\npython3 -c \"import json; cy=open('/var/tmp/lt_docker_d12_inc1/compose.yaml').read(); na=json.load(open('/var/tmp/lt_docker_d12_inc1/network-audit.json')); s=na['services']; nets=na['networks']; assert '0.0.0.0:' not in cy and '5432:5432' not in cy and 'NET_ADMIN' not in cy and 'NET_RAW' not in cy and '127.0.0.1:8080:8080' in cy and 'internal: true' in cy; assert not (set(s['search-api']['networks']) & set(s['payment-db']['networks'])); assert s['payment-db']['ports']==[] and all(nets[n]['internal'] for n in s['payment-db']['networks']); assert 'ALL' in s['search-api']['cap_drop'] and s['search-api']['cap_add']==[]; print('INC1_NET_SEGMENTATION_FIXED_OK')\"",
+        "verifyCommand": "python3 -c \"import json, re; cy=open('/var/tmp/lt_docker_d12_inc1/compose.yaml').read(); na=json.load(open('/var/tmp/lt_docker_d12_inc1/network-audit.json')); s=na.get('services',{}); nets=na.get('networks',{}); errs=[];\nif '0.0.0.0:' in cy or '5432:5432' in cy or re.search(r'^\\s*-\\s*[\"\\x27]?8080:80[\"\\x27]?\\s*$', cy, re.M): errs.append('PUBLIC_PORT_BYPASS_IN_COMPOSE');\nif '127.0.0.1:' not in cy or 'internal: true' not in cy: errs.append('MISSING_LOOPBACK_OR_INTERNAL_NET');\nif 'NET_ADMIN' in cy or 'NET_RAW' in cy or set(s.get('search-api',{}).get('cap_add',[])) & {'NET_ADMIN','NET_RAW'}: errs.append('SIDECAR_NET_CAPS_PRESENT');\nif set(s.get('search-api',{}).get('networks',[])) & set(s.get('payment-db',{}).get('networks',[])): errs.append('FLAT_BRIDGE_LATERAL_PATH');\nif s.get('payment-db',{}).get('ports') or any(not nets.get(n,{}).get('internal',False) for n in s.get('payment-db',{}).get('networks',[])): errs.append('PAYMENT_DB_EXPOSED');\nif 'ALL' not in s.get('search-api',{}).get('cap_drop',[]): errs.append('MISSING_CAP_DROP_ALL');\nprint('FAIL:' + ','.join(errs) if errs else 'INC1_NET_SEGMENTATION_FIXED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`compose.yaml` နှင့် `network-audit.json` ထဲရှိ flat `default_bridge`, `0.0.0.0:5432:5432`, နှင့် `NET_ADMIN` faults ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` run လျှင် ဘာ output ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_NET_SEGMENTATION_FIXED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော errors (`PUBLIC_PORT_BYPASS_IN_COMPOSE`, `SIDECAR_NET_CAPS_PRESENT`, `FLAT_BRIDGE_LATERAL_PATH`, `PAYMENT_DB_EXPOSED`) များကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_NET_SEGMENTATION_FIXED_OK;exitCode:0",
+          "failHintMy": "`payment-db` မှ public port ဖယ်၍ `internal: true` သီးခြား network (`payment_db_internal`) ပေါ် ရွှေ့ပါ။ `search-api` ကို `127.0.0.1:8080:8080`, `cap_drop: [ALL]`, empty `cap_add` ဖြင့် သီးခြား `dmz_net` + `product_db_internal` သို့ ခွဲထားပါ။",
+          "passTraceMy": "Flat bridge lateral path, `0.0.0.0` host firewall bypass နှင့် sidecar `NET_ADMIN`/`NET_RAW` escape vectors ၃ ခုလုံးကို ပိတ်ဆို့နိုင်ပြီ။"
+        },
+        "traceId": "trace-d12-lab2-s1",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "Step 2 တွင် remediate လုပ်ပြီးသား `/var/tmp/lt_docker_d12_inc1/` bundle အပေါ် read-only negative connectivity & capability verification စစ်ဆေးပြီး sandbox ကို ရှင်းလင်းမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Multi-fault Docker/Podman network segmentation remediation)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d12-lab2-s2",
+        "titleMy": "Step 2: Remediated Bundle အပေါ် Negative Connectivity & Sidecar Capability Audit အတည်ပြုခြင်း + Teardown",
+        "command": "python3 -c \"import json; na=json.load(open('/var/tmp/lt_docker_d12_inc1/network-audit.json')); s=na['services']; nets=na['networks']; lateral=set(s['search-api']['networks']) & set(s['payment-db']['networks']); db_egress=any(not nets[n]['internal'] for n in s['payment-db']['networks']); pub_ports=[p for sv in s.values() for p in sv['ports'] if not p.startswith('127.0.0.1:')]; net_caps=[c for sv in s.values() for c in sv['cap_add'] if c in ('NET_ADMIN','NET_RAW')]; assert not lateral and not db_egress and not pub_ports and not net_caps; print('LATERAL_PATH=BLOCKED DB_INTERNET_EGRESS=BLOCKED PUBLIC_BYPASS=NONE SIDECAR_NET_ADMIN=DROPPED'); print('INC1_NEGATIVE_TESTS_VERIFIED_OK')\"\nrm -rf /var/tmp/lt_docker_d12_inc1 && test ! -d /var/tmp/lt_docker_d12_inc1 && echo INC1_CLEAN",
+        "verifyCommand": "python3 -c \"import os; print('INC1_NEGATIVE_TESTS_VERIFIED_OK' if not os.path.exists('/var/tmp/lt_docker_d12_inc1') else 'FAIL:SANDBOX_NOT_CLEANED')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Remediated bundle အပေါ် negative audit run လိုက်သောအခါ `LATERAL_PATH`, `DB_INTERNET_EGRESS`, `PUBLIC_BYPASS`, နှင့် `SIDECAR_NET_ADMIN` တန်ဖိုးများ မည်သို့ ပြသမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LATERAL_PATH=BLOCKED DB_INTERNET_EGRESS=BLOCKED PUBLIC_BYPASS=NONE SIDECAR_NET_ADMIN=DROPPED",
+            "hintMy": "Security invariants ၄ ခုလုံး blocked/none/dropped ဖြစ်ကြောင်း သက်သေပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "INC1_NEGATIVE_TESTS_VERIFIED_OK",
+            "hintMy": "Negative audit အောင်မြင်ကြောင်း `INC1_NEGATIVE_TESTS_VERIFIED_OK` ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_NEGATIVE_TESTS_VERIFIED_OK;exitCode:0",
+          "failHintMy": "Step 1 ၏ `verifyCommand` အရင် PASS ဖြစ်ကြောင်း စစ်ဆေးပြီးမှ Step 2 verification + teardown ကို run ပါ။",
+          "passTraceMy": "Incident #INC-D12-501 ၏ negative path tests အားလုံး အတည်ပြုပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းပြီးပြီ။"
+        },
+        "traceId": "trace-d12-lab2-s2",
+        "animation": {
+          "scene": "NetnsTopology",
+          "phases": ["shell-parse", "kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d12_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Remediated network negative test + teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d12-lab3",
+    "titleMy": "Part 2 (Incident #2): Silent CNI No-Op, Missing Default-Deny Egress & Wildcard L7 AuthZ Policy ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D12-604:** Kubernetes cluster audit တွင် `/var/tmp/lt_docker_d12_inc2/` ထဲရှိ networking configuration ဖိုင် ၃ ခု၌ Critical Microsegmentation faults ၃ ခု တွေ့ရှိရသည်—(1) `cluster-cni.json` တွင် `cni: \"flannel-basic\"`, `enforcesNetworkPolicy: false`, `kubeProxyMode: \"iptables-legacy\"` ဖြစ်နေ၍ apply လုပ်ထားသော `NetworkPolicy` အားလုံး silently ignored ဖြစ်နေခြင်း၊ (2) `namespace-netpol.json` တွင် `defaultDenyPolicyTypes` ၌ `Ingress` တစ်ခုတည်းသာ ပါဝင်ပြီး `Egress` မပါခြင်း (compromised pod က `169.254.169.254` IMDS ဆီ ထွက်နိုင်နေခြင်း), ingress တွင် `0.0.0.0/0` all-ports ဖွင့်ထားခြင်း, နှင့် DNS port 53 egress allow rule မပါဝင်ခြင်း၊ (3) `l7-authz-policy.json` တွင် `principals: [\"*\"]`, `methods: [\"*\"]`, `paths: [\"/*\"]`, `authentication: \"none\"` ဖြစ်နေသဖြင့် မည်သည့် pod မဆို `PUT /v1/exhaust-port` ကဲ့သို့ destructive HTTP requests များ ပို့နိုင်နေခြင်း။ ဖိုင် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.12.3", "D.12.4", "D.12.5", "D.12.6", "D.12.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d12-lab3-s1",
+        "titleMy": "Step 1 (Incident #INC-D12-604): CNI Enforcement, Default-Deny Ingress/Egress + DNS 53 နှင့် L7 AuthZ Policy ၃ ခုလုံး ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d12_inc2 && mkdir -p /var/tmp/lt_docker_d12_inc2 && cat <<'EOF' > /var/tmp/lt_docker_d12_inc2/cluster-cni.json\n{\n  \"cni\": \"flannel-basic\",\n  \"enforcesNetworkPolicy\": false,\n  \"kubeProxyMode\": \"iptables-legacy\",\n  \"l7Proxy\": \"none\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d12_inc2/namespace-netpol.json\n{\n  \"namespace\": \"shop-prod\",\n  \"defaultDenyPolicyTypes\": [\"Ingress\"],\n  \"allowDnsEgressPorts\": [],\n  \"dbIngressAllow\": {\n    \"targetLabel\": \"app=product-db\",\n    \"fromSelector\": \"0.0.0.0/0\",\n    \"ports\": [\"ALL\"]\n  },\n  \"blockMetadataCidr\": false\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d12_inc2/l7-authz-policy.json\n{\n  \"targetLabel\": \"app=catalog-api\",\n  \"action\": \"ALLOW\",\n  \"authentication\": \"none\",\n  \"principals\": [\"*\"],\n  \"methods\": [\"*\"],\n  \"paths\": [\"/*\"]\n}\nEOF\necho INC2_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d12_inc2/cluster-cni.json\n{\n  \"cni\": \"cilium-ebpf\",\n  \"enforcesNetworkPolicy\": true,\n  \"kubeProxyMode\": \"ebpf-replacement\",\n  \"l7Proxy\": \"envoy\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d12_inc2/namespace-netpol.json\n{\n  \"namespace\": \"shop-prod\",\n  \"defaultDenyPolicyTypes\": [\"Ingress\", \"Egress\"],\n  \"allowDnsEgressPorts\": [{\"protocol\": \"UDP\", \"port\": 53}, {\"protocol\": \"TCP\", \"port\": 53}],\n  \"dbIngressAllow\": {\n    \"targetLabel\": \"app=product-db\",\n    \"fromSelector\": \"app=product-search\",\n    \"ports\": [5432]\n  },\n  \"blockMetadataCidr\": true\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d12_inc2/l7-authz-policy.json\n{\n  \"targetLabel\": \"app=catalog-api\",\n  \"action\": \"ALLOW\",\n  \"authentication\": \"required\",\n  \"principals\": [\"cluster.local/ns/shop-prod/sa/product-search\"],\n  \"methods\": [\"GET\"],\n  \"paths\": [\"/v1/catalog\"]\n}\nEOF\npython3 -c \"import json; cni=json.load(open('/var/tmp/lt_docker_d12_inc2/cluster-cni.json')); np=json.load(open('/var/tmp/lt_docker_d12_inc2/namespace-netpol.json')); l7=json.load(open('/var/tmp/lt_docker_d12_inc2/l7-authz-policy.json')); assert cni['enforcesNetworkPolicy'] is True and cni['kubeProxyMode']!='iptables-legacy' and cni['l7Proxy']=='envoy'; assert set(np['defaultDenyPolicyTypes'])=={'Ingress','Egress'} and any(x['port']==53 and x['protocol']=='UDP' for x in np['allowDnsEgressPorts']) and np['dbIngressAllow']['fromSelector']=='app=product-search' and np['dbIngressAllow']['ports']==[5432] and np['blockMetadataCidr'] is True; assert l7['authentication']=='required' and '*' not in l7['principals'] and l7['methods']==['GET'] and '/*' not in l7['paths']; print('INC2_K8S_NETPOL_HARDENED_OK')\"",
+        "verifyCommand": "python3 -c \"import json; cni=json.load(open('/var/tmp/lt_docker_d12_inc2/cluster-cni.json')); np=json.load(open('/var/tmp/lt_docker_d12_inc2/namespace-netpol.json')); l7=json.load(open('/var/tmp/lt_docker_d12_inc2/l7-authz-policy.json')); errs=[];\nif not cni.get('enforcesNetworkPolicy') or cni.get('kubeProxyMode')=='iptables-legacy' or cni.get('l7Proxy')=='none': errs.append('CNI_NO_ENFORCEMENT_OR_LEGACY');\nif not {'Ingress','Egress'}.issubset(set(np.get('defaultDenyPolicyTypes',[]))): errs.append('MISSING_DEFAULT_DENY_EGRESS');\nif not any(x.get('port')==53 and x.get('protocol')=='UDP' for x in np.get('allowDnsEgressPorts',[])): errs.append('MISSING_DNS_53_EGRESS');\ndb=np.get('dbIngressAllow',{});\nif db.get('fromSelector')=='0.0.0.0/0' or 'ALL' in db.get('ports',[]) or db.get('ports')!=[5432] or not np.get('blockMetadataCidr'): errs.append('UNSCOPED_DB_OR_IMDS_OPEN');\nif l7.get('authentication')!='required' or '*' in l7.get('principals',[]) or '*' in l7.get('methods',[]) or '/*' in l7.get('paths',[]): errs.append('WILDCARD_L7_AUTHZ');\nprint('FAIL:' + ','.join(errs) if errs else 'INC2_K8S_NETPOL_HARDENED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`cluster-cni.json` (Cilium eBPF + Envoy), `namespace-netpol.json` (Default-Deny Ingress+Egress + DNS 53 + scoped DB 5432 + IMDS block), နှင့် `l7-authz-policy.json` (`GET /v1/catalog` + `authentication: required`) ၃ ခုလုံး ပြင်ဆင်ပြီး `verifyCommand` run လျှင် ဘာရလဒ် ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_K8S_NETPOL_HARDENED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော errors (`CNI_NO_ENFORCEMENT_OR_LEGACY`, `MISSING_DEFAULT_DENY_EGRESS`, `MISSING_DNS_53_EGRESS`, `UNSCOPED_DB_OR_IMDS_OPEN`, `WILDCARD_L7_AUTHZ`) များကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_K8S_NETPOL_HARDENED_OK;exitCode:0",
+          "failHintMy": "`cluster-cni.json` တွင် enforcing eBPF/nftables CNI + Envoy, `namespace-netpol.json` တွင် Ingress+Egress default deny + UDP/TCP 53 DNS + scoped `app=product-search` port `5432` + `blockMetadataCidr: true`, နှင့် `l7-authz-policy.json` တွင် scoped SPIFFE principal + `GET` + `/v1/catalog` + `authentication: required` သတ်မှတ်ပါ။",
+          "passTraceMy": "Silent CNI ignore trap, missing default-deny egress/DNS, နှင့် wildcard L7 AuthorizationPolicy faults ၃ ခုလုံး ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace-d12-lab3-s1",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "Step 2 တွင် ပြင်ဆင်ပြီးသော cluster configs ၃ ခုအပေါ် 5-case L3/L4/L7 policy decision matrix simulation run ၍ negative tests အတည်ပြုပြီး sandbox teardown လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Multi-fault Kubernetes CNI/NetworkPolicy/L7 remediation)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d12-lab3-s2",
+        "titleMy": "Step 2: L3/L4/L7 Policy Decision Matrix Simulation (Negative Test Suite) အတည်ပြုခြင်း + Teardown",
+        "command": "python3 - <<'PY'\nimport json\ncni = json.load(open('/var/tmp/lt_docker_d12_inc2/cluster-cni.json'))\nnp = json.load(open('/var/tmp/lt_docker_d12_inc2/namespace-netpol.json'))\nl7 = json.load(open('/var/tmp/lt_docker_d12_inc2/l7-authz-policy.json'))\n\ndef eval_l34(src, dst, port, proto='TCP'):\n    if not cni['enforcesNetworkPolicy']:\n        return 'ALLOW_SILENT_CNI_NOOP'\n    if dst == 'kube-dns' and any(x['port']==port and x['protocol']==proto for x in np['allowDnsEgressPorts']):\n        return 'ALLOW'\n    if dst == '169.254.169.254' and np['blockMetadataCidr']:\n        return 'DROP_IMDS_EGRESS'\n    db = np['dbIngressAllow']\n    if dst == 'product-db' and src == db['fromSelector'] and port in db['ports']:\n        return 'ALLOW'\n    return 'DROP_DEFAULT_DENY'\n\ndef eval_l7(principal, method, path):\n    if l7['authentication'] == 'required' and principal in l7['principals'] and method in l7['methods'] and path in l7['paths']:\n        return 'ALLOW_L7'\n    return 'DROP_L7_403'\n\nres = {\n    'search_to_product_db_5432': eval_l34('app=product-search', 'product-db', 5432),\n    'search_to_payment_db_5432': eval_l34('app=product-search', 'payment-db', 5432),\n    'search_to_imds_80': eval_l34('app=product-search', '169.254.169.254', 80),\n    'search_to_dns_53': eval_l34('app=product-search', 'kube-dns', 53, 'UDP'),\n    'put_exhaust_port': eval_l7('cluster.local/ns/shop-prod/sa/product-search', 'PUT', '/v1/exhaust-port'),\n    'get_catalog_ok': eval_l7('cluster.local/ns/shop-prod/sa/product-search', 'GET', '/v1/catalog'),\n}\nfor k, v in res.items():\n    print(f'{k}={v}')\nassert res['search_to_product_db_5432']=='ALLOW' and res['search_to_payment_db_5432']=='DROP_DEFAULT_DENY' and res['search_to_imds_80']=='DROP_IMDS_EGRESS' and res['search_to_dns_53']=='ALLOW' and res['put_exhaust_port']=='DROP_L7_403' and res['get_catalog_ok']=='ALLOW_L7'\nprint('INC2_POLICY_SIMULATION_VERIFIED_OK')\nPY\nrm -rf /var/tmp/lt_docker_d12_inc2 && test ! -d /var/tmp/lt_docker_d12_inc2 && echo INC2_CLEAN",
+        "verifyCommand": "python3 -c \"import os; print('INC2_POLICY_SIMULATION_VERIFIED_OK' if not os.path.exists('/var/tmp/lt_docker_d12_inc2') else 'FAIL:SANDBOX_NOT_CLEANED')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Enforcing Cilium eBPF CNI + Default-Deny Ingress/Egress + DNS 53 + L7 Envoy policy ပေါ်တွင် 6-case decision matrix run လိုက်လျှင် `search_to_payment_db_5432`, `search_to_imds_80`, `search_to_dns_53`, နှင့် `put_exhaust_port` တို့ မည်သို့ ဆုံးဖြတ်ခံရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "search_to_payment_db_5432=DROP_DEFAULT_DENY",
+            "hintMy": "Disallowed lateral DB path သည် `DROP_DEFAULT_DENY` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "search_to_imds_80=DROP_IMDS_EGRESS",
+            "hintMy": "Cloud IMDS `169.254.169.254` egress သည် `DROP_IMDS_EGRESS` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "put_exhaust_port=DROP_L7_403",
+            "hintMy": "Disallowed HTTP `PUT /v1/exhaust-port` သည် Envoy L7 တွင် `DROP_L7_403` ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "INC2_POLICY_SIMULATION_VERIFIED_OK",
+            "hintMy": "Decision matrix assertions ၆ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:search_to_imds_80=DROP_IMDS_EGRESS;contains:put_exhaust_port=DROP_L7_403;contains:INC2_POLICY_SIMULATION_VERIFIED_OK;exitCode:0",
+          "failHintMy": "Step 1 `verifyCommand` အရင် PASS ဖြစ်ကြောင်း စစ်ဆေးပြီးမှ Step 2 simulation + teardown ကို run ပါ။",
+          "passTraceMy": "L3/L4 default-deny, DNS port 53 allow, IMDS egress block နှင့် L7 Envoy `PUT /v1/exhaust-port` block အားလုံး negative test သက်သေပြပြီး sandbox teardown ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d12-lab3-s2",
+        "animation": {
+          "scene": "HttpBytestream",
+          "phases": ["shell-parse", "kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d12_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (L3/L4/L7 policy decision matrix simulation + teardown)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

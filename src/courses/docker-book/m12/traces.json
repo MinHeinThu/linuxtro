@@ -1,0 +1,174 @@
+[
+  {
+    "id": "trace-d12-lab1-s1",
+    "command": "./simulate-reachability.py (multi-tier internal bridge & ICC topology)",
+    "sectionRef": "D.12.1",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_docker_d12_build/topology.json` ထဲတွင် `dmz_net` (`icc: false`), `product_db_internal` (`internal: true`), နှင့် `payment_db_internal` (`internal: true`) networks ၃ ခုနှင့် workloads ၄ ခုကို သိမ်းဆည်းသည်။",
+        "whyMy": "Container များသည် တူညီသော virtual bridge ပေါ် ရှိနေမှသာ L2/L3 ဆက်သွယ်နိုင်သဖြင့် tier အလိုက် separate networks ခွဲထားခြင်းသည် Docker/Podman microsegmentation ၏ အခြေခံဖြစ်သည်။",
+        "evidence": "search-api -> product-db: ALLOW_VIA(product_db_internal)",
+        "verifyWith": "cat /var/tmp/lt_docker_d12_build/topology.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Reachability evaluator က `search-api -> payment-db` (shared bridge မရှိ), `search-api -> payment-api` (`dmz_net` တွင် `icc: false`), နှင့် `product-db -> internet` (`internal: true` default gateway မရှိ) လမ်းကြောင်း ၃ ခုလုံးကို ပိတ်ဆို့ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Compromised search microservice တစ်ခုသည် payment database သို့ lateral movement မလုပ်နိုင်တော့ဘဲ database ကိုယ်တိုင်လည်း အင်တာနက်သို့ outbound exfiltration မလုပ်နိုင်တော့ပါ။",
+        "evidence": "search-api -> payment-db: DROP_NO_SHARED_ROUTE; product-db -> internet: DROP_INTERNAL_ONLY",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d12-lab1-s2",
+    "command": "python3 validation of netpol-suite.json (Default-Deny + DNS 53 + DB 5432 + L7 Cilium)",
+    "sectionRef": "D.12.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`netpol-suite.json` ထဲတွင် namespace-wide `default-deny-all` (`Ingress` + `Egress`), `allow-coredns-egress` (UDP/TCP 53), `allow-search-to-product-db` (TCP 5432), နှင့် `mutual-auth-echo-l7` (`CiliumNetworkPolicy` HTTP `GET /headers`) တို့ကို ရေးသွင်းသည်။",
+        "whyMy": "Ephemeral Pod IP များအစား workload labels (`podSelector`) ဖြင့် L3/L4 + L7 defense-in-depth policies များကို declarative သတ်မှတ်ရသည်။",
+        "evidence": "policyTypes=[Ingress, Egress], DNS=UDP/TCP 53, DB=TCP 5432",
+        "verifyWith": "cat /var/tmp/lt_docker_d12_build/netpol-suite.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Policy validator က Default-Deny Egress နှင့် CoreDNS port 53 တွဲဖက်ပါဝင်မှုနှင့် L7 Envoy HTTP `GET /headers` + `authentication: required` ကို အတည်ပြုသည်။",
+        "whyMy": "DNS UDP/TCP 53 egress allow မပါဘဲ Default-Deny Egress ဖွင့်လျှင် Pod များ hostname resolve မရဘဲ app ပြတ်တောက်သွားနိုင်၍ တွဲဖက်သတ်မှတ်ရသည်။",
+        "evidence": "NETPOL_SUITE_VALID=DENY_ALL_DNS53_DB5432_L7GET",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d12-lab1-s3",
+    "command": "./netsec-policy-gate.py (negative test on insecure-bundle + positive test on hardened-bundle)",
+    "sectionRef": "D.12.7",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Fail-closed `netsec-policy-gate.py` auditor ကို `insecure-bundle.json` ပေါ်တွင် run ၍ exit code `1` ဖြင့် violation ၅ မျိုးလုံးကို ဖမ်းမိကြောင်း negative test စစ်ဆေးသည်။",
+        "whyMy": "Security policy gate သည် vulnerable deployment ကို CI/admission အဆင့်တွင် exit code 1 ဖြင့် တကယ် block လုပ်နိုင်မှသာ production misconfigurations ကို ကာကွယ်နိုင်မည်။",
+        "evidence": "NEGATIVE_TEST_EXIT=1 (PUBLIC_PORT_BYPASS, SIDECAR_NET_CAP_RISK, DB_NOT_INTERNAL, CNI_SILENT_NETPOL_NOOP, MISSING_DEFAULT_DENY_INGRESS_EGRESS)",
+        "verifyWith": "cat /var/tmp/lt_docker_d12_build/netsec-policy-gate.py",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Step 1 နှင့် Step 2 မှ ပေါင်းစပ်ထားသော `hardened-bundle.json` (Cilium eBPF enforcing CNI + internal DBs + loopback binds + zero NET_ADMIN + Default-Deny Ingress/Egress) ကို run ၍ `NETSEC_GATE_PASS` (exit 0) ရရှိသည်။",
+        "whyMy": "Negative test (fail on bad) နှင့် positive test (pass on hardened) နှစ်ခုလုံး အောင်မြင်မှသာ auditor logic မှန်ကန်ကြောင်း သေချာသည်။",
+        "evidence": "NETSEC_GATE_PASS=ALL_CONTROLS_COMPLIANT",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d12-lab1-s4",
+    "command": "nft-container-policy.conf validation + sandbox teardown",
+    "sectionRef": "D.12.3",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "Rocky Linux 9/10 `nftables` `table inet lt_container_filter` ruleset တွင် `forward` chain `policy drop;`, `169.254.169.254` IMDS drop, scoped `tcp dport 5432 accept`, နှင့် forensic drop logging ပါဝင်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Container L3/L4 packet filtering သည် shared host kernel (`nftables`/eBPF) အတွင်း အလုပ်လုပ်ပြီး blocked connection attempts များကို log ထုတ်ပေးခြင်းဖြင့် intrusion forensics ပံ့ပိုးပေးသည်။",
+        "evidence": "NFTABLES_POLICY_OK=DEFAULT_DROP_IMDS_BLOCKED_LOGGED",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d12_build` ဖြင့် Guided Build sandbox ဖိုင်အားလုံးကို host ပေါ်မှ သန့်ရှင်းစွာ ဖျက်သိမ်းသည်။",
+        "whyMy": "Isolated `/var/tmp/lt_*` sandbox ကို အဆုံးတွင် teardown လုပ်ခြင်းဖြင့် host environment သန့်ရှင်းနေစေသည်။",
+        "evidence": "TEARDOWN_CLEAN",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d12-lab2-s1",
+    "command": "Remediate INC-D12-501 (compose.yaml & network-audit.json)",
+    "sectionRef": "D.12.7",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`compose.yaml` နှင့် `network-audit.json` တွင် `0.0.0.0:5432:5432` နှင့် `8080:80` တို့ကို ဖယ်ရှားပြီး `search-api` ကို `127.0.0.1:8080:8080` + `dmz_net` (`enable_icc: false`) + `product_db_internal` သို့လည်းကောင်း、`payment-db` ကို သီးခြား `payment_db_internal` (`internal: true`, no published ports) သို့လည်းကောင်း ခွဲထုတ်သည်။",
+        "whyMy": "`0.0.0.0` port publishing သည် host `firewalld` `INPUT` chain ကို DNAT bypass လုပ်နိုင်ပြီး flat bridge (`ICC=true`) သည် `search-api` မှ `payment-db` ဆီ lateral movement ခွင့်ပြုနေသောကြောင့် ဖြစ်သည်။",
+        "evidence": "payment-db isolated on payment_db_internal; search-api bound to 127.0.0.1:8080",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`search-api` မှ `NET_ADMIN` နှင့် `NET_RAW` capabilities များကို ဖယ်ရှားပြီး `cap_drop: [ALL]` + `no-new-privileges:true` သတ်မှတ်၍ `verifyCommand` ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "Service mesh sidecar နှင့် shared network namespace သုံးနေသော app container တွင် `CAP_NET_ADMIN` ရှိပါက `iptables`/`nftables` redirect rules ကို ဖျက်၍ sidecar proxy ကို bypass လုပ်နိုင်သည်။",
+        "evidence": "INC1_NET_SEGMENTATION_FIXED_OK",
+        "verifyWith": "grep -nE '0\\.0\\.0\\.0|NET_ADMIN|internal:' /var/tmp/lt_docker_d12_inc1/compose.yaml",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d12-lab2-s2",
+    "command": "Negative connectivity & capability verification + INC1 teardown",
+    "sectionRef": "D.12.7",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Remediated `network-audit.json` အပေါ် read-only security invariants ၄ ချက် (lateral path blocked, DB internet egress blocked, public 0.0.0.0 bypass none, sidecar `NET_ADMIN` dropped) ကို စစ်ဆေးအတည်ပြုသည်။",
+        "whyMy": "Configuration ပြင်ပြီးတိုင်း disallowed paths များ တကယ်ပိတ်သွားကြောင်း negative test ဖြင့် အတည်ပြုရသည်။",
+        "evidence": "LATERAL_PATH=BLOCKED DB_INTERNET_EGRESS=BLOCKED PUBLIC_BYPASS=NONE SIDECAR_NET_ADMIN=DROPPED",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d12_inc1` ဖြင့် Incident #1 sandbox ကို သန့်ရှင်းစွာ teardown လုပ်သည်။",
+        "whyMy": "Incident troubleshooting ပြီးဆုံးချိန်တွင် temporary sandbox directory ကို ဖျက်သိမ်းရသည်။",
+        "evidence": "INC1_NEGATIVE_TESTS_VERIFIED_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d12-lab3-s1",
+    "command": "Remediate INC-D12-604 (cluster-cni.json, namespace-netpol.json, l7-authz-policy.json)",
+    "sectionRef": "D.12.5",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`cluster-cni.json` ကို non-enforcing `flannel-basic` (`iptables-legacy`) မှ enforcing `cilium-ebpf` (`ebpf-replacement`, `l7Proxy: envoy`) သို့ ပြောင်းလဲသည်။",
+        "whyMy": "CNI plugin က `NetworkPolicy` enforcement မထောက်ပံ့ပါက Kubernetes policies အားလုံး silent no-op ဖြစ်သွားပြီး、`iptables-legacy` သည် high-scale cluster တွင် O(N) bottleneck ဖြစ်သည်။",
+        "evidence": "cni=cilium-ebpf enforcesNetworkPolicy=true l7Proxy=envoy",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "`namespace-netpol.json` တွင် Default-Deny `Ingress` + `Egress`, DNS UDP/TCP port 53 egress allow, `app=product-search` → `app=product-db:5432` scoped ingress, နှင့် `blockMetadataCidr: true` သတ်မှတ်ပြီး `l7-authz-policy.json` ကို `authentication: required`, scoped SPIFFE principal, နှင့် `GET /v1/catalog` သို့ ကျဉ်းမြောင်းစေသည်။",
+        "whyMy": "L3/L4 default-deny ingress/egress နှင့် L7 Envoy HTTP method/path + cryptographic identity authentication တွဲဖက်မှသာ defense-in-depth ပြည့်စုံမည်။",
+        "evidence": "INC2_K8S_NETPOL_HARDENED_OK",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d12-lab3-s2",
+    "command": "6-case L3/L4/L7 policy decision matrix simulation + INC2 teardown",
+    "sectionRef": "D.12.6",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Decision matrix simulator သည် `search -> product-db:5432` (`ALLOW`) နှင့် `search -> kube-dns:53/UDP` (`ALLOW`) ကိုသာ ခွင့်ပြုပြီး `search -> payment-db:5432` (`DROP_DEFAULT_DENY`) နှင့် `search -> 169.254.169.254:80` (`DROP_IMDS_EGRESS`) ကို ပိတ်ချကြောင်း သက်သေပြသည်။",
+        "whyMy": "Default-Deny Egress + DNS 53 allow + IMDS block ပေါင်းစပ်မှုသည် app ပုံမှန်အလုပ်လုပ်စေပြီး SSRF/lateral movement ကို ပိတ်ဆို့သည်။",
+        "evidence": "search_to_payment_db_5432=DROP_DEFAULT_DENY; search_to_imds_80=DROP_IMDS_EGRESS",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Envoy L7 policy evaluator က `GET /v1/catalog` (`ALLOW_L7`) ကို ခွင့်ပြုပြီး destructive `PUT /v1/exhaust-port` ကို `DROP_L7_403` ဖြင့် ပိတ်ချကြောင်း အတည်ပြုကာ sandbox ကို teardown လုပ်သည်။",
+        "whyMy": "L3/L4 က IP/port ကိုသာ စစ်နိုင်သဖြင့် application-layer HTTP method/path attacks များကို Envoy L7 enforcement ဖြင့် ပိတ်ဆို့ရသည်။",
+        "evidence": "put_exhaust_port=DROP_L7_403; INC2_POLICY_SIMULATION_VERIFIED_OK",
+        "beyondBook": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,564 @@
+### D.12.1 Container Firewalls, Microsegmentation & Network Architecture (12.1) <SectionRef section="D.12" />
+
+အရင်အခန်းများတွင် container တစ်ခုချင်းစီကို image layer, Linux capabilities, cgroups, namespaces, seccomp နှင့် SELinux တို့ဖြင့် အတွင်းပိုင်းကာကွယ်နည်းများကို လေ့လာခဲ့ပြီးပါပြီ။ သို့သော် *Container Security* Chapter 12 ၏ အဖွင့်ဝါကျအတိုင်းပင်—**ပြင်ပတိုက်ခိုက်မှုတိုင်း (every external attack) သည် သင့် deployment ဆီသို့ network ကိုဖြတ်ပြီး ဝင်ရောက်လာသည်**။ Application တစ်ခုထဲတွင် bug တစ်ခု ရှိနေလျှင်တောင် attacker သည် network မှတစ်ဆင့် ချိတ်ဆက်မရနိုင်ပါက သို့မဟုတ် အတွင်းရောက်ပြီးနောက် ဘေးပတ်ဝန်းကျင် services များဆီ ကူးစက် (lateral movement) မလုပ်နိုင်ပါက ထိခိုက်မှု (blast radius) ကို ပြင်းပြင်းထန်ထန် ကန့်သတ်ထားနိုင်မည်။
+
+ဤအယူအဆကို နားလည်ရန် ရိုးရှင်းသော နေ့စဉ်ဥပမာတစ်ခု ကြည့်ကြပါစို့—**ရိုးရာ Perimeter Firewall တစ်ခုတည်းသုံးထားသော network သည် ပြင်ပခြံစည်းရိုး ခိုင်ခံ့သော်လည်း အတွင်းဘက်တွင် အခန်းကန့်လုံးဝမပါသော ဂိုဒေါင်ကြီးတစ်လုံး (flat network) နှင့် တူသည်**။ သူခိုးတစ်ဦးက အရှေ့တံခါး (public web search service) ကို ဖောက်ဝင်နိုင်လိုက်သည်နှင့် ဂိုဒေါင်အနောက်ထောင့်ရှိ ငွေတိုက် (payment gateway / payment database) ဆီ တန်းလျှောက်သွားနိုင်သည်။ **<TermTooltip term="Microsegmentation" meaningMy="Flat network တစ်ခုလုံးအစား microservice workload တစ်ခုချင်းစီကြား ခွင့်ပြုထားသော source, destination နှင့် port များကိုသာ တင်းကျပ်စွာ ဖြတ်သန်းခွင့်ပေးသော အသေးစိတ် network ခွဲခြားကာကွယ်မှု" sectionRef="D.12" />** သည် ထိုဂိုဒေါင်ကို သီးခြားသော့ခတ်အခန်းများ ခွဲလိုက်ပြီး ဝန်ထမ်းတစ်ဦးချင်းစီကို မိမိတာဝန်ရှိသည့် တံခါးတစ်ချပ်တည်း၏ keycard သာ ပေးထားခြင်းနှင့် တူသည်။
+
+#### Microservices များ ဘာကြောင့် Network Security အတွက် အားသာချက်ဖြစ်သနည်း?
+
+Monolith application ကြီးတစ်ခုတွင် module ပေါင်းများစွာက process တစ်ခုတည်းထဲ ပေါင်းနေသဖြင့် ဘယ်အပိုင်းက ဘယ် database သို့မဟုတ် ဘယ် external API ကို ခေါ်သင့်သည်ကို network အဆင့်မှ ခွဲခြားပိတ်ဆို့ရန် ခက်ခဲသည်။ Microservice architecture တွင်မူ component တစ်ခုချင်းစီသည် အလုပ်တစ်ခုတည်းကိုသာ လုပ်သဖြင့် **"normal traffic behavior"** ကို တိကျစွာ သတ်မှတ်နိုင်သည်-
+
+- **E-Commerce ဥပမာ (Book Figure 12-1):**
+  - `product-search` microservice သည် end-user များထံမှ search request လက်ခံပြီး `product-db` ဆီသာ query ပို့ရန် လိုအပ်သည်။
+  - `product-search` container များသည် `payment-gateway` သို့မဟုတ် `payment-db` ဆီ ဆက်သွယ်စရာ အကြောင်း **လုံးဝမရှိပါ**။
+  - ထို့ကြောင့် `product-search` တွင် Remote Code Execution (RCE) vulnerability တစ်ခု တွေ့ရှိပြီး attacker ဝင်ရောက်သွားလျှင်ပင် container firewall / microsegmentation policy က `payment-gateway` ဆီသွားမည့် packet များကို kernel အဆင့်မှ drop လုပ်ပစ်ပြီး **alert / forensic log** ထုတ်ပေးနိုင်မည်။
+
+#### Container Firewall vs Kubernetes Microsegmentation (CNI) vs Docker/Podman Networks
+
+| ပတ်ဝန်းကျင် | အဓိက Network Segmentation ယန္တရား | ကန့်သတ်ချက်နှင့် သတိပြုရန် |
+|---|---|---|
+| **Docker Engine / Podman** | သီးခြား virtual networks (`network create`, `--internal`, `enable_icc=false`) ဖန်တီး၍ tier ခွဲခြင်း | Built-in L7/pod-label `NetworkPolicy` မပါဝင်ပါ—fine-grained rules လိုလျှင် host `nftables` သို့မဟုတ် commercial container firewall သုံးရသည် |
+| **Kubernetes** | **<TermTooltip term="CNI (Container Network Interface)" meaningMy="Kubernetes cluster အတွင်း Pod IP သတ်မှတ်ခြင်း၊ routing ချိတ်ဆက်ခြင်းနှင့် NetworkPolicy rules များကို အမှန်တကယ် enforce လုပ်ပေးသော pluggable networking specification နှင့် plugin (Cilium, Calico, Antrea စသည်)" sectionRef="D.12" />** + `NetworkPolicy` objects | Open-source Kubernetes ကိုယ်တိုင်က networking မပါဘဲ CNI plugin ကို အားကိုးသည်။ CNI က NetworkPolicy မထောက်ပံ့လျှင် policies များ silently ignored ဖြစ်သွားမည် |
+| **Defense in Depth (Traditional + Cloud Native)** | VPC subnet isolation + Cluster Perimeter Firewall + Layer 7 API/WAF + East-West mTLS Encryption (Ch 13) | Container network security သည် VPC/WAF ကို အစားထိုးခြင်းမဟုတ်ဘဲ ထပ်ဆင့်ပေါင်းစပ် ကာကွယ်ခြင်းဖြစ်သည် |
+
+#### Inline Commands: Container Networks ခွဲခြားဖန်တီးခြင်းနှင့် Listening Sockets စစ်ဆေးခြင်း
+
+Rocky Linux 9/10 တွင် Podman 4+/5+ သည် default network backend အဖြစ် **`netavark`** နှင့် container DNS resolver အဖြစ် **`aardvark-dns`** ကို `nftables` ပေါ်တွင် အသုံးပြုသည် (legacy CNI plugins များကို အစားထိုးပြီးဖြစ်သည်)။ Tier ခွဲထားသော networks ဖန်တီးပုံနှင့် listening sockets စစ်ဆေးပုံကို လက်တွေ့ကြည့်ပါ-
+
+```bash
+# 1. Frontend/DMZ custom bridge network နှင့် Internet egress လုံးဝပိတ်ထားသော internal DB network ဖန်တီးခြင်း
+#    --internal = default gateway (masquerade/internet route) မထည့်ပေးဘဲ cluster/host အတွင်းသာ ချိတ်ခွင့်ပေးသည်
+podman network create dmz_tier
+podman network create --internal db_tier
+
+# 2. Network ၂ ခု၏ driver, internal flag နှင့် subnet ကွာခြားချက်ကို inspect လုပ်ခြင်း
+podman network inspect dmz_tier db_tier \
+  --format '{{.Name}} driver={{.Driver}} internal={{.Internal}} dns={{.DNSEnabled}}'
+
+# 3. Host ပေါ်တွင် မည်သည့် TCP/UDP ports များ 0.0.0.0 vs 127.0.0.1 ဖြင့် ပွင့်နေကြောင်း စစ်ဆေးခြင်း
+#    -t (TCP), -u (UDP), -l (listening), -n (numeric ports), -p (process owner)
+ss -tulnp
+```
+
+**Expected Output:**
+
+```text
+dmz_tier driver=bridge internal=false dns=true
+db_tier driver=bridge internal=true dns=true
+Netid State  Recv-Q Send-Q Local Address:Port Peer Address:Port Process
+tcp   LISTEN 0      128    127.0.0.1:8080     0.0.0.0:*         users:(("pasta",pid=4120,fd=6))
+```
+
+---
+
+### D.12.2 OSI 7-Layer Model, Packet Flow & Container IP Addressing (12.2) <SectionRef section="D.12" />
+
+Network security control တစ်ခုကို configure လုပ်တိုင်း **"ဒီ rule က ဘယ် OSI layer မှာ အလုပ်လုပ်နေတာလဲ?"** ဟု မေးတတ်ရမည်။ ဥပမာ Layer 3/4 firewall သည် `TCP port 443` ကို ခွင့်ပြု/ပိတ်ဆို့နိုင်သော်လည်း ထို port ထဲမှ `HTTP GET /items` နှင့် `HTTP DELETE /admin/users` ကို ခွဲခြားမမြင်နိုင်ပါ—ထိုအရာကို စစ်ဆေးရန် Layer 7 inspection လိုအပ်သည်။
+
+#### OSI Model ထဲမှ IP Container Networking တွင် တကယ်အရေးပါသော ၅ လွှာ
+
+1984 တွင် ထုတ်ပြန်ခဲ့သော Open Systems Interconnection (OSI) 7-layer model ထဲမှ IP-based container networks များတွင် လက်တွေ့အဓိကသက်ဆိုင်သော အလွှာ ၅ ခုမှာ အောက်ပါအတိုင်းဖြစ်သည်-
+
+| OSI Layer | အမည် | Container Networking တွင် လုပ်ဆောင်ချက် | Security Control ဥပမာ |
+|---|---|---|---|
+| **Layer 7** | Application | HTTP/REST URL, gRPC method, DNS query name (`api.shop.internal`) | WAF, Envoy L7 `CiliumNetworkPolicy`, Istio `AuthorizationPolicy` |
+| **Layer 4** | Transport | TCP / UDP segments နှင့် **Port numbers** (`5432`, `443`, `53`) | Port-scoped `NetworkPolicy`, `nftables`/`iptables` `dport` rules |
+| **Layer 3** | Network | **IP addresses** (IPv4/IPv6) နှင့် **Routing** (next-hop ဆုံးဖြတ်ခြင်း) | CIDR block rules, IP/label-based L3 policy, VPC route tables |
+| **Layer 2** | Data Link | Ethernet frames နှင့် **MAC addresses** (Linux bridge switching) | ARP inspection, L2 network isolation / VLAN / separate bridges |
+| **Layer 1** | Physical (or Virtual) | Physical NIC cable/Wi-Fi သို့မဟုတ် virtual `veth` interface | Virtual NIC attachment (`veth` / AWS ENI / VMM virtio-net) |
+
+> **Acronym သတိပြုရန် (Book Footnote):** Networking တွင် **MAC** သည် **Media Access Control** (Ethernet hardware/virtual interface address ဥပမာ `02:42:ac:12:00:03`) ကို ဆိုလိုပြီး၊ Chapter 10 (SELinux/AppArmor) တွင် လေ့လာခဲ့သော **Mandatory Access Control (MAC)** နှင့် မရောထွေးပါနှင့်။
+
+#### IP Packet တစ်ခု Application မှ Destination Container ဆီ ရောက်သွားပုံ (Step-by-Step)
+
+`search-api` container ထဲရှိ application က `http://product-db:5432` (သို့မဟုတ် URL တစ်ခု) ဆီ request ပို့လိုက်သောအခါ kernel networking stack ထဲတွင် အဆင့် ၅ ဆင့် ဖြစ်ပွားသည်-
+
+1. **L7 → DNS Resolution:** URL ထဲမှ hostname (`product-db`) ကို IP address အဖြစ် ပြောင်းရန် `/etc/hosts` ကို အရင်စစ်ပြီး မရှိပါက configured DNS server (Docker embedded `127.0.0.11`, Podman `aardvark-dns`, သို့မဟုတ် Kubernetes CoreDNS) ဆီ UDP/TCP port 53 ဖြင့် မေးမြန်းသည်။ (IP address တိုက်ရိုက်သုံးပါက DNS အဆင့် ကျော်သွားသည်။)
+2. **L3 → Routing Decision (၂ ပိုင်း):** Destination IP ရလာသည်နှင့် container kernel routing table (`ip route`) က (က) ဘယ် **next-hop IP** ဆီ ပို့ရမည်နည်း၊ (ခ) ဘယ် **network interface** (`eth0`) မှ ထွက်ရမည်နည်း ဟု ဆုံးဖြတ်သည်။
+3. **L2 → ARP (Address Resolution Protocol):** IP packet ကို Ethernet frame ထဲ ထည့်ပို့ရန် next-hop IP ၏ **MAC address** လိုအပ်သည်။ ARP cache (`ip neigh`) ထဲတွင် မရှိသေးပါက ARP request ပို့၍ MAC address ကို ရှာဖွေသည်။
+4. **L1/L2 → `veth` Pair & Software Linux Bridge:** Container ၏ `eth0` သည် **<TermTooltip term="veth (Virtual Ethernet Pair)" meaningMy="Virtual network cable တစ်ချောင်းကဲ့သို့ အစွန်းနှစ်ဖက်ချိတ်ဆက်ထားသော Linux virtual Ethernet interfaces အတွဲ—တစ်ဖက်ကို container network namespace (eth0) ထဲထည့်ပြီး ကျန်တစ်ဖက်ကို host Linux bridge ပေါ်တွင် တပ်ဆင်ထားသည်" sectionRef="D.12" />** ၏ တစ်ဖက်စွန်းဖြစ်ပြီး ကျန်တစ်ဖက်စွန်းသည် host ပေါ်ရှိ software **Linux bridge** (ဥပမာ `podman0`, `br-<id>`, `docker0`) တွင် တပ်ဆင်ထားသည်။ Software bridge သည် physical switch ကဲ့သို့ port တစ်ခုစီ၏ MAC address ကို မှတ်ထားပြီး destination MAC ရှိသော `veth` ဆီသို့ frame ကို forward လုပ်ပေးသည်။
+5. **Encapsulation & Decapsulation:** Frame သည် destination interface သို့ ရောက်သောအခါ Ethernet L2 header ကို ခွာ၍ L3 IP packet ကို စစ်ဆေးသည်။ ကိုယ့် IP ဖြစ်ပါက L4 TCP/UDP port မှတစ်ဆင့် L7 listening application ဆီ ပို့ပေးပြီး၊ မဟုတ်ပါက router အနေဖြင့် နောက်ထပ် L3 routing hop ဆက်လုပ်သည်။
+
+#### Container IP Addresses, Kubernetes No-NAT Model & NAT/PAT (Port Mapping)
+
+- **Docker/Podman vs Host Network:** Container တစ်ခုသည် host ၏ IP ကို မျှဝေနိုင်သည် (`--network=host` — အန္တရာယ်များ၍ ရှောင်ပါ) သို့မဟုတ် ကိုယ်ပိုင် **Network Namespace** (Ch 4) ထဲတွင် သီးခြား IP address, routing table နှင့် loopback (`127.0.0.1`) ဖြင့် run နိုင်သည်။
+- **Kubernetes Pod IP & No-NAT Requirement:** Kubernetes တွင် Pod တစ်ခုစီ၌ ကိုယ်ပိုင် IP address တစ်ခု ရှိပြီး Pod တစ်ခုတည်းအတွင်းရှိ containers အားလုံး (app + sidecar) သည် တူညီသော Network Namespace နှင့် IP ကို မျှဝေကြသည်။ Node တစ်ခုစီကို Pod CIDR block တစ်ခု သတ်မှတ်ပေးလေ့ရှိသည် (သို့မဟုတ် AWS VPC CNI ကဲ့သို့ pluggable IPAM က VPC subnet မှ တိုက်ရိုက် IP ချပေးသည်)။ အရေးကြီးသော Kubernetes စည်းမျဉ်းမှာ **Pod တစ်ခုနှင့်တစ်ခု ဆက်သွယ်ရာတွင် NAT မပါဘဲ (transparently) တစ်ဖက်၏ တကယ့် Pod IP ကို တိုက်ရိုက်မြင်ရမည်** ဖြစ်သည်။ (ပြင်ပအင်တာနက်သို့ ထွက်ရာတွင်မူ SNAT/Masquerade ဆက်သုံးနိုင်သည်။)
+- **Kubernetes Service = Virtual IP + DNAT:** Kubernetes `Service` သည် ကိုယ်ပိုင် virtual ClusterIP တစ်ခု ရသော်လည်း network interface မရှိ၊ process လည်း listen မလုပ်ပါ။ Client က Service IP ဆီ ပို့လိုက်သော packet များကို host kernel (`iptables`/`nftables`/eBPF) က backend Pod IP တစ်ခုဆီ **Destination NAT (DNAT)** ပြောင်းလွှဲပေးခြင်းသာ ဖြစ်သည်။
+- **PAT / Port Mapping (`-p`):** Traditional networking တွင် Port Address Translation (PAT) ဟုခေါ်ပြီး container world တွင် **port mapping** (ဥပမာ `-p 127.0.0.1:8080:80` — host port 8080 ကို container port 80 သို့ ပြောင်းပေးခြင်း) ဟု ခေါ်သည်။
+
+#### Inline Commands: Network Stack (L1/L2/L3/DNS) ကို ကိုယ်တိုင်စစ်ဆေးခြင်း
+
+```bash
+# 1. Layer 1/2 interfaces (bridge, veth, MAC addresses) ကို အတိုချုံးကြည့်ခြင်း
+#    -br = brief human-readable summary format
+ip -br link
+
+# 2. Layer 3 IP addresses နှင့် routing table (default gateway + container subnets) ကြည့်ခြင်း
+ip -br addr && ip route
+
+# 3. Layer 2 ARP neighbor cache (IP -> MAC mapping table) ကြည့်ခြင်း
+ip neigh
+
+# 4. Container တစ်ခု၏ assigned IP, Gateway, MAC address နှင့် network name ကို inspect လုပ်ခြင်း
+podman inspect web-api --format '{{range $k,$v := .NetworkSettings.Networks}}net={{$k}} ip={{$v.IPAddress}} gw={{$v.Gateway}} mac={{$v.MacAddress}}{{end}}'
+```
+
+**Expected Output:**
+
+```text
+lo               UNKNOWN        00:00:00:00:00:00 <LOOPBACK,UP,LOWER_UP>
+eth0             UP             52:54:00:1a:2b:3c <BROADCAST,MULTICAST,UP,LOWER_UP>
+podman1          UP             9a:3c:71:44:10:01 <BROADCAST,MULTICAST,UP,LOWER_UP>
+veth0@if2        UP             fe:11:22:33:44:55 <BROADCAST,MULTICAST,UP,LOWER_UP>
+default via 192.168.122.1 dev eth0 proto dhcp metric 100
+10.89.1.0/24 dev podman1 proto kernel scope link src 10.89.1.1
+10.89.1.2 dev podman1 lladdr 02:42:0a:59:01:02 REACHABLE
+net=dmz_tier ip=10.89.1.2 gw=10.89.1.1 mac=02:42:0a:59:01:02
+```
+
+---
+
+### D.12.3 Network Isolation, Docker/Podman Bridges & Kernel L3/L4 Engines (`iptables`, `nftables`, eBPF) (12.3) <SectionRef section="D.12" />
+
+Component နှစ်ခုသည် **တူညီသော network (သို့မဟုတ် route ချိတ်ဆက်ထားသော network)** ထဲ ရှိနေမှသာ ဆက်သွယ်နိုင်သည်။ ရိုးရာ data center များတွင် VLAN ခွဲ၍ app များကို ခွဲထုတ်ခဲ့သကဲ့သို့ Docker/Podman တွင် `network create` ဖြင့် သီးခြား virtual bridges များ ဖန်တီးနိုင်သည်။
+
+သို့သော် Kubernetes model တွင် default အားဖြင့် Pod အားလုံးသည် flat IP space တစ်ခုတည်းထဲတွင် တစ်ခုနှင့်တစ်ခု IP ဖြင့် တိုက်ရိုက်ချိတ်ဆက်နိုင်ကြသည်။ ပို၍ သတိပြုစရာကောင်းသောအချက်မှာ *Container Security* စာအုပ်တွင် ထောက်ပြထားသည့်အတိုင်း **Kubernetes control plane components (`kube-apiserver`, `etcd`, `kube-scheduler`) များသည်လည်း application pods များနှင့် တူညီသော cluster network ပေါ်တွင် ရှိနေတတ်ခြင်း** ဖြစ်သည် (telecom networks များကဲ့သို့ physical control-plane / data-plane သီးခြားမခွဲထားပါ)။ ထို့ကြောင့် kernel-level L3/L4 filtering နှင့် policy enforcement သည် မရှိမဖြစ် ဖြစ်လာသည်။
+
+#### အရေးကြီးသော Architectural Truth: Filtering သည် Host Kernel အတွင်း အလုပ်လုပ်သည်
+
+`iptables`, `IPVS`, `nftables`, နှင့် `eBPF` ၄ မျိုးလုံးတွင် တူညီသော အချက်တစ်ခုရှိသည်—**အားလုံးသည် shared host Linux kernel အတွင်း (container ပြင်ပမှ) packet များကို ကြားဖြတ်စစ်ဆေးကြသည်**။ Container အတွင်းရှိ app process ကို attacker က compromise လုပ်မိသည့်တိုင် (host namespace သို့မဟုတ် `CAP_NET_ADMIN` မရပါက) host kernel ၏ network policy enforcement ကို container အတွင်းမှ ဖြုတ်ချ၍မရပါ။
+
+#### 1. `netfilter` နှင့် `iptables` (Traditional Engine နှင့် Scale Bottleneck)
+
+Linux kernel 2.4 ကတည်းက ပါဝင်လာသော **`netfilter`** framework ကို user space မှ configure လုပ်သည့် ရိုးရာ tool မှာ `iptables` ဖြစ်သည်။ Container networking တွင် အဓိက table ၂ ခု ရှိသည်-
+- **`filter` table:** Packet ကို `ACCEPT`, `DROP`, သို့မဟုတ် `REJECT` လုပ်ရန် ဆုံးဖြတ်သည်။ (Container firewalls နှင့် legacy CNIs များက network policy အတွက် သုံးသည်။)
+- **`nat` table:** Source/Destination IP နှင့် port များကို ပြောင်းလဲပေးသည်။ (Container outbound internet masquerade, `-p` port publish, နှင့် Kubernetes `kube-proxy` Service load balancing အတွက် သုံးသည်။)
+
+*Container Security* Chapter 12 ၏ 2-replica `my-nginx` Service (`10.100.132.10:8080` → Pods `10.32.0.3:80` နှင့် `10.32.0.4:80`) ဥပမာတွင် `kube-proxy` က `nat` table ထဲ၌ chain ၃ ဆင့် ဆောက်ပေးသည်-
+1. `KUBE-SERVICES`: destination `10.100.132.10` port `8080` ကို တွေ့လျှင် `KUBE-SVC-SV7AMNAGZFKZEMQ4` chain သို့ ခုန်သည်။
+2. `KUBE-SVC-...`: `statistic mode random probability 0.50000000000` ဖြင့် traffic ၅၀% ကို `KUBE-SEP-XZG...` ဆီ၊ ကျန် ၅၀% ကို `KUBE-SEP-PUX...` ဆီ ခွဲပို့သည်။
+3. `KUBE-SEP-...`: `DNAT tcp to:10.32.0.3:80` (သို့ `10.32.0.4:80`) ဖြင့် destination IP/port ကို ရွေးထားသော Pod IP သို့ အစားထိုးလိုက်သည်။
+
+**ဘာကြောင့် `iptables` သည် Large-Scale Containers တွင် နှေးကွေးသွားသနည်း?**
+- Pod များ အဆက်မပြတ် create/destroy ဖြစ်နေသော Kubernetes cluster တွင် backend ပြောင်းတိုင်း `iptables` rule list ကြီးတစ်ခုလုံးကို node တိုင်းတွင် ပြန်ရေးရသည်။
+- Services `2,000` ခု × Pods `10` ခုစီ ရှိရုံဖြင့် node တစ်လုံးစီတွင် **`iptables` rules 20,000 ကျော်** ဖြစ်လာပြီး packet တစ်ခုစီက linear chain list ကို O(N) အဆင့်ဆင့် စစ်နေရ၍ latency နှင့် CPU အလွန်တက်သွားသည်။
+- **IPVS** (`ip_vs` kernel module) သည် load-balancing အတွက် O(1) hash table ပေးသော်လည်း kernel modules များ brittle ဖြစ်ခြင်း၊ public cloud providers များက မရွေးချယ်ခြင်းနှင့် operator tooling ecosystem အားနည်းခြင်းကြောင့် ကျယ်ပြန့်စွာ မအောင်မြင်ခဲ့ပါ။
+
+#### 2. Modern Rocky Linux 9/10 Default: `nftables` (`netavark` & `kube-proxy`)
+
+**<TermTooltip term="nftables / netfilter" meaningMy="Legacy iptables ကို အစားထိုးသည့် modern Linux kernel netfilter configuration framework — atomic rule updates, unified inet (IPv4+IPv6) tables နှင့် fast set/map lookups များကို Rocky Linux 9/10 တွင် default ပံ့ပိုးပေးသည်" sectionRef="D.12" />** သည် Rocky Linux 9/10 ၏ default firewall/NAT backend ဖြစ်သည်။ Rocky 9/10 ပေါ်တွင် `iptables` ဟု ရိုက်လျှင်ပင် `iptables-nft` wrapper မှတစ်ဆင့် kernel `nftables` ဆီသို့ ပြောင်းလဲပေးသည်။
+- **Podman 4+/5+ on Rocky 9/10:** `netavark` သည် container bridges များအတွက် `nftables` (သို့ firewalld integration) ဖြင့် NAT/isolation rules ဖန်တီးပြီး `aardvark-dns` က custom network အတွင်း container name resolution ပေးသည်။
+- **Docker Engine:** Default bridge `docker0` တွင် `ICC` (Inter-Container Communication) ဖွင့်ထားသဖြင့် custom bridge networks ဖန်တီးခြင်း သို့မဟုတ် `--opt com.docker.network.bridge.enable_icc=false` (Podman တွင် `--opt isolate=true`) ဖြင့် container-to-container lateral traffic ကို ပိတ်နိုင်သည်။
+- **Kubernetes `kube-proxy` nftables mode (GA in K8s 1.33):** `iptables` ထက် rule updates နှင့် lookups ပိုမြန်သော်လည်း Kubernetes cloud-native ecosystem အများစုသည် networking + observability + security ကို တစ်နေရာတည်း ပေးနိုင်သော **eBPF** သို့ ဦးတည်နေကြပြီဖြစ်သည်။
+
+#### 3. eBPF Networking (Cilium & Calico eBPF)
+
+**<TermTooltip term="eBPF (Extended Berkeley Packet Filter)" meaningMy="Linux kernel verifier ဖြင့် ဘေးကင်းကြောင်း စစ်ဆေးပြီး kernel အတွင်း sandboxed bytecode အဖြစ် တိုက်ရိုက် run နိုင်သော နည်းပညာ — user-space transition မလိုဘဲ O(1) hash maps ဖြင့် high-speed packet routing, load balancing နှင့် security policy enforcement လုပ်ဆောင်ပေးသည်" sectionRef="D.12" />** ကို အခြေခံထားသော CNCF graduated **Cilium** CNI (နှင့် Calico eBPF mode) တွင် `kube-proxy` ၏ `iptables` rules များ လုံးဝမလိုတော့ပါ။
+
+Packet တစ်ခု Service IP ဆီ ပို့လိုက်သောအခါ Cilium eBPF program က kernel အတွင်း၌ပင် အဆင့် ၅ ဆင့်ဖြင့် ပြီးမြောက်အောင် လုပ်သည်-
+1. Network stack (tc/socket hook) တွင် packet ကို ကြားဖြတ်ဖမ်းယူပြီး destination IP:port ကို ဖတ်သည်။
+2. Kernel **eBPF Map** (hash table) ထဲတွင် O(1) lookup ဖြင့် backend Pod list ကို ရှာသည်။
+3. Load-balancing algorithm (random, round-robin, Maglev) ဖြင့် backend Pod တစ်ခု ရွေးသည်။
+4. Packet ၏ destination IP:port ကို ရွေးထားသော Pod IP:port သို့ rewrite လုပ်သည်။
+5. User space သို့ လုံးဝမကူးဘဲ kernel အတွင်းမှ တိုက်ရိုက် forward လုပ်လိုက်သည်။
+
+#### Inline Commands: `nftables`, `iptables` NAT Chains နှင့် Cilium eBPF Map စစ်ဆေးခြင်း
+
+```bash
+# 1. Rocky Linux 9/10 တွင် netavark/firewalld က ဖန်တီးထားသော nftables ruleset ကို စစ်ဆေးခြင်း
+sudo nft list tables
+sudo nft list table inet netavark 2>/dev/null || sudo nft list ruleset | head -n 40
+
+# 2. Podman တွင် inter-container communication (ICC) ပိတ်ထားသော isolated bridge ဖန်တီးခြင်း
+#    --opt isolate=true = တူညီသော bridge ပေါ်ရှိ container အချင်းချင်း တိုက်ရိုက် packet ပို့ခွင့် ပိတ်သည်
+podman network create --opt isolate=true dmz_isolated
+
+# 3. (Kubernetes Cilium Node တွင်) iptables မပါဘဲ eBPF load-balancer map ကို ကြည့်ခြင်း
+cilium-dbg bpf lb list
+```
+
+**Expected Output:**
+
+```text
+table inet firewalld
+table inet netavark
+dmz_isolated
+SERVICE ADDRESS      BACKEND ID  BACKEND ADDRESS
+10.100.132.10:8080   1           10.32.0.3:80
+                     2           10.32.0.4:80
+```
+
+---
+
+### D.12.4 Kubernetes Network Policies: L3/L4 (`iptables` vs eBPF) & L7 Envoy Policies (12.4) <SectionRef section="D.12" />
+
+Traditional server များတွင် app တစ်ခုကို static IP တစ်ခုနှင့် ချိတ်ထား၍ IP-based firewall rule ရေးရန် လွယ်ကူသည်။ သို့သော် Kubernetes တွင် Pod များသည် **ephemeral** (ခဏတာသာ ရှင်သန်ပြီး restart/scale လုပ်တိုင်း IP အသစ် ပြောင်းသွားတတ်) ဖြစ်သဖြင့် static IP ဖြင့် firewall rule ရေးခြင်းသည် ချက်ချင်း ကျိုးပေါက်သွားမည်။
+
+ထို့ကြောင့် Kubernetes **Network Policies** များသည် IP addresses အစား workload identity ကို ကိုယ်စားပြုသော **Labels** (`podSelector.matchLabels`) ဖြင့် ခွင့်ပြုချက်များကို သတ်မှတ်ကြသည်။
+
+#### Standard Kubernetes L3/L4 `NetworkPolicy` ဥပမာ (Book Ch 12.4)
+
+အောက်ပါ `NetworkPolicy` သည် `app: my-nginx` label ပါသော Pod များဆီသို့ `access: "true"` label ပါသော Pod များမှ ingress traffic ကိုသာ ခွင့်ပြုပြီး အခြား Pod များအားလုံးကို ပိတ်ဆို့သည်-
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: access-nginx
+  namespace: default
+spec:
+  podSelector:
+    matchLabels:
+      app: my-nginx
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              access: "true"
+      ports:
+        - protocol: TCP
+          port: 8080
+```
+
+#### L3/L4 Enforcement Mechanism ၂ မျိုး နှိုင်းယှဉ်ချက်
+
+1. **`iptables` + `ipset` (Legacy CNIs — Weave, Calico iptables mode):**
+   - CNI controller သည် label selector နှင့် ကိုက်ညီသော Pod IP များကို dynamically track လုပ်ပြီး `filter` table ထဲတွင် chain rules (`WEAVE-NPC-INGRESS` + `match-set`) ဖန်တီးသည်။
+   - Single Kubernetes node တစ်လုံးတွင်ပင် Calico `iptables` mode ဖြင့် Pod အနည်းငယ်သာ run ထားပြီး NetworkPolicy တစ်ခုမျှ မရှိသေးခင်မှာပင် `iptables -L` သည် **filter rules လိုင်းပေါင်း 300 ကျော်** ရှိနေပြီဖြစ်၍ manual `iptables` ရေးထိန်းခြင်းသည် production scale တွင် မဖြစ်နိုင်ကြောင်း စာအုပ်က သတိပေးထားသည်။
+2. **eBPF Identity & Maps (Cilium):**
+   - Cilium သည် Pod ၏ labels များကို hash လုပ်၍ numeric **Security Identity** တစ်ခု သတ်မှတ်ပေးသည် (ဥပမာ `k8s:app=my-nginx` → ID `123`, `k8s:access=true` → ID `45`)။
+   - Policy rule ကို IP အစား Identity IDs ဖြင့် kernel **eBPF Map** (hash table) ထဲ သိမ်းထားသဖြင့် Pod အသစ်များ scale up/down ဖြစ်တိုင်း rules ကြီးတစ်ခုလုံး rewrite မလုပ်ရတော့ဘဲ O(1) lookup ဖြင့် ချက်ချင်း `ALLOW` / `DROP` ဆုံးဖြတ်နိုင်သည်။
+
+#### Layer 7 Network Policies (HTTP, DNS, gRPC via Envoy Proxy)
+
+Layer 3/4 policy သည် "`pod-worker` က `echo` port `3000` ကို ခေါ်ခွင့်ရှိသည်" ဟုသာ ပြောနိုင်သည်။ ထို port 3000 ပေါ်တွင် `GET /headers` ကိုသာ ခွင့်ပြုပြီး `PUT /v1/exhaust-port` သို့မဟုတ် `DELETE /admin` ကို ပိတ်ချင်ပါက **Layer 7 Network Policy** လိုအပ်သည်။
+
+- **Star Wars Demo (Thomas Graf, DockerCon 2017):** Layer 3/4 policy က Empire spacecraft များကိုသာ Death Star ဆီ ဝင်ခွင့်ပေးပြီး၊ Layer 7 policy က Empire spacecraft ကိုယ်တိုင် compromise ဖြစ်သွားလျှင်ပင် `HTTP PUT /v1/exhaust-port` ခေါ်ဆိုမှုကို ပိတ်ဆို့ကာကွယ်ပြခဲ့သည်။
+- **Implementation:** Cilium, Calico, နှင့် Antrea တို့သည် Layer 7 policies (HTTP method/path/headers, DNS domain/query type `A`/`AAAA`/`MX`, gRPC service/method) ကို enforce လုပ်ရန် user-space **Envoy proxy** ကို ပေါင်းစပ်အသုံးပြုကြသည်။
+- **Unified Policy Advantage (Cilium):** `CiliumNetworkPolicy` တစ်ခုတည်းထဲတွင် L3/L4 endpoints + port `3000/TCP` + L7 HTTP `GET /headers` + cryptographic mutual authentication (`authentication.mode: "required"`, Ch 13) အားလုံးကို တစ်စုတစ်စည်းတည်း ရေးသားနိုင်သည်-
+
+```yaml
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: mutual-auth-echo
+spec:
+  endpointSelector:
+    matchLabels:
+      app: echo
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app: pod-worker
+      authentication:
+        mode: "required"
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+          rules:
+            http:
+              - method: "GET"
+                path: "/headers"
+```
+
+#### Inline Commands: eBPF Identity/Policy စစ်ဆေးခြင်း နှင့် Isolated Port Block Negative Test
+
+```bash
+# 1. (Cilium cluster တွင်) Label-based security identities နှင့် identity 123 ၏ eBPF policy စစ်ဆေးခြင်း
+cilium-dbg identity list
+cilium-dbg bpf policy get 123
+
+# 2. (Isolated Linux test VM / netns တွင်) L4 port 8000 block ကို nftables ဖြင့် စမ်းသပ်ပုံ (modern iptables အစားထိုး)
+#    Book Ch 12.4 ၏ legacy `iptables -I INPUT -j REJECT -p tcp --dport=8000` ကို Rocky 9/10 nftables ဖြင့် ပြောင်းလဲထားသည်
+#    (Host firewall ကို မထိခိုက်စေရန် dedicated netns အတွင်းသာ စမ်းသပ်ရမည်)
+sudo ip netns add lt_d12_demo
+sudo ip netns exec lt_d12_demo nft 'add table inet demo_fw; add chain inet demo_fw input { type filter hook input priority 0; policy accept; }; add rule inet demo_fw input tcp dport 8000 reject'
+sudo ip netns exec lt_d12_demo nft list table inet demo_fw
+sudo ip netns del lt_d12_demo
+```
+
+**Expected Output:**
+
+```text
+ID      LABELS
+123     k8s:app=my-nginx
+45      k8s:access=true
+Ingress:
+  From Identity 45: ALLOW
+  All other: DROP
+table inet demo_fw {
+	chain input {
+		type filter hook input priority filter; policy accept;
+		tcp dport 8000 reject
+	}
+}
+```
+
+---
+
+### D.12.5 Network Policy Solutions, CNI Traps & Service Mesh (Sidecar vs Sidecarless) (12.5) <SectionRef section="D.12" />
+
+Production clusters များတွင် အဖြစ်အများဆုံးနှင့် အန္တရာယ်အကြီးဆုံး container network security ချို့ယွင်းချက်တစ်ခုမှာ **Configuration ရှိနေသော်လည်း Enforcement လုံးဝမရှိနေခြင်း** ဖြစ်သည်။
+
+#### The Silent `NetworkPolicy` Ignore Trap
+
+Kubernetes API server သည် cluster ထဲတွင် မည်သည့် CNI plugin တပ်ဆင်ထားသည်ဖြစ်စေ `kubectl apply -f netpol.yaml` ကို အမှားမပြဘဲ လက်ခံသိမ်းဆည်းပေးသည်။ သို့သော် installed CNI plugin (ဥပမာ basic Flannel သို့မဟုတ် policy controller မဖွင့်ထားသော cloud CNI) က `NetworkPolicy` enforcement ကို မထောက်ပံ့ပါက **သင်ရေးထားသော policies အားလုံးသည် warning တစ်ချက်မျှ မထွက်ဘဲ တိတ်တဆိတ် လျစ်လျူရှုခံနေရမည်**။
+
+*Container Security* စာရေးသူ Liz Rice ကိုယ်တိုင်ပင် operator များက လပေါင်းများစွာ NetworkPolicy များ ဂရုတစိုက်ရေးထားသော်လည်း CNI က enforce မလုပ်သဖြင့် cluster တစ်ခုလုံး ပွင့်နေခဲ့သည့် အဖြစ်အပျက်များ တွေ့ကြုံခဲ့ဖူးကြောင်း သတိပေးထားသည်။ ထို့ကြောင့် policy အသစ်တိုင်းအတွက် **disallowed source မှ connection ကြိုးစားကြည့်သော Negative Test** ကို CI/CD သို့မဟုတ် cluster verification တွင် မဖြစ်မနေ ထည့်သွင်းရမည်။
+
+#### Commercial Container Firewalls နှင့် Behavioral Learning
+
+CNI plug-in အပြင် commercial container security platforms များသည် Kubernetes အတွင်းရော Docker/standalone hosts များတွင်ပါ container firewall အဖြစ် အလုပ်လုပ်ပေးနိုင်သည်။ အချို့ platforms များသည် workload တစ်ခု၏ ပုံမှန် traffic pattern ကို observation mode ဖြင့် လေ့လာ (behavioral learning) ပြီး allowlist policy rules များကို အလိုအလျောက် generate လုပ်ပေးနိုင်သည်။
+
+#### Service Mesh: L7 Policy + Cryptographic Workload Identity (Istio, Linkerd, Cilium)
+
+သင့် CNI plugin သည် L3/L4 ကိုသာ enforce လုပ်နိုင်ပြီး Layer 7 HTTP/gRPC policies သို့မဟုတ် service-to-service mTLS encryption (Chapter 13) လိုအပ်လာသောအခါ **Service Mesh** (Istio, Linkerd, AWS ECS Service Connect, သို့မဟုတ် dedicated mesh control plane မလိုဘဲ mesh features ပေးသော Cilium) ကို ထပ်ဆင့်အသုံးပြုကြသည်။
+
+အောက်ပါ Istio `AuthorizationPolicy` သည် `app: echo` pod များဆီသို့ `pod-worker` ServiceAccount ၏ X.509 cryptographic certificate ကိုင်ဆောင်ထားသော caller မှ `HTTP GET` requests များကိုသာ ခွင့်ပြုသည်-
+
+```yaml
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: echo
+  namespace: default
+spec:
+  selector:
+    matchLabels:
+      app: echo
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/default/sa/pod-worker"]
+      to:
+        - operation:
+            methods: ["GET"]
+```
+
+#### Sidecar vs Sidecarless Service Mesh နှင့် Security Constraints ၃ ချက်
+
+မကြာသေးမီနှစ်များအထိ service mesh အများစုသည် Pod တိုင်းထဲတွင် Envoy proxy **sidecar container** တစ်ခု ထည့်သွင်းသော ပုံစံကို သုံးခဲ့ကြသည်။ ယခုအခါ **Istio Ambient Mesh** နှင့် **Cilium Service Mesh** ကဲ့သို့ **sidecarless** architectures များ ပေါ်ထွက်လာပြီဖြစ်သည်။ Sidecar-based mesh ကို သုံးနေပါက အောက်ပါ security constraints ၃ ချက်ကို မဖြစ်မနေ စီမံရမည်-
+
+1. **Injection Coverage Gap:** Sidecar inject မလုပ်ထားသော Pod တစ်ခုသည် mesh protection လုံးဝမရရှိပါ။ Namespace label (`istio-injection=enabled`) နှင့် admission audit ဖြင့် workload တိုင်းတွင် sidecar ပါဝင်ကြောင်း စစ်ဆေးရမည်။
+2. **Shared Pod Network Namespace & `CAP_NET_ADMIN` Bypass:** Application container နှင့် sidecar proxy သည် Pod တစ်ခုတည်း၏ **တူညီသော network namespace** ကို မျှဝေကြသည်။ Application container ကို attacker ဝင်ရောက်နိုင်ပြီး ထို container တွင် **`CAP_NET_ADMIN`** ရှိနေပါက attacker သည် Pod ၏ `iptables`/`nftables` redirect rules များကို ပြင်ဆင်ဖျက်ချ၍ **sidecar proxy ကို ကျော်ဖြတ် (bypass)** သွားနိုင်သည်။ ထို့ကြောင့် application containers များတွင် `CAP_NET_ADMIN` ကို အမြဲဖြုတ်ချ (`--cap-drop=ALL`) ထားရမည်။
+3. **Coupled Pod Lifecycle:** Sidecar သည် Pod lifecycle နှင့် တွဲနေသဖြင့် service mesh CVE patch upgrade လုပ်တိုင်း application pods အားလုံးကို restart လုပ်ရသည်။
+
+> **Defense in Depth:** Service mesh policies များသည် service-level (L7) တွင် အလုပ်လုပ်သဖြင့် Pod IP တိုက်ရိုက်ချိတ်ဆက်မှု (L3/L4) ကိုပါ ပိတ်ဆို့ရန် CNI Network Policies နှင့် တွဲဖက်အသုံးပြုရမည်။
+
+#### Inline Commands: Sidecar Application Container တွင် `CAP_NET_ADMIN` မပါကြောင်း စစ်ဆေးခြင်း
+
+```bash
+# 1. Container process ၏ Effective/Bounding capabilities ထဲတွင် cap_net_admin ပါမပါ စစ်ဆေးခြင်း
+#    --cap-drop=ALL ဖြင့် run ထားပါက CapEff နှင့် CapBnd နှစ်ခုလုံး 0000000000000000 ဖြစ်ရမည်
+podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt=no-new-privileges:true \
+  registry.access.redhat.com/ubi9/ubi-minimal:9.4 \
+  sh -c 'grep -E "^(CapEff|CapBnd):" /proc/self/status'
+
+# 2. Podman/Docker inspect ဖြင့် running container တွင် NET_ADMIN/NET_RAW add ထားခြင်း ရှိမရှိ စစ်ဆေးခြင်း
+podman inspect my-app --format 'CapDrop={{.HostConfig.CapDrop}} CapAdd={{.HostConfig.CapAdd}}'
+```
+
+**Expected Output:**
+
+```text
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+CapDrop=[ALL] CapAdd=[]
+```
+
+---
+
+### D.12.6 Network Policy Best Practices: Default-Deny Ingress, Default-Deny Egress & Recipes (12.6) <SectionRef section="D.12" />
+
+မည်သည့် CNI သို့မဟုတ် container networking tool ကို သုံးသည်ဖြစ်စေ *Container Security* Chapter 12 တွင် သတ်မှတ်ထားသော **Network Policy Best Practices ၄ ချက်** ကို production namespace နှင့် container stack တိုင်းတွင် baseline အဖြစ် ချမှတ်ရမည်-
+
+1. **Default-Deny Ingress:** Least privilege မူအရ namespace တိုင်းတွင် incoming traffic အားလုံးကို default ပိတ်ထားပြီး (`podSelector: {}`, `policyTypes: ["Ingress"]`) ခွင့်ပြုထားသော caller workloads များကိုသာ allow rule ထပ်ထည့်ပါ။
+2. **Default-Deny Egress:** **<TermTooltip term="Default-Deny Egress" meaningMy="Container သို့မဟုတ် Pod အတွင်းမှ အပြင်သို့ထွက်သော (outbound) network traffic အားလုံးကို default ပိတ်ဆို့ထားပြီး DNS (port 53) နှင့် ခွင့်ပြုထားသော backend/API endpoints များကိုသာ တိကျစွာ ပြန်ဖွင့်ပေးသော security baseline" sectionRef="D.12" />** သည် အထူးအရေးကြီးသည်။ Container တစ်ခု compromise ဖြစ်သွားလျှင် attacker သည် internal network scan လုပ်ခြင်း၊ cloud metadata endpoint (`169.254.169.254`) မှ IAM credentials ခိုးယူခြင်း၊ reverse shell ချိတ်ခြင်းနှင့် data exfiltration လုပ်ခြင်းတို့ကို outbound (egress) မှတစ်ဆင့် လုပ်ဆောင်သောကြောင့် ဖြစ်သည်။
+   - **လက်တွေ့သတိပြုရန် (DNS Breakage Trap):** Default-Deny Egress ဖွင့်လိုက်သည်နှင့် Pod များသည် CoreDNS/`kube-dns` (UDP/TCP port `53`) ဆီ DNS lookup မလုပ်နိုင်တော့ဘဲ app တစ်ခုလုံး ပြတ်တောက်သွားတတ်သည်။ ထို့ကြောင့် `kube-system` ရှိ `k8s-app: kube-dns` port 53 (UDP & TCP) ဆီသို့ explicit DNS egress allow policy ကို အမြဲတွဲဖက်ထည့်သွင်းရမည်။
+3. **Restrict Pod-to-Pod Traffic by Labels:** Workload တိုင်းကို ရှင်းလင်းသော labels (`app`, `tier`, `env`) တပ်ပြီး `product-search` → `product-db` ကဲ့သို့ တိကျသော pair များကြားသာ traffic ခွင့်ပြုပါ။
+4. **Restrict Ports Explicitly:** Protocol (`TCP`/`UDP`) နှင့် exact destination port (`5432`, `8080`, `443`) ကို အမြဲကန့်သတ်ပါ (wildcard all-ports allow မပေးရ)။ Kubernetes community တွင် Ahmet Alp Balkan ၏ [kubernetes-network-policy-recipes](https://github.com/ahmetb/kubernetes-network-policy-recipes) သည် production baseline reference ကောင်းတစ်ခုဖြစ်သည်။
+
+#### Inline Configs: Production Kubernetes Default-Deny + DNS + Scoped DB Policy & Hardened 2-Tier Compose
+
+```yaml
+# 1. Kubernetes Namespace Baseline: Default-Deny BOTH Ingress AND Egress + Explicit DNS Allow
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress-egress
+  namespace: shop-prod
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-coredns-egress
+  namespace: shop-prod
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-search-to-product-db
+  namespace: shop-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: product-db
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: product-search
+      ports:
+        - protocol: TCP
+          port: 5432
+```
+
+Docker Compose v2 / Podman Compose ပေါ်တွင်လည်း အလားတူ 2-tier segmentation ကို `internal: true` database network နှင့် `127.0.0.1` loopback port publishing ဖြင့် တည်ဆောက်နိုင်သည်-
+
+```yaml
+# 2. Hardened 2-Tier Compose Network Segmentation (Rocky Linux 9/10 Podman / Docker Compose v2)
+services:
+  search-api:
+    image: registry.example.internal/search-api@sha256:9f86d081884c7d659a2feaa0c55ad015
+    user: "10001:10001"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - dmz_net
+      - product_db_internal
+
+  product-db:
+    image: registry.example.internal/postgres-hardened@sha256:4c8e9a1b2c3d4e5f6a7b8c9d0e1f2a3b
+    user: "70:70"
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      - product_db_internal
+
+  payment-db:
+    image: registry.example.internal/postgres-hardened@sha256:4c8e9a1b2c3d4e5f6a7b8c9d0e1f2a3b
+    user: "70:70"
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      - payment_db_internal
+
+networks:
+  dmz_net:
+    driver: bridge
+  product_db_internal:
+    driver: bridge
+    internal: true
+  payment_db_internal:
+    driver: bridge
+    internal: true
+```
+
+ဤဒီဇိုင်းတွင် `search-api` သည် `product-db` နှင့် `product_db_internal` မှတစ်ဆင့်သာ ဆက်သွယ်နိုင်ပြီး `payment_db_internal` ပေါ်ရှိ `payment-db` ကို route လုံးဝမရှိသဖြင့် lateral movement မဖြစ်နိုင်တော့ပါ။ ထို့အပြင် `product-db` နှင့် `payment-db` နှစ်ခုလုံးသည် `internal: true` ဖြစ်၍ အင်တာနက်သို့ outbound egress route လုံးဝမရှိပါ။
+
+---
+
+### D.12.7 Container Network Security & Pitfalls: Flat Bridge Lateral Movement, `0.0.0.0` Firewall Bypass & Silent Policy Failure <SectionRef section="D.12" />
+
+<Warning title="Production Breach Patterns: Flat Bridge, Firewall Bypass နှင့် Silent NetworkPolicy">
+Container network breaches အများစုသည် အောက်ပါ misconfiguration ၄ ခုကြောင့် ဖြစ်ပွားလေ့ရှိသည်-
+1. **Flat Default Bridge (`docker0` + `ICC=true`):** Container အားလုံးကို default bridge တစ်ခုတည်းပေါ် တင်ထားခြင်းဖြင့် compromised frontend container သည် internal databases, Redis/Memcached, နှင့် admin endpoints များကို တိုက်ရိုက် scan ၍ lateral movement လုပ်နိုင်သွားသည်။
+2. **`0.0.0.0` Port Publish & Host Firewall Bypass:** `docker run -p 5432:5432` (IP မပါဘဲ bind လုပ်ခြင်း) သည် `0.0.0.0:5432` တွင် ဖွင့်လိုက်ပြီး Docker daemon က ထည့်ပေးသော `PREROUTING`/`FORWARD` NAT (`DOCKER`) rules များသည် host ၏ `ufw`/`firewalld` `INPUT` chain ကို **ကျော်ဖြတ် (bypass)** သွားသဖြင့် internal database ကို အင်တာနက်တစ်ခုလုံးဆီ မရည်ရွယ်ဘဲ ဖွင့်ပေးလိုက်မိတတ်သည်။
+3. **Silent CNI No-Op & Missing Egress Policy:** `NetworkPolicy` မထောက်ပံ့သော CNI ပေါ်တွင် YAML apply လုပ်ထားခြင်း သို့မဟုတ် `Ingress` တစ်ခုတည်းသာ ပိတ်ပြီး `Egress` ဖွင့်ထားခြင်းကြောင့် attacker သည် `169.254.169.254` (cloud IMDS) မှ IAM role credentials ခိုးယူခြင်းနှင့် C2 beaconing လုပ်နိုင်သွားသည်။
+4. **Sidecar Bypass via `CAP_NET_ADMIN` / `CAP_NET_RAW`:** Service mesh sidecar နှင့် network namespace မျှဝေနေသော app container တွင် `CAP_NET_ADMIN` ချန်ထားပါက attacker က redirect rules ကို ဖျက်၍ mTLS/L7 policy ကို ကျော်ဖြတ်နိုင်ပြီး、`CAP_NET_RAW` ချန်ထားပါက ARP/packet spoofing လုပ်နိုင်သည်။
+</Warning>
+
+#### Exact Secure Hardening Baseline & Negative Verification Test
+
+Production container network deployment တိုင်းကို deploy မလုပ်မီ အောက်ပါ automated fail-closed auditor script ဖြင့် စစ်ဆေးပြီး **negative test** (vulnerable config ထည့်လျှင် exit code `1` ထွက်ကြောင်း) အတည်ပြုနိုင်သည်-
+
+```bash
+# 1. Hardened Podman run baseline: internal/custom net + loopback port bind + zero NET_ADMIN/NET_RAW
+podman network create --internal app_db_net
+podman run --rm -d --name app_edge \
+  --network dmz_tier \
+  -p 127.0.0.1:8443:8443 \
+  --user 10001:10001 \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  --read-only \
+  registry.example.internal/edge-proxy@sha256:9f86d081884c7d659a2feaa0c55ad015
+
+# 2. Automated Network Security Policy Audit (Negative Test: vulnerable spec MUST fail with exit 1)
+python3 - <<'PY'
+import sys
+
+vulnerable_bundle = {
+    "ports": ["0.0.0.0:5432:5432"],
+    "db_network_internal": False,
+    "app_caps": ["NET_ADMIN"],
+    "cni_enforces_netpol": False,
+    "policy_types": ["Ingress"],
+}
+
+errors = []
+if any(not p.startswith("127.0.0.1:") for p in vulnerable_bundle["ports"]):
+    errors.append("PUBLIC_0_0_0_0_PORT_BYPASS")
+if not vulnerable_bundle["db_network_internal"]:
+    errors.append("DB_NET_NOT_INTERNAL")
+if set(vulnerable_bundle["app_caps"]) & {"NET_ADMIN", "NET_RAW"}:
+    errors.append("DANGEROUS_NET_CAPS")
+if not vulnerable_bundle["cni_enforces_netpol"]:
+    errors.append("CNI_SILENT_NETPOL_NOOP")
+if not {"Ingress", "Egress"}.issubset(set(vulnerable_bundle["policy_types"])):
+    errors.append("MISSING_DEFAULT_DENY_EGRESS")
+
+if errors:
+    print("NEGATIVE_TEST_BLOCKED=" + ",".join(errors))
+    sys.exit(0)  # Verified that auditor caught all violations
+print("ERROR_AUDITOR_FAILED_TO_BLOCK")
+sys.exit(1)
+PY
+```
+
+**Expected Output:**
+
+```text
+NEGATIVE_TEST_BLOCKED=PUBLIC_0_0_0_0_PORT_BYPASS,DB_NET_NOT_INTERNAL,DANGEROUS_NET_CAPS,CNI_SILENT_NETPOL_NOOP,MISSING_DEFAULT_DENY_EGRESS
+```
+
+---
+
+## Module D.12 Summary (What to Keep)
+
+- **Microsegmentation & Defense in Depth (12.1):** Flat default network အစား microservice တစ်ခုချင်းစီ၏ approved traffic paths ကိုသာ ခွင့်ပြုသော microsegmentation တည်ဆောက်ပြီး VPC, perimeter firewall, L7 WAF နှင့် encryption (Ch 13) တို့ဖြင့် ပေါင်းစပ်ကာကွယ်ပါ။
+- **OSI Packet Path & Container NAT (12.2):** L7 DNS/HTTP → L4 TCP/UDP port → L3 IP routing → L2 ARP/MAC/Linux bridge → L1 `veth` လမ်းကြောင်းကို နားလည်မှ L3/L4 vs L7 security controls မှန်ကန်စွာ ရွေးချယ်နိုင်မည်။ Kubernetes Pods များသည် NAT မပါဘဲ IP ချင်း တိုက်ရိုက်မြင်ရပြီး Services များသည် DNAT abstraction ဖြစ်သည်။
+- **Host-Kernel Packet Engines: `iptables` → `nftables` → eBPF (12.3):** Container filtering အားလုံးသည် shared host kernel အတွင်း အလုပ်လုပ်သည်။ Linear O(N) `iptables` bottleneck ကြောင့် Rocky Linux 9/10 တွင် `nftables` (`netavark` + `aardvark-dns`) နှင့် high-scale Kubernetes တွင် O(1) hash-table **eBPF** (Cilium / Calico eBPF) ကို အသုံးပြုကြသည်။
+- **L3/L4 & L7 Policies + CNI & Service Mesh Traps (12.4–12.5):** Ephemeral Pod IPs အစား workload labels (`podSelector`) ဖြင့် policy ရေးပါ။ L7 HTTP/DNS/gRPC filtering အတွက် Envoy-integrated `CiliumNetworkPolicy` သို့မဟုတ် Service Mesh (`AuthorizationPolicy`) ကို သုံးပါ။ CNI က `NetworkPolicy` ကို silently ignore မလုပ်ကြောင်း negative test အမြဲစစ်ပြီး、sidecar သုံးသော app containers များမှ `CAP_NET_ADMIN` ကို အမြဲဖြုတ်ချပါ။
+- **Default-Deny Baseline & Hardening (12.6–12.7):** Namespace တိုင်းတွင် **Default-Deny Ingress** နှင့် **Default-Deny Egress** နှစ်ခုလုံး ချမှတ်ကာ DNS (UDP/TCP 53) နှင့် exact ports/labels ကိုသာ ဖွင့်ပါ။ Docker/Podman တွင် `--internal` DB networks နှင့် `-p 127.0.0.1:<port>:<port>` loopback binds ကိုသာ သုံး၍ lateral movement နှင့် host firewall bypass ကို အပြီးပိတ်ဆို့ပါ။
