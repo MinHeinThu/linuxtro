@@ -8,7 +8,7 @@
 |---|---|---|---|
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
-| Docker | **legacy, in progress** | 9/17 (D.0–D.8 done) | 2-milestone exams (pending rebuild) |
+| Docker | **legacy, in progress** | 12/17 (D.0–D.11 done) | 2-milestone exams (pending rebuild) |
 | CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -50,10 +50,13 @@
 - D.6 Container Images — ✅ commit `842b902` (2,756 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 8 quizzes; 14 concepts for D.6–D.8 registered in `concepts.ts`)
 - D.7 Supply Chain Security — ✅ commit `1551b4b` (2,824 words, 8 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes)
 - D.8 Software Vulnerabilities in Images — ✅ commit `52591ed` (3,410 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 8 quizzes)
+- D.9 Infrastructure as Code, Compose & GitOps — ✅ commit `2d6bcb6` (3,349 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 7 quizzes; 16 concepts for D.9–D.11 registered in `concepts.ts`)
+- D.10 Strengthening Container Isolation — ✅ commit `b8937b7` (3,436 words, 7 H3, 10 tooltips, 3 labs / 6 steps, 8 quizzes)
+- D.11 Breaking Container Isolation — ✅ commit `231e742` (3,068 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 8 quizzes; `m09`–`m11` wired into `dockerCourse.tsx`)
 
 ## Next step
 
-**03. Docker** — next parallel batch `D.9`–`D.11` (Infrastructure as Code, Compose & GitOps; Strengthening Container Isolation; Breaking Container Isolation — Intermediate band) via `scripts/workflows/course-batch.py`.
+**03. Docker** — next parallel batch `D.12`–`D.14` (Container Network Security; Securely Connecting Components; Passing Secrets to Containers — Advanced band) via `scripts/workflows/course-batch.py`.
 
 ## Open issues
 
