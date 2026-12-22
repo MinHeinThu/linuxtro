@@ -1,0 +1,274 @@
+[
+  {
+    "id": "LD.0.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 (Guided Build): Rootless Preflight, Loopback-Hardened Web Container, Lifecycle Inspect နှင့် Clean Teardown",
+    "scenarioMy": "Rocky Linux 9/10 lab host ပေါ်တွင် Day-1 hardened container workflow တစ်ခုကို `/var/tmp/lt_docker_d0_build` တွင် ၄ ဆင့် ဆက်တိုက် တည်ဆောက်မည် — (1) Container engine (`podman` ဦးစားပေး / `docker` fallback), rootless mode, cgroups v2 နှင့် isolated sandbox workspace preflight စစ်ဆေးခြင်း၊ (2) pinned `nginx:1.27-alpine` container (`lt-d0-web`) ကို `-p 127.0.0.1:18080:80` + `--read-only` + `--tmpfs` + `--cap-drop=ALL` ဖြင့် ဘေးကင်းစွာ run ပြီး loopback HTTP response စစ်ဆေးခြင်း (Security Hardening)၊ (3) `ps`, `logs`, `inspect`, `stats`, `top` နှင့် read-only rootfs negative tampering test စစ်ဆေးခြင်း၊ (4) `stop` → `Exited (0)` စစ်ဆေးပြီး `rm` + workspace clean teardown လုပ်ခြင်း။",
+    "sectionRefs": [
+      "0.1",
+      "0.2",
+      "0.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LD.0.1.1",
+        "titleMy": "Step 1 — Runtime Preflight (Rootless Podman / cgroups v2) နှင့် Isolated Lab Sandbox ဖန်တီးခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d0_build && mkdir -p /var/tmp/lt_docker_d0_build",
+        "command": "CLI=$(command -v podman || command -v docker) && test -n \"$CLI\" && printf '<h1>Linuxtro D.0 Hardened Container</h1>\\n' > /var/tmp/lt_docker_d0_build/index.html && $CLI --version && stat -fc %T /sys/fs/cgroup 2>/dev/null | grep -q 'cgroup2fs' && test -f /var/tmp/lt_docker_d0_build/index.html && echo D0_PREFLIGHT_OK",
+        "stateCarryOverMy": "ဤအဆင့်မှ စစ်ဆေးအတည်ပြုထားသော container CLI နှင့် `/var/tmp/lt_docker_d0_build/index.html` workspace ကို `LD.0.1.2` တွင် hardened `lt-d0-web` container စတင်ရန် ဆက်သုံးမည် — teardown မလုပ်သေးပါ။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Rocky Linux 9/10 host တွင် `podman` (သို့ `docker`) CLI ရှိပြီး `/sys/fs/cgroup` သည် `cgroup2fs` (cgroups v2) ဖြစ်ကာ `/var/tmp/lt_docker_d0_build/index.html` ဖန်တီးပြီးနောက် `D0_PREFLIGHT_OK` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "D0_PREFLIGHT_OK",
+            "hintMy": "`podman` သို့ `docker` CLI, `cgroup2fs`, နှင့် `/var/tmp/lt_docker_d0_build/index.html` အားလုံး အဆင်သင့်ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:D0_PREFLIGHT_OK",
+          "failHintMy": "`podman` (သို့ `docker`) မသွင်းရသေးပါ သို့မဟုတ် host သည် Linux cgroups v2 မဟုတ်ပါ။ Rocky Linux 9/10 တွင် `sudo dnf install -y podman` ဖြင့် သွင်းပါ။",
+          "passTraceMy": "Gate pass — container engine CLI, cgroups v2 unified hierarchy, နှင့် `/var/tmp/lt_docker_d0_build` isolated workspace အဆင်သင့်ဖြစ်ကြောင်း အတည်ပြုနိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.docker.d0-preflight",
+        "animation": {
+          "scene": "SiteTour2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d0_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 rootless Podman 4.9+ (simulated fallback when offline)",
+        "beyondBook": true
+      },
+      {
+        "id": "LD.0.1.2",
+        "titleMy": "Step 2 (Security Hardening) — Loopback-Only (`127.0.0.1`) + `--read-only` + `--cap-drop=ALL` ဖြင့် Web Container Run ခြင်း",
+        "setup": "test -f /var/tmp/lt_docker_d0_build/index.html && CLI=$(command -v podman || command -v docker) && $CLI rm -f lt-d0-web >/dev/null 2>&1 || true",
+        "command": "CLI=$(command -v podman || command -v docker) && $CLI run -d --name lt-d0-web -p 127.0.0.1:18080:80 --read-only --tmpfs /var/cache/nginx:rw,noexec,nosuid --tmpfs /var/run:rw,noexec,nosuid --cap-drop=ALL --cap-add=NET_BIND_SERVICE --cap-add=CHOWN --cap-add=SETGID --cap-add=SETUID --security-opt=no-new-privileges docker.io/library/nginx:1.27-alpine >/dev/null && sleep 2 && $CLI port lt-d0-web | grep -q '127.0.0.1:18080' && curl -fsSI http://127.0.0.1:18080 | grep -q '200 OK' && echo D0_HARDENED_RUN_OK",
+        "stateCarryOverMy": "Loopback `127.0.0.1:18080` နှင့် `--read-only` ဖြင့် run နေသော `lt-d0-web` container ကို နောက်အဆင့် `LD.0.1.3` တွင် `logs`, `inspect`, `stats`, `top` နှင့် negative tampering test စစ်ရန် ဆက်ထားမည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": true,
+        "predictPromptMy": "`-p 127.0.0.1:18080:80` နှင့် `--read-only --tmpfs ... --cap-drop=ALL` ဖြင့် `nginx:1.27-alpine` ကို စတင်ပါက `127.0.0.1:18080` တွင်သာ listen လုပ်ပြီး HTTP `200 OK` ပြန်ပေးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "D0_HARDENED_RUN_OK",
+            "hintMy": "`lt-d0-web` သည် `127.0.0.1:18080` တွင် bind ဖြစ်ပြီး `curl -fsSI http://127.0.0.1:18080` က `200 OK` ပြန်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:D0_HARDENED_RUN_OK",
+          "failHintMy": "Image pull network ချိတ်ဆက်မှု၊ port 18080 မအားခြင်း၊ သို့မဟုတ် `--tmpfs` mount များ (`/var/cache/nginx`, `/var/run`) မှန်မမှန် စစ်ပါ။",
+          "passTraceMy": "Gate pass — `0.0.0.0` exposure မပါဘဲ loopback-only port bind, pinned tag `nginx:1.27-alpine`, read-only rootfs, နှင့် least-privilege capabilities ဖြင့် container ကို အောင်မြင်စွာ run နိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.docker.d0-run-hardened",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "CLI=$(command -v podman || command -v docker); [ -n \"$CLI\" ] && $CLI rm -f lt-d0-web >/dev/null 2>&1 || true; rm -rf /var/tmp/lt_docker_d0_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 rootless Podman 4.9+ (simulated fallback when offline)",
+        "beyondBook": true
+      },
+      {
+        "id": "LD.0.1.3",
+        "titleMy": "Step 3 — Lifecycle Inspection (`ps`, `logs`, `inspect`, `stats`, `top`) နှင့် Read-Only Negative Security Test",
+        "setup": "CLI=$(command -v podman || command -v docker) && $CLI inspect --format '{{.State.Status}}' lt-d0-web | grep -qx 'running'",
+        "command": "CLI=$(command -v podman || command -v docker) && $CLI logs --tail 5 lt-d0-web | grep -q 'HTTP/1.1' && $CLI inspect --format '{{.State.Status}} priv={{.HostConfig.Privileged}} ro={{.HostConfig.ReadonlyRootfs}}' lt-d0-web | grep -qx 'running priv=false ro=true' && ! $CLI exec lt-d0-web sh -c 'touch /etc/tamper 2>/dev/null' && $CLI stats --no-stream lt-d0-web >/dev/null && $CLI top lt-d0-web >/dev/null && echo D0_INSPECT_AND_DEFENSE_OK",
+        "stateCarryOverMy": "စစ်ဆေးပြီးသား `lt-d0-web` container ကို နောက်ဆုံးအဆင့် `LD.0.1.4` တွင် graceful `stop`, `Exited (0)` မှတ်တမ်းစစ်ဆေးခြင်း၊ နှင့် full cleanup လုပ်မည်။",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "`--read-only` ဖြင့် run ထားသော `lt-d0-web` ထဲတွင် `exec ... touch /etc/tamper` စမ်းရေးကြည့်ပါက kernel က write ကို ပိတ်ပင်ပြီး `inspect` တွင် `priv=false ro=true` နှင့် `logs` တွင် Step 2 ၏ HTTP request ကို မြင်ရမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "D0_INSPECT_AND_DEFENSE_OK",
+            "hintMy": "Logs တွင် HTTP request ပါရမည်၊ `priv=false ro=true` ဖြစ်ရမည်၊ နှင့် `/etc/tamper` ရေးမှု fail (blocked) ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:D0_INSPECT_AND_DEFENSE_OK",
+          "failHintMy": "`LD.0.1.2` ကို အရင် pass လုပ်ထားရမည်။ `inspect` output နှင့် `exec touch /etc/tamper` block ဖြစ်မဖြစ် စစ်ပါ။",
+          "passTraceMy": "Gate pass — SSH မဝင်ဘဲ `logs`/`inspect`/`stats`/`top` ဖြင့် container health ကို စစ်ဆေးနိုင်ပြီး read-only rootfs defense က `/etc` tampering ကို ပိတ်ဆို့ကြောင်း negative test ဖြင့် သက်သေပြနိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.docker.d0-inspect-lifecycle",
+        "animation": {
+          "scene": "PidNamespace",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "CLI=$(command -v podman || command -v docker); [ -n \"$CLI\" ] && $CLI rm -f lt-d0-web >/dev/null 2>&1 || true; rm -rf /var/tmp/lt_docker_d0_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 rootless Podman 4.9+ (simulated fallback when offline)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.0.1.4",
+        "titleMy": "Step 4 — Graceful Stop (`SIGTERM`), `Exited (0)` စစ်ဆေးခြင်း နှင့် Clean Teardown",
+        "setup": "CLI=$(command -v podman || command -v docker) && $CLI inspect --format '{{.State.Status}}' lt-d0-web | grep -qx 'running'",
+        "command": "CLI=$(command -v podman || command -v docker) && $CLI stop -t 5 lt-d0-web >/dev/null && $CLI inspect --format '{{.State.Status}} exit={{.State.ExitCode}}' lt-d0-web | grep -qE '(exited|stopped) exit=0' && $CLI rm lt-d0-web >/dev/null && ! $CLI ps -a --format '{{.Names}}' | grep -qx 'lt-d0-web' && rm -rf /var/tmp/lt_docker_d0_build && test ! -e /var/tmp/lt_docker_d0_build && echo D0_TEARDOWN_CLEAN_OK",
+        "stateCarryOverMy": "နောက်ဆုံးအဆင့် — `lt-d0-web` container နှင့် `/var/tmp/lt_docker_d0_build` sandbox အားလုံးကို host ပေါ်တွင် ကျန်ရစ်မှုမရှိအောင် clean teardown လုပ်ပြီးဖြစ်သည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`stop -t 5` ဖြင့် ရပ်ပြီးနောက် `ExitCode` သည် `0` (graceful shutdown) ဖြစ်ပြီး `rm` + sandbox delete ပြီးနောက် `ps -a` နှင့် `/var/tmp/lt_docker_d0_build` နှစ်ခုလုံး ရှင်းလင်းသွားမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "D0_TEARDOWN_CLEAN_OK",
+            "hintMy": "`lt-d0-web` သည် exit code `0` ဖြင့် ရပ်ပြီး `rm` + sandbox ဖျက်သိမ်းမှု အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:D0_TEARDOWN_CLEAN_OK",
+          "failHintMy": "`lt-d0-web` မဖျက်ရသေးပါ သို့မဟုတ် `/var/tmp/lt_docker_d0_build` ကျန်နေသေးသည်။",
+          "passTraceMy": "Gate pass — graceful stop (`SIGTERM` → exit 0), container removal, နှင့် sandbox cleanup ကို host-safe စည်းကမ်းအတိုင်း အပြည့်အစုံ ပြီးမြောက်ခဲ့သည်။"
+        },
+        "traceId": "trace.docker.d0-stop-teardown",
+        "animation": {
+          "scene": "VmVsContainer2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "CLI=$(command -v podman || command -v docker); [ -n \"$CLI\" ] && $CLI rm -f lt-d0-web >/dev/null 2>&1 || true; rm -rf /var/tmp/lt_docker_d0_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 rootless Podman 4.9+ (simulated fallback when offline)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.0.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident #1 — Security Hardening): Unsafe Launch Script, `docker.sock` Compose Mount & Legacy CLI Remediation",
+    "scenarioMy": "Production readiness security audit တွင် `/var/tmp/lt_docker_d0_inc1` အတွင်းရှိ container deployment ဖိုင် ၃ ခု၌ အန္တရာယ်ရှိသော fault ၃ ခု တွေ့ရှိထားသည်- (1) `run-api.sh` တွင် public wildcard port (`-p 8080:80`), mutable `:latest` tag (`nginx:latest`), နှင့် `--privileged` flag ပါဝင်နေသည် — loopback bind (`-p 127.0.0.1:8080:80`), pinned image (`docker.io/library/nginx:1.27-alpine`), နှင့် `--privileged` ဖယ်ရှားကာ `--read-only` ထည့်ပြင်ပါ၊ (2) `compose.yaml` တွင် host `/var/run/docker.sock` mount နှင့် wildcard `\"8080:80\"` port ပါဝင်နေပြီး `:latest` သုံးထားသည် — `docker.sock` volume ကို ဖယ်ရှားကာ `\"127.0.0.1:8080:80\"`, `nginx:1.27-alpine`, နှင့် `read_only: true` သို့ ပြင်ပါ၊ (3) `deploy.env` တွင် legacy `docker-compose` (v1) နှင့် `CONTAINER_ENGINE=docker-root` သတ်မှတ်ထားသည် — modern `COMPOSE_CMD=\"docker compose\"` (v2 plugin) နှင့် `CONTAINER_ENGINE=podman-rootless` သို့ ပြောင်းပါ။",
+    "sectionRefs": [
+      "0.2",
+      "0.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.0.2.1",
+        "titleMy": "Deployment Config Fault ၃ ခု (`run-api.sh`, `compose.yaml`, `deploy.env`) ကို Security-by-Default အတိုင်း ပြင်ဆင်ပြီး Read-Only Verify ဖြင့် အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d0_inc1 && mkdir -p /var/tmp/lt_docker_d0_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d0_inc1/run-api.sh\n#!/usr/bin/env bash\ndocker run -d --name api-edge --privileged -p 8080:80 nginx:latest\nEOF\nchmod +x /var/tmp/lt_docker_d0_inc1/run-api.sh && cat <<'EOF' > /var/tmp/lt_docker_d0_inc1/compose.yaml\nservices:\n  api:\n    image: nginx:latest\n    ports:\n      - \"8080:80\"\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d0_inc1/deploy.env\nCONTAINER_ENGINE=docker-root\nCOMPOSE_CMD=\"docker-compose\"\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d0_inc1/run-api.sh\n#!/usr/bin/env bash\npodman run -d --name api-edge -p 127.0.0.1:8080:80 --read-only --tmpfs /var/cache/nginx:rw,noexec,nosuid --tmpfs /var/run:rw,noexec,nosuid docker.io/library/nginx:1.27-alpine\nEOF\nchmod +x /var/tmp/lt_docker_d0_inc1/run-api.sh && cat <<'EOF' > /var/tmp/lt_docker_d0_inc1/compose.yaml\nservices:\n  api:\n    image: docker.io/library/nginx:1.27-alpine\n    read_only: true\n    ports:\n      - \"127.0.0.1:8080:80\"\n    tmpfs:\n      - /var/cache/nginx:rw,noexec,nosuid\n      - /var/run:rw,noexec,nosuid\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d0_inc1/deploy.env\nCONTAINER_ENGINE=podman-rootless\nCOMPOSE_CMD=\"docker compose\"\nEOF",
+        "verifyCommand": "cd /var/tmp/lt_docker_d0_inc1 && ! grep -q -- '--privileged' run-api.sh && ! grep -q ':latest' run-api.sh && ! grep -Eq -- '-p[[:space:]]+8080:80' run-api.sh && grep -q -- '-p 127.0.0.1:8080:80' run-api.sh && grep -q -- '--read-only' run-api.sh && grep -q 'nginx:1.27-alpine' run-api.sh && ! grep -q 'docker.sock' compose.yaml && ! grep -q ':latest' compose.yaml && grep -q '127.0.0.1:8080:80' compose.yaml && grep -q 'read_only: true' compose.yaml && grep -q 'nginx:1.27-alpine' compose.yaml && ! grep -q 'docker-compose' deploy.env && grep -qx 'CONTAINER_ENGINE=podman-rootless' deploy.env && grep -qx 'COMPOSE_CMD=\"docker compose\"' deploy.env && echo INCIDENT1_HARDENED",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`--privileged`, `docker.sock` mount, `:latest`, wildcard `8080:80`, နှင့် legacy `docker-compose` အားလုံးကို ဖယ်ရှားပြီး loopback bind + `read_only` + pinned tag + `podman-rootless` သို့ ပြောင်းပြီးမှ `INCIDENT1_HARDENED` ရမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT1_HARDENED",
+            "hintMy": "`run-api.sh`, `compose.yaml`, နှင့် `deploy.env` ၃ ဖိုင်လုံး security hardening check များ pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT1_HARDENED",
+          "failHintMy": "စစ်ဆေးပါ- (1) `run-api.sh` တွင် `--privileged`, `:latest`, `-p 8080:80` မပါဘဲ `-p 127.0.0.1:8080:80`, `--read-only`, `nginx:1.27-alpine` ပါရမည်၊ (2) `compose.yaml` တွင် `docker.sock` မပါဘဲ `127.0.0.1:8080:80` + `read_only: true` ပါရမည်၊ (3) `deploy.env` တွင် `podman-rootless` နှင့် `\"docker compose\"` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — public `0.0.0.0` port bypass, `--privileged`, `/var/run/docker.sock` host-escape vector, `:latest` tag, နှင့် legacy `docker-compose` v1 အားလုံးကို ဖယ်ရှားပြီး security baseline ပြန်လည်တည်ဆောက်နိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.docker.d0-incident-hardening",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d0_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10 & macOS (POSIX shell / grep sandbox)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "LD.0.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident #2 — Diagnostic Triage): `inspect.json`, `ports.txt` နှင့် `logs.txt` မှ Crash & Security Antipattern ခွဲခြမ်းစိတ်ဖြာခြင်း",
+    "scenarioMy": "On-call alert တက်လာသည် — `web-prod` container သည် production တွင် ရုတ်တရက် crash ဖြစ်သွားပြီး security audit ကလည်း misconfiguration များ သတိပေးထားသည်။ `/var/tmp/lt_docker_d0_inc2` ထဲတွင် capture လုပ်ထားသော `inspect.json`, `ports.txt`, နှင့် `logs.txt` evidence ဖိုင် ၃ ခုကို ဖတ်ရှုစစ်ဆေးပြီး `triage-report.env` ထဲတွင် အဖြေ ၅ ချက်ကို မှန်ကန်စွာ ပြင်ဆင်ဖြည့်စွက်ပါ- (1) `inspect.json` မှ `ExitCode` နှင့် `OOMKilled` ကို ဖတ်၍ `EXIT_CODE=137` နှင့် `ROOT_CAUSE=OOMKilled` သတ်မှတ်ပါ၊ (2) `ports.txt` မှ `0.0.0.0:8080` exposure အတွက် `SAFE_PORT_FLAG=\"-p 127.0.0.1:8080:80\"` သတ်မှတ်ပါ၊ (3) `inspect.json` (`Privileged: true`) နှင့် `logs.txt` (`sshd` running inside application container) antipattern ၂ ခုအတွက် `HARDEN_ACTION=remove-privileged-and-sshd` နှင့် `RECOMMENDED_RUNTIME=podman-rootless` သတ်မှတ်ပါ။",
+    "sectionRefs": [
+      "0.1",
+      "0.2",
+      "0.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.0.3.1",
+        "titleMy": "Captured Evidence Bundle (`inspect.json`, `ports.txt`, `logs.txt`) ကို စစ်ဆေးပြီး `triage-report.env` ကို ပြည့်စုံစွာ ပြင်ဆင်အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d0_inc2 && mkdir -p /var/tmp/lt_docker_d0_inc2 && cat <<'EOF' > /var/tmp/lt_docker_d0_inc2/inspect.json\n[\n  {\n    \"Name\": \"/web-prod\",\n    \"State\": {\n      \"Status\": \"exited\",\n      \"Running\": false,\n      \"OOMKilled\": true,\n      \"ExitCode\": 137\n    },\n    \"HostConfig\": {\n      \"Privileged\": true,\n      \"ReadonlyRootfs\": false,\n      \"Memory\": 134217728\n    }\n  }\n]\nEOF\nprintf '80/tcp -> 0.0.0.0:8080\\n' > /var/tmp/lt_docker_d0_inc2/ports.txt && cat <<'EOF' > /var/tmp/lt_docker_d0_inc2/logs.txt\n2026-04-01T08:01:02Z [warn] starting sshd on port 22 inside application container\n2026-04-01T08:01:05Z [info] nginx worker started (pid 18)\n2026-04-01T08:04:19Z [crit] memory allocation spike exceeded 128MiB cgroup limit\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d0_inc2/triage-report.env\nEXIT_CODE=0\nROOT_CAUSE=normal-stop\nSAFE_PORT_FLAG=\"-p 8080:80\"\nHARDEN_ACTION=keep-sshd-for-debug\nRECOMMENDED_RUNTIME=docker-root-daemon\nEOF",
+        "command": "python3 -c '\nimport json\nc = json.load(open(\"/var/tmp/lt_docker_d0_inc2/inspect.json\"))[0]\nexit_code = c[\"State\"][\"ExitCode\"]\nroot_cause = \"OOMKilled\" if c[\"State\"][\"OOMKilled\"] else \"unknown\"\nports = open(\"/var/tmp/lt_docker_d0_inc2/ports.txt\").read()\nlogs = open(\"/var/tmp/lt_docker_d0_inc2/logs.txt\").read()\nsafe_port = \"-p 127.0.0.1:8080:80\" if \"0.0.0.0:8080\" in ports else \"unknown\"\nharden = \"remove-privileged-and-sshd\" if (c[\"HostConfig\"][\"Privileged\"] and \"sshd\" in logs) else \"none\"\nwith open(\"/var/tmp/lt_docker_d0_inc2/triage-report.env\", \"w\") as f:\n    f.write(f\"EXIT_CODE={exit_code}\\nROOT_CAUSE={root_cause}\\nSAFE_PORT_FLAG=\\\"{safe_port}\\\"\\nHARDEN_ACTION={harden}\\nRECOMMENDED_RUNTIME=podman-rootless\\n\")\n'",
+        "verifyCommand": "cd /var/tmp/lt_docker_d0_inc2 && grep -qx 'EXIT_CODE=137' triage-report.env && grep -qx 'ROOT_CAUSE=OOMKilled' triage-report.env && grep -qx 'SAFE_PORT_FLAG=\"-p 127.0.0.1:8080:80\"' triage-report.env && grep -qx 'HARDEN_ACTION=remove-privileged-and-sshd' triage-report.env && grep -qx 'RECOMMENDED_RUNTIME=podman-rootless' triage-report.env && echo INCIDENT2_TRIAGED",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`inspect.json`, `ports.txt`, နှင့် `logs.txt` evidence များမှ `ExitCode=137` (`OOMKilled`), `0.0.0.0:8080` exposure, နှင့် `Privileged=true` + `sshd` antipattern တို့ကို မှန်ကန်စွာ ဖော်ထုတ်ဖြည့်စွက်ပြီးမှ `INCIDENT2_TRIAGED` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT2_TRIAGED",
+            "hintMy": "`triage-report.env` ထဲရှိ field ၅ ခုလုံး (`EXIT_CODE`, `ROOT_CAUSE`, `SAFE_PORT_FLAG`, `HARDEN_ACTION`, `RECOMMENDED_RUNTIME`) မှန်ကန်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT2_TRIAGED",
+          "failHintMy": "`inspect.json` တွင် `ExitCode: 137` / `OOMKilled: true` / `Privileged: true`, `ports.txt` တွင် `0.0.0.0:8080`, နှင့် `logs.txt` တွင် `sshd` ကို ပြန်ဖတ်ပြီး `triage-report.env` ကို ပြင်ပါ။",
+          "passTraceMy": "Gate pass — JSON inspect, port mapping, နှင့် stdout log evidence များကို ပေါင်းစပ်ဖတ်ရှု၍ OOMKilled (Exit 137) crash root cause နှင့် security antipattern များကို တိကျစွာ triage လုပ်နိုင်ခဲ့သည်။"
+        },
+        "traceId": "trace.docker.d0-incident-triage",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d0_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 & macOS (Python 3 / POSIX grep sandbox)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

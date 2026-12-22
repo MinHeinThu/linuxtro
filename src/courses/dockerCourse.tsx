@@ -5,6 +5,7 @@ import type { MockExam } from "../data/mockExams";
 import type { CourseModule, CourseTrack } from "./types";
 
 // Module reading material (Rule A 3-tier MDX) and machine data (Rule B).
+const DockerCh00 = lazy(() => import("./docker-book/m00/content.mdx"));
 const DockerCh01 = lazy(() => import("./docker-book/m01/content.mdx"));
 const DockerCh02 = lazy(() => import("./docker-book/m02/content.mdx"));
 const DockerCh03 = lazy(() => import("./docker-book/m03/content.mdx"));
@@ -14,6 +15,7 @@ const DockerCh06 = lazy(() => import("./docker-book/m06/content.mdx"));
 const DockerCh07 = lazy(() => import("./docker-book/m07/content.mdx"));
 const DockerCh08 = lazy(() => import("./docker-book/m08/content.mdx"));
 
+import m00Meta from "./docker-book/m00/meta.json";
 import m01Meta from "./docker-book/m01/meta.json";
 import m02Meta from "./docker-book/m02/meta.json";
 import m03Meta from "./docker-book/m03/meta.json";
@@ -23,6 +25,7 @@ import m06Meta from "./docker-book/m06/meta.json";
 import m07Meta from "./docker-book/m07/meta.json";
 import m08Meta from "./docker-book/m08/meta.json";
 
+import m00Labs from "./docker-book/m00/labs.json";
 import m01Labs from "./docker-book/m01/labs.json";
 import m02Labs from "./docker-book/m02/labs.json";
 import m03Labs from "./docker-book/m03/labs.json";
@@ -32,6 +35,7 @@ import m06Labs from "./docker-book/m06/labs.json";
 import m07Labs from "./docker-book/m07/labs.json";
 import m08Labs from "./docker-book/m08/labs.json";
 
+import m00Quiz from "./docker-book/m00/quiz.json";
 import m01Quiz from "./docker-book/m01/quiz.json";
 import m02Quiz from "./docker-book/m02/quiz.json";
 import m03Quiz from "./docker-book/m03/quiz.json";
@@ -41,6 +45,7 @@ import m06Quiz from "./docker-book/m06/quiz.json";
 import m07Quiz from "./docker-book/m07/quiz.json";
 import m08Quiz from "./docker-book/m08/quiz.json";
 
+import m00Traces from "./docker-book/m00/traces.json";
 import m01Traces from "./docker-book/m01/traces.json";
 import m02Traces from "./docker-book/m02/traces.json";
 import m03Traces from "./docker-book/m03/traces.json";
@@ -168,6 +173,7 @@ function DockerComposeDiagram() {
 }
 
 const modules: CourseModule[] = [
+  { ...(m00Meta as unknown as ModuleMeta), contentMdx: DockerCh00 },
   { ...(m01Meta as unknown as ModuleMeta), contentMdx: DockerCh01 },
   { ...(m02Meta as unknown as ModuleMeta), contentMdx: DockerCh02, diagram: () => <DockerMultiStageDiagram /> },
   { ...(m03Meta as unknown as ModuleMeta), contentMdx: DockerCh03, diagram: () => <DockerNetVolDiagram /> },
@@ -179,6 +185,7 @@ const modules: CourseModule[] = [
 ];
 
 const labs: Lab[] = [
+  ...(m00Labs as unknown as Lab[]),
   ...(m01Labs as unknown as Lab[]),
   ...(m02Labs as unknown as Lab[]),
   ...(m03Labs as unknown as Lab[]),
@@ -190,6 +197,7 @@ const labs: Lab[] = [
 ];
 
 const quizzes: Question[] = [
+  ...(m00Quiz as unknown as Question[]),
   ...(m01Quiz as unknown as Question[]),
   ...(m02Quiz as unknown as Question[]),
   ...(m03Quiz as unknown as Question[]),
@@ -201,6 +209,7 @@ const quizzes: Question[] = [
 ];
 
 const traces: CommandTrace[] = [
+  ...(m00Traces as unknown as CommandTrace[]),
   ...(m01Traces as unknown as CommandTrace[]),
   ...(m02Traces as unknown as CommandTrace[]),
   ...(m03Traces as unknown as CommandTrace[]),

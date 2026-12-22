@@ -1,0 +1,163 @@
+[
+  {
+    "id": "trace.docker.d0-preflight",
+    "command": "podman --version && stat -fc %T /sys/fs/cgroup && mkdir -p /var/tmp/lt_docker_d0_build",
+    "sectionRef": "0.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`command -v podman || command -v docker` ဖြင့် Rocky Linux 9/10 default daemonless `podman` CLI ကို ဦးစားပေး ရွေးချယ်စစ်ဆေးသည်။",
+        "whyMy": "Root daemon မလိုသော rootless container runtime ကို ပထမဦးစားပေးအဖြစ် အသုံးပြုရန်။",
+        "verifyWith": "podman --version && podman info --format '{{.Host.Security.Rootless}}'",
+        "beyondBook": true
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`stat -fc %T /sys/fs/cgroup` ဖြင့် host Linux kernel သည် unified `cgroup2fs` (cgroups v2) mount လုပ်ထားကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Modern rootless containers များသည် memory/CPU/PID resource isolation အတွက် cgroups v2 delegation ကို မှီခိုသောကြောင့်။",
+        "verifyWith": "stat -fc %T /sys/fs/cgroup",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_docker_d0_build` isolated directory ကို ဖန်တီးပြီး host system directories (`/etc`, `/var/lib`) ကို လုံးဝ မထိဘဲ lab payload ထားရှိသည်။",
+        "whyMy": "Host-safe lab contract အတိုင်း lab artifacts များကို သီးခြားကန့်သတ်ပြီး အလွယ်တကူ teardown လုပ်နိုင်ရန်။",
+        "verifyWith": "ls -la /var/tmp/lt_docker_d0_build",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.docker.d0-run-hardened",
+    "command": "podman run -d --name lt-d0-web -p 127.0.0.1:18080:80 --read-only --tmpfs /var/cache/nginx:rw,noexec,nosuid --tmpfs /var/run:rw,noexec,nosuid --cap-drop=ALL --cap-add=NET_BIND_SERVICE --cap-add=CHOWN --cap-add=SETGID --cap-add=SETUID --security-opt=no-new-privileges docker.io/library/nginx:1.27-alpine",
+    "sectionRef": "0.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`podman` (သို့ `dockerd → containerd`) သည် pinned `nginx:1.27-alpine` image ကို စစ်ဆေးပြီး OCI runtime (`crun`/`runc`) သို့ hardened bundle config ပို့သည်။",
+        "whyMy": "Mutable `:latest` tag ကြောင့် မမျှော်လင့်သော image change နှင့် supply-chain drift မဖြစ်စေရန်။",
+        "verifyWith": "podman images --filter reference=nginx",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "`-p 127.0.0.1:18080:80` ဖြင့် host loopback interface (`127.0.0.1`) ပေါ်တွင်သာ port forwarding bind လုပ်သည်။",
+        "whyMy": "Wildcard `0.0.0.0` bind ကြောင့် host firewall ကို ကျော်၍ LAN/Internet သို့ dev service ပေါက်ကြားခြင်းမှ ကာကွယ်ရန်။",
+        "verifyWith": "podman port lt-d0-web && ss -tlnp | grep 18080",
+        "beyondBook": true
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`--read-only` ဖြင့် container root filesystem ကို read-only mount လုပ်ပြီး Nginx အတွက် လိုအပ်သော `/var/cache/nginx` နှင့် `/var/run` ကိုသာ `noexec,nosuid` RAM-backed `tmpfs` ပေးသည်။",
+        "whyMy": "Attacker တစ်ဦး app vulnerability မှ ဝင်ရောက်နိုင်လျှင်ပင် `/etc` သို့မဟုတ် web binaries များကို runtime တွင် မပြင်နိုင်အောင် တားဆီးရန်။",
+        "verifyWith": "podman inspect --format '{{.HostConfig.ReadonlyRootfs}}' lt-d0-web",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.docker.d0-inspect-lifecycle",
+    "command": "podman logs --tail 5 lt-d0-web && podman inspect lt-d0-web && ! podman exec lt-d0-web sh -c 'touch /etc/tamper' && podman stats --no-stream lt-d0-web && podman top lt-d0-web",
+    "sectionRef": "0.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`logs` သည် container ၏ `stdout`/`stderr` stream ကို ဖတ်ပြပြီး `inspect --format` သည် runtime JSON state (`Privileged=false`, `ReadonlyRootfs=true`) ကို အတည်ပြုသည်။",
+        "whyMy": "Application container ထဲ `sshd` မဖွင့်ဘဲ observability နှင့် security posture ကို CLI မှ တိုက်ရိုက်စစ်ဆေးနိုင်ရန်။",
+        "verifyWith": "podman logs --tail 5 lt-d0-web && podman inspect --format '{{.HostConfig.Privileged}} {{.HostConfig.ReadonlyRootfs}}' lt-d0-web",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`exec lt-d0-web touch /etc/tamper` သည် container namespaces ထဲ ဝင်၍ `openat()` write syscall ခေါ်သော်လည်း kernel က read-only mount (`EROFS`) ဖြင့် ငြင်းပယ်သည်။",
+        "whyMy": "Security hardening ကို စာသားဖတ်ရုံမဟုတ်ဘဲ negative test ဖြင့် အမှန်တကယ် block ဖြစ်ကြောင်း သက်သေပြရန်။",
+        "verifyWith": "podman exec lt-d0-web touch /etc/tamper 2>&1 || true",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`stats --no-stream` သည် cgroup v2 counters မှ CPU/Memory/PIDs ကို ဖတ်ပြီး `top` သည် PID namespace အတွင်း run နေသော processes များကို ပြသသည်။",
+        "whyMy": "Container process များသည် host Linux kernel ပေါ်ရှိ ပုံမှန် process များဖြစ်ကြောင်းနှင့် resource usage ကို ချက်ချင်းမြင်နိုင်ရန်။",
+        "verifyWith": "podman stats --no-stream lt-d0-web && podman top lt-d0-web",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.docker.d0-stop-teardown",
+    "command": "podman stop -t 5 lt-d0-web && podman inspect --format '{{.State.ExitCode}}' lt-d0-web && podman rm lt-d0-web && rm -rf /var/tmp/lt_docker_d0_build",
+    "sectionRef": "0.3",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`stop -t 5` သည် container ၏ `PID 1` process ထံ `SIGTERM` ပို့ပြီး graceful shutdown ဖြစ်စေကာ `ExitCode=0` ဖြင့် ရပ်တန့်စေသည်။",
+        "whyMy": "`SIGKILL` (Exit 137) ဖြင့် အတင်းမဖြတ်ဘဲ open connections နှင့် clean exit behavior ကို နားလည်စေရန်။",
+        "verifyWith": "podman inspect --format '{{.State.Status}} {{.State.ExitCode}}' lt-d0-web",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`rm lt-d0-web` သည် stopped container ၏ ephemeral writable layer နှင့် metadata ကို ဖျက်သိမ်းပြီး `/var/tmp/lt_docker_d0_build` ကို ရှင်းလင်းသည်။",
+        "whyMy": "Stopped containers နှင့် temporary files များ host disk ပေါ်တွင် မကျန်ရစ်စေရန်။",
+        "verifyWith": "podman ps -a && ls -la /var/tmp/lt_docker_d0_build 2>&1 || true",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.docker.d0-incident-hardening",
+    "command": "Harden run-api.sh, compose.yaml, and deploy.env in /var/tmp/lt_docker_d0_inc1 (remove --privileged, docker.sock, :latest, 0.0.0.0 bind, legacy docker-compose)",
+    "sectionRef": "0.3",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`run-api.sh` နှင့် `compose.yaml` မှ wildcard `8080:80` port mapping ကို `127.0.0.1:8080:80` သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Host firewall bypass ဖြစ်၍ public network သို့ internal port ပေါက်ကြားခြင်းကို ပိတ်ဆို့ရန်။",
+        "verifyWith": "grep '127.0.0.1:8080:80' /var/tmp/lt_docker_d0_inc1/run-api.sh /var/tmp/lt_docker_d0_inc1/compose.yaml",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`--privileged`, `/var/run/docker.sock` bind mount, နှင့် `:latest` mutable tag များကို ဖယ်ရှားပြီး `--read-only` / `read_only: true` နှင့် pinned `nginx:1.27-alpine` သို့ ပြင်ဆင်သည်။",
+        "whyMy": "Container-to-host root escape vectors နှင့် unpinned supply-chain drift ကို ဖယ်ရှားရန်။",
+        "verifyWith": "! grep -E '(--privileged|docker\\.sock|:latest)' /var/tmp/lt_docker_d0_inc1/run-api.sh /var/tmp/lt_docker_d0_inc1/compose.yaml && echo CLEAN",
+        "beyondBook": true
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`deploy.env` ကို `CONTAINER_ENGINE=podman-rootless` နှင့် `COMPOSE_CMD=\"docker compose\"` (v2 plugin) သို့ အဆင့်မြှင့်တင်သည်။",
+        "whyMy": "Deprecated `docker-compose` v1 နှင့် root daemon dependency ကို Rocky Linux 9/10 modern baseline ဖြင့် အစားထိုးရန်။",
+        "verifyWith": "cat /var/tmp/lt_docker_d0_inc1/deploy.env",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.docker.d0-incident-triage",
+    "command": "Parse /var/tmp/lt_docker_d0_inc2/inspect.json, ports.txt, and logs.txt to produce verified triage-report.env",
+    "sectionRef": "0.3",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`inspect.json` မှ `State.ExitCode=137` (`128+9` SIGKILL) နှင့် `State.OOMKilled=true` ကို ဖတ်ရှု၍ cgroup memory limit ကျော်လွန်မှုကို အတည်ပြုသည်။",
+        "whyMy": "Application crash (Exit 1) သို့ graceful stop (Exit 0) နှင့် kernel OOM killer termination (Exit 137) ကို တိကျစွာ ခွဲခြားရန်။",
+        "verifyWith": "grep -E 'OOMKilled|ExitCode' /var/tmp/lt_docker_d0_inc2/inspect.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "`ports.txt` မှ `80/tcp -> 0.0.0.0:8080` wildcard listener ကို ဖော်ထုတ်ပြီး `-p 127.0.0.1:8080:80` remediation သတ်မှတ်သည်။",
+        "whyMy": "Unintended public interface exposure ကို incident triage အတွင်း တစ်ပါတည်း ဖမ်းမိစေရန်။",
+        "verifyWith": "cat /var/tmp/lt_docker_d0_inc2/ports.txt",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`HostConfig.Privileged=true` နှင့် `logs.txt` ထဲက `sshd` running antipattern ကို ဖော်ထုတ်ပြီး `remove-privileged-and-sshd` + `podman-rootless` remediation မှတ်တမ်းတင်သည်။",
+        "whyMy": "Application container immutability စည်းမျဉ်းကို ပြန်လည်ထိန်းသိမ်းပြီး root-equivalent attack surface ကို ပိတ်ရန်။",
+        "verifyWith": "cat /var/tmp/lt_docker_d0_inc2/triage-report.env",
+        "beyondBook": false
+      }
+    ]
+  }
+]
