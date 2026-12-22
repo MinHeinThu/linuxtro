@@ -1,1 +1,281 @@
-[]
+[
+  {
+    "id": "LD.6.1",
+    "titleMy": "Part 1 (Hands-On Build): OCI Image Layout, Hardened Multi-Stage Containerfile, Layer Whiteout Secret Audit & Release Gate Teardown",
+    "kind": "guided-build",
+    "scenarioMy": "Rocky Linux 9/10 ပေါ်တွင် isolated `/var/tmp/lt_docker_d6_build` sandbox ထဲ၌ Container Image lifecycle ၄ ဆင့်ကို အစမှအဆုံး ဆက်တိုက်တည်ဆောက်စစ်ဆေးမည် — (1) Real `tar` နှင့် `sha256sum` ဖြင့် content-addressable **OCI Image Layout** (`oci-layout`, `index.json`, `blobs/sha256/*`, `diff_ids`) ကို တည်ဆောက်ပြီး manifest SHA-256 digest တွက်ချက်ခြင်း၊ (2) Hardened multi-stage `Containerfile` (`COPY --from=builder`, `RUN --mount=type=secret`, numeric `USER 10001:10001`) နှင့် `.dockerignore` ဖန်တီးစစ်ဆေးခြင်း၊ (3) Security Hardening အနေဖြင့် **Layer Whiteout Secret Leak Trap** (Layer 1 တွင် secret ရေးပြီး Layer 2 တွင် `.wh.` whiteout ဖြင့် ဖုံးထားသော်လည်း blob မှ ပြန်ထုတ်နိုင်ကြောင်း သက်သေပြခြင်း) ကို remediate လုပ်၍ immutable `@sha256:` digest pin + negative tests run ခြင်း၊ (4) Automated release gate run ပြီး sandbox ကို clean teardown လုပ်ခြင်း။",
+    "sectionRefs": [
+      "D.6.1",
+      "D.6.2",
+      "D.6.3",
+      "D.6.4",
+      "D.6.5",
+      "D.6.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.6.1.1",
+        "titleMy": "Content-Addressable OCI Image Layout (`oci-layout`, `blobs/sha256/`, `index.json`) တည်ဆောက်ပြီး Manifest Digest တွက်ချက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d6_build && mkdir -p /var/tmp/lt_docker_d6_build/oci-app/blobs/sha256 /var/tmp/lt_docker_d6_build/rootfs-stage/app",
+        "command": "printf '#!/bin/sh\necho payments-api-v1.4.2\n' > /var/tmp/lt_docker_d6_build/rootfs-stage/app/server && chmod 0755 /var/tmp/lt_docker_d6_build/rootfs-stage/app/server && tar -cf /var/tmp/lt_docker_d6_build/layer1.tar -C /var/tmp/lt_docker_d6_build/rootfs-stage app && LAYER_SHA=$(sha256sum /var/tmp/lt_docker_d6_build/layer1.tar | awk '{print $1}') && LAYER_SIZE=$(stat -c '%s' /var/tmp/lt_docker_d6_build/layer1.tar) && cp /var/tmp/lt_docker_d6_build/layer1.tar \"/var/tmp/lt_docker_d6_build/oci-app/blobs/sha256/${LAYER_SHA}\" && cat <<EOF > /var/tmp/lt_docker_d6_build/config.json\n{\"architecture\":\"amd64\",\"os\":\"linux\",\"config\":{\"User\":\"10001:10001\",\"Env\":[\"PATH=/usr/bin:/bin\",\"APP_ENV=production\"],\"Entrypoint\":[\"/app/server\"]},\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[\"sha256:${LAYER_SHA}\"]}}\nEOF\nCFG_SHA=$(sha256sum /var/tmp/lt_docker_d6_build/config.json | awk '{print $1}') && CFG_SIZE=$(stat -c '%s' /var/tmp/lt_docker_d6_build/config.json) && cp /var/tmp/lt_docker_d6_build/config.json \"/var/tmp/lt_docker_d6_build/oci-app/blobs/sha256/${CFG_SHA}\" && cat <<EOF > /var/tmp/lt_docker_d6_build/manifest.json\n{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\",\"digest\":\"sha256:${CFG_SHA}\",\"size\":${CFG_SIZE}},\"layers\":[{\"mediaType\":\"application/vnd.oci.image.layer.v1.tar\",\"digest\":\"sha256:${LAYER_SHA}\",\"size\":${LAYER_SIZE}}]}\nEOF\nMAN_SHA=$(sha256sum /var/tmp/lt_docker_d6_build/manifest.json | awk '{print $1}') && MAN_SIZE=$(stat -c '%s' /var/tmp/lt_docker_d6_build/manifest.json) && cp /var/tmp/lt_docker_d6_build/manifest.json \"/var/tmp/lt_docker_d6_build/oci-app/blobs/sha256/${MAN_SHA}\" && printf '{\"imageLayoutVersion\":\"1.0.0\"}\n' > /var/tmp/lt_docker_d6_build/oci-app/oci-layout && cat <<EOF > /var/tmp/lt_docker_d6_build/oci-app/index.json\n{\"schemaVersion\":2,\"manifests\":[{\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"digest\":\"sha256:${MAN_SHA}\",\"size\":${MAN_SIZE},\"annotations\":{\"org.opencontainers.image.ref.name\":\"1.4.2\"}}]}\nEOF\nprintf '%s\n' \"${MAN_SHA}\" > /var/tmp/lt_docker_d6_build/expected.digest && ls -1 /var/tmp/lt_docker_d6_build/oci-app/blobs/sha256/ | wc -l | grep -qx '3' && grep -q \"sha256:${MAN_SHA}\" /var/tmp/lt_docker_d6_build/oci-app/index.json && echo \"MANIFEST_DIGEST=sha256:${MAN_SHA}\" && echo 'OCI_LAYOUT_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Layer tarball, Image Config JSON (`User: 10001:10001`, `diff_ids`), နှင့် OCI Manifest JSON တို့၏ SHA-256 hashes ၃ ခုလုံးကို `blobs/sha256/` ထဲ content-addressable အဖြစ် သိမ်းပြီး `index.json` က manifest digest ကို ညွှန်ပြကာ `OCI_LAYOUT_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "MANIFEST_DIGEST=sha256:",
+            "hintMy": "Manifest JSON ၏ SHA-256 hash ဖြစ်သော `MANIFEST_DIGEST=sha256:...` ကို တွက်ချက်ပြသရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "OCI_LAYOUT_OK",
+            "hintMy": "`blobs/sha256/` ထဲတွင် layer, config, manifest blob ၃ ခုလုံး ရှိပြီး `index.json` နှင့် ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:MANIFEST_DIGEST=sha256:;contains:OCI_LAYOUT_OK",
+          "failHintMy": "`oci-layout`, `index.json`, နှင့် `blobs/sha256/` အတွင်း layer/config/manifest blob ၃ ခု ဖန်တီးနိုင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — OCI Image Layout တွင် layer tarball, config JSON (`diff_ids`), နှင့် manifest JSON တို့သည် SHA-256 hash ဖြင့် တစ်ခုနှင့်တစ်ခု cryptographically ချိတ်ဆက်နေပုံကို လက်တွေ့တည်ဆောက်အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d6.oci-layout",
+        "animation": {
+          "scene": "OverlayLayers2D",
+          "phases": [
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d6_build/oci-app/` နှင့် `expected.digest` ကို Step `LD.6.1.3` (digest pinning) နှင့် Step `LD.6.1.4` (release gate) တို့တွင် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.6.1.2",
+        "titleMy": "Hardened Multi-Stage `Containerfile` နှင့် `.dockerignore` ဖန်တီးပြီး Cache Order နှင့် Non-Root Policy စစ်ဆေးပါ",
+        "command": "mkdir -p /var/tmp/lt_docker_d6_build/app && cat <<'EOF' > /var/tmp/lt_docker_d6_build/app/Containerfile\n# syntax=docker/dockerfile:1.7\nFROM docker.io/library/golang:1.23-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111 AS builder\nWORKDIR /src\nCOPY go.mod go.sum ./\nRUN --mount=type=secret,id=pkg_token sh -c 'test -r /run/secrets/pkg_token && go mod download'\nCOPY . .\nRUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags=\"-s -w\" -o /out/payments-api ./cmd/api\n\nFROM gcr.io/distroless/static-debian12:nonroot@sha256:2222222222222222222222222222222222222222222222222222222222222222\nWORKDIR /app\nCOPY --from=builder --chown=10001:10001 /out/payments-api /app/payments-api\nUSER 10001:10001\nEXPOSE 8080\nENTRYPOINT [\"/app/payments-api\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d6_build/app/.dockerignore\n.git\n.env\n.env.*\n*.pem\n*.key\nid_rsa*\nsecrets/\nEOF\ngrep -q 'AS builder' /var/tmp/lt_docker_d6_build/app/Containerfile && grep -q 'COPY --from=builder --chown=10001:10001' /var/tmp/lt_docker_d6_build/app/Containerfile && grep -q 'RUN --mount=type=secret,id=pkg_token' /var/tmp/lt_docker_d6_build/app/Containerfile && grep -qx 'USER 10001:10001' /var/tmp/lt_docker_d6_build/app/Containerfile && ! grep -q ':latest' /var/tmp/lt_docker_d6_build/app/Containerfile && grep -qx '.env' /var/tmp/lt_docker_d6_build/app/.dockerignore && grep -qx '*.key' /var/tmp/lt_docker_d6_build/app/.dockerignore && echo 'MULTISTAGE_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Multi-stage `Containerfile` တွင် pinned `@sha256:` base images, `COPY go.mod go.sum` cache order, `RUN --mount=type=secret`, `COPY --from=builder`, numeric `USER 10001:10001`, နှင့် `.dockerignore` အားလုံး ပြည့်စုံ၍ `MULTISTAGE_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "MULTISTAGE_HARDENED_OK",
+            "hintMy": "`Containerfile` နှင့် `.dockerignore` နှစ်ခုလုံးတွင် multi-stage, BuildKit secret mount, numeric non-root UID, နှင့် secret ignore rules ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:MULTISTAGE_HARDENED_OK",
+          "failHintMy": "`Containerfile` ထဲတွင် `AS builder`, `COPY --from=builder`, `--mount=type=secret`, `USER 10001:10001` နှင့် `.dockerignore` ထဲတွင် `.env`, `*.key` ပါဝင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Compiler bloat မပါသော multi-stage non-root Containerfile နှင့် build-context secret hygiene `.dockerignore` ကို တည်ဆောက်အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d6.multistage-build",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d6_build/app/Containerfile` နှင့် `.dockerignore` ကို Step `LD.6.1.4` ၏ release gate script က ဆက်လက်စစ်ဆေးမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.6.1.3",
+        "titleMy": "Security Hardening: Layer Whiteout Secret Leak ကို လက်တွေ့သက်သေပြပြီး Clean Layer + Immutable Digest Pin + Negative Test လုပ်ပါ",
+        "command": "mkdir -p /var/tmp/lt_docker_d6_build/layer-audit/l1 /var/tmp/lt_docker_d6_build/layer-audit/l2 /var/tmp/lt_docker_d6_build/layer-audit/clean && printf 'top-secret-db-pass\n' > /var/tmp/lt_docker_d6_build/layer-audit/l1/password.txt && tar -cf /var/tmp/lt_docker_d6_build/layer-audit/layer1-leaked.tar -C /var/tmp/lt_docker_d6_build/layer-audit/l1 password.txt && touch /var/tmp/lt_docker_d6_build/layer-audit/l2/.wh.password.txt && tar -cf /var/tmp/lt_docker_d6_build/layer-audit/layer2-whiteout.tar -C /var/tmp/lt_docker_d6_build/layer-audit/l2 .wh.password.txt && EXTRACTED=$(tar -xOf /var/tmp/lt_docker_d6_build/layer-audit/layer1-leaked.tar password.txt) && test \"${EXTRACTED}\" = 'top-secret-db-pass' && echo 'WHITEOUT_LEAK_PROVED' && rm -f /var/tmp/lt_docker_d6_build/layer-audit/layer1-leaked.tar /var/tmp/lt_docker_d6_build/layer-audit/layer2-whiteout.tar /var/tmp/lt_docker_d6_build/layer-audit/l1/password.txt && printf 'app_mode=production\n' > /var/tmp/lt_docker_d6_build/layer-audit/clean/app.conf && tar -cf /var/tmp/lt_docker_d6_build/layer-audit/clean-layer.tar -C /var/tmp/lt_docker_d6_build/layer-audit/clean app.conf && PIN_SHA=$(cat /var/tmp/lt_docker_d6_build/expected.digest) && printf 'registry.internal/payments/api:1.4.2@sha256:%s\n' \"${PIN_SHA}\" > /var/tmp/lt_docker_d6_build/deploy-image.ref && chmod 0600 /var/tmp/lt_docker_d6_build/deploy-image.ref && ! grep -a -q 'top-secret-db-pass' /var/tmp/lt_docker_d6_build/layer-audit/clean-layer.tar && ! grep -q ':latest' /var/tmp/lt_docker_d6_build/deploy-image.ref && grep -qE '@sha256:[a-f0-9]{64}$' /var/tmp/lt_docker_d6_build/deploy-image.ref && test \"$(stat -c '%a' /var/tmp/lt_docker_d6_build/deploy-image.ref)\" = '600' && echo 'SECRET_REMEDIATED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Layer 2 တွင် `.wh.password.txt` whiteout ရှိနေသော်လည်း `layer1-leaked.tar` မှ `top-secret-db-pass` ပြန်ထွက်လာကြောင်း (`WHITEOUT_LEAK_PROVED`) သက်သေပြပြီးနောက် clean layer + `@sha256:` pinned `deploy-image.ref` (`0600`) + negative tests အောင်၍ `SECRET_REMEDIATED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "WHITEOUT_LEAK_PROVED",
+            "hintMy": "Layer 2 whiteout သည် Layer 1 tarball ထဲမှ secret ကို မဖျက်နိုင်ကြောင်း `tar -xOf` ဖြင့် သက်သေပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SECRET_REMEDIATED_OK",
+            "hintMy": "Clean layer tarball ထဲ secret မပါကြောင်း၊ `deploy-image.ref` သည် `@sha256:` ဖြင့် pin ထားပြီး mode `600` ဖြစ်ကြောင်း negative tests အောင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:WHITEOUT_LEAK_PROVED;contains:SECRET_REMEDIATED_OK",
+          "failHintMy": "Leaked layer ကို ဖယ်ရှားပြီး `clean-layer.tar` နှင့် `deploy-image.ref` (`0600`, `@sha256:` ပါ, `:latest` မပါ) ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — OverlayFS whiteout သည် အောက် layer secret ကို မဖျက်နိုင်ကြောင်း လက်တွေ့မြင်ပြီး clean layer + immutable SHA-256 digest pinning နှင့် negative tests များ အောင်မြင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d6.whiteout-secret-audit",
+        "animation": {
+          "scene": "OverlayLayers2D",
+          "phases": [
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`deploy-image.ref` နှင့် `layer-audit/clean-layer.tar` တို့ကို Step `LD.6.1.4` တွင် release gate စစ်ဆေးပြီးနောက် clean teardown လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.6.1.4",
+        "titleMy": "End-to-End Image Release Gate စစ်ဆေးပြီး Sandbox ကို Clean Teardown လုပ်ပါ",
+        "command": "PIN_SHA=$(sed 's/.*@sha256://' /var/tmp/lt_docker_d6_build/deploy-image.ref) && ACTUAL_SHA=$(sha256sum \"/var/tmp/lt_docker_d6_build/oci-app/blobs/sha256/${PIN_SHA}\" | awk '{print $1}') && test \"${PIN_SHA}\" = \"${ACTUAL_SHA}\" && grep -q '\"User\":\"10001:10001\"' /var/tmp/lt_docker_d6_build/config.json && grep -qx 'USER 10001:10001' /var/tmp/lt_docker_d6_build/app/Containerfile && ! grep -rIa -q 'top-secret-db-pass' /var/tmp/lt_docker_d6_build/oci-app/blobs/sha256/ /var/tmp/lt_docker_d6_build/layer-audit/ && echo 'RELEASE_GATE_PASS' && rm -rf /var/tmp/lt_docker_d6_build && test ! -e /var/tmp/lt_docker_d6_build && echo 'TEARDOWN_CLEAN'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`deploy-image.ref` ထဲရှိ `@sha256:` digest သည် OCI manifest blob ၏ တကယ့် `sha256sum` နှင့် တစ်ထပ်တည်းတူညီပြီး non-root/secret-free checks အောင်၍ `RELEASE_GATE_PASS` နှင့် `TEARDOWN_CLEAN` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "RELEASE_GATE_PASS",
+            "hintMy": "Digest integrity, non-root UID, နှင့် secret-free blob checks အားလုံး အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "`/var/tmp/lt_docker_d6_build` sandbox ကို အပြည့်အဝ ဖျက်သိမ်းပြီး ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:RELEASE_GATE_PASS;contains:TEARDOWN_CLEAN",
+          "failHintMy": "ယခင် steps များမှ ဖန်တီးခဲ့သော `deploy-image.ref`, `oci-app/blobs/sha256/`, နှင့် `Containerfile` များ ရှိနေကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — OCI digest integrity verification, multi-stage non-root policy, secret-free layers, နှင့် clean sandbox teardown အားလုံး ပြီးမြောက်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d6.release-gate-teardown",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d6_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.6.2",
+    "titleMy": "Part 2 (Incident #D6-INC-01): Layer Secret Leak, Missing `.dockerignore`, Root Single-Stage Dockerfile & Docker Socket Build Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D6-INC-01: Security pipeline audit တွင် `/var/tmp/lt_docker_d6_inc1` build repository ၌ အန္တရာယ်ကြီးသော image build faults ၃ ခု တစ်ပြိုင်နက် တွေ့ရှိထားသည် — (1) `Dockerfile` သည် single-stage `FROM golang:1.23` (bloated compiler image, no `USER 10001:10001`) ဖြစ်နေပြီး `ENV API_SECRET=sk_live_prod_9988` နှင့် `RUN echo \"sk_live_prod_9988\" > /tmp/token.txt` + `RUN rm /tmp/token.txt` တို့ကြောင့် secret များ layer နှင့် history ထဲ ပေါက်ကြားနေသည် (multi-stage `AS builder` + `COPY --from=builder` + `RUN --mount=type=secret,id=api_token` + `USER 10001:10001` သို့ ပြင်ပြီး plaintext secret များအားလုံး ဖယ်ရှားပါ)၊ (2) Build directory ထဲ `.env` နှင့် `id_rsa.key` ရှိနေသော်လည်း `.dockerignore` လုံးဝမရှိပါ (`.dockerignore` ဖန်တီး၍ `.git`, `.env`, `*.key`, `id_rsa*` တို့ကို ပိတ်ပါ)၊ (3) `build-policy.conf` တွင် `ALLOW_DOCKER_SOCK_BUILD=true`, `BUILDER_MODE=rootful-dockerd` နှင့် mode `0644` ဖြစ်နေသည် (`ALLOW_DOCKER_SOCK_BUILD=false`, `BUILDER_MODE=rootless-buildkit`, mode `0600` သို့ တင်းကျပ်ပါ)။",
+    "sectionRefs": [
+      "D.6.3",
+      "D.6.4",
+      "D.6.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.6.2.1",
+        "titleMy": "Dockerfile Layer Secret Leak, `.dockerignore` နှင့် Rootless Build Policy Fault ၃ ခုလုံးကို ပြုပြင်ပြီး Verify လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d6_inc1 && mkdir -p /var/tmp/lt_docker_d6_inc1 && printf 'DB_PASS=supersecret\n' > /var/tmp/lt_docker_d6_inc1/.env && printf 'MOCK-PRIVATE-KEY\n' > /var/tmp/lt_docker_d6_inc1/id_rsa.key && cat <<'EOF' > /var/tmp/lt_docker_d6_inc1/Dockerfile\nFROM golang:1.23\nWORKDIR /app\nENV API_SECRET=sk_live_prod_9988\nCOPY . .\nRUN echo \"sk_live_prod_9988\" > /tmp/token.txt\nRUN rm /tmp/token.txt\nRUN go build -o /app/server .\nCMD [\"/app/server\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d6_inc1/build-policy.conf\nALLOW_DOCKER_SOCK_BUILD=true\nBUILDER_MODE=rootful-dockerd\nEOF\nchmod 0644 /var/tmp/lt_docker_d6_inc1/build-policy.conf",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d6_inc1/Dockerfile\n# syntax=docker/dockerfile:1.7\nFROM docker.io/library/golang:1.23-alpine@sha256:1111111111111111111111111111111111111111111111111111111111111111 AS builder\nWORKDIR /src\nCOPY go.mod go.sum ./\nRUN --mount=type=secret,id=api_token sh -c 'test -r /run/secrets/api_token && go mod download'\nCOPY . .\nRUN CGO_ENABLED=0 GOOS=linux go build -o /out/server .\n\nFROM gcr.io/distroless/static-debian12:nonroot@sha256:2222222222222222222222222222222222222222222222222222222222222222\nWORKDIR /app\nCOPY --from=builder --chown=10001:10001 /out/server /app/server\nUSER 10001:10001\nENTRYPOINT [\"/app/server\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d6_inc1/.dockerignore\n.git\n.env\n*.key\nid_rsa*\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d6_inc1/build-policy.conf\nALLOW_DOCKER_SOCK_BUILD=false\nBUILDER_MODE=rootless-buildkit\nEOF\nchmod 0600 /var/tmp/lt_docker_d6_inc1/build-policy.conf && grep -q 'AS builder' /var/tmp/lt_docker_d6_inc1/Dockerfile && grep -q 'COPY --from=builder' /var/tmp/lt_docker_d6_inc1/Dockerfile && grep -q 'RUN --mount=type=secret,id=api_token' /var/tmp/lt_docker_d6_inc1/Dockerfile && grep -qx 'USER 10001:10001' /var/tmp/lt_docker_d6_inc1/Dockerfile && ! grep -q 'sk_live_prod_9988' /var/tmp/lt_docker_d6_inc1/Dockerfile && ! grep -q 'ENV API_SECRET' /var/tmp/lt_docker_d6_inc1/Dockerfile && grep -qx '.env' /var/tmp/lt_docker_d6_inc1/.dockerignore && grep -qx '*.key' /var/tmp/lt_docker_d6_inc1/.dockerignore && grep -qx 'ALLOW_DOCKER_SOCK_BUILD=false' /var/tmp/lt_docker_d6_inc1/build-policy.conf && grep -qx 'BUILDER_MODE=rootless-buildkit' /var/tmp/lt_docker_d6_inc1/build-policy.conf && test \"$(stat -c '%a' /var/tmp/lt_docker_d6_inc1/build-policy.conf)\" = '600' && echo 'INCIDENT_D6_1_RESOLVED'",
+        "verifyCommand": "grep -q 'AS builder' /var/tmp/lt_docker_d6_inc1/Dockerfile && grep -q 'COPY --from=builder' /var/tmp/lt_docker_d6_inc1/Dockerfile && grep -q 'RUN --mount=type=secret,id=api_token' /var/tmp/lt_docker_d6_inc1/Dockerfile && grep -qx 'USER 10001:10001' /var/tmp/lt_docker_d6_inc1/Dockerfile && ! grep -q 'sk_live_prod_9988' /var/tmp/lt_docker_d6_inc1/Dockerfile && ! grep -q 'ENV API_SECRET' /var/tmp/lt_docker_d6_inc1/Dockerfile && grep -qx '.env' /var/tmp/lt_docker_d6_inc1/.dockerignore && grep -qx '*.key' /var/tmp/lt_docker_d6_inc1/.dockerignore && grep -qx 'ALLOW_DOCKER_SOCK_BUILD=false' /var/tmp/lt_docker_d6_inc1/build-policy.conf && grep -qx 'BUILDER_MODE=rootless-buildkit' /var/tmp/lt_docker_d6_inc1/build-policy.conf && test \"$(stat -c '%a' /var/tmp/lt_docker_d6_inc1/build-policy.conf)\" = '600' && echo 'INCIDENT_D6_1_RESOLVED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened multi-stage `Dockerfile` (no plaintext secret, BuildKit secret mount, `USER 10001:10001`), `.dockerignore` (`.env`, `*.key`), နှင့် `build-policy.conf` (`rootless-buildkit`, `ALLOW_DOCKER_SOCK_BUILD=false`, `0600`) ၃ ခုလုံး ပြင်ဆင်ပြီးလျှင် `INCIDENT_D6_1_RESOLVED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_D6_1_RESOLVED",
+            "hintMy": "Fault ၃ ခုလုံး ပြုပြင်ပြီး read-only `verifyCommand` run မှ pass ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_D6_1_RESOLVED",
+          "failHintMy": "`Dockerfile` (`AS builder`, `COPY --from=builder`, `--mount=type=secret`, `USER 10001:10001`, zero `sk_live_prod_9988`/`ENV API_SECRET`), `.dockerignore` (`.env`, `*.key`), နှင့် `build-policy.conf` (`ALLOW_DOCKER_SOCK_BUILD=false`, `BUILDER_MODE=rootless-buildkit`, mode `0600`) တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Layer secret leak ဖယ်ရှားခြင်း၊ BuildKit secret mount + multi-stage non-root ပြောင်းခြင်း၊ `.dockerignore` ပိတ်ဆို့ခြင်း၊ နှင့် `docker.sock` rootful build ပိတ်သိမ်းခြင်း ၃ ခုလုံး အောင်မြင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d6.incident-dockerfile-leak",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d6_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.6.3",
+    "titleMy": "Part 2 (Incident #D6-INC-02): Mutable `:latest` Tag Hijacking, Multi-Platform Scan Gap & Private Registry S3 Exposure Triage",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D6-INC-02: Production admission validator `/var/tmp/lt_docker_d6_inc2/bin/admission-check.sh` သည် fault ၃ ခုကြောင့် deployment ကို block ထားသည် — (1) `deploy/pod-spec.yaml` သည် mutable `image: registry.internal/payments/api:latest` ကို သုံးထားသည် (`oci-index/amd64-manifest.json` ၏ တကယ့် `sha256sum` နှင့် ကိုက်ညီသော `image: registry.internal/payments/api@sha256:<digest>` သို့ pin လုပ်ပါ)၊ (2) `deploy/scan-policy.conf` သည် multi-platform OCI Image Index (`amd64` + `arm64`) တွင် `amd64` တစ်ခုတည်းသာ scan လုပ်ရန် `SCAN_ALL_PLATFORMS=false` ဖြစ်နေသည် (`SCAN_ALL_PLATFORMS=true` သို့ ပြင်ပါ)၊ (3) `deploy/registry-storage.conf` တွင် `TAG_IMMUTABILITY=disabled` နှင့် `S3_BUCKET_PUBLIC_READ=true` ဖြစ်နေ၍ tag confusion နှင့် direct object storage exposure ဖြစ်နေသည် (`TAG_IMMUTABILITY=enabled` နှင့် `S3_BUCKET_PUBLIC_READ=false` သို့ ပြင်ပါ)။",
+    "sectionRefs": [
+      "D.6.5",
+      "D.6.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.6.3.1",
+        "titleMy": "Digest Pinning, Multi-Platform Scan Policy, နှင့် Registry Storage Hardening Fault ၃ ခုလုံးကို ပြုပြင်ပြီး Admission Check အောင်အောင်လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d6_inc2 && mkdir -p /var/tmp/lt_docker_d6_inc2/bin /var/tmp/lt_docker_d6_inc2/deploy /var/tmp/lt_docker_d6_inc2/oci-index && printf '{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"platform\":\"linux/amd64\",\"version\":\"1.4.2\"}\n' > /var/tmp/lt_docker_d6_inc2/oci-index/amd64-manifest.json && AMD64_SHA=$(sha256sum /var/tmp/lt_docker_d6_inc2/oci-index/amd64-manifest.json | awk '{print $1}') && cat <<EOF > /var/tmp/lt_docker_d6_inc2/oci-index/index.json\n{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.index.v1+json\",\"manifests\":[{\"digest\":\"sha256:${AMD64_SHA}\",\"platform\":{\"os\":\"linux\",\"architecture\":\"amd64\"}},{\"digest\":\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"platform\":{\"os\":\"linux\",\"architecture\":\"arm64\"}}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d6_inc2/deploy/pod-spec.yaml\napiVersion: v1\nkind: Pod\nmetadata:\n  name: payments-api\nspec:\n  containers:\n    - name: api\n      image: registry.internal/payments/api:latest\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d6_inc2/deploy/scan-policy.conf\nSCAN_ALL_PLATFORMS=false\nPLATFORMS=amd64,arm64\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d6_inc2/deploy/registry-storage.conf\nTAG_IMMUTABILITY=disabled\nS3_BUCKET_PUBLIC_READ=true\nVPC_PRIVATE_ENDPOINT=enabled\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d6_inc2/bin/admission-check.sh\n#!/usr/bin/env bash\nset -euo pipefail\nEXPECTED_SHA=$(sha256sum /var/tmp/lt_docker_d6_inc2/oci-index/amd64-manifest.json | awk '{print $1}')\nif grep -q ':latest' /var/tmp/lt_docker_d6_inc2/deploy/pod-spec.yaml; then\n  echo \"ERR: mutable :latest tag rejected by admission controller\" >&2\n  exit 1\nfi\nif ! grep -q \"registry.internal/payments/api@sha256:${EXPECTED_SHA}\" /var/tmp/lt_docker_d6_inc2/deploy/pod-spec.yaml; then\n  echo \"ERR: pod-spec.yaml digest does not match verified amd64 manifest digest\" >&2\n  exit 1\nfi\n. /var/tmp/lt_docker_d6_inc2/deploy/scan-policy.conf\n. /var/tmp/lt_docker_d6_inc2/deploy/registry-storage.conf\nif [ \"$SCAN_ALL_PLATFORMS\" != \"true\" ]; then\n  echo \"ERR: multi-platform index requires SCAN_ALL_PLATFORMS=true\" >&2\n  exit 1\nfi\nif [ \"$TAG_IMMUTABILITY\" != \"enabled\" ] || [ \"$S3_BUCKET_PUBLIC_READ\" != \"false\" ]; then\n  echo \"ERR: registry requires TAG_IMMUTABILITY=enabled and S3_BUCKET_PUBLIC_READ=false\" >&2\n  exit 1\nfi\necho \"ADMISSION_GATE_PASS\"\nEOF\nchmod 0750 /var/tmp/lt_docker_d6_inc2/bin/admission-check.sh",
+        "command": "AMD64_SHA=$(sha256sum /var/tmp/lt_docker_d6_inc2/oci-index/amd64-manifest.json | awk '{print $1}') && sed -i \"s|registry.internal/payments/api:latest|registry.internal/payments/api@sha256:${AMD64_SHA}|\" /var/tmp/lt_docker_d6_inc2/deploy/pod-spec.yaml && sed -i 's/^SCAN_ALL_PLATFORMS=false$/SCAN_ALL_PLATFORMS=true/' /var/tmp/lt_docker_d6_inc2/deploy/scan-policy.conf && sed -i 's/^TAG_IMMUTABILITY=disabled$/TAG_IMMUTABILITY=enabled/; s/^S3_BUCKET_PUBLIC_READ=true$/S3_BUCKET_PUBLIC_READ=false/' /var/tmp/lt_docker_d6_inc2/deploy/registry-storage.conf && /var/tmp/lt_docker_d6_inc2/bin/admission-check.sh | grep -qx 'ADMISSION_GATE_PASS' && echo 'INCIDENT_D6_2_RESOLVED'",
+        "verifyCommand": "! grep -q ':latest' /var/tmp/lt_docker_d6_inc2/deploy/pod-spec.yaml && grep -qx 'SCAN_ALL_PLATFORMS=true' /var/tmp/lt_docker_d6_inc2/deploy/scan-policy.conf && grep -qx 'TAG_IMMUTABILITY=enabled' /var/tmp/lt_docker_d6_inc2/deploy/registry-storage.conf && grep -qx 'S3_BUCKET_PUBLIC_READ=false' /var/tmp/lt_docker_d6_inc2/deploy/registry-storage.conf && /var/tmp/lt_docker_d6_inc2/bin/admission-check.sh | grep -qx 'ADMISSION_GATE_PASS' && echo 'INCIDENT_D6_2_RESOLVED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`pod-spec.yaml` ကို `amd64-manifest.json` ၏ တကယ့် `@sha256:` digest ဖြင့် pin လုပ်ပြီး `SCAN_ALL_PLATFORMS=true`, `TAG_IMMUTABILITY=enabled`, `S3_BUCKET_PUBLIC_READ=false` ပြင်၍ `admission-check.sh` run ပါက `INCIDENT_D6_2_RESOLVED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_D6_2_RESOLVED",
+            "hintMy": "`admission-check.sh` သည် digest integrity, multi-platform scan, နှင့် registry storage hardening ၃ ခုလုံး မှန်မှ `ADMISSION_GATE_PASS` နှင့် `INCIDENT_D6_2_RESOLVED` ထုတ်ပေးမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_D6_2_RESOLVED",
+          "failHintMy": "`sha256sum /var/tmp/lt_docker_d6_inc2/oci-index/amd64-manifest.json` မှ hash ကို `pod-spec.yaml` ထဲ pin လုပ်ထားကြောင်းနှင့် `scan-policy.conf` + `registry-storage.conf` တန်ဖိုးများကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Immutable `@sha256:` digest pinning, multi-platform scanning policy, နှင့် registry tag immutability + private S3 storage hardening ၃ ခုလုံး အောင်မြင်စွာ ပြုပြင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d6.incident-digest-registry",
+        "animation": {
+          "scene": "OverlayLayers2D",
+          "phases": [
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d6_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

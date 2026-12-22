@@ -1,1 +1,180 @@
-[]
+[
+  {
+    "id": "trace.d6.oci-layout",
+    "command": "tar -cf layer1.tar ... && sha256sum layer1.tar config.json manifest.json && write oci-layout + index.json",
+    "sectionRef": "D.6.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် application binary ကို `tar -cf` ဖြင့် layer archive ဖန်တီးပြီး `sha256sum` ဖြင့် layer, config, နှင့် manifest blobs ၃ ခု၏ SHA-256 hashes ကို တွက်ချက်သည်။",
+        "whyMy": "OCI Image Spec တွင် blob ဖိုင်တိုင်းကို ၎င်း၏ content hash အမည်ဖြင့် `blobs/sha256/<hash>` အောက်တွင် သိမ်းဆည်းသဖြင့် content-addressable integrity ရရှိသည်။",
+        "evidence": "MANIFEST_DIGEST=sha256:... / OCI_LAYOUT_OK",
+        "verifyWith": "ls -la /var/tmp/lt_docker_d6_build/oci-app/blobs/sha256/ && cat /var/tmp/lt_docker_d6_build/oci-app/index.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "VFS သည် `oci-layout`, `index.json`, နှင့် `blobs/sha256/` directory အောက်ရှိ immutable blob ဖိုင် ၃ ခုကို filesystem ပေါ်သို့ ရေးသားသိမ်းဆည်းသည်။",
+        "whyMy": "Config JSON ထဲရှိ `rootfs.diff_ids` က uncompressed layer hash ကို ညွှန်ပြပြီး Manifest JSON က config နှင့် layer blob hashes များကို ချိတ်ဆက်ပေးသည်။",
+        "evidence": "3 blobs stored under blobs/sha256/",
+        "verifyWith": "cat /var/tmp/lt_docker_d6_build/config.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "OCI runtime နှင့် registry tools (`skopeo`, `umoci`, `podman`, `containerd`) များသည် `index.json` မှတစ်ဆင့် manifest → config + layers အတိုင်း ဖတ်ယူပြီး runtime bundle (`rootfs/` + `config.json`) ဖန်တီးသည်။",
+        "whyMy": "Manifest JSON ထဲမှ byte တစ်လုံး ပြောင်းလိုက်သည်နှင့် `sha256sum` digest ပြောင်းသွားသဖြင့် image tamper detection ကို အခြေခံအဆင့်မှ ပံ့ပိုးပေးသည်။",
+        "evidence": "index.json references exact manifest sha256 digest",
+        "verifyWith": "sha256sum /var/tmp/lt_docker_d6_build/manifest.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d6.multistage-build",
+    "command": "write multi-stage Containerfile (AS builder, --mount=type=secret, USER 10001:10001) + .dockerignore",
+    "sectionRef": "D.6.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် pinned `@sha256:` base images, `COPY go.mod go.sum`, BuildKit secret mount, `COPY --from=builder`, နှင့် `USER 10001:10001` ပါဝင်သော `Containerfile` နှင့် `.dockerignore` ကို ဖန်တီးစစ်ဆေးသည်။",
+        "whyMy": "Dependency manifest ကို source code ထက်အရင် `COPY` လုပ်ခြင်းဖြင့် BuildKit layer cache ကို အကျိုးရှိရှိ အသုံးချနိုင်ပြီး rebuild မြန်ဆန်စေသည်။",
+        "evidence": "MULTISTAGE_HARDENED_OK",
+        "verifyWith": "cat /var/tmp/lt_docker_d6_build/app/Containerfile",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Builder engine (`podman build` / BuildKit) သည် build context ပို့ချိန်တွင် `.dockerignore` အတိုင်း `.git`, `.env`, `*.key` များကို ချန်လှပ်ပြီး final stage တွင် compiled binary တစ်ခုတည်းသာ ထည့်သွင်းသည်။",
+        "whyMy": "Compiler (`go`, `gcc`) နှင့် shell utilities များ final distroless runtime image ထဲ မပါဝင်တော့သဖြင့် image attack surface နှင့် CVE အရေအတွက် သိသိသာသာ လျော့နည်းသည်။",
+        "evidence": "COPY --from=builder --chown=10001:10001 + USER 10001:10001",
+        "verifyWith": "cat /var/tmp/lt_docker_d6_build/app/.dockerignore",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "BuildKit သည် `RUN --mount=type=secret,id=pkg_token` step တစ်ခုတည်းအတွက် secret ကို memory-backed tmpfs (`/run/secrets/pkg_token`) တွင် ခဏသာ mount ပေးပြီး layer diff snapshot ထဲ မပါဝင်အောင် ခွဲထုတ်သည်။",
+        "whyMy": "Build-time credentials များသည် layer tarball သို့မဟုတ် image history ထဲ လုံးဝ မကျန်ရှိစေရန် ကာကွယ်ပေးသည်။",
+        "evidence": "RUN --mount=type=secret,id=pkg_token verified",
+        "verifyWith": "grep -- '--mount=type=secret' /var/tmp/lt_docker_d6_build/app/Containerfile",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d6.whiteout-secret-audit",
+    "command": "tar -cf layer1-leaked.tar + layer2-whiteout.tar -> tar -xOf extract -> remediate clean-layer.tar + chmod 0600 deploy-image.ref",
+    "sectionRef": "D.6.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Layer 1 tarball ထဲတွင် `password.txt` သိမ်းဆည်းပြီး Layer 2 tarball တွင် `.wh.password.txt` OverlayFS whiteout marker ထည့်သော်လည်း Layer 1 blob သည် immutable ဖြစ်၍ မပျက်စီးဘဲ ကျန်ရှိနေသည်။",
+        "whyMy": "Dockerfile တွင် `RUN rm /password.txt` လုပ်ရုံဖြင့် container runtime view တွင်သာ ဖိုင်ကို ဖုံးထားနိုင်ပြီး image archive ထဲမှ secret ကို မဖျက်နိုင်ပါ။",
+        "evidence": "WHITEOUT_LEAK_PROVED (extracted top-secret-db-pass)",
+        "verifyWith": "tar -tf /var/tmp/lt_docker_d6_build/layer-audit/clean-layer.tar",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Linux OverlayFS driver သည် lowerdir များပေါ်တွင် upperdir ၏ whiteout entry (`.wh.<file>` သို့မဟုတ် `0/0` char device) ကို တွေ့ပါက merged mount view တွင် ထိုဖိုင်ကို `ENOENT` အဖြစ် ဖုံးကွယ်ပြသသည်။",
+        "whyMy": "ဤ kernel merged view ကြောင့် `ls /password.txt` မတွေ့ရသော်လည်း lowerdir tarball blob ကိုယ်တိုင်ကမူ image pulled copy တိုင်းတွင် ပါဝင်နေသည်။",
+        "evidence": "Lower immutable blob retains deleted file bytes",
+        "verifyWith": "grep -a 'top-secret-db-pass' /var/tmp/lt_docker_d6_build/layer-audit/clean-layer.tar || echo CLEAN",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "Leaked layer ကို ဖယ်ရှားပြီး secret-free `clean-layer.tar` ဖန်တီးကာ `chmod 0600` (`fchmodat` syscall) ဖြင့် `@sha256:` pinned `deploy-image.ref` ကို တင်းကျပ်ပြီး negative tests ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "Secret မပါသော layer build + immutable digest pin တွဲဖက်မှသာ build-to-deploy integrity ကို စိတ်ချနိုင်မည်။",
+        "evidence": "SECRET_REMEDIATED_OK",
+        "verifyWith": "stat -c '%a %n' /var/tmp/lt_docker_d6_build/deploy-image.ref && cat /var/tmp/lt_docker_d6_build/deploy-image.ref",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d6.release-gate-teardown",
+    "command": "verify sha256sum of manifest blob against deploy-image.ref + non-root + secret scan && rm -rf /var/tmp/lt_docker_d6_build",
+    "sectionRef": "D.6.6",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Release gate script သည် `deploy-image.ref` မှ pinned SHA-256 digest ကို `oci-app/blobs/sha256/` ရှိ manifest blob ၏ တကယ့် `sha256sum` နှင့် တိုက်ဆိုင်စစ်ဆေးသည်။",
+        "whyMy": "Manifest hash ကို တိုက်ဆိုင်စစ်ဆေးခြင်းဖြင့် build artifact နှင့် deploy reference ကြား မည်သည့် tampering သို့မဟုတ် tag confusion မှ မရှိကြောင်း အတည်ပြုသည်။",
+        "evidence": "RELEASE_GATE_PASS",
+        "verifyWith": "test ! -e /var/tmp/lt_docker_d6_build && echo TEARDOWN_CLEAN",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Release checks အားလုံး အောင်မြင်ပြီးနောက် `rm -rf /var/tmp/lt_docker_d6_build` ဖြင့် isolated sandbox directory နှင့် temporary artifacts အားလုံးကို host ပေါ်မှ အပြီးရှင်းလင်းသည်။",
+        "whyMy": "Lab sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ခြင်းဖြင့် host `/var/tmp` disk အမှိုက်မကျန်စေရန် ထိန်းသိမ်းသည်။",
+        "evidence": "TEARDOWN_CLEAN",
+        "verifyWith": "ls -d /var/tmp/lt_docker_d6_build 2>&1 || true",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d6.incident-dockerfile-leak",
+    "command": "remediate Dockerfile (multi-stage + BuildKit secret + USER 10001:10001), create .dockerignore, harden build-policy.conf (0600)",
+    "sectionRef": "D.6.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Single-stage root `Dockerfile` မှ plaintext `ENV API_SECRET` နှင့် `RUN echo ... && RUN rm` layer leak တို့ကို ဖယ်ရှားပြီး multi-stage `AS builder` + `RUN --mount=type=secret,id=api_token` + `USER 10001:10001` သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Plaintext secret များကို `ENV` သို့မဟုတ် `RUN` layer ထဲ ထည့်လိုက်သည်နှင့် `inspect`/`history`/`save` မှ အလွယ်တကူ ခိုးယူနိုင်သဖြင့် BuildKit ephemeral secret mount ကိုသာ သုံးရမည်။",
+        "evidence": "Dockerfile hardened & zero sk_live_prod_9988",
+        "verifyWith": "cat /var/tmp/lt_docker_d6_inc1/Dockerfile",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`.dockerignore` ဖိုင်အသစ် ဖန်တီး၍ build context ထဲရှိ `.env`, `*.key`, `id_rsa*`, `.git` ဖိုင်များ builder daemon ဆီ မပို့မိအောင် ပိတ်ဆို့သည်။",
+        "whyMy": "`.dockerignore` မရှိဘဲ `COPY . .` run မိပါက local credential ဖိုင်များ image layer ထဲ မတော်တဆ ပါဝင်သွားတတ်သည်။",
+        "evidence": ".dockerignore blocks .env and *.key",
+        "verifyWith": "cat /var/tmp/lt_docker_d6_inc1/.dockerignore",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`build-policy.conf` ကို `ALLOW_DOCKER_SOCK_BUILD=false`, `BUILDER_MODE=rootless-buildkit` သို့ ပြင်ပြီး `chmod 0600` (`fchmodat` syscall) ဖြင့် permissions တင်းကျပ်သည်။",
+        "whyMy": "Shared CI host ပေါ်တွင် rootful `/var/run/docker.sock` build ခွင့်ပေးခြင်းသည် passwordless host root ပေးခြင်းနှင့် တူညီပြီး user audit trail ပါ ပျောက်ဆုံးစေသည်။",
+        "evidence": "INCIDENT_D6_1_RESOLVED",
+        "verifyWith": "stat -c '%a' /var/tmp/lt_docker_d6_inc1/build-policy.conf && cat /var/tmp/lt_docker_d6_inc1/build-policy.conf",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d6.incident-digest-registry",
+    "command": "pin amd64 manifest @sha256 digest in pod-spec.yaml + SCAN_ALL_PLATFORMS=true + TAG_IMMUTABILITY=enabled + S3_BUCKET_PUBLIC_READ=false",
+    "sectionRef": "D.6.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`sha256sum` ဖြင့် `oci-index/amd64-manifest.json` ၏ တကယ့် digest ကို တွက်ယူပြီး `deploy/pod-spec.yaml` ရှိ mutable `:latest` tag ကို `@sha256:<digest>` ဖြင့် အစားထိုး pin လုပ်သည်။",
+        "whyMy": "Mutable tag သည် registry ပေါ်တွင် အချိန်မရွေး အခြား image သို့ ရွှေ့ညွှန်နိုင်၍ admission scan-vs-deploy TOCTOU bypass ကို ကာကွယ်ရန် digest pin မဖြစ်မနေ လိုအပ်သည်။",
+        "evidence": "pod-spec.yaml pinned to verified amd64 sha256 digest",
+        "verifyWith": "grep 'image:' /var/tmp/lt_docker_d6_inc2/deploy/pod-spec.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`scan-policy.conf` တွင် `SCAN_ALL_PLATFORMS=true` ဖွင့်၍ multi-platform OCI Image Index ရှိ `amd64` နှင့် `arm64` နှစ်ခုလုံးကို သီးခြားစီ scan စစ်စေသည်။",
+        "whyMy": "Architecture တစ်ခုစီ၏ image layers နှင့် binaries များသည် သီးခြားစီ ဖြစ်၍ `amd64` တစ်ခုတည်း scan ပြီး `arm64` ကို ချန်ထား၍ မရပါ။",
+        "evidence": "SCAN_ALL_PLATFORMS=true",
+        "verifyWith": "cat /var/tmp/lt_docker_d6_inc2/deploy/scan-policy.conf",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "`registry-storage.conf` တွင် `TAG_IMMUTABILITY=enabled` နှင့် `S3_BUCKET_PUBLIC_READ=false` (VPC Private Endpoint နှင့်တွဲဖက်) သတ်မှတ်ပြီး `admission-check.sh` gate ကို အောင်မြင်စေသည်။",
+        "whyMy": "Registry backing S3 bucket ကို public ပိတ်ထားမှ registry authentication ကို ကျော်၍ blob တိုက်ရိုက်ဖတ်/ပြင်ခြင်းကို တားဆီးနိုင်ပြီး tag immutability က tag overwrite confusion ကို ပိတ်ဆို့သည်။",
+        "evidence": "ADMISSION_GATE_PASS / INCIDENT_D6_2_RESOLVED",
+        "verifyWith": "/var/tmp/lt_docker_d6_inc2/bin/admission-check.sh",
+        "beyondBook": false
+      }
+    ]
+  }
+]

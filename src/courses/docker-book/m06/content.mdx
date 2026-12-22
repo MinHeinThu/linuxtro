@@ -1,94 +1,509 @@
-### Stage 1 — Beginner (Mental Model)
+### D.6.1 Root Filesystem နှင့် Image Configuration (Container Image ဆိုတာ ဘာလဲ?) <SectionRef section="D.6.1" />
 
-Root ဆိုတာ "အိမ်တစ်အိမ်လုံးရဲ့ သော့စုပုံ" လိုပါပဲ။ Capabilities ဆိုတာက အဲဒီသော့စုကို ခန်းတစ်ခန်းစီအတွက် သီးခြားသော့တွေအဖြစ် ခွဲထားတာပါ။ Container ကို ဘယ်သော့မှ မပေးထားရင် အန္တရာယ်နည်းပါတယ်။
+#### နေ့စဉ်ဘဝ ဥပမာ (Mental Model)
 
-#### D.6.1 Linux Capabilities & OWASP/CIS Runtime Hardening (*Container Security* Ch 2 & Ch 10) <SectionRef section="D.6" />
+Container image တစ်ခုကို **"အဆင်သင့်ထုပ်ပိုးထားသော ဆိုင်ခန်းပစ္စည်းသေတ္တာ (Root Filesystem) + ဆိုင်ဖွင့်ရင် ဘယ်ဝန်ထမ်းဖွင့်မလဲ၊ ဘယ်တံခါးဖွင့်မလဲ၊ ဘာဆိုင်းဘုတ်ချိတ်မလဲ ရေးထားသော လမ်းညွှန်စာရွက် (Image Configuration)"** နှစ်ခုပေါင်းစည်းထားသည့် ထုပ်ပိုးမှုတစ်ခုအဖြစ် မြင်ကြည့်ပါ။
 
-Containers များသည် host Linux kernel ကို မျှဝေသုံးနေသဖြင့် **Defense-in-Depth** runtime hardening သည် production job တိုင်းတွင် မဖြစ်မနေ လိုအပ်သည်။ Linux kernel သည် superuser `root` အာဏာကို fine-grained **<TermTooltip term="Linux Capabilities" meaningMy="Full root အာဏာကို CAP_NET_BIND_SERVICE, CAP_SYS_ADMIN, CAP_SYS_PTRACE စသည့် သီးခြား privileges ~40 ခုအဖြစ် ခွဲထုတ်ထားသော kernel ယန္တရား" sectionRef="D.6" />** ~40 ခုခွဲထားသည်။
+- ပစ္စည်းသေတ္တာ (`rootfs`) ထဲတွင် သင့် application binary၊ shared libraries (`/lib`, `/usr/lib`)၊ config ဖိုင်များ (`/etc`) နှင့် OS userland utilities များသာ ပါဝင်သည် — **Linux kernel မပါဝင်ပါ** (အခန်း D.4 နှင့် D.5 တွင် သင်ခဲ့သည့်အတိုင်း host kernel ကိုသာ မျှဝေသုံးသည်)။
+- လမ်းညွှန်စာရွက် (`Image Config JSON`) ထဲတွင်မူ container စတင် run သည့်အခါ default အဖြစ် သတ်မှတ်ရမည့် runtime parameters များ — ဥပမာ မည်သည့် User UID ဖြင့် run မည်နည်း (`USER`)၊ မည်သည့် environment variables များ ထည့်ပေးမည်နည်း (`ENV`)၊ မည်သည့် working directory (`WORKDIR`) နှင့် entrypoint process (`ENTRYPOINT`/`CMD`) ကို စတင်မည်နည်း — ကို မှတ်တမ်းတင်ထားသည်။
 
-- **အန္တရာယ်အကြီးဆုံး Capability:** `CAP_SYS_ADMIN` သည် mount, namespace manipulation, cgroup writes အပါအဝင် privileged syscalls များစွာ ခွင့်ပြုထား၍ Liz Rice က ၎င်းကို **"the new root"** ဟု သတိပေးထားသည် (container escape ဖြစ်နိုင်သည်)။
+*Container Security* (Ch. 6) တွင် Liz Rice က Dockerfile instructions များကို ဤအပိုင်း ၂ ပိုင်းအလိုက် ရှင်းလင်းစွာ ခွဲခြားပြထားသည်-
 
-##### Production Hardening Priority Order (OWASP + CIS Docker Benchmark Section 5)
-1. **Non-Root Numeric UID (`USER 10001:10001`):** Container အတွင်း `root` (UID 0) ဖြင့် ဘယ်တော့မှ မrun ပါနှင့်။ Numeric UID ပေးထားမှ Kubernetes `runAsNonRoot: true` က build-time/admission-time တွင် ချက်ချင်း အတည်ပြုနိုင်သည်။
-2. **Drop ALL Capabilities (`--cap-drop=ALL`):** Capabilities အားလုံး အရင်ဖြုတ်ချပြီးမှ မဖြစ်မနေ လိုအပ်မှသာ (ဥပမာ port 80/443 bind ရန်) `--cap-add=NET_BIND_SERVICE` တစ်ခုတည်းသာ ပြန်ထည့်ပါ။
-3. **Block Privilege Escalation (`--security-opt=no-new-privileges:true`):** Container အတွင်း setuid binaries (`sudo`, `passwd`) သို့ file capabilities မှတစ်ဆင့် privilege မြှင့်တင်ခြင်းကို kernel အဆင့်မှ ပိတ်ဆို့သည်။
-4. **Read-Only Root Filesystem (`--read-only`):** Attacker RCE ရသွားလျှင်ပင် malicious binaries/webshells များ disk ပေါ် မရေးနိုင်အောင် rootfs ကို read-only ထားပြီး writable scratch အတွက် `--tmpfs /tmp:rw,noexec,nosuid,size=64m` သာ ဖွင့်ပေးပါ။
-5. **Seccomp + MAC (AppArmor / SELinux):** Default Docker **Seccomp** profile သည် container မလိုအပ်သော dangerous syscalls ~44 ခု (`kexec_load`, `mount`, `ptrace`, `reboot`, `bpf`) ကို block လုပ်ပေးသည်။
+| Dockerfile Instruction အုပ်စု | ပြောင်းလဲသည့် အပိုင်း | ဥပမာ Instructions |
+|---|---|---|
+| **Filesystem-modifying** | Root Filesystem (`rootfs`) ထဲတွင် layer အသစ်တစ်ခု ထည့်သည် | `FROM`, `ADD`, `COPY`, `RUN` |
+| **Config-modifying** | Image Configuration JSON metadata ကိုသာ ပြင်သည် (`empty_layer: true`) | `USER`, `ENV`, `EXPOSE`, `WORKDIR`, `ENTRYPOINT`, `CMD`, `LABEL` |
+
+#### Inline Commands: Image Config ကို စစ်ဆေးခြင်းနှင့် Runtime တွင် Override လုပ်ခြင်း
+
+Rocky Linux 9/10 ပေါ်တွင် rootless `podman` (သို့မဟုတ် Docker Engine တွင် `docker`) ဖြင့် image တစ်ခု၏ Config နှင့် RootFS layers များကို ချက်ချင်း ကြည့်ရှုနိုင်သည်-
 
 ```bash
-docker run --rm \
-  --user 10001:10001 \
-  --cap-drop=ALL \
-  --security-opt=no-new-privileges:true \
-  --read-only \
-  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
-  --memory=256m --cpus=1 --pids-limit=100 \
-  alpine:3.21 id
+# 1. Image Configuration JSON (User, Env, Cmd, WorkingDir) ကို စစ်ဆေးခြင်း
+podman image inspect --format '{{json .Config}}' alpine:3.21 | jq '{User, Env, Cmd, WorkingDir}'
+
+# 2. RootFS layers (uncompressed layer hashes / diff_ids) ကို ကြည့်ခြင်း
+podman image inspect --format '{{json .RootFS}}' alpine:3.21 | jq
+```
+
+- `--format '{{json .Config}}'`: Go template syntax ဖြင့် image inspection JSON ကြီးတစ်ခုလုံးထဲမှ `.Config` section ကိုသာ တိတိကျကျ ထုတ်ယူသည်။
+- `jq '{User, Env, Cmd, WorkingDir}'`: Runtime default settings များကို ဖတ်ရလွယ်အောင် စစ်ထုတ်ပြသသည်။
+
+**Expected Output:**
+```json
+{
+  "User": "",
+  "Env": [
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  ],
+  "Cmd": [
+    "/bin/sh"
+  ],
+  "WorkingDir": ""
+}
+```
+```json
+{
+  "Type": "layers",
+  "Layers": [
+    "sha256:418dccb7d85a63a6aa574439840f7a6fa6fd2321b3e2394568a317735e867d35"
+  ]
+}
+```
+
+အထက်ပါ output တွင် `"User": ""` ဖြစ်နေသည်ကို သတိထားပါ — Dockerfile တွင် `USER` မသတ်မှတ်ထားလျှင် container သည် default အားဖြင့် `root` (UID 0) ဖြင့် စတင် run မည်ဖြစ်သည်။
+
+Image configuration သည် **default** သာ ဖြစ်ပြီး runtime တွင် CLI flags သို့မဟုတ် Kubernetes Pod YAML ဖြင့် အချိန်မရွေး override လုပ်နိုင်သည်-
+
+```bash
+# Default image config အတိုင်း run ခြင်း (User မသတ်မှတ်ထား၍ root ဖြစ်နေမည်)
+podman run --rm alpine:3.21 whoami
+# Expected output: root
+
+# Runtime flag ဖြင့် User UID နှင့် ENV ကို override လုပ်ခြင်း
+podman run --rm --user 405 -e APP_ENV=production alpine:3.21 sh -c 'id -u && echo "$APP_ENV"'
+# Expected output:
+# 405
+# production
+```
+
+- `--rm`: Container ရပ်သည်နှင့် ephemeral container filesystem ကို အလိုအလျောက် ဖျက်သိမ်းသည်။
+- `--user 405` (သို့မဟုတ် numeric `--user 10001:10001`): Image config ထဲရှိ default `USER` ကို override လုပ်၍ non-root UID ဖြင့် process စတင်သည်။
+- `-e APP_ENV=production`: Image ထဲရှိ `ENV` တန်ဖိုးကို runtime တွင် အစားထိုးသည်။
+
+Kubernetes တွင်လည်း အလားတူပင် Pod manifest ထဲရှိ `env:` နှင့် `securityContext.runAsUser` တို့က image default config ကို override လုပ်ပြီး၊ `containerd` + `runc` ကဲ့သို့ OCI-compliant runtime က ထိုတန်ဖိုးများကို OCI `config.json` ဖိုင်ထဲသို့ ပြောင်းလဲထည့်သွင်းပေးသည်-
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: payments-api
+spec:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+  containers:
+    - name: api
+      image: registry.internal/payments/api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+      env:
+        - name: APP_ENV
+          value: "production"
 ```
 
 ---
 
-### Stage 2 — Intermediate (Core Mechanics)
+### D.6.2 OCI Standards, Image Layout နှင့် Runtime Filesystem Bundles <SectionRef section="D.6.2" />
 
-Capabilities ကို လျှော့ချတာနဲ့ မလုံလောက်ပါ — isolation ကို ချိုးဖျက်နိုင်တဲ့ anti-pattern တွေကို သိထားမှ production တွင် မလုပ်မိမှာပါ။
+#### ဘာကြောင့် OCI Standard လိုအပ်တာလဲ?
 
-#### D.6.2 Breaking Container Isolation — 5 Anti-Patterns to NEVER Allow (*Container Security* Ch 11)
+အစောပိုင်းတွင် container image format သည် Docker တစ်ခုတည်း၏ ကိုယ်ပိုင်ပုံစံ ဖြစ်ခဲ့သည်။ သို့သော် Docker, Podman, containerd, CRI-O, AWS ECR, Harbor, GitHub Container Registry (GHCR) တို့အားလုံး တစ်ခုနှင့်တစ်ခု ချိတ်ဆက်အလုပ်လုပ်နိုင်ရန် **<TermTooltip term="OCI Image Spec" meaningMy="Open Container Initiative မှ သတ်မှတ်ထားသော container image တည်ဆောက်ပုံ စံနှုန်း (oci-layout, index.json, manifest, config JSON, layer blobs) — Docker, Podman, containerd, CRI-O အားလုံး အတူတူ နားလည်နိုင်သည်" sectionRef="D.6.2" />** (Image Format Spec v1.0 — 2017) နှင့် **OCI Distribution Spec** (v1.0 — 2021, images push/pull API စံနှုန်း) တို့ကို ဖန်တီးခဲ့ကြသည်။
 
-*Container Security* Ch 11 တွင် container isolation ကို လုံးဝ ကျိုးပေါက်စေသော production anti-patterns ၅ ခုကို အထူးသတိပေးထားသည်-
+OCI Distribution Spec ၏ အရေးကြီးသော အားသာချက်တစ်ခုမှာ registry များသည် container image တစ်ခုတည်းကိုသာမက **arbitrary OCI artifacts** — ဥပမာ Helm charts, Open Policy Agent (OPA) policies, Software Bills of Materials (SBOMs), နှင့် cryptographic signatures/attestations (အခန်း D.7 တွင် အသေးစိတ်လေ့လာမည်) — ကိုပါ စံတစ်ခုတည်းဖြင့် သိမ်းဆည်းဖြန့်ဖြူးနိုင်ခြင်းဖြစ်သည်။
 
-| Anti-Pattern | ဘာကြောင့် Host Root Takeover ဖြစ်နိုင်လဲ? |
-|---|---|
-| **`--privileged`** | Capabilities အားလုံးဖွင့်၊ Seccomp/AppArmor ပိတ်၊ host `/dev` devices အားလုံး access ရ → host disk mount လုပ်ပြီး root takeover 10 seconds! |
-| **Mounting `/var/run/docker.sock`** | Container ထဲကနေ host Docker daemon ဆီ `docker run --privileged -v /:/host` လှမ်း run နိုင် = instant host root! |
-| **`--pid=host` / `--net=host` / `--ipc=host`** | Host processes များကို ကြည့်/signal ပို့နိုင်၊ host loopback admin ports (`127.0.0.1`) ကို ဝင်စီးနိုင် |
-| **Mounting Sensitive Host Paths (`/`, `/etc`, `/proc`)** | Host `/etc/shadow`, SSH keys, kubeconfig များကို တိုက်ရိုက်ဖတ်/ပြင်နိုင် |
-| **Running as Root (`UID 0`) without User Namespace** | Container escape သို့ host bind-mount misconfig ဖြစ်လျှင် host ပေါ်တွင်လည်း UID 0 root ဖြစ်နေ |
+#### Inline Commands: `skopeo` ဖြင့် OCI Image Layout စစ်ဆေးခြင်းနှင့် `umoci` ဖြင့် Bundle ဖြည်ခြင်း
 
-<Warning title="Never Mount /var/run/docker.sock into Application Containers">
-CI build သို့ monitoring tool များက `docker.sock` တောင်းလာလျှင် တိုက်ရိုက် mount မလုပ်ဘဲ **rootless BuildKit / Kaniko / Podman** သို့ read-only socket proxy ကိုသာ စဉ်းစားပါ။ `docker.sock` write access သည် host ပေါ် passwordless `sudo` ပေးလိုက်ခြင်းနှင့် အတူတူဖြစ်သည်။
-</Warning>
+Rocky Linux 9/10 တွင် Red Hat ၏ `skopeo` tool သည် daemon လုံးဝ မလိုအပ်ဘဲ registry မှ OCI image တစ်ခုကို local directory ထဲသို့ ကူးယူစစ်ဆေးနိုင်သည် (book ထဲတွင် `:latest` သုံးပြထားသော်လည်း production စည်းကမ်းအတိုင်း pinned version tag `:3.21` ကိုသာ သုံးပါ)-
 
----
+```bash
+# 1. Registry မှ OCI Image Layout အဖြစ် local directory ထဲသို့ ကူးယူခြင်း
+skopeo copy docker://docker.io/library/alpine:3.21 oci:/var/tmp/lt_alpine_oci:3.21
 
-### Stage 3 — Advanced (Production Internals)
+# 2. OCI directory ဖွဲ့စည်းပုံကို စစ်ဆေးခြင်း
+ls -la /var/tmp/lt_alpine_oci
+cat /var/tmp/lt_alpine_oci/oci-layout
+jq . /var/tmp/lt_alpine_oci/index.json
+ls -la /var/tmp/lt_alpine_oci/blobs/sha256/
+```
 
-Untrusted workload တွေအတွက် kernel boundary အပိုလိုအပ်ပါတယ်။ Runtime detection နဲ့ resource limits တွေက production incident တွေကို အချိန်မီ ဖမ်းမိနိုင်ပါတယ်။
+- `skopeo copy docker://... oci:...`: Docker/OCI registry protocol မှ image ကို local OCI Image Layout directory အဖြစ် pull လုပ်သည်။ Root privilege မလိုပါ။
+- `oci-layout`: ဤ directory သည် OCI Image Layout ဗားရှင်း `1.0.0` ဖြစ်ကြောင်း ဖော်ပြသည့် metadata ဖိုင်။
+- `index.json`: Image manifest ၏ `mediaType`, `digest`, `size`, နှင့် tag annotation (`org.opencontainers.image.ref.name`) တို့ကို ညွှန်ပြသော entry-point JSON။
+- `blobs/sha256/`: Content-addressable files အားလုံး (manifest JSON, config JSON, နှင့် compressed layer tarballs) ကို ၎င်းတို့၏ SHA-256 hash အမည်ဖြင့် သိမ်းဆည်းထားသည့် directory။
 
-#### D.6.3 Sandboxed Runtimes & eBPF Runtime Detection (*Container Security* Ch 10 & Ch 15)
-
-- **Multi-Tenant Untrusted Workloads (Stronger Boundaries):** AI code sandboxes သို့ untrusted third-party code များ run ရမည့်အခါ shared Linux kernel သက်သက် မလုံလောက်ပါ — **gVisor (`runsc`)** (user-space kernel intercepting syscalls) သို့ **Kata Containers / Firecracker MicroVMs** (container တိုင်းအတွက် lightweight hardware VM kernel) ဖြင့် isolation boundary ကို မြှင့်တင်နိုင်သည်။
-- **eBPF Runtime Protection (Ch 15):** Production container တစ်ခုထဲတွင် မမျှော်လင့်ဘဲ `/bin/sh`, `curl`, သို့ `/etc/shadow` ဖတ်ခြင်းကဲ့သို့ anomalous syscalls များ ဖြစ်ပေါ်လာပါက **Falco** သို့ **Cilium Tetragon (eBPF)** ဖြင့် real-time alert / kill enforcement လုပ်နိုင်သည်။
-
----
-
-#### D.6.4 Resource Limits, Exit Code Triage & CIS Daemon Config
-
-- **Resource Quotas (`--memory`, `--cpus`, `--pids-limit`):** Memory leak သို့ fork bomb (`:(){ :|:& };:`) တစ်ခုကြောင့် host Linux server တစ်ခုလုံး freeze မဖြစ်စေရန် Cgroup limits အမြဲထည့်ပါ။
-- **Crash Exit Codes:**
-  - **`Exit 137` (`128 + 9` = `SIGKILL`):** `docker inspect` တွင် `OOMKilled: true` ဖြစ်နေလျှင် memory limit ကျော်၍ kernel OOM killer က သတ်လိုက်ခြင်း (`OOMKilled: false` ဆိုလျှင် `SIGTERM` 10s timeout ကျော်၍ force kill ခံရခြင်း)။
-  - **`Exit 143` (`128 + 15` = `SIGTERM`):** Clean graceful stop။
-  - **`Exit 1` / `126` / `127`:** App crash / permission denied / binary not found။
-
-##### CIS Daemon Hardening (`/etc/docker/daemon.json`)
-Default `json-file` log driver သည် **unlimited size** ဖြစ်၍ verbose app တစ်ခုကြောင့် host `/` disk 100% ပြည့်ပြီး outage ဖြစ်တတ်သည်။ Log rotation ကို အမြဲ configure လုပ်ထားပါ-
-
+**Expected Output (`index.json` နှင့် `blobs/sha256/`):**
 ```json
 {
-  "icc": false,
-  "no-new-privileges": true,
-  "live-restore": true,
-  "log-driver": "json-file",
-  "log-opts": {
-    "max-size": "10m",
-    "max-file": "3"
+  "schemaVersion": 2,
+  "manifests": [
+    {
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "digest": "sha256:08001109a7d679fe33b04fa51d681bd40b975d8f5cea8c3ef6c0eccb6a7338ce",
+      "size": 1022,
+      "annotations": {
+        "org.opencontainers.image.ref.name": "3.21"
+      }
+    }
+  ]
+}
+```
+
+သို့သော် `runc` သို့မဟုတ် `crun` ကဲ့သို့ low-level OCI container runtime များသည် compressed blobs များပါသော OCI image layout ကို တိုက်ရိုက် run ၍မရပါ။ အရင်ဆုံး **<TermTooltip term="OCI Runtime Bundle" meaningMy="OCI image ၏ compressed layer tarballs များကို rootfs/ directory အဖြစ် ဖြည်ချပြီး runtime စည်းမျဉ်းများကို config.json ဖိုင်အဖြစ် ပြောင်းလဲထားသော runc/crun တိုက်ရိုက် run နိုင်သည့် directory ဖွဲ့စည်းပုံ" sectionRef="D.6.2" />** အဖြစ် unpack လုပ်ရသည်။ `umoci` ကို `--rootless` flag ဖြင့် unprivileged user အဖြစ် unpack လုပ်ကြည့်နိုင်သည်-
+
+```bash
+# Rootless mode ဖြင့် OCI image ကို Runtime Bundle အဖြစ် ဖြည်ချခြင်း
+umoci unpack --rootless --image /var/tmp/lt_alpine_oci:3.21 /var/tmp/lt_alpine_bundle
+
+ls -la /var/tmp/lt_alpine_bundle
+ls /var/tmp/lt_alpine_bundle/rootfs
+jq '{root, hostname, namespaces: .linux.namespaces, cgroup_mount: (.mounts[] | select(.destination=="/sys/fs/cgroup"))}' \
+  /var/tmp/lt_alpine_bundle/config.json
+```
+
+- `--rootless`: `sudo` မလိုဘဲ user namespace mapping ဖြင့် unprivileged unpack ပြုလုပ်သည်။
+- `rootfs/`: Alpine Linux ၏ directory layout အပြည့်အစုံ (`bin`, `etc`, `lib`, `usr`, `var`, ...)။
+- `config.json`: `runc`/`crun` ကို container မည်သို့ တည်ဆောက်ရမည်နည်း — `root.path: "rootfs"`၊ `/proc` နှင့် `/sys/fs/cgroup` (`nosuid,noexec,nodev,relatime,ro`) mount များ၊ နှင့် ဖန်တီးရမည့် Linux namespaces (`pid`, `network`, `ipc`, `uts`, `mount`) — ကို အတိအကျ ညွှန်ကြားသော OCI Runtime Spec ဖိုင်။
+
+**Expected Output (`config.json` extract):**
+```json
+{
+  "root": { "path": "rootfs" },
+  "hostname": "umoci-default",
+  "namespaces": [
+    { "type": "pid" },
+    { "type": "network" },
+    { "type": "ipc" },
+    { "type": "uts" },
+    { "type": "mount" }
+  ],
+  "cgroup_mount": {
+    "destination": "/sys/fs/cgroup",
+    "type": "cgroup",
+    "source": "cgroup",
+    "options": ["nosuid", "noexec", "nodev", "relatime", "ro"]
   }
 }
 ```
+
+`/sys/fs/cgroup` mount options ထဲတွင် `nosuid`, `noexec`, `nodev`, `ro` (read-only) ပါဝင်နေသည်ကို ကြည့်ပါ — အခန်း D.3 တွင် သင်ခဲ့သည့်အတိုင်း container process က host cgroup limits ကို ပြင်ဆင်၍မရအောင် default အားဖြင့် read-only ကာကွယ်ထားခြင်းဖြစ်သည်။
+
+---
+
+### D.6.3 Image တည်ဆောက်ခြင်း — BuildKit, Rootless Builders နှင့် Docker Build ၏ အန္တရာယ်များ <SectionRef section="D.6.3" />
+
+#### Classic Docker Build သည် ဘာကြောင့် Host Root အန္တရာယ် ဖြစ်နေသနည်း?
+
+Developer အများစုသည် `docker build` ကို ရိုးရိုး compiler command တစ်ခုဟု ထင်တတ်ကြသည်။ သို့သော် classic Docker architecture တွင် `docker` CLI သည် ကိုယ်တိုင် build မလုပ်ပါ — သင့် command ကို Unix domain socket (`/var/run/docker.sock`) မှတစ်ဆင့် background တွင် run နေသော **`dockerd` daemon** ဆီ API request ပို့လိုက်ခြင်းသာ ဖြစ်သည်။
+
+`dockerd` သည် namespaces/mounts ဖန်တီးရန် host ပေါ်တွင် **`root` (UID 0)** အဖြစ် run နေရသည်-
+
+```bash
+# Classic rootful Docker daemon ပိုင်ရှင် UID ကို စစ်ဆေးခြင်း
+ps -fC dockerd
+```
+
+**Expected Output (rootful Docker host ပေါ်တွင်):**
+```text
+UID          PID    PPID  C STIME TTY          TIME CMD
+root       22240       1  0 Jun04 ?        00:01:58 /usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
+```
+
+ဤ architecture ကြောင့် *Container Security* Ch. 6 တွင် Liz Rice ထောက်ပြထားသော **အကြီးမားဆုံး build-server အန္တရာယ် ၂ ခု** ဖြစ်ပေါ်လာသည်-
+1. **Docker Socket Access = Passwordless Host Root:** Shared CI build VM တစ်လုံးပေါ်တွင် `/var/run/docker.sock` သို့ ဝင်ခွင့်ရသူ (သို့မဟုတ် `docker` group ထဲ ပါသူ) မည်သူမဆို Dockerfile ထဲ `RUN` command များသာမက `docker run -v /:/host` ကဲ့သို့ command များပါ run ပြီး host တစ်ခုလုံးကို root အဖြစ် သိမ်းပိုက်နိုင်သည်။
+2. **Audit Attribution ပျောက်ဆုံးခြင်း (Dan Walsh Effect):** Host Linux kernel audit subsystem (`auditd`) သည် action တိုင်းကို `dockerd` daemon ၏ process UID (`root`) အနေဖြင့်သာ မှတ်တမ်းတင်သဖြင့် shared build host ပေါ်တွင် မည်သည့် developer က မည်သည့် malicious command run သွားသနည်းဆိုသည်ကို ခြေရာခံရန် အလွန်ခက်ခဲသည်။
+
+#### Modern Alternative: BuildKit နှင့် Rootless / Daemonless Builders
+
+Docker Engine v23 မှစ၍ **<TermTooltip term="BuildKit" meaningMy="Moby project မှ ဖန်တီးထားပြီး Docker v23+ တွင် default builder ဖြစ်လာသော ခေတ်မီ container image build engine — parallel stage execution, rootless mode, ephemeral secret mounts, နှင့် multi-platform builds များကို ပံ့ပိုးသည်" sectionRef="D.6.3" />** သည် default image builder ဖြစ်လာသည်။ Shared CI runner များနှင့် Rocky Linux 9/10 server များတွင် rootful `dockerd` ကို တိုက်ရိုက်မပေးဘဲ အောက်ပါ လုံခြုံသော build နည်းလမ်းများကို ရွေးချယ်သင့်သည်-
+
+| Builder Tool | အလုပ်လုပ်ပုံနှင့် လုံခြုံရေး အားသာချက် | အသင့်တော်ဆုံး အခြေအနေ |
+|---|---|---|
+| **Podman / Buildah** | **Daemonless & Rootless by default** (Rocky Linux 9/10 native) — user namespace ထဲတွင်သာ build လုပ်ပြီး `docker.sock` မလိုပါ | Rocky/RHEL servers, CI runners, OCI Containerfile builds |
+| **BuildKit (`docker-container` / Rootless `buildkitd`)** | Isolated container ထဲတွင် သို့မဟုတ် unprivileged user အဖြစ် build လုပ်သည်; secret/SSH/cache mounts စုံလင်သည် | Docker Desktop / Kubernetes / GitHub Actions (`docker/setup-buildx-action`) |
+| **Bazel / Nix** | **Deterministic & reproducible builds** — တူညီသော source code မှ bit-for-bit တူညီသော image digest အမြဲထုတ်ပေးသည် | High-assurance monorepos, supply-chain reproducibility |
+| **ko (Go) / jib (Java)** | Dockerfile နှင့် container daemon လုံးဝမလိုဘဲ Go/Java source မှ minimal OCI image တိုက်ရိုက် build ပြီး registry ဆီ push သည် | Go နှင့် Java/JVM microservices |
+
+#### Production-Grade Multi-Stage Build + Layer Cache Order + `.dockerignore`
+
+Beginner များ မကြာခဏ မှားတတ်သော အမှား ၃ ခုမှာ (1) Compiler/SDK အကြီးကြီးများကို production image ထဲ ထည့်ပို့ခြင်း (bloated attack surface), (2) `.dockerignore` မရေးဘဲ `COPY . .` လုပ်မိ၍ `.git/` နှင့် `.env` များ build context ထဲ ပါသွားခြင်း, နှင့် (3) `USER` မသတ်မှတ်ဘဲ `root` ဖြင့် run ခြင်းတို့ ဖြစ်သည်။ **<TermTooltip term="Multi-Stage Build" meaningMy="Dockerfile တစ်ခုတည်းတွင် build/compile လုပ်သော builder stage နှင့် runtime binary ကိုသာ COPY --from=builder ဖြင့် ယူသည့် minimal final stage ကို ခွဲထုတ်တည်ဆောက်ခြင်း" sectionRef="D.6.3" />** သည် ဤပြဿနာများကို တစ်ပြိုင်နက် ဖြေရှင်းပေးသည်-
+
+```dockerfile
+# syntax=docker/dockerfile:1.7
+# ── Stage 1: Builder (compiler နှင့် build tools များ ဤအဆင့်တွင်သာ ကျန်ခဲ့မည်) ──
+FROM docker.io/library/golang:1.23-alpine@sha256:9f2c... AS builder
+WORKDIR /src
+
+# Layer caching optimization: source code ထက်အရင် dependency manifest ကို ကူးပါ
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/payments-api ./cmd/api
+
+# ── Stage 2: Minimal Non-Root Runtime (compiler, shell bloat မပါ) ──
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:6b8a...
+WORKDIR /app
+
+COPY --from=builder --chown=10001:10001 /out/payments-api /app/payments-api
+
+# Kubernetes runAsNonRoot admission check အောင်စေရန် numeric UID:GID အမြဲသုံးပါ
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["/app/payments-api"]
+```
+
+တွဲဖက်အသုံးပြုရမည့် `.dockerignore` (build context ပို့ကတည်းက secrets နှင့် မလိုအပ်သော ဖိုင်များကို ဖြတ်ချရန်)-
+
+```text
+.git
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+secrets/
+node_modules/
+dist/
+```
+
+Rocky Linux 9/10 တွင် rootless `podman build` (သို့မဟုတ် `docker build`) ဖြင့် build ပြီး cache နှင့် layer sizes ကို စစ်ဆေးနိုင်သည်-
+
+```bash
+# Rootless Podman ဖြင့် Containerfile ကို OCI format ဖြင့် build လုပ်ခြင်း
+podman build --format oci -f Containerfile -t registry.internal/payments/api:1.4.2 .
+
+# Layer တစ်ခုစီ၏ instruction နှင့် size ကို မဖြတ်တောက်ဘဲ စစ်ဆေးခြင်း
+podman history --no-trunc registry.internal/payments/api:1.4.2
+```
+
+- `--format oci`: Legacy Docker schema အစား strict OCI Image Spec format ဖြင့် build လုပ်သည်။
+- `--no-trunc`: Layer history command စာကြောင်းများကို `...` ဖြင့် မဖြတ်တောက်ဘဲ အပြည့်အစုံ ပြသသဖြင့် မတော်တဆ ပါသွားသော `ARG`/`RUN` secrets များကို ချက်ချင်း ရှာဖွေနိုင်သည်။
+
+---
+
+### D.6.4 Image Layers, Immutability နှင့် Sensitive Data Leak ထောင်ချောက် <SectionRef section="D.6.4" />
+
+#### ဖျက်လိုက်ပြီးသား Secret သည် ဘာကြောင့် Image ထဲတွင် အမြဲကျန်နေသနည်း?
+
+Container image layers များကို **"ဖောက်ထွင်းမြင်ရသော ပလတ်စတစ်အလွှာများ (Transparent Sheets) တစ်ထပ်ပေါ်တစ်ထပ် ထပ်ထားခြင်း"** အဖြစ် မြင်ကြည့်ပါ။
+
+- Layer 1 (အောက်ဆုံးအလွှာ) ပေါ်တွင် သင်က `password.txt` ကို မင်နက်ဖြင့် ရေးလိုက်သည်။
+- Layer 2 (အပေါ်အလွှာ) တွင် `RUN rm /password.txt` run လိုက်သောအခါ Docker/BuildKit သည် Layer 1 ကို ပြန်သွားဖျက်မပစ်ပါ (Layer များသည် **immutable** ဖြစ်သောကြောင့်)။ ယင်းအစား Layer 2 ပေါ်တွင် **"ဤဖိုင်ကို ဖုံးထားပါ"** ဟူသော **<TermTooltip term="OverlayFS Whiteout" meaningMy="Immutable အောက် layer ထဲရှိ ဖိုင်တစ်ခုကို အပေါ် layer တွင် rm လုပ်လိုက်သည့်အခါ အောက် layer မှ မူရင်းဖိုင်ကို မဖျက်ဘဲ အပေါ် layer ၌ .wh.<filename> marker (သို့မဟုတ် 0/0 char device) ဖြင့် ဖုံးကွယ်ထားသော OverlayFS ယန္တရား" sectionRef="D.6.4" />** (`.wh.password.txt`) တစ်ခုကိုသာ ထပ်ကပ်လိုက်သည်။
+- ထို့ကြောင့် container run ပြီး `ls /password.txt` ကြည့်လျှင် `No such file or directory` ဟု ပျောက်နေသယောင် ထင်ရသော်လည်း၊ အပေါ်အလွှာကို ဖယ်ပြီး Layer 1 tarball ကို တိုက်ရိုက်ဖြည်ကြည့်လိုက်သည်နှင့် `password.txt` သည် အကောင်းအတိုင်း ပြန်ထွက်လာမည်ဖြစ်သည်။
+
+#### Inline Demo: ဖျက်လိုက်သော Secret ကို `save` + `tar` + `history` ဖြင့် ပြန်ဖော်ထုတ်ပြခြင်း
+
+*Container Security* Ch. 6 မှ ဂန္ထဝင် anti-pattern Dockerfile ကို ကြည့်ပါ (**ဘယ်တော့မှ production တွင် ဤသို့ မရေးပါနှင့်**)-
+
+```dockerfile
+# ANTI-PATTERN — DO NOT USE IN PRODUCTION!
+FROM alpine:3.21
+RUN echo "top-secret" > /password.txt
+RUN rm /password.txt
+```
+
+Container ကို run ကြည့်လျှင် ဖိုင်မရှိတော့သလို ထင်ရသော်လည်း image ကို `save` လုပ်၍ စစ်ဆေးလိုက်ပါက နေရာ **၂ နေရာ** တွင် secret ပေါက်ကြားနေကြောင်း သက်သေပြနိုင်သည်-
+
+```bash
+# Runtime တွင် ဖိုင်မရှိတော့သယောင် မြင်ရခြင်း (false sense of security!)
+podman run --rm sensitive:demo ls /password.txt
+# Output: ls: /password.txt: No such file or directory
+
+# 1. Image ကို tarball အဖြစ် export လုပ်ပြီး ဖြည်ချခြင်း
+mkdir -p /var/tmp/lt_leak_demo && cd /var/tmp/lt_leak_demo
+podman save --format oci-archive -o sensitive.tar sensitive:demo
+tar -xf sensitive.tar
+ls -la
+# Output: blobs  index.json  oci-layout
+
+# 2. Leak #1: Image Config JSON ၏ .history ထဲတွင် echo command စာသား တိုက်ရိုက်ပါနေခြင်း
+CONFIG_DIGEST=$(jq -r '.manifests[0].digest' index.json | sed 's/sha256://')
+CONFIG_BLOB=$(jq -r '.config.digest' "blobs/sha256/${CONFIG_DIGEST}" | sed 's/sha256://')
+jq '.history[].created_by' "blobs/sha256/${CONFIG_BLOB}"
+# Output:
+# "RUN /bin/sh -c echo \"top-secret\" > /password.txt # buildkit"
+# "RUN /bin/sh -c rm /password.txt # buildkit"
+
+# 3. Leak #2: Layer blob tarball ထဲမှ password.txt ဖိုင်ကိုယ်တိုင် ပြန်ထုတ်ယူနိုင်ခြင်း
+for layer in $(jq -r '.layers[].digest' "blobs/sha256/${CONFIG_DIGEST}" | sed 's/sha256://'); do
+  tar -tf "blobs/sha256/${layer}" 2>/dev/null | grep -q 'password.txt' && \
+    echo "FOUND in layer ${layer}:" && tar -xOf "blobs/sha256/${layer}" password.txt
+done
+# Output:
+# FOUND in layer 9e745...67031:
+# top-secret
+```
+
+- `podman save` / `docker save`: Registry pull ခွင့်ရှိသူတိုင်း (သို့မဟုတ် local image access ရသူတိုင်း) image layers နှင့် metadata အားလုံးကို tar archive အဖြစ် ထုတ်ယူနိုင်သည်။ (Docker v28+ သည် OCI layout files `oci-layout`, `index.json`, `blobs/` နှင့် legacy compatibility `manifest.json`, `repositories` နှစ်မျိုးလုံး ထုတ်ပေးသည်။)
+- `tar -xOf <layer_blob> password.txt`: Disk ပေါ်တောင် မဖြည်ဘဲ layer tarball ထဲမှ `password.txt` ၏ plaintext တန်ဖိုး `top-secret` ကို stdout သို့ တိုက်ရိုက်ဖတ်ပြသည်။
+
+<Warning title="Secret တစ်ခု Image Layer ထဲ ပေါက်ကြားသွားပြီးလျှင် ဘာလုပ်ရမလဲ?">
+Dockerfile ပြင်ပြီး version အသစ် build ရုံနှင့် **မလုံလောက်ပါ**။ ယခင် pushed image version များကို pull လုပ်ထားနိုင်သူ သို့မဟုတ် registry cache ထဲ ကျန်နေသူ မည်သူမဆို ထို secret ကို အချိန်မရွေး ဖတ်ယူနိုင်သဖြင့် **(1) ပေါက်ကြားသွားသော credential/token ကို ချက်ချင်း Revoke & Rotate လုပ်ပါ**, **(2) Build pipeline ကို BuildKit secret mounts သုံးအောင် ပြင်ဆင်ပါ**, **(3) Registry မှ vulnerable old digest ကို purge လုပ်ပါ**။
+</Warning>
+
+#### မှန်ကန်သော နည်းလမ်း: BuildKit Ephemeral Secret Mounts (`RUN --mount=type=secret`)
+
+Private package repository (ဥပမာ private npm/PyPI/Go module) သို့မဟုတ် build-time API တစ်ခုကို ခေါ်ရန် secret လိုအပ်ပါက **<TermTooltip term="BuildKit Secret Mount" meaningMy="BuildKit build step တစ်ခုတည်းအတွက် secret ဖိုင်ကို memory-backed tmpfs (/run/secrets/<id>) တွင် ခဏသာ mount ပေးပြီး image layer နှင့် history ထဲ လုံးဝ မသိမ်းဆည်းသော လုံခြုံသည့် build-time secret နည်းလမ်း" sectionRef="D.6.4" />** ကို အသုံးပြုပါ-
+
+```dockerfile
+# syntax=docker/dockerfile:1.7
+FROM docker.io/library/alpine:3.21
+RUN apk add --no-cache curl
+
+# Secret ကို ဤ RUN step တစ်ခုတည်းအတွက်သာ /run/secrets/api_token (tmpfs in memory) တွင် ခဏ mount သည်
+RUN --mount=type=secret,id=api_token \
+    sh -c 'curl -fsSL -H "Authorization: Bearer $(cat /run/secrets/api_token)" \
+      https://artifacts.internal/pkg.tar.gz -o /tmp/pkg.tar.gz \
+      && tar -xzf /tmp/pkg.tar.gz -C /opt \
+      && rm -f /tmp/pkg.tar.gz'
+```
+
+> **Book Errata မှတ်ချက် (Modern Accuracy):** *Container Security* စာအုပ် p. 78 ၏ စာသားတစ်နေရာတွင် `/run/secret/<id>` (အနည်းကိန်း) ဟု စာလုံးပေါင်း ကျန်ခဲ့သော်လည်း တကယ့် BuildKit default mount path မှာ p. 79 ဥပမာထဲကအတိုင်း **`/run/secrets/<id>`** (အများကိန်း `secrets`) ဖြစ်သည်။ `target=/custom/path` option မပေးလျှင် `/run/secrets/<id>` ကိုသာ အမြဲသုံးပါ။
+
+Build လုပ်ပြီးသည်နှင့် host ပေါ်ရှိ ယာယီ token ဖိုင်ကို ဖျက်သိမ်းပါ (သို့မဟုတ် CI တွင် `id=api_token,env=API_TOKEN` ဖြင့် ဖိုင်မချဘဲ environment မှ တိုက်ရိုက်ပို့ပါ)-
+
+```bash
+# Secret ကို environment variable မှတစ်ဆင့် BuildKit ဆီ ပို့ခြင်း (host disk ပေါ် token.txt ဖိုင်မချန်ပါ)
+docker build --secret id=api_token,env=API_TOKEN -t registry.internal/app/service:1.4.2 .
+
+# သို့မဟုတ် Rocky Linux 9/10 Rootless Podman ဖြင့် build ခြင်း
+podman build --secret id=api_token,src=/run/user/$(id -u)/api_token.txt \
+  -t registry.internal/app/service:1.4.2 .
+```
+
+- `--secret id=api_token,env=API_TOKEN`: BuildKit က `API_TOKEN` env var ကို ဖတ်ပြီး `RUN --mount=type=secret,id=api_token` step ထဲ `/run/secrets/api_token` အဖြစ် memory-only mount လုပ်ပေးသည်။
+- **သတိပြုရမည့် ထောင်ချောက် (Never Persist Secret Output):** `RUN --mount=type=secret,id=api_token cat /run/secrets/api_token > /app/token.txt` ဟု ရေးမိလိုက်လျှင် secret mount ၏ အကျိုးကျေးဇူးအားလုံး ပျက်စီးပြီး secret သည် image layer ထဲသို့ ဖိုင်အဖြစ် ဝင်ရောက်သွားမည်ဖြစ်သည်။ BuildKit secret ကို command runtime memory ထဲတွင်သာ သုံးပြီး မည်သည့် image file သို့မဟုတ် log output ထဲသို့မျှ မရေးချပါနှင့်။
+
+---
+
+### D.6.5 Multi-Platform Images, Private Registries နှင့် Immutable Digest Pinning <SectionRef section="D.6.5" />
+
+#### Multi-Platform Images (OCI Image Index / Manifest List)
+
+ယနေ့ခေတ် engineering teams များသည် developer laptop တွင် Apple Silicon (`linux/arm64`), AWS Graviton production nodes တွင် `linux/arm64`, နှင့် on-prem Intel/AMD servers တွင် `linux/amd64` ကို ရောနှောသုံးကြသည်။ Container image တစ်ခုတည်းကို CPU architecture မျိုးစုံပေါ်တွင် အလုပ်လုပ်စေရန် **OCI Image Index** (manifest list, `application/vnd.oci.image.index.v1+json`) ကို သုံးသည်။
+
+Manifest list သည် architecture တစ်ခုစီအတွက် သီးခြား image manifest digest တစ်ခုစီကို ညွှန်ပြထားပြီး `podman pull` သို့မဟုတ် `docker pull` လုပ်သည့်အခါ runtime က မိမိစက်၏ `os`/`architecture` နှင့် ကိုက်ညီသော manifest ကို အလိုအလျောက် ရွေးချယ် pull ယူသည်-
+
+```bash
+# Multi-platform OCI Image Index ကို registry မှ တိုက်ရိုက်စစ်ဆေးခြင်း (image pull မလုပ်ဘဲ)
+skopeo inspect --raw docker://docker.io/library/alpine:3.21 | jq '{mediaType, platforms: [.manifests[] | {os: .platform.os, arch: .platform.architecture, digest}]}'
+```
+
+**Expected Output:**
+```json
+{
+  "mediaType": "application/vnd.oci.image.index.v1+json",
+  "platforms": [
+    { "os": "linux", "arch": "amd64", "digest": "sha256:08001109a7d679fe33b04fa51d681bd40b975d8f5cea8c3ef6c0eccb6a7338ce" },
+    { "os": "linux", "arch": "arm64", "digest": "sha256:008448246686fe28544e36ba89e7bc7fbe6dad8a2cc078b1b32f23f5d00c1e91" }
+  ]
+}
+```
+
+- **အရေးကြီးသော Security မှတ်ချက် (Ch. 6.4):** `amd64` image နှင့် `arm64` image တို့၏ အတွင်းပိုင်း binaries နှင့် packages များသည် **လုံးဝ သီးခြားစီ** ဖြစ်သည်။ `amd64` variant ကို scan စစ်ပြီး clean ဖြစ်နေရုံဖြင့် `arm64` variant တွင် vulnerability သို့မဟုတ် misconfiguration မရှိဟု အာမမခံနိုင်ပါ။ Production တွင် run မည့် platform variant အားလုံးကို သီးခြားစီ scan စစ်ရမည်။
+
+#### Private Registries, Content Deduplication နှင့် Backing Storage Hardening
+
+Container registry (Docker Hub, Harbor, AWS ECR, GHCR, Google Artifact Registry — မှတ်ချက်- စာအုပ်တွင် ဖော်ပြထားသော Google Container Registry / GCR သည် ယခုအခါ **Google Artifact Registry** ဖြင့် အစားထိုးပြီးဖြစ်သည်) သည် layer blob တိုင်းကို ၎င်း၏ SHA-256 hash ဖြင့် သိမ်းဆည်းသည်။ Image ၁၀ ခုက တူညီသော Alpine base layer ကို မျှဝေသုံးလျှင် registry သည် ထို blob ကို **တစ်ကြိမ်သာ** သိမ်းဆည်း (content-addressable deduplication) ပြီး manifest များက ထို hash ကို ညွှန်ပြထားသည်။
+
+Enterprise production တွင် ကိုယ်ပိုင် managed/self-hosted registry (ဥပမာ Harbor သို့မဟုတ် AWS ECR) ထားရှိခြင်းဖြင့်-
+1. **Access Control & Visibility:** မည်သူ push/pull ခွင့်ရှိသည်ကို IAM/OIDC ဖြင့် တင်းကျပ်စွာ ထိန်းချုပ်နိုင်ပြီး approved private registry တစ်ခုတည်းမှသာ Kubernetes cluster က pull လုပ်ခွင့်ပြုနိုင်သည်။
+2. **DNS Spoofing / MitM လျှော့ချခြင်း:** Managed registry များကို **Private VPC Endpoint** (AWS PrivateLink, Azure Private Link) မှတစ်ဆင့်သာ ချိတ်ဆက်ထားလျှင် public internet DNS spoofing အန္တရာယ် လျော့နည်းသည်။
+3. **Backing Object Storage Lock-Down:** Registry နောက်ကွယ်ရှိ storage bucket (ဥပမာ AWS S3 bucket) သည် public read/write သို့မဟုတ် overly broad IAM policy ဖြစ်နေပါက attacker သည် registry authentication ကို ကျော်ဖြတ်၍ image blobs များကို တိုက်ရိုက်ခိုးယူ/အစားထိုးနိုင်သည်။ ထို့ကြောင့် registry storage bucket ကို registry service role တစ်ခုတည်းသာ ဝင်ခွင့်ပေးပြီး Block Public Access + KMS encryption ဖွင့်ထားရမည်။
+
+#### Image Reference Grammar: Mutable Tags နှင့် Immutable `@sha256:` Digests
+
+Container image တစ်ခုကို ညွှန်ပြသည့် full address ပုံစံ ၂ မျိုး ရှိသည်-
+
+```text
+# 1. Mutable Tag Reference (လူဖတ်ရလွယ်သော်လည်း အချိန်မရွေး ပြောင်းညွှန်နိုင်သည်)
+<registry>/<org-or-user>/<repository>:<tag>
+# ဥပမာ: docker.io/aquasec/trivy:0.66.0
+
+# 2. Immutable Digest Reference (Manifest ၏ SHA-256 hash ဖြင့် တိတိကျကျ ချည်နှောင်ထားသည်)
+<registry>/<org-or-user>/<repository>@sha256:<digest>
+# ဥပမာ: docker.io/aquasec/trivy@sha256:08697a4f...dfb1e
+
+# 3. Best-of-Both-Worlds (လူဖတ်ရလွယ် + Cryptographically Pinned)
+docker.io/aquasec/trivy:0.66.0@sha256:08697a4f...dfb1e
+```
+
+> **Rocky Linux 9/10 Modern Note:** Docker တွင် registry URL မထည့်ဘဲ `alpine:3.21` ဟု ရေးလျှင် `docker.io` ဟု အလိုအလျောက် ယူဆသော်လည်း၊ Rocky Linux 9/10 ရှိ **Podman** သည် `/etc/containers/registries.conf` ၏ `short-name-mode` ကြောင့် unqualified short name များကို prompt တောင်းတတ်သည် (registry typosquatting/spoofing ကာကွယ်ရန်)။ Production manifests နှင့် Containerfiles များတွင် `docker.io/library/alpine:3.21` ကဲ့သို့ **Fully Qualified Image Name (FQIN)** ကို အမြဲရေးပါ။
+
+**<TermTooltip term="Image Digest (SHA-256)" meaningMy="Container image ၏ manifest JSON (config hash + layer blob hashes အားလုံး) ကို SHA-256 hash တွက်ထားသော cryptographic unique identifier — image ထဲမှ byte တစ်လုံး ပြောင်းလိုက်သည်နှင့် digest ပြောင်းသွားသည်" sectionRef="D.6.5" />** သည် အဘယ်ကြောင့် production တွင် မဖြစ်မနေ လိုအပ်သနည်း?
+
+- **Tag သည် ခွာကပ်နိုင်သော Sticky Note သာဖြစ်သည်:** `:latest` သာမက `:1.2` သို့မဟုတ် `:0.66.0` tag ကိုပင် registry write access ရသူက အခြား malicious image တစ်ခုပေါ်သို့ ရွှေ့ကပ်ပစ်နိုင်သည် (**Tag Hijacking / Tag Confusion**)।
+- **Scanner-vs-Deploy TOCTOU Bypass:** သင့် CI security scanner က `app:1.2` ကို scan စစ်ပြီး "CLEAN" ဟု မှတ်တမ်းတင်ပြီး ၅ မိနစ်အကြာတွင် attacker (သို့မဟုတ် နောက် build တစ်ခု) က `app:1.2` tag ကို vulnerable image အသစ်ပေါ် ရွှေ့တင်လိုက်လျှင် Admission Controller က tag အမည်သာ စစ်နေပါက unverified image production ထဲ ဝင်သွားမည်ဖြစ်သည်။
+- **Digest Pinning + Registry Tag Immutability:** Local images များ၏ digest ကို စစ်ပြီး deployment YAML ထဲတွင် `@sha256:` ဖြင့် pin လုပ်ပါ-
+
+```bash
+# Local image များ၏ immutable digest ကို စစ်ဆေးခြင်း
+podman images --digests
+# သို့မဟုတ် Docker တွင်:
+docker image ls --digests
+```
+
+**Expected Output:**
+```text
+REPOSITORY                    TAG     DIGEST                                                                   IMAGE ID      CREATED       SIZE
+docker.io/library/alpine      3.21    sha256:08001109a7d679fe33b04fa51d681bd40b975d8f5cea8c3ef6c0eccb6a7338ce  4048db5d3672  2 weeks ago   8.1MB
+```
+
+Cloud registries (AWS ECR, Harbor, Artifact Registry) များတွင် **Tag Immutability** ဖွင့်ထားခြင်းဖြင့် ရှိပြီးသား tag (`v1.4.2`) ပေါ်သို့ hash အသစ် overwrite push လုပ်ခြင်းကို registry server အဆင့်မှ တားဆီးနိုင်သည်။ (Trade-off အနေဖြင့် floating major/minor tags ဖြစ်သော `:1` သို့မဟုတ် `:1.4` ကို ထပ်မံ overwrite လုပ်၍ မရတော့သဖြင့် version တစ်ခုလျှင် unique immutable tag + `@sha256:` digest ကို သုံးရသည်)။
+
+---
+
+### D.6.6 Container Image Security & Pitfalls (Security-by-Default Hardening) <SectionRef section="D.6.6" />
+
+Container image များသည် runtime isolation (namespaces, cgroups, seccomp) မစတင်မီကတည်းက supply-chain နှင့် host build server ကို ချိုးဖောက်နိုင်သော အဓိက attack vector ဖြစ်သည်။ အောက်ပါ production breach patterns ၄ ခုနှင့် ၎င်းတို့၏ တိကျသော ကာကွယ်နည်းများကို အမြဲကျင့်သုံးပါ။
+
+<Warning title="Production Breach Patterns: Bloated Root Images, Layer Secrets, Socket Builds & Mutable Tags">
+1. **Mutable `:latest` / Floating Tag Hijacking:** Deployment manifest တွင် `:latest` သို့မဟုတ် unpinned tag သုံးထားလျှင် compromised upstream push သို့မဟုတ် unpatched base rebuild ကြောင့် production nodes များတွင် မတူညီသော image များ run ပြီး vulnerability scan gate ကို ကျော်သွားနိုင်သည်။
+2. **Layer Secret Leakage (`COPY . .` + `RUN rm` / `ENV SECRET=...`):** `.dockerignore` မပါဘဲ build လုပ်ခြင်း၊ `ARG`/`ENV` ထဲ credential ထည့်ခြင်း၊ သို့မဟုတ် layer တစ်ခုတွင် secret ရေးပြီး နောက် layer တွင် `rm` လုပ်ခြင်းတို့သည် `docker history --no-trunc` နှင့် `save` layer blobs ထဲတွင် plaintext credential ကို ထာဝရချန်ထားခဲ့သည်။
+3. **Privileged `dockerd` Build Exposure:** Shared CI runners များတွင် `/var/run/docker.sock` mount လုပ်၍ `docker build` run ခြင်းသည် untrusted PR build code အား host root takeover အာဏာ ပေးအပ်လိုက်ခြင်းဖြစ်သည်။
+4. **Bloated Single-Stage Root Image:** `golang`/`node`/`gcc`/`curl`/`bash` များပါသော single-stage image ကို `USER root` ဖြင့် deploy လုပ်လျှင် RCE တစ်ခုဖြစ်သည်နှင့် attacker အတွက် အဆင်သင့် post-exploitation toolkit ဖြစ်သွားသည်။
+</Warning>
+
+#### Secure-by-Default Hardening Pattern & Negative Verification Tests
+
+အောက်ပါ inline workflow သည် hardened image တစ်ခုကို တည်ဆောက်ရုံသာမက **negative security tests** ၄ ချက်ဖြင့် ကာကွယ်မှု အလုပ်လုပ်ကြောင်း သက်သေပြပေးသည်-
+
+```bash
+# 1. Hardened multi-stage image ကို rootless Podman ဖြင့် build လုပ်ပြီး digest မှတ်တမ်းတင်ခြင်း
+podman build --format oci --iidfile /var/tmp/image.id \
+  -f Containerfile -t registry.internal/payments/api:1.4.2 .
+
+# 2. Negative Test #1 — Non-root numeric UID ဖြစ်ကြောင်းနှင့် /etc/passwd ရေးခွင့်မရှိကြောင်း စစ်ခြင်း
+podman image inspect --format '{{.Config.User}}' registry.internal/payments/api:1.4.2
+# Expected: 10001:10001
+podman run --rm --read-only registry.internal/payments/api:1.4.2 id -u
+# Expected: 10001 (NOT 0)
+
+# 3. Negative Test #2 — Image history နှင့် env ထဲတွင် secret keywords မပါဝင်ကြောင်း စစ်ခြင်း
+! podman history --no-trunc registry.internal/payments/api:1.4.2 | grep -Eiq 'password|secret|sk_live|bearer|token=' && echo "HISTORY_CLEAN"
+! podman image inspect --format '{{json .Config.Env}}' registry.internal/payments/api:1.4.2 | grep -Eiq 'SECRET|PASSWORD|API_KEY|TOKEN' && echo "ENV_CLEAN"
+
+# 4. Negative Test #3 — Exported OCI layer blobs အားလုံးထဲတွင် .env / private key မပါကြောင်း စစ်ခြင်း
+skopeo copy containers-storage:registry.internal/payments/api:1.4.2 oci:/var/tmp/audit_oci:1.4.2
+! grep -rIaqE 'BEGIN (RSA|OPENSSH|EC) PRIVATE KEY|sk_live_' /var/tmp/audit_oci/blobs/sha256/ && echo "BLOBS_CLEAN"
+
+# 5. Negative Test #4 — Deployment manifest တွင် :latest မပါဘဲ immutable @sha256: ဖြင့် pin ထားကြောင်း စစ်ခြင်း
+! grep -qE 'image:.*:latest\b' deploy/pod.yaml && grep -qE 'image:.*@sha256:[a-f0-9]{64}' deploy/pod.yaml && echo "DIGEST_PINNED"
+```
+
+- `! ... | grep -Eiq ...`: Match မတွေ့မှ exit status `0` ပြန်ပေးသည့် negative assertion ဖြစ်သည်။ Secret သို့မဟုတ် `:latest` တစ်ခုခု တွေ့သည်နှင့် CI gate ချက်ချင်း fail ဖြစ်မည်။
+- `skopeo copy containers-storage:... oci:...`: Local Podman storage မှ image ကို OCI blobs အဖြစ် ထုတ်၍ compressed/uncompressed artifact audit လုပ်နိုင်သည်။
+
+---
+
+### D.6.7 Production Image Hardening Checklist & Pre-Release Gate <SectionRef section="D.6.6" />
+
+Production CI pipeline တွင် container image တစ်ခုကို registry သို့ promote မလုပ်မီ အောက်ပါ ၆ ချက်ကို automated gate အဖြစ် အမြဲစစ်ဆေးပါ-
+
+| Gate Check | မေးရမည့် မေးခွန်း | အောင်မြင်ရမည့် စံနှုန်း |
+|---|---|---|
+| **1. Base & Digest Pin** | `FROM` နှင့် deploy YAML တွင် FQIN + `@sha256:` pin ထားသလား? | No `:latest`, explicit registry (`docker.io/...` / private registry) + 64-hex `@sha256:` |
+| **2. Multi-Stage & Minimal** | Final runtime stage တွင် compilers/SDK/unused tools ဖယ်ထုတ်ထားသလား? | `COPY --from=builder` into distroless / UBI-micro / minimal Alpine |
+| **3. Non-Root Numeric UID** | Image config `User` သည် non-zero numeric UID:GID ဖြစ်သလား? | `USER 10001:10001` (not empty, not `0`, not `root`) |
+| **4. Context & Layer Hygiene** | `.dockerignore` ပါပြီး build secrets အတွက် BuildKit secret mount သာ သုံးသလား? | `.env`, `.git`, `*.key` ignored; zero secrets in `history --no-trunc` & blobs |
+| **5. Rootless Build Host** | Build ကို rootful `/var/run/docker.sock` မသုံးဘဲ run ထားသလား? | Rootless `podman`/`buildah` သို့မဟုတ် isolated BuildKit `docker-container` |
+| **6. Multi-Arch & Registry Lock** | Target platforms (`amd64` + `arm64`) အားလုံး scan ပြီး registry storage ပိတ်ထားသလား? | All index variants scanned; immutable tags enabled; private VPC + locked S3 |
 
 ---
 
 ## Module D.6 Summary (What to Keep)
 
-- Runtime hardening checklist: numeric non-root `USER`, `--cap-drop=ALL`, `no-new-privileges:true`, `--read-only` + `tmpfs /tmp:rw,noexec,nosuid`, default Seccomp, နှင့် `--memory`/`--cpus`/`--pids-limit`။
-- `--privileged`, `/var/run/docker.sock` mount, နှင့် `--pid=host`/`--net=host` တို့သည် host root takeover ဖြစ်စေသော anti-patterns များဖြစ်သည်။
-- `Exit 137` တွေ့တိုင်း `docker inspect` ဖြင့် `OOMKilled` ဟုတ်/မဟုတ် စစ်ပြီး `/etc/docker/daemon.json` တွင် log rotation (`max-size`/`max-file`) နှင့် `icc: false` အမြဲဖွင့်ထားပါ။
+- **Two-Part Image Anatomy:** Container image တစ်ခုသည် `rootfs` (layered files) နှင့် `Image Config JSON` (`USER`, `ENV`, `CMD`, `diff_ids`) နှစ်ပိုင်းဖြင့် ဖွဲ့စည်းထားပြီး OCI runtime များက ၎င်းကို `rootfs/` + `config.json` runtime bundle အဖြစ် ဖြည်ချ run သည်။
+- **Rootless & Multi-Stage Builds:** Classic rootful `dockerd` (`/var/run/docker.sock`) build ခွင့်သည် host root နှင့် တူညီပြီး user audit trail ပျောက်စေသဖြင့် BuildKit (Docker v23+ default) သို့မဟုတ် rootless Podman/Buildah + multi-stage `COPY --from=builder` + `.dockerignore` + numeric `USER 10001:10001` ကို စံထားသုံးပါ။
+- **Layer Immutability & Secret Hygiene:** နောက် layer တွင် `RUN rm` လုပ်ရုံဖြင့် OverlayFS whiteout သာ ထည့်ပြီး secret သည် အောက် layer tarball နှင့် `history --no-trunc` ထဲ အမြဲကျန်နေသည်။ Build-time secret အတွက် `RUN --mount=type=secret` (`/run/secrets/<id>`) ကိုသာ သုံးပြီး secret ပေါက်ကြားမိလျှင် **ချက်ချင်း revoke/rotate လုပ်ပါ**။
+- **Multi-Platform & Immutable Digests:** Multi-platform OCI Image Index ထဲရှိ `amd64`/`arm64` variant တိုင်းကို သီးခြားစီ scan စစ်ပါ။ Private registry + VPC endpoint + locked backing storage + tag immutability ကို ဖွင့်ထားပြီး production deployment တိုင်းတွင် mutable tags အစား `@sha256:<digest>` ဖြင့် pin လုပ်ပါ။ (နောက်အခန်း D.7 တွင် ဤ image များ၏ provenance, SBOM နှင့် Cosign cryptographic signing ကို ဆက်လက်လေ့လာမည်။)

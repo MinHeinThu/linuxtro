@@ -1,30 +1,39 @@
 {
   "id": "doc-m6",
   "code": "D.6",
-  "level": "Advanced",
-  "titleEn": "Track F: Runtime Isolation, Troubleshooting & CIS Hardening",
-  "titleMy": "Non-Root Numeric UID, Read-Only RootFS, `--cap-drop=ALL`, Seccomp, Resource Limits, Exit 137 & Docker Bench",
-  "summaryMy": "Containers များသည် host Linux kernel ကို မျှဝေသုံး၍ runtime hardening (OWASP Priority 1–5 + CIS Docker Benchmark Section 2–5) သည် production SRE/DevOps အတွက် non-negotiable ဖြစ်သည်။",
+  "level": "Intermediate",
+  "titleEn": "Chapter 6: Container Images",
+  "titleMy": "Container Images (RootFS, OCI Spec, BuildKit, Layer Immutability, Multi-Platform & Digest Pinning)",
+  "summaryMy": "Container image တစ်ခုအတွင်း Root Filesystem နှင့် Image Configuration JSON တို့ မည်သို့ တွဲဖက်နေပုံ၊ OCI Image/Distribution Spec နှင့် runtime bundle (`config.json` + `rootfs/`) ဖွဲ့စည်းပုံ၊ BuildKit နှင့် rootless builder များဖြင့် image တည်ဆောက်ပုံ၊ layer immutability ကြောင့် ဖျက်လိုက်သော secret များ image ထဲ ကျန်နေနိုင်သည့် အန္တရာယ်၊ multi-platform manifest index၊ နှင့် mutable tags အစား immutable `@sha256:` digests ဖြင့် production တွင် pin လုပ်ပုံတို့ကို လက်တွေ့ကျကျ နားလည်တတ်မြောက်မည်။",
   "deepDiveMy": [
-    "**Capabilities, Seccomp & OWASP Hardening (*Container Security* Ch 2 & 10):** Linux သည် `root` အာဏာကို capabilities ~40 ခုခွဲထားသည် (`CAP_SYS_ADMIN` သည် container escape ဖြစ်နိုင်သော 'new root' ဖြစ်သည်)။ Priority order: (1) Non-root numeric `USER 10001:10001`, (2) `--cap-drop=ALL` (လိုမှသာ `--cap-add=NET_BIND_SERVICE`), (3) `--security-opt=no-new-privileges:true`, (4) `--read-only --tmpfs /tmp:rw,noexec,nosuid`, (5) Default **Seccomp** (~44 dangerous syscalls like `kexec_load`, `mount`, `ptrace` ပိတ်) + **AppArmor/SELinux**။",
-    "**Breaking Isolation Anti-Patterns (*Container Security* Ch 11):** `--privileged`, `/var/run/docker.sock` mount, sensitive host mounts (`/etc`, `/proc`, `/`), နှင့် host namespace sharing (`--pid=host`, `--net=host`, `--ipc=host`) တို့သည် container isolation boundary ကို ချိုးဖျက်ပြီး host root takeover ဖြစ်စေသည်။",
-    "**Sandboxed Runtimes & eBPF Runtime Detection (*Container Security* Ch 10 & 15):** Untrusted multi-tenant workloads များအတွက် shared kernel မသုံးဘဲ **gVisor** (user-space syscall interceptor) သို့ **Kata Containers / Firecracker MicroVMs** ဖြင့် isolation တိုးမြှင့်နိုင်ပြီး၊ runtime အတွင်း unexpected `sh`/`curl` execution များကို **Falco / Tetragon (eBPF)** ဖြင့် စောင့်ကြည့်နိုင်သည်။",
-    "**Resource Quotas, Exit Code Triage & CIS Daemon Config:** `--memory=512m --cpus=1 --pids-limit=100` ဖြင့် fork-bomb/memory-leak DoS ကာကွယ်ပါ (`Exit 137` = **OOMKilled**/`SIGKILL`, `Exit 143` = clean `SIGTERM`)။ `/etc/docker/daemon.json` တွင် `max-size: 10m`, `max-file: 3`, `icc: false`, `no-new-privileges: true` သတ်မှတ်ပြီး `docker-bench-security` ဖြင့် CIS score ≥ 85% စစ်ပါ။"
+    "**Root Filesystem + Image Configuration & OCI Standards (Ch. 6.1–6.2):** Container image တိုင်းတွင် အပိုင်း ၂ ပိုင်း ပါဝင်သည် — (1) `FROM`/`COPY`/`RUN` တို့က ပြင်ဆင်သော Root Filesystem (`rootfs`) နှင့် (2) `USER`/`ENV`/`EXPOSE`/`CMD` တို့က သတ်မှတ်သော Image Configuration JSON ဖြစ်သည်။ OCI Image Format Spec (2017) နှင့် Distribution Spec (2021) ကြောင့် `skopeo`, `umoci`, `podman`, `docker`, `containerd` တို့ အပြန်အလှန် အလုပ်လုပ်နိုင်ပြီး registries များတွင် Helm charts, OPA policies, SBOMs တို့ကိုပါ OCI artifacts အဖြစ် သိမ်းဆည်းနိုင်သည်။",
+    "**Building Images Safely — BuildKit, Rootless Builders & Multi-Stage Builds (Ch. 6.3):** Classic `dockerd` သည် `root` အဖြစ် run နေသဖြင့် Docker socket (`/var/run/docker.sock`) ဝင်ခွင့်ရပြီး `docker build` run နိုင်သူတိုင်းသည် host root အာဏာ ရရှိသကဲ့သို့ ဖြစ်နေပြီး Linux audit logs တွင်လည်း daemon UID ကိုသာ မှတ်တမ်းတင်သည်။ ထို့ကြောင့် BuildKit (Docker v23+ default), rootless Podman/Buildah, `docker-container` driver, Bazel/Nix/ko/jib တို့နှင့် multi-stage `COPY --from=builder` + `.dockerignore` + numeric non-root `USER 10001:10001` ကို စံထားသုံးရမည်။",
+    "**Image Layers, Whiteout Trap & BuildKit Secret Mounts (Ch. 6.4):** Dockerfile instruction တိုင်းက immutable layer tarball တစ်ခု ဖန်တီးပြီး နောက် layer တွင် `rm /password.txt` လုပ်ရုံဖြင့် OverlayFS whiteout file သာ ရေးသား၍ မူရင်း secret ဖိုင်သည် အောက် layer blob နှင့် `docker history --no-trunc` ထဲတွင် အမြဲကျန်ရှိနေသည်။ Build-time secret လိုအပ်ပါက `RUN --mount=type=secret,id=...` (`/run/secrets/<id>`) ကိုသာ သုံးပြီး secret ကို ဖိုင်ထဲ မရေးမိအောင် ကာကွယ်ရမည်။",
+    "**Multi-Platform Images, Private Registries & Immutable Digest Pinning (Ch. 6.5–6.6):** Multi-platform images (`amd64`, `arm64`) သည် OCI Image Index (manifest list) ဖြင့် architecture တစ်ခုစီ၏ သီးခြား image digests များကို ညွှန်ပြထားသဖြင့် platform အားလုံးကို သီးခြား scan လုပ်ရမည်။ Production တွင် mutable tag (`:latest`, `:3.21`) သည် အချိန်မရွေး အခြား image သို့ ပြောင်းညွှန်နိုင်၍ tag hijacking နှင့် scanner TOCTOU bypass ကာကွယ်ရန် `@sha256:<digest>` pin လုပ်ခြင်း၊ private VPC registry + S3 storage lock-down နှင့် registry tag immutability ကို အသုံးချရမည်။"
   ],
   "commands": [
     {
-      "cmd": "docker run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=100 --memory=256m alpine:3.20 id",
-      "noteMy": "CIS/OWASP runtime hardening flags အပြည့်အစုံဖြင့် container run စမ်းသပ်ခြင်း"
+      "cmd": "podman image inspect --format '{{json .Config}}' alpine:3.21 && podman image inspect --format '{{json .RootFS}}' alpine:3.21",
+      "noteMy": "Container image ၏ default runtime Config (User, Env, Cmd) နှင့် immutable layer `diff_ids` များကို စစ်ဆေးခြင်း"
     },
     {
-      "cmd": "docker inspect --format '{{.State.ExitCode}} OOM={{.State.OOMKilled}}' <container>",
-      "noteMy": "Container crash မှာ OOMKilled (Exit 137) ဟုတ်မဟုတ် စစ်ဆေးခြင်း"
+      "cmd": "skopeo copy docker://docker.io/library/alpine:3.21 oci:/var/tmp/alpine-oci:3.21 && ls -la /var/tmp/alpine-oci/blobs/sha256/",
+      "noteMy": "Registry image ကို daemon မလိုဘဲ OCI Image Layout (`oci-layout`, `index.json`, `blobs/sha256/`) အဖြစ် ကူးယူစစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "docker build --secret id=api_token,src=./token.txt -t registry.internal/app/api:1.4.2 . && docker history --no-trunc registry.internal/app/api:1.4.2",
+      "noteMy": "BuildKit ephemeral secret mount ဖြင့် build လုပ်ပြီး image layer history ထဲ secret မကျန်ကြောင်း အတည်ပြုခြင်း"
+    },
+    {
+      "cmd": "docker image ls --digests && docker manifest inspect alpine:3.21",
+      "noteMy": "Immutable `@sha256:` image digest နှင့် multi-platform OCI Image Index (`amd64`/`arm64`) များကို ကြည့်ရှုခြင်း"
     }
   ],
-  "warningMy": "NEVER run production containers with `--privileged` or mount `/var/run/docker.sock` — both grant immediate host root takeover!",
+  "warningMy": "NEVER delete a secret in a later Dockerfile `RUN rm` layer thinking it is gone, and NEVER deploy production images by mutable `:latest` tags — extractable layer blobs leak secrets and mutable tags enable silent supply-chain swaps!",
   "keyPointsMy": [
-    "Enforce non-root UID, `--cap-drop=ALL`, `no-new-privileges`, `--read-only`, `--pids-limit`, and Seccomp.",
-    "Configure Docker daemon log rotation (`max-size`/`max-file`) so container logs never fill host `/` disk.",
-    "Diagnose crashes with `docker inspect` (`ExitCode=137` + `OOMKilled=true`)."
+    "Every container image consists of two parts: an immutable layered Root Filesystem (`rootfs`) and a JSON Image Configuration (`USER`, `ENV`, `CMD`, `diff_ids`) that runtimes unpack into an OCI bundle (`rootfs/` + `config.json`).",
+    "Classic rootful `dockerd` build access via `/var/run/docker.sock` equals host root without per-user audit attribution; prefer rootless Podman/Buildah or isolated BuildKit builders with multi-stage builds and `.dockerignore`.",
+    "Because image layers are immutable tarballs, deleting a file in a later `RUN rm` layer only adds a whiteout entry — the secret remains extractable via `save`/`tar`/`history`; always use BuildKit `RUN --mount=type=secret` and rotate leaked credentials immediately.",
+    "Tags (`:latest`, `:1.2`) are movable labels, whereas `@sha256:<digest>` cryptographically pins the exact image manifest; scan every architecture in a multi-platform index and protect private registry backing storage."
   ]
 }
