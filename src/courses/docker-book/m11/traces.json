@@ -1,0 +1,152 @@
+[
+  {
+    "id": "trace-d11-lab1-s1",
+    "command": "python3 (inspect-snapshot.json escape vector classification)",
+    "sectionRef": "D.11.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `/var/tmp/lt_docker_d11_build/inspect-snapshot.json` ထဲရှိ container runtime configurations ၃ ခုကို စစ်ဆေးရန် `python3` process ကို စတင်သည်။",
+        "whyMy": "Production clusters များတွင် container escape risk ကို ရှာဖွေရန် `docker inspect` / `podman inspect` ၏ `Config.User` နှင့် `HostConfig.*` fields များကို systematic audit လုပ်ရသည်။",
+        "evidence": "/legacy-ci-runner: USER=0(default-root)",
+        "verifyWith": "cat /var/tmp/lt_docker_d11_build/inspect-snapshot.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "VFS မှတစ်ဆင့် JSON snapshot ကို ဖတ်ယူပြီး empty `User` field ကို Docker default root (`UID 0`) အဖြစ် မှန်ကန်စွာ ဘာသာပြန်သည်။",
+        "whyMy": "Dockerfile တွင် `USER` directive မပါလျှင် `Config.User` သည် empty string ဖြစ်နေပြီး runtime တွင် root (host root without userns) အဖြစ် စတင်သွားသည်။",
+        "evidence": "RISKS=ROOT,PRIVILEGED,DOCKER_SOCK,HOST_NS,NO_NNP",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Classifier logic သည် `/legacy-ci-runner`, `/edge-nginx-legacy` တို့၏ escape risks များကို ဖော်ထုတ်ပြီး `/payments-api-hardened` တွင် `RISKS=NONE` ဖြစ်ကြောင်း နှိုင်းယှဉ်ပြသသည်။",
+        "whyMy": "`--privileged` မပါသည့် `/edge-nginx-legacy` တွင်ပင် `USER=0:0` + writable `/var/log` + missing `no-new-privileges` ကြောင့် breakout risk ရှိနေဆဲဖြစ်ကြောင်း သိမြင်နိုင်သည်။",
+        "evidence": "/payments-api-hardened: USER=10001:10001 RISKS=NONE",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d11-lab1-s2",
+    "command": "./cis-isolation-audit.py inspect-snapshot.json (negative test)",
+    "sectionRef": "D.11.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Executable `cis-isolation-audit.py` script ကို vulnerable `inspect-snapshot.json` ပေါ်တွင် run ပြီး return code (`$?`) ကို ဖမ်းယူသည်။",
+        "whyMy": "Policy gate တိုင်းကို vulnerable input ပေး၍ exit code `1` ဖြင့် တကယ် block ဖြစ်မဖြစ် negative test စမ်းသပ်မှသာ enforcement ယုံကြည်ရမည်။",
+        "evidence": "NEGATIVE_TEST_EXIT=1",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "CIS rules engine သည် CIS 4.1 (non-root), 5.3 (caps), 5.4 (no privileged), 5.9/5.15/5.16 (no host ns), 5.12 (read-only rootfs), 5.25 (no-new-privileges), 5.31 (no socket/sensitive binds) ၇ ချက်ကို စစ်ဆေး၍ violation တွေ့သည်နှင့် `sys.exit(1)` ပြန်ပေးသည်။",
+        "whyMy": "`--privileged` သည် capabilities 41+ အားလုံးနှင့် `/dev/*` ကို ဖွင့်ပေးပြီး `/var/run/docker.sock` သည် host root API access ဖြစ်၍ CI/Admission gate တွင် fail-closed ပိတ်ချရသည်။",
+        "evidence": "CIS_5.4_PRIVILEGED,CIS_5.31_SENSITIVE_BIND:/var/run/docker.sock",
+        "verifyWith": "cat /var/tmp/lt_docker_d11_build/cis-isolation-audit.py",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d11-lab1-s3",
+    "command": "./cis-isolation-audit.py hardened-sidecar-stack.json",
+    "sectionRef": "D.11.6",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/orders-app` နှင့် `/orders-otel-sidecar` နှစ်ခုပါဝင်သော `hardened-sidecar-stack.json` ကို sandbox ထဲသို့ ရေးသွင်းဖတ်ယူသည်။",
+        "whyMy": "Observability/service-mesh sidecars များသည် host namespaces ကို မမျှဝေဘဲ target app container တစ်ခုတည်း၏ network namespace (`container:orders-app`) ကိုသာ scoped မျှသုံးနိုင်သည်။",
+        "evidence": "NetworkMode=container:orders-app",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Sidecar သည် `NetworkMode: \"host\"` မဟုတ်ဘဲ `orders-app` ၏ isolated network namespace ကိုသာ မျှဝေထားပြီး CIS controls အားလုံးနှင့် ကိုက်ညီ၍ `CIS_GATE_PASS` (exit 0) ရရှိသည်။",
+        "whyMy": "Legitimate namespace sharing (sidecar) နှင့် dangerous host namespace sharing (`--net=host`) ၏ security boundary ကွာခြားချက်ကို policy gate က တိကျစွာ ခွဲခြားနိုင်သည်။",
+        "evidence": "CIS_GATE_PASS=ALL_CONTAINERS_COMPLIANT",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d11-lab1-s4",
+    "command": "OCI config.hardened.json validation + sandbox teardown",
+    "sectionRef": "D.11.1",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "OCI runtime specification `config.hardened.json` တွင် `process.user.uid: 10001`, `noNewPrivileges: true`, empty `capabilities.bounding`, `root.readonly: true`, နှင့် `user` namespace `uidMappings` (`0 -> 1000`) ပါဝင်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "`PR_SET_NO_NEW_PRIVS` flag က SUID escalation ကို ပိတ်ဆို့ပြီး User Namespace UID remapping က breakout ဖြစ်သည့်တိုင် host root မရအောင် defense-in-depth ထပ်ဆင့်ကာကွယ်ပေးသည်။",
+        "evidence": "OCI_HARDENED_OK=UID10001_NNP_ROOTLESS",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d11_build` ဖြင့် lab sandbox ဖိုင်အားလုံးကို host ပေါ်တွင် အကြွင်းအကျန်မရှိအောင် ရှင်းလင်းသည်။",
+        "whyMy": "Isolated `/var/tmp/lt_*` sandbox ကို အဆုံးသတ်တွင် teardown လုပ်ခြင်းဖြင့် host environment သန့်ရှင်းနေစေသည်။",
+        "evidence": "TEARDOWN_CLEAN",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d11-lab2-s1",
+    "command": "Remediate INC-D11-301 (ci-worker-spec.json, compose.yaml, Dockerfile)",
+    "sectionRef": "D.11.7",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`ci-worker-spec.json` တွင် `Privileged: false`, `CapDrop: [\"ALL\"]`, `CapAdd: []`, `User: \"10001:10001\"`, `ReadonlyRootfs: true`, နှင့် `NoNewPrivileges: true` သို့ ပြင်ဆင်သည်။",
+        "whyMy": "`--privileged` နှင့် `CAP_SYS_ADMIN`/`CAP_SYS_PTRACE` များကို ဖယ်ရှားမှသာ host device mount နှင့် process injection breakout များကို ပိတ်ဆို့နိုင်မည်။",
+        "evidence": "Privileged=false CapDrop=[ALL] NoNewPrivileges=true",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`compose.yaml` မှ `/var/run/docker.sock`, `/etc:/host-etc:rw`, `pid: \"host\"`, နှင့် `privileged: true` တို့ကို ဖယ်ရှားပြီး named volume + pinned `@sha256:` image နှင့် hardening flags သို့ ပြောင်းလဲသည်။",
+        "whyMy": "CI runner ထဲ `/var/run/docker.sock` သို့မဟုတ် host `/etc` mount ပေးထားလျှင် pipeline script ပြင်နိုင်သူတိုင်း host root ရရှိသွားမည်ဖြစ်၍ rootless Buildah/BuildKit + named volume ကိုသာ သုံးရသည်။",
+        "evidence": "docker.sock & /etc host binds removed",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`Dockerfile` တွင် `chmod 4755` SUID bit ကို `0755` သို့ ပြောင်းပြီး `USER 10001:10001` ထည့်သွင်း၍ `verifyCommand` ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "SUID binary နှင့် default root user နှစ်ခုလုံးကို build-time မှ ဖယ်ရှားမှသာ runtime `no-new-privileges` နှင့် တွဲဖက်၍ privilege escalation ကို အပြည့်အဝ ပိတ်နိုင်မည်။",
+        "evidence": "INC1_ESCAPE_VECTORS_CLOSED_OK",
+        "verifyWith": "grep -nE '4755|USER' /var/tmp/lt_docker_d11_inc1/Dockerfile",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d11-lab3-s1",
+    "command": "Remediate INC-D11-412 (observability-pod.json, oci-config.json, debug-rbac-policy.json)",
+    "sectionRef": "D.11.6",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "`observability-pod.json` တွင် `hostPID`, `hostNetwork`, `hostIPC` အားလုံးကို `false` ပိတ်ပြီး `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true` နှင့် `oci-config.json` တွင် `uid: 10002`, `noNewPrivileges: true`, empty `bounding` caps သတ်မှတ်သည်။",
+        "whyMy": "Host namespaces များကို ပိတ်ထားမှသာ sibling containers များကို `kill`/inspect လုပ်ခြင်းနှင့် host loopback admin APIs များဆီ ဝင်ရောက်ခြင်းကို တားဆီးနိုင်မည်။",
+        "evidence": "hostPID=false hostNetwork=false noNewPrivileges=true",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Writable host `/var/log` mount ကို scoped read-only `/app/logs` (`readOnly: true`, `recursiveReadOnly: Enabled`) သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Kubernetes `/var/log` writable mount သည် symlink log escape ဖြစ်စေပြီး `recursiveReadOnly: Enabled` မပါပါက nested host submounts များ writable အတိုင်း ကျန်နေနိုင်သည်။",
+        "evidence": "readOnly=true recursiveReadOnly=Enabled",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`debug-rbac-policy.json` တွင် `all-developers` ကို ဖယ်ရှား၍ `sre-breakglass-oncall`, `allowPrivilegedDebug: false`, `auditLogging: true`, `maxDurationMinutes: 30` သတ်မှတ်သည်။",
+        "whyMy": "`kubectl debug` ephemeral containers များသည် arbitrary code execution လမ်းကြောင်းဖြစ်၍ break-glass RBAC, audit logging နှင့် automatic TTL cleanup မရှိမဖြစ် လိုအပ်သည်။",
+        "evidence": "INC2_ISOLATION_POLICIES_HARDENED_OK",
+        "beyondBook": false
+      }
+    ]
+  }
+]

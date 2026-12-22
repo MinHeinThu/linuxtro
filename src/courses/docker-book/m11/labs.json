@@ -1,0 +1,258 @@
+[
+  {
+    "id": "doc-d11-lab1",
+    "titleMy": "Part 1 (Guided Build): CIS Container Isolation Auditor နှင့် Hardened Sidecar/OCI Spec တည်ဆောက်စမ်းသပ်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် Platform Security Engineer အဖြစ် production cluster ထဲသို့ container escape misconfigurations များ မဝင်ရောက်မီ ပိတ်ဆို့ပေးမည့် CIS Container Isolation Auditor workflow ကို `/var/tmp/lt_docker_d11_build` sandbox ထဲတွင် အဆင့် ၄ ဆင့်ဖြင့် ကိုယ်တိုင်တည်ဆောက်ရမည်—(1) `docker`/`podman inspect` format container specs ၃ ခုထဲမှ escape vectors (root, `--privileged`, `docker.sock`, `--pid=host`, sensitive host mounts) ကို ခွဲခြားစစ်ဆေးခြင်း၊ (2) fail-closed `cis-isolation-audit.py` policy gate script ရေးသားပြီး vulnerable containers အပေါ် negative test (exit code 1) စမ်းသပ်ခြင်း၊ (3) legitimate scoped sidecar (`network_mode: \"service:app\"`) ပါဝင်သော hardened Compose + inspect spec တည်ဆောက်၍ CIS gate ကို PASS (exit code 0) ဖြစ်အောင် အတည်ပြုခြင်း၊ (4) OCI runtime `config.hardened.json` တွင် `noNewPrivileges: true` နှင့် rootless `uidMappings` စစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ခြင်း။",
+    "sectionRefs": ["D.11.1", "D.11.2", "D.11.3", "D.11.4", "D.11.5", "D.11.6"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d11-lab1-s1",
+        "titleMy": "Step 1: Container Inspect Snapshot ဖန်တီးပြီး Escape Misconfiguration Vectors များ ခွဲခြားစစ်ဆေးခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d11_build && mkdir -p /var/tmp/lt_docker_d11_build && cat <<'EOF' > /var/tmp/lt_docker_d11_build/inspect-snapshot.json\n[\n  {\n    \"Name\": \"/legacy-ci-runner\",\n    \"Config\": {\"User\": \"\", \"Image\": \"jenkins/agent:latest\"},\n    \"HostConfig\": {\n      \"Privileged\": true,\n      \"ReadonlyRootfs\": false,\n      \"CapDrop\": [],\n      \"CapAdd\": [\"SYS_ADMIN\"],\n      \"SecurityOpt\": [],\n      \"Binds\": [\"/var/run/docker.sock:/var/run/docker.sock\", \"/etc:/host-etc:rw\"],\n      \"PidMode\": \"host\",\n      \"NetworkMode\": \"host\",\n      \"IpcMode\": \"host\"\n    }\n  },\n  {\n    \"Name\": \"/edge-nginx-legacy\",\n    \"Config\": {\"User\": \"0:0\", \"Image\": \"nginx:1.27\"},\n    \"HostConfig\": {\n      \"Privileged\": false,\n      \"ReadonlyRootfs\": false,\n      \"CapDrop\": [],\n      \"CapAdd\": [\"NET_BIND_SERVICE\"],\n      \"SecurityOpt\": [],\n      \"Binds\": [\"/var/log:/var/log:rw\"],\n      \"PidMode\": \"\",\n      \"NetworkMode\": \"bridge\",\n      \"IpcMode\": \"private\"\n    }\n  },\n  {\n    \"Name\": \"/payments-api-hardened\",\n    \"Config\": {\"User\": \"10001:10001\", \"Image\": \"registry.example.internal/payments-api@sha256:9f86d081884c\"},\n    \"HostConfig\": {\n      \"Privileged\": false,\n      \"ReadonlyRootfs\": true,\n      \"CapDrop\": [\"ALL\"],\n      \"CapAdd\": [],\n      \"SecurityOpt\": [\"no-new-privileges:true\"],\n      \"Binds\": [\"/srv/payments/conf:/etc/payments:ro\"],\n      \"PidMode\": \"\",\n      \"NetworkMode\": \"payments_net\",\n      \"IpcMode\": \"private\"\n    }\n  }\n]\nEOF\necho SETUP_OK",
+        "command": "python3 -c \"import json; data=json.load(open('/var/tmp/lt_docker_d11_build/inspect-snapshot.json'));\nfor c in data:\n    hc=c['HostConfig']; u=c['Config']['User'] or '0(default-root)';\n    flags=[]\n    if u in ('0','0:0','root','0(default-root)'): flags.append('ROOT')\n    if hc['Privileged']: flags.append('PRIVILEGED')\n    if any('docker.sock' in b for b in hc['Binds']): flags.append('DOCKER_SOCK')\n    if hc['PidMode']=='host' or hc['NetworkMode']=='host': flags.append('HOST_NS')\n    if any(b.startswith('/var/log:') and b.endswith(':rw') for b in hc['Binds']): flags.append('WRITABLE_VAR_LOG')\n    if 'no-new-privileges:true' not in hc['SecurityOpt']: flags.append('NO_NNP')\n    print(f\\\"{c['Name']}: USER={u} RISKS={','.join(flags) if flags else 'NONE'}\\\")\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Real containers များပေါ်တွင် `podman inspect` သို့ `docker inspect` JSON output ကို တိုက်ရိုက် pipe ပေး၍ စစ်ဆေးနိုင်သည်။",
+        "predictPromptMy": "`inspect-snapshot.json` ထဲရှိ container ၃ ခုအနက် `/legacy-ci-runner` နှင့် `/edge-nginx-legacy` တို့တွင် မည်သည့် escape vectors များ တွေ့ရပြီး `/payments-api-hardened` တွင် `RISKS` မည်သို့ ပြသမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "/legacy-ci-runner: USER=0(default-root) RISKS=ROOT,PRIVILEGED,DOCKER_SOCK,HOST_NS,NO_NNP",
+            "hintMy": "`/legacy-ci-runner` တွင် empty User (default root), Privileged, docker.sock, host namespaces နှင့် no-new-privileges မပါခြင်းတို့ကို ဖော်ထုတ်နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "/edge-nginx-legacy: USER=0:0 RISKS=ROOT,WRITABLE_VAR_LOG,NO_NNP",
+            "hintMy": "`/edge-nginx-legacy` တွင် root user, writable `/var/log` mount နှင့် no-new-privileges မပါခြင်းတို့ကို ဖော်ထုတ်နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "/payments-api-hardened: USER=10001:10001 RISKS=NONE",
+            "hintMy": "Hardened container တွင် `RISKS=NONE` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:/legacy-ci-runner: USER=0(default-root) RISKS=ROOT,PRIVILEGED,DOCKER_SOCK,HOST_NS,NO_NNP;contains:/payments-api-hardened: USER=10001:10001 RISKS=NONE;exitCode:0",
+          "failHintMy": "`setup` command ကို အရင် run ပြီး `/var/tmp/lt_docker_d11_build/inspect-snapshot.json` ရှိကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Inspect snapshot ထဲမှ escape vectors (`ROOT`, `PRIVILEGED`, `DOCKER_SOCK`, `HOST_NS`, `WRITABLE_VAR_LOG`, `NO_NNP`) အားလုံးကို တိကျစွာ ခွဲခြားဖော်ထုတ်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d11-lab1-s1",
+        "animation": {
+          "scene": "UidSwitching",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d11_build/inspect-snapshot.json` ကို Step 2 တွင် တည်ဆောက်မည့် fail-closed `cis-isolation-audit.py` policy gate ၏ negative test input အဖြစ် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (bash + python3 inspect JSON audit sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d11-lab1-s2",
+        "titleMy": "Step 2: Fail-Closed CIS Isolation Policy Gate (`cis-isolation-audit.py`) တည်ဆောက်ပြီး Negative Test စမ်းသပ်ခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d11_build/cis-isolation-audit.py\n#!/usr/bin/env python3\nimport json, sys\n\nBAD_PREFIXES = (\n    '/var/run/docker.sock', '/run/podman/podman.sock', '/run/containerd/containerd.sock',\n    '/etc', '/bin', '/sbin', '/usr', '/var/log', '/proc', '/sys', '/dev'\n)\nDANGEROUS_CAPS = {'ALL', 'SYS_ADMIN', 'SYS_MODULE', 'SYS_PTRACE', 'NET_ADMIN', 'BPF', 'DAC_READ_SEARCH'}\n\ndef audit_container(c):\n    hc = c.get('HostConfig', {})\n    user = str(c.get('Config', {}).get('User', '')).strip()\n    v = []\n    if user in ('', '0', '0:0', 'root'):\n        v.append('CIS_4.1_ROOT_USER')\n    if hc.get('Privileged') is True:\n        v.append('CIS_5.4_PRIVILEGED')\n    if 'ALL' not in hc.get('CapDrop', []) or (set(hc.get('CapAdd', [])) & DANGEROUS_CAPS):\n        v.append('CIS_5.3_CAPS_NOT_RESTRICTED')\n    if hc.get('ReadonlyRootfs') is not True:\n        v.append('CIS_5.12_WRITABLE_ROOTFS')\n    if 'no-new-privileges:true' not in hc.get('SecurityOpt', []):\n        v.append('CIS_5.25_NO_NEW_PRIVS')\n    if hc.get('PidMode') == 'host' or hc.get('NetworkMode') == 'host' or hc.get('IpcMode') == 'host':\n        v.append('CIS_5.9_5.15_5.16_HOST_NS')\n    for b in hc.get('Binds', []):\n        src = b.split(':')[0]\n        if src == '/' or any(src == p or src.startswith(p + '/') for p in BAD_PREFIXES):\n            v.append(f'CIS_5.31_SENSITIVE_BIND:{src}')\n    return v\n\ndata = json.load(open(sys.argv[1]))\nif isinstance(data, dict):\n    data = [data]\nfailed = []\nfor c in data:\n    errs = audit_container(c)\n    if errs:\n        failed.append(f\"{c.get('Name','unknown')}=[{','.join(errs)}]\")\nif failed:\n    print('CIS_GATE_BLOCKED=' + ';'.join(failed))\n    sys.exit(1)\nprint('CIS_GATE_PASS=ALL_CONTAINERS_COMPLIANT')\nEOF\nchmod +x /var/tmp/lt_docker_d11_build/cis-isolation-audit.py\nset +e; OUT=$(/var/tmp/lt_docker_d11_build/cis-isolation-audit.py /var/tmp/lt_docker_d11_build/inspect-snapshot.json); RC=$?; set -e\necho \"$OUT NEGATIVE_TEST_EXIT=$RC\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Vulnerable containers ၂ ခု ပါဝင်နေသော `inspect-snapshot.json` ပေါ်တွင် `cis-isolation-audit.py` ကို run လိုက်လျှင် မည်သည့် CIS violation codes များဖြင့် exit code ဘယ်လောက် ပြန်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CIS_GATE_BLOCKED=/legacy-ci-runner=[",
+            "hintMy": "`/legacy-ci-runner` ၏ CIS violations များကို gate က ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CIS_5.4_PRIVILEGED",
+            "hintMy": "`--privileged` violation (`CIS_5.4_PRIVILEGED`) ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CIS_5.31_SENSITIVE_BIND:/var/run/docker.sock",
+            "hintMy": "`/var/run/docker.sock` bind mount violation ကို ဖမ်းမိရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEGATIVE_TEST_EXIT=1",
+            "hintMy": "Fail-closed CIS gate သည် violation တွေ့လျှင် exit code `1` ပြန်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CIS_5.4_PRIVILEGED;contains:CIS_5.31_SENSITIVE_BIND:/var/run/docker.sock;contains:NEGATIVE_TEST_EXIT=1;exitCode:0",
+          "failHintMy": "`cis-isolation-audit.py` ကို executable (`chmod +x`) လုပ်ပြီး `inspect-snapshot.json` ဖြင့် run ကြည့်ပါ။",
+          "passTraceMy": "Negative test အောင်မြင်သည်—CIS policy gate သည် root, `--privileged`, `docker.sock`, `/etc`, `/var/log`, နှင့် host namespaces အားလုံးကို exit code `1` ဖြင့် fail-closed ပိတ်ချနိုင်ပြီ။"
+        },
+        "traceId": "trace-d11-lab1-s2",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "breakItMy": "Policy auditor ထဲတွင် `sys.exit(1)` မထည့်ဘဲ warning စာသားသာ print လုပ်ထားပါက `--privileged` နှင့် `/var/run/docker.sock` ပါသော workloads များ CI/CD ကို ဖြတ်ကျော် deploy ဖြစ်သွားမည်။",
+        "stateCarryOverMy": "`cis-isolation-audit.py` ကို Step 3 တွင် တည်ဆောက်မည့် hardened sidecar app spec အား PASS (exit code 0) စစ်ဆေးရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Fail-closed CIS isolation auditor negative test)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d11-lab1-s3",
+        "titleMy": "Step 3: Scoped Sidecar (`network_mode: \"service:app\"`) ပါဝင်သော Hardened Spec တည်ဆောက်ပြီး CIS Gate PASS စစ်ဆေးခြင်း",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d11_build/hardened-sidecar-stack.json\n[\n  {\n    \"Name\": \"/orders-app\",\n    \"Config\": {\"User\": \"10001:10001\", \"Image\": \"registry.example.internal/orders-app@sha256:a1b2c3d4\"},\n    \"HostConfig\": {\n      \"Privileged\": false,\n      \"ReadonlyRootfs\": true,\n      \"CapDrop\": [\"ALL\"],\n      \"CapAdd\": [],\n      \"SecurityOpt\": [\"no-new-privileges:true\"],\n      \"Binds\": [\"/srv/orders/conf:/etc/orders:ro\"],\n      \"PidMode\": \"\",\n      \"NetworkMode\": \"orders_internal_net\",\n      \"IpcMode\": \"private\"\n    }\n  },\n  {\n    \"Name\": \"/orders-otel-sidecar\",\n    \"Config\": {\"User\": \"10002:10002\", \"Image\": \"registry.example.internal/otel-sidecar@sha256:e5f6a7b8\"},\n    \"HostConfig\": {\n      \"Privileged\": false,\n      \"ReadonlyRootfs\": true,\n      \"CapDrop\": [\"ALL\"],\n      \"CapAdd\": [],\n      \"SecurityOpt\": [\"no-new-privileges:true\"],\n      \"Binds\": [\"/srv/orders/otel:/etc/otel:ro\"],\n      \"PidMode\": \"\",\n      \"NetworkMode\": \"container:orders-app\",\n      \"IpcMode\": \"private\"\n    }\n  }\n]\nEOF\n/var/tmp/lt_docker_d11_build/cis-isolation-audit.py /var/tmp/lt_docker_d11_build/hardened-sidecar-stack.json",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`/orders-otel-sidecar` သည် `NetworkMode: \"host\"` အစား `NetworkMode: \"container:orders-app\"` (Compose တွင် `service:app`) ဖြင့် app ၏ network namespace ကိုသာ scoped မျှသုံးပြီး CIS controls အားလုံး ဖြည့်ထားပါက `cis-isolation-audit.py` ရလဒ် မည်သို့ ဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CIS_GATE_PASS=ALL_CONTAINERS_COMPLIANT",
+            "hintMy": "App နှင့် scoped sidecar နှစ်ခုလုံး CIS gate ကို PASS (exit code 0) ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CIS_GATE_PASS=ALL_CONTAINERS_COMPLIANT;exitCode:0",
+          "failHintMy": "`hardened-sidecar-stack.json` ရှိ container ၂ ခုလုံးတွင် non-root `User`, `ReadonlyRootfs: true`, `CapDrop: [\"ALL\"]`, `no-new-privileges:true`, နှင့် non-host `NetworkMode` မှန်ကန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Legitimate sidecar pattern (`NetworkMode: container:orders-app`) သည် host network namespace ကို မဖွင့်ဘဲ CIS isolation controls အားလုံးနှင့် ကိုက်ညီကြောင်း သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace-d11-lab1-s3",
+        "animation": {
+          "scene": "PidNamespace",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "stateCarryOverMy": "Step 4 တွင် OCI runtime `config.hardened.json` (UID override + `noNewPrivileges: true` + rootless `uidMappings`) ကို စစ်ဆေးအတည်ပြုပြီး sandbox တစ်ခုလုံးကို teardown လုပ်မည်။",
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Hardened scoped sidecar CIS policy verification)",
+        "beyondBook": false
+      },
+      {
+        "id": "doc-d11-lab1-s4",
+        "titleMy": "Step 4: OCI Runtime Bundle `config.hardened.json` (Non-Root + NoNewPrivileges + Rootless UID Mapping) စစ်ဆေးခြင်း နှင့် Teardown",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d11_build/config.hardened.json\n{\n  \"ociVersion\": \"1.2.0\",\n  \"process\": {\n    \"user\": {\"uid\": 10001, \"gid\": 10001},\n    \"noNewPrivileges\": true,\n    \"capabilities\": {\"bounding\": [], \"effective\": [], \"permitted\": []}\n  },\n  \"root\": {\"path\": \"rootfs\", \"readonly\": true},\n  \"linux\": {\n    \"uidMappings\": [{\"containerID\": 0, \"hostID\": 1000, \"size\": 1}, {\"containerID\": 1, \"hostID\": 100000, \"size\": 65536}],\n    \"namespaces\": [{\"type\": \"pid\"}, {\"type\": \"network\"}, {\"type\": \"ipc\"}, {\"type\": \"uts\"}, {\"type\": \"mount\"}, {\"type\": \"user\"}]\n  }\n}\nEOF\npython3 -c \"import json; cfg=json.load(open('/var/tmp/lt_docker_d11_build/config.hardened.json')); p=cfg['process']; ns={n['type'] for n in cfg['linux']['namespaces']}; um=cfg['linux']['uidMappings']; assert p['user']['uid']==10001 and p['noNewPrivileges'] is True and p['capabilities']['bounding']==[] and cfg['root']['readonly'] is True; assert {'pid','network','ipc','mount','user'}.issubset(ns) and any(m['containerID']==0 and m['hostID']>=1000 for m in um); print('OCI_HARDENED_OK=UID10001_NNP_ROOTLESS')\"\nrm -rf /var/tmp/lt_docker_d11_build && test ! -d /var/tmp/lt_docker_d11_build && echo TEARDOWN_CLEAN",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "OCI runtime `config.hardened.json` တွင် `process.user.uid: 10001`, `noNewPrivileges: true`, empty `capabilities.bounding`, `root.readonly: true`, နှင့် `user` namespace (`containerID: 0 -> hostID: 1000`) တွဲဖက်ထားပါက SUID escalation နှင့် host root breakout ၂ မျိုးလုံးကို မည်သို့ ပိတ်ဆို့မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "OCI_HARDENED_OK=UID10001_NNP_ROOTLESS",
+            "hintMy": "OCI config validator က non-root UID, `noNewPrivileges`, empty bounding caps, read-only rootfs နှင့် rootless `uidMappings` အားလုံး မှန်ကန်ကြောင်း ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "စမ်းသပ်ပြီးနောက် `/var/tmp/lt_docker_d11_build` ကို သန့်ရှင်းစွာ ဖျက်သိမ်းရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:OCI_HARDENED_OK=UID10001_NNP_ROOTLESS;contains:TEARDOWN_CLEAN;exitCode:0",
+          "failHintMy": "`config.hardened.json` syntax နှင့် assertions များ မှန်ကန်ကြောင်း စစ်ဆေးပြီး `rm -rf /var/tmp/lt_docker_d11_build` ဖြင့် teardown လုပ်ပါ။",
+          "passTraceMy": "End-to-end CIS Isolation Auditor + Hardened Sidecar + Rootless OCI bundle workflow နှင့် clean teardown အောင်မြင်စွာ ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d11-lab1-s4",
+        "animation": {
+          "scene": "MountTheater",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d11_build"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (OCI runtime config validation + clean teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d11-lab2",
+    "titleMy": "Part 2 (Incident #1): Production CI Runner Container Escape Exposure (`--privileged`, `docker.sock` & SUID) ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D11-301:** Security posture scanner က `/var/tmp/lt_docker_d11_inc1/` ထဲရှိ CI build worker deployment bundle တွင် Critical Container Escape faults ၃ ခု တွေ့ရှိ၍ production deploy ကို ရပ်တန့်ထားသည်—(1) `ci-worker-spec.json` တွင် `User: \"0:0\"`, `Privileged: true`, `CapAdd: [\"SYS_ADMIN\", \"SYS_PTRACE\"]`, `CapDrop: []`, `NoNewPrivileges: false` ဖြစ်နေခြင်း၊ (2) `compose.yaml` တွင် `/var/run/docker.sock:/var/run/docker.sock`, `/etc:/host-etc:rw` bind mounts နှင့် `pid: \"host\"` ပါဝင်နေခြင်း၊ (3) `Dockerfile` တွင် `chmod 4755 /usr/local/bin/build-helper` (SUID bit) ထည့်ထားပြီး `USER` directive လုံးဝမပါဝင်ခြင်း။ Reference fix ကို မကြည့်ဘဲ ဖိုင် ၃ ခုလုံးကို ကိုယ်တိုင် remediate လုပ်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.11.1", "D.11.2", "D.11.3", "D.11.4", "D.11.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d11-lab2-s1",
+        "titleMy": "Incident #INC-D11-301: Privileged Spec, Docker Socket / Host Bind Compose နှင့် SUID Dockerfile ၃ ခုလုံး ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d11_inc1 && mkdir -p /var/tmp/lt_docker_d11_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d11_inc1/ci-worker-spec.json\n{\n  \"Name\": \"ci-builder\",\n  \"User\": \"0:0\",\n  \"Privileged\": true,\n  \"ReadonlyRootfs\": false,\n  \"CapDrop\": [],\n  \"CapAdd\": [\"SYS_ADMIN\", \"SYS_PTRACE\"],\n  \"NoNewPrivileges\": false\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d11_inc1/compose.yaml\nservices:\n  ci-builder:\n    image: registry.example.internal/buildah-rootless:1.37\n    pid: \"host\"\n    privileged: true\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n      - /etc:/host-etc:rw\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d11_inc1/Dockerfile\nFROM registry.access.redhat.com/ubi9/ubi-minimal:9.4\nCOPY build-helper /usr/local/bin/build-helper\nRUN chmod 4755 /usr/local/bin/build-helper\nENTRYPOINT [\"/usr/local/bin/build-helper\"]\nEOF\necho INC1_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d11_inc1/ci-worker-spec.json\n{\n  \"Name\": \"ci-builder\",\n  \"User\": \"10001:10001\",\n  \"Privileged\": false,\n  \"ReadonlyRootfs\": true,\n  \"CapDrop\": [\"ALL\"],\n  \"CapAdd\": [],\n  \"NoNewPrivileges\": true\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d11_inc1/compose.yaml\nservices:\n  ci-builder:\n    image: registry.example.internal/buildah-rootless@sha256:4c8e9a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f\n    user: \"10001:10001\"\n    read_only: true\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    volumes:\n      - ci_workspace:/workspace\nvolumes:\n  ci_workspace:\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d11_inc1/Dockerfile\nFROM registry.access.redhat.com/ubi9/ubi-minimal@sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff\nCOPY build-helper /usr/local/bin/build-helper\nRUN chmod 0755 /usr/local/bin/build-helper\nUSER 10001:10001\nENTRYPOINT [\"/usr/local/bin/build-helper\"]\nEOF\npython3 -c \"import json; sp=json.load(open('/var/tmp/lt_docker_d11_inc1/ci-worker-spec.json')); cy=open('/var/tmp/lt_docker_d11_inc1/compose.yaml').read(); df=open('/var/tmp/lt_docker_d11_inc1/Dockerfile').read(); assert sp['User']!='0:0' and sp['Privileged'] is False and sp['ReadonlyRootfs'] is True and 'ALL' in sp['CapDrop'] and sp['CapAdd']==[] and sp['NoNewPrivileges'] is True; assert 'docker.sock' not in cy and '/etc:' not in cy and 'pid:' not in cy and 'privileged: true' not in cy and 'no-new-privileges:true' in cy; assert '4755' not in df and 'u+s' not in df and 'USER 10001' in df; print('INC1_ESCAPE_VECTORS_CLOSED_OK')\"",
+        "verifyCommand": "python3 -c \"import json; sp=json.load(open('/var/tmp/lt_docker_d11_inc1/ci-worker-spec.json')); cy=open('/var/tmp/lt_docker_d11_inc1/compose.yaml').read(); df=open('/var/tmp/lt_docker_d11_inc1/Dockerfile').read(); errs=[];\nif sp.get('User') in ('','0','0:0','root') or sp.get('Privileged') is not False or sp.get('ReadonlyRootfs') is not True or 'ALL' not in sp.get('CapDrop',[]) or sp.get('CapAdd') or sp.get('NoNewPrivileges') is not True: errs.append('INSECURE_CI_SPEC');\nif 'docker.sock' in cy or '/etc:' in cy or 'pid: \"host\"' in cy or 'pid: host' in cy or 'privileged: true' in cy: errs.append('ESCAPE_MOUNT_OR_HOST_PID_IN_COMPOSE');\nif 'no-new-privileges:true' not in cy or 'cap_drop:' not in cy: errs.append('MISSING_COMPOSE_HARDENING');\nif '4755' in df or 'u+s' in df or 'USER ' not in df: errs.append('SUID_OR_ROOT_DOCKERFILE');\nprint('FAIL:' + ','.join(errs) if errs else 'INC1_ESCAPE_VECTORS_CLOSED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`ci-worker-spec.json`, `compose.yaml`, နှင့် `Dockerfile` ထဲမှ မည်သည့် escape vectors ၃ ခုကြောင့် CI runner ကို compromise လုပ်မိသည်နှင့် host root တိုက်ရိုက်ရသွားနိုင်သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_ESCAPE_VECTORS_CLOSED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော fault code (`INSECURE_CI_SPEC`, `ESCAPE_MOUNT_OR_HOST_PID_IN_COMPOSE`, `MISSING_COMPOSE_HARDENING`, `SUID_OR_ROOT_DOCKERFILE`) များကို တစ်ခုချင်း ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_ESCAPE_VECTORS_CLOSED_OK;exitCode:0",
+          "failHintMy": "`ci-worker-spec.json` တွင် non-root, `Privileged: false`, `CapDrop: [\"ALL\"]`, `CapAdd: []`, `NoNewPrivileges: true`, `ReadonlyRootfs: true` ထားပါ။ `compose.yaml` မှ `docker.sock`, `/etc:`, `pid: host`, `privileged: true` ဖယ်၍ `cap_drop`/`no-new-privileges` ထည့်ပါ။ `Dockerfile` မှ `chmod 4755` ကို `0755` ပြောင်းပြီး non-root `USER` ထည့်ပါ။",
+          "passTraceMy": "Escape vectors ၃ ခုလုံး (`--privileged`/`SYS_ADMIN`, `docker.sock`+`/etc`+`pid:host`, နှင့် SUID+root Dockerfile) ကို အပြီးတိုင် ပိတ်ဆို့နိုင်ပြီ။"
+        },
+        "traceId": "trace-d11-lab2-s1",
+        "animation": {
+          "scene": "MountTheater",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d11_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Multi-fault CI runner escape remediation)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d11-lab3",
+    "titleMy": "Part 2 (Incident #2): Shared Host Namespaces, Writable `/var/log` Symlink Escape နှင့် Unrestricted Debug Container Policy ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D11-412:** Multi-tenant cluster security review တွင် `/var/tmp/lt_docker_d11_inc2/` ထဲရှိ observability workload နှင့် cluster debug policy ၌ subtle isolation breaks ၃ ခု တွေ့ရှိရသည်—(1) `observability-pod.json` တွင် `hostPID: true`, `hostNetwork: true`, `runAsNonRoot: false`, `allowPrivilegeEscalation: true` ဖြစ်နေပြီး host `/var/log` ကို `readOnly: false` (`recursiveReadOnly` မပါ) ဖြင့် mount ထား၍ Kubernetes `/var/log` symlink escape နှင့် sibling process tampering ဖြစ်နိုင်ခြင်း၊ (2) `oci-config.json` တွင် `process.user.uid: 0`, `process.noNewPrivileges: false`, နှင့် `capabilities.bounding` ထဲ `CAP_SYS_ADMIN` ပါနေခြင်း၊ (3) `debug-rbac-policy.json` တွင် `pods/ephemeralcontainers` ကို `all-developers` အား ခွင့်ပြုထားပြီး `auditLogging: false` နှင့် `maxDurationMinutes: 0` (no TTL cleanup) ဖြစ်နေခြင်း။ ဖိုင် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": ["D.11.1", "D.11.3", "D.11.5", "D.11.6", "D.11.7"],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d11-lab3-s1",
+        "titleMy": "Incident #INC-D11-412: Pod HostNS & `/var/log` RecursiveRO, OCI Config နှင့် Debug Container RBAC/Audit ၃ ခုလုံး ပြင်ဆင်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d11_inc2 && mkdir -p /var/tmp/lt_docker_d11_inc2 && cat <<'EOF' > /var/tmp/lt_docker_d11_inc2/observability-pod.json\n{\n  \"hostPID\": true,\n  \"hostNetwork\": true,\n  \"hostIPC\": true,\n  \"securityContext\": {\n    \"runAsNonRoot\": false,\n    \"runAsUser\": 0,\n    \"allowPrivilegeEscalation\": true,\n    \"readOnlyRootFilesystem\": false\n  },\n  \"volumeMounts\": [\n    {\"name\": \"host-logs\", \"mountPath\": \"/var/log\", \"readOnly\": false, \"recursiveReadOnly\": \"Disabled\"}\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d11_inc2/oci-config.json\n{\n  \"process\": {\n    \"user\": {\"uid\": 0, \"gid\": 0},\n    \"noNewPrivileges\": false,\n    \"capabilities\": {\"bounding\": [\"CAP_SYS_ADMIN\", \"CAP_NET_RAW\", \"CAP_SETUID\"]}\n  },\n  \"root\": {\"path\": \"rootfs\", \"readonly\": false}\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d11_inc2/debug-rbac-policy.json\n{\n  \"resource\": \"pods/ephemeralcontainers\",\n  \"allowedSubjects\": [\"all-developers\"],\n  \"allowPrivilegedDebug\": true,\n  \"auditLogging\": false,\n  \"maxDurationMinutes\": 0\n}\nEOF\necho INC2_FAULTS_INJECTED",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d11_inc2/observability-pod.json\n{\n  \"hostPID\": false,\n  \"hostNetwork\": false,\n  \"hostIPC\": false,\n  \"securityContext\": {\n    \"runAsNonRoot\": true,\n    \"runAsUser\": 10002,\n    \"allowPrivilegeEscalation\": false,\n    \"readOnlyRootFilesystem\": true\n  },\n  \"volumeMounts\": [\n    {\"name\": \"app-logs\", \"mountPath\": \"/app/logs\", \"readOnly\": true, \"recursiveReadOnly\": \"Enabled\"}\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d11_inc2/oci-config.json\n{\n  \"process\": {\n    \"user\": {\"uid\": 10002, \"gid\": 10002},\n    \"noNewPrivileges\": true,\n    \"capabilities\": {\"bounding\": []}\n  },\n  \"root\": {\"path\": \"rootfs\", \"readonly\": true}\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d11_inc2/debug-rbac-policy.json\n{\n  \"resource\": \"pods/ephemeralcontainers\",\n  \"allowedSubjects\": [\"sre-breakglass-oncall\"],\n  \"allowPrivilegedDebug\": false,\n  \"auditLogging\": true,\n  \"maxDurationMinutes\": 30\n}\nEOF\npython3 -c \"import json; pod=json.load(open('/var/tmp/lt_docker_d11_inc2/observability-pod.json')); oci=json.load(open('/var/tmp/lt_docker_d11_inc2/oci-config.json')); dbg=json.load(open('/var/tmp/lt_docker_d11_inc2/debug-rbac-policy.json')); sc=pod['securityContext']; vm=pod['volumeMounts'][0]; assert not pod['hostPID'] and not pod['hostNetwork'] and not pod['hostIPC'] and sc['runAsNonRoot'] and sc['runAsUser']>=1000 and not sc['allowPrivilegeEscalation'] and sc['readOnlyRootFilesystem'] and vm['readOnly'] and vm['recursiveReadOnly']=='Enabled' and vm['mountPath']!='/var/log'; assert oci['process']['user']['uid']>=1000 and oci['process']['noNewPrivileges'] and 'CAP_SYS_ADMIN' not in oci['process']['capabilities']['bounding'] and oci['root']['readonly']; assert 'all-developers' not in dbg['allowedSubjects'] and not dbg['allowPrivilegedDebug'] and dbg['auditLogging'] and 1<=dbg['maxDurationMinutes']<=60; print('INC2_ISOLATION_POLICIES_HARDENED_OK')\"",
+        "verifyCommand": "python3 -c \"import json; pod=json.load(open('/var/tmp/lt_docker_d11_inc2/observability-pod.json')); oci=json.load(open('/var/tmp/lt_docker_d11_inc2/oci-config.json')); dbg=json.load(open('/var/tmp/lt_docker_d11_inc2/debug-rbac-policy.json')); sc=pod.get('securityContext',{}); vm=(pod.get('volumeMounts') or [{}])[0]; errs=[];\nif pod.get('hostPID') or pod.get('hostNetwork') or pod.get('hostIPC'): errs.append('HOST_NS_ENABLED');\nif not sc.get('runAsNonRoot') or sc.get('runAsUser',0)==0 or sc.get('allowPrivilegeEscalation') is not False or sc.get('readOnlyRootFilesystem') is not True: errs.append('WEAK_POD_SECURITY_CONTEXT');\nif vm.get('mountPath')=='/var/log' or vm.get('readOnly') is not True or vm.get('recursiveReadOnly')!='Enabled': errs.append('UNSAFE_LOG_MOUNT');\nif oci['process']['user'].get('uid',0)==0 or oci['process'].get('noNewPrivileges') is not True or 'CAP_SYS_ADMIN' in oci['process']['capabilities'].get('bounding',[]) or oci['root'].get('readonly') is not True: errs.append('WEAK_OCI_CONFIG');\nif 'all-developers' in dbg.get('allowedSubjects',[]) or not dbg.get('allowedSubjects') or dbg.get('allowPrivilegedDebug') is not False or dbg.get('auditLogging') is not True or not (1<=dbg.get('maxDurationMinutes',0)<=60): errs.append('UNRESTRICTED_DEBUG_POLICY');\nprint('FAIL:' + ','.join(errs) if errs else 'INC2_ISOLATION_POLICIES_HARDENED_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Writable `/var/log` mount + root pod သည် Kubernetes တွင် မည်သည့် escape ဖြစ်စေပြီး、`recursiveReadOnly: Enabled` နှင့် `pods/ephemeralcontainers` RBAC/audit/TTL တို့က မည်သည့်အန္တရာယ်များကို ပိတ်ဆို့သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_ISOLATION_POLICIES_HARDENED_OK",
+            "hintMy": "`verifyCommand` ကို run ၍ ကျန်နေသော errors (`HOST_NS_ENABLED`, `WEAK_POD_SECURITY_CONTEXT`, `UNSAFE_LOG_MOUNT`, `WEAK_OCI_CONFIG`, `UNRESTRICTED_DEBUG_POLICY`) များကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_ISOLATION_POLICIES_HARDENED_OK;exitCode:0",
+          "failHintMy": "`observability-pod.json` တွင် hostPID/hostNetwork/hostIPC=false, runAsNonRoot=true, allowPrivilegeEscalation=false, readOnlyRootFilesystem=true, scoped read-only + `recursiveReadOnly: Enabled` ထားပါ။ `oci-config.json` တွင် non-root UID, `noNewPrivileges: true`, empty bounding caps, `readonly: true` နှင့် `debug-rbac-policy.json` တွင် break-glass subject, `allowPrivilegedDebug: false`, `auditLogging: true`, `maxDurationMinutes <= 60` သတ်မှတ်ပါ။",
+          "passTraceMy": "Host namespaces ပိတ်ဆို့ခြင်း၊ `/var/log` symlink escape + submount read-only ကာကွယ်ခြင်း၊ OCI config hardening နှင့် debug container RBAC/audit/TTL ထိန်းချုပ်မှုအားလုံး အောင်မြင်စွာ ပြီးမြောက်ပြီ။"
+        },
+        "traceId": "trace-d11-lab3-s1",
+        "animation": {
+          "scene": "PidNamespace",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d11_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Multi-fault Pod/OCI/Debug-RBAC isolation remediation)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

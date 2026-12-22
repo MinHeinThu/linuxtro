@@ -1,0 +1,464 @@
+### D.11.1 Containers Run as Root by Default, UID Override, No-New-Privileges & Rootless (11.1) <SectionRef section="D.11" />
+
+Chapter 4 နှင့် Chapter 10 တွင် Linux namespaces, cgroups, seccomp, နှင့် SELinux တို့ဖြင့် container တစ်ခုကို ဘယ်လို ခွဲထုတ်ကာကွယ်ထားကြောင်း လေ့လာခဲ့ပြီးပါပြီ။ သို့သော် လက်တွေ့ production incidents များစွာတွင် attacker များသည် ရှားပါးသော Linux kernel CVE ကို ရှာနေစရာမလိုဘဲ **တစ်ကြောင်းတည်းသော configuration အမှား** ဖြင့် container isolation ကို လွယ်ကူစွာ ချိုးဖောက်ထွက်သွားနိုင်ပါသည်။
+
+ဤပြဿနာကို နားလည်ရန် ရိုးရှင်းသော ဥပမာတစ်ခု ကြည့်ကြပါစို့—**သင့် container သည် ဟိုတယ်တစ်ခုထဲမှ သော့ခတ်ထားသော အခန်းတစ်ခန်းနှင့် တူပြီး၊ အခန်းထဲနေထိုင်သူလက်ထဲတွင် ဟိုတယ်တစ်ခုလုံး၏ Master Key (`UID 0 / root`) ကို မေ့လျော့ပြီး ထည့်ပေးထားမိခြင်း** ဖြစ်သည်။ အခန်းတံခါး (namespaces/seccomp) ကောင်းနေသရွေ့ ပြဿနာမရှိသေးသော်လည်း အခန်းတံခါး အက်ကြောင်းတစ်ခုခု ပေါ်လာသည်နှင့် အထဲကလူသည် ဟိုတယ်တစ်ခုလုံးကို ချက်ချင်း သိမ်းပိုက်နိုင်သွားမည်။
+
+#### ဘာကြောင့် Docker တွင် Container များသည် Default အားဖြင့် Host Root ဖြစ်နေသနည်း?
+
+Docker Engine (rootful mode) တွင် ပုံမှန် non-root Linux user (`liz` သို့မဟုတ် `devops`) တစ်ဦးက image ထဲတွင် `USER` directive မပါသော Alpine သို့မဟုတ် Ubuntu image ကို `docker run` လိုက်သောအခါ container အတွင်း process သည် `root` (`UID 0`) အဖြစ် စတင်သည်။ User namespace remapping ဖွင့်မထားပါက ထို `UID 0` သည် container အတွင်း root သာမက **host machine ပေါ်တွင်လည်း တကယ့် `root` (`UID 0`)** ဖြစ်နေသည်။
+
+အကြောင်းရင်းမှာ `docker` CLI သည် namespace များကို ကိုယ်တိုင်မဖန်တီးဘဲ root အဖြစ် run နေသော `dockerd` daemon ဆီ socket မှတစ်ဆင့် အမိန့်ပို့ပေးသောကြောင့် ဖြစ်သည်။ ထို့ကြောင့် non-root user တစ်ဦးက `docker run` ခွင့်ရနေခြင်း (`docker` group အဖွဲ့ဝင်ဖြစ်ခြင်း) သည် Linux privilege escalation တစ်မျိုးဖြစ်ပြီး **host root ရထားခြင်းနှင့် အတူတူပင်** ဖြစ်သည်။
+
+> **Rocky Linux 9/10 & Podman မှတ်ချက်:** *Container Security* စာအုပ်တွင် ဖော်ပြထားသည့်အတိုင်း သင့်စက်ပေါ်တွင် `docker` ကို **rootless Podman** သို့ alias ချိတ်ထားပါက behavior လုံးဝကွာခြားသည်။ Rootless Podman သည် user namespace ကို default သုံးသဖြင့် container အတွင်း `whoami` က `root` ပြနေသော်လည်း host ပေါ်တွင် သင့်ပုံမှန် non-root UID ဖြင့်သာ run နေသည်။
+
+#### Runtime UID Override နှင့် Dockerfile `USER`
+
+Container ကို non-root အဖြစ် run ရန် နည်းလမ်း ၃ မျိုး ရှိသည်-
+1. **Dockerfile build-time တွင်:** `USER 10001:10001` (သို့မဟုတ် dedicated non-root user ဖန်တီးပြီး `USER appuser`) သတ်မှတ်ခြင်း။
+2. **Runtime CLI override တွင်:** `docker run --user 5000:5000` သို့မဟုတ် `podman run --user 10001:10001` ဖြင့် image default ကို ကျော်၍ သတ်မှတ်ခြင်း။
+3. **OCI Runtime (`runc`/`crun`) bundle `config.json` တွင်:** `process.user.uid` နှင့် `process.user.gid` ကို non-zero UID (ဥပမာ `5000`) သတ်မှတ်ခြင်း။
+
+#### SUID Trap နှင့် `--security-opt=no-new-privileges:true`
+
+Image ထဲတွင် `USER myuser` ထည့်ထားရုံဖြင့် စိတ်ချရပြီလား? **မစိတ်ချရသေးပါ။**
+
+Chapter 2 တွင် လေ့လာခဲ့သည့် **<TermTooltip term="SUID (Set User ID)" meaningMy="File mode 4xxx (ဥပမာ -rwsr-xr-x) ပါဝင်သော executable ကို မည်သည့် user က run သည်ဖြစ်စေ file owner (အများအားဖြင့် root) ၏ Effective UID (euid=0) ဖြင့် အလုပ်လုပ်စေသော Linux permission bit" sectionRef="D.11" />** ကြောင့် non-root user သည် root-owned SUID binary ကို ခေါ်၍ `euid=0(root)` သို့ ပြန်တက်သွားနိုင်သည်။
+
+*Container Security* Chapter 11 ၏ `nopriv` ဥပမာတွင်-
+- Dockerfile ထဲ၌ `cp /usr/bin/bash /tmp/mybash && chmod 4755 /tmp/mybash` လုပ်ထားပြီး `USER myuser` ဖြင့် `ENTRYPOINT ["/tmp/mybash"]` run သည်။
+- ပုံမှန် `docker run -it nopriv` ဆိုလျှင် modern `bash` က security defense အဖြစ် effective UID ကို original user (`uid=1001(myuser)`) သို့ reset ချပေးသည်။
+- သို့သော် `docker run -it nopriv -p` (`-p` = privileged mode — UID reset ကို ပိတ်ခြင်း) ဟု ထည့်လိုက်သည်နှင့် `id` output သည် `uid=1001(myuser) euid=0(root)` ဖြစ်သွားပြီး `USER myuser` ကို ကျော်ဖြတ်ကာ **root ပြန်ဖြစ်သွားသည်**။ အခြား SUID binary များဆိုလျှင် `-p` တောင် မလိုဘဲ တန်း `euid=0` ရသွားမည်။
+
+ဤ escalation လမ်းကြောင်းကို kernel အဆင့်မှ အပြီးပိတ်ရန် **<TermTooltip term="no-new-privileges" meaningMy="Linux kernel PR_SET_NO_NEW_PRIVS process flag — process နှင့် ၎င်း၏ child process များကို execve() လုပ်ချိန်တွင် SUID/SGID binaries သို့မဟုတ် file capabilities မှတစ်ဆင့် privilege အသစ် ထပ်မယူနိုင်အောင် အပြီးပိတ်ဆို့သော ကာကွယ်မှု" sectionRef="D.11" />** (`--security-opt=no-new-privileges:true`, Kubernetes တွင် `securityContext.allowPrivilegeEscalation: false`) ကို production container တိုင်းတွင် အမြဲဖွင့်ထားရမည်။
+
+#### Legacy Software များ ဘာကြောင့် Root လိုအပ်သယောင် ဖြစ်နေသနည်း? (နှင့် Modern ဖြေရှင်းနည်းများ)
+
+1. **Low-Numbered Ports (< 1024) ဖွင့်ခြင်း (ဥပမာ Nginx port 80):**
+   - Official `nginx` image တွင် master process သည် `root` ဖြင့် run ပြီး worker processes များသည် UID `101` ဖြင့် run သည်။ စိတ်ဝင်စားစရာတစ်ချက်မှာ host ပေါ်တွင် `docker top nginx` run ကြည့်ပါက worker များကို `message+` (`messagebus`, host `/etc/passwd` ၏ UID 101) ဟု ပြသနေခြင်းဖြစ်သည်—အကြောင်းမှာ `docker top` သည် container `/etc/passwd` မဟုတ်ဘဲ **host `/etc/passwd` မှ UID 101 ကို ဘာသာပြန်ပြသောကြောင့်** ဖြစ်သည်။
+   - **Modern ဖြေရှင်းနည်း ၃ ခု:**
+     1. **Unprivileged Image + High Port + Port Mapping:** `nginxinc/nginx-unprivileged` (သို့ Bitnami, Chainguard, Google Distroless) ကို သုံး၍ container အတွင်း port `8080` တွင်သာ နားထောင်စေပြီး host `-p 127.0.0.1:8080:8080` (သို့ load balancer) မှ ချိတ်ဆက်ခြင်း။
+     2. **Kernel Sysctl (`net.ipv4.ip_unprivileged_port_start=0`):** Modern Docker default နှင့် Kubernetes `podSecurityContext.sysctls` တွင် unprivileged user များ port 80/443 ကို root မလိုဘဲ bind ခွင့်ပေးနိုင်သည်။
+     3. *(Avoid if possible)* `setcap cap_net_bind_service=+ep` — `--cap-drop=ALL` သုံးလျှင် အလုပ်မလုပ်တော့ဘဲ `libcap` build dependency လိုသည်။
+2. **Runtime တွင် Package Install (`dnf`/`yum`/`apt`) လုပ်ခြင်း:**
+   - Build-time (multi-stage Dockerfile) တွင်သာ package install လုပ်ပြီး နောက်ဆုံး stage တွင် `USER 10001` သို့ ပြောင်းရမည်။ Runtime တွင် software install ခွင့်ပေးခြင်းသည် (a) startup နှေးပြီး inefficient ဖြစ်သည်၊ (b) unscanned vulnerable packages များ ဝင်လာသည်၊ (c) replica တစ်ခုနှင့်တစ်ခု package version မတူတော့၍ incident triage မရတော့သည်၊ (d) `--read-only` rootfs နှင့် **immutability** ကို ဖျက်ဆီးသည်။
+3. **Kernel Modules နှင့် eBPF Tools များ:**
+   - Observability/security infrastructure agents များသည် kernel ထဲ code တင်ရန် privilege လိုသည်။ Kernel modules (`CAP_SYS_MODULE` + `/lib/modules`) သည် bug ရှိပါက host တစ်ခုလုံး kernel panic crash ဖြစ်နိုင်သော်လည်း **eBPF** သည် kernel verifier က execution paths အားလုံးကို စစ်ဆေးပြီးမှ တင်ခွင့်ပေး၍ ပိုလုံခြုံသည်။
+   - Linux 5.8 မှစ၍ eBPF သည် `CAP_SYS_ADMIN` တစ်ခုလုံးမလိုတော့ဘဲ **`CAP_BPF`** နှင့် လိုအပ်သော specific capabilities (`CAP_NET_ADMIN`, `CAP_PERFMON`, `CAP_SYS_RESOURCE`, `CAP_SYS_PTRACE`) + `/sys/fs/bpf` mount တို့ကိုသာ သီးသန့်ပေးနိုင်သည်။
+
+#### Rootless Containers နှင့် ၎င်း၏ လက်တွေ့ကန့်သတ်ချက်များ
+
+**Rootless Containers** (Rocky Linux 9/10 ၏ default **Podman**, နှင့် Docker/containerd rootless mode) သည် **User Namespace** ကို သုံး၍ host ပေါ်မှ ပုံမှန် unprivileged user (ဥပမာ UID 1000) ကို container အတွင်း UID 0 (`root`) အဖြစ် remap လုပ်ပေးသည်။ Container breakout ဖြစ်သွားလျှင်ပင် attacker သည် host ပေါ်တွင် UID 1000 သာ ရရှိပြီး root မရတော့ပါ။
+
+သို့သော် *Container Security* တွင် သတိပေးထားသည့် ကန့်သတ်ချက် ၂ ခုကို သိထားရမည်-
+- **Capabilities များသည် User Namespace အတွင်းသာ သက်ရောက်သည် (Namespaced Capabilities):** Rootless container တစ်ခုကို `CAP_NET_BIND_SERVICE` ပေးပြီး host network namespace (`--net=host`) မျှသုံးခိုင်းလျှင်ပင် host ၏ port 80 ကို bind လုပ်၍မရပါ—အကြောင်းမှာ ထို capability သည် container ၏ user namespace အတွင်းသာ အကျုံးဝင်ပြီး host network namespace အပေါ် အာဏာမရှိသောကြောင့် ဖြစ်သည်။
+- **Filesystem Ownership Remapping:** Rootless container သည် host ဖိုင်များကို host unprivileged UID အနေဖြင့်သာ မြင်ရသဖြင့် shared filesystem များတွင် ID-mapped mounts / userns ownership mapping support လိုအပ်နိုင်သည်။
+
+#### Inline Commands: Non-Root, NoNewPrivs နှင့် Unprivileged Port Sysctl စစ်ဆေးခြင်း
+
+```bash
+# 1. Non-root user + no-new-privileges + read-only baseline ဖြင့် process identity စစ်ဆေးခြင်း
+#    --user 10001:10001 = non-root numeric UID:GID
+#    --security-opt=no-new-privileges:true = SUID/cap escalation ကို kernel အဆင့်မှ ပိတ်ခြင်း
+podman run --rm \
+  --user 10001:10001 \
+  --security-opt=no-new-privileges:true \
+  --read-only \
+  registry.access.redhat.com/ubi9/ubi-minimal:9.4 \
+  sh -c 'id; grep -E "^(Uid|NoNewPrivs):" /proc/self/status'
+
+# 2. Unprivileged port start sysctl တန်ဖိုးကို host သို့မဟုတ် container namespace တွင် စစ်ဆေးခြင်း
+sysctl net.ipv4.ip_unprivileged_port_start
+
+# 3. Rootless Podman user namespace mapping (/etc/subuid) ကို host ပေါ်တွင် ကြည့်ရှုခြင်း
+grep "^$(id -un):" /etc/subuid /etc/subgid 2>/dev/null || echo "No subuid range configured"
+```
+
+**Expected Output:**
+
+```text
+uid=10001 gid=10001 groups=10001
+Uid:	10001	10001	10001	10001
+NoNewPrivs:	1
+net.ipv4.ip_unprivileged_port_start = 1024
+devops:100000:65536
+```
+
+> **Flag မှတ်ချက်:** `/proc/self/status` တွင် `NoNewPrivs: 1` ဖြစ်နေမှသာ SUID binary (`chmod 4755`) မှတစ်ဆင့် `euid=0` ပြန်တက်ခြင်းကို kernel က ပိတ်ဆို့ထားကြောင်း သက်သေဖြစ်သည်။ `0` ဖြစ်နေပါက `no-new-privileges` မဖွင့်ရသေးဟု မှတ်ယူပါ။
+
+---
+
+### D.11.2 The `--privileged` Flag နှင့် Linux Capabilities Shrink-Wrapping (11.2) <SectionRef section="D.11" />
+
+Container security လောကတွင် Andrew Martin က `--privileged` flag ကို **"ကွန်ပျူတာသမိုင်းတစ်လျှောက် အန္တရာယ်အရှိဆုံး flag (the most dangerous flag in the history of computing)"** ဟု တင်စားခဲ့သည်။ နေ့စဉ်ဘဝဥပမာနှင့် နှိုင်းယှဉ်လျှင် `--privileged` ဖွင့်လိုက်ခြင်းသည် **ဟိုတယ်ဧည့်သည်တစ်ဦးကို အခန်းသော့တင်မကဘဲ စက်ခန်း၊ ဗဟိုလျှပ်စစ်ခလုတ်ခုံ၊ ဘဏ်တိုက်သော့တွဲအစုံကို ပေးအပ်ပြီး CCTV နှင့် အချက်ပေးစနစ်အားလုံးကိုပါ ဖြုတ်ပိတ်လိုက်ခြင်း** နှင့် တူသည်။
+
+#### အကြီးမားဆုံး အထင်လွဲမှားမှု (The `--privileged` Myth)
+
+Developer များစွာသည် `--privileged` ကို *"container ကို root အဖြစ် run ချင်ရင် ထည့်ရတဲ့ flag"* ဟု အထင်မှားကြသည်။ ထိုအထင်မှားမှုကြောင့် ပိုဆိုးသော ဒုတိယအထင်မှားမှု ဖြစ်လာသည်—*"ငါ့ container မှာ `--privileged` မထည့်ထားလို့ root မဟုတ်ဘူး၊ လုံခြုံတယ်"* ဟု ထင်သွားခြင်းဖြစ်သည်။
+- **အမှန်တရား:** Section 11.1 တွင် တွေ့ခဲ့ပြီးသည့်အတိုင်း `--privileged` မပါလျှင်ပင် Docker container သည် **default အားဖြင့် `UID 0 (root)`** ဖြစ်သည်။
+- **သို့သော် ကွာခြားချက်မှာ Linux Capabilities နှင့် Device/LSM Confinement ဖြစ်သည်:**
+  - **Default container (`--privileged` မပါ):** `root` ဖြစ်သော်လည်း OCI/Docker runtime က root ၏ အန္တရာယ်ကြီးသော capabilities အများစုကို ဖြုတ်ချထားပြီး အခြေခံ **14 ခုခန့်** (`cap_chown`, `cap_dac_override`, `cap_fowner`, `cap_kill`, `cap_setgid`, `cap_setuid`, `cap_net_bind_service`, `cap_net_raw`, `cap_sys_chroot`, `cap_mknod`, `cap_audit_write`, `cap_setfcap` စသည်) ကိုသာ ပေးထားသည်။ Seccomp profile နှင့် SELinux/AppArmor confinement လည်း ပွင့်နေသည်။
+  - **`--privileged` container:** Linux **<TermTooltip term="Capabilities Bounding Set" meaningMy="Process တစ်ခုနှင့် ၎င်း၏ descendants များ အမြင့်ဆုံး ရယူနိုင်သော Linux capabilities မျက်နှာကြက် (ceiling) — Bounding set မှ ဖြုတ်ပြီးသော capability ကို execve() ဖြင့် ပြန်မရယူနိုင်တော့ပါ" sectionRef="D.11" />** ထဲသို့ kernel capabilities **41+ အားလုံး** (`CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_NET_ADMIN`, `CAP_SYS_PTRACE`, `CAP_BPF`, `CAP_MAC_ADMIN` စသည်) ကို ထည့်ပေးလိုက်သည်။ ထို့အပြင် host ၏ `/dev/*` block/character devices အားလုံးကို container ထဲ မြင်ခွင့်ပေးပြီး **seccomp နှင့် SELinux/AppArmor တို့ကိုပါ ပိတ်ချလိုက်သည်**။
+
+| Isolation Control | Hardened (`--cap-drop=ALL`) | Default Docker/OCI Container | `--privileged` Container |
+|---|---|---|---|
+| **Effective Capabilities** | `0` (သို့ minimal `--cap-add` 1–2 ခု) | ~14 default capabilities | **All 41+ capabilities (`Current: =ep`)** |
+| **`CAP_SYS_ADMIN` / `CAP_SYS_MODULE`** | Denied | Denied | **Allowed (mount, nsenter, kernel mod)** |
+| **Host `/dev/*` Devices** | Minimal virtual devices (`/dev/null`, `/dev/zero`) | Minimal virtual devices | **Full host `/dev/*` exposure (disk mount escape risk)** |
+| **Seccomp / SELinux / AppArmor** | Enforced | Enforced | **Disabled (Unconfined)** |
+
+> **Conceptual Escape Mechanism (Eric Chiang's Breakout):** `--privileged` တွင် `CAP_SYS_ADMIN` (filesystem mount ခွင့်) နှင့် host `/dev/*` disk device nodes များ နှစ်ခုလုံး ရရှိနေသဖြင့် attacker သည် container အတွင်းမှနေ၍ host ၏ root disk device ကို mount လုပ်ကာ host filesystem တစ်ခုလုံးကို အလွယ်တကူ ဖတ်/ပြင်နိုင်သွားသည်။ *(Lab safety ဥပဒေအရ host disk devices များကို ဘယ်တော့မှ mount မစမ်းသပ်ရပါ။)*
+
+#### Docker-in-Docker (DinD) နှင့် Capability Shrink-Wrapping (`capable`)
+
+Docker က `--privileged` ကို မူလဖန်တီးခဲ့ရခြင်းမှာ CI/CD pipeline များတွင် container အတွင်း Docker daemon run ရန် (**Docker-in-Docker / DinD**) အတွက်ဖြစ်သည်။ ယနေ့ခေတ်တွင် CI image build အတွက် `--privileged` DinD မသုံးသင့်တော့ဘဲ **rootless Buildah / Podman** သို့မဟုတ် **rootless BuildKit** ကို အစားထိုးသုံးရမည်။
+
+အကယ်၍ workload တစ်ခုက capability တစ်ခုခု တကယ်လိုအပ်ပါက `--privileged` လုံးဝမဖွင့်ဘဲ **eBPF `capable`** (`libbpf-tools`) ဖြင့် kernel `cap_capable` requests များကို စောင့်ကြည့်ကာ လိုအပ်သော capability အတိအကျကိုသာ **shrink-wrap** (`--cap-drop=ALL --cap-add=<cap>`) လုပ်ပေးရမည်။
+
+#### Inline Commands: Capabilities စစ်ဆေးခြင်း နှင့် `--privileged` Audit
+
+```bash
+# 1. Capabilities အားလုံးဖြုတ်ပြီး CAP_NET_BIND_SERVICE တစ်ခုတည်းသာ ပေးထားသော bounding set စစ်ဆေးခြင်း
+#    --cap-drop=ALL = default capabilities 14 ခုလုံးကို အရင်ဖြုတ်ချခြင်း
+#    --cap-add=NET_BIND_SERVICE = low port bind အတွက် လိုအပ်သော capability တစ်ခုတည်း ပြန်ထည့်ခြင်း
+podman run --rm \
+  --cap-drop=ALL \
+  --cap-add=NET_BIND_SERVICE \
+  registry.access.redhat.com/ubi9/ubi-minimal:9.4 \
+  grep -E '^(CapEff|CapBnd):' /proc/self/status
+
+# 2. CapEff/CapBnd hex mask ကို လူဖတ်နိုင်သော capability အမည်များအဖြစ် capsh ဖြင့် ဘာသာပြန်ခြင်း
+capsh --decode=0000000000000400
+
+# 3. Running containers အားလုံးထဲတွင် --privileged=true သို့မဟုတ် CAP_SYS_ADMIN ပါနေသူများကို audit ရှာဖွေခြင်း
+podman ps -q | xargs -r podman inspect --format \
+  '{{.Name}} Privileged={{.HostConfig.Privileged}} CapAdd={{.HostConfig.CapAdd}} CapDrop={{.HostConfig.CapDrop}}'
+```
+
+**Expected Output:**
+
+```text
+CapEff:	0000000000000400
+CapBnd:	0000000000000400
+0x0000000000000400=cap_net_bind_service
+/payments-api Privileged=false CapAdd=[] CapDrop=[ALL]
+```
+
+> **Reading Hex Bitmasks:** `CapBnd: 0000000000000000` ဆိုလျှင် capability လုံးဝမရှိ (`--cap-drop=ALL`) ဖြစ်ပြီး၊ `0000000000000400` သည် bit 10 (`cap_net_bind_service`) တစ်ခုတည်းသာ ဖြစ်သည်။ အကယ်၍ `000001ffffffffff` ကဲ့သို့ bit အားလုံး 1 ဖြစ်နေပါက `--privileged` ပွင့်နေကြောင်း ချက်ချင်း သိနိုင်သည်။
+
+---
+
+### D.11.3 Mounting Sensitive Host Directories & Recursive Read-Only Traps (11.3) <SectionRef section="D.11" />
+
+Namespaces များသည် container အတွက် သီးခြားအခန်းတစ်ခန်း ဆောက်ပေးသော်လည်း `-v <host_path>:<container_path>` (bind mount) သည် ထိုအခန်းနံရံကို ဖောက်၍ **host ၏ အတွင်းခန်းများဆီ တိုက်ရိုက်တံခါးပေါက် ဖွင့်ပေးလိုက်ခြင်း** ဖြစ်သည်။ Application data directory သီးသန့်တစ်ခုကိုသာ ဖွင့်ပေးခြင်းသည် ပုံမှန်ဖြစ်သော်လည်း host system directories များကို mount လုပ်မိလျှင် container isolation သည် တစ်စက္ကန့်အတွင်း ပြိုလဲသွားမည်။
+
+#### အန္တရာယ်အကြီးဆုံး Host Bind Mounts များ
+
+| Host Path Mounted | Attack Impact (Container Root / Privileged ဖြစ်ပါက) | Safe Alternative |
+|---|---|---|
+| **`/` (Host Root)** | Host filesystem တစ်ခုလုံးကို ဖတ်/ပြင်နိုင်ပြီး SSH keys, cron, systemd မှတစ်ဆင့် ချက်ချင်း host takeover ဖြစ်နိုင်သည် | ဘယ်တော့မှ mount မလုပ်ရ |
+| **`/etc`** | Host `/etc/shadow`, `/etc/sudoers`, `/etc/crontab`, `/etc/systemd/system` များကို ပြင်ဆင်၍ root persistence ယူနိုင်သည် | Config files များကို scoped read-only ConfigMap / app config dir ဖြင့်သာ mount လုပ်ပါ |
+| **`/bin`, `/usr/bin`, `/usr/sbin`** | Host system binaries များပေါ် trojanized executable အစားထိုးရေးချနိုင်သည် | လုံးဝ mount မလုပ်ရ (binaries များကို image build တွင် ထည့်ပါ) |
+| **`/var/log` (Writable)** | Forensic audit logs များကို ဖျက်ဆီးနိုင်သည့်အပြင် **Kubernetes `/var/log` symlink escape** ဖြစ်စေသည် | Non-root + read-only log collector (သို့ host agent) ကိုသာ သုံးပါ |
+| **`/proc`, `/sys`, `/dev`** | Host kernel parameters, process environment secrets နှင့် raw devices များ ထိတွေ့ပေါက်ကြားနိုင်သည် | Runtime default masked `/proc`/`/sys` ကိုသာ သုံးပါ |
+
+#### Kubernetes `/var/log` Symlink Escape နှင့် `recursiveReadOnly` Trap
+
+*Container Security* Chapter 11 တွင် အထူးသတိပေးထားသော subtle host-mount traps ၂ ခု ရှိသည်-
+
+1. **Kubernetes `/var/log` Symlink Escape:**
+   Kubernetes node ပေါ်တွင် `kubectl logs` အလုပ်လုပ်ပုံမှာ container log files များကို `/var/log/pods/...` မှတစ်ဆင့် symlink ချိတ်၍ ဖတ်ခြင်းဖြစ်သည်။ အကယ်၍ root container တစ်ခုကို host `/var/log` (writable `hostPath`) mount ပေးထားမိပါက attacker သည် log file နေရာတွင် host `/etc/shadow` သို့မဟုတ် အခြား sensitive host file ကို ညွှန်သော **symlink** တစ်ခု ဖန်တီးလိုက်နိုင်သည်။ ထိုအခါ `kubectl logs` ခေါ်ခွင့်ရှိသူ မည်သူမဆို host filesystem ဖိုင်များကို ဖတ်သွားနိုင်မည်။
+   - **ကာကွယ်မှု:** Writable `hostPath` `/var/log` mounts ကို လုံးဝပိတ်ပြီး `runAsNonRoot: true` enforce လုပ်ပါ။
+
+2. **Read-Only Submount Trap (`recursiveReadOnly`):**
+   Host directory တစ်ခုကို `:ro` (`readOnly: true`) ဖြင့် mount လုပ်လိုက်ရုံဖြင့် အတွင်းရှိ subdirectories အားလုံး read-only ဖြစ်သွားမည်ဟု မယူဆပါနှင့်။ အကယ်၍ host ပေါ်ရှိ ထို directory အောက်တွင် **nested submount** တစ်ခု (ဥပမာ separate mountpoint) ရှိနေပါက traditional non-recursive read-only bind mount သည် top directory ကိုသာ read-only လုပ်ပြီး nested submount ကို **writable အတိုင်း ချန်ထားမိတတ်သည်**။
+   - **ကာကွယ်မှု:** Linux kernel 5.12+ (`MOUNT_ATTR_RDONLY`) နှင့် Kubernetes 1.30+ တွင် **<TermTooltip term="recursiveReadOnly" meaningMy="Volume mount တစ်ခုကို read-only သတ်မှတ်ရာတွင် parent directory သာမက အတွင်း၌ ရှိနေသော nested submounts များအားလုံးကိုပါ kernel အဆင့်မှ အပြည့်အဝ read-only ဖြစ်စေသော mount option" sectionRef="D.11" />** (`recursiveReadOnly: Enabled`) ကို ဖွင့်ထားရမည်။ Modern Docker သည် recursive read-only ကို default ကြိုးစားအသုံးပြုသည်။
+   - ထို့အပြင် **Non-Root Defense in Depth:** ဤ host system directories အများစုသည် `root:root` owned ဖြစ်သဖြင့် container ကို non-root (`UID 10001`) နှင့် SELinux `:Z` (Rocky Linux 9/10) ဖြင့် run ထားပါက standard Linux DAC + MAC permissions က ထပ်ဆင့်ကာကွယ်ပေးသည်။
+
+#### Inline Commands: Sensitive Host Bind Mounts စစ်ဆေးခြင်း နှင့် Safe Scoped Mount
+
+```bash
+# 1. Container specs ထဲတွင် အန္တရာယ်ရှိသော host paths (/, /etc, /usr, /bin, /var/log, /proc, /sys) ပါမပါ စစ်ဆေးခြင်း
+podman ps -q | xargs -r podman inspect --format '{{.Name}} Binds={{json .HostConfig.Binds}}'
+
+# 2. Safe scoped data mount ဥပမာ (Rocky Linux 9/10 SELinux Enforcing):
+#    :ro = read-only mount
+#    :Z  = private SELinux MCS label relabeling (ဤ container တစ်ခုတည်းသာ ဖတ်ခွင့်ရသည်)
+mkdir -p /var/tmp/lt_docker_d11_demo_cfg && echo "env=prod" > /var/tmp/lt_docker_d11_demo_cfg/app.conf
+podman run --rm \
+  --user 10001:10001 \
+  --read-only \
+  -v /var/tmp/lt_docker_d11_demo_cfg:/etc/myapp:ro,Z \
+  registry.access.redhat.com/ubi9/ubi-minimal:9.4 \
+  sh -c 'cat /etc/myapp/app.conf && (touch /etc/myapp/test 2>&1 || echo "WRITE_BLOCKED_OK")'
+rm -rf /var/tmp/lt_docker_d11_demo_cfg
+```
+
+**Expected Output:**
+
+```text
+env=prod
+touch: cannot touch '/etc/myapp/test': Read-only file system
+WRITE_BLOCKED_OK
+```
+
+> **Flag မှတ်ချက်:** `:ro,Z` ကို **သီးသန့် application config directory** (`/var/tmp/...` သို့ `/srv/myapp/conf`) ပေါ်တွင်သာ သုံးရမည်။ Host system directory (`/etc`, `/usr`) ပေါ်တွင် `:Z` လုံးဝမသုံးရပါ—host SELinux labels များ ပျက်စီးသွားနိုင်သောကြောင့် ဖြစ်သည်။
+
+---
+
+### D.11.4 Mounting the Docker Socket (`/var/run/docker.sock`) & Daemon Root Equivalence (11.4) <SectionRef section="D.11" />
+
+`/var/run/docker.sock` ကို container တစ်ခုထဲ mount ပေးလိုက်ခြင်းသည် **အပြင်မှ လာသော ကန်ထရိုက်တာတစ်ဦးကို လုံခြုံရေးမှူးချုပ်၏ တိုက်ရိုက် intercom ဖုန်း ပေးထားလိုက်ခြင်း** နှင့် တူသည်။ ထိုဖုန်းမှ ဘယ်အမိန့်ပဲ ပို့ပို့ လုံခြုံရေးမှူးချုပ် (`dockerd` root daemon) က ဘယ်သူလဲ ပြန်မစစ်ဘဲ ချက်ချင်း အကောင်အထည်ဖော်ပေးမည်။
+
+#### ဘာကြောင့် `/var/run/docker.sock` Write Access = Full Host Root ဖြစ်သနည်း?
+
+Docker architecture တွင် `docker` CLI သည် HTTP/JSON REST API requests များကို **<TermTooltip term="Docker Socket (/var/run/docker.sock)" meaningMy="Docker CLI နှင့် root အဖြစ် run နေသော dockerd daemon ကြား ဆက်သွယ်ပေးသည့် Unix domain socket — ၎င်းသို့ write ခွင့်ရှိသူတိုင်းသည် host ပေါ်တွင် privileged/root container အသစ် ဖန်တီးနိုင်၍ host root နှင့် အတူတူဖြစ်သည်" sectionRef="D.11" />** မှတစ်ဆင့် root-owned `dockerd` ထံ ပို့ပေးသည်။
+
+Container တစ်ခုသည် non-root ဖြစ်နေစေကာမူ၊ `--privileged` မပါစေကာမူ၊ `/var/run/docker.sock` ကို write လုပ်ခွင့် ရသွားသည်နှင့်-
+1. ထို socket မှတစ်ဆင့် `dockerd` ထံ API call တစ်ခု ပို့၍ container အသစ်တစ်ခု ဖန်တီးခိုင်းနိုင်သည်။
+2. ထို container အသစ်ကို `User: root` + `Binds: ["/:/host"]` ဖြင့် run ခိုင်းလိုက်ရုံဖြင့် မူလ container ၏ isolation (capabilities, seccomp, read-only rootfs) အားလုံးကို **ဘေးဖယ်ကျော်လွှားကာ host root တိုက်ရိုက်ရရှိသွားမည်**။
+3. တူညီသော အန္တရာယ်သည် rootful `containerd.sock`, `crio.sock`, နှင့် rootful `/run/podman/podman.sock` တို့တွင်လည်း အကျုံးဝင်သည်။
+
+#### CI/CD (Jenkins / GitLab Runner) ၏ နာမည်ကြီး "Soft Underbelly"
+
+*Container Security* Chapter 11 တွင် ဥပမာပေးထားသည့်အတိုင်း team များသည် Jenkins သို့မဟုတ် GitLab Runner container များက Docker image build လုပ်နိုင်ရန် `-v /var/run/docker.sock:/var/run/docker.sock` ဟု mount လုပ်လေ့ရှိကြသည်။
+- **အန္တရာယ်:** ထို CI runner သည် production cluster node ပေါ်တွင် run နေပါက Git repo ထဲရှိ `Jenkinsfile` သို့မဟုတ် `.gitlab-ci.yml` ကို PR တင်ပြင်ဆင်နိုင်သူ (သို့မဟုတ် compromised build dependency) တစ်ဦးသည် socket မှတစ်ဆင့် **production cluster node တစ်ခုလုံး၏ root access** ကို သိမ်းပိုက်သွားနိုင်သည်။
+- **Modern Production ဖြေရှင်းနည်းများ (Rocky Linux 9/10 & Cloud Native):**
+  1. **Rootless Podman / Buildah:** Daemon မလိုဘဲ (root socket လုံးဝမရှိဘဲ) unprivileged user namespace အတွင်း OCI images များကို တိုက်ရိုက် build လုပ်ခြင်း။
+  2. **Rootless BuildKit (`buildkitd --oci-worker-rootless`):** Docker socket နှင့် `--privileged` မလိုဘဲ isolated container build လုပ်ခြင်း။
+  3. **Ephemeral Dedicated Build Nodes/VMs:** CI build workloads များကို production runtime cluster နှင့် လုံးဝခွဲထုတ်ထားသော သီးခြား ephemeral VMs ပေါ်တွင်သာ run ခြင်း။
+
+#### Inline Commands: Container Runtime Socket Exposure Audit စစ်ဆေးခြင်း
+
+```bash
+# 1. Host ပေါ်တွင် Docker/Podman socket ownership နှင့် permissions စစ်ဆေးခြင်း
+ls -la /var/run/docker.sock /run/podman/podman.sock "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" 2>/dev/null || true
+
+# 2. docker group ထဲတွင် မည်သူများ ပါဝင်နေသလဲ စစ်ဆေးခြင်း (docker group member = host root equivalent)
+getent group docker || echo "No rootful docker group on this Rocky/Podman host"
+
+# 3. Compose သို့မဟုတ် inspect JSON များထဲတွင် runtime socket mount ပါမပါ static audit စစ်ဆေးခြင်း
+grep -rnE '(docker\.sock|containerd\.sock|crio\.sock|/run/podman/podman\.sock)' compose.yaml k8s/ 2>/dev/null || echo "NO_RUNTIME_SOCKET_MOUNT"
+```
+
+**Expected Output (Hardened Rocky Linux 9/10 Rootless Podman Host):**
+
+```text
+srw-------. 1 devops devops 0 Dec 23 00:30 /run/user/1000/podman/podman.sock
+No rootful docker group on this Rocky/Podman host
+NO_RUNTIME_SOCKET_MOUNT
+```
+
+> **Security Insight:** Rootless Podman socket (`/run/user/1000/podman/podman.sock`) သည် `srw-------` (`0600`) ဖြင့် `devops` user တစ်ဦးတည်းသာ ပိုင်ပြီး root daemon မဟုတ်သဖြင့် host root escalation vector မဖြစ်စေပါ—သို့သော်လည်း application container များထဲသို့ မည်သည့် runtime socket ကိုမျှ မလိုအပ်ဘဲ mount မလုပ်သင့်ပါ။
+
+---
+
+### D.11.5 Sharing Host Namespaces (`--pid=host`, `--net=host`, `--ipc=host`) (11.5) <SectionRef section="D.11" />
+
+Chapter 4 တွင် Linux namespaces များက container တစ်ခုချင်းစီကို သီးခြား process tree, network stack, နှင့် IPC memory ပေးထားကြောင်း လေ့လာခဲ့သည်။ သို့သော် runtime flag တစ်ခုတည်းဖြင့် ထိုနံရံများကို ဖြုတ်ချပြီး **container ကို host ၏ namespace ထဲ တိုက်ရိုက်ထည့်ပေးနိုင်သည်**။
+
+#### 1. `--pid=host` (Host PID Namespace Sharing — CIS 5.15)
+
+Host ပေါ်မှကြည့်လျှင် container processes များအားလုံးကို မြင်ရသကဲ့သို့၊ container တစ်ခုကို `--pid=host` ပေးလိုက်လျှင် ထို container သည် **host processes များသာမက တူညီသော host ပေါ်ရှိ အခြား sibling containers အားလုံး၏ processes များကိုပါ မြင်တွေ့ထိန်းချုပ်နိုင်သွားသည်**။
+- *Container Security* Chapter 11 ၏ ဥပမာအတိုင်း `sleep` container ကို တစ်ဖက်တွင် run ထားပြီး နောက် container တစ်ခုကို `--pid=host` ဖြင့် ဖွင့်ကာ `ps | grep sleep` ကြည့်လျှင် sibling container ၏ PID ကို တိုက်ရိုက်မြင်ရပြီး `kill -9 <pid>` ဖြင့် **တစ်ဖက် container ကို သတ်ပစ်နိုင်သည်**။
+- ပိုဆိုးသည်မှာ `--pid=host` ကို root UID 0 သို့မဟုတ် `CAP_SYS_PTRACE` နှင့် တွဲမိပါက `/proc/<sibling_pid>/environ` မှ အခြား container များ၏ environment secrets များကို ခိုးဖတ်နိုင်ပြီး `nsenter` ဖြင့် host namespaces များထဲသို့ပင် ဝင်ရောက်နိုင်သည်။
+
+#### 2. `--net=host` (Host Network Namespace Sharing — CIS 5.9)
+
+`--net=host` ဖွင့်ထားသော container သည် သီးခြား `veth`/bridge network isolation နှင့် Kubernetes NetworkPolicies များကို ကျော်ဖြတ်ကာ **host ၏ network interfaces အားလုံးကို တိုက်ရိုက်မျှသုံးသည်**။
+- Host ၏ `127.0.0.1` loopback ပေါ်တွင်သာ နားထောင်ထားသော sensitive internal admin services (ဥပမာ kubelet, etcd, metrics/admin ports) များကို container အတွင်းမှ တိုက်ရိုက်ချိတ်ဆက်နိုင်သွားသည်။
+- `CAP_NET_RAW` ပါရှိနေပါက host ပေါ်ဖြတ်သန်းသော အခြား containers များ၏ plaintext network traffic ကိုပါ sniff လုပ်နိုင်သည်။
+
+#### 3. `--ipc=host` (CIS 5.16) နှင့် `--uts=host` (CIS 5.17)
+
+- **`--ipc=host`:** Host နှင့် အခြား containers များ၏ System V IPC queues နှင့် POSIX shared memory (`/dev/shm`) ကို မျှသုံးသဖြင့် shared memory အတွင်းရှိ sensitive data များကို ခိုးဖတ်/ပြင်ဆင်နိုင်သည်။
+- **`--uts=host`:** Host ၏ hostname နှင့် NIS domain name ကို မျှသုံးပြီး `CAP_SYS_ADMIN` ရှိပါက host hostname ကို ပြောင်းပစ်နိုင်သည်။
+
+#### Inline Commands: Host Namespace Isolation နှင့် Namespace Inode စစ်ဆေးခြင်း
+
+```bash
+# 1. Running container များတွင် host namespace sharing ပါမပါ CIS 5.9 / 5.15 / 5.16 / 5.17 စစ်ဆေးခြင်း
+podman ps -q | xargs -r podman inspect --format \
+  '{{.Name}} PidMode={{.HostConfig.PidMode}} NetworkMode={{.HostConfig.NetworkMode}} IpcMode={{.HostConfig.IpcMode}} UTSMode={{.HostConfig.UTSMode}}'
+
+# 2. Host ၏ PID namespace inode နှင့် Isolated container ၏ PID namespace inode မတူကြောင်း သက်သေပြခြင်း
+HOST_PID_NS=$(readlink /proc/self/ns/pid)
+CONT_PID_NS=$(podman run --rm registry.access.redhat.com/ubi9/ubi-minimal:9.4 readlink /proc/self/ns/pid)
+echo "host=$HOST_PID_NS  container=$CONT_PID_NS"
+test "$HOST_PID_NS" != "$CONT_PID_NS" && echo "PID_ISOLATED_OK"
+```
+
+**Expected Output:**
+
+```text
+/payments-api PidMode= NetworkMode=slirp4netns IpcMode=private UTSMode=
+host=pid:[4026531836]  container=pid:[4026532491]
+PID_ISOLATED_OK
+```
+
+> **Audit Rule:** Production application container များတွင် `PidMode`, `IpcMode`, `UTSMode` တို့သည် `host` **လုံးဝမဖြစ်ရဘဲ** empty (သို့ `private`), နှင့် `NetworkMode` သည် custom isolated bridge / `pasta` / `slirp4netns` (မဟုတ်ဘဲ `host` လုံးဝမဟုတ်) ဖြစ်နေရမည်။
+
+---
+
+### D.11.6 Legitimate Isolation Sharing: Sidecar Containers, Sidecarless eBPF & Debug Containers (11.6) <SectionRef section="D.11" />
+
+Namespace မျှဝေခြင်းတိုင်းသည် အမှားမဟုတ်ပါ။ တစ်ခါတစ်ရံတွင် application container နှင့် **တိကျစွာ သတ်မှတ်ထားသော helper container တစ်ခုကြား** namespace မျှဝေခြင်း (host နှင့် မျှဝေခြင်း မဟုတ်!) သည် cloud-native architecture ၏ အဓိက design pattern ဖြစ်သည်။
+
+#### 1. Sidecar Containers — ဘာကြောင့် သုံးသနည်း?
+
+Microservice အဖွဲ့များသည် Go, Python, Java, Node.js စသဖြင့် programming language မျိုးစုံဖြင့် apps များ ရေးကြသည်။ ထို apps အားလုံးတွင် mutual TLS (mTLS), tracing, logging, သို့မဟုတ် runtime policy enforcement ထည့်ချင်သောအခါ language တိုင်းအတွက် library အသစ်ရေးနေမည့်အစား **<TermTooltip term="Sidecar Container" meaningMy="Application container နှင့် သီးသန့် namespaces (အများအားဖြင့် Network namespace နှင့် shared volume) ကို ရည်ရွယ်ချက်ရှိရှိ မျှဝေ၍ mTLS, logging, tracing သို့မဟုတ် security enforcement တာဝန်ကို ခွဲယူပေးသော တွဲဖက် container" sectionRef="D.11" />** တစ်ခုအဖြစ် containerize လုပ်၍ တွဲဖက် deploy လုပ်နိုင်သည်—ထို့အပြင် source code မပြင်နိုင်သော third-party app images များကိုပါ instrument လုပ်နိုင်သည်။
+
+- **Service Mesh Sidecars (Istio/Envoy, Linkerd):** Application container ၏ network namespace ကို မျှယူ၍ outbound/inbound traffic အားလုံးကို အလိုအလျောက် mTLS encrypt လုပ်ပေးသည်။
+- **Observability Sidecars (OpenTelemetry Collector, Fluent Bit, Prometheus Exporter):** Shared emptyDir volume သို့မဟုတ် localhost port မှ logs/metrics/traces များကို စုစည်းပို့ဆောင်ပေးသည်။
+- **Security Sidecars:** Serverless environments (ဥပမာ AWS Fargate) တွင် host kernel access မရသည့်အခါ application container ၏ executables နှင့် network connections များကို စောင့်ကြည့်ကန့်သတ်ပေးသည်။
+
+**Deploying Sidecars Across Platforms:**
+- **Kubernetes:** Pod တစ်ခုအတွင်း containers များစွာ ထည့်၍ Network namespace + volumes ကို native မျှဝေသည်။ Istio/Linkerd/Vault တို့သည် `MutatingAdmissionWebhook` ဖြင့် pod creation request ကို ကြားဖြတ်ကာ sidecar definition ကို အလိုအလျောက် ထည့်သွင်းပေးသည်။
+- **AWS ECS / Fargate:** Task Definition တစ်ခုအတွင်း multiple containers များဖြင့် network namespace + storage volumes ကို မျှဝေသည်။
+- **Docker Compose / Podman Pods:** Native sidecar concept မရှိသော်လည်း Compose တွင် `network_mode: "service:app"` (သို့ `podman pod create`) ဖြင့် app container ၏ network namespace ကိုသာ scoped မျှဝေနိုင်သည်။
+
+#### 2. Sidecar Limitations နှင့် Sidecarless eBPF သို့ ကူးပြောင်းမှု
+
+Sidecar pattern သည် အသုံးဝင်သော်လည်း production scale တွင် အားနည်းချက် ၃ ခု ရှိသည်-
+1. **Resource Overhead:** Application container တိုင်းတွင် sidecar တစ်ခုစီ ထပ်တိုးရ၍ CPU/RAM နှစ်ဆနီးပါး ကုန်ကျပြီး sidecar တိုင်းက routing tables/configs များကို ကိုယ်ပိုင် copy သိမ်းထားရသည်။
+2. **Tightly Coupled Lifecycle:** Sidecar တွင် security patch/upgrade လုပ်လိုတိုင်း တွဲဖက်ထားသော workload container ပါ restart ဖြစ်ရသည်။
+3. **Startup/Shutdown Race Conditions:** Sidecar proxy မတက်သေးမီ application container က network ခေါ်မိ၍ fail ဖြစ်ခြင်း သို့မဟုတ် job ပြီးသွားသော်လည်း sidecar မပိတ်၍ pod hang နေခြင်း (Kubernetes 1.29+ native sidecar initContainers ဖြင့် တစ်စိတ်တစ်ပိုင်း ဖြေရှင်းထားသည်)။
+
+ဤကန့်သတ်ချက်များကြောင့် ခေတ်သစ် cloud-native infrastructure များ (Cilium Ambient/eBPF, Tetragon, Falco) သည် **Sidecarless eBPF model**—node kernel အဆင့်မှ container အားလုံးကို sidecar မလိုဘဲ စောင့်ကြည့်/encrypt လုပ်သော ပုံစံ—သို့ ကူးပြောင်းနေကြသည် (Chapter 15 တွင် အသေးစိတ် လေ့လာမည်)။
+
+#### 3. Debug Containers (`kubectl debug`) နှင့် High-Risk Controls
+
+Minimal/Distroless production images များတွင် `sh`, `curl`, `ss` တို့ မပါဝင်သောအခါ incident troubleshoot လုပ်ရန် Kubernetes သည် **<TermTooltip term="Ephemeral Debug Container" meaningMy="Running pod တစ်ခုထဲသို့ kubectl debug ဖြင့် ယာယီပူးတွဲချိတ်ဆက်၍ target container ၏ process/network namespace ကို troubleshoot လုပ်နိုင်သော container — arbitrary code execution risk မြင့်မား၍ RBAC နှင့် audit logging ဖြင့် တင်းကျပ်စွာ ကန့်သတ်ရသည်" sectionRef="D.11" />** (`kubectl debug`) ကို ပေးထားသည်။
+- **အန္တရာယ်:** Debug container သည် running production pod ထဲတွင် **arbitrary code execution** လုပ်နိုင်သော တရားဝင် backdoor လမ်းကြောင်းဖြစ်ပြီး attacker သို့မဟုတ် compromised dev account က အလွယ်တကူ အလွဲသုံးစားလုပ်နိုင်သည်။
+- **Mandatory Controls:**
+  1. Production cluster တွင် `pods/ephemeralcontainers` RBAC permission ကို break-glass SRE role တစ်ခုတည်းသာ ပေးပါ (all-developers ကို လုံးဝပိတ်ပါ)။
+  2. Kubernetes Audit Policy တွင် `ephemeralcontainers` creation events အားလုံးကို `RequestResponse` level ဖြင့် SIEM သို့ ချက်ချင်း log ပို့ပါ။
+  3. Debug container များကို `--profile=restricted` (non-root, no `--privileged`) ဖြင့်သာ ခွင့်ပြုပြီး သတ်မှတ် TTL (ဥပမာ 30–60 မိနစ်) ပြည့်လျှင် automated cleanup controller ဖြင့် ဖျက်သိမ်းပါ။
+
+#### Inline Commands: Scoped Sidecar Network Sharing vs Host Sharing
+
+```yaml
+# compose.sidecar.yaml — App နှင့် Observability Sidecar ကြား Network Namespace ကိုသာ Scoped မျှဝေခြင်း
+services:
+  app:
+    image: registry.example.internal/payments-api@sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+    user: "10001:10001"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:8080:8080"   # Loopback-only bind (never 0.0.0.0)
+  metrics-sidecar:
+    image: registry.example.internal/otel-sidecar@sha256:11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff
+    network_mode: "service:app" # App ၏ netns ကိုသာ မျှသုံးသည် — host netns မဟုတ်!
+    user: "10002:10002"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+```
+
+```bash
+# Kubernetes cluster တွင် ephemeral debug container ခွင့်ပြုချက်ရှိမရှိ RBAC ကြိုစစ်ခြင်း
+kubectl auth can-i update pods/ephemeralcontainers --namespace prod
+```
+
+**Expected Output (Standard Developer Account in Hardened Prod):**
+
+```text
+no
+```
+
+> **Verification Goal:** ပုံမှန် developer account များအတွက် `kubectl auth can-i update pods/ephemeralcontainers -n prod` သည် **`no`** ဖြစ်နေရမည်။ Break-glass incident response တွင်သာ time-bound JIT elevation + full audit logging ဖြင့် ခွင့်ပြုရမည်။
+
+---
+
+### D.11.7 Breaking Isolation Security & Pitfalls (CIS Docker Benchmark Hardening & Audit) <SectionRef section="D.11" />
+
+Multitenant clusters နှင့် production nodes များတွင် **Kubernetes Namespace** သို့မဟုတ် **RBAC** သည် logical boundary သာဖြစ်ပြီး `--privileged` သို့မဟုတ် `/var/run/docker.sock` ပါသော container တစ်ခုတည်းက တူညီသော host ပေါ်ရှိ အခြား namespaces များမှ containers အားလုံးကို သိမ်းပိုက်သွားနိုင်သည်။ ထို့ကြောင့် အောက်ပါ အဖြစ်အများဆုံး isolation-breaking pitfalls ၄ ခုကို **<TermTooltip term="CIS Docker Benchmark" meaningMy="Center for Internet Security မှ ထုတ်ပြန်ထားသော Docker/Container host, daemon, image နှင့် runtime hardening စစ်ဆေးချက်စံနှုန်း (ဥပမာ 4.1 non-root, 5.3 caps, 5.4 no privileged, 5.9/5.15/5.16 no host ns, 5.25 no-new-privileges, 5.31 no docker.sock)" sectionRef="D.11" />** စံနှုန်းဖြင့် fail-closed ပိတ်ဆို့ရမည်-
+
+<Warning title="Pitfall 1: Using --privileged or CAP_SYS_ADMIN to 'Fix' Permission Errors (CIS 5.3 / 5.4)">
+Container တစ်ခု mount သို့မဟုတ် network error တက်သောအခါ အမြန်ပြေလည်အောင် `--privileged` သို့မဟုတ် `CAP_SYS_ADMIN` ထည့်လိုက်ခြင်းသည် container isolation တစ်ခုလုံး (41+ caps, host `/dev/*`, seccomp/SELinux) ကို ဖြုတ်ချပစ်လိုက်ခြင်းဖြစ်ပြီး single-step host escape ဖြစ်စေသည်။
+</Warning>
+
+- **Secure Default Fix:** `--privileged` ကို CI policy gate နှင့် Admission Control (Pod Security Standards `restricted`) တွင် အပြီးပိတ်ပါ။ `--cap-drop=ALL` ကို default ထားပြီး `capable` ဖြင့် စစ်ထုတ်ထားသော minimal capability (ဥပမာ `NET_BIND_SERVICE`) ကိုသာ `cap_add` လုပ်ပါ။
+- **Negative Verification Test:** `Privileged: true` သို့မဟုတ် `CapAdd: ["SYS_ADMIN"]` ပါသော test spec ကို သင့် CIS audit script ပေါ် run ကြည့်၍ exit code `1` (`CIS_FAIL`) ဖြင့် **တကယ် block ဖြစ်ကြောင်း** စစ်ဆေးပါ။
+
+<Warning title="Pitfall 2: Mounting /var/run/docker.sock or Sensitive Host Paths (/, /etc, /var/log) (CIS 5.12 / 5.31)">
+CI/CD runner သို့မဟုတ် monitoring container ထဲသို့ `/var/run/docker.sock` mount လုပ်ခြင်းသည် host root ပေးလိုက်ခြင်းနှင့် အတူတူဖြစ်ပြီး၊ writable `/var/log` သို့မဟုတ် `/etc` mount များသည် symlink log escape နှင့် host credential/systemd tampering ဖြစ်စေသည်။
+</Warning>
+
+- **Secure Default Fix:** Image builds များအတွက် rootless Podman/Buildah သို့မဟုတ် rootless BuildKit ကို သုံးပါ။ Application containers တွင် runtime sockets နှင့် host system path mounts များကို လုံးဝပိတ်ပြီး၊ read-only mounts များတွင် `recursiveReadOnly: Enabled` နှင့် non-root user ကို တွဲသုံးပါ။
+- **Negative Verification Test:** Compose/OCI spec ထဲတွင် `/var/run/docker.sock` သို့မဟုတ် `/etc:/host-etc` ထည့်စမ်းကြည့်၍ policy audit က reject လုပ်ကြောင်း အတည်ပြုပါ။
+
+<Warning title="Pitfall 3: Running as Default Root (UID 0) Without no-new-privileges or Rootless UserNS (CIS 4.1 / 5.25)">
+`--privileged` မပါသော်လည်း image တွင် `USER` မပါခြင်း (သို့မဟုတ် `no-new-privileges` မဖွင့်ထားဘဲ image ထဲ SUID binary ကျန်နေခြင်း) သည် container escape တစ်ခုခု ဖြစ်ပွားသည်နှင့် host root takeover ဖြစ်သွားစေသည်။
+</Warning>
+
+- **Secure Default Fix:** Dockerfile တိုင်းတွင် explicit non-root `USER 10001:10001` ထည့်ပြီး runtime တွင် `--security-opt=no-new-privileges:true` (`allowPrivilegeEscalation: false`) နှင့် rootless Podman/Docker user namespaces ကို enforce လုပ်ပါ။
+- **Negative Verification Test:** Running container အတွင်း `id -u` သည် `0` မဟုတ်ကြောင်းနှင့် `grep ^NoNewPrivs /proc/self/status` သည် `NoNewPrivs: 1` ဖြစ်ကြောင်း စစ်ဆေးပါ။
+
+<Warning title="Pitfall 4: Sharing Host Namespaces (--pid=host, --net=host, --ipc=host) & Unrestricted kubectl debug (CIS 5.9 / 5.15 / 5.16)">
+`--pid=host` သည် sibling containers များကို `kill`/inspect လုပ်ခွင့်ပေးပြီး `--net=host` သည် host loopback admin services များကို ဖွင့်ပေးသည်။ ထို့အပြင် unrestricted `kubectl debug` သည် production pods ထဲ arbitrary code execution backdoor ဖွင့်ပေးသလို ဖြစ်နေသည်။
+</Warning>
+
+- **Secure Default Fix:** Application workloads များတွင် `hostPID`, `hostNetwork`, `hostIPC` အားလုံးကို `false` ပိတ်ထားပါ။ Namespace sharing လိုအပ်ပါက scoped sidecar (`network_mode: "service:app"`) ကိုသာ သုံးပြီး `pods/ephemeralcontainers` RBAC ကို break-glass SRE + audit logging + TTL ဖြင့်သာ ကန့်သတ်ပါ။
+
+#### Inline Hardening Audit Command (CIS Isolation Spec Check — Negative & Positive Pattern)
+
+```bash
+# Isolated sandbox spec ဖိုင်တစ်ခုပေါ်တွင် CIS Docker Benchmark isolation controls 6 ချက်ကို Python ဖြင့် fail-closed စစ်ဆေးခြင်း
+python3 - <<'PY'
+import json, sys
+
+spec = {
+    "Config": {"User": "10001:10001"},
+    "HostConfig": {
+        "Privileged": False,
+        "ReadonlyRootfs": True,
+        "CapDrop": ["ALL"],
+        "CapAdd": [],
+        "SecurityOpt": ["no-new-privileges:true"],
+        "Binds": ["/srv/app/config:/etc/app:ro"],
+        "PidMode": "",
+        "NetworkMode": "app_net",
+        "IpcMode": "private",
+    },
+}
+
+hc = spec["HostConfig"]
+bad_prefixes = ("/var/run/docker.sock", "/run/podman/podman.sock", "/etc", "/bin", "/usr", "/var/log", "/proc", "/sys", "/dev")
+violations = []
+if spec["Config"].get("User") in ("", "0", "0:0", "root"): violations.append("CIS_4.1_ROOT_USER")
+if hc.get("Privileged"): violations.append("CIS_5.4_PRIVILEGED")
+if "ALL" not in hc.get("CapDrop", []) or set(hc.get("CapAdd", [])) & {"SYS_ADMIN", "SYS_MODULE", "SYS_PTRACE", "ALL"}:
+    violations.append("CIS_5.3_DANGEROUS_CAPS")
+if "no-new-privileges:true" not in hc.get("SecurityOpt", []): violations.append("CIS_5.25_NO_NEW_PRIVS")
+if hc.get("PidMode") == "host" or hc.get("NetworkMode") == "host" or hc.get("IpcMode") == "host":
+    violations.append("CIS_5.9_5.15_5.16_HOST_NS")
+for b in hc.get("Binds", []):
+    src = b.split(":")[0]
+    if src == "/" or any(src == p or src.startswith(p + "/") for p in bad_prefixes):
+        violations.append(f"CIS_5.31_SENSITIVE_BIND({src})")
+
+if violations:
+    print("CIS_AUDIT_FAIL=" + ",".join(violations))
+    sys.exit(1)
+print("CIS_AUDIT_PASS=ALL_ISOLATION_CONTROLS_OK")
+PY
+```
+
+**Expected Output:**
+
+```text
+CIS_AUDIT_PASS=ALL_ISOLATION_CONTROLS_OK
+```
+
+---
+
+## Module D.11 Summary (What to Keep)
+
+- **Default Root, SUID & Rootless (11.1):** Docker container များသည် default အားဖြင့် host root (`UID 0`) ဖြင့် run ပြီး `docker` group သည် host root နှင့် အတူတူဖြစ်သည်။ Non-root `USER`/`--user`, `--security-opt=no-new-privileges:true` (SUID `bash -p` escalation ပိတ်ရန်), unprivileged images (`nginx-unprivileged`, Distroless), `net.ipv4.ip_unprivileged_port_start=0`, နှင့် rootless Podman/Docker တို့ကို အမြဲသုံးပါ။
+- **`--privileged` & Capabilities (11.2):** `--privileged` သည် root ဖြစ်ရုံမက Linux capabilities 41+ (`CAP_SYS_ADMIN`, `CAP_SYS_MODULE`, `CAP_BPF`), host `/dev/*` devices နှင့် seccomp/SELinux disable အားလုံးကို ဖွင့်ပေးသည်။ eBPF `capable` ဖြင့် လိုအပ်ချက်ကို တိုင်းတာပြီး `--cap-drop=ALL --cap-add=<minimal>` ဖြင့်သာ shrink-wrap လုပ်ပါ။
+- **Sensitive Host Mounts & `recursiveReadOnly` (11.3):** `/`, `/etc`, `/usr/bin`, writable `/var/log` (Kubernetes symlink log escape) များကို ဘယ်တော့မှ bind mount မလုပ်ရ။ Nested submounts များအတွက် `recursiveReadOnly: Enabled` နှင့် non-root DAC + Rocky SELinux `:Z` ကို တွဲဖက်သုံးပါ။
+- **Docker Socket (`/var/run/docker.sock`) (11.4):** Socket write access သည် `dockerd` မှတစ်ဆင့် host root ရယူနိုင်သဖြင့် production CI/CD containers တွင် ဘယ်တော့မှ mount မလုပ်ဘဲ rootless Podman/Buildah သို့မဟုတ် rootless BuildKit ကို သုံးပါ။
+- **Host Namespaces, Sidecars & Debug Containers (11.5–11.6):** `--pid=host`, `--net=host`, `--ipc=host` တို့ကို ပိတ်ထားပြီး legitimate offloading အတွက် scoped sidecars (`network_mode: "service:app"`) သို့မဟုတ် sidecarless eBPF ကို သုံးပါ။ `kubectl debug` ephemeral containers ကို break-glass RBAC, full audit logging နှင့် TTL cleanup ဖြင့် တင်းကျပ်စွာ ထိန်းချုပ်ပါ။

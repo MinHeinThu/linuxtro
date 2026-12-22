@@ -14,6 +14,9 @@ const DockerCh05 = lazy(() => import("./docker-book/m05/content.mdx"));
 const DockerCh06 = lazy(() => import("./docker-book/m06/content.mdx"));
 const DockerCh07 = lazy(() => import("./docker-book/m07/content.mdx"));
 const DockerCh08 = lazy(() => import("./docker-book/m08/content.mdx"));
+const DockerCh09 = lazy(() => import("./docker-book/m09/content.mdx"));
+const DockerCh10 = lazy(() => import("./docker-book/m10/content.mdx"));
+const DockerCh11 = lazy(() => import("./docker-book/m11/content.mdx"));
 
 import m00Meta from "./docker-book/m00/meta.json";
 import m01Meta from "./docker-book/m01/meta.json";
@@ -24,6 +27,9 @@ import m05Meta from "./docker-book/m05/meta.json";
 import m06Meta from "./docker-book/m06/meta.json";
 import m07Meta from "./docker-book/m07/meta.json";
 import m08Meta from "./docker-book/m08/meta.json";
+import m09Meta from "./docker-book/m09/meta.json";
+import m10Meta from "./docker-book/m10/meta.json";
+import m11Meta from "./docker-book/m11/meta.json";
 
 import m00Labs from "./docker-book/m00/labs.json";
 import m01Labs from "./docker-book/m01/labs.json";
@@ -34,6 +40,9 @@ import m05Labs from "./docker-book/m05/labs.json";
 import m06Labs from "./docker-book/m06/labs.json";
 import m07Labs from "./docker-book/m07/labs.json";
 import m08Labs from "./docker-book/m08/labs.json";
+import m09Labs from "./docker-book/m09/labs.json";
+import m10Labs from "./docker-book/m10/labs.json";
+import m11Labs from "./docker-book/m11/labs.json";
 
 import m00Quiz from "./docker-book/m00/quiz.json";
 import m01Quiz from "./docker-book/m01/quiz.json";
@@ -44,6 +53,9 @@ import m05Quiz from "./docker-book/m05/quiz.json";
 import m06Quiz from "./docker-book/m06/quiz.json";
 import m07Quiz from "./docker-book/m07/quiz.json";
 import m08Quiz from "./docker-book/m08/quiz.json";
+import m09Quiz from "./docker-book/m09/quiz.json";
+import m10Quiz from "./docker-book/m10/quiz.json";
+import m11Quiz from "./docker-book/m11/quiz.json";
 
 import m00Traces from "./docker-book/m00/traces.json";
 import m01Traces from "./docker-book/m01/traces.json";
@@ -54,6 +66,9 @@ import m05Traces from "./docker-book/m05/traces.json";
 import m06Traces from "./docker-book/m06/traces.json";
 import m07Traces from "./docker-book/m07/traces.json";
 import m08Traces from "./docker-book/m08/traces.json";
+import m09Traces from "./docker-book/m09/traces.json";
+import m10Traces from "./docker-book/m10/traces.json";
+import m11Traces from "./docker-book/m11/traces.json";
 
 import multiStageSteps from "./docker-book/m02/diagram-steps.json";
 import netVolSteps from "./docker-book/m03/diagram-steps.json";
@@ -182,6 +197,9 @@ const modules: CourseModule[] = [
   { ...(m06Meta as unknown as ModuleMeta), contentMdx: DockerCh06, diagram: () => <DockerSecDiagram /> },
   { ...(m07Meta as unknown as ModuleMeta), contentMdx: DockerCh07 },
   { ...(m08Meta as unknown as ModuleMeta), contentMdx: DockerCh08 },
+  { ...(m09Meta as unknown as ModuleMeta), contentMdx: DockerCh09 },
+  { ...(m10Meta as unknown as ModuleMeta), contentMdx: DockerCh10 },
+  { ...(m11Meta as unknown as ModuleMeta), contentMdx: DockerCh11 },
 ];
 
 const labs: Lab[] = [
@@ -194,6 +212,9 @@ const labs: Lab[] = [
   ...(m06Labs as unknown as Lab[]),
   ...(m07Labs as unknown as Lab[]),
   ...(m08Labs as unknown as Lab[]),
+  ...(m09Labs as unknown as Lab[]),
+  ...(m10Labs as unknown as Lab[]),
+  ...(m11Labs as unknown as Lab[]),
 ];
 
 const quizzes: Question[] = [
@@ -206,6 +227,9 @@ const quizzes: Question[] = [
   ...(m06Quiz as unknown as Question[]),
   ...(m07Quiz as unknown as Question[]),
   ...(m08Quiz as unknown as Question[]),
+  ...(m09Quiz as unknown as Question[]),
+  ...(m10Quiz as unknown as Question[]),
+  ...(m11Quiz as unknown as Question[]),
 ];
 
 const traces: CommandTrace[] = [
@@ -218,6 +242,9 @@ const traces: CommandTrace[] = [
   ...(m06Traces as unknown as CommandTrace[]),
   ...(m07Traces as unknown as CommandTrace[]),
   ...(m08Traces as unknown as CommandTrace[]),
+  ...(m09Traces as unknown as CommandTrace[]),
+  ...(m10Traces as unknown as CommandTrace[]),
+  ...(m11Traces as unknown as CommandTrace[]),
 ];
 
 export const DOCKER_COURSE: CourseTrack = {
