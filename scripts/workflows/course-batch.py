@@ -152,7 +152,8 @@ def make_worker_prompt(ch):
         f"- Security-by-Default: dedicated security pitfalls & hardening subsection + >=1 security hardening lab step + >=1 security quiz question.\n"
         f"- 2-Part Practical Labs (REQUIRED in labs.json):\n"
         f"  * Part 1 (`kind: \"guided-build\"`, `scenarioMy`): >=1 connected multi-step hands-on build lab (3-4 steps with `stateCarryOverMy` chaining state + clean teardown at the end) where the learner builds and tests a real working workflow from scratch.\n"
-        f"  * Part 2 (`kind: \"problem-solving\"`, `scenarioMy`): >=1-2 unguided multi-fault incident troubleshooting labs with `setup` (injecting 2-3 realistic faults in an isolated `/tmp/lt_*` or `netns` sandbox), reference fix in `command` (hidden by default in Challenge Mode), and a visible read-only `verifyCommand` checking true end-state.\n"
+        f"  * Part 2 (`kind: \"problem-solving\"`, `scenarioMy`): >=1-2 unguided multi-fault incident troubleshooting labs with `setup` (injecting 2-3 realistic faults in an isolated `/tmp/lt_*` or `/var/tmp/lt_*` or `netns` sandbox), reference fix in `command` (hidden by default in Challenge Mode), and a visible read-only `verifyCommand` checking true end-state.\n"
+        f"  * Trace/Scene schema: `traces.json` `layer` MUST be one of `shell|user|syscall|vfs|kernel|driver|hardware|network`; reuse valid registered `animation.scene` + `phases` from `src/engine/registry/` or existing sibling chapters.\n"
         f"- Preserve valid existing content; deepen/fix rather than deleting.\n"
         f"{linux_specific}\n"
         f"STRICT PARALLEL ISOLATION RULES (DO NOT VIOLATE):\n"
@@ -192,6 +193,7 @@ if selected:
             f"Worker outputs:\n{payload}\n\n"
             f"Your sequential integration tasks:\n"
             f"{concept_step}\n"
+            f"1b. If this is a non-Linux course and any new chapter directory (e.g. m00, m09..m16) was created, wire it into `src/courses/{course_id}Course.tsx` in exact `courseOrder` so it renders in the live UI.\n"
             f"2. Run targeted audits for each chapter: "
             + " && ".join(f"npm run content:audit -- --chapter {c}" for c in chapter_codes)
             + "\n"
