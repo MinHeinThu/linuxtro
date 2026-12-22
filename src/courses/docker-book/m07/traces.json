@@ -1,1 +1,156 @@
-[]
+[
+  {
+    "id": "trace.d7.dockerfile-hardening",
+    "command": "Create hardened multi-stage Dockerfile & run scripts/lint-dockerfile.sh",
+    "sectionRef": "D.7.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် multi-stage `Dockerfile` နှင့် `scripts/lint-dockerfile.sh` (`set -euo pipefail`) ကို ဖန်တီးပြီး static security policy ၅ ချက်ကို စစ်ဆေးသည်။",
+        "whyMy": "CI build မစတင်မီ Hadolint ကဲ့သို့ static linting gate ဖြင့် `:latest`, missing `@sha256:` digest, baked `ENV`/`ARG` secrets, နှင့် missing non-root `USER` များကို အစောဆုံး block လုပ်နိုင်သည်။",
+        "evidence": "DOCKERFILE_LINT_PASS",
+        "verifyWith": "/var/tmp/lt_docker_d7_build/scripts/lint-dockerfile.sh /var/tmp/lt_docker_d7_build/Dockerfile",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "BuildKit သည် `RUN --mount=type=secret` ကို execute လုပ်သည့်အခါ secret ဖိုင်ကို temporary `tmpfs` ပေါ်တွင်သာ mount လုပ်ပြီး OverlayFS layer commit လုပ်ချိန်တွင် ဖယ်ထုတ်ချန်ထားခဲ့သည်။",
+        "whyMy": "`COPY` သို့မဟုတ် `ENV` ဖြင့် secret ထည့်မိပါက နောက် layer တွင် `rm` လုပ်လျှင်ပင် အောက် layer tarball ထဲ၌ secret ထာဝရကျန်ရှိနေမည်ဖြစ်သည်။",
+        "evidence": "RUN --mount=type=secret,id=netrc,target=/root/.netrc",
+        "verifyWith": "grep -- '--mount=type=secret' /var/tmp/lt_docker_d7_build/Dockerfile",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Final stage တွင် `gcr.io/distroless/static-debian12:nonroot@sha256:...` နှင့် `USER 10001:10001` ကို သတ်မှတ်၍ Go compiler နှင့် shell/package manager အားလုံးကို runtime image မှ ဖယ်ရှားထားသည်။",
+        "whyMy": "Minimal base image + numeric non-root UID သည် post-exploitation attack surface နှင့် CVE alert noise ကို 80–90% လျှော့ချပေးပြီး Kubernetes `runAsNonRoot: true` နှင့် ကိုက်ညီသည်။",
+        "evidence": "USER 10001:10001",
+        "verifyWith": "grep -E '^(FROM|USER)' /var/tmp/lt_docker_d7_build/Dockerfile",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d7.sbom-provenance",
+    "command": "sha256sum artifacts/image-manifest.json && generate sbom.cdx.json + slsa-provenance.intoto.json",
+    "sectionRef": "D.7.1",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`sha256sum` သည် `artifacts/image-manifest.json` ဖိုင်၏ byte အားလုံးကို VFS `read()` ဖြင့် ဖတ်ယူပြီး cryptographic 256-bit digest ကို တွက်ထုတ်သည်။",
+        "whyMy": "Content-addressable digest သည် manifest ထဲ byte ၁ လုံးပြောင်းသည်နှင့် လုံးဝပြောင်းသွားသဖြင့် mutable tags များထက် 100% ပိုခိုင်မာသော artifact identity ဖြစ်သည်။",
+        "evidence": "DIGEST=sha256:<64-hex>",
+        "verifyWith": "cat /var/tmp/lt_docker_d7_build/artifacts/image.digest",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`sbom.cdx.json` (CycloneDX 1.5) တွင် component versions, `purl`, နှင့် licenses များကို မှတ်တမ်းတင်ပြီး `slsa-provenance.intoto.json` (`in-toto` Statement v1) တွင် ephemeral isolated build provenance ကို ထို `sha256` subject digest နှင့် ချိတ်ဆက်သည်။",
+        "whyMy": "SBOM က image ထဲ *ဘာတွေပါသလဲ* (zero-day triage & license audit) ကို ဖြေပေးပြီး SLSA Provenance က *ဘယ် isolated build pipeline ကနေ ဘယ်လို build ခဲ့သလဲ* ကို သက်သေပြပေးသည်။",
+        "evidence": "SBOM_PROVENANCE_READY",
+        "verifyWith": "grep -H 'sha256' /var/tmp/lt_docker_d7_build/artifacts/sbom.cdx.json /var/tmp/lt_docker_d7_build/artifacts/slsa-provenance.intoto.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d7.sign-verify-negtest",
+    "command": "openssl ecparam prime256v1 + chmod 0600 + dgst -sha256 -sign/-verify + tamper negative test",
+    "sectionRef": "D.7.5",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`chmod 0600` သည် `fchmodat()` syscall ဖြင့် ECDSA P-256 private signing key `keys/cosign-sim.key` ကို owner read/write သီးသန့်အဖြစ် ကန့်သတ်ပေးသည်။",
+        "whyMy": "Signing private key ကို world-readable (`0644`) ထားမိပါက local user သို့မဟုတ် compromised build step က key ခိုးယူပြီး malicious image များကို တရားဝင်ပုံစံဖြင့် sign လုပ်သွားနိုင်သည်။",
+        "evidence": "KEY_MODE=600 HARDENING_D7_OK",
+        "verifyWith": "stat -c '%a %n' /var/tmp/lt_docker_d7_build/keys/cosign-sim.key",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`openssl dgst -sha256 -sign` သည် `image-manifest.json` ၏ SHA-256 hash ကို ECDSA P-256 ဖြင့် sign လုပ်ပြီး `cosign-sim.pub` ဖြင့် positive verify (`SIG_VALID_OK`) နှင့် 1-byte tampered manifest negative test (`TAMPER_REJECTED_OK`) နှစ်ခုလုံးကို စစ်ဆေးသည်။",
+        "whyMy": "Cosign သည်လည်း အတွင်းပိုင်းတွင် ECDSA P-256 cryptography ကို အသုံးပြုပြီး (keyless mode တွင် Fulcio ephemeral cert + Rekor transparency log တွဲသုံး) tampering 1 byte ဝင်ရုံဖြင့် verification ချက်ချင်းကျရှုံးစေသည်။",
+        "evidence": "SIG_VALID_OK / TAMPER_REJECTED_OK",
+        "verifyWith": "openssl dgst -sha256 -verify /var/tmp/lt_docker_d7_build/keys/cosign-sim.pub -signature /var/tmp/lt_docker_d7_build/artifacts/image-manifest.sig /var/tmp/lt_docker_d7_build/artifacts/image-manifest.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d7.admission-teardown",
+    "command": "scripts/admission-gate.sh && rm -rf /var/tmp/lt_docker_d7_build",
+    "sectionRef": "D.7.7",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`admission-gate.sh` သည် Dockerfile lint, manifest SHA-256 consistency, SBOM & SLSA provenance digest bindings, key permissions, နှင့် ECDSA signature verification အားလုံးကို deploy မတိုင်မီ fail-fast စစ်ဆေးသည်။",
+        "whyMy": "Cluster entry point တွင် Kyverno/OPA Gatekeeper ကဲ့သို့ admission gate ထားမှသာ CI pipeline ကို ကျော်ခွပြီး unsigned သို့မဟုတ် unverified images များ deploy တင်ခြင်းကို တားဆီးနိုင်မည်။",
+        "evidence": "ADMISSION_GATE_PASS",
+        "verifyWith": "test ! -d /var/tmp/lt_docker_d7_build && echo CLEAN",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d7_build` သည် sandbox အတွင်းရှိ keys, manifests, SBOM, နှင့် scripts အားလုံးကို host filesystem မှ အပြီးသတ် ရှင်းလင်းဖယ်ရှားသည်။",
+        "whyMy": "Test signing keys နှင့် temporary sandbox artifacts များ host ပေါ်တွင် ကျန်မနေစေရန် clean teardown လုပ်ခြင်းသည် lab safety နှင့် operational hygiene ဖြစ်သည်။",
+        "evidence": "SUPPLYCHAIN_BUILD_CLEANED",
+        "verifyWith": "ls -ld /var/tmp/lt_docker_d7_build 2>&1 || true",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d7.incident-dockerfile-runner",
+    "command": "Fix Dockerfile (digest pin, BuildKit secret, --require-hashes, USER 10001), harden ci/runner-config.yaml, fix deploy/deployment.yaml",
+    "sectionRef": "D.7.8",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`Dockerfile` ထဲမှ `FROM python:latest` နှင့် layer ထဲကျန်မည့် `ENV PIP_INDEX_TOKEN` ကို ဖယ်ရှား၍ explicit registry `@sha256:` digest, BuildKit `--mount=type=secret`, `--require-hashes`, နှင့် `USER 10001:10001` သို့ ပြုပြင်သည်။",
+        "whyMy": "Image layer ထဲ bake ဖြစ်သွားသော secrets များသည် image pull နိုင်သူတိုင်း ဖတ်နိုင်ပြီး `--require-hashes` မပါသော `pip install` သည် dependency confusion နှင့် package hallucination အန္တရာယ်ရှိသည်။",
+        "evidence": "Dockerfile hardened (no :latest, no ENV token, non-root USER)",
+        "verifyWith": "grep -E '^(FROM|RUN|USER)' /var/tmp/lt_docker_d7_inc1/Dockerfile",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`ci/runner-config.yaml` ကို `privileged: false`, `mountDockerSock: false`, `ephemeral: true`, `builder: rootless-buildkit` သို့ ပြောင်းပြီး `deploy/deployment.yaml` ရှိ typosquatted `grc.io/...:latest` ကို `ghcr.io/myorg/billing@sha256:...` + `runAsNonRoot: true` သို့ ပြင်သည်။",
+        "whyMy": "Persistent privileged runner သည် cross-build poisoning နှင့် host takeover အန္တရာယ်ရှိပြီး deployment YAML တွင် စာလုံး ၁ လုံး typosquat (`grc.io` vs `ghcr.io`) ဖြစ်ရုံဖြင့် malicious image run သွားနိုင်သည်။",
+        "evidence": "INCIDENT_D7_1_RESOLVED",
+        "verifyWith": "cat /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml /var/tmp/lt_docker_d7_inc1/deploy/deployment.yaml",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d7.incident-sig-admission",
+    "command": "chmod 0600 keys/release-signing.key, re-sign artifacts/manifest.json, sync provenance.json subject_sha256, enforce admission-policy.conf",
+    "sectionRef": "D.7.7",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`chmod 0600` ဖြင့် world-readable (`0644`) ဖြစ်နေသော `keys/release-signing.key` ကို owner-only mode သို့ တင်းကျပ်သည်။",
+        "whyMy": "Release signing private key permission လျော့ရဲနေခြင်းသည် supply chain trust root တစ်ခုလုံးကို compromise ဖြစ်စေနိုင်သည်။",
+        "evidence": "release-signing.key mode=600",
+        "verifyWith": "stat -c '%a %n' /var/tmp/lt_docker_d7_inc2/keys/release-signing.key",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Patch ပြင်ထားသော `artifacts/manifest.json` အသစ်ကို `openssl dgst -sha256 -sign` ဖြင့် ပြန် sign လုပ်ပြီး `artifacts/provenance.json` ၏ `subject_sha256` ကို လက်ရှိ `sha256sum` နှင့် ထပ်တူညှိပေးသည်။",
+        "whyMy": "Image artifact ကို rebuild သို့မဟုတ် patch လုပ်လိုက်တိုင်း cryptographic digest အသစ်ဖြစ်သွား၍ signature နှင့် SLSA provenance နှစ်ခုလုံးကို digest အသစ်အပေါ် ပြန်ထုတ်ပေးရမည်။",
+        "evidence": "Verified OK + provenance subject_sha256 synced",
+        "verifyWith": "openssl dgst -sha256 -verify /var/tmp/lt_docker_d7_inc2/keys/release-signing.pub -signature /var/tmp/lt_docker_d7_inc2/artifacts/manifest.sig /var/tmp/lt_docker_d7_inc2/artifacts/manifest.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`policy/admission-policy.conf` ကို `REQUIRE_SIGNATURE=true`, `ENFORCEMENT_MODE=enforce`, `ALLOW_UNSIGNED_FALLBACK=false` သို့ ပြောင်းပြီး `bin/verify-release.sh` ဖြင့် အားလုံးအောင်မြင်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "`audit` mode သို့မဟုတ် `ALLOW_UNSIGNED_FALLBACK=true` ဖွင့်ထားပါက unsigned သို့မဟုတ် tampered image များ production cluster ထဲသို့ ဝင်ရောက်သွားနိုင်သည်။",
+        "evidence": "RELEASE_VERIFY_ALL_PASS / INCIDENT_D7_2_RESOLVED",
+        "verifyWith": "/var/tmp/lt_docker_d7_inc2/bin/verify-release.sh",
+        "beyondBook": false
+      }
+    ]
+  }
+]

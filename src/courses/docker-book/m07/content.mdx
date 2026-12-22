@@ -1,71 +1,454 @@
-### Stage 1 — Beginner (Mental Model)
+Container image တစ်ခုကို production cluster ပေါ် deploy တင်လိုက်သည့်အခါ ထို image ထဲတွင် **ကိုယ်တကယ် ယုံကြည်ရသော source code** မှ **ယုံကြည်ရသော build system** ဖြင့် ထုတ်လုပ်ထားပြီး လမ်းတစ်လျှောက် မည်သည့်နေရာတွင်မှ အစားထိုးပြင်ဆင် (tamper) ခံမထားရကြောင်း မည်သို့ အာမခံနိုင်မည်နည်း။ ဤအခန်း (*Container Security*, 2nd Ed., Chapter 7) တွင် source code မှ production admission gate အထိ software supply chain တစ်ခုလုံးကို ကာကွယ်သော အခြေခံမူများနှင့် လက်တွေ့ tooling များကို အဆင့်ဆင့် လေ့လာမည်ဖြစ်သည်။
 
-Image tag ဆိုတာ "ဆိုင်ရှေ့မှာ ချိတ်ထားတဲ့ ဆိုင်းဘုတ်" လိုပါပဲ — ဘယ်သူမဆို ဆိုင်းဘုတ်တူတူနဲ့ ကုန်ပစ္စည်းအသစ် လဲလို့ရပါတယ်။ Digest ကတော့ ကုန်ပစ္စည်းရဲ့ အမှန်တကယ် လက်ဗွေရာ ဖြစ်ပြီး ပြောင်းလဲလို့ မရပါဘူး။
+---
 
-#### D.7.1 Mutable Tags vs Immutable `@sha256:` Digest Pinning (*Container Security* Ch 6–7) <SectionRef section="D.7" />
+### D.7.1 Container Image Software Components, SLSA & Software Bill of Materials (SBOM) <SectionRef section="D.7.1" />
 
-Container registry ထဲရှိ image tag (`nginx:1.27-alpine`, `myapp:1.0.0`) သည် Git branch pointer ကဲ့သို့ **mutable (ပြန် overwrite လုပ်နိုင်)** ဖြစ်သည်။ Compromised CI runner သို့ upstream maintainer က `1.27-alpine` tag အောက်တွင် image အသစ် ထပ် push လိုက်လျှင် staging တွင် စမ်းသပ်ပြီးသား bytes နှင့် production deploy ဖြစ်သော bytes မတူတော့ဘဲ supply-chain attack ဝင်နိုင်သည်။
+**နေ့စဉ်ဥပမာ (Mental Model):** စူပါမားကတ်တစ်ခုမှ ဆေးဝါး သို့မဟုတ် စားသောက်ကုန်ဗူးတစ်ဗူး ဝယ်သည့်အခါ ကျွန်ုပ်တို့ စစ်ဆေးလေ့ရှိသော အချက် ၂ ချက်ရှိသည် — (၁) ဗူးပေါ်တွင် ကပ်ထားသော **ပါဝင်ပစ္စည်းစာရင်း (Ingredients Label)** နှင့် (၂) ဘယ်စက်ရုံက၊ ဘယ်နေ့မှာ၊ ဘယ်လိုထုတ်လုပ်ပြီး အဖုံးဖွင့်မခံရသေးကြောင်း ပြသသည့် **Batch Log + လုံခြုံရေးချိတ်ပိတ်တံဆိပ် (Tamper-Evident Seal)** တို့ဖြစ်သည်။ Software supply chain တွင် Ingredients Label သည် **SBOM** ဖြစ်ပြီး၊ စက်ရုံထုတ်လုပ်မှုမှတ်တမ်းသည် **SLSA Provenance** ဖြစ်သည်။
 
-- **Immutable <TermTooltip term="Image Digest (@sha256:...)" meaningMy="OCI image manifest ၏ cryptographic SHA-256 hash; byte 1 လုံးပြောင်းသည်နှင့် digest ပြောင်း၍ tampering ကို 100% ဖမ်းနိုင်သည်" sectionRef="D.7" />:** Production Kubernetes manifests နှင့် base images များတွင် `@sha256:...` digest ဖြင့် pin လုပ်ပါ။ `docker pull` / `containerd` သည် download ပြီးတိုင်း cryptographic digest ကို အလိုအလျောက် verify လုပ်ပေးသည်။
-- **Private Registry Hygiene (ECR / GHCR / Harbor):** Production registry တွင် **Tag Immutability ON**, **Scan-on-Push ON**, နှင့် untagged old images များ ရှင်းပေးမည့် **Lifecycle Policy** ဖွင့်ထားပါ။
+Container image တစ်ခုတည်းအတွင်း၌ မတူညီသော developer များနှင့် vendor အမျိုးမျိုးထံမှ လာသော component ၅ မျိုး စုပေါင်းပါဝင်နေတတ်သည်-
+1. **Base Linux Distribution Filesystem:** Alpine, Debian, Ubuntu သို့မဟုတ် Red Hat UBI ကဲ့သို့ root filesystem ဖိုင်များ။
+2. **OS Package Manager Packages:** `dnf`/`rpm`, `apt`/`dpkg`, သို့မဟုတ် `apk` ဖြင့် ထည့်သွင်းထားသော system libraries (`openssl`, `glibc`, `tzdata`)။
+3. **Application Binary / Scripts:** ကိုယ်တိုင်ရေးသား compile လုပ်ထားသော Go/Rust binary သို့မဟုတ် Python/Node.js scripts။
+4. **Language-Specific Third-Party Libraries:** `go.mod`, `package-lock.json`, `requirements.txt`, Ruby gems, Rust crates, Maven JARs။
+5. **Configuration & Data Files:** TLS CA bundle, config templates, static assets။
+
+ဤအဆင့်တစ်ခုခုတွင် attacker ဝင်ရောက်နိုင်သော **Supply-Chain Attack Vectors** များစွာရှိသည် — source code repository ကို unauthorized edit လုပ်ခြင်း၊ base image သို့မဟုတ် library dependency ကို အတုအယောင်ဖြင့် အစားထိုးခြင်း (**Dependency Confusion** နှင့် AI-generated **Package Hallucination**), Dockerfile သို့မဟုတ် build server ကို ဖောက်ထွင်း၍ backdoor ထည့်ခြင်း၊ registry ပေါ်ရှိ mutable tag ကို overwrite လုပ်ခြင်း၊ သို့မဟုတ် Kubernetes deployment YAML ထဲတွင် typosquatted registry URL ထည့်သွင်းခြင်းတို့ဖြစ်သည်။
+
+#### SLSA (Supply-chain Levels for Software Artifacts)
+
+OpenSSF မှ ဦးဆောင်သတ်မှတ်ထားသော <TermTooltip term="SLSA Provenance" meaningMy="Supply-chain Levels for Software Artifacts — artifact တစ်ခုကို မည်သည့် source commit, build platform, နှင့် build steps များဖြင့် ထုတ်လုပ်ခဲ့ကြောင်း cryptographically သက်သေပြသော provenance framework" sectionRef="D.7.1" /> framework သည် supply chain ယုံကြည်စိတ်ချရမှုကို Level 1 မှ Level 3 အထိ အဆင့်ခွဲခြားထားသည်-
+- **SLSA Level 1:** Build process ကို script/workflow ဖြင့် မှတ်တမ်းတင်ထားခြင်း (ဥပမာ GitHub Actions workflow YAML — unsigned, unformatted provenance)။ မတော်တဆ အမှားများကို လျှော့ချနိုင်သော်လည်း tampering ကို မကာကွယ်နိုင်သေးပါ။
+- **SLSA Level 2:** Hosted build service ပေါ်တွင် run ပြီး build platform က signed provenance ထုတ်ပေးခြင်း။
+- **SLSA Level 3:** Build များကို **ephemeral isolated build environment** ပေါ်တွင် run ၍ build တစ်ခုက အခြား build တစ်ခုကို လွှမ်းမိုးခွင့်မရှိစေဘဲ tamper-resistant signed provenance ထုတ်ပေးကာ deploy လုပ်သူ (consumer) ဘက်မှ cryptographically verify လုပ်နိုင်ခြင်း။
+
+#### SBOM, Dependency Confusion & AI Package Hallucination
+
+<TermTooltip term="SBOM (Software Bill of Materials)" meaningMy="Container image သို့မဟုတ် application တစ်ခုအတွင်း ပါဝင်သမျှ OS packages, language libraries, version များနှင့် license များကို machine-readable JSON (SPDX သို့ CycloneDX) ဖြင့် စာရင်းပြုစုထားသော ဖိုင်" sectionRef="D.7.1" /> သည် image ထဲတွင် *မည်သည့် software component နှင့် version အတိအကျ* ပါဝင်ကြောင်း မှတ်တမ်းတင်ပေးသည်။ SBOM ရှိခြင်းဖြင့် Log4j သို့မဟုတ် OpenSSL zero-day CVE အသစ်ထွက်ပေါ်လာသည်နှင့် မည်သည့် production image များ ထိခိုက်နေကြောင်း စက္ကန့်ပိုင်းအတွင်း ရှာဖွေနိုင်သည့်အပြင် license compliance (ဥပမာ proprietary software ထဲတွင် GPL-3.0 package မတော်တဆ ပါမသွားစေရန်) ကိုပါ စစ်ဆေးနိုင်သည်။
+
+အထူးသတိထားရမည့် ခေတ်သစ်တိုက်ခိုက်မှု ၂ မျိုးမှာ-
+- **<TermTooltip term="Dependency Confusion" meaningMy="Version သို့မဟုတ် registry/package repository URL ကို တိကျစွာ မသတ်မှတ်ထား၍ internal private package အစား public registry ပေါ်ရှိ attacker တင်ထားသော malicious package ကို မတော်တဆ pull မိစေသည့် supply-chain တိုက်ခိုက်မှု" sectionRef="D.7.1" />:** Internal package အမည်တူကို public PyPI/npm တွင် version နံပါတ်ပိုကြီးအောင် attacker က တင်ထားပြီး explicit registry မသတ်မှတ်ထားသော build pipeline ကို ထောင်ချောက်ဆင်ခြင်း။
+- **AI Package Hallucination (Slopsquatting):** 2025 သုတေသန (*Container Security* Ch. 7, p. 108) အရ AI/LLM များ ရေးပေးသော code များသည် အမှန်တကယ်မရှိသော package အမည်များကို ထပ်ခါတလဲလဲ မှားယွင်းခန့်မှန်း (hallucinate) တတ်သည်။ Attacker များက ထို hallucinated package အမည်များကို public registry တွင် ကြိုတင်မှတ်ပုံတင်၍ exploit code ထည့်ထားပါက developer ၏ build က အလုပ်လုပ်သွားပြီး malware ပါဝင်လာမည်ဖြစ်သည်။
+
+#### Build-Time Language SBOM နှင့် Container SBOM တွဲဖက်ထုတ်ယူခြင်း
+
+အကောင်းဆုံးလက်တွေ့နည်းလမ်းမှာ **build time** တွင် language-specific SBOM (`cyclonedx-gomod`, `cyclonedx-maven-plugin`, သို့မဟုတ် BuildKit `--sbom=true`) ကို တစ်ပါတည်းထုတ်ယူပြီး container-level SBOM (`syft` သို့မဟုတ် `trivy`) နှင့် တွဲဖက်သိမ်းဆည်းခြင်းဖြစ်သည်-
+
+```bash
+# 1. Go project ၏ exact resolved dependencies များကို build time တွင် CycloneDX SBOM ထုတ်ခြင်း
+cyclonedx-gomod mod -licenses -json -output app-sbom.cdx.json
+
+# 2. Container image တစ်ခုလုံး (OS packages + app deps) ကို Syft ဖြင့် CycloneDX JSON SBOM ထုတ်ခြင်း
+#    -o cyclonedx-json=... : OWASP CycloneDX standard JSON ဖိုင်သို့ သိမ်းသည်
+syft ghcr.io/myorg/api@sha256:4a5b6c7d8e9f... -o cyclonedx-json=image-sbom.cdx.json
+
+# 3. Trivy ဖြင့် SPDX 2.3 JSON format SBOM ထုတ်ယူပြီး bash package entry ကို စစ်ဆေးခြင်း
+#    --format spdx-json : Linux Foundation SPDX standard JSON format ဖြင့် ထုတ်ပေးသည်
+trivy image --format spdx-json docker.io/library/nginx:1.27-alpine > image-sbom.spdx.json
+jq '.packages[] | select(.name=="busybox") | {name, versionInfo, licenseDeclared, purl: .externalRefs[0].referenceLocator}' image-sbom.spdx.json
+```
+
+Expected output (SPDX JSON extract):
+
+```json
+{
+  "name": "busybox",
+  "versionInfo": "1.37.0-r18",
+  "licenseDeclared": "GPL-2.0-only",
+  "purl": "pkg:apk/alpine/busybox@1.37.0-r18?arch=x86_64&distro=alpine-3.22"
+}
+```
+
+> **Flag နှင့် Field ရှင်းလင်းချက်:** `purl` (Package URL) သည် ecosystem (`apk`, `rpm`, `deb`, `golang`, `npm`), distribution နှင့် exact version ကို စံသတ်မှတ်ချက်ဖြင့် ဖော်ပြထားသဖြင့် vulnerability scanner များက CVE database နှင့် တိကျစွာ တိုက်ဆိုင်စစ်ဆေးနိုင်သည်။
+
+---
+
+### D.7.2 Minimal Base Images & Attack Surface Reduction <SectionRef section="D.7.2" />
+
+**နေ့စဉ်ဥပမာ (Mental Model):** အရေးကြီးစာရွက်တစ်ရွက်ပို့ရန် ခရီးထွက်သည့်အခါ အိတ်ထဲတွင် လွှ၊ တူ၊ ဓား၊ သော့တုများပါ ထည့်သွားပါက အိတ်လေးရုံသာမက သူခိုးဝင်လုလျှင် ထိုကိရိယာများဖြင့်ပင် ပြန်လည်တိုက်ခိုက်ခံရနိုင်သည်။ Container image ထဲတွင် application run ရန် မလိုအပ်သော `bash`, `curl`, `wget`, `gcc`, `apt`/`dnf` တို့ ပါဝင်နေခြင်းသည် attacker အား post-exploitation ("living off the land") ကိရိယာများ အဆင်သင့် ပေးထားခြင်းနှင့် တူသည်။
+
+Dockerfile ၏ ပထမဆုံး `FROM` line သည် image ၏ အောက်ဆုံး filesystem layer (base image) ကို သတ်မှတ်ပေးသည်။ Base image သေးငယ်လေ (၁) မလိုအပ်သော vulnerable code နည်းလေ၊ (၂) CVE alert noise 80–90% လျော့နည်းလေ၊ (၃) network pull speed ပိုမြန်လေဖြစ်သည်။
+
+| Base Image Tier | ဥပမာ Image | အရွယ်အစား (ခန့်မှန်း) | Shell / Pkg Manager | အသင့်တော်ဆုံး အသုံးချမှု |
+|---|---|---|---|---|
+| **Empty (`scratch`)** | `scratch` | 0 MB (+ static binary) | မပါ | Statically compiled Go / Rust binaries |
+| **Distroless / Wolfi** | `gcr.io/distroless/static-debian12:nonroot`, `cgr.dev/chainguard/static` | ~2–18 MB | မပါ (CA certs + tzdata + nonroot `/etc/passwd` သာပါ) | Go, Rust, Java, Python, Node production runtime |
+| **Red Hat UBI-micro** | `registry.access.redhat.com/ubi9/ubi-micro` | ~25 MB | `dnf`/`rpm` မပါ (minimal glibc/core libs သာပါ) | Rocky Linux 9/10 / RHEL enterprise compliance workloads |
+| **Chiseled / Alpine** | Ubuntu Chisel slices, `docker.io/library/alpine:3.22` | ~7–15 MB | Minimal (`apk` in Alpine; Chisel တွင် မပါ) | Lightweight utilities (musl libc compatibility စစ်ရန်လို) |
+| **Full Distro (ရှောင်ပါ)** | `ubuntu:24.04`, `debian:12`, `rockylinux:9` | ~80–200+ MB | အပြည့်အစုံပါ | Runtime အစား build-stage compiler အဖြစ်သာ သုံးသင့်သည် |
+
+#### Multi-Stage Build ဖြင့် Minimal Runtime Image တည်ဆောက်ခြင်း
+
+Compiler နှင့် build tools များကို ပထမ `builder` stage တွင်သာ ထားရှိပြီး ထွက်လာသော binary တစ်ခုတည်းကိုသာ `distroless` သို့မဟုတ် `scratch` / `ubi9/ubi-micro` runtime stage ထဲသို့ ကူးယူပါ-
 
 ```dockerfile
-# Pin base image by both human-readable tag AND immutable cryptographic digest
+# Stage 1: Build stage (compiler နှင့် build tools များ ဤနေရာတွင်သာ ကျန်ခဲ့မည်)
+FROM docker.io/library/golang:1.23-bookworm@sha256:6b85060f4b82e12689049704b3f77001614c48148935853b2c43a81e2c525f6d AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/orders-api ./cmd/api
+
+# Stage 2: Minimal runtime stage (shell မပါ, package manager မပါ, non-root UID 65532)
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:6b85060f4b82e12689049704b3f77001614c48148935853b2c43a81e2c525f6d
+COPY --from=builder --chown=65532:65532 /out/orders-api /orders-api
+USER 65532:65532
+ENTRYPOINT ["/orders-api"]
+```
+
+Base image အရွယ်အစားနှင့် ပါဝင်သော package အရေအတွက် ကွာခြားမှုကို Rocky Linux 9/10 ပေါ်တွင် `podman` (သို့မဟုတ် `docker`) နှင့် `syft` ဖြင့် လက်တွေ့တိုင်းတာစစ်ဆေးနိုင်သည်-
+
+```bash
+# Rocky 9/10 rootless podman ဖြင့် UBI-micro vs full UBI image size နှင့် shell ရှိ/မရှိ နှိုင်းယှဉ်ခြင်း
+podman images --format "table {{.Repository}}:{{.Tag}}\t{{.Size}}" \
+  registry.access.redhat.com/ubi9/ubi-micro \
+  registry.access.redhat.com/ubi9/ubi
+
+# UBI-micro တွင် dnf/rpm package manager မပါကြောင်း စစ်ဆေးခြင်း
+podman run --rm registry.access.redhat.com/ubi9/ubi-micro sh -c 'command -v dnf || echo "NO_PKG_MANAGER"'
+```
+
+Expected output:
+
+```text
+REPOSITORY                               TAG     SIZE
+registry.access.redhat.com/ubi9/ubi-micro 9.5    25.4 MB
+registry.access.redhat.com/ubi9/ubi       9.5    216 MB
+NO_PKG_MANAGER
+```
+
+> **Slim Toolkit & Chisel မှတ်ချက်:** Legacy application များအတွက် `distroless` သို့ ချက်ချင်းပြောင်းရန် ခက်ခဲပါက **Slim Toolkit** (`slim xray` / `slim build`) ဖြင့် runtime တွင် အမှန်တကယ်မသုံးသော files/libraries များကို ခွဲခြမ်းစိတ်ဖြာဖယ်ရှားနိုင်ပြီး Ubuntu ecosystem တွင် Canonical **Chisel** ဖြင့် လိုအပ်သော package slice များကိုသာ ရွေးထည့်နိုင်သည်။
+
+---
+
+### D.7.3 Dockerfile Security, BuildKit Secrets & Linting with Hadolint <SectionRef section="D.7.3" />
+
+**နေ့စဉ်ဥပမာ (Mental Model):** Dockerfile သည် စက်ရုံထုတ်လုပ်ရေး ညွှန်ကြားချက်စာရွက် (Factory Recipe) ဖြစ်သည်။ `RUN` instruction တစ်ကြောင်းစီသည် build machine ပေါ်တွင် မည်သည့် command မဆို execute လုပ်ခွင့် (Remote Code Execution) ပေးထားသဖြင့် attacker တစ်ဦး Dockerfile ကို ပြင်ခွင့်ရသွားပါက malware/cryptominer ထည့်ခြင်း၊ build secrets ခိုးယူခြင်း၊ build network ကို scan ဖတ်ခြင်းနှင့် build host ကို တိုက်ခိုက်ခြင်းတို့ကို ချက်ချင်းလုပ်နိုင်သည်။ ထို့ကြောင့် Dockerfile ကို production source code နှင့်အတူတူ Git branch protection, `CODEOWNERS` mandatory review နှင့် `RUN` line change audit များဖြင့် ထိန်းချုပ်ရမည်။
+
+#### *Container Security* Ch. 7 ၏ Dockerfile Security Best Practices ၈ ချက်
+
+1. **Trusted Registry + Explicit Hostname + Digest Pin:** `FROM ubuntu` ဟု အတိုမရေးဘဲ `FROM registry.internal.corp/golden/ubi9-micro:9.5@sha256:...` ဟု registry hostname နှင့် cryptographic digest အပြည့်အစုံ ရေးပါ။ အဖွဲ့အစည်းများစွာသည် approved "golden" base images များကို private registry (Harbor/ECR/GHCR) တွင် scan ဖတ်သိမ်းဆည်းပြီး ထိုနေရာမှသာ pull ခွင့်ပေးသည်။
+2. **Multi-Stage Builds:** Compiler, SDK, test framework များကို final runtime stage ထဲ မပါဝင်စေပါနှင့်။
+3. **Non-Root `USER` Instruction:** Image default identity ကို root (UID 0) အဖြစ် ဘယ်တော့မှ မထားပါနှင့်။ `USER 10001:10001` ကဲ့သို့ numeric non-root UID/GID သတ်မှတ်ပါ (Kubernetes `runAsNonRoot: true` သည် username string အစား numeric UID ကိုသာ verify လုပ်နိုင်သည်)။
+4. **Strict `RUN` Review & Audit:** `curl https://... | sh` ကဲ့သို့ unverified remote script execution ကို လုံးဝရှောင်ပြီး `RUN` command အသစ်/ပြင်ဆင်မှုတိုင်းကို security review ဖြတ်ပါ။
+5. **No Sensitive Volume Mounts or Baked Secrets:** Dockerfile ထဲတွင် `/etc`, `/bin` ကဲ့သို့ sensitive host path assumptions မထည့်ပါနှင့်။ API token, SSH key, `.npmrc`, `pip.conf` တို့ကို `ARG`, `ENV`, သို့မဟုတ် `COPY` ဖြင့် ဘယ်တော့မှ image ထဲ မထည့်ပါနှင့် — **BuildKit ephemeral secret mount (`RUN --mount=type=secret`)** ကိုသာ သုံးပါ။
+6. **Strip `setuid`/`setgid` Binaries:** Privilege escalation လမ်းကြောင်းမဖြစ်စေရန် မလိုအပ်သော SUID/SGID binaries များကို build stage တွင် စစ်ဆေးဖယ်ရှားပါ (`chmod a-s`)။
+7. **Immutable Images (Include Everything Needed at Build Time):** Container စတင် run ချိန် (runtime entrypoint) တွင် `apt-get install` သို့မဟုတ် `pip install` ဘယ်တော့မှ မလုပ်ပါနှင့် — runtime တွင် install လုပ်သော packages များသည် build-time SBOM, CVE scan, နှင့် signature ပြင်ပရောက်သွားသောကြောင့် ဖြစ်သည်။
+8. **Prevent Dependency Confusion in Package Managers:** Explicit private registry index (`pip install --index-url https://pypi.internal.corp/simple --require-hashes -r requirements.txt`, `npm config set @myorg:registry https://npm.internal.corp/`), pinned package versions, နှင့် Debian/Ubuntu တွင် `--no-install-recommends` (Rocky 9/10 တွင် `dnf install -y --setopt=install_weak_deps=False`) ကို အသုံးပြုပါ။
+
+#### Inline BuildKit Secret Mount & Hadolint Verification
+
+BuildKit `RUN --mount=type=secret` သည် secret ဖိုင်ကို ထို `RUN` instruction run နေစဉ်အတွင်းသာ in-memory `tmpfs` (`/run/secrets/...`) တွင် ယာယီ mount လုပ်ပေးပြီး layer commit လုပ်ချိန်တွင် လုံးဝချန်ထားခဲ့သဖြင့် image layer နှင့် `history` ထဲတွင် ခြေရာလက်ရာ မကျန်တော့ပါ-
+
+```dockerfile
+# syntax=docker/dockerfile:1.7
+FROM docker.io/library/python:3.12-slim@sha256:9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d
+WORKDIR /app
+COPY requirements.txt .
+# Ephemeral secret mount: /etc/pip.conf သည် ဤ RUN ပြီးသည်နှင့် ချက်ချင်းပျောက်သွားပြီး image layer ထဲ မကျန်ပါ
+RUN --mount=type=secret,id=pip_conf,target=/etc/pip.conf \
+    pip install --no-cache-dir --require-hashes -r requirements.txt
+COPY --chown=10001:10001 app/ /app/
+USER 10001:10001
+ENTRYPOINT ["python", "-m", "app"]
+```
+
+Dockerfile ကို **Hadolint** ဖြင့် lint စစ်ပြီး build time တွင် secret mount + SBOM + SLSA provenance တစ်ပါတည်း ထုတ်ယူပုံ-
+
+```bash
+# 1. Hadolint ဖြင့် Dockerfile security & ShellCheck anti-patterns စစ်ဆေးခြင်း
+#    --failure-threshold warning : warning အဆင့်နှင့်အထက် တွေ့လျှင် exit 1 ဖြင့် CI gate ကို ပိတ်သည်
+hadolint --failure-threshold warning Dockerfile
+
+# 2. BuildKit secret mount + build-time SBOM + SLSA provenance ဖြင့် build လုပ်ခြင်း
+#    --secret id=pip_conf,src=... : host ရှိ secret ဖိုင်ကို tmpfs မှတစ်ဆင့် ယာယီပေးပို့သည်
+#    --sbom=true --provenance=mode=max : OCI attestation manifest ထဲ SBOM နှင့် SLSA provenance တစ်ပါတည်းထည့်သည်
+docker buildx build \
+  --secret id=pip_conf,src=./.secrets/pip.conf \
+  --sbom=true \
+  --provenance=mode=max \
+  -t ghcr.io/myorg/billing:1.4.0 .
+
+# Rocky Linux 9/10 Rootless Podman equivalent (BuildKit secret syntax ကို တိုက်ရိုက် support လုပ်သည်)
+podman build --secret id=pip_conf,src=./.secrets/pip.conf -t localhost/billing:1.4.0 .
+```
+
+Expected output (insecure Dockerfile ကို Hadolint စစ်မိသည့်အခါ):
+
+```text
+Dockerfile:1 DL3007 warning: Using latest is prone to errors if the image will ever update. Pin the version explicitly to a release tag
+Dockerfile:3 DL3013 warning: Pin versions in pip. Instead of `pip install <package>` use `pip install <package>==<version>`
+Dockerfile:5 DL3002 warning: Last USER should not be root
 ```
 
 ---
 
-### Stage 2 — Intermediate (Core Mechanics)
+### D.7.4 Hardening Container Build Machines & Ephemeral CI Runners <SectionRef section="D.7.4" />
 
-Digest ဖြင့် pin လုပ်တာတစ်ခုတည်းနဲ့ မလုံလောက်ပါ — build ကနေ deploy အထိ gate ၅ ခုဖြတ်တဲ့ pipeline တစ်ခုလုံး လိုပါတယ်။
+**နေ့စဉ်ဥပမာ (Mental Model):** စားသောက်ကုန် ပါဝင်ပစ္စည်းတွေ ဘယ်လောက်ပဲ သန့်ရှင်းလတ်ဆတ်နေပါစေ၊ ချက်ပြုတ်သည့် မီးဖိုချောင်ထဲ သူခိုးဝင်နေပါက အစားအစာထဲ အဆိပ်ခတ်လိုက်နိုင်သည်။ SolarWinds (2020) supply-chain breach သည် source code ထက် build system ကိုယ်တိုင် compromise ခံရ၍ signed malware ကို ကမ္ဘာအနှံ့ ဖြန့်မိသွားသည့် အထင်ရှားဆုံး သာဓကဖြစ်သည်။ ထို့ကြောင့် **build machine သည် production cluster နှင့် တန်းတူ Tier-0 security asset** ဖြစ်သည်။
 
-#### D.7.2 End-to-End Container Supply-Chain Pipeline (*Container Security* Ch 7–8)
+*Container Security* Ch. 7 (pp. 114–115) အရ build infrastructure တွင် အဓိကအန္တရာယ် ၂ ရပ်ရှိသည်-
+1. **Lateral Pivot from Build Host:** Attacker က build machine ပေါ်တွင် code run ခွင့်ရပါက CI secrets, cloud metadata service (IMDS), သို့မဟုတ် production network သို့ ခုန်ကူးတိုက်ခိုက်နိုင်ခြင်း။
+2. **Cross-Build Poisoning:** Persistent (အမြဲတမ်း run နေသော) shared build VM ပေါ်တွင် ယခင် build job တစ်ခုမှ မသမာသောဖိုင်/cache ချန်ထားခဲ့၍ နောက်ထပ် production release build ထဲ backdoor ဝင်သွားနိုင်ခြင်း။
 
-Production container image promotion pipeline သည် build ပြီးတန်း push မလုပ်ဘဲ **Defense-in-Depth 5 Gates** ဖြတ်သန်းရမည်-
+#### Build Infrastructure Hardening Checklist
+
+- **Rootless / Unprivileged Builders (No `docker.sock` / No `--privileged` DinD):** CI runner container ထဲသို့ `/var/run/docker.sock` mount လုပ်ခြင်း သို့မဟုတ် `--privileged` Docker-in-Docker run ခြင်းသည် host root access ပေးလိုက်ခြင်းနှင့် အတူတူဖြစ်သည်။ အစားထိုးအနေဖြင့် **rootless BuildKit (`buildkitd-oci-worker`)**, Rocky Linux 9/10 **rootless Podman (`buildah`)**, သို့မဟုတ် **Kaniko** ကို အသုံးပြုပါ။
+- **Ephemeral Per-Job VMs (SLSA Level 3):** Build job တစ်ခုအတွက် VM အသစ်တစ်လုံး ဖွင့်ပေးပြီး job ပြီးသည်နှင့် ချက်ချင်းဖျက်ပစ်သော ephemeral runners (GitHub-hosted runners, AWS CodeBuild, ephemeral self-hosted VM pools) ကို သုံးပါ။ Build တစ်ခုမှ artifact များ နောက် build တစ်ခုသို့ ကျန်မနေနိုင်တော့ပါ။
+- **Network & Access Isolation:** Build machines များကို production cluster နှင့် သီးခြား VPC/subnet တွင် ခွဲထားပါ။ Egress firewall ဖြင့် approved package mirrors နှင့် container registries များသို့သာ ထွက်ခွင့်ပေးပြီး direct human SSH access ကို ပိတ်ထားပါ။ Static registry passwords အစား short-lived **OIDC workload identity** tokens ကိုသာ သုံးပါ။
+
+Rocky Linux 9/10 build runner ပေါ်တွင် rootless isolation နှင့် socket exposure မရှိကြောင်း စစ်ဆေးပုံ-
+
+```bash
+# 1. Build user သည် non-root ဖြစ်ပြီး Podman rootless mode ဖြင့် run နေကြောင်း အတည်ပြုခြင်း
+id -u && podman info --format 'rootless={{.Host.Security.Rootless}} runtime={{.Host.OCIRuntime.Name}}'
+
+# 2. Build environment ထဲတွင် privileged Docker socket mount ပါမနေကြောင်း negative check လုပ်ခြင်း
+test ! -S /var/run/docker.sock && echo "DOCKER_SOCK_ABSENT_OK" || echo "WARN: DOCKER_SOCK_EXPOSED"
+```
+
+Expected output:
+
+```text
+1000
+rootless=true runtime=crun
+DOCKER_SOCK_ABSENT_OK
+```
+
+---
+
+### D.7.5 Cryptographic Signing, Sigstore (Cosign, Fulcio, Rekor) & Build Attestations <SectionRef section="D.7.5" />
+
+**နေ့စဉ်ဥပမာ (Mental Model):** ယခင်က စာချုပ်တစ်စောင်ကို လက်မှတ်ထိုးရန် ကိုယ်ပိုင်တံဆိပ်တုံး (long-lived private key) ကို သေတ္တာထဲ သော့ခတ်သိမ်းထားရသည်။ တံဆိပ်တုံး ပျောက်သွားလျှင် သို့မဟုတ် အခိုးခံရလျှင် အားလုံးပြန်လဲရပြီး စီမံရခက်သည်။ **Sigstore keyless signing** သည်မူ လက်မှတ်ထိုးမည့် ခဏတာအတွင်း နိုင်ငံတော်မှတ်ပုံတင်ရုံး (Fulcio CA) တွင် ကိုယ့် OIDC အကောင့် (GitHub Actions / Google / GitLab) ကို ပြ၍ **၁၀ မိနစ်သာသက်တမ်းရှိသော ယာယီလက်မှတ်** ထုတ်ယူကာ sign လုပ်ပြီး၊ မည်သူမှ ပြန်ဖျက်မရသည့် အများမြင်သာသော မှတ်ပုံတင်စာအုပ်ကြီး (Rekor Transparency Log) ထဲ ချက်ချင်းမှတ်တမ်းတင်ထားသည့် စနစ်ဖြစ်သည်။
+
+#### Legacy Docker Content Trust (Notary v1) မှ ခေတ်သစ် Sigstore နှင့် Notation သို့
+
+- **Legacy — Docker Content Trust (Notary v1):** Docker ၏ မူလ signing စနစ်ဖြစ်သော်လည်း root/targets/snapshot/timestamp keys များစွာကို လက်ဖြင့် rotate နှင့် distribute လုပ်ရ၍ ရှုပ်ထွေးလွန်းသဖြင့် ယနေ့ခေတ်တွင် **superseded** ဖြစ်သွားပြီဖြစ်သည်။
+- **Modern Option 1 — Notary Project (`notation`, Notary v2):** AWS, Microsoft, နှင့် Docker တို့ ကျောထောက်နောက်ခံပြုထားသော OCI signing standard။
+- **Modern Option 2 — Sigstore (OpenSSF):** Kubernetes နှင့် cloud-native ecosystem တွင် de facto standard ဖြစ်ပြီး အစိတ်အပိုင်း ၃ ခု ပါဝင်သည်-
+  1. **`cosign`:** Container images, Helm charts, SBOMs, နှင့် build attestations များကို sign, attach, နှင့် verify လုပ်သည့် CLI tool။
+  2. **`fulcio`:** OIDC identity token (GitHub Actions, GitLab CI, Google, Microsoft) ကို စစ်ဆေးပြီး သက်တမ်းတို (~10 minutes) X.509 code-signing certificate ထုတ်ပေးသော free Certificate Authority။
+  3. **`rekor`:** Signing operation တိုင်း၏ timestamp နှင့် certificate hash ကို ပြန်ပြင်မရအောင် (append-only Merkle tree) သိမ်းဆည်းပေးသော transparency log။ Ephemeral certificate ၁၀ မိနစ်အကြာ သက်တမ်းကုန်သွားသော်လည်း ထိုအချိန်က တရားဝင် sign လုပ်ခဲ့ကြောင်း Rekor log ဖြင့် အမြဲ verify ပြန်လုပ်နိုင်သည်။
+
+<TermTooltip term="Sigstore Keyless Signing (Fulcio & Rekor)" meaningMy="Long-lived private key မသိမ်းဆည်းဘဲ OIDC identity ဖြင့် Fulcio CA မှ ယာယီ certificate ထုတ်ယူကာ Cosign ဖြင့် sign လုပ်ပြီး Rekor immutable transparency log တွင် မှတ်တမ်းတင်သော ခေတ်သစ် cryptographic signing နည်းလမ်း" sectionRef="D.7.5" /> ကြောင့် CI/CD pipeline များတွင် static signing private keys များ သိမ်းဆည်းခြင်း၊ ခိုးယူခံရခြင်းနှင့် key rotation လုပ်ရခြင်း ဒုက္ခများ လုံးဝကင်းဝေးသွားသည်။
+
+#### Signature vs Build Attestation (`in-toto` & SLSA)
+
+- **Image Signature:** Image ကို *ဘယ်သူ* (trusted supplier သို့ CI identity) ထုတ်လုပ်ထားကြောင်း သက်သေပြသည်။
+- **Build Attestation:** Image ကို *ဘယ်လို* build လုပ်ခဲ့ကြောင်း metadata အပြည့်အစုံ (source Git repo & commit SHA, build environment, toolchain versions, build parameters, triggerer, timestamp) ကို cryptographically sign တွဲတင်ထားခြင်းဖြစ်သည်။
+- **`in-toto` Framework:** Source checkout → compile → test → package စသည့် build pipeline အဆင့်တိုင်းကို သတ်မှတ်ထားသော အစီအစဉ်အတိုင်း၊ သတ်မှတ်ထားသော inputs/outputs ဖြင့် ပြီးမြောက်ခဲ့ကြောင်း chain ချိတ် verify လုပ်ပေးသည်။
+
+#### End-to-End Supply-Chain 5-Gate Pipeline နှင့် Inline Commands
 
 | Gate | Tool | ဘာကို စစ်ဆေး/အာမခံပေးလဲ? |
 |---|---|---|
-| **1. Lint** | **Hadolint** | Dockerfile anti-patterns (`:latest`, missing `USER`, shellcheck errors) ကို build မစမီ ဖမ်း |
-| **2. Vulnerability Scan** | **Trivy** / Grype | OS packages (`apk`/`rpm`/`dpkg`) **နှင့်** application dependencies (`go.mod`, `package-lock.json`, `pip`) နှစ်မျိုးလုံးရှိ CVEs စစ်၍ HIGH/CRITICAL တွေ့လျှင် `exit 1` ဖြင့် block |
-| **3. SBOM Generation** | **Syft** / Trivy | Image ထဲပါဝင်သမျှ software components + versions စာရင်းအပြည့်အစုံ (**<TermTooltip term="SBOM" meaningMy="Software Bill of Materials — image ထဲပါဝင်သော OS packages နှင့် app libraries အားလုံး၏ SPDX/CycloneDX စာရင်း" sectionRef="D.7" />**) ထုတ်သိမ်း |
-| **4. Signing & Attestation** | **Cosign** (Sigstore) | Image digest ကို keyless OIDC ဖြင့် cryptographically sign လုပ်ပြီး **SLSA Build Provenance** attestation တွဲတင် |
-| **5. Admission Verify** | **Kyverno / OPA** | Kubernetes cluster ထဲ deploy ဝင်ခါနီး unsigned image သို့ unapproved registry မှ image များကို reject လုပ် |
+| **1. Lint** | **Hadolint** | Dockerfile anti-patterns (`:latest`, missing `USER`, unpinned installs) ကို build မစမီ ဖမ်း |
+| **2. Vulnerability Scan** | **Trivy** / Grype | OS packages + app dependencies ရှိ fixable HIGH/CRITICAL CVEs ကို `exit 1` ဖြင့် block |
+| **3. SBOM Generation** | **Syft** / Trivy | Image ထဲပါဝင်သမျှ software components + versions + licenses စာရင်းထုတ်သိမ်း |
+| **4. Signing & Attestation** | **Cosign** (Sigstore) | Immutable `@sha256:` image digest ကို keyless OIDC ဖြင့် sign လုပ်ပြီး SLSA provenance + SBOM attestation တွဲတင် |
+| **5. Admission Verify** | **Kyverno / OPA** | Cluster deploy ဝင်ခါနီး unsigned image သို့မဟုတ် unapproved registry ကို reject လုပ် |
 
 ```bash
-# 1. Dockerfile lint စစ်ခြင်း
-hadolint Dockerfile
+# Image ၏ immutable @sha256 digest ကို အရင်ရယူပါ (mutable tag ကို မ sign ပါနှင့်!)
+IMAGE_DIGEST="ghcr.io/myorg/api@sha256:4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b"
 
-# 2. HIGH/CRITICAL fixable CVEs တွေ့လျှင် CI fail (exit 1) ဖြစ်စေခြင်း
-trivy image --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 myorg/api:1.2.0
+# 1. CycloneDX SBOM ကို signed in-toto attestation အဖြစ် image digest နှင့် တွဲတင်ခြင်း
+#    --predicate : SBOM ဖိုင်လမ်းကြောင်း  --type cyclonedx : in-toto predicateType သတ်မှတ်ချက်
+cosign attest --yes --predicate image-sbom.cdx.json --type cyclonedx "$IMAGE_DIGEST"
 
-# 3. CycloneDX SBOM ထုတ်ခြင်း (zero-day Log4j/OpenSSL ထွက်လာလျှင် ဘယ် image တွေ ထိလဲ စက္ကန့်ပိုင်းအတွင်း ရှာနိုင်!)
-syft myorg/api:1.2.0 -o cyclonedx-json > sbom.cdx.json
+# 2. Image digest ကို Sigstore keyless OIDC (Fulcio + Rekor) ဖြင့် sign လုပ်ခြင်း
+cosign sign --yes "$IMAGE_DIGEST"
 
-# 4. Cosign keyless signing & verification (digest ဖြင့် sign လုပ်ပါ!)
-cosign sign --yes ghcr.io/myorg/api@sha256:<digest>
-cosign verify ghcr.io/myorg/api@sha256:<digest> \
-  --certificate-identity-regexp="https://github.com/myorg/.*" \
-  --certificate-oidc-issuer="https://token.actions.githubusercontent.com"
+# 3. Air-gapped / private PKI ပတ်ဝန်းကျင်အတွက် key-pair signing နည်းလမ်း (alternative)
+cosign generate-key-pair
+cosign sign --key cosign.key "$IMAGE_DIGEST"
 ```
+
+Expected output (keyless signing):
+
+```text
+Generating ephemeral keys...
+Retrieving signed certificate...
+Successfully verified SCT...
+tlog entry created with index: 148293014
+Pushing signature to: ghcr.io/myorg/api
+```
+
+> **Ephemeral CI Registries (`ttl.sh`) သတိပေးချက်:** *Container Security* Ch. 7 (p. 118) တွင် ဖော်ပြထားသော `ttl.sh` ကဲ့သို့ အခမဲ့ temporary registry များသည် parallel CI test runners များကြား image ယာယီမျှဝေရန် (24 နာရီအထိ) အသုံးဝင်သော်လည်း **public ဖြစ်သဖြင့် confidential/proprietary images များ ဘယ်တော့မှ မတင်ပါနှင့်** — တင်သည့်အခါတိုင်းလည်း push မတိုင်မီ sign လုပ်ပြီး pull ချိန်တွင် signature ပြန် verify လုပ်ပါ။
 
 ---
 
-### Stage 3 — Advanced (Production Internals)
+### D.7.6 OCI Image Manifests, OCI v1.1 Referrers & Inspecting Attestations with ORAS <SectionRef section="D.7.6" />
 
-Image တစ်ခုက ဒီနေ့ လုံခြုံပေမယ့် မနက်ဖြန် CVE အသစ်ကြောင့် vulnerable ဖြစ်နိုင်ပါတယ်။ ဒါကို စဉ်ဆက်မပြတ် စီမံဖို့ လိုပါတယ်။
+**နေ့စဉ်ဥပမာ (Mental Model):** သင်္ဘောကုန်သေတ္တာ (Image) တစ်လုံး ပို့လိုက်သည့်အခါ ၎င်းနှင့်အတူ ပါဝင်ပစ္စည်းစာရင်း (SBOM), စက်ရုံထုတ်လုပ်မှုလက်မှတ် (SLSA Provenance), နှင့် ခဲချိတ်တံဆိပ် (Signature) ဖိုင်တွဲများကို ကုန်သေတ္တာနံပါတ် (`@sha256:` digest) တွင် တွဲချိတ်သိမ်းဆည်းထားသည့် စနစ်ဖြစ်သည်။ Container registry များသည် container layers များသာမက မည်သည့် artifact ကိုမဆို OCI manifest ဖြင့် တွဲသိမ်းနိုင်သည်။
 
-#### D.7.3 Vulnerability Risk Management & Continuous Weekly Rebuilds (*Container Security* Ch 8)
+ယခင်က Cosign သည် signatures/attestations များကို `sha256-<hex>.sig`, `.att`, `.sbom` ကဲ့သို့ tag အတုများဖြင့် registry ထဲ ထည့်သိမ်းခဲ့ရသည်။ ခေတ်သစ် <TermTooltip term="OCI v1.1 Referrers API" meaningMy="OCI Distribution Specification v1.1 ၏ standard API — signatures, SBOMs, နှင့် in-toto attestations များကို tag အတုမလိုဘဲ parent image digest ၏ subject field ဖြင့် တိုက်ရိုက်ချိတ်ဆက်သိမ်းဆည်း ရှာဖွေနိုင်သည်" sectionRef="D.7.6" /> တွင်မူ artifact တိုင်းသည် ၎င်းရည်ညွှန်းသော image digest ကို `subject` field ဖြင့် တိုက်ရိုက်ညွှန်းထားပြီး tag list ကို မရှုပ်ထွေးစေတော့ပါ။
 
-Code တစ်ကြောင်းမှ မပြင်သော်လည်း ယနေ့ `0 CVEs` ဖြစ်နေသော container image သည် မနက်ဖြန် OpenSSL သို့ Go stdlib CVE အသစ်ထွက်လာသည်နှင့် vulnerable ဖြစ်သွားနိုင်သည်-
-- **Minimal Base Images:** `ubuntu` (~80 MB, 100+ packages) အစား `distroless` (~15 MB, package manager မပါ) သို့ `alpine` သုံးခြင်းဖြင့် မလိုအပ်သော CVE alert noise ကို 80–90% လျှော့ချနိုင်သည်။
-- **Continuous Registry Rescan + Scheduled Weekly Rebuilds:** Registry တွင် stored images များကို နေ့စဉ် rescan ဖွင့်ထားပြီး base image patches များ ပါဝင်အောင် scheduled weekly rebuild + test + digest promotion pipeline ထားပါ။
-- **Prioritize Exploitable & Fixable CVEs:** Fix မထွက်သေးသော low-severity CVE များအတွက် deploy freeze မလုပ်ဘဲ internet-facing, fixable `CRITICAL`/`HIGH` CVEs နှင့် runtime-reachable packages များကို ဦးစားပေး patch လုပ်ပါ။
+CNCF ၏ **ORAS (OCI Registry As Storage)** CLI ဖြင့် image manifest နှင့် တွဲထားသော attestations များကို အောက်ပါအတိုင်း ကြည့်ရှုစစ်ဆေးနိုင်သည်-
+
+```bash
+# 1. OCI v1.1 Referrers graph ကို tree ပုံစံဖြင့် ကြည့်ရှုခြင်း
+oras discover -o tree ghcr.io/myorg/api@sha256:4a5b6c7d8e9f...
+
+# 2. Multi-arch image index နှင့် BuildKit attestation-manifest ကို ဖတ်ရှုခြင်း
+oras manifest fetch docker.io/library/alpine:3.22 | jq '.manifests[] | {digest, mediaType, arch: .platform.architecture, refType: .annotations["vnd.docker.reference.type"]}'
+
+# 3. Attestation manifest ကို local OCI layout directory သို့ ဆွဲထုတ်ပြီး in-toto JSON စစ်ဆေးခြင်း
+oras copy docker.io/library/alpine@sha256:bd4199eb785a... --to-oci-layout ./alpine-attestation
+jq '{_type, predicateType, subject: .subject[0], spdxVersion: .predicate.spdxVersion}' ./alpine-attestation/blobs/sha256/5ff8d*
+```
+
+Expected output (`oras discover` & `in-toto` attestation excerpt):
+
+```text
+ghcr.io/myorg/api@sha256:4a5b6c7d8e9f...
+├── application/vnd.dev.cosign.artifact.sig.v1+json
+│   └── sha256:9f2c11ab4e8d...
+└── application/vnd.in-toto+json
+    └── sha256:5ff8d02c91a4...
+```
+
+```json
+{
+  "_type": "https://in-toto.io/Statement/v0.1",
+  "predicateType": "https://spdx.dev/Document",
+  "subject": {
+    "name": "pkg:docker/alpine@3.22.0?platform=linux%2Famd64",
+    "digest": { "sha256": "08001109a7d6..." }
+  },
+  "spdxVersion": "SPDX-2.3"
+}
+```
+
+> **ဘာကြောင့် Incident Triage မှာ အရေးကြီးလဲ?** နေ့စဉ် ops တွင် manifest blobs များကို လက်ဖြင့် ဖွင့်ကြည့်ရန် မလိုသော်လည်း supply-chain incident ဖြစ်ပွားသည့်အခါ ဤ `in-toto` statement မှတစ်ဆင့် မည်သည့် BuildKit/scanner version ဖြင့် မည်သည့်အချိန်က မည်သည့် base digest အပေါ် build ခဲ့ကြောင်း root cause ကို တိကျစွာ ခြေရာခံနိုင်သည်။
+
+---
+
+### D.7.7 Image Deployment Security, Digest Pinning & Admission Control <SectionRef section="D.7.7" />
+
+**နေ့စဉ်ဥပမာ (Mental Model):** စက်ရုံမှာ ဘယ်လောက်ပဲ ခိုင်မာသော လုံခြုံရေးတံဆိပ်ကပ်ကပ်၊ ဂိုဒေါင်ဝင်ပေါက်က လုံခြုံရေးဂိတ်စောင့် (Admission Controller) က တံဆိပ်ကို လုံးဝမစစ်ဘဲ ကားတိုင်းဝင်ခွင့်ပေးနေပါက ထိုတံဆိပ်ကပ်ခြင်းသည် အကျိုးမရှိပါ။ *"There's no point having signed images if you don't check the signature!"*
+
+#### Mutable Tags vs Immutable `@sha256:` Digest Pinning
+
+Container registry ထဲရှိ image tag (`nginx:1.27-alpine`, `myapp:1.0.0`, `:latest`) သည် ဆိုင်ရှေ့ချိတ်ထားသော ဆိုင်းဘုတ်ကဲ့သို့ **mutable (ပြန် overwrite လုပ်နိုင်)** ဖြစ်သည်။ Compromised CI runner သို့မဟုတ် upstream maintainer က tag အမည်တူအောက်တွင် image အသစ် ထပ် push လိုက်ပါက staging တွင် စမ်းသပ်ပြီးသား bytes နှင့် production deploy ဖြစ်သော bytes မတူတော့ဘဲ supply-chain attack ဝင်နိုင်သည်။
+
+- **<TermTooltip term="Image Digest (@sha256:...)" meaningMy="OCI image manifest ၏ cryptographic SHA-256 hash — image အတွင်း byte ၁ လုံးပြောင်းသည်နှင့် digest လုံးဝပြောင်းသွားသဖြင့် tampering ကို 100% ဖမ်းနိုင်ပြီး immutable deployment ကို အာမခံသည်" sectionRef="D.7.7" />:** Production manifests နှင့် base images များကို `@sha256:...` digest ဖြင့် pin လုပ်ပါ။ `containerd`/`podman` သည် image ဆွဲချပြီးတိုင်း digest ကို cryptographically verify လုပ်ပေးသည်။
+- **`imagePullPolicy` & Registry Hygiene:** Mutable tag ကို မဖြစ်မနေသုံးရပါက Kubernetes တွင် `imagePullPolicy: Always` ထားမှ manifest update ကို စစ်ဆေးနိုင်မည် (layers များမပြောင်းပါက manifest သာ စစ်ပြီး ပြန်မဆွဲပါ)။ `@sha256:` digest ဖြင့် pin ထားပါက `IfNotPresent` ဖြင့်ပင် 100% စိတ်ချရသည်။ Private registry (ECR/GHCR/Harbor) တွင် **Tag Immutability ON**, **Scan-on-Push ON**, နှင့် **Lifecycle Policy** ဖွင့်ထားပါ။
+- **Malicious Deployment YAML (Typosquatting Risk):** Internet မှ Kubernetes YAML ဖိုင်များကို copy/apply မလုပ်မီ အသေအချာစစ်ဆေးပါ — registry domain တွင် စာလုံး ၁ လုံးတည်း လွဲနေရုံ (`ghcr.io` အစား `ghrc.io` သို့မဟုတ် `gcr.io` အစား `grc.io`) ဖြင့် attacker ၏ malicious image ကို production cluster ပေါ် တိတ်တဆိတ် deploy တင်မိနိုင်သည်။ Deployment YAML များကိုလည်း signed GitOps PR review ဖြင့်သာ ပြောင်းလဲပါ။
+
+#### Verifying Signatures, Provenance & Admission Control (Kyverno / OPA)
+
+Deploy မတိုင်မီ CLI တွင်သာမက cluster entry point ရှိ <TermTooltip term="Admission Controller (Kyverno / OPA)" meaningMy="Kubernetes API server ထဲသို့ Pod/Deployment အသစ် ဝင်ရောက်လာခါနီး trusted registry, Cosign signature, SLSA provenance, CVE gate, နှင့် non-root policy များကို အလိုအလျောက် စစ်ဆေးပိတ်ဆို့ပေးသော policy enforcement gate" sectionRef="D.7.7" /> ဖြင့် enforce လုပ်ထားမှသာ မည်သူမျှ `kubectl apply` ဖြင့် CI pipeline ကို ကျော်ခွပြီး unsigned image မတင်နိုင်တော့ပါ။ Admission policy သည် အောက်ပါ ၅ ချက်ကို စစ်ဆေးသင့်သည် — (1) trusted registry မှလာသလား၊ (2) trusted OIDC identity ဖြင့် sign လုပ်ထားသလား၊ (3) SLSA provenance & SBOM attestation မှန်သလား၊ (4) CVE scan gate အောင်ထားသလား၊ (5) non-root ဖြင့် run သလား။
+
+```bash
+# 1. Sigstore keyless OIDC signature ကို identity နှင့် issuer အတိအကျ ကန့်သတ် verify လုပ်ခြင်း
+#    --certificate-identity-regexp : မည်သည့် GitHub org/workflow မှ sign ဖြစ်ရမည်ကို ကန့်သတ်သည်
+#    --certificate-oidc-issuer     : GitHub Actions OIDC issuer ကို အတည်ပြုသည်
+cosign verify \
+  --certificate-identity-regexp='^https://github\.com/myorg/orders-api/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
+  ghcr.io/myorg/orders-api@sha256:4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b
+
+# 2. Key-pair (supplier.pub) သုံးထားသော vendor image နှင့် SLSA provenance attestation verify လုပ်ခြင်း
+cosign verify --key supplier.pub registry.vendor.example/agent@sha256:9a8b7c...
+cosign verify-attestation --type slsaprovenance \
+  --certificate-identity-regexp='^https://github\.com/myorg/' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
+  ghcr.io/myorg/orders-api@sha256:4a5b6c7d8e9f...
+```
+
+Expected output (verified signature summary):
+
+```text
+Verification for ghcr.io/myorg/orders-api@sha256:4a5b6c7d8e9f... --
+The following checks were performed on each of these signatures:
+  - The cosign claims were validated
+  - Existence of the claims in the transparency log was verified offline
+  - The code-signing certificate was verified using trusted certificate authority certificates
+```
+
+Cluster-level **Kyverno `ClusterPolicy`** (`verifyImages`) ဥပမာ-
+
+```yaml
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-signed-production-images
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: verify-cosign-oidc-signature
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaces: ["production"]
+      verifyImages:
+        - imageReferences: ["ghcr.io/myorg/*"]
+          mutateDigest: true
+          verifyDigest: true
+          required: true
+          attestors:
+            - entries:
+                - keyless:
+                    subject: "https://github.com/myorg/*/.github/workflows/release.yml@*"
+                    issuer: "https://token.actions.githubusercontent.com"
+                    rekor:
+                      url: https://rekor.sigstore.dev
+```
+
+> **Chapter 8 နှင့် ချိတ်ဆက်မှု (Continuous Rescan & Weekly Rebuilds):** ယနေ့ `0 CVEs` ဖြင့် sign ပြီး deploy ထားသော image သည် မနက်ဖြန် OpenSSL သို့မဟုတ် Go stdlib CVE အသစ်ထွက်သည်နှင့် vulnerable ဖြစ်သွားနိုင်သည်။ ထို့ကြောင့် Ch. 7 ၏ SBOM + digest promotion ကို Ch. 8 (`D.8`) ၏ continuous registry rescan နှင့် scheduled weekly base-image rebuilds များဖြင့် တွဲဖက်လုပ်ဆောင်ရမည်။
+
+---
+
+### D.7.8 Supply-Chain Security & Pitfalls (Hardening & Negative Tests) <SectionRef section="D.7.8" />
+
+<Warning>
+**Production Supply-Chain Breach Patterns ၃ မျိုး (လုံးဝ ရှောင်ကြဉ်ပါ):**
+1. **Build Secret Leakage in Image Layers:** Dockerfile ထဲတွင် `ARG NPM_TOKEN`, `ENV API_KEY=...`, သို့မဟုတ် `COPY .npmrc /root/.npmrc` ထည့်ပြီး နောက်တစ်ကြောင်းတွင် `RUN rm /root/.npmrc` လုပ်သော်လည်း ထို secret သည် အောက် layer tarball နှင့် `docker history --no-trunc` ထဲတွင် ထာဝရကျန်ရှိနေပြီး registry မှ image pull နိုင်သူတိုင်း ခိုးယူနိုင်သည်။
+2. **Signing Mutable Tags / Audit-Only Admission:** `:latest` သို့မဟုတ် `:v1` tag ကို sign လုပ်ခြင်း၊ သို့မဟုတ် Kyverno policy ကို `validationFailureAction: Audit` တွင် ထားခဲ့ခြင်းကြောင့် attacker က unsigned image ကို တိုက်ရိုက် deploy တင်နိုင်ပြီး CI security gates အားလုံး အချည်းနှီးဖြစ်သွားသည်။
+3. **Unpinned Dependencies + Privileged Shared CI Runner:** `FROM python:latest` နှင့် `pip install` (`--require-hashes` မပါ) ကို `/var/run/docker.sock` mount ထားသော persistent CI runner ပေါ်တွင် build လုပ်ပါက dependency confusion / AI package hallucination မှတစ်ဆင့် build host တစ်ခုလုံးနှင့် အခြား production images အားလုံး compromise ဖြစ်သွားနိုင်သည်။
+</Warning>
+
+#### Secure Default vs Insecure Anti-Pattern နှိုင်းယှဉ်ချက် နှင့် Negative Test
+
+Hardening မှန်ကန်ကြောင်း သေချာစေရန် အပြုသဘော (positive test) သာမက **မမှန်သော/tampered ဖြစ်သော အခြေအနေကို တကယ် block လုပ်နိုင်ကြောင်း Negative Test ၃ မျိုး** အမြဲစစ်ဆေးပါ-
+
+```bash
+# 1. Negative Test — Image history & config ထဲတွင် build secret မကျန်ကြောင်း အတည်ပြုခြင်း
+podman history --no-trunc localhost/billing:1.4.0 | grep -Ei '(TOKEN|SECRET|PASSWORD|pip\.conf)' \
+  && echo "FAIL: SECRET_LEAKED" || echo "PASS: NO_SECRET_IN_HISTORY"
+
+# 2. Negative Test — မှားယွင်းသော OIDC identity ဖြင့် cosign verify စစ်ကြည့်ပါက exit non-zero ဖြင့် ငြင်းပယ်ရမည်
+cosign verify \
+  --certificate-identity-regexp='^https://github\.com/untrusted-org/' \
+  --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
+  ghcr.io/myorg/orders-api@sha256:4a5b6c7d8e9f... \
+  && echo "FAIL: WRONG_IDENTITY_ACCEPTED" || echo "PASS: WRONG_IDENTITY_REJECTED"
+
+# 3. Negative Test — Local ECDSA signature verification တွင် payload 1 byte ပြောင်းရုံဖြင့် ငြင်းပယ်ကြောင်း စစ်ဆေးခြင်း
+openssl dgst -sha256 -verify pub.pem -signature manifest.sig tampered-manifest.json \
+  && echo "FAIL: TAMPER_ACCEPTED" || echo "PASS: TAMPER_REJECTED"
+```
+
+Expected output:
+
+```text
+PASS: NO_SECRET_IN_HISTORY
+Error: no matching signatures: none of the expected identities matched what was in the certificate
+PASS: WRONG_IDENTITY_REJECTED
+Verification failure
+PASS: TAMPER_REJECTED
+```
 
 ---
 
 ## Module D.7 Summary (What to Keep)
 
-- Production deploy နှင့် base images များကို mutable tag (`:latest`) အစား immutable **`@sha256:` digest** ဖြင့် pin လုပ်ပါ။
-- Full supply-chain pipeline: `Hadolint → Build → Trivy CVE Gate → Syft SBOM → Cosign Sign + SLSA Provenance → K8s Admission Verify`။
-- Base image vulnerabilities များ နေ့စဉ်ထွက်နေ၍ minimal images (`distroless`) + scheduled weekly rebuilds + continuous registry rescan ထားရမည်။
+- **SBOM vs SLSA Provenance:** **SBOM** (`syft` / `trivy` — SPDX/CycloneDX) က image ထဲ *ဘာ packages & versions တွေ ပါသလဲ* ကို မှတ်တမ်းတင်ပေးပြီး **SLSA Provenance** (`in-toto`) က *ဘယ် isolated build system မှာ ဘယ် source commit မှ ဘယ်လို build ခဲ့သလဲ* ကို သက်သေပြပေးသည်။
+- **Minimal Base & Hardened Dockerfile:** Multi-stage builds ဖြင့် `scratch`, Distroless, Wolfi, သို့မဟုတ် Red Hat **UBI-micro** သို့ shrink လုပ်ပါ။ Explicit registry + `@sha256:` digest pin, non-root `USER`, `--require-hashes`, `hadolint`, နှင့် build secrets အတွက် `RUN --mount=type=secret` ကိုသာ အသုံးပြုပါ။
+- **Ephemeral Rootless Build Infrastructure:** Build machine သည် production နှင့် တန်းတူ Tier-0 asset ဖြစ်၍ `/var/run/docker.sock` / `--privileged` DinD ကို ရှောင်ပြီး rootless BuildKit/Podman နှင့် ephemeral per-job VMs (SLSA Level 3) ကို သုံးပါ။
+- **Sigstore Keyless + OCI v1.1 Referrers:** Legacy Docker Content Trust (Notary v1) အစား **Cosign + Fulcio + Rekor** ဖြင့် immutable `@sha256:` digest ကို sign + attest လုပ်ပြီး `oras discover` ဖြင့် referrers များကို စစ်ဆေးပါ။
+- **Enforce at Deployment Time:** Production YAML typosquatting နှင့် CI bypass များကို ကာကွယ်ရန် **Kyverno / OPA Gatekeeper** (`validationFailureAction: Enforce`) ဖြင့် signature, provenance, trusted registry, နှင့် non-root checks များကို cluster entry point တွင် မဖြစ်မနေ ပိတ်ဆို့စစ်ဆေးပါ။

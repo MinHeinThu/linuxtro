@@ -1,23 +1,47 @@
 {
   "id": "doc-m7",
   "code": "D.7",
-  "level": "Advanced",
-  "titleEn": "Track G: Container Supply-Chain Security & Registries",
-  "titleMy": "Private Registries, `@sha256` Digest Pinning, Hadolint, Trivy CVE Gates, Syft SBOM & Cosign Signing",
-  "summaryMy": "Image promotion pipeline သည် `Build → Lint (Hadolint) → Scan (Trivy) → SBOM (Syft) → Sign (Cosign) → Promote by @sha256 digest` ဖြစ်ရမည်။",
+  "level": "Intermediate",
+  "titleEn": "Chapter 7: Supply Chain Security",
+  "titleMy": "Supply Chain Security (SLSA, SBOM, Minimal Base Images, Dockerfile & Build Hardening, Sigstore Cosign, OCI Attestations & Admission Control)",
+  "summaryMy": "Container image တစ်ခုကို source code မှ build, sign, attest နှင့် production cluster deploy လုပ်သည်အထိ မည်သည့်အဆင့်တွင်မှ tampering မဝင်စေရန် SLSA provenance, SBOM (`syft`/`trivy`), minimal base images (Distroless/Wolfi/UBI-micro), Dockerfile/BuildKit secret hardening, Sigstore keyless signing (`cosign`/`fulcio`/`rekor`), OCI v1.1 referrers (`oras`), `@sha256:` digest pinning နှင့် Admission Control (Kyverno/OPA) တို့ဖြင့် end-to-end ကာကွယ်တည်ဆောက်နိုင်မည်။",
   "deepDiveMy": [
-    "**Immutable `@sha256` Digest Pinning:** Tag (`alpine:3.20`) သည် mutable ဖြစ်၍ registry တွင် overwrite လုပ်နိုင်သည်။ Production deploy နှင့် base images များကို cryptographic `@sha256:...` digest ဖြင့် pin လုပ်ပြီး registry တွင် tag immutability ဖွင့်ပါ။",
-    "**Supply-Chain Triad & Build Attestations (*Container Security* Ch 7–8):** **Hadolint** ဖြင့် Dockerfile lint စစ်၊ **Trivy** (`trivy image --severity HIGH,CRITICAL --exit-code 1`) ဖြင့် OS + application package CVEs နှစ်မျိုးလုံး block လုပ်၊ **Syft** ဖြင့် SPDX/CycloneDX **SBOM** ထုတ်၊ **Cosign** (Sigstore keyless + SLSA provenance build attestation) ဖြင့် image ကို sign လုပ်၍ admission controller (Kyverno/OPA) တွင် verify လုပ်ပါ။",
-    "**Continuous Rescan & Weekly Rebuilds:** Code မပြောင်းသော်လည်း OS CVEs နေ့စဉ်ထွက်နေ၍ scheduled weekly base-image rebuilds + continuous registry rescan ထားရမည်။"
+    "**SLSA Provenance နှင့် SBOM (Software Bill of Materials):** Container image တစ်ခုထဲတွင် OS distribution packages, application binaries, နှင့် language libraries (`go.mod`, `package-lock.json`, `requirements.txt`) များ စုပေါင်းပါဝင်သည်။ **SBOM** (SPDX/CycloneDX) က image ထဲ *ဘာတွေပါသလဲ* ကို မှတ်တမ်းတင်ပေးပြီး **SLSA Provenance** (Level 1 → Level 3) က *ဘယ်လို၊ ဘယ် isolated build platform မှာ၊ ဘယ်သူ build ခဲ့သလဲ* ကို cryptographically သက်သေပြပေးသည်။ Dependency confusion နှင့် AI package hallucination (slopsquatting) အန္တရာယ်များကို ဖော်ထုတ်ကာကွယ်ရာတွင် အဓိကကျသည်။",
+    "**Minimal Base Images & Dockerfile Hardening:** `scratch`, Google Distroless, Chainguard Wolfi, နှင့် Red Hat **UBI-micro** ကဲ့သို့ shell/package-manager မပါသော minimal images များနှင့် multi-stage builds ကိုသုံး၍ attack surface ကို 80–90% လျှော့ချပါ။ **Hadolint** ဖြင့် Dockerfile ကို lint စစ်ပြီး explicit registry + `@sha256:` digest pin, non-root `USER`, `--require-hashes`/`--no-install-recommends`, နှင့် build-time secrets အတွက် `RUN --mount=type=secret` ကိုသာ အသုံးပြုပါ။",
+    "**Hardened Ephemeral Build Machines:** Build server သည် production cluster နှင့် တန်းတူ Tier-0 asset ဖြစ်သည်။ Privileged Docker-in-Docker (`--privileged` / `/var/run/docker.sock` mount) ကို ရှောင်၍ rootless BuildKit / rootless Podman နှင့် build တစ်ခုပြီးတိုင်း ဖျက်ပစ်သော ephemeral isolated CI runners (SLSA Level 3 requirement) များကို အသုံးပြုပါ။",
+    "**Sigstore Keyless Signing & OCI v1.1 Attestations:** Legacy Docker Content Trust (Notary v1) အစား OpenSSF **Sigstore** (`cosign` + `fulcio` ephemeral OIDC CA + `rekor` immutable transparency log) သို့မဟုတ် Notary Project (`notation`) ဖြင့် image **@sha256 digest** ကို sign လုပ်ပြီး `in-toto` SLSA provenance နှင့် SBOM ကို **OCI v1.1 Referrers API** (`oras discover`) ဖြင့် registry တွင် တွဲသိမ်းပါ။",
+    "**Deployment Verification & Admission Control:** Sign လုပ်ထားရုံဖြင့် မလုံလောက်ဘဲ deploy မတိုင်မီ **Kyverno / OPA Gatekeeper** admission controller ဖြင့် trusted registry, valid Cosign OIDC signature, SLSA provenance, CVE gate, နှင့် non-root policy တို့ကို enforce လုပ်ကာ mutable `:latest` tags နှင့် typosquatted YAML manifests များကို ပိတ်ဆို့ပါ။"
   ],
   "commands": [
     {
-      "cmd": "trivy image --severity HIGH,CRITICAL --exit-code 1 myapp:1.0.0",
-      "noteMy": "HIGH/CRITICAL CVE တွေ့ပါက CI pipeline ကို exit 1 ဖြင့် ပိတ်ဆို့စစ်ဆေးခြင်း"
+      "cmd": "hadolint --failure-threshold warning Dockerfile",
+      "noteMy": "Dockerfile ထဲရှိ mutable `:latest`, missing `USER`, pinned version မပါသော package install စသည့် security anti-patterns များကို build မစမီ ဖမ်းစစ်ခြင်း"
+    },
+    {
+      "cmd": "syft ghcr.io/myorg/api@sha256:<digest> -o cyclonedx-json=sbom.cdx.json",
+      "noteMy": "Image ထဲပါဝင်သော OS packages နှင့် language libraries အားလုံး၏ CycloneDX SBOM စာရင်းထုတ်ယူခြင်း"
+    },
+    {
+      "cmd": "cosign sign --yes ghcr.io/myorg/api@sha256:<digest>",
+      "noteMy": "Sigstore keyless OIDC (Fulcio + Rekor) ဖြင့် immutable image digest ကို cryptographically sign လုပ်ခြင်း"
+    },
+    {
+      "cmd": "cosign verify --certificate-identity-regexp='^https://github\\.com/myorg/' --certificate-oidc-issuer='https://token.actions.githubusercontent.com' ghcr.io/myorg/api@sha256:<digest>",
+      "noteMy": "Image digest ၏ Sigstore signature နှင့် OIDC issuer/identity ကို deploy မတိုင်မီ cryptographic verify လုပ်ခြင်း"
+    },
+    {
+      "cmd": "oras discover -o tree ghcr.io/myorg/api@sha256:<digest>",
+      "noteMy": "OCI v1.1 Referrers API ဖြင့် image digest နှင့် တွဲထားသော signatures, SBOMs, နှင့် in-toto SLSA attestations များကို ကြည့်ရှုစစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "trivy image --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 myorg/api:1.2.0",
+      "noteMy": "Fix ထွက်ပြီးသား HIGH/CRITICAL CVE တွေ့ပါက CI pipeline ကို exit 1 ဖြင့် ပိတ်ဆို့စစ်ဆေးခြင်း (Ch 8 Continuous Scanning နှင့် ချိတ်ဆက်)"
     }
   ],
   "keyPointsMy": [
-    "Promote production images by immutable `@sha256:` digest, never mutable tags.",
-    "Combine Hadolint + Trivy CVE gates + SBOM + Cosign signing + weekly base-image rebuilds."
+    "SBOM records WHAT components are inside an image; SLSA Provenance proves HOW, WHERE, and BY WHOM the image was built in an isolated environment.",
+    "Minimize attack surface using multi-stage builds into scratch, Distroless, Chainguard Wolfi, or Red Hat UBI-micro, and pass build secrets only via `RUN --mount=type=secret`.",
+    "Always sign and promote immutable `@sha256:` digests (never mutable tags) using Sigstore keyless OIDC (`cosign` + `fulcio` + `rekor`) and inspect OCI v1.1 referrers with `oras`.",
+    "Enforce signature, provenance, trusted-registry, and non-root checks at deployment time with an Admission Controller (Kyverno / OPA Gatekeeper) so CI gates cannot be bypassed."
   ]
 }

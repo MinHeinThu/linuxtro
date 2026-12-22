@@ -5,7 +5,7 @@
     "conceptIds": [
       "docker.supplychain.sbom-cosign"
     ],
-    "sectionRef": "D.7",
+    "sectionRef": "D.7.5",
     "promptMy": "Production container image supply-chain security တွင် `syft` (SBOM), `trivy` (scanner), နှင့် `cosign` တို့၏ တာဝန်ခွဲဝေမှု အမှန်မှာ အဘယ်နည်း။",
     "options": [
       "`syft` = image ထဲရှိ packages/libraries စာရင်း (SBOM) ထုတ်သည် · `trivy` = CVEs & misconfigs စစ်သည် · `cosign` = image digest ကို cryptographically sign & verify လုပ်သည်",
@@ -14,12 +14,148 @@
       "`trivy` သည် container CPU scheduling ကို ထိန်းချုပ်သည်"
     ],
     "answer": "`syft` = image ထဲရှိ packages/libraries စာရင်း (SBOM) ထုတ်သည် · `trivy` = CVEs & misconfigs စစ်သည် · `cosign` = image digest ကို cryptographically sign & verify လုပ်သည်",
-    "explainMy": "SBOM visibility (`syft`) + vulnerability gating (`trivy`) + cryptographic provenance (`cosign`) ၃ ခုပေါင်းစပ်မှ end-to-end container supply-chain integrity ရသည်။",
+    "explainMy": "SBOM visibility (`syft` — SPDX/CycloneDX) + vulnerability gating (`trivy`) + cryptographic provenance & signing (`cosign` + Fulcio/Rekor) ၃ ခုပေါင်းစပ်မှ end-to-end container supply-chain integrity ရရှိသည်။",
     "distractorWhyMy": {
-      "၃ ခုလုံးသည် container logs ကြည့်ရန် tool များသာ ဖြစ်သည်": "Supply-chain security tools များဖြစ်သည်။",
-      "`cosign` သည် Dockerfile ကို Go code သို့ compile လုပ်ပေးသည်": "Sigstore signing/verification CLI ဖြစ်သည်။",
-      "`trivy` သည် container CPU scheduling ကို ထိန်းချုပ်သည်": "Vulnerability/IaC/secret scanner ဖြစ်သည်။"
+      "၃ ခုလုံးသည် container logs ကြည့်ရန် tool များသာ ဖြစ်သည်": "Container logs ကြည့်ရန် `podman logs`/`docker logs` သုံးပြီး ဤ ၃ ခုသည် supply-chain security tools များဖြစ်သည်။",
+      "`cosign` သည် Dockerfile ကို Go code သို့ compile လုပ်ပေးသည်": "`cosign` သည် Sigstore ၏ container image နှင့် artifact signing/verification CLI ဖြစ်ပြီး compiler မဟုတ်ပါ။",
+      "`trivy` သည် container CPU scheduling ကို ထိန်းချုပ်သည်": "CPU scheduling ကို Linux kernel cgroups က ထိန်းချုပ်ပြီး `trivy` သည် vulnerability/IaC/SBOM scanner ဖြစ်သည်။"
     },
     "difficulty": "core"
+  },
+  {
+    "id": "QD.7.2",
+    "type": "output-interpret",
+    "conceptIds": [
+      "docker.supplychain.slsa-provenance",
+      "docker.supplychain.admission-digest-verify"
+    ],
+    "sectionRef": "D.7.6",
+    "promptMy": "Security engineer တစ်ဦးသည် `oras` ဖြင့် Alpine image ၏ OCI attestation manifest ကို ဆွဲထုတ်စစ်ဆေးရာ အောက်ပါ JSON output ရရှိသည်-\n\n```json\n{\n  \"_type\": \"https://in-toto.io/Statement/v0.1\",\n  \"predicateType\": \"https://spdx.dev/Document\",\n  \"subject\": [\n    {\n      \"name\": \"pkg:docker/alpine@3.22.0?platform=linux%2Famd64\",\n      \"digest\": { \"sha256\": \"08001109a7d6...338ce\" }\n    }\n  ],\n  \"predicate\": {\n    \"spdxVersion\": \"SPDX-2.3\",\n    \"packages\": [\n      {\n        \"name\": \"busybox-binsh\",\n        \"versionInfo\": \"1.37.0-r18\",\n        \"licenseDeclared\": \"GPL-2.0-only\",\n        \"externalRefs\": [{ \"referenceType\": \"purl\", \"referenceLocator\": \"pkg:apk/alpine/busybox-binsh@1.37.0-r18?os_name=alpine&os_version=3.22\" }]\n      }\n    ]\n  }\n}\n```\n\nဤ output မှ **အတိကျဆုံး ကောက်ချက်** မှာ အဘယ်နည်း။",
+    "options": [
+      "ဤ OCI artifact သည် `sha256:08001109a7d6...338ce` digest ရှိသော `linux/amd64` Alpine 3.22.0 image နှင့် ချိတ်ဆက်ထားသည့် `in-toto` SPDX 2.3 SBOM attestation ဖြစ်ပြီး `busybox-binsh@1.37.0-r18` (`GPL-2.0-only`) package ၏ `purl` ကို မှတ်တမ်းတင်ထားသည်",
+      "ဤ JSON သည် container ၏ runtime seccomp syscall filter profile ဖြစ်ပြီး `busybox-binsh` ကို execute မလုပ်ရန် kernel တွင် ပိတ်ထားကြောင်း ပြသနေသည်",
+      "`predicateType: https://spdx.dev/Document` ဖြစ်နေသဖြင့် image တွင် `CRITICAL` CVE ၁ ခုတွေ့ရှိ၍ pull ခွင့်ပိတ်ထားကြောင်း ဆိုလိုသည်",
+      "`subject.digest` သည် Docker Content Trust (Notary v1) ၏ root private key ဖြစ်၍ လျှို့ဝှက်သိမ်းဆည်းရမည်"
+    ],
+    "answer": "ဤ OCI artifact သည် `sha256:08001109a7d6...338ce` digest ရှိသော `linux/amd64` Alpine 3.22.0 image နှင့် ချိတ်ဆက်ထားသည့် `in-toto` SPDX 2.3 SBOM attestation ဖြစ်ပြီး `busybox-binsh@1.37.0-r18` (`GPL-2.0-only`) package ၏ `purl` ကို မှတ်တမ်းတင်ထားသည်",
+    "explainMy": "`_type: https://in-toto.io/Statement/v0.1` နှင့် `predicateType: https://spdx.dev/Document` သည် image digest (`subject[0].digest.sha256`) နှင့် ချိတ်ဆက်ထားသော SPDX 2.3 SBOM attestation ဖြစ်ကြောင်း ဖော်ပြသည်။ `purl` (Package URL) နှင့် `licenseDeclared` တို့ကြောင့် zero-day CVE triage နှင့် license compliance နှစ်ခုလုံးကို အလိုအလျောက် စစ်ဆေးနိုင်သည်။",
+    "distractorWhyMy": {
+      "ဤ JSON သည် container ၏ runtime seccomp syscall filter profile ဖြစ်ပြီး `busybox-binsh` ကို execute မလုပ်ရန် kernel တွင် ပိတ်ထားကြောင်း ပြသနေသည်": "Seccomp profile တွင် `defaultAction` နှင့် `syscalls` arrays ပါဝင်ပြီး ဤ JSON သည် `in-toto` SPDX SBOM document ဖြစ်သည်။",
+      "`predicateType: https://spdx.dev/Document` ဖြစ်နေသဖြင့် image တွင် `CRITICAL` CVE ၁ ခုတွေ့ရှိ၍ pull ခွင့်ပိတ်ထားကြောင်း ဆိုလိုသည်": "SPDX document သည် ပါဝင်သော components နှင့် licenses များ၏ inventory (SBOM) သာဖြစ်ပြီး CVE scan report မဟုတ်သေးပါ (scanner က SBOM ကို input ယူ၍ CVEs နှင့် တိုက်စစ်ရသည်)။",
+      "`subject.digest` သည် Docker Content Trust (Notary v1) ၏ root private key ဖြစ်၍ လျှို့ဝှက်သိမ်းဆည်းရမည်": "`subject.digest` သည် target container image manifest ၏ public SHA-256 content hash သာဖြစ်ပြီး private key မဟုတ်ပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QD.7.3",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "docker.build.buildkit-secrets",
+      "docker.supplychain.minimal-base-hadolint"
+    ],
+    "sectionRef": "D.7.8",
+    "promptMy": "Developer တစ်ဦး တင်သွင်းလာသော production `Dockerfile` ကို code review စစ်ဆေးရာ အောက်ပါအတိုင်း တွေ့ရသည်-\n\n```dockerfile\nFROM python:latest\nWORKDIR /app\nCOPY .pip/pip.conf /etc/pip.conf\nCOPY requirements.txt .\nRUN pip install -r requirements.txt && rm -f /etc/pip.conf\nCOPY . /app\nCMD [\"python\", \"-m\", \"app\"]\n```\n\nဤ Dockerfile ထဲရှိ **supply-chain security flaws အားလုံး** ကို အတိကျဆုံး ဖော်ထုတ်ထားသော အဖြေမှာ အဘယ်နည်း။",
+    "options": [
+      "(1) `FROM python:latest` သည် mutable unpinned tag ဖြစ်၍ reproducible/trusted digest မရှိ၊ (2) `COPY .pip/pip.conf` သည် နောက် instruction တွင် `rm -f` လုပ်သော်လည်း အောက် layer tarball ထဲ၌ private PyPI credentials ထာဝရကျန်ရှိနေ (`RUN --mount=type=secret` သုံးရမည်)၊ (3) `pip install` တွင် `--require-hashes` မပါ၍ dependency confusion risk ရှိ၊ (4) Non-root `USER` မပါ၍ container က root (UID 0) ဖြင့် run နေသည်",
+      "`rm -f /etc/pip.conf` ကို `RUN` ထဲတွင် တွဲရေးထားသဖြင့် `/etc/pip.conf` သည် image ထဲတွင် လုံးဝမကျန်တော့ဘဲ `CMD` တွင် `-m` flag သုံးထားခြင်းသာ bug ဖြစ်သည်",
+      "`WORKDIR /app` ကို `FROM` အောက်တွင် ချက်ချင်းရေးထားသဖြင့် Python interpreter က `/app` ကို ဖတ်မရခြင်းဖြစ်သည်",
+      "`COPY . /app` အစား `ADD https://...` သုံးမှသာ SLSA Level 3 ရရှိမည်ဖြစ်သည်"
+    ],
+    "answer": "(1) `FROM python:latest` သည် mutable unpinned tag ဖြစ်၍ reproducible/trusted digest မရှိ၊ (2) `COPY .pip/pip.conf` သည် နောက် instruction တွင် `rm -f` လုပ်သော်လည်း အောက် layer tarball ထဲ၌ private PyPI credentials ထာဝရကျန်ရှိနေ (`RUN --mount=type=secret` သုံးရမည်)၊ (3) `pip install` တွင် `--require-hashes` မပါ၍ dependency confusion risk ရှိ၊ (4) Non-root `USER` မပါ၍ container က root (UID 0) ဖြင့် run နေသည်",
+    "explainMy": "OCI image layers များသည် immutable ဖြစ်၍ `COPY .pip/pip.conf` instruction က ဖန်တီးလိုက်သော layer ထဲတွင် secret ဖိုင်သည် ထာဝရကျန်ရှိနေပြီး နောက် instruction ၏ `rm -f` က upper layer တွင် whiteout marker ထည့်ရုံသာ ဖြစ်သည်။ ထို့ပြင် `:latest` tag, `--require-hashes` မပါသော `pip install`, နှင့် missing non-root `USER` တို့သည် Hadolint နှင့် *Container Security* Ch. 7 best practices များကို ချိုးဖောက်နေသည်။",
+    "distractorWhyMy": {
+      "`rm -f /etc/pip.conf` ကို `RUN` ထဲတွင် တွဲရေးထားသဖြင့် `/etc/pip.conf` သည် image ထဲတွင် လုံးဝမကျန်တော့ဘဲ `CMD` တွင် `-m` flag သုံးထားခြင်းသာ bug ဖြစ်သည်": "`COPY` သည် ကိုယ်ပိုင် layer တစ်ခု ဖန်တီးပြီးသားဖြစ်၍ နောက် `RUN` တွင် `rm -f` လုပ်ရုံဖြင့် အောက် layer tarball ထဲမှ secret မပျောက်သွားပါ — `RUN --mount=type=secret` ကိုသာ သုံးရမည်။",
+      "`WORKDIR /app` ကို `FROM` အောက်တွင် ချက်ချင်းရေးထားသဖြင့် Python interpreter က `/app` ကို ဖတ်မရခြင်းဖြစ်သည်": "`WORKDIR /app` သည် ပုံမှန် မှန်ကန်သော Dockerfile syntax ဖြစ်ပြီး security bug မဟုတ်ပါ။",
+      "`COPY . /app` အစား `ADD https://...` သုံးမှသာ SLSA Level 3 ရရှိမည်ဖြစ်သည်": "`ADD` ဖြင့် unverified remote URL ဆွဲခြင်းသည် supply-chain risk ပိုမြင့်စေပြီး Hadolint (`DL3020`) က တားမြစ်ထားသည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QD.7.4",
+    "type": "command-fill",
+    "conceptIds": [
+      "docker.supplychain.sbom-cosign"
+    ],
+    "sectionRef": "D.7.5",
+    "promptMy": "Vendor တစ်ဦးထံမှ ရရှိသော `supplier.pub` public key ကို အသုံးပြု၍ immutable image digest `registry.vendor.example/agent@sha256:9a8b7c...` ၏ cryptographic signature ကို စစ်ဆေးသည့် `cosign` subcommand နှင့် `--key` flag အပိုင်းကို ဖြည့်စွက်ပါ-\n\n```bash\n___________________________ registry.vendor.example/agent@sha256:9a8b7c...\n```",
+    "answer": "cosign verify --key supplier.pub",
+    "acceptableAnswers": [
+      "cosign verify --key supplier.pub",
+      "cosign verify --key=supplier.pub",
+      "cosign verify --key ./supplier.pub"
+    ],
+    "explainMy": "*Container Security* Ch. 7 (p. 123) အရ key-pair ဖြင့် sign လုပ်ထားသော third-party/vendor image ကို `cosign verify --key supplier.pub <image@sha256:...>` ဖြင့် verify လုပ်နိုင်ပြီး Sigstore keyless OIDC images များအတွက် `--certificate-identity-regexp` နှင့် `--certificate-oidc-issuer` တို့ကို သုံးရသည်။",
+    "difficulty": "core"
+  },
+  {
+    "id": "QD.7.5",
+    "type": "output-interpret",
+    "conceptIds": [
+      "docker.supplychain.sbom-cosign",
+      "docker.supplychain.admission-digest-verify"
+    ],
+    "sectionRef": "D.7.7",
+    "promptMy": "Production deploy pipeline တွင် Sigstore keyless verification run ကြည့်ရာ အောက်ပါ error output ဖြင့် exit code `1` ထွက်၍ deploy ရပ်တန့်သွားသည်-\n\n```text\n$ cosign verify \\\n  --certificate-identity-regexp='^https://github\\.com/myorg/orders-api/\\.github/workflows/release\\.yml@refs/tags/v' \\\n  --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \\\n  ghcr.io/myorg/orders-api@sha256:7f8e9d...\nError: no matching signatures: none of the expected identities matched what was in the certificate,\n  got subjects [https://github.com/myorg/orders-api/.github/workflows/pr-test.yml@refs/pull/412/merge]\n```\n\nဤ output မှ **အမှန်ကန်ဆုံး diagnosis နှင့် လုပ်ဆောင်ရမည့်အချက်** မှာ အဘယ်နည်း။",
+    "options": [
+      "Image ကို official tagged `release.yml` workflow မှ sign လုပ်ထားခြင်းမဟုတ်ဘဲ unmerged Pull Request (`pr-test.yml@refs/pull/412/merge`) မှ sign လုပ်ထားသဖြင့် Cosign OIDC identity check က မှန်ကန်စွာ ပိတ်ဆို့လိုက်ခြင်းဖြစ်သည် — production deploy ကို reject လုပ်ပြီး tagged `release.yml` မှ build/sign ဖြစ်သော digest ကိုသာ promote လုပ်ရမည်",
+      "Fulcio ephemeral certificate ၁၀ မိနစ် သက်တမ်းကုန်သွား၍ ဤ error တက်ခြင်းဖြစ်ပြီး `--insecure-ignore-tlog=true` ထည့် run လိုက်လျှင် ပြေလည်သွားမည်",
+      "Rekor transparency log server down နေ၍ GitHub Actions OIDC issuer ကို Google OIDC issuer သို့ ပြောင်းပေးရမည်",
+      "Image digest တွင် SHA-256 အစား MD5 hash သုံးထားသဖြင့် `cosign verify` က ဖတ်မရခြင်းဖြစ်သည်"
+    ],
+    "answer": "Image ကို official tagged `release.yml` workflow မှ sign လုပ်ထားခြင်းမဟုတ်ဘဲ unmerged Pull Request (`pr-test.yml@refs/pull/412/merge`) မှ sign လုပ်ထားသဖြင့် Cosign OIDC identity check က မှန်ကန်စွာ ပိတ်ဆို့လိုက်ခြင်းဖြစ်သည် — production deploy ကို reject လုပ်ပြီး tagged `release.yml` မှ build/sign ဖြစ်သော digest ကိုသာ promote လုပ်ရမည်",
+    "explainMy": "Sigstore keyless verification သည် Rekor log နှင့် Fulcio cert ကို စစ်ဆေးပြီးနောက် certificate SAN (subject) ကို `--certificate-identity-regexp` နှင့် တိုက်စစ်သည်။ ဤနေရာတွင် PR branch workflow (`pr-test.yml`) မှ ထွက်လာသော artifact ကို production သို့ မတော်တဆ သို့မဟုတ် မသမာစွာ deploy တင်ရန် ကြိုးစားမှုကို identity constraint က အောင်မြင်စွာ ပိတ်ဆို့လိုက်ခြင်းဖြစ်သည်။",
+    "distractorWhyMy": {
+      "Fulcio ephemeral certificate ၁၀ မိနစ် သက်တမ်းကုန်သွား၍ ဤ error တက်ခြင်းဖြစ်ပြီး `--insecure-ignore-tlog=true` ထည့် run လိုက်လျှင် ပြေလည်သွားမည်": "Fulcio cert သက်တမ်းကုန်သွားသော်လည်း Rekor transparency log timestamp ဖြင့် verify အောင်မြင်နိုင်ပြီး ဤ error သည် certificate subject mismatch ကြောင့်ဖြစ်သည်။ `--insecure-ignore-tlog` ကို production တွင် ဘယ်တော့မှ မသုံးရပါ။",
+      "Rekor transparency log server down နေ၍ GitHub Actions OIDC issuer ကို Google OIDC issuer သို့ ပြောင်းပေးရမည်": "Error message တွင် certificate ကို ဖတ်နိုင်ခဲ့ပြီး subject (`pr-test.yml`) မကိုက်ညီကြောင်း အတိအလင်း ဖော်ပြထားသည်။",
+      "Image digest တွင် SHA-256 အစား MD5 hash သုံးထားသဖြင့် `cosign verify` က ဖတ်မရခြင်းဖြစ်သည်": "Command တွင် `@sha256:7f8e9d...` ကို အသုံးပြုထားပြီး mismatch ဖြစ်နေသည်မှာ OIDC certificate identity ဖြစ်သည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QD.7.6",
+    "type": "mcq",
+    "conceptIds": [
+      "docker.supplychain.slsa-provenance",
+      "docker.supplychain.minimal-base-hadolint"
+    ],
+    "sectionRef": "D.7.4",
+    "promptMy": "SLSA Level 3 နှင့် ကိုက်ညီသော container build infrastructure တည်ဆောက်ရာတွင် **SLSA Level 1 နှင့် အဓိကကွာခြားချက်** နှင့် AI-assisted coding ခေတ်တွင် **Package Hallucination (Slopsquatting)** ကို ကာကွယ်ပုံ အမှန်မှာ အဘယ်နည်း။",
+    "options": [
+      "SLSA Level 3 သည် build တစ်ခုက အခြား build တစ်ခုကို မထိခိုက်နိုင်သော ephemeral isolated hosted build platform ပေါ်တွင် run ၍ verifiable signed provenance ထုတ်ပေးရမည်ဖြစ်ပြီး၊ package hallucination ကို explicit private registries, lockfiles/hashes (`--require-hashes`), နှင့် build-time SBOM verification တို့ဖြင့် ကာကွယ်သည်",
+      "GitHub workflow YAML ဖိုင်တစ်ခု ရှိနေရုံနှင့် SLSA Level 3 ရရှိပြီး၊ package hallucination ကို container runtime တွင် `pip install` ဖြင့် run ခြင်းဖြင့် ကာကွယ်နိုင်သည်",
+      "SLSA Level 3 ရရှိရန် persistent shared build server တစ်လုံးတည်းပေါ်တွင် `/var/run/docker.sock` mount ပြီး build အားလုံး စုပေါင်း run ရမည်",
+      "SBOM သည် build ဘယ်လိုလုပ်ခဲ့သလဲ (provenance) ကိုသာ မှတ်တမ်းတင်ပြီး package အမည်နှင့် version များကို မမှတ်တမ်းတင်ပါ"
+    ],
+    "answer": "SLSA Level 3 သည် build တစ်ခုက အခြား build တစ်ခုကို မထိခိုက်နိုင်သော ephemeral isolated hosted build platform ပေါ်တွင် run ၍ verifiable signed provenance ထုတ်ပေးရမည်ဖြစ်ပြီး၊ package hallucination ကို explicit private registries, lockfiles/hashes (`--require-hashes`), နှင့် build-time SBOM verification တို့ဖြင့် ကာကွယ်သည်",
+    "explainMy": "*Container Security* Ch. 7 (pp. 107–109, 114–115) အရ workflow YAML တစ်ခုတည်းသည် SLSA Level 1 (unsigned, unformatted) သာ ဖြစ်သည်။ SLSA Level 3 အတွက် isolated ephemeral build runs + tamper-resistant signed provenance လိုအပ်ပြီး AI-hallucinated packages များကို attacker က public registry တွင် တင်ထားနိုင်၍ explicit registry, pinned hashes/lockfiles, နှင့် SBOM review ဖြင့် ကာကွယ်ရသည်။",
+    "distractorWhyMy": {
+      "GitHub workflow YAML ဖိုင်တစ်ခု ရှိနေရုံနှင့် SLSA Level 3 ရရှိပြီး၊ package hallucination ကို container runtime တွင် `pip install` ဖြင့် run ခြင်းဖြင့် ကာကွယ်နိုင်သည်": "Workflow YAML သက်သက်သည် SLSA Level 1 သာဖြစ်ပြီး runtime တွင် `pip install` လုပ်ခြင်းသည် immutable image principle ကို ချိုးဖောက်၍ အန္တရာယ်ပိုကြီးစေသည်။",
+      "SLSA Level 3 ရရှိရန် persistent shared build server တစ်လုံးတည်းပေါ်တွင် `/var/run/docker.sock` mount ပြီး build အားလုံး စုပေါင်း run ရမည်": "Persistent shared host နှင့် `docker.sock` mount သည် cross-build poisoning နှင့် host escape ဖြစ်နိုင်၍ SLSA Level 3 ၏ isolated build requirement နှင့် ဆန့်ကျင်သည်။",
+      "SBOM သည် build ဘယ်လိုလုပ်ခဲ့သလဲ (provenance) ကိုသာ မှတ်တမ်းတင်ပြီး package အမည်နှင့် version များကို မမှတ်တမ်းတင်ပါ": "ပြောင်းပြန်ဖြစ်နေသည် — SBOM က *ဘာ packages/versions ပါသလဲ* ကို မှတ်တမ်းတင်ပြီး SLSA Provenance က *ဘယ်လို/ဘယ်မှာ build ခဲ့သလဲ* ကို မှတ်တမ်းတင်သည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QD.7.7",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "docker.supplychain.admission-digest-verify"
+    ],
+    "sectionRef": "D.7.7",
+    "promptMy": "Platform team သည် production Kubernetes cluster အတွက် Deployment YAML နှင့် Kyverno admission policy ကို အောက်ပါအတိုင်း configure ထားသည်-\n\n```yaml\n# 1. deployment.yaml\nspec:\n  template:\n    spec:\n      securityContext:\n        runAsNonRoot: false\n      containers:\n        - name: payments\n          image: ghrc.io/myorg/payments:latest\n          imagePullPolicy: IfNotPresent\n---\n# 2. kyverno-policy.yaml\nspec:\n  validationFailureAction: Audit\n  rules:\n    - name: verify-prod-images\n      verifyImages:\n        - imageReferences: [\"ghcr.io/myorg/*\"]\n```\n\nဤ config နှစ်ခုပေါင်းစပ်ထားခြင်းကြောင့် ဖြစ်ပေါ်နေသော **အကြီးမားဆုံး deployment-time security loopholes** မှာ အဘယ်နည်း။",
+    "options": [
+      "(1) `ghrc.io` သည် `ghcr.io` ကို စာလုံး ၁ လုံး typosquat လုပ်ထားသော untrusted registry ဖြစ်နေပြီး Kyverno `imageReferences: [\"ghcr.io/myorg/*\"]` scope ပြင်ပရောက်သွားသဖြင့် signature check ကိုပါ ကျော်သွားသည်၊ (2) `:latest` mutable tag နှင့် `IfNotPresent` သုံးထား၍ stale/tampered image run နိုင်သည်၊ (3) `validationFailureAction: Audit` ကြောင့် violation ဖြစ်သော်လည်း cluster က deploy ကို မပိတ်ဆို့ဘဲ ခွင့်ပြုနေပြီး `runAsNonRoot: false` ကြောင့် root ဖြင့် run ခွင့်ရနေသည်",
+      "`imagePullPolicy: IfNotPresent` သည် `@sha256:` digest များတွင်သာ အန္တရာယ်ရှိပြီး `:latest` tag တွင် အလုံခြုံဆုံး ဖြစ်သည်",
+      "Kyverno တွင် `validationFailureAction: Audit` သည် `Enforce` ထက် ပိုတင်းကျပ်ပြီး unsigned Pods အားလုံးကို ချက်ချင်းဖျက်ပစ်သည်",
+      "`ghrc.io` သည် GitHub Container Registry ၏ official mirror domain ဖြစ်သဖြင့် ပြင်ရန်မလိုဘဲ `name: payments` ကိုသာ ပြောင်းရမည်"
+    ],
+    "answer": "(1) `ghrc.io` သည် `ghcr.io` ကို စာလုံး ၁ လုံး typosquat လုပ်ထားသော untrusted registry ဖြစ်နေပြီး Kyverno `imageReferences: [\"ghcr.io/myorg/*\"]` scope ပြင်ပရောက်သွားသဖြင့် signature check ကိုပါ ကျော်သွားသည်၊ (2) `:latest` mutable tag နှင့် `IfNotPresent` သုံးထား၍ stale/tampered image run နိုင်သည်၊ (3) `validationFailureAction: Audit` ကြောင့် violation ဖြစ်သော်လည်း cluster က deploy ကို မပိတ်ဆို့ဘဲ ခွင့်ပြုနေပြီး `runAsNonRoot: false` ကြောင့် root ဖြင့် run ခွင့်ရနေသည်",
+    "explainMy": "Deployment YAML typosquatting (`ghrc.io` vs `ghcr.io`) သည် *Container Security* Ch. 7 (p. 122) တွင် အထူးသတိပေးထားသော attack vector ဖြစ်သည်။ ထို့ပြင် admission policy သည် (1) `Enforce` mode ဖြစ်ရမည်၊ (2) approved registry allowlist (untrusted registry အားလုံး reject) ပါဝင်ရမည်၊ (3) production images များကို `@sha256:` digest pin နှင့် `runAsNonRoot: true` ဖြင့် deploy လုပ်ရမည်။",
+    "distractorWhyMy": {
+      "`imagePullPolicy: IfNotPresent` သည် `@sha256:` digest များတွင်သာ အန္တရာယ်ရှိပြီး `:latest` tag တွင် အလုံခြုံဆုံး ဖြစ်သည်": "ပြောင်းပြန်ဖြစ်နေသည် — immutable `@sha256:` digest တွင် `IfNotPresent` စိတ်ချရပြီး mutable tag သုံးပါက `Always` လိုအပ်သည် (အကောင်းဆုံးမှာ `@sha256:` pin လုပ်ခြင်းဖြစ်သည်)။",
+      "Kyverno တွင် `validationFailureAction: Audit` သည် `Enforce` ထက် ပိုတင်းကျပ်ပြီး unsigned Pods အားလုံးကို ချက်ချင်းဖျက်ပစ်သည်": "`Audit` သည် policy report log မှတ်တမ်းတင်ရုံသာ လုပ်ပြီး Pod ကို ဝင်ခွင့်ပေးလိုက်သည် — `Enforce` ထားမှသာ cluster entry တွင် ပိတ်ဆို့မည်။",
+      "`ghrc.io` သည် GitHub Container Registry ၏ official mirror domain ဖြစ်သဖြင့် ပြင်ရန်မလိုဘဲ `name: payments` ကိုသာ ပြောင်းရမည်": "GitHub Container Registry ၏ တရားဝင် domain မှာ `ghcr.io` ဖြစ်ပြီး `ghrc.io` သည် 1-character typosquatting အန္တရာယ်ဖြစ်သည်။"
+    },
+    "difficulty": "deep"
   }
 ]

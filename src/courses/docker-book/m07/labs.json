@@ -1,1 +1,291 @@
-[]
+[
+  {
+    "id": "LD.7.1",
+    "titleMy": "Part 1 (Hands-On Build): Hardened Multi-Stage Dockerfile, SBOM/SLSA Provenance, ECDSA Signing Negative Test & Admission Teardown",
+    "kind": "guided-build",
+    "scenarioMy": "Rocky Linux 9/10 ပေါ်တွင် isolated `/var/tmp/lt_docker_d7_build` workspace အတွင်း container supply-chain pipeline ၄ ဆင့်ကို အစမှအဆုံး ဆက်တိုက်တည်ဆောက်စစ်ဆေးမည် — (1) Explicit registry + `@sha256:` digest pin, BuildKit `--mount=type=secret`, နှင့် non-root `USER 10001:10001` ပါဝင်သော multi-stage `Dockerfile` နှင့် automated policy linter gate ကို တည်ဆောက်ခြင်း၊ (2) Staged OCI image manifest ၏ cryptographic `sha256` digest ကို တွက်ချက်ပြီး CycloneDX JSON SBOM နှင့် `in-toto` SLSA v1 provenance attestation ကို ထို digest နှင့် ချိတ်ဆက်ထုတ်လုပ်ခြင်း၊ (3) Security Hardening အနေဖြင့် ECDSA P-256 signing key (`0600`) ဖြင့် manifest ကို sign/verify လုပ်ပြီး 1-byte tampered manifest ကို negative test ဖြင့် ပိတ်ဆို့နိုင်ကြောင်း သက်သေပြခြင်း၊ (4) End-to-end admission gate script ဖြင့် စစ်ဆေးပြီး sandbox ကို clean teardown လုပ်ခြင်း။",
+    "sectionRefs": [
+      "D.7.1",
+      "D.7.2",
+      "D.7.3",
+      "D.7.5",
+      "D.7.6",
+      "D.7.7",
+      "D.7.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.7.1.1",
+        "titleMy": "Hardened Multi-Stage `Dockerfile` နှင့် Static Policy Linter Gate (`lint-dockerfile.sh`) တည်ဆောက်စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d7_build && mkdir -p /var/tmp/lt_docker_d7_build/scripts /var/tmp/lt_docker_d7_build/artifacts /var/tmp/lt_docker_d7_build/keys",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d7_build/Dockerfile\n# syntax=docker/dockerfile:1.7\nFROM docker.io/library/golang:1.23-bookworm@sha256:6b85060f4b82e12689049704b3f77001614c48148935853b2c43a81e2c525f6d AS builder\nWORKDIR /src\nCOPY go.mod go.sum ./\nRUN --mount=type=secret,id=netrc,target=/root/.netrc go mod download\nCOPY . .\nRUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags=\"-s -w\" -o /out/orders-api ./cmd/api\n\nFROM gcr.io/distroless/static-debian12:nonroot@sha256:6b85060f4b82e12689049704b3f77001614c48148935853b2c43a81e2c525f6d\nCOPY --from=builder --chown=10001:10001 /out/orders-api /orders-api\nUSER 10001:10001\nENTRYPOINT [\"/orders-api\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d7_build/scripts/lint-dockerfile.sh\n#!/usr/bin/env bash\nset -euo pipefail\nDF=\"$1\"\nif grep -Eq '^FROM .*:latest' \"$DF\"; then echo \"ERR_DL3007: mutable :latest tag\" >&2; exit 1; fi\nif grep -E '^FROM ' \"$DF\" | grep -Evq '@sha256:[0-9a-f]{64}'; then echo \"ERR_DIGEST: missing @sha256 digest pin\" >&2; exit 1; fi\nif grep -Eq '^(ENV|ARG) .*(TOKEN|SECRET|PASSWORD|KEY)=' \"$DF\"; then echo \"ERR_SECRET: baked secret in ENV/ARG\" >&2; exit 1; fi\nif ! grep -q -- '--mount=type=secret' \"$DF\"; then echo \"ERR_BUILDKIT: missing BuildKit secret mount\" >&2; exit 1; fi\nif ! grep -Eq '^USER [1-9][0-9]*:[1-9][0-9]*$' \"$DF\"; then echo \"ERR_DL3002: missing numeric non-root USER\" >&2; exit 1; fi\necho \"DOCKERFILE_LINT_PASS\"\nEOF\nchmod 0750 /var/tmp/lt_docker_d7_build/scripts/lint-dockerfile.sh && /var/tmp/lt_docker_d7_build/scripts/lint-dockerfile.sh /var/tmp/lt_docker_d7_build/Dockerfile",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Digest-pinned multi-stage `Dockerfile` (BuildKit secret mount + non-root `USER 10001:10001`) ကို `lint-dockerfile.sh` ဖြင့် စစ်ဆေးပါက policy ၅ ချက်လုံး အောင်မြင်ပြီး `DOCKERFILE_LINT_PASS` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DOCKERFILE_LINT_PASS",
+            "hintMy": "`Dockerfile` တွင် `:latest` မပါဘဲ `@sha256:` digest, `--mount=type=secret`, နှင့် numeric non-root `USER` ပါဝင်မှ lint pass ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DOCKERFILE_LINT_PASS",
+          "failHintMy": "`/var/tmp/lt_docker_d7_build/Dockerfile` ထဲတွင် digest pin, `--mount=type=secret`, နှင့် `USER 10001:10001` မှန်ကန်ကြောင်း ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Multi-stage distroless Dockerfile သည် mutable tag, baked secret, နှင့် root user anti-patterns အားလုံးကင်းရှင်းကြောင်း static lint gate ဖြင့် အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d7.dockerfile-hardening",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d7_build/Dockerfile` နှင့် `scripts/lint-dockerfile.sh` ကို Step `LD.7.1.2` တွင် OCI manifest, SBOM, နှင့် SLSA provenance တည်ဆောက်ချိတ်ဆက်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.7.1.2",
+        "titleMy": "OCI Manifest ၏ `sha256` Digest တွက်ချက်ပြီး CycloneDX SBOM နှင့် `in-toto` SLSA Provenance ချိတ်ဆက်ထုတ်လုပ်ပါ",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d7_build/artifacts/image-manifest.json\n{\n  \"schemaVersion\": 2,\n  \"mediaType\": \"application/vnd.oci.image.manifest.v1+json\",\n  \"config\": {\n    \"mediaType\": \"application/vnd.oci.image.config.v1+json\",\n    \"size\": 1024,\n    \"digest\": \"sha256:111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000\"\n  },\n  \"annotations\": {\n    \"org.opencontainers.image.source\": \"https://github.com/myorg/orders-api\",\n    \"org.opencontainers.image.base.name\": \"gcr.io/distroless/static-debian12:nonroot\"\n  }\n}\nEOF\nDIGEST=$(sha256sum /var/tmp/lt_docker_d7_build/artifacts/image-manifest.json | awk '{print $1}') && printf '%s\n' \"$DIGEST\" > /var/tmp/lt_docker_d7_build/artifacts/image.digest && cat <<EOF > /var/tmp/lt_docker_d7_build/artifacts/sbom.cdx.json\n{\n  \"bomFormat\": \"CycloneDX\",\n  \"specVersion\": \"1.5\",\n  \"metadata\": {\n    \"component\": {\n      \"type\": \"container\",\n      \"name\": \"ghcr.io/myorg/orders-api\",\n      \"version\": \"sha256:${DIGEST}\"\n    }\n  },\n  \"components\": [\n    {\n      \"type\": \"library\",\n      \"name\": \"stdlib\",\n      \"version\": \"1.23.4\",\n      \"purl\": \"pkg:golang/stdlib@1.23.4\",\n      \"licenses\": [{ \"license\": { \"id\": \"BSD-3-Clause\" } }]\n    },\n    {\n      \"type\": \"operating-system\",\n      \"name\": \"ca-certificates\",\n      \"version\": \"20230311\",\n      \"purl\": \"pkg:deb/debian/ca-certificates@20230311?distro=debian-12\",\n      \"licenses\": [{ \"license\": { \"id\": \"MPL-2.0\" } }]\n    }\n  ]\n}\nEOF\ncat <<EOF > /var/tmp/lt_docker_d7_build/artifacts/slsa-provenance.intoto.json\n{\n  \"_type\": \"https://in-toto.io/Statement/v1\",\n  \"subject\": [\n    {\n      \"name\": \"ghcr.io/myorg/orders-api\",\n      \"digest\": { \"sha256\": \"${DIGEST}\" }\n    }\n  ],\n  \"predicateType\": \"https://slsa.dev/provenance/v1\",\n  \"predicate\": {\n    \"buildDefinition\": {\n      \"buildType\": \"https://slsa-framework.github.io/github-actions-buildtypes/container/v1\",\n      \"externalParameters\": {\n        \"workflow\": \".github/workflows/release.yml\",\n        \"isolatedEphemeralRunner\": true\n      }\n    }\n  }\n}\nEOF\ngrep -q \"sha256:${DIGEST}\" /var/tmp/lt_docker_d7_build/artifacts/sbom.cdx.json && grep -q \"\\\"sha256\\\": \\\"${DIGEST}\\\"\" /var/tmp/lt_docker_d7_build/artifacts/slsa-provenance.intoto.json && echo \"DIGEST=sha256:${DIGEST} SBOM_PROVENANCE_READY\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`image-manifest.json` ၏ တကယ့် `sha256sum` digest ကို တွက်ချက်ပြီး `sbom.cdx.json` နှင့် `slsa-provenance.intoto.json` နှစ်ခုလုံး၏ subject digest အဖြစ် ချိတ်ဆက်ပြီးပါက `SBOM_PROVENANCE_READY` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DIGEST=sha256:",
+            "hintMy": "`sha256sum` မှ တွက်ထုတ်သော 64-hex cryptographic digest ကို မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SBOM_PROVENANCE_READY",
+            "hintMy": "SBOM နှင့် SLSA provenance နှစ်ခုလုံးတွင် manifest ၏ တကယ့် `sha256` digest ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DIGEST=sha256:;contains:SBOM_PROVENANCE_READY",
+          "failHintMy": "`artifacts/image.digest`, `artifacts/sbom.cdx.json`, နှင့် `artifacts/slsa-provenance.intoto.json` တို့တွင် digest တူညီကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — OCI manifest ၏ immutable SHA-256 digest ကို CycloneDX SBOM (`purl` + license) နှင့် `in-toto` SLSA v1 provenance attestation နှစ်ခုလုံးတွင် တိကျစွာ ချိတ်ဆက်သိမ်းဆည်းပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d7.sbom-provenance",
+        "animation": {
+          "scene": "OverlayLayers2D",
+          "phases": [
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`artifacts/image-manifest.json`, `image.digest`, `sbom.cdx.json`, နှင့် `slsa-provenance.intoto.json` တို့ကို Step `LD.7.1.3` တွင် ECDSA cryptographic signing နှင့် tamper negative test အတွက် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.7.1.3",
+        "titleMy": "Security Hardening: ECDSA P-256 Signing Key (`0600`), Signature Verification နှင့် 1-Byte Tamper Negative Test စစ်ဆေးပါ",
+        "command": "openssl ecparam -name prime256v1 -genkey -noout -out /var/tmp/lt_docker_d7_build/keys/cosign-sim.key 2>/dev/null && chmod 0600 /var/tmp/lt_docker_d7_build/keys/cosign-sim.key && openssl pkey -in /var/tmp/lt_docker_d7_build/keys/cosign-sim.key -pubout -out /var/tmp/lt_docker_d7_build/keys/cosign-sim.pub 2>/dev/null && openssl dgst -sha256 -sign /var/tmp/lt_docker_d7_build/keys/cosign-sim.key -out /var/tmp/lt_docker_d7_build/artifacts/image-manifest.sig /var/tmp/lt_docker_d7_build/artifacts/image-manifest.json && openssl dgst -sha256 -verify /var/tmp/lt_docker_d7_build/keys/cosign-sim.pub -signature /var/tmp/lt_docker_d7_build/artifacts/image-manifest.sig /var/tmp/lt_docker_d7_build/artifacts/image-manifest.json >/dev/null && echo 'SIG_VALID_OK' && sed 's/orders-api/orders-apx/' /var/tmp/lt_docker_d7_build/artifacts/image-manifest.json > /var/tmp/lt_docker_d7_build/artifacts/tampered-manifest.json && if openssl dgst -sha256 -verify /var/tmp/lt_docker_d7_build/keys/cosign-sim.pub -signature /var/tmp/lt_docker_d7_build/artifacts/image-manifest.sig /var/tmp/lt_docker_d7_build/artifacts/tampered-manifest.json >/dev/null 2>&1; then echo 'FAIL_TAMPER_ACCEPTED' >&2; exit 1; else echo 'TAMPER_REJECTED_OK'; fi && rm -f /var/tmp/lt_docker_d7_build/artifacts/tampered-manifest.json && KEY_MODE=$(stat -c '%a' /var/tmp/lt_docker_d7_build/keys/cosign-sim.key) && test \"$KEY_MODE\" = '600' && ! grep -Eq '(TOKEN|PASSWORD|SECRET)=' /var/tmp/lt_docker_d7_build/Dockerfile /var/tmp/lt_docker_d7_build/artifacts/image-manifest.json && echo \"KEY_MODE=${KEY_MODE} HARDENING_D7_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "ECDSA P-256 key (`0600`) ဖြင့် `image-manifest.json` ကို sign/verify လုပ်ပြီး (`SIG_VALID_OK`), 1-byte ပြောင်းထားသော `tampered-manifest.json` ကို verification က ငြင်းပယ် (`TAMPER_REJECTED_OK`) ကာ `HARDENING_D7_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SIG_VALID_OK",
+            "hintMy": "မူရင်း `image-manifest.json` သည် public key verification အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TAMPER_REJECTED_OK",
+            "hintMy": "1-byte ပြောင်းလဲထားသော `tampered-manifest.json` ကို cryptographic verification က ငြင်းပယ်ရမည် (negative test)။"
+          },
+          {
+            "kind": "contains",
+            "value": "HARDENING_D7_OK",
+            "hintMy": "Signing private key mode သည် `600` ဖြစ်ပြီး secret leak မရှိရပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SIG_VALID_OK;contains:TAMPER_REJECTED_OK;contains:KEY_MODE=600 HARDENING_D7_OK",
+          "failHintMy": "`openssl` ECDSA P-256 signing, tampered manifest rejection negative test, နှင့် `keys/cosign-sim.key` mode `0600` တို့ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Cosign ၏ အခြေခံ ECDSA P-256 cryptography ဖြင့် manifest signing/verification နှင့် 1-byte tampering negative test နှစ်ခုလုံးကို အောင်မြင်စွာ သက်သေပြပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d7.sign-verify-negtest",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`keys/cosign-sim.pub`, `artifacts/image-manifest.sig`, နှင့် ယခင် artifacts အားလုံးကို Step `LD.7.1.4` တွင် end-to-end admission gate verification နှင့် clean teardown အတွက် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.7.1.4",
+        "titleMy": "End-to-End Admission Gate Script (`admission-gate.sh`) Run ပြီး Sandbox ကို Clean Teardown လုပ်ပါ",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d7_build/scripts/admission-gate.sh\n#!/usr/bin/env bash\nset -euo pipefail\nBASE=/var/tmp/lt_docker_d7_build\n\"$BASE/scripts/lint-dockerfile.sh\" \"$BASE/Dockerfile\" >/dev/null\nLIVE_DIGEST=$(sha256sum \"$BASE/artifacts/image-manifest.json\" | awk '{print $1}')\nRECORDED_DIGEST=$(cat \"$BASE/artifacts/image.digest\")\ntest \"$LIVE_DIGEST\" = \"$RECORDED_DIGEST\"\ngrep -q \"sha256:${LIVE_DIGEST}\" \"$BASE/artifacts/sbom.cdx.json\"\ngrep -q \"\\\"sha256\\\": \\\"${LIVE_DIGEST}\\\"\" \"$BASE/artifacts/slsa-provenance.intoto.json\"\ntest \"$(stat -c '%a' \"$BASE/keys/cosign-sim.key\")\" = '600'\nopenssl dgst -sha256 -verify \"$BASE/keys/cosign-sim.pub\" -signature \"$BASE/artifacts/image-manifest.sig\" \"$BASE/artifacts/image-manifest.json\" >/dev/null\necho \"ADMISSION_GATE_PASS\"\nEOF\nchmod 0750 /var/tmp/lt_docker_d7_build/scripts/admission-gate.sh && /var/tmp/lt_docker_d7_build/scripts/admission-gate.sh && rm -rf /var/tmp/lt_docker_d7_build && test ! -d /var/tmp/lt_docker_d7_build && echo 'SUPPLYCHAIN_BUILD_CLEANED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`admission-gate.sh` သည် lint, digest match, SBOM, SLSA provenance, key mode `600`, နှင့် ECDSA signature အားလုံးကို verify ပြီး `ADMISSION_GATE_PASS` နှင့် teardown `SUPPLYCHAIN_BUILD_CLEANED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ADMISSION_GATE_PASS",
+            "hintMy": "Supply-chain gate checks ၆ ခုလုံး အောင်မြင်မှ `ADMISSION_GATE_PASS` ထွက်မည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SUPPLYCHAIN_BUILD_CLEANED",
+            "hintMy": "Teardown ပြီးနောက် `/var/tmp/lt_docker_d7_build` directory မကျန်တော့ကြောင်း စစ်ဆေးမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ADMISSION_GATE_PASS;contains:SUPPLYCHAIN_BUILD_CLEANED",
+          "failHintMy": "Step `LD.7.1.1`–`LD.7.1.3` မှ artifacts အားလုံး ပြည့်စုံကြောင်းနှင့် teardown ပြီးဆုံးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Hardened multi-stage Dockerfile → Digest-bound SBOM & SLSA provenance → ECDSA signing + tamper negative test → Admission gate verification & clean teardown workflow တစ်ခုလုံး ပြီးမြောက်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d7.admission-teardown",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`LD.7.1.1`–`LD.7.1.4` မှ တည်ဆောက်စစ်ဆေးခဲ့သော `/var/tmp/lt_docker_d7_build` workspace တစ်ခုလုံးကို clean teardown လုပ်ပြီးဖြစ်သည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d7_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.7.2",
+    "titleMy": "Part 2 (Incident #D7-INC-01): Leaked Build Secret, Privileged CI Runner & Typosquatted Deployment YAML Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D7-INC-01: Pre-release security review တွင် `/var/tmp/lt_docker_d7_inc1` repository bundle ၌ critical supply-chain fault ၃ ခု တစ်ပြိုင်နက် တွေ့ရှိထားသည် — (1) `Dockerfile` သည် mutable `FROM python:latest` ကိုသုံးပြီး `ENV PIP_INDEX_TOKEN=supersecret-token-99` ဖြင့် secret ကို image layer ထဲ bake လုပ်ထားသည့်အပြင် `pip install` တွင် `--require-hashes` မပါဘဲ default `root` အဖြစ် run နေသည် (`FROM docker.io/library/python:3.12-slim@sha256:9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d`, `RUN --mount=type=secret,id=pip_conf,target=/etc/pip.conf pip install --no-cache-dir --require-hashes -r requirements.txt`, နှင့် `USER 10001:10001` သို့ ပြင်ပါ)၊ (2) `ci/runner-config.yaml` သည် persistent shared runner ပေါ်တွင် `privileged: true`, `mountDockerSock: true`, `ephemeral: false`, `builder: dind-root` ဖြစ်နေသည် (`privileged: false`, `mountDockerSock: false`, `ephemeral: true`, `builder: rootless-buildkit` သို့ harden လုပ်ပါ)၊ (3) `deploy/deployment.yaml` သည် typosquatted registry `image: grc.io/myorg/billing:latest` နှင့် `runAsNonRoot: false` ဖြစ်နေသည် (`image: ghcr.io/myorg/billing@sha256:4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b` နှင့် `runAsNonRoot: true` သို့ ပြင်ပါ)။",
+    "sectionRefs": [
+      "D.7.3",
+      "D.7.4",
+      "D.7.7",
+      "D.7.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.7.2.1",
+        "titleMy": "Dockerfile Secret Leak, Privileged CI Runner, နှင့် Typosquatted Deployment Manifest Fault ၃ ခုလုံးကို ပြုပြင်ပြီး Verify လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d7_inc1 && mkdir -p /var/tmp/lt_docker_d7_inc1/ci /var/tmp/lt_docker_d7_inc1/deploy && cat <<'EOF' > /var/tmp/lt_docker_d7_inc1/Dockerfile\nFROM python:latest\nWORKDIR /app\nENV PIP_INDEX_TOKEN=supersecret-token-99\nCOPY requirements.txt .\nRUN pip install -r requirements.txt\nCOPY app/ /app/\nENTRYPOINT [\"python\", \"-m\", \"app\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml\nrunnerPool: shared-prod-ci\nephemeral: false\nprivileged: true\nmountDockerSock: true\nbuilder: dind-root\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d7_inc1/deploy/deployment.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: billing-api\nspec:\n  template:\n    spec:\n      securityContext:\n        runAsNonRoot: false\n      containers:\n        - name: billing\n          image: grc.io/myorg/billing:latest\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d7_inc1/Dockerfile\n# syntax=docker/dockerfile:1.7\nFROM docker.io/library/python:3.12-slim@sha256:9c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d\nWORKDIR /app\nCOPY requirements.txt .\nRUN --mount=type=secret,id=pip_conf,target=/etc/pip.conf pip install --no-cache-dir --require-hashes -r requirements.txt\nCOPY --chown=10001:10001 app/ /app/\nUSER 10001:10001\nENTRYPOINT [\"python\", \"-m\", \"app\"]\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml\nrunnerPool: isolated-ephemeral-ci\nephemeral: true\nprivileged: false\nmountDockerSock: false\nbuilder: rootless-buildkit\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d7_inc1/deploy/deployment.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: billing-api\nspec:\n  template:\n    spec:\n      securityContext:\n        runAsNonRoot: true\n      containers:\n        - name: billing\n          image: ghcr.io/myorg/billing@sha256:4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b\nEOF\ngrep -q '^FROM docker\\.io/library/python:3\\.12-slim@sha256:[0-9a-f]\\{64\\}$' /var/tmp/lt_docker_d7_inc1/Dockerfile && grep -q -- '--mount=type=secret,id=pip_conf,target=/etc/pip.conf' /var/tmp/lt_docker_d7_inc1/Dockerfile && grep -q -- '--require-hashes' /var/tmp/lt_docker_d7_inc1/Dockerfile && grep -qx 'USER 10001:10001' /var/tmp/lt_docker_d7_inc1/Dockerfile && ! grep -Eq '(:latest|ENV PIP_INDEX_TOKEN|supersecret)' /var/tmp/lt_docker_d7_inc1/Dockerfile && grep -qx 'ephemeral: true' /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml && grep -qx 'privileged: false' /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml && grep -qx 'mountDockerSock: false' /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml && grep -qx 'builder: rootless-buildkit' /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml && grep -q 'image: ghcr\\.io/myorg/billing@sha256:[0-9a-f]\\{64\\}$' /var/tmp/lt_docker_d7_inc1/deploy/deployment.yaml && grep -q 'runAsNonRoot: true' /var/tmp/lt_docker_d7_inc1/deploy/deployment.yaml && ! grep -Eq '(grc\\.io|:latest|runAsNonRoot: false)' /var/tmp/lt_docker_d7_inc1/deploy/deployment.yaml && echo 'INCIDENT_D7_1_RESOLVED'",
+        "verifyCommand": "grep -q '^FROM docker\\.io/library/python:3\\.12-slim@sha256:[0-9a-f]\\{64\\}$' /var/tmp/lt_docker_d7_inc1/Dockerfile && grep -q -- '--mount=type=secret,id=pip_conf,target=/etc/pip.conf' /var/tmp/lt_docker_d7_inc1/Dockerfile && grep -q -- '--require-hashes' /var/tmp/lt_docker_d7_inc1/Dockerfile && grep -qx 'USER 10001:10001' /var/tmp/lt_docker_d7_inc1/Dockerfile && ! grep -Eq '(:latest|ENV PIP_INDEX_TOKEN|supersecret)' /var/tmp/lt_docker_d7_inc1/Dockerfile && grep -qx 'ephemeral: true' /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml && grep -qx 'privileged: false' /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml && grep -qx 'mountDockerSock: false' /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml && grep -qx 'builder: rootless-buildkit' /var/tmp/lt_docker_d7_inc1/ci/runner-config.yaml && grep -q 'image: ghcr\\.io/myorg/billing@sha256:[0-9a-f]\\{64\\}$' /var/tmp/lt_docker_d7_inc1/deploy/deployment.yaml && grep -q 'runAsNonRoot: true' /var/tmp/lt_docker_d7_inc1/deploy/deployment.yaml && ! grep -Eq '(grc\\.io|:latest|runAsNonRoot: false)' /var/tmp/lt_docker_d7_inc1/deploy/deployment.yaml && echo 'INCIDENT_D7_1_RESOLVED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Dockerfile (`@sha256:` + `--mount=type=secret` + `--require-hashes` + `USER 10001:10001`), ephemeral rootless CI runner, နှင့် `ghcr.io` digest-pinned deployment YAML ၃ ခုလုံး ပြင်ဆင်ပြီးလျှင် `INCIDENT_D7_1_RESOLVED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_D7_1_RESOLVED",
+            "hintMy": "Fault ၃ ခုလုံးကို ပြုပြင်ပြီး read-only `verifyCommand` run မှ pass ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_D7_1_RESOLVED",
+          "failHintMy": "`Dockerfile` (digest pin, BuildKit secret, `--require-hashes`, `USER 10001:10001`), `ci/runner-config.yaml` (`ephemeral: true`, `rootless-buildkit`, no socket), နှင့် `deploy/deployment.yaml` (`ghcr.io` digest, `runAsNonRoot: true`) တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Build secret leak ဖယ်ရှားခြင်း၊ CI runner ကို ephemeral rootless BuildKit ပြောင်းခြင်း၊ နှင့် typosquatted mutable deployment YAML ကို `ghcr.io@sha256:` + `runAsNonRoot: true` ပြင်ဆင်ခြင်း ၃ ခုလုံး အောင်မြင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d7.incident-dockerfile-runner",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d7_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.7.3",
+    "titleMy": "Part 2 (Incident #D7-INC-02): Broken Cryptographic Signature, Stale SLSA Digest & Audit-Only Admission Policy Triage",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D7-INC-02: Production release gate validator `/var/tmp/lt_docker_d7_inc2/bin/verify-release.sh` သည် cryptographic & admission policy fault ၃ ခုကြောင့် ကျရှုံးနေသည် — (1) Signing private key `keys/release-signing.key` သည် world-readable (`0644`) ဖြစ်နေ၍ key compromise အန္တရာယ်ရှိနေသည် (`0600` သို့ တင်းကျပ်ပါ)၊ (2) `artifacts/manifest.json` ကို security patch ပြန်တည်ဆောက်ပြီးနောက် re-sign မလုပ်မိသဖြင့် `artifacts/manifest.sig` သည် `openssl dgst -sha256 -verify` တွင် ကျရှုံးနေသည့်အပြင် `artifacts/provenance.json` ထဲရှိ `subject_sha256` သည်လည်း stale digest ဖြစ်နေသည် (`keys/release-signing.key` ဖြင့် `artifacts/manifest.json` ကို `artifacts/manifest.sig` သို့ ပြန် sign လုပ်ပြီး `provenance.json` ထဲရှိ `subject_sha256` ကို လက်ရှိ `sha256sum` နှင့် ကိုက်အောင် update လုပ်ပါ)၊ (3) `policy/admission-policy.conf` တွင် `REQUIRE_SIGNATURE=false`, `ENFORCEMENT_MODE=audit`, နှင့် `ALLOW_UNSIGNED_FALLBACK=true` ဖြစ်နေ၍ unsigned images များ ဝင်ခွင့်ရနေသည် (`REQUIRE_SIGNATURE=true`, `ENFORCEMENT_MODE=enforce`, `ALLOW_UNSIGNED_FALLBACK=false` သို့ ပြင်ပါ)။",
+    "sectionRefs": [
+      "D.7.5",
+      "D.7.6",
+      "D.7.7",
+      "D.7.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.7.3.1",
+        "titleMy": "Signing Key Permissions, Manifest Signature + Provenance Digest, နှင့် Admission Enforcement Fault ၃ ခုလုံးကို ပြုပြင်ပြီး `verify-release.sh` အောင်အောင်လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d7_inc2 && mkdir -p /var/tmp/lt_docker_d7_inc2/bin /var/tmp/lt_docker_d7_inc2/keys /var/tmp/lt_docker_d7_inc2/artifacts /var/tmp/lt_docker_d7_inc2/policy && openssl ecparam -name prime256v1 -genkey -noout -out /var/tmp/lt_docker_d7_inc2/keys/release-signing.key 2>/dev/null && chmod 0644 /var/tmp/lt_docker_d7_inc2/keys/release-signing.key && openssl pkey -in /var/tmp/lt_docker_d7_inc2/keys/release-signing.key -pubout -out /var/tmp/lt_docker_d7_inc2/keys/release-signing.pub 2>/dev/null && printf '{\"image\":\"ghcr.io/myorg/checkout\",\"version\":\"2.1.0\"}\n' > /var/tmp/lt_docker_d7_inc2/artifacts/manifest.json && openssl dgst -sha256 -sign /var/tmp/lt_docker_d7_inc2/keys/release-signing.key -out /var/tmp/lt_docker_d7_inc2/artifacts/manifest.sig /var/tmp/lt_docker_d7_inc2/artifacts/manifest.json && printf '{\"image\":\"ghcr.io/myorg/checkout\",\"version\":\"2.1.1-secpatch\"}\n' > /var/tmp/lt_docker_d7_inc2/artifacts/manifest.json && cat <<'EOF' > /var/tmp/lt_docker_d7_inc2/artifacts/provenance.json\n{\n  \"predicateType\": \"https://slsa.dev/provenance/v1\",\n  \"subject_sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d7_inc2/policy/admission-policy.conf\nREQUIRE_SIGNATURE=false\nENFORCEMENT_MODE=audit\nALLOW_UNSIGNED_FALLBACK=true\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d7_inc2/bin/verify-release.sh\n#!/usr/bin/env bash\nset -euo pipefail\nBASE=/var/tmp/lt_docker_d7_inc2\nMODE=$(stat -c '%a' \"$BASE/keys/release-signing.key\")\nif [ \"$MODE\" != \"600\" ]; then\n  echo \"ERR: release-signing.key must be 0600 (currently $MODE)\" >&2\n  exit 1\nfi\nif ! openssl dgst -sha256 -verify \"$BASE/keys/release-signing.pub\" -signature \"$BASE/artifacts/manifest.sig\" \"$BASE/artifacts/manifest.json\" >/dev/null 2>&1; then\n  echo \"ERR: cryptographic signature mismatch on artifacts/manifest.json\" >&2\n  exit 1\nfi\nLIVE_SHA=$(sha256sum \"$BASE/artifacts/manifest.json\" | awk '{print $1}')\nif ! grep -q \"\\\"subject_sha256\\\": \\\"${LIVE_SHA}\\\"\" \"$BASE/artifacts/provenance.json\"; then\n  echo \"ERR: provenance.json subject_sha256 does not match manifest.json\" >&2\n  exit 1\nfi\n. \"$BASE/policy/admission-policy.conf\"\nif [ \"$REQUIRE_SIGNATURE\" != \"true\" ] || [ \"$ENFORCEMENT_MODE\" != \"enforce\" ] || [ \"$ALLOW_UNSIGNED_FALLBACK\" != \"false\" ]; then\n  echo \"ERR: admission-policy.conf must enforce signatures with no unsigned fallback\" >&2\n  exit 1\nfi\necho \"RELEASE_VERIFY_ALL_PASS\"\nEOF\nchmod 0750 /var/tmp/lt_docker_d7_inc2/bin/verify-release.sh",
+        "command": "chmod 0600 /var/tmp/lt_docker_d7_inc2/keys/release-signing.key && openssl dgst -sha256 -sign /var/tmp/lt_docker_d7_inc2/keys/release-signing.key -out /var/tmp/lt_docker_d7_inc2/artifacts/manifest.sig /var/tmp/lt_docker_d7_inc2/artifacts/manifest.json && NEW_SHA=$(sha256sum /var/tmp/lt_docker_d7_inc2/artifacts/manifest.json | awk '{print $1}') && cat <<EOF > /var/tmp/lt_docker_d7_inc2/artifacts/provenance.json\n{\n  \"predicateType\": \"https://slsa.dev/provenance/v1\",\n  \"subject_sha256\": \"${NEW_SHA}\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d7_inc2/policy/admission-policy.conf\nREQUIRE_SIGNATURE=true\nENFORCEMENT_MODE=enforce\nALLOW_UNSIGNED_FALLBACK=false\nEOF\n/var/tmp/lt_docker_d7_inc2/bin/verify-release.sh | grep -qx 'RELEASE_VERIFY_ALL_PASS' && echo 'INCIDENT_D7_2_RESOLVED'",
+        "verifyCommand": "test \"$(stat -c '%a' /var/tmp/lt_docker_d7_inc2/keys/release-signing.key)\" = '600' && grep -qx 'REQUIRE_SIGNATURE=true' /var/tmp/lt_docker_d7_inc2/policy/admission-policy.conf && grep -qx 'ENFORCEMENT_MODE=enforce' /var/tmp/lt_docker_d7_inc2/policy/admission-policy.conf && grep -qx 'ALLOW_UNSIGNED_FALLBACK=false' /var/tmp/lt_docker_d7_inc2/policy/admission-policy.conf && /var/tmp/lt_docker_d7_inc2/bin/verify-release.sh | grep -qx 'RELEASE_VERIFY_ALL_PASS' && echo 'INCIDENT_D7_2_RESOLVED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`release-signing.key` ကို `0600` တင်းကျပ်ပြီး `manifest.json` ကို re-sign + `provenance.json` digest update + `admission-policy.conf` ကို enforce ပြင်ပြီးပါက `INCIDENT_D7_2_RESOLVED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_D7_2_RESOLVED",
+            "hintMy": "`verify-release.sh` သည် key mode `600`, cryptographic signature, provenance SHA-256, နှင့် enforce policy ၄ ချက်လုံး အောင်မြင်မှ pass ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_D7_2_RESOLVED",
+          "failHintMy": "`keys/release-signing.key` (`0600`), `artifacts/manifest.sig` (re-signed for current `manifest.json`), `artifacts/provenance.json` (`subject_sha256`), နှင့် `policy/admission-policy.conf` (`enforce`) တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Signing key permissions hardening, updated image manifest cryptographic re-signing + SLSA provenance digest sync, နှင့် strict admission enforcement ၃ ခုလုံးကို မှန်ကန်စွာ ဖြေရှင်းပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d7.incident-sig-admission",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d7_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
