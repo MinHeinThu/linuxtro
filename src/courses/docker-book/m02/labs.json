@@ -1,103 +1,295 @@
 [
   {
-    "id": "LD.1",
-    "titleMy": "Convert Bloated Root Dockerfile to Hardened Multi-Stage Build + .dockerignore",
+    "id": "LD.2.1",
+    "titleMy": "Part 1 (Hands-On Build): Syscall Tracing, SUID/DAC Audit & Least-Privilege Capability Hardening Workflow",
+    "kind": "guided-build",
+    "scenarioMy": "Rocky Linux 9/10 ပေါ်တွင် isolated `/var/tmp/lt_docker_d2_build` sandbox ထဲ၌ container security foundation ၄ ဆင့်ကို အစမှအဆုံး ဆက်တိုက်တည်ဆောက်စစ်ဆေးမည် — (1) user-space command ၏ kernel syscalls များကို `strace` ဖြင့် trace လုပ်ခြင်း၊ (2) simulated container rootfs ထဲရှိ DAC permissions နှင့် SUID/SGID binaries များကို `stat` + `find -perm /6000` ဖြင့် ရှာဖွေစစ်ဆေးခြင်း၊ (3) Security Hardening အနေဖြင့် SUID/SGID bits အားလုံး ဖယ်ရှား၍ negative test စစ်ပြီး `/proc/self/status` capability sets နှင့် `capsh --decode` ကို ဖတ်ရှုခြင်း၊ (4) `--user 10001:10001 --cap-drop=ALL --security-opt=no-new-privileges:true` runtime profile ဖန်တီးစစ်ဆေးပြီး clean teardown လုပ်ခြင်း။",
     "sectionRefs": [
-      "D.2",
-      "D.6"
+      "D.2.1",
+      "D.2.2",
+      "D.2.3",
+      "D.2.5"
     ],
     "tier": "A",
-    "requires": [],
+    "requires": [
+      "strace"
+    ],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LD.1.1",
-        "titleMy": "Unpinned Root Dockerfile ကို Multi-Stage + Non-Root USER + Exec-Form CMD သို့ Hardening ပြင်ဆင်ပါ",
-        "setup": "rm -rf /tmp/lt_doc_1 && mkdir -p /tmp/lt_doc_1 && cat <<'EOF' > /tmp/lt_doc_1/Dockerfile\nFROM alpine:latest\nCOPY . /app\nCMD /app/run.sh\nEOF",
-        "command": "cat <<'EOF' > /tmp/lt_doc_1/.dockerignore\n.git\n.env\n*.log\nEOF\ncat <<'EOF' > /tmp/lt_doc_1/Dockerfile\nFROM alpine:3.20 AS builder\nWORKDIR /build\nCOPY . .\nFROM alpine:3.20\nRUN adduser -D -u 10001 appuser\nUSER 10001\nWORKDIR /app\nCOPY --from=builder /build/run.sh /app/run.sh\nCMD [\"/app/run.sh\"]\nEOF\ngrep -E '^(FROM|USER|COPY --from|CMD)' /tmp/lt_doc_1/Dockerfile",
+        "id": "LD.2.1.1",
+        "titleMy": "Sandbox ဖန်တီးပြီး `strace` ဖြင့် `execve`, `openat`, `read`, `write` Syscalls များကို ခြေရာခံပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d2_build && mkdir -p /var/tmp/lt_docker_d2_build && printf 'APP_ENV=staging\nPORT=8080\n' > /var/tmp/lt_docker_d2_build/app.conf",
+        "command": "strace -e trace=execve,openat,read,write cat /var/tmp/lt_docker_d2_build/app.conf 2>&1 | tee /var/tmp/lt_docker_d2_build/strace.log && strace -c cat /var/tmp/lt_docker_d2_build/app.conf >/dev/null && grep -q 'openat(' /var/tmp/lt_docker_d2_build/strace.log && grep -q 'read(' /var/tmp/lt_docker_d2_build/strace.log && echo 'SYSCALL_TRACE_OK'",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Hardened Dockerfile တွင် `alpine:3.20`, `USER 10001`, `COPY --from=builder`, နှင့် exec-form `CMD [\"/app/run.sh\"]` အားလုံး ပါဝင်မည်လား။",
+        "installHintMy": "Rocky Linux 9/10 တွင် `strace` မရှိသေးပါက `sudo dnf install -y strace` ဖြင့် တပ်ဆင်ပါ။",
+        "predictPromptMy": "`cat /var/tmp/lt_docker_d2_build/app.conf` run လိုက်သောအခါ `strace` output တွင် `execve`, `openat`, `read`, `write` syscalls များပေါ်လာပြီး `SYSCALL_TRACE_OK` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "USER 10001",
-            "hintMy": "Non-root USER ပါဝင်ရမည်။"
+            "value": "openat(",
+            "hintMy": "Modern Linux တွင် ဖိုင်ဖွင့်ရန် `openat(...)` syscall ခေါ်ကြောင်း တွေ့ရမည်။"
           },
           {
             "kind": "contains",
-            "value": "COPY --from=builder",
-            "hintMy": "Multi-stage artifact copy ပါဝင်ရမည်။"
+            "value": "SYSCALL_TRACE_OK",
+            "hintMy": "`openat(` နှင့် `read(` syscalls နှစ်ခုလုံး `strace.log` ထဲတွင် ရှိနေရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:USER 10001;contains:COPY --from=builder",
-          "failHintMy": "Non-root USER ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — Production Dockerfile audit သည် pinned base tag, multi-stage `COPY --from=`, non-root `USER`, နှင့် exec-form `CMD [...]` တို့ ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:openat(;contains:SYSCALL_TRACE_OK",
+          "failHintMy": "`strace` တပ်ဆင်ထားကြောင်းနှင့် `/var/tmp/lt_docker_d2_build/app.conf` ကို trace လုပ်နိုင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — User-space `cat` သည် kernel ထံ `execve` → `openat` → `read` → `write` syscalls များ ခေါ်ဆိုပြီး shared kernel interface ကို အသုံးပြုကြောင်း သက်သေပြပြီးဖြစ်သည်။"
         },
-        "traceId": "trace.docker.hardening",
+        "traceId": "trace.d2.strace",
         "animation": {
-          "scene": "DockerBuildSteps",
+          "scene": "StraceLineAnatomy",
           "phases": [
             "shell-parse",
+            "syscalls",
+            "kernel-path",
             "state-diff",
             "evidence"
           ]
         },
-        "cleanup": [
-          "rm -rf /tmp/lt_doc_1"
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d2_build` workspace နှင့် `app.conf` ကို Step `LD.2.1.2` တွင် simulated container rootfs DAC/SUID audit တည်ဆောက်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.2.1.2",
+        "titleMy": "Simulated Container Rootfs တွင် DAC Permissions (`stat`) နှင့် SUID/SGID Binaries (`find -perm /6000`) ကို စစ်ဆေးပါ",
+        "command": "mkdir -p /var/tmp/lt_docker_d2_build/rootfs/usr/bin /var/tmp/lt_docker_d2_build/rootfs/etc/app && printf '#!/bin/sh\necho helper\n' > /var/tmp/lt_docker_d2_build/rootfs/usr/bin/suid-helper && printf '#!/bin/sh\necho nettool\n' > /var/tmp/lt_docker_d2_build/rootfs/usr/bin/sgid-net && printf 'DB_PASS=dummy\n' > /var/tmp/lt_docker_d2_build/rootfs/etc/app/config.env && chmod 4755 /var/tmp/lt_docker_d2_build/rootfs/usr/bin/suid-helper && chmod 2755 /var/tmp/lt_docker_d2_build/rootfs/usr/bin/sgid-net && chmod 0666 /var/tmp/lt_docker_d2_build/rootfs/etc/app/config.env && stat -c '%a %A %U:%G %n' /var/tmp/lt_docker_d2_build/rootfs/usr/bin/* /var/tmp/lt_docker_d2_build/rootfs/etc/app/config.env && COUNT=$(find /var/tmp/lt_docker_d2_build/rootfs -perm /6000 -type f | wc -l) && echo \"SUID_SGID_FOUND=$COUNT\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`stat -c` တွင် `4755` (`-rwsr-xr-x`), `2755` (`-rwxr-sr-x`), `666` (`-rw-rw-rw-`) တို့ ပေါ်လာပြီး `find -perm /6000` က `SUID_SGID_FOUND=2` ဟု ရှာတွေ့မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "4755 -rwsr-xr-x",
+            "hintMy": "SUID bit (`4755`) ကို owner execute နေရာတွင် `s` အဖြစ် မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SUID_SGID_FOUND=2",
+            "hintMy": "`-perm /6000` သည် SUID (`4000`) သို့မဟုတ် SGID (`2000`) ရှိသော ဖိုင် ၂ ခုလုံးကို ရှာတွေ့ရမည်။"
+          }
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "gate": {
+          "validator": "contains:4755 -rwsr-xr-x;contains:SUID_SGID_FOUND=2",
+          "failHintMy": "`chmod 4755`/`2755` နှင့် `find ... -perm /6000` တို့ မှန်ကန်စွာ run ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — DAC octal/symbolic bits (`4755`, `2755`, `666`) နှင့် `find -perm /6000` ဖြင့် container image ထဲရှိ SUID/SGID escalation vectors ၂ ခုကို တိကျစွာ ဖော်ထုတ်နိုင်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d2.dac-suid",
+        "animation": {
+          "scene": "PermBits",
+          "phases": [
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "SUID/SGID ဖိုင် ၂ ခုနှင့် world-writable `config.env` ပါဝင်နေသော `/var/tmp/lt_docker_d2_build/rootfs` ကို Step `LD.2.1.3` တွင် security hardening လုပ်ရန် ဆက်လက်ချန်ထားသည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.2.1.3",
+        "titleMy": "Security Hardening: SUID/SGID Bits ဖယ်ရှား၍ Negative Test စစ်ပြီး `/proc/self/status` Capabilities ကို Decode လုပ်ပါ",
+        "command": "find /var/tmp/lt_docker_d2_build/rootfs -perm /6000 -type f -exec chmod a-s {} + && chmod 0600 /var/tmp/lt_docker_d2_build/rootfs/etc/app/config.env && REM=$(find /var/tmp/lt_docker_d2_build/rootfs -perm /6000 -type f | wc -l) && MODE=$(stat -c '%a' /var/tmp/lt_docker_d2_build/rootfs/etc/app/config.env) && grep -E '^(Uid|CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs)' /proc/self/status && (command -v capsh >/dev/null && capsh --decode=0000000000000400 || echo '0x0000000000000400=cap_net_bind_service') && test \"$REM\" -eq 0 && test \"$MODE\" = '600' && echo 'HARDENING_AUDIT_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`chmod a-s` နှင့် `chmod 0600` ပြီးနောက် SUID/SGID ကျန်အရေအတွက် `0` ဖြစ်ပြီး `/proc/self/status` တွင် `CapEff:` နှင့် `cap_net_bind_service` decode ရလဒ်ပါ `HARDENING_AUDIT_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CapEff:",
+            "hintMy": "`/proc/self/status` မှ `CapEff:` capability bitmask လိုင်း ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "cap_net_bind_service",
+            "hintMy": "Hex `0x400` (bit 10) သည် `cap_net_bind_service` အဖြစ် decode ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "HARDENING_AUDIT_OK",
+            "hintMy": "SUID/SGID 0 ခုနှင့် `config.env` mode `600` ဖြစ်မှ pass ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CapEff:;contains:cap_net_bind_service;contains:HARDENING_AUDIT_OK",
+          "failHintMy": "SUID/SGID bits အားလုံး `chmod a-s` ဖြင့် ဖယ်ပြီး `config.env` ကို `0600` သို့ ပြင်ထားကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Rootfs မှ SUID/SGID escalation paths များကို ရှင်းလင်းပြီး kernel procfs capability sets ၅ ခုနှင့် bit 10 (`CAP_NET_BIND_SERVICE`) ကို decode ဖတ်ရှုနိုင်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d2.caps-hardening",
+        "animation": {
+          "scene": "UidSwitching",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Hardened `/var/tmp/lt_docker_d2_build/rootfs` ကို Step `LD.2.1.4` တွင် least-privilege runtime profile တည်ဆောက်စစ်ဆေးပြီး clean teardown လုပ်ရန် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.2.1.4",
+        "titleMy": "Least-Privilege Container Run Profile ဖန်တီးစစ်ဆေးပြီး Clean Teardown ပြုလုပ်ပါ",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d2_build/run-hardened.sh\n#!/usr/bin/env bash\nset -euo pipefail\nexec podman run --rm \\\n  --user 10001:10001 \\\n  --cap-drop=ALL \\\n  --security-opt=no-new-privileges:true \\\n  -p 127.0.0.1:8080:8080 \\\n  alpine:3.21 /app/server\nEOF\nchmod 0750 /var/tmp/lt_docker_d2_build/run-hardened.sh && grep -q -- '--user 10001:10001' /var/tmp/lt_docker_d2_build/run-hardened.sh && grep -q -- '--cap-drop=ALL' /var/tmp/lt_docker_d2_build/run-hardened.sh && grep -q -- '--security-opt=no-new-privileges:true' /var/tmp/lt_docker_d2_build/run-hardened.sh && ! grep -Eq '(--privileged|SYS_ADMIN|NET_RAW|0:0)' /var/tmp/lt_docker_d2_build/run-hardened.sh && rm -rf /var/tmp/lt_docker_d2_build && test ! -d /var/tmp/lt_docker_d2_build && echo 'PROFILE_VERIFIED_AND_CLEANED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened container launch script တွင် non-root UID, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true` အားလုံး ပါဝင်ပြီး forbidden flags မပါကြောင်း စစ်ဆေးကာ `/var/tmp/lt_docker_d2_build` teardown ပြီး `PROFILE_VERIFIED_AND_CLEANED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PROFILE_VERIFIED_AND_CLEANED",
+            "hintMy": "Hardening flags ၃ ခုလုံး ပါဝင်ပြီး dangerous flags မပါကာ sandbox directory ရှင်းပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:PROFILE_VERIFIED_AND_CLEANED",
+          "failHintMy": "`run-hardened.sh` ထဲတွင် `--user 10001:10001`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true` ပါဝင်ပြီး sandbox ကို ဖျက်ပြီးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Syscall tracing → DAC/SUID audit → SUID stripping & capability inspection → least-privilege container profile နှင့် clean teardown workflow တစ်ခုလုံး အောင်မြင်စွာ ပြီးမြောက်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d2.runtime-profile",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`LD.2.1.1`–`LD.2.1.4` မှ တည်ဆောက်စစ်ဆေးခဲ့သော `/var/tmp/lt_docker_d2_build` sandbox တစ်ခုလုံးကို clean teardown လုပ်ပြီးဖြစ်သည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d2_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
         "beyondBook": false
       }
     ]
   },
   {
-    "id": "LD.3",
-    "titleMy": "BuildKit Secret Mount (`--mount=type=secret`) & Zero-Leak Layer Verification Lab",
+    "id": "LD.2.2",
+    "titleMy": "Part 2 (Incident #D2-INC-01): Over-Privileged Container Spec, SUID Binary & World-Writable Secret Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D2-INC-01: Security scan တွင် `/var/tmp/lt_docker_d2_inc1` staging deployment ၌ အန္တရာယ်ရှိသော fault ၃ ခု တစ်ပြိုင်နက် တွေ့ရှိထားသည် — (1) `deploy/compose.yaml` သည် `user: \"0:0\"` (root) ဖြင့် run နေပြီး `cap_add: [SYS_ADMIN, NET_RAW]` ပေးထားကာ `cap_drop: [ALL]` နှင့် `security_opt: [no-new-privileges:true]` မပါရှိပါ (`user: \"10001:10001\"`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]` သို့ ပြင်ပြီး `SYS_ADMIN`/`NET_RAW` ကို ဖယ်ရှားပါ; port 8080 ဖြစ်၍ cap_add မလိုပါ)၊ (2) `rootfs/usr/local/bin/helper` တွင် SUID bit (`4755`) ပါနေပြီး `rootfs/etc/app/secrets.conf` သည် world-writable (`0666`) ဖြစ်နေသည် (SUID ဖြုတ်၍ `0755` နှင့် `secrets.conf` ကို `0600` သို့ ပြင်ပါ)၊ (3) Incident audit trail အတွက် `/proc/self/status` မှ `CapEff:` နှင့် `NoNewPrivs:` လိုင်းများကို `deploy/cap-baseline.txt` ထဲ သိမ်းဆည်းပါ။",
     "sectionRefs": [
-      "D.2",
-      "D.7"
+      "D.2.2",
+      "D.2.3",
+      "D.2.4",
+      "D.2.5"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LD.3.1",
-        "titleMy": "`ARG NPM_TOKEN` ကြောင့် image history ထဲ secret ပေါက်ကြားသော Dockerfile ကို BuildKit `--mount=type=secret` + pinned digest ဖြင့် ပြင်ဆင်စစ်ဆေးပါ",
-        "setup": "rm -rf /var/tmp/lt_doc_3 && mkdir -p /var/tmp/lt_doc_3 && printf 'FROM node:22-alpine\\nARG NPM_TOKEN\\nRUN echo //registry/:_authToken=$NPM_TOKEN > .npmrc\\n' > /var/tmp/lt_doc_3/Dockerfile",
-        "command": "cat <<'EOF' > /var/tmp/lt_doc_3/Dockerfile\n# syntax=docker/dockerfile:1\nFROM node:22-alpine AS build\nWORKDIR /app\nCOPY package.json package-lock.json ./\nRUN --mount=type=secret,id=npmrc,target=/root/.npmrc npm ci --omit=dev\nCOPY . .\nFROM gcr.io/distroless/nodejs22-debian12:nonroot\nWORKDIR /app\nCOPY --from=build /app /app\nCMD [\"server.js\"]\nEOF\ngrep -q -- '--mount=type=secret,id=npmrc' /var/tmp/lt_doc_3/Dockerfile && ! grep -q 'ARG NPM_TOKEN' /var/tmp/lt_doc_3/Dockerfile && echo 'BUILDKIT_SECRET_SAFE_OK'",
+        "id": "LD.2.2.1",
+        "titleMy": "Fault ၃ ခုလုံးကို ပြုပြင်ပြီး Read-Only Verification Command ဖြင့် `INCIDENT_D2_1_RESOLVED` ရအောင် အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d2_inc1 && mkdir -p /var/tmp/lt_docker_d2_inc1/deploy /var/tmp/lt_docker_d2_inc1/rootfs/usr/local/bin /var/tmp/lt_docker_d2_inc1/rootfs/etc/app && cat <<'EOF' > /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml\nservices:\n  payments:\n    image: myorg/payments:1.4.2\n    user: \"0:0\"\n    cap_add:\n      - SYS_ADMIN\n      - NET_RAW\n    ports:\n      - \"127.0.0.1:8080:8080\"\nEOF\nprintf '#!/bin/sh\necho helper\n' > /var/tmp/lt_docker_d2_inc1/rootfs/usr/local/bin/helper && chmod 4755 /var/tmp/lt_docker_d2_inc1/rootfs/usr/local/bin/helper && printf 'API_KEY=demo-redacted\n' > /var/tmp/lt_docker_d2_inc1/rootfs/etc/app/secrets.conf && chmod 0666 /var/tmp/lt_docker_d2_inc1/rootfs/etc/app/secrets.conf",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml\nservices:\n  payments:\n    image: myorg/payments:1.4.2\n    user: \"10001:10001\"\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    ports:\n      - \"127.0.0.1:8080:8080\"\nEOF\nchmod a-s /var/tmp/lt_docker_d2_inc1/rootfs/usr/local/bin/helper && chmod 0600 /var/tmp/lt_docker_d2_inc1/rootfs/etc/app/secrets.conf && grep -E '^(Uid|CapEff|CapBnd|NoNewPrivs)' /proc/self/status > /var/tmp/lt_docker_d2_inc1/deploy/cap-baseline.txt && grep -q 'user: \"10001:10001\"' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && grep -q 'cap_drop:' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && grep -q -- '- ALL' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && grep -q 'no-new-privileges:true' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && ! grep -Eq '(SYS_ADMIN|NET_RAW|privileged: true|0:0)' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && ! find /var/tmp/lt_docker_d2_inc1/rootfs -perm /6000 -type f | grep -q . && test \"$(stat -c '%a' /var/tmp/lt_docker_d2_inc1/rootfs/etc/app/secrets.conf)\" = '600' && grep -q '^CapEff:' /var/tmp/lt_docker_d2_inc1/deploy/cap-baseline.txt && grep -q '^NoNewPrivs:' /var/tmp/lt_docker_d2_inc1/deploy/cap-baseline.txt && echo 'INCIDENT_D2_1_RESOLVED'",
+        "verifyCommand": "grep -q 'user: \"10001:10001\"' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && grep -q 'cap_drop:' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && grep -q -- '- ALL' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && grep -q 'no-new-privileges:true' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && ! grep -Eq '(SYS_ADMIN|NET_RAW|privileged: true|0:0)' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml && ! find /var/tmp/lt_docker_d2_inc1/rootfs -perm /6000 -type f | grep -q . && test \"$(stat -c '%a' /var/tmp/lt_docker_d2_inc1/rootfs/etc/app/secrets.conf)\" = '600' && grep -q '^CapEff:' /var/tmp/lt_docker_d2_inc1/deploy/cap-baseline.txt && grep -q '^NoNewPrivs:' /var/tmp/lt_docker_d2_inc1/deploy/cap-baseline.txt && echo 'INCIDENT_D2_1_RESOLVED'",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`ARG NPM_TOKEN` မပါတော့ဘဲ BuildKit `--mount=type=secret` နှင့် distroless nonroot stage ပါဝင်ကြောင်း `BUILDKIT_SECRET_SAFE_OK` ထွက်မည်လား။",
+        "predictPromptMy": "Compose hardening (non-root + `cap_drop: [ALL]` + `no-new-privileges:true`, zero `SYS_ADMIN`/`NET_RAW`), SUID removal, `0600` secret mode, နှင့် `cap-baseline.txt` အားလုံး မှန်ကန်လျှင် `INCIDENT_D2_1_RESOLVED` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "BUILDKIT_SECRET_SAFE_OK",
-            "hintMy": "BuildKit secret mount နှင့် zero ARG secret ဖြစ်ရမည်။"
+            "value": "INCIDENT_D2_1_RESOLVED",
+            "hintMy": "Fault ၃ ခုလုံးကို ပြုပြင်ပြီး `verifyCommand` run မှ `INCIDENT_D2_1_RESOLVED` ထွက်မည်။"
           }
         ],
         "gate": {
-          "validator": "contains:BUILDKIT_SECRET_SAFE_OK",
-          "failHintMy": "BuildKit secret mount နှင့် zero ARG secret ဖြစ်ရမည်။",
-          "passTraceMy": "Gate pass — Production Dockerfile audit သည် pinned base tag, multi-stage `COPY --from=`, non-root `USER`, နှင့် exec-form `CMD [...]` တို့ ပါဝင်ကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:INCIDENT_D2_1_RESOLVED",
+          "failHintMy": "`compose.yaml` (non-root, `cap_drop: ALL`, `no-new-privileges:true`, zero `SYS_ADMIN`/`NET_RAW`), `rootfs` တွင် SUID=0 + `secrets.conf`=`600`, နှင့် `cap-baseline.txt` တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Over-privileged capabilities, root UID, SUID binary, နှင့် world-writable secret တို့ကို production least-privilege baseline အတိုင်း အပြည့်အစုံ ပြုပြင်ပြီးဖြစ်သည်။"
         },
-        "traceId": "trace.docker.hardening",
+        "traceId": "trace.d2.incident-caps",
         "animation": {
-          "scene": "DockerBuildSteps",
+          "scene": "UidSwitching",
           "phases": [
             "shell-parse",
+            "syscalls",
+            "kernel-path",
             "state-diff",
             "evidence"
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_doc_3"
+          "rm -rf /var/tmp/lt_docker_d2_inc1"
         ],
-        "capturedOn": "Rocky Linux 9/10 (offline Dockerfile audit)",
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.2.3",
+    "titleMy": "Part 2 (Incident #D2-INC-02): Triage `EACCES` (DAC) vs `EPERM` (Capability) Startup Failures in a Non-Root Service",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D2-INC-02: Non-root hardened service wrapper `/var/tmp/lt_docker_d2_inc2/bin/start-api.sh` သည် startup တွင် ကျရှုံးနေပြီး fault ၃ ခု တစ်ပြိုင်နက် ဖြစ်ပွားနေသည် — (1) `bin/start-api.sh` တွင် execute bit (`x`) ပျောက်နေ၍ `execve` က `EACCES` (Permission denied) ပြန်နေသည် (`0750` သို့ ပြင်ပါ)၊ (2) `data/` directory တွင် traverse `x` bit ပျောက်နေ၍ (`0600`) `data/config.env` ကို ဖတ်မရဘဲ `EACCES` ဖြစ်နေသည် (`data/` ကို `0750` နှင့် `data/config.env` ကို `0640` သို့ ပြင်ပါ)၊ (3) `deploy/container.env` တွင် `CAP_DROP=ALL`, `CAP_ADD=NONE`, `NO_NEW_PRIVS=1` ထားချိန် `PORT=80` bind လုပ်ရန် ကြိုးစားနေ၍ `EPERM` ဖြစ်နေသည် — capability မထည့်ဘဲ zero-capability best practice အတိုင်း `PORT=8080` သို့ ပြောင်းလဲပါ။",
+    "sectionRefs": [
+      "D.2.1",
+      "D.2.2",
+      "D.2.5",
+      "D.2.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.2.3.1",
+        "titleMy": "DAC `EACCES` နှင့် Privileged-Port `EPERM` Fault ၃ ခုလုံးကို ခွဲခြားပြုပြင်ပြီး Service ကို Zero-Capability ဖြင့် Run စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d2_inc2 && mkdir -p /var/tmp/lt_docker_d2_inc2/bin /var/tmp/lt_docker_d2_inc2/data /var/tmp/lt_docker_d2_inc2/deploy && printf 'SERVICE_NAME=orders-api\n' > /var/tmp/lt_docker_d2_inc2/data/config.env && cat <<'EOF' > /var/tmp/lt_docker_d2_inc2/deploy/container.env\nPORT=80\nCAP_DROP=ALL\nCAP_ADD=NONE\nNO_NEW_PRIVS=1\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d2_inc2/bin/start-api.sh\n#!/usr/bin/env bash\nset -euo pipefail\n. /var/tmp/lt_docker_d2_inc2/data/config.env\n. /var/tmp/lt_docker_d2_inc2/deploy/container.env\nif [ \"$PORT\" -lt 1024 ] && [ \"$CAP_ADD\" = \"NONE\" ]; then\n  echo \"bind(:$PORT) failed: EPERM (Operation not permitted without CAP_NET_BIND_SERVICE)\" >&2\n  exit 1\nfi\necho \"SERVICE_READY_PORT_${PORT}_${SERVICE_NAME}\"\nEOF\nchmod 0644 /var/tmp/lt_docker_d2_inc2/bin/start-api.sh && chmod 0640 /var/tmp/lt_docker_d2_inc2/data/config.env && chmod 0600 /var/tmp/lt_docker_d2_inc2/data",
+        "command": "chmod 0750 /var/tmp/lt_docker_d2_inc2/bin/start-api.sh && chmod 0750 /var/tmp/lt_docker_d2_inc2/data && chmod 0640 /var/tmp/lt_docker_d2_inc2/data/config.env && sed -i 's/^PORT=80$/PORT=8080/' /var/tmp/lt_docker_d2_inc2/deploy/container.env && test -x /var/tmp/lt_docker_d2_inc2/bin/start-api.sh && test -x /var/tmp/lt_docker_d2_inc2/data && test -r /var/tmp/lt_docker_d2_inc2/data/config.env && grep -qx 'PORT=8080' /var/tmp/lt_docker_d2_inc2/deploy/container.env && grep -qx 'CAP_DROP=ALL' /var/tmp/lt_docker_d2_inc2/deploy/container.env && grep -qx 'CAP_ADD=NONE' /var/tmp/lt_docker_d2_inc2/deploy/container.env && grep -qx 'NO_NEW_PRIVS=1' /var/tmp/lt_docker_d2_inc2/deploy/container.env && /var/tmp/lt_docker_d2_inc2/bin/start-api.sh | grep -qx 'SERVICE_READY_PORT_8080_orders-api' && echo 'INCIDENT_D2_2_RESOLVED'",
+        "verifyCommand": "test -x /var/tmp/lt_docker_d2_inc2/bin/start-api.sh && test -x /var/tmp/lt_docker_d2_inc2/data && test -r /var/tmp/lt_docker_d2_inc2/data/config.env && grep -qx 'PORT=8080' /var/tmp/lt_docker_d2_inc2/deploy/container.env && grep -qx 'CAP_DROP=ALL' /var/tmp/lt_docker_d2_inc2/deploy/container.env && grep -qx 'CAP_ADD=NONE' /var/tmp/lt_docker_d2_inc2/deploy/container.env && grep -qx 'NO_NEW_PRIVS=1' /var/tmp/lt_docker_d2_inc2/deploy/container.env && /var/tmp/lt_docker_d2_inc2/bin/start-api.sh | grep -qx 'SERVICE_READY_PORT_8080_orders-api' && echo 'INCIDENT_D2_2_RESOLVED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Executable/directory `x` bits ပြန်ဖွင့်ပြီး `PORT=8080` (zero capabilities) သို့ ပြောင်းလိုက်ပါက `start-api.sh` အောင်မြင်စွာ run ပြီး `INCIDENT_D2_2_RESOLVED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_D2_2_RESOLVED",
+            "hintMy": "DAC `x` bits နှင့် zero-capability `PORT=8080` နှစ်ခုလုံး ပြင်ပြီး `verifyCommand` run မှ pass ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_D2_2_RESOLVED",
+          "failHintMy": "`bin/start-api.sh` (`0750`), `data/` (`0750`), နှင့် `deploy/container.env` (`PORT=8080`, `CAP_DROP=ALL`, `CAP_ADD=NONE`, `NO_NEW_PRIVS=1`) တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — `EACCES` (missing script/directory `x` bit) နှင့် `EPERM` (privileged port `< 1024` under `CAP_DROP=ALL`) ကို ခွဲခြားပြီး zero-capability least privilege မပျက်စေဘဲ ဖြေရှင်းနိုင်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d2.incident-eacces-eperm",
+        "animation": {
+          "scene": "PermBits",
+          "phases": [
+            "syscalls",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d2_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
         "beyondBook": false
       }
     ]

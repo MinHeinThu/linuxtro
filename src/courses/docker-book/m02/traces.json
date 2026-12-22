@@ -1,1 +1,196 @@
-[]
+[
+  {
+    "id": "trace.d2.strace",
+    "command": "strace -e trace=execve,openat,read,write cat /var/tmp/lt_docker_d2_build/app.conf",
+    "sectionRef": "D.2.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `strace` process ကို စတင်ပြီး child command `cat /var/tmp/lt_docker_d2_build/app.conf` ကို argument အဖြစ် ပေးပို့သည်။",
+        "whyMy": "`strace` သည် Linux `ptrace()` mechanism ဖြင့် child process ၏ syscall entry/exit တိုင်းကို ကြားဖြတ်ဖမ်းယူ မှတ်တမ်းတင်ပေးသည်။",
+        "evidence": "execve(\"/usr/bin/cat\", [\"cat\", \"/var/tmp/lt_docker_d2_build/app.conf\"], ...) = 0",
+        "verifyWith": "strace -e trace=execve cat /var/tmp/lt_docker_d2_build/app.conf",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "User-space `cat` (`glibc`) သည် ဖိုင်ကို ကိုယ်တိုင် disk မှ မဖတ်နိုင်၍ kernel ဆီ `openat()` syscall ဖြင့် တောင်းခံသည်။",
+        "whyMy": "Hardware နှင့် filesystem ကို kernel space ကသာ တိုက်ရိုက်ထိန်းချုပ်သဖြင့် container ဖြစ်စေ၊ host process ဖြစ်စေ syscall interface ကို မဖြစ်မနေ ဖြတ်ရသည်။",
+        "evidence": "openat(AT_FDCWD, \"/var/tmp/lt_docker_d2_build/app.conf\", O_RDONLY) = 3",
+        "verifyWith": "strace -e trace=openat cat /var/tmp/lt_docker_d2_build/app.conf",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Virtual File System (VFS) သည် path ကို resolve လုပ်ပြီး caller ၏ DAC `r` permission ကို စစ်ဆေးကာ file descriptor `3` ပြန်ပေးသည်။",
+        "whyMy": "Kernel သည် ဖိုင်ဖွင့်ချိန်တွင် permission စစ်ဆေးပြီး ခွင့်ပြုမှသာ valid fd integer (`>= 0`) ပြန်ပေးသည် (မခွင့်ပြုပါက `-1 EACCES` ပြန်သည်)။",
+        "evidence": "read(3, \"APP_ENV=staging\\nPORT=8080\\n\", 131072) = 26",
+        "verifyWith": "strace -c cat /var/tmp/lt_docker_d2_build/app.conf",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel သည် `read(3, ...)` မှ ရသော bytes များကို `write(1, ...)` ဖြင့် stdout terminal ဆီ ထုတ်ပေးပြီး `read` `= 0` (EOF) တွင် ပြီးဆုံးသည်။",
+        "whyMy": "Host ပေါ်ရှိ container အားလုံးသည် ဤ shared kernel syscall table တစ်ခုတည်းကို သုံးနေ၍ မလိုအပ်သော syscalls များကို နောက်ပိုင်း seccomp ဖြင့် ကန့်သတ်ရန် အရေးကြီးသည်။",
+        "evidence": "write(1, \"APP_ENV=staging\\nPORT=8080\\n\", 26) = 26",
+        "verifyWith": "strace -e trace=read,write cat /var/tmp/lt_docker_d2_build/app.conf",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d2.dac-suid",
+    "command": "chmod 4755 suid-helper && stat -c '%a %A %U:%G %n' ... && find rootfs -perm /6000 -type f",
+    "sectionRef": "D.2.2",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`chmod 4755` သည် kernel ထံ `fchmodat()` syscall ခေါ်၍ inode mode ထဲတွင် `S_ISUID` (`04000`) bit ကို ဖွင့်ပေးသည်။",
+        "whyMy": "DAC permission bits နှင့် special bits (`SUID=4000`, `SGID=2000`, `sticky=1000`) ကို ဖိုင်၏ inode metadata ထဲတွင် သိမ်းဆည်းထားသည်။",
+        "evidence": "4755 -rwsr-xr-x user:user /var/tmp/lt_docker_d2_build/rootfs/usr/bin/suid-helper",
+        "verifyWith": "stat -c '%a %A %U:%G %n' /var/tmp/lt_docker_d2_build/rootfs/usr/bin/suid-helper",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`find ... -perm /6000` သည် directory tree တစ်ခုလုံး၏ inode metadata များကို `statx()`/`newfstatat()` ဖြင့် စကင်န်ဖတ်၍ SUID သို့မဟုတ် SGID bit ပါသော ဖိုင်များကို စစ်ထုတ်သည်။",
+        "whyMy": "`/6000` (any bit matching `04000 | 02000`) သည် container image audit တွင် privilege escalation ဖြစ်နိုင်သော binaries အားလုံးကို မလွတ်တမ်း ဖမ်းပေးသည်။",
+        "evidence": "SUID_SGID_FOUND=2",
+        "verifyWith": "find /var/tmp/lt_docker_d2_build/rootfs -perm /6000 -type f",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "SUID-root binary တစ်ခုကို `execve()` လုပ်ချိန်တွင် kernel သည် process ၏ Effective UID ကို ဖိုင်ပိုင်ရှင် (`root`, UID 0) သို့ မြှင့်တင်ပေးသည် (`NoNewPrivs=0` ဖြစ်နေလျှင်)။",
+        "whyMy": "ထို့ကြောင့် non-root container image ထဲတွင်ပင် SUID-root binary ကျန်နေပါက attacker အတွက် privilege escalation vector ဖြစ်လာနိုင်သည်။",
+        "evidence": "mode 0666 (-rw-rw-rw-) allows any local user to modify config.env",
+        "verifyWith": "stat -c '%a %A %n' /var/tmp/lt_docker_d2_build/rootfs/etc/app/config.env",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d2.caps-hardening",
+    "command": "find rootfs -perm /6000 -type f -exec chmod a-s {} + && grep Cap /proc/self/status && capsh --decode=0000000000000400",
+    "sectionRef": "D.2.3",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`chmod a-s` သည် rootfs အတွင်းရှိ SUID/SGID binaries အားလုံးမှ `04000`/`02000` bits များကို ဖယ်ရှားပြီး `chmod 0600` က secret config ကို owner-only အဖြစ် ပိတ်ဆို့သည်။",
+        "whyMy": "Image build အဆင့်ကတည်းက SUID/SGID bits များ ရှင်းထုတ်ထားခြင်းသည် container runtime တွင် privilege escalation လမ်းကြောင်းကို အမြစ်ဖြတ်ပေးသည်။",
+        "evidence": "REM=0, config.env mode=600",
+        "verifyWith": "find /var/tmp/lt_docker_d2_build/rootfs -perm /6000 -type f",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`/proc/self/status` ကို ဖတ်ခြင်းဖြင့် kernel task struct ထဲရှိ capability bitmasks ၅ ခု (`CapInh`, `CapPrm`, `CapEff`, `CapBnd`, `CapAmb`) နှင့် `NoNewPrivs` flag ကို တိုက်ရိုက်စစ်ဆေးသည်။",
+        "whyMy": "Kernel သည် syscall permission စစ်ချိန်တွင် UID 0 ဟုတ်/မဟုတ်ထက် `CapEff` bitmask ထဲ၌ လိုအပ်သော capability bit ဖွင့်ထားခြင်း ရှိ/မရှိကို စစ်ဆေးသည်။",
+        "evidence": "CapEff: 0000000000000000 / NoNewPrivs: 0",
+        "verifyWith": "grep -E '^(Uid|Cap|NoNewPrivs)' /proc/self/status",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`capsh --decode=0000000000000400` သည် bit 10 (`1 << 10 = 0x400`) ကို `cap_net_bind_service` ဟု လူဖတ်နိုင်အောင် ဘာသာပြန်ပေးသည်။",
+        "whyMy": "Incident triage တွင် `/proc/<pid>/status` hex mask ကို ချက်ချင်း decode လုပ်နိုင်မှသာ container တစ်ခုတွင် `CAP_SYS_ADMIN` သို့မဟုတ် `CAP_NET_RAW` ပါနေခြင်း ရှိ/မရှိ အတိအကျ သိနိုင်မည်။",
+        "evidence": "0x0000000000000400=cap_net_bind_service",
+        "verifyWith": "capsh --decode=0000000000000400",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d2.runtime-profile",
+    "command": "podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt=no-new-privileges:true ...",
+    "sectionRef": "D.2.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Container runtime (`podman`/`docker`) သည် `--user 10001:10001`, `--cap-drop=ALL`, နှင့် `--security-opt=no-new-privileges:true` flags များကို OCI `config.json` spec အဖြစ် ပြောင်းလဲပေးသည်။",
+        "whyMy": "Declarative/scripted launch flags များသည် manual drift နှင့် မတော်တဆ `--privileged` သို့မဟုတ် root UID 0 ဖြင့် run မိခြင်းကို ကာကွယ်သည်။",
+        "evidence": "PROFILE_VERIFIED_AND_CLEANED",
+        "verifyWith": "grep -E '(--user|--cap-drop|--security-opt)' run-hardened.sh",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "OCI runtime (`crun`/`runc`) သည် container process ကို `execve()` မလုပ်မီ `prctl(PR_CAPBSET_DROP, ...)` ဖြင့် Bounding set အားလုံး ဖြတ်ချပြီး `prctl(PR_SET_NO_NEW_PRIVS, 1)` ကို ခေါ်သည်။",
+        "whyMy": "`PR_SET_NO_NEW_PRIVS` ကို `1` သတ်မှတ်လိုက်သည်နှင့် kernel သည် နောင် `execve()` အားလုံးတွင် SUID/SGID နှင့် file capabilities များကို လျစ်လျူရှုသွားမည် (ပြန်ပိတ်၍မရ)။",
+        "evidence": "CapEff: 0000000000000000, CapBnd: 0000000000000000, NoNewPrivs: 1",
+        "verifyWith": "grep -E '^(Uid|CapEff|CapBnd|NoNewPrivs)' /proc/self/status",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Container process သည် UID `10001`, zero capabilities, နှင့် `NoNewPrivs=1` အောက်တွင်သာ run ရသဖြင့် kernel attack surface နှင့် escalation paths များ အနိမ့်ဆုံးသို့ လျော့ကျသွားသည်။",
+        "whyMy": "Least Privilege + Defense in Depth ကြောင့် application RCE ဖြစ်လျှင်ပင် attacker သည် raw socket ဖွင့်ခြင်း၊ mount လုပ်ခြင်း၊ သို့မဟုတ် SUID escalation လုပ်ခြင်းတို့ မလုပ်နိုင်တော့ပါ။",
+        "evidence": "Zero forbidden flags (--privileged, SYS_ADMIN, NET_RAW) and clean teardown verified",
+        "verifyWith": "test ! -d /var/tmp/lt_docker_d2_build",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d2.incident-caps",
+    "command": "Remediate compose.yaml (non-root, cap_drop: ALL, no-new-privileges) + strip SUID + chmod 0600 secrets.conf",
+    "sectionRef": "D.2.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Over-privileged `compose.yaml` မှ `user: \"0:0\"`, `SYS_ADMIN`, နှင့် `NET_RAW` ကို ဖယ်ရှားပြီး `user: \"10001:10001\"`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]` သို့ ပြောင်းလဲသည်။",
+        "whyMy": "`CAP_SYS_ADMIN` သည် mount/cgroup breakout များဖွင့်ပေး၍ root နီးပါး အန္တရာယ်ရှိပြီး `CAP_NET_RAW` သည် network spoofing လုပ်နိုင်သောကြောင့် web service တွင် လုံးဝမပါရပါ။",
+        "evidence": "compose.yaml enforces non-root + cap_drop ALL + no-new-privileges:true",
+        "verifyWith": "grep -E '(user:|cap_drop:|no-new-privileges)' /var/tmp/lt_docker_d2_inc1/deploy/compose.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`chmod a-s` ဖြင့် `rootfs/usr/local/bin/helper` ၏ SUID bit (`4755`) ကို ဖယ်ရှားပြီး `chmod 0600` ဖြင့် `secrets.conf` ၏ world-writable (`0666`) အားနည်းချက်ကို ပိတ်သည်။",
+        "whyMy": "World-writable secret file သည် container အတွင်းရှိ မည်သည့် unprivileged process မဆို credential ခိုးဖတ်/ပြင်နိုင်စေပြီး SUID binary သည် privilege escalation ဖြစ်စေသည်။",
+        "evidence": "SUID count=0, secrets.conf mode=600",
+        "verifyWith": "stat -c '%a %A %n' /var/tmp/lt_docker_d2_inc1/rootfs/usr/local/bin/helper /var/tmp/lt_docker_d2_inc1/rootfs/etc/app/secrets.conf",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`/proc/self/status` မှ `CapEff:` နှင့် `NoNewPrivs:` baseline ကို `cap-baseline.txt` ထဲ မှတ်တမ်းတင်ပြီး read-only verifier က end-state အားလုံးကို စစ်ဆေးအတည်ပြုသည်။",
+        "whyMy": "Security incident remediation တွင် config ပြင်ရုံသာမက kernel capability baseline နှင့် end-state verification evidence ပါ တွဲဖက်သိမ်းဆည်းရသည်။",
+        "evidence": "INCIDENT_D2_1_RESOLVED",
+        "verifyWith": "cat /var/tmp/lt_docker_d2_inc1/deploy/cap-baseline.txt",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d2.incident-eacces-eperm",
+    "command": "chmod 0750 bin/start-api.sh data && sed -i 's/^PORT=80$/PORT=8080/' deploy/container.env && bin/start-api.sh",
+    "sectionRef": "D.2.6",
+    "steps": [
+      {
+        "layer": "syscall",
+        "whatMy": "`bin/start-api.sh` တွင် `+x` bit ပြန်ဖွင့်ပေးခြင်းဖြင့် `execve()` syscall သည် `EACCES` မပြန်တော့ဘဲ script ကို စတင် run ခွင့်ရသည်။",
+        "whyMy": "Executable ဖိုင်ပေါ်တွင် execute (`x`) bit မရှိပါက DAC permission check ကျရှုံးပြီး kernel က `EACCES` (Permission denied) ပြန်သည်။",
+        "evidence": "test -x /var/tmp/lt_docker_d2_inc2/bin/start-api.sh -> exit 0",
+        "verifyWith": "stat -c '%a %A %n' /var/tmp/lt_docker_d2_inc2/bin/start-api.sh",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`data/` directory ကို `0750` (`+x` traverse bit ပါ) သို့ ပြင်ပေးခြင်းဖြင့် `openat(\"data/config.env\")` သည် `EACCES` ကျော်လွှား၍ config ကို ဖတ်နိုင်သည်။",
+        "whyMy": "Directory ပေါ်ရှိ `x` bit သည် ထို directory အတွင်းရှိ ဖိုင်များကို path resolve / open လုပ်ခွင့်ဖြစ်၍ `x` မရှိလျှင် `r` ရှိသော်လည်း ဖိုင်မဖွင့်နိုင်ပါ။",
+        "evidence": "data/ mode=750, data/config.env readable",
+        "verifyWith": "stat -c '%a %A %n' /var/tmp/lt_docker_d2_inc2/data",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Privileged port `80` (`< 1024`) အစား unprivileged port `8080` သို့ ပြောင်းလိုက်သဖြင့် `CAP_NET_BIND_SERVICE` မလိုတော့ဘဲ `CAP_DROP=ALL` + `NO_NEW_PRIVS=1` အောက်တွင်ပင် `bind()` အောင်မြင်သည်။",
+        "whyMy": "Port `< 1024` ကို bind လုပ်ရာတွင် capability မရှိ၍ ဖြစ်သော `EPERM` ကို capability ထပ်ပေါင်းဖြေရှင်းမည့်အစား high port (`8080`) သုံးပြီး zero capabilities ကို ထိန်းသိမ်းခြင်းက အလုံခြုံဆုံးနည်းလမ်းဖြစ်သည်။",
+        "evidence": "SERVICE_READY_PORT_8080_orders-api -> INCIDENT_D2_2_RESOLVED",
+        "verifyWith": "/var/tmp/lt_docker_d2_inc2/bin/start-api.sh",
+        "beyondBook": false
+      }
+    ]
+  }
+]

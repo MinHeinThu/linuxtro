@@ -1,114 +1,338 @@
-### Stage 1 — Beginner (Mental Model)
+## Chapter 2 — Linux System Calls, Permissions, and Capabilities
 
-Container image ဆိုတာ "အလွှာလိုက် ထပ်ထားတဲ့ ကိတ်မုန့်" လိုပါပဲ။ အလွှာတစ်ခုစီက ဖျက်လို့မရဘဲ အပေါ်ကနေ ဖုံးထားရုံသာ ရပါတယ်။ ဒါကြောင့် အောက်အလွှာထဲ ထည့်မိသွားတဲ့ secret ကို အပေါ်ကနေ ဖျက်လိုက်တာနဲ့ တကယ်မပျောက်ပါဘူး။
-
-#### D.2.1 OCI Image Anatomy & Why `RUN rm secret` Still Leaks (*Container Security* Ch 6) <SectionRef section="D.2" />
-
-Container Image တစ်ခုသည် binary ဖိုင်ကြီးတစ်ခုတည်း မဟုတ်ပါ — OCI Image Spec အရ အစိတ်အပိုင်း ၃ ခု ပါဝင်သော content-addressed archive ဖြစ်သည်-
-
-1. **Image Manifest (`manifest.json`):** Platform architecture (`linux/amd64`, `linux/arm64`) အလိုက် Config JSON နှင့် Layer digests (`sha256:...`) စာရင်း။
-2. **Image Config JSON:** `Env`, `Cmd`, `Entrypoint`, `User`, `WorkingDir`, `ExposedPorts`, နှင့် layer `diff_ids` များ။
-3. **Immutable Layer Tarballs:** Dockerfile ၏ `FROM`, `RUN`, `COPY` instruction တိုင်းက ဖန်တီးလိုက်သော compressed tar layers များ။
-
-> **Critical Layer Persistence Trap (*Container Security* Ch 6):** Layer 2 တွင် `COPY .npmrc /root/.npmrc` လုပ်ပြီး Layer 3 တွင် `RUN rm /root/.npmrc` လုပ်လိုက်လျှင် runtime တွင် ဖိုင်မမြင်ရတော့သော်လည်း **Layer 2 ၏ tarball ထဲတွင် `.npmrc` secret သည် အပြည့်အစုံ ကျန်နေဆဲဖြစ်သည်** (`RUN rm` သည် Layer 3 တွင် OverlayFS whiteout marker ထည့်လိုက်ရုံသာ!)။ မည်သူမဆို `docker save` ဖြင့် Layer 2 tar ကို ဖြည်ဖတ်နိုင်သည်။ ထို့ကြောင့် build-time credentials အတွက် **BuildKit Secret Mount** ကိုသာ သုံးရမည်။
+Container တစ်ခုကို “သီးသန့် mini-server လေး” ဟု အစပိုင်းတွင် ထင်တတ်ကြသော်လည်း အမှန်တကယ်တွင် container သည် **host Linux kernel တစ်ခုတည်းပေါ်၌ run နေသော ပုံမှန် Linux process တစ်ခုသာ** ဖြစ်သည်။ ထို့ကြောင့် container အတွင်းရှိ app သည် ဖိုင်ဖွင့်ခြင်း၊ network ချိတ်ခြင်း၊ user permission စစ်ခြင်း၊ အထူးအာဏာ (privileges) တောင်းခံခြင်း အားလုံးကို Linux ၏ အခြေခံယန္တရား ၃ ခုဖြစ်သော **System Calls**, **File Permissions (DAC & SUID)**, နှင့် **Linux Capabilities** တို့မှတစ်ဆင့်သာ လုပ်ဆောင်ရသည်။ ဤအခန်း (*Container Security* 2nd Ed., Chapter 2) ကို ပိုင်နိုင်မှသာ နောက်ပိုင်း cgroups, namespaces, seccomp, နှင့် container breakout ကာကွယ်ရေးတို့ကို အတွင်းကျကျ နားလည်နိုင်မည်ဖြစ်သည်။
 
 ---
 
-### Stage 2 — Intermediate (Core Mechanics)
+### D.2.1 System Calls — User Space မှ Kernel ဆီ တောင်းခံသော တံခါးပေါက် (*Container Security* Ch 2.1) <SectionRef section="D.2.1" />
 
-Dockerfile instruction တစ်ခုချင်းစီက layer တစ်ခု ဖန်တီးတာနဲ့ layer cache ဘယ်လိုအလုပ်လုပ်သလဲ၊ multi-stage build နဲ့ image size ဘယ်လိုလျှော့ချမလဲကို လေ့လာပါမယ်။
+#### နေ့စဉ်ဥပမာ (Beginner Mental Model)
 
-#### D.2.2 Core Dockerfile Instructions — `ENTRYPOINT` vs `CMD`, `ARG` vs `ENV`, `COPY` vs `ADD`
+ဘဏ်တစ်ခုကို စဉ်းစားကြည့်ပါ။ Customer (သင့် application) သည် ဘဏ်၏ ငွေတိုက်ခန်း (hardware: disk, NIC, CPU, RAM) ထဲသို့ ကိုယ်တိုင် ဝင်နှိုက်ခွင့်မရှိပါ။ ငွေထုတ်ချင်လျှင် သို့မဟုတ် ငွေလွှဲချင်လျှင် ကောင်တာမှ ဘဏ်ဝန်ထမ်း (**Linux Kernel**) ဆီ သတ်မှတ်ထားသော ဖောင်စာရွက် (**System Call**) ဖြင့် တောင်းခံရသည်။ ဘဏ်ဝန်ထမ်းက သင့်မှတ်ပုံတင် (UID/permissions/capabilities) ကို စစ်ဆေးပြီး ခွင့်ပြုမှသာ ငွေတိုက်ခန်းထဲမှ လုပ်ဆောင်ပေးပြီး ရလဒ်ပြန်ပေးသည်။
 
-| Pair | ကွာခြားချက် | Production Best Practice |
+Linux တွင် memory နှင့် CPU privilege ကို အလွှာ ၂ ခု ခွဲထားသည်-
+- **User Space:** သင့် web server (`nginx`), Go/Python/Node.js app, shell (`bash`), နှင့် container အတွင်းရှိ process များအားလုံး run သော အလွှာဖြစ်ပြီး privilege နိမ့်သည်။ Hardware ကို တိုက်ရိုက်ထိခွင့်မရှိ။
+- **Kernel Space:** Linux kernel run သော အလွှာဖြစ်ပြီး privilege အမြင့်ဆုံးရှိသည်။ ဖိုင်ဖတ်ခြင်း၊ network packet ပို့ခြင်း၊ process အသစ်ဖန်တီးခြင်း၊ လက်ရှိအချိန်မေးခြင်းအထိ အလုပ်တိုင်းကို user-space code က **<TermTooltip term="System Call (Syscall)" meaningMy="User space ရှိ application များက ဖိုင်ဖတ်/ရေးခြင်း၊ network ချိတ်ခြင်း၊ process ခွဲခြင်းကဲ့သို့ kernel အကူအညီလိုသော အလုပ်များကို Linux kernel ဆီ တောင်းခံသည့် တရားဝင် programmatic interface" sectionRef="D.2.1" />** interface မှတစ်ဆင့်သာ တောင်းခံရသည်။
+
+#### အသုံးများဆုံး Linux System Calls များ
+
+ခေတ်သစ် Linux kernel (Rocky Linux 9/10 ရှိ kernel 5.14 / 6.x) တွင် system calls **400 ကျော်** ရှိသည်။ App developer များသည် syscall ကို assembly ဖြင့် တိုက်ရိုက်မရေးရဘဲ `glibc`, `musl` (Alpine Linux), သို့မဟုတ် Go ၏ `syscall`/`golang.org/x/sys/unix` library များမှတစ်ဆင့် သွယ်ဝိုက်ခေါ်သုံးကြသည်။ အခြေခံအကျဆုံး syscalls ၆ ခုမှာ-
+
+| System Call | Kernel ကို တောင်းခံသည့်အလုပ် | နေ့စဉ် CLI ဥပမာ |
 |---|---|---|
-| **`ENTRYPOINT` vs `CMD`** | `ENTRYPOINT` = fixed executable; `CMD` = default arguments (CLI မှ override လုပ်နိုင်) | နှစ်ခုလုံးကို **JSON Exec Form** `["/app/server"]` ဖြင့်သာ ရေးပါ (shell form သည် `/bin/sh -c` ကို PID 1 ဖြစ်စေပြီး `SIGTERM` မရောက်!) |
-| **`ARG` vs `ENV`** | `ARG` = build-time variable သာ (`docker history` တွင် မြင်ရ!); `ENV` = runtime env var (`docker inspect` တွင် မြင်ရ!) | **နှစ်ခုလုံးထဲ secrets/passwords ဘယ်တော့မှ မထည့်ပါနှင့်!** |
-| **`COPY` vs `ADD`** | `COPY` = local files ကို ရိုးရိုးရှင်းရှင်း ကူး; `ADD` = tar auto-extract & remote URL fetch magic ပါ | အမြဲ **`COPY`** ကိုသာ သုံးပါ (predictable & transparent) |
+| `openat` *(legacy: `open`)* | ဖိုင်တစ်ခုကို read/write လုပ်ရန် ဖွင့်ပြီး file descriptor (fd) ယူခြင်း | `cat /etc/hostname` |
+| `read` | ဖွင့်ထားသော file descriptor မှ byte data ဖတ်ခြင်း | `cat`, `head`, HTTP request ဖတ်ခြင်း |
+| `write` | ဖိုင်၊ terminal (`fd=1`), သို့မဟုတ် socket ဆီ data ရေးထုတ်ခြင်း | `echo "hi"`, log ရေးခြင်း |
+| `execve` | လက်ရှိ process နေရာတွင် executable binary အသစ်ကို တင်၍ run ခြင်း | shell တွင် `ls` ရိုက်၍ run ခြင်း |
+| `chown` / `fchownat` | ဖိုင်၏ owner UID နှင့် group GID ပြောင်းခြင်း | `chown appuser /app/data` |
+| `clone` / `clone3` | Process သို့မဟုတ် thread အသစ် ဖန်တီးခြင်း (container namespace flags ပါ တွဲပို့နိုင်) | Container runtime က app process စတင်ခြင်း |
 
----
+> **Modern Rocky Linux 9/10 Note:** စာအုပ်တွင် `open()` ဟု အကျဉ်းချုပ်ဖော်ပြထားသော်လည်း ခေတ်သစ် `glibc` နှင့် Linux `arm64`/`x86_64` စနစ်များတွင် `strace` ဖြင့် စစ်ကြည့်ပါက `open()` အစား directory-relative race condition ကို ရှောင်နိုင်သော **`openat()`** နှင့် process ဖန်တီးရာတွင် **`clone3()`** တို့ကို အများဆုံး တွေ့ရမည်ဖြစ်သည်။
 
-#### D.2.3 Layer Caching Order, `.dockerignore` & Multi-Stage Builds
+#### လက်တွေ့စမ်းသပ်ကြည့်ခြင်း — `strace` ဖြင့် Syscalls များကို မြင်အောင်ကြည့်ပါ
 
-Docker build cache သည် **instruction တစ်ခုပြောင်းသည်နှင့် ၎င်းအောက်က layers အားလုံး cache invalidate ဖြစ်သွားသည်**။ ထို့ကြောင့် အပြောင်းအလဲအနည်းဆုံး (OS packages, `go.mod`/`package.json`) ကို အပေါ်ဆုံးထားပြီး နေ့တိုင်းပြင်သော application source code (`COPY . .`) ကို အောက်ဆုံးထားပါ။
-
-##### Production Hardened Multi-Stage Dockerfile (Go / Backend Example)
-```dockerfile
-# syntax=docker/dockerfile:1.7
-
-# ── Stage 1: Build Stage (Compiler & toolchain ရှိ, ~800 MB) ──
-FROM golang:1.24-alpine3.21 AS builder
-WORKDIR /src
-
-# 1. Dependency manifest ကို အရင် copy ပြီး download (code ပြင်တိုင်း cache မပျက်!)
-COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod \
-    go mod download
-
-# 2. Source code copy ပြီး static binary compile လုပ်ခြင်း
-COPY . .
-RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/api
-
-# ── Stage 2: Minimal Runtime Stage (~15 MB, shell/curl/apk မပါ!) ──
-FROM gcr.io/distroless/static-debian12:nonroot
-WORKDIR /app
-COPY --from=builder /out/api /app/api
-USER 65532:65532
-EXPOSE 8080
-ENTRYPOINT ["/app/api"]
-```
-
-- **Result:** Builder image `~800 MB` (gcc, go toolchain, alpine shell, apk) မှ final runtime image **`~15 MB`** (binary တစ်ခုတည်း — shell မပါ၍ attacker RCE ရလျှင်ပင် `/bin/sh` သို့ `curl` run မရ!) အထိ 98% size & attack surface လျော့ကျသွားသည်။
-
-##### `.dockerignore` (Build Context Hygiene)
-`docker build .` run တိုင်း directory တစ်ခုလုံးကို daemon ဆီ ပို့သဖြင့် `.git/`, `.env`, `node_modules/`, `*.pem` များ မပါဝင်အောင် `.dockerignore` အမြဲထည့်ပါ-
-
-```dockerignore
-.git
-.env
-.env.*
-*.pem
-*.key
-node_modules
-dist
-coverage
-```
-
----
-
-### Stage 3 — Advanced (Production Internals)
-
-Build-time secret ကို image layer ထဲ လုံးဝမကျန်စေတဲ့ BuildKit secret mount နဲ့ layer bloat ကို စစ်ဆေးတဲ့ နည်းလမ်းတွေက production pipeline အတွက် မရှိမဖြစ်ပါ။
-
-#### D.2.4 BuildKit Secret Mounts & Layer Bloat Inspection (`docker history` / `dive`)
-
-Private npm registry token သို့ private Go module SSH key လိုအပ်ပါက `ARG`/`ENV` မသုံးဘဲ **BuildKit `--mount=type=secret`** သုံးပါ — secret သည် `RUN` step run နေစဉ်အတွင်း `/run/secrets/<id>` (in-memory tmpfs) တွင်သာ ခေတ္တပေါ်ပြီး **ဘယ် image layer ထဲမှာမှ လုံးဝမကျန်ခဲ့ပါ**-
-
-```dockerfile
-# Dockerfile ထဲတွင် (BuildKit syntax)
-RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
-    npm ci --omit=dev
-```
+Command တစ်ခု run လိုက်လျှင် kernel ဆီ ဘယ် syscalls တွေ ခေါ်သွားသလဲကို `strace` ဖြင့် တိုက်ရိုက်ကြည့်နိုင်သည်-
 
 ```bash
-# Build command (DOCKER_BUILDKIT=1 သည် Docker 23+ တွင် default)
-docker build --secret id=npmrc,src=.npmrc -t myorg/api:1.2.0 .
+# 1. Syscall အမျိုးအစားအလိုက် အရေအတွက် summary ကြည့်ခြင်း (-c = count summary)
+strace -c cat /etc/hostname
 
-# Layer size & history စစ်ဆေးခြင်း (secrets မပါကြောင်းနှင့် bloat ရှာခြင်း)
-docker history --no-trunc myorg/api:1.2.0
+# 2. ဖိုင်ဖွင့်/ဖတ်/ရေး နှင့် execve syscalls များကိုသာ စစ်ထုတ်ကြည့်ခြင်း
+strace -e trace=execve,openat,read,write cat /etc/hostname
 ```
 
-<Warning title="NEVER Use :latest in Production Dockerfiles">
-`FROM node:latest` သို့ `FROM alpine:latest` သည် မနက်ဖြန် rebuild လုပ်လိုက်လျှင် major version အသစ် (breaking changes သို့ unreviewed CVEs) ဆွဲတင်သွားနိုင်သည်။ Production တွင် `alpine:3.21` သို့ ပိုလုံခြုံစေရန် immutable `@sha256:...` digest ဖြင့် pin လုပ်ပါ။
+- **`-c` (`--summary-only`):** Syscall တစ်ခုချင်းစီ အကြိမ်ဘယ်လောက် ခေါ်ခဲ့သလဲ၊ ဘယ်လောက် % အချိန်ကုန်သလဲ၊ error ဘယ်နှခုရှိသလဲကို ဇယားဖြင့် ချုပ်ပြသည်။
+- **`-e trace=...`:** စိတ်ဝင်စားသော syscalls (`openat,read,write,execve`) ကိုသာ စစ်ထုတ်ပြသည်။
+- **`-f`:** Child processes/threads များခွဲသွားလျှင်ပါ ဆက်လိုက် trace လုပ်ရန် သုံးသည် (နောက်ပိုင်း `bash`/`ping` စစ်ရာတွင် သုံးမည်)။
+
+**Expected Output (Sample on Rocky Linux 9/10):**
+
+```text
+execve("/usr/bin/cat", ["cat", "/etc/hostname"], 0x7ffd... /* 24 vars */) = 0
+openat(AT_FDCWD, "/etc/hostname", O_RDONLY) = 3
+read(3, "rocky9-lab\n", 131072)         = 11
+write(1, "rocky9-lab\n", 11)            = 11
+read(3, "", 131072)                     = 0
+```
+
+output ကို ဖတ်ကြည့်ပါ- `execve` က `/usr/bin/cat` ကို စတင်သည် (`= 0` ဆိုသည်မှာ အောင်မြင်သည်)၊ `openat` က `/etc/hostname` ကို ဖွင့်ပြီး file descriptor `3` ပြန်ပေးသည်၊ `read(3, ...)` က `11` bytes ဖတ်ပြီး `write(1, ...)` က stdout (`fd=1`) ဆီ ရေးထုတ်လိုက်သည်။
+
+**ဘာကြောင့် Container Security တွင် အရေးကြီးသနည်း?**
+Container ထဲရှိ app သည်လည်း host ပေါ်က ပုံမှန် process အတိုင်း **ထို shared host kernel တစ်ခုတည်းဆီ** syscalls ခေါ်နေသည်။ အကယ်၍ host kernel ၏ ရှားပါး syscall တစ်ခုတွင် vulnerability (CVE) ရှိနေပြီး container ထဲမှ attacker က ထို syscall ကို ခေါ်ခွင့်ရနေပါက host kernel တစ်ခုလုံးကို ထိုးဖောက် (container escape) နိုင်သည်။ ထို့ကြောင့် Principle of Least Privilege အရ app မလိုအပ်သော syscalls များကို **seccomp** ဖြင့် ပိတ်ထားရခြင်းဖြစ်သည် (အခန်း D.10 တွင် အသေးစိတ် လေ့လာမည်)။
+
+---
+
+### D.2.2 File Permissions (DAC) နှင့် SUID/SGID ၏ အန္တရာယ် (*Container Security* Ch 2.2) <SectionRef section="D.2.2" />
+
+#### နေ့စဉ်ဥပမာ (Beginner Mental Model)
+
+Linux တွင် “**Everything is a file**” ဆိုသော ဆိုရိုးရှိသည်။ Program binary များ၊ config ဖိုင်များ၊ log များ၊ device node (`/dev/sda`) များအားလုံးကို ဖိုင်အဖြစ် ကိုင်တွယ်သည်။ ဖိုင်တိုင်းပေါ်ရှိ permission bits များကို ရုံးခန်းတံခါးသော့ ၃ ချောင်းဖြင့် တွဲမြင်နိုင်သည်- **အခန်းပိုင်ရှင် (User/Owner)**၊ **အဖွဲ့သားများ (Group)**၊ နှင့် **ပြင်ပဧည့်သည်အားလုံး (Other)** တို့အတွက် ဖတ်ခွင့် (`r`), ရေးခွင့် (`w`), နှင့် run/ဝင်ခွင့် (`x`) ကို သတ်မှတ်ထားခြင်းဖြစ်သည်။ ဖိုင်ပိုင်ရှင်က မိမိသဘောအလျောက် permission ပြင်နိုင်သောကြောင့် ဤစနစ်ကို **<TermTooltip term="Discretionary Access Control (DAC)" meaningMy="ဖိုင်ပိုင်ရှင် (owner) သို့မဟုတ် root က user/group/other အလိုက် read, write, execute (rwx) ခွင့်ပြုချက်များကို သတ်မှတ်ထိန်းချုပ်သော Linux အခြေခံ access control စနစ်" sectionRef="D.2.2" />** ဟု ခေါ်သည်။
+
+#### `ls -l` နှင့် `stat` ဖြင့် DAC Permissions ဖတ်ရှုခြင်း
+
+```bash
+# ဖိုင်၏ symbolic permissions, octal mode, owner:group တို့ကို တိကျစွာ စစ်ဆေးခြင်း
+ls -l /usr/bin/sleep /usr/bin/sudo
+stat -c '%a %A %U:%G %n' /usr/bin/sleep /usr/bin/sudo
+```
+
+- **`stat -c` (`--format`):** `%a` = octal mode (ဥပမာ `755` သို့ `4755`), `%A` = human-readable permissions (`-rwsr-xr-x`), `%U:%G` = owner user & group, `%n` = filename။ Script နှင့် security audit များတွင် `ls -l` ထက် `stat -c` က parse လုပ်ရန် ပိုတိကျသည်။
+
+**Expected Output:**
+
+```text
+-rwxr-xr-x. 1 root root  39920 Apr  5 2024 /usr/bin/sleep
+---s--x--x. 1 root root 277936 Apr  8 2024 /usr/bin/sudo
+755 -rwxr-xr-x root:root /usr/bin/sleep
+4111 ---s--x--x root:root /usr/bin/sudo
+```
+
+Permissions 9 လုံးကို ၃ လုံးစီ ခွဲဖတ်ပါ-
+- `rwx` (4+2+1 = `7`) → **Owner** (`root`) ဖတ်၊ ရေး၊ run နိုင်သည်။
+- `r-x` (4+0+1 = `5`) → **Group** (`root`) ဖတ်၊ run နိုင်သည်၊ မရေးနိုင်။
+- `r-x` (4+0+1 = `5`) → **Other** (မည်သည့် user မဆို) ဖတ်၊ run နိုင်သည်၊ မရေးနိုင်။
+- **Directory ပေါ်ရှိ `x` bit:** ဖိုင်တွင် `x` သည် run ခွင့်ဖြစ်သော်လည်း directory တွင် `x` သည် ထို directory ထဲသို့ ဝင်ရောက် (traverse / `cd` / အထဲကဖိုင်ကို `openat`) ခွင့်ဖြစ်သည်။ Directory တွင် `x` bit ပျောက်နေပါက `r` bit ရှိလျှင်ပင် အထဲကဖိုင်ကို ဖွင့်မရဘဲ `EACCES` (Permission denied) ဖြစ်တတ်သည်။
+
+#### Special Permission Bits — `setuid`, `setgid`, နှင့် `sticky`
+
+ပုံမှန်အားဖြင့် user `liz` (UID `1000`) က program တစ်ခုကို run လိုက်လျှင် ထို process သည် `liz` ၏ UID ဖြင့်သာ run သည်။ သို့သော် executable ဖိုင်ပေါ်တွင် **<TermTooltip term="SUID (Set User ID)" meaningMy="Executable ဖိုင်ပေါ်တွင် octal 4000 (u+s) သတ်မှတ်ထားပါက မည်သည့် user က run စေကာမူ ထို process သည် caller ၏ UID အစား ဖိုင်ပိုင်ရှင် (မကြာခဏ root) ၏ Effective UID ဖြင့် run စေသော special permission bit" sectionRef="D.2.2" />** bit ဖွင့်ထားပါက ထို process သည် **ဖိုင်ပိုင်ရှင်၏ User ID (Effective UID)** ကို ယူသုံးသွားသည်။
+
+| Special Bit | Octal Prefix | `ls -l` သင်္ကေတ | Executable ပေါ်တွင် အကျိုးသက်ရောက်မှု |
+|---|---|---|---|
+| **SUID (`setuid`)** | `4000` (`u+s`) | Owner နေရာ `s` (ဥပမာ `-rwsr-xr-x`) | Process သည် ဖိုင်ပိုင်ရှင် (owner) ၏ Effective UID ဖြင့် run သည် |
+| **SGID (`setgid`)** | `2000` (`g+s`) | Group နေရာ `s` (ဥပမာ `-rwxr-sr-x`) | Process သည် ဖိုင်၏ Effective GID ဖြင့် run သည် (dir တွင် ဖိုင်အသစ်များ group အမွေဆက်ခံ) |
+| **Sticky Bit** | `1000` (`+t`) | Other နေရာ `t` (ဥပမာ `drwxrwxrwt` `/tmp`) | Directory ထဲရှိ ဖိုင်များကို ဖိုင်ပိုင်ရှင် သို့မဟုတ် `root` သာ ဖျက်ခွင့်ရှိသည် |
+
+#### စာအုပ်ထဲမှ `mysleep` နှင့် `mybash` စမ်းသပ်ချက် (SUID ဘယ်လိုအလုပ်လုပ်သလဲ)
+
+*Container Security* Ch 2 တွင် Liz Rice ပြသထားသော လက်တွေ့နှိုင်းယှဉ်ချက် ၂ ခုက SUID ၏ အတွင်းသဘောကို ရှင်းလင်းစေသည်-
+
+1. **`mysleep` (ပုံမှန် binary ပေါ်တွင် SUID root):** `/usr/bin/sleep` ကို ကူးပြီး `root` ပိုင်ဆိုင်စေကာ `chmod u+s` တပ်ပြီး normal user `liz` ဖြင့် `./mysleep 10` run လိုက်ပါက `ps -fC mysleep` တွင် `UID` သည် `liz` မဟုတ်တော့ဘဲ **`root`** ဖြစ်သွားသည်! ဆိုလိုသည်မှာ SUID-root binary တစ်ခုတွင် command injection သို့မဟုတ် vulnerability တစ်ခုရှိနေရုံဖြင့် normal user သည် ချက်ချင်း `root` အာဏာရသွားနိုင်သည်။
+2. **`sudo` (တရားဝင် SUID-root ဥပမာ):** `/usr/bin/sudo` သည် SUID-root (`---s--x--x`) ဖြစ်သောကြောင့် normal user run လိုက်သည်နှင့် EUID 0 ဖြင့် စတင်ပြီး `/etc/sudoers` policy ကို စစ်ဆေးကာ ခွင့်ပြုထားသူမှသာ root command run ခွင့်ပေးသည်။
+3. **`mybash` (ဘာကြောင့် modern `bash` က SUID ဖြင့် root မဖြစ်သနည်း?):** `/usr/bin/bash` ကို ကူး၍ root ပိုင် + `chmod +s` တပ်ပြီး run ကြည့်သော်လည်း `whoami` ရိုက်လျှင် `root` မထွက်ဘဲ မူရင်း user `liz` သာ ပြန်ထွက်သည်။ အကြောင်းမှာ ခေတ်သစ် `bash` (နှင့် `python`, `node`, `ruby` စသော interpreters များ) သည် trivial privilege escalation ကို ကာကွယ်ရန် startup တွင် Real UID ≠ Effective UID ဖြစ်နေကြောင်း စစ်ဆေးပြီး **`setresuid()` / `setuid()` syscall ခေါ်၍ EUID ကို မူရင်း caller UID ဆီ တမင်ပြန်ချ (drop) ပစ်သောကြောင့်** ဖြစ်သည် (`-p` privileged flag မပါလျှင်)။
+
+```bash
+# ဖိုင်စနစ်တစ်ခုအတွင်း SUID/SGID binaries များကို ရှာဖွေစစ်ဆေးခြင်း (Security Audit)
+find /usr/bin -maxdepth 1 -perm /6000 -type f -exec stat -c '%a %A %U:%G %n' {} + 2>/dev/null
+```
+
+- **`-perm /6000`:** SUID (`4000`) **သို့မဟုတ်** SGID (`2000`) bit တစ်ခုခု ဖွင့်ထားသော ဖိုင်အားလုံးကို ရှာသည်။ (စကားချပ်: `-perm -6000` သည် နှစ်ခုလုံး ဖွင့်ထားမှ ရှာသဖြင့် audit တွင် `/6000` ကို သုံးရသည်!)
+
+**`ping` ၏ ဆင့်ကဲပြောင်းလဲမှု (SUID → Capabilities → ICMP Sockets):**
+အရင်ခေတ်က `ping` သည် ICMP packet ပို့ရန် raw network socket ဖွင့်ဖို့ လိုသဖြင့် SUID-root (`4755`) တပ်ခဲ့ရသည်။ သို့သော် `ping` ကို root အာဏာအပြည့်ပေးထားခြင်းသည် အန္တရာယ်များလွန်းသည်။ ထို့ကြောင့် ခေတ်သစ် distro များတွင် SUID ကို ဖြုတ်ပြီး **`CAP_NET_RAW`** capability တစ်ခုတည်းသာ ပေးခဲ့သည်။ ပိုမိုခေတ်မီသော **Linux kernel 5.6+** (Rocky Linux 9/10 တွင် ပါဝင်) တွင်မူ `sysctl net.ipv4.ping_group_range` မှတစ်ဆင့် unprivileged **ICMP datagram sockets** ကို ခွင့်ပြုထား၍ `ping` သည် SUID ရော `CAP_NET_RAW` ပါ မလိုတော့ဘဲ run နိုင်နေပြီဖြစ်သည်။
+
+```bash
+# Rocky Linux 9/10 တွင် ping ၏ SUID/capability နှင့် kernel ICMP socket range ကို စစ်ဆေးခြင်း
+stat -c '%a %A %n' /usr/bin/ping
+getcap /usr/bin/ping
+sysctl net.ipv4.ping_group_range
+```
+
+**Expected Output (Rocky Linux 9/10):**
+
+```text
+755 -rwxr-xr-x /usr/bin/ping
+/usr/bin/ping cap_net_raw=p        # (သို့မဟုတ် modern Rocky 9/10 တွင် empty — ping_group_range သုံး၍!)
+net.ipv4.ping_group_range = 0 2147483647
+```
+
+---
+
+### D.2.3 Linux Capabilities နှင့် Capability Sets ၅ မျိုး (*Container Security* Ch 2.3) <SectionRef section="D.2.3" />
+
+#### နေ့စဉ်ဥပမာ (Beginner Mental Model)
+
+အရင်က Linux တွင် privilege သည် “**All-or-Nothing**” ဖြစ်သည် — သင်သည် master key အတွဲကြီးကိုင်ထားသော `root` (UID 0) ဖြစ်လျှင် အရာအားလုံးလုပ်နိုင်ပြီး၊ non-root ဖြစ်လျှင် ဘာအထူးအာဏာမှ မရှိ။ ဟိုတယ်တစ်ခုတွင် အခန်းသန့်ရှင်းရေးဝန်ထမ်းကို ဧည့်ခန်းတံခါးဖွင့်ဖို့အတွက် ဟိုတယ်မန်နေဂျာ၏ ငွေတိုက်သော့ပါပါသည့် master key အတွဲလိုက်ကြီး ပေးထားလိုက်သလို အန္တရာယ်များသည်။
+
+Linux kernel 2.2 မှစ၍ ထို root master key ကြီးကို သီးခြားသော့ချောင်း **40 ကျော်** အဖြစ် ခွဲထုတ်ပေးလိုက်သည်။ ၎င်းတို့ကို **<TermTooltip term="Linux Capabilities" meaningMy="Root user ၏ အာဏာအပြည့်အစုံကို တစ်စုတည်းမပေးဘဲ low-port bind, raw socket, module load စသည့် သီးခြား kernel privilege ၄၀ ကျော်အဖြစ် ခွဲခြမ်းသတ်မှတ်နိုင်သော Linux ယန္တရား" sectionRef="D.2.3" />** ဟု ခေါ်သည်။
+
+#### Container Security တွင် မဖြစ်မနေ သိထားရမည့် Capabilities များ
+
+| Capability | ခွင့်ပြုသော Kernel Action | Security Risk Level & Container မှတ်ချက် |
+|---|---|---|
+| `CAP_NET_BIND_SERVICE` | Privileged ports (`< 1024`, ဥပမာ `80`, `443`) ကို bind ခွင့် | **Low** — Web server port 80/443 လိုမှသာ ပေးပါ (ပိုကောင်းသည်မှာ port `8080` ဖြင့် zero caps သုံးပါ) |
+| `CAP_NET_RAW` | Raw sockets / packet sockets ဖွင့်ခွင့် (ICMP `ping`, packet crafting) | **Medium–High** — ARP spoofing, packet sniffing, MITM တိုက်ခိုက်မှု လုပ်နိုင်၍ **အမြဲ drop လုပ်ပါ** |
+| `CAP_CHOWN` / `CAP_DAC_OVERRIDE` | File owner ပြောင်းခွင့် / DAC `rwx` permission checks ကို ကျော်ဖတ်ရေးခွင့် | **High** — App container အများစု မလိုအပ်ပါ (`--cap-drop=ALL` ဖြင့် ဖယ်ပါ) |
+| `CAP_SYS_PTRACE` | အခြား process memory ကို `ptrace` ဖြင့် ဖတ်/ထိုးသွင်းခွင့် | **Critical** — Shared PID namespace တွင် အခြား container secrets ခိုးနိုင်သည် |
+| `CAP_SYS_MODULE` | Linux kernel module (`.ko`) load/unload လုပ်ခွင့် | **Critical** — Host kernel ထဲ malicious rootkit ထည့်၍ ချက်ချင်း breakout ဖြစ်နိုင်သည် |
+| `CAP_BPF` *(Linux 5.8+)* | eBPF programs load လုပ်ခွင့် (`CAP_SYS_ADMIN` မှ ခွဲထုတ်ထား) | **Critical** — Kernel tracing/hook ဖြင့် host-wide data ဖတ်နိုင်သည် |
+| `CAP_SYS_ADMIN` | Mount, cgroups, namespaces, swapon, kernel tuning များစွာ | **Critical (≈ Full Root!)** — “The new root” ဟု ခေါ်သည်; container breakout နည်းလမ်းအများစု၏ အဓိကတံခါးပေါက်ဖြစ်၍ **app container ကို ဘယ်တော့မှ မပေးရ!** |
+
+#### `getcap`, `getpcaps`, `capsh`, နှင့် `/proc/self/status` ဖြင့် စစ်ဆေးခြင်း
+
+Capabilities များကို **executable files** ပေါ်တွင်လည်းကောင်း၊ **running processes (threads)** ပေါ်တွင်လည်းကောင်း သတ်မှတ်နိုင်သည်-
+
+```bash
+# 1. ဖိုင်တစ်ခု၏ capabilities ကြည့်ခြင်း
+getcap /usr/bin/ping
+
+# 2. Running process တစ်ခု (ဥပမာ current shell $$) ၏ capabilities ကြည့်ခြင်း
+getpcaps $$
+
+# 3. Kernel procfs မှ လက်ရှိ process ၏ Capability bitmasks ၅ ခုလုံး + NoNewPrivs စစ်ခြင်း
+grep -E '^(Uid|Cap|NoNewPrivs)' /proc/self/status
+
+# 4. Hex bitmask ကို လူဖတ်နိုင်သော capability names အဖြစ် decode လုပ်ကြည့်ခြင်း
+capsh --print | head -n 6
+capsh --decode=00000000a80425fb
+```
+
+- **`getcap`:** File extended attributes (`security.capability`) တွင် သိမ်းထားသော capability ကို ပြသည် (ဥပမာ `cap_net_raw=ep` — `e`=effective, `p`=permitted)။
+- **`getpcaps <PID>`:** Process တစ်ခုတွင် လက်ရှိရှိနေသော capability sets ကို ပြသည်။ (`=` တစ်လုံးတည်း ပြပါက capabilities မရှိဟု ဆိုလိုသည်)။
+- **`capsh --decode=<hex>`:** `/proc/<pid>/status` မှ 64-bit hex mask (`00000000a80425fb` ကဲ့သို့ Docker default capability mask) ကို နာမည်အပြည့်အစုံအဖြစ် ဘာသာပြန်ပေးသည်။
+
+**Expected Output (Unprivileged User Shell on Rocky Linux 9/10):**
+
+```text
+Uid:    1000    1000    1000    1000
+CapInh: 0000000000000000
+CapPrm: 0000000000000000
+CapEff: 0000000000000000
+CapBnd: 000001ffffffffff
+CapAmb: 0000000000000000
+NoNewPrivs:     0
+```
+
+#### Capabilities-Aware `ping` ၏ အံ့သြဖွယ် အပြုအမူ (`capget` / `capset`)
+
+စာအုပ် Ch 2 တွင် စိတ်ဝင်စားဖွယ် စမ်းသပ်ချက်တစ်ခု ပါဝင်သည်- `/usr/bin/ping` ဖိုင်တွင် `cap_net_raw=ep` ရှိနေသော်လည်း `ping 127.0.0.1` run နေစဉ် အခြား terminal မှ `getpcaps $(pgrep ping)` စစ်ကြည့်လိုက်ပါက `=` (capability မရှိ!) ဟုသာ ပြနေသည်။ ဘာကြောင့်နည်း?
+
+`sudo strace -f -p <shell_pid> -e trace=capget,capset,socket` ဖြင့် စစ်ကြည့်ပါက အဖြေပေါ်လာသည်-
+1. `capget()` — `ping` သည် `CAP_NET_RAW` ကို မိမိ၏ **Permitted** set ထဲတွင် ရှိ/မရှိ စစ်သည်။
+2. `capset(effective=1<<CAP_NET_RAW, ...)` — Raw socket မဖွင့်မီ တစ်ခဏသာ `CAP_NET_RAW` ကို **Effective** set ထဲ တင်သည်။
+3. `socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) = 3` — Raw socket ဖွင့်ပြီးသည်နှင့်...
+4. `capset(effective=0, ...)` — ချက်ချင်း `CAP_NET_RAW` ကို **Effective** set ထဲမှ ပြန်ချ (discard) လိုက်သည်!
+
+ဤသည်မှာ **Privilege Dropping (Least Privilege in Code)** ၏ စံပြနမူနာဖြစ်ပြီး `getpcaps` စစ်ချိန်တွင် `CAP_NET_RAW` မရှိတော့ခြင်း၏ အကြောင်းရင်းဖြစ်သည်။ (ထို့ပြင် ခေတ်သစ် `getpcaps` သည် UID 0 ဖြစ်ရုံဖြင့် capabilities အားလုံးရှိသည်ဟု မှားမယူဆတော့ဘဲ process ၏ တကယ့် capability sets ကိုသာ အမှန်အတိုင်း ဖတ်ပြသည်)။
+
+#### Linux Capability Sets ၅ မျိုးကို ရှင်းလင်းစွာ ခွဲခြားခြင်း (Modern Kernel Reference)
+
+`/proc/<pid>/status` တွင် တွေ့ရသော capability sets ၅ ခုသည် container runtime (`runc`/`crun`) က permission တွက်ချက်ရာတွင် အဓိကအခန်းကဏ္ဍမှ ပါဝင်သည်-
+
+1. **`CapEff` (Effective):** Kernel က syscall တစ်ခုကို ခွင့်ပြု/မပြု စစ်ဆေးချိန်တွင် **တကယ်အသက်ဝင်နေသော** active capabilities။
+2. **`CapPrm` (Permitted):** Process တစ်ခုက `capset()` ဖြင့် မိမိ၏ Effective set ထဲ တင်သုံးခွင့်ရှိသော အမြင့်ဆုံး ceiling (`Effective ⊆ Permitted`)။
+3. **`CapInh` (Inheritable):** `execve()` ဖြင့် program အသစ် run ချိန်တွင် file inheritable capabilities နှင့် ပေါင်းစပ်၍ လက်ဆင့်ကမ်းနိုင်သော set။
+4. **`CapBnd` (**<TermTooltip term="Capability Bounding Set" meaningMy="Process နှင့် ၎င်း၏ child process အားလုံး `execve()` ဖြင့် SUID binary သို့မဟုတ် file-capability binary run လျှင်ပင် ဘယ်တော့မှ ကျော်လွန်မရနိုင်သော capability မျက်နှာကြက် (hard ceiling)" sectionRef="D.2.3" />**):** ဤ process နှင့် child processes အားလုံးအတွက် **အမြင့်ဆုံး မျက်နှာကြက် (hard ceiling)**။ `--cap-drop=ALL` ပေးလိုက်ပါက runtime သည် `CapBnd` ကို `0000000000000000` သို့ ဖြတ်ချပစ်သဖြင့် container ထဲတွင် file capability ပါသော binary run လျှင်ပင် မည်သည့် capability မှ ပြန်မရနိုင်တော့ပါ!
+5. **`CapAmb` (Ambient, Linux 4.3+):** File capabilities မပါသော ပုံမှန် non-root binary များကို `execve()` လုပ်ရာတွင် capabilities ဆက်လက်ပါသွားစေရန် သုံးသော set (`Ambient ⊆ Permitted ∩ Inheritable`)။ Container တွင် non-root user ကို `--cap-add=NET_BIND_SERVICE` ပေးသောအခါ Podman/OCI runtime က ambient set မှတစ်ဆင့် non-root app ဆီ ပို့ပေးသည်။
+
+---
+
+### D.2.4 Privilege Escalation in Containers (*Container Security* Ch 2.4) <SectionRef section="D.2.4" />
+
+#### နေ့စဉ်ဥပမာ (Beginner Mental Model)
+
+**<TermTooltip term="Privilege Escalation" meaningMy="Attacker တစ်ဦးက software vulnerability သို့မဟုတ် configuration အားနည်းချက်ကို အသုံးချ၍ မိမိအား မူလက ခွင့်မပြုထားသော ပိုမြင့်သည့် user/root/kernel အာဏာကို ချဲ့ထွင်ရယူခြင်း" sectionRef="D.2.4" />** ဆိုသည်မှာ ရုံးအဆောက်အဦး၏ ဧည့်ကြိုကောင်တာထဲသာ ဝင်ခွင့်ရှိသော ဧည့်သည်က မေ့ကျန်ခဲ့သော IT admin access card ကို ကောက်ယူပြီး server room ထဲအထိ ဝင်သွားနိုင်ခြင်းနှင့် တူသည်။
+
+#### Container များတွင် Privilege Escalation ဘာကြောင့် ပိုအန္တရာယ်များသနည်း?
+
+1. **Default Root Process (Zero Escalation Needed After Breakout):**
+   သမားရိုးကျ Linux server တွင် web server (`nginx`, `httpd`, `tomcat`) ကို unprivileged user (`www-data`, `nginx`) ဖြင့် run လေ့ရှိ၍ Apache Struts ကဲ့သို့ Remote Code Execution (RCE) vulnerability ခံရလျှင်ပင် attacker သည် non-root shell သာ ရပြီး root ဖြစ်ရန် နောက်ထပ် privilege escalation တစ်ဆင့် ထပ်ကြိုးစားရသည်။ သို့သော် **container များသည် Dockerfile တွင် `USER` မသတ်မှတ်ပါက default အားဖြင့် `root` (UID 0)** ဖြင့် run ကြသည်။ ထို့ကြောင့် RCE ခံရသည်နှင့် container ထဲတွင် ချက်ချင်း root ဖြစ်ပြီး container မှ breakout လုပ်နိုင်သည်နှင့် **host ပေါ်တွင်ပါ တိုက်ရိုက် root** ဖြစ်သွားသည် (User Namespace remapping မဖွင့်ထားလျှင် — အခန်း D.4 တွင် လေ့လာမည်)။
+
+2. **Non-Root Container ဖြစ်နေသော်လည်း Escalation ဖြစ်နိုင်သည့် လမ်းကြောင်း ၂ ခု (*Container Security* Ch 2.4):**
+   `USER 10001` ဖြင့် run ထားရုံဖြင့် စိတ်ချ၍မရသေးပါ။ ဤအခန်းတွင် သင်ယူခဲ့သော Linux ယန္တရား ၂ ခုမှတစ်ဆင့် non-root user သည် root/elevated privilege ဆီ ပြန်တက်သွားနိုင်သည်-
+   - **Image ထဲရှိ SUID/SGID Binaries:** Base image (`ubuntu`, `debian`, `rockylinux`) ထဲတွင် `/usr/bin/passwd`, `/usr/bin/su`, `/usr/bin/mount`, `/usr/bin/chfn` ကဲ့သို့ SUID-root binaries များ ပါလာတတ်သည်။ ၎င်းတို့ထဲမှ တစ်ခုခုတွင် bug ရှိနေပါက non-root attacker သည် container ထဲတွင် EUID 0 ပြန်ရနိုင်သည်။
+   - **Non-Root Container သို့ ပေးထားသော ပိုလျှံ Capabilities:** Non-root user ဖြစ်သော်လည်း `CAP_DAC_OVERRIDE`, `CAP_SETUID`, သို့မဟုတ် `CAP_SYS_ADMIN` ပေးထားပါက attacker သည် DAC permissions ကို ကျော်ဖတ်ရေးခြင်း သို့မဟုတ် `setuid(0)` ခေါ်၍ root ဖြစ်အောင် ပြောင်းလဲခြင်း ပြုလုပ်နိုင်သည်။
+
+---
+
+### D.2.5 Security Pitfalls & Hardening — SUID, Capabilities & `no-new-privileges` <SectionRef section="D.2.5" />
+
+<Warning title="Production Threat Model: Why Default Capabilities, SUID & CAP_SYS_ADMIN Break Isolation">
+1. **Default Container Capabilities သည် အလွန်ကျယ်ပြန့်သည်:** Docker/Podman သည် default အားဖြင့် capability 11–14 ခုခန့် (`CAP_NET_RAW`, `CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_SETUID`, `CAP_SETGID`, `CAP_FOWNER` စသည်) ကို ဖွင့်ပေးထားတတ်သည်။ Web API တစ်ခုအတွက် ၎င်းတို့တစ်ခုမျှ မလိုအပ်ဘဲ `CAP_NET_RAW` သည် container network အတွင်း ARP spoofing / DNS spoofing တိုက်ခိုက်ရန် လမ်းဖွင့်ပေးသည်။
+2. **`CAP_SYS_ADMIN` ≈ Root:** Developer များက FUSE mount သို့မဟုတ် debugging အတွက် `--cap-add=SYS_ADMIN` ထည့်လိုက်ခြင်းသည် container ကို host root နီးပါး အာဏာပေးလိုက်ခြင်းဖြစ်ပြီး cgroup/mount-based container breakout များကို ဖွင့်ပေးသည်။
+3. **Host Bind Mount + SUID Root Trap (*Container Security* Ch 2.2):** Container ထဲတွင် `--security-opt=no-new-privileges` ဖွင့်ထားလျှင်ပင် container သည် UID 0 ဖြင့် run နေပြီး host directory တစ်ခုကို writable bind mount (`-v /host/shared:/mnt`) လုပ်ထားပါက attacker သည် `/mnt` ထဲသို့ SUID-root binary တစ်ခု ရေးချထားနိုင်ပြီး host ပေါ်ရှိ unprivileged user က ထို binary ကို run လိုက်သည်နှင့် host root ရသွားနိုင်သည်။
 </Warning>
+
+#### Secure-by-Default Hardening Baseline (Inline Commands & Compose)
+
+Production container တိုင်းအတွက် အောက်ပါ defense-in-depth ၄ ချက်ကို တွဲဖက်အသုံးပြုပါ-
+1. **Non-root UID/GID:** `--user 10001:10001` (host UID 0 ကို မသုံးရ)။
+2. **Drop All Capabilities:** `--cap-drop=ALL` (`CapEff`, `CapPrm`, `CapBnd` အားလုံးကို `0` ချပစ်သည်)။
+3. **Block Privilege Escalation at Kernel Level:** `--security-opt=no-new-privileges:true` — kernel ၏ **<TermTooltip term="NoNewPrivs" meaningMy="Linux prctl(PR_SET_NO_NEW_PRIVS, 1) kernel flag — ဖွင့်လိုက်သည်နှင့် ထို process နှင့် child processes အားလုံးသည် execve() မှတစ်ဆင့် SUID/SGID သို့မဟုတ် file capabilities ကြောင့် privilege အသစ် လုံးဝမရနိုင်တော့ပါ (ပြန်ပိတ်၍မရ)" sectionRef="D.2.5" />** (`PR_SET_NO_NEW_PRIVS`) bit ကို `1` ဖွင့်ပေး၍ SUID/SGID နှင့် file capabilities များ အလုပ်မလုပ်တော့အောင် အပြီးတိုင် ပိတ်ဆို့သည်။
+4. **Strip SUID/SGID During Image Build & Bind High Ports:** Container image build ချိန်တွင် မလိုအပ်သော SUID/SGID bits အားလုံးကို ဖျက်ပြီး app ကို unprivileged port (`8080`) တွင် နားထောင်စေပါ (port `< 1024` မဖြစ်မနေ လိုမှသာ `--cap-add=NET_BIND_SERVICE` တစ်ခုတည်းကိုသာ ပြန်ထည့်ပါ)။
+
+```bash
+# 1. Hardened Container Run Baseline (Rootless Podman / Docker နှစ်မျိုးလုံးတွင် အလုပ်လုပ်သည်)
+# Zero capabilities + non-root + no-new-privileges (Recommended: app listens on port 8080)
+podman run --rm \
+  --user 10001:10001 \
+  --cap-drop=ALL \
+  --security-opt=no-new-privileges:true \
+  alpine:3.21 \
+  grep -E '^(Uid|CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs)' /proc/self/status
+
+# 2. Port 80/443 (< 1024) မဖြစ်မနေ bind လိုသော ingress/reverse-proxy အတွက်သာ:
+podman run --rm \
+  --user 10001:10001 \
+  --cap-drop=ALL \
+  --cap-add=NET_BIND_SERVICE \
+  --security-opt=no-new-privileges:true \
+  alpine:3.21 \
+  grep -E '^(Uid|CapEff|CapBnd|NoNewPrivs)' /proc/self/status
+```
+
+**Dockerfile Image Hardening Snippet (Strip All SUID/SGID Bits):**
+
+```dockerfile
+# Build stage ပြီးနောက် runtime image ထဲရှိ SUID/SGID binaries အားလုံးမှ special bits ဖယ်ရှားခြင်း
+RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
+USER 10001:10001
+```
+
+**Declarative Compose v2 Equivalent (`compose.yaml`):**
+
+```yaml
+services:
+  api:
+    image: myorg/api:1.2.0
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:8080"
+```
+
+#### Negative Verification Test (Defense တကယ်အလုပ်လုပ်ကြောင်း သက်သေပြခြင်း)
+
+Security control တစ်ခုကို config ရေးပြီးရုံဖြင့် မပြီးပါ — **negative test** ဖြင့် kernel က တကယ် block နေကြောင်း အတည်ပြုပါ-
+
+```bash
+# Test A: /proc/self/status တွင် CapEff/CapBnd = 0000000000000000 နှင့် NoNewPrivs = 1 ဖြစ်ရမည်
+podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt=no-new-privileges:true \
+  alpine:3.21 grep -E '^(Uid|CapEff|CapBnd|NoNewPrivs)' /proc/self/status
+
+# Expected Output (PASS):
+# Uid:        10001   10001   10001   10001
+# CapEff:     0000000000000000
+# CapBnd:     0000000000000000
+# NoNewPrivs: 1
+
+# Test B: Raw socket (CAP_NET_RAW) သို့မဟုတ် privileged port bind ကို kernel က EPERM ဖြင့် ပယ်ချကြောင်း စမ်းသပ်ခြင်း
+podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt=no-new-privileges:true \
+  alpine:3.21 sh -c 'nc -l -p 80 2>&1 || true'
+
+# Expected Output (PASS — privilege blocked by kernel):
+# nc: bind: Permission denied
+```
+
+---
+
+### D.2.6 Production Triage Quick Reference (`EACCES` vs `EPERM`) <SectionRef section="D.2.6" />
+
+Hardened container များ deploy လုပ်ရာတွင် startup failure ဖြစ်ပါက `strace` နှင့် error code ၂ ခုကို ခွဲခြားတတ်လျှင် ၂ မိနစ်အတွင်း root cause တွေ့နိုင်သည်-
+
+| Error Code | Kernel အဓိပ္ပာယ် | ဖြစ်လေ့ရှိသော Container Root Cause | မှန်ကန်သော ပြင်ဆင်နည်း (Least Privilege) |
+|---|---|---|---|
+| **`EACCES`** *(Permission denied)* | DAC file/dir `rwx` permission သို့မဟုတ် SELinux label မလုံလောက် | Non-root `USER 10001` က `root:root 0600` config ဖိုင်ကို မဖတ်နိုင်ခြင်း၊ script တွင် `+x` မရှိခြင်း၊ directory တွင် `+x` traverse bit ပျောက်နေခြင်း | ဖိုင်/dir ownership နှင့် mode (`0750`/`0640`) ကို app UID/GID နှင့် ညှိပါ (`--privileged` သို့ `0777` ဘယ်တော့မှ မသုံးရ!) |
+| **`EPERM`** *(Operation not permitted)* | Required Linux **Capability** မရှိခြင်း သို့မဟုတ် `NoNewPrivs`/seccomp က ပိတ်ထားခြင်း | `--cap-drop=ALL` ထားချိန် port `80` bind လုပ်ခြင်း (`CAP_NET_BIND_SERVICE` လို)၊ raw socket ဖွင့်ခြင်း (`CAP_NET_RAW` လို) | App ကို unprivileged port (`8080`) သို့ ပြောင်းပါ; မဖြစ်မနေ လိုမှသာ အကျဉ်းဆုံး `--cap-add=NET_BIND_SERVICE` တစ်ခုတည်းသာ ထည့်ပါ |
 
 ---
 
 ## Module D.2 Summary (What to Keep)
 
-- OCI image layers များသည် immutable ဖြစ်၍ အရင် layer တွင် copy မိသော secret ကို နောက် layer တွင် `rm` လုပ်ရုံဖြင့် မပျောက်ပါ — build secrets အတွက် BuildKit `--mount=type=secret` ကိုသာ သုံးပါ။
-- Dependency manifests (`go.mod`/`package.json`) ကို source code ထက် အရင် `COPY` ပြီး layer cache အမြန်ဆုံးဖြစ်အောင် စီပါ။
-- **Multi-Stage Builds** + `distroless`/`alpine` + `.dockerignore` ဖြင့် image size နှင့် CVE attack surface ကို 95%+ လျှော့ချပါ။
-- `COPY` ကိုသာ သုံးပါ၊ `ENTRYPOINT`/`CMD` ကို JSON exec form ဖြင့် ရေးပါ၊ `ARG`/`ENV` ထဲ secrets လုံးဝမထည့်ပါနှင့်။
+- **Shared Kernel & Syscalls:** Container process များသည် host kernel တစ်ခုတည်းဆီ `openat`, `read`, `write`, `execve`, `clone3` စသော syscalls များ ခေါ်ဆို၍ အလုပ်လုပ်သည် — `strace -c` / `strace -e` ဖြင့် app ၏ syscall အပြုအမူကို စစ်ဆေးနိုင်သည်။
+- **DAC Permissions & SUID Risk:** `stat -c '%a %A %U:%G %n'` ဖြင့် `rwx` နှင့် special bits (`4000` SUID, `2000` SGID, `1000` sticky) ကို စစ်ပြီး image build တွင် `find / -xdev -perm /6000 -type f -exec chmod a-s {} +` ဖြင့် SUID/SGID binaries များကို ရှင်းထုတ်ပါ။
+- **Capabilities & Five Sets:** Linux capabilities သည် root အာဏာကို 40+ အစိတ်အပိုင်း ခွဲထုတ်ထားပြီး `Effective`, `Permitted`, `Inheritable`, `Bounding`, `Ambient` sets ၅ ခုကို `/proc/self/status`, `getcap`, `getpcaps`, နှင့် `capsh --print` ဖြင့် စစ်ဆေးနိုင်သည်။ **`CAP_SYS_ADMIN` သည် root နီးပါးဖြစ်၍ app container ကို ဘယ်တော့မှ မပေးရ။**
+- **Mandatory Hardening Baseline:** Container တိုင်းကို `--user 10001:10001`, `--cap-drop=ALL`, နှင့် `--security-opt=no-new-privileges:true` ဖြင့် run ပြီး `CapEff: 0000000000000000` + `NoNewPrivs: 1` ဖြစ်ကြောင်း negative test ဖြင့် အတည်ပြုပါ။
