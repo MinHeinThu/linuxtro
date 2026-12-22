@@ -1,1 +1,296 @@
-[]
+[
+  {
+    "id": "LD.5.1",
+    "titleMy": "Part 1 (Hands-On Build): Host Virtualization Audit, Boundary Classification, CPU Mitigation Hardening & Clean Teardown",
+    "kind": "guided-build",
+    "scenarioMy": "Rocky Linux 9/10 ပေါ်တွင် isolated `/var/tmp/lt_docker_d5_build` sandbox ထဲ၌ Virtual Machines နှင့် Container isolation foundation ၄ ဆင့်ကို အစမှအဆုံး ဆက်တိုက်တည်ဆောက်စစ်ဆေးမည် — (1) `systemd-detect-virt`, `uname -srm`, နှင့် `lscpu`/CPU flags များဖြင့် လက်ရှိ host ၏ virtualization profile ကို ဖမ်းယူခြင်း၊ (2) `/dev/kvm`, KVM modules, နှင့် workload boundary matrix (`container` vs `microvm` vs `vm`) ကို တည်ဆောက်ခြင်း၊ (3) Security Hardening အနေဖြင့် `/proc/cmdline` (`mitigations=off` မပါကြောင်း) နှင့် `/sys/devices/system/cpu/vulnerabilities/*` စစ်ဆေးကာ hardened boundary policy (`0600`) နှင့် negative test စစ်ဆေးခြင်း၊ (4) Automated verification script run ပြီး sandbox ကို clean teardown လုပ်ခြင်း။",
+    "sectionRefs": [
+      "D.5.1",
+      "D.5.2",
+      "D.5.3",
+      "D.5.5",
+      "D.5.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.5.1.1",
+        "titleMy": "Sandbox ဖန်တီးပြီး `systemd-detect-virt`, `uname`, နှင့် `lscpu` ဖြင့် Host Virtualization Profile ထုတ်ယူပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d5_build && mkdir -p /var/tmp/lt_docker_d5_build",
+        "command": "VIRT=$(systemd-detect-virt 2>/dev/null || echo 'none') && KERNEL=$(uname -srm) && FW=$(test -d /sys/firmware/efi && echo 'UEFI' || echo 'BIOS') && CPU_FLAGS=$(grep -Eo '\\b(vmx|svm|hypervisor)\\b' /proc/cpuinfo 2>/dev/null | sort -u | tr '\\n' ',' | sed 's/,$//' || true) && CPU_FLAGS=${CPU_FLAGS:-none} && cat <<EOF > /var/tmp/lt_docker_d5_build/host-virt-profile.txt\nFIRMWARE=${FW}\nKERNEL=${KERNEL}\nDETECTED_VIRT=${VIRT}\nCPU_VIRT_FLAGS=${CPU_FLAGS}\nEOF\ncat /var/tmp/lt_docker_d5_build/host-virt-profile.txt && grep -q '^DETECTED_VIRT=' /var/tmp/lt_docker_d5_build/host-virt-profile.txt && grep -q '^KERNEL=Linux' /var/tmp/lt_docker_d5_build/host-virt-profile.txt && echo 'VIRT_PROFILE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Command run လိုက်ပါက firmware (`UEFI`/`BIOS`), Linux kernel version, `systemd-detect-virt` ရလဒ်, နှင့် `/proc/cpuinfo` virtualization flags များကို `host-virt-profile.txt` ထဲသိမ်းပြီး `VIRT_PROFILE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DETECTED_VIRT=",
+            "hintMy": "`systemd-detect-virt` ရလဒ် (`kvm`, `vmware`, `none` စသည်) ကို `DETECTED_VIRT=` လိုင်းတွင် မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "VIRT_PROFILE_OK",
+            "hintMy": "Host virtualization profile ဖိုင်ထဲတွင် `DETECTED_VIRT=` နှင့် `KERNEL=Linux` နှစ်ခုလုံး ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DETECTED_VIRT=;contains:VIRT_PROFILE_OK",
+          "failHintMy": "`/var/tmp/lt_docker_d5_build/host-virt-profile.txt` ဖိုင်ဖန်တီးနိုင်ကြောင်းနှင့် `uname`/`systemd-detect-virt` ရလဒ်များ ပါဝင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Firmware (UEFI/BIOS), host kernel release, hypervisor detection (`systemd-detect-virt`), နှင့် CPU virtualization flags (`vmx`/`svm`/`hypervisor`) ကို စနစ်တကျ ဖမ်းယူနိုင်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d5.virt-detect",
+        "animation": {
+          "scene": "BootTower2D",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_docker_d5_build/host-virt-profile.txt` ကို Step `LD.5.1.2` တွင် KVM device စစ်ဆေးမှုနှင့် workload boundary matrix တည်ဆောက်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.5.1.2",
+        "titleMy": "KVM Module / `/dev/kvm` အခြေအနေ စစ်ဆေးပြီး Workload Isolation Boundary Matrix (`workloads.csv`) တည်ဆောက်ပါ",
+        "command": "KVM_DEV=$(test -e /dev/kvm && stat -c '%a:%U:%G' /dev/kvm || echo 'absent') && KVM_MOD=$(grep -Eo '^kvm(_intel|_amd)?' /proc/modules 2>/dev/null | sort -u | tr '\\n' ',' | sed 's/,$//' || true) && KVM_MOD=${KVM_MOD:-none} && printf 'KVM_DEVICE=%s\nKVM_MODULES=%s\n' \"$KVM_DEV\" \"$KVM_MOD\" >> /var/tmp/lt_docker_d5_build/host-virt-profile.txt && cat <<'EOF' > /var/tmp/lt_docker_d5_build/workloads.csv\nworkload,trust_level,os_requirement,recommended_boundary\ninternal-billing-api,trusted-internal,linux-shared-kernel,hardened-container\ncustomer-plugin-runner,untrusted-multitenant,linux-isolated-kernel,microvm-kata-firecracker\nlegacy-windows-erp,enterprise-legacy,windows-guest-kernel,full-vm-kvm\nEOF\ncat /var/tmp/lt_docker_d5_build/workloads.csv && grep -q 'customer-plugin-runner,untrusted-multitenant,linux-isolated-kernel,microvm-kata-firecracker' /var/tmp/lt_docker_d5_build/workloads.csv && grep -q 'legacy-windows-erp,enterprise-legacy,windows-guest-kernel,full-vm-kvm' /var/tmp/lt_docker_d5_build/workloads.csv && echo 'BOUNDARY_MATRIX_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "KVM device/module အခြေအနေကို `host-virt-profile.txt` ထဲ ထပ်ဖြည့်ပြီး trusted microservice → container, untrusted tenant → microVM, legacy Windows → full VM ဟု `workloads.csv` ရေးပြီး `BOUNDARY_MATRIX_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "microvm-kata-firecracker",
+            "hintMy": "Untrusted multitenant workload ကို shared-kernel container မဟုတ်ဘဲ `microvm-kata-firecracker` ဖြင့် သတ်မှတ်ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "BOUNDARY_MATRIX_OK",
+            "hintMy": "`workloads.csv` ထဲတွင် workload ၃ မျိုးလုံး မှန်ကန်စွာ ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:microvm-kata-firecracker;contains:BOUNDARY_MATRIX_OK",
+          "failHintMy": "`workloads.csv` နှင့် `host-virt-profile.txt` ထဲတွင် KVM status နှင့် boundary mappings များ မှန်ကန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — KVM availability စစ်ဆေးပြီး workload trust level နှင့် OS requirement အလိုက် container, microVM, နှင့် full VM boundary များကို တိကျစွာ ခွဲခြားသတ်မှတ်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d5.kvm-boundary",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`host-virt-profile.txt` နှင့် `workloads.csv` ကို Step `LD.5.1.3` တွင် CPU mitigation audit နှင့် security policy hardening လုပ်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.5.1.3",
+        "titleMy": "Security Hardening: CPU Side-Channel Mitigations (`/proc/cmdline`) စစ်ဆေးပြီး Hardened Boundary Policy (`0600`) နှင့် Negative Test စစ်ပါ",
+        "command": "if grep -qw 'mitigations=off' /proc/cmdline; then MIT_STATUS='FAIL_DISABLED'; else MIT_STATUS='ENFORCED'; fi && VULN_COUNT=$(ls /sys/devices/system/cpu/vulnerabilities 2>/dev/null | wc -l) && cat <<EOF > /var/tmp/lt_docker_d5_build/boundary-policy.conf\nHOST_MITIGATIONS_CHECK=${MIT_STATUS}\nCPU_VULN_SYSFS_ENTRIES=${VULN_COUNT}\nKVM_DEVICE_MAX_MODE=0660\nKVM_DEVICE_OWNER=root:kvm\nALLOW_CONTAINER_DEV_KVM=false\nUNTRUSTED_TENANT_BOUNDARY=microvm\nSELINUX_SVIRT_REQUIRED=enforcing\nEOF\nchmod 0600 /var/tmp/lt_docker_d5_build/boundary-policy.conf && MODE=$(stat -c '%a' /var/tmp/lt_docker_d5_build/boundary-policy.conf) && test \"$MODE\" = '600' && grep -q '^ALLOW_CONTAINER_DEV_KVM=false$' /var/tmp/lt_docker_d5_build/boundary-policy.conf && ! grep -Eq '(mitigations=off|0666|ALLOW_CONTAINER_DEV_KVM=true)' /var/tmp/lt_docker_d5_build/boundary-policy.conf && echo \"MIT_STATUS=${MIT_STATUS} POLICY_MODE=${MODE} HARDENING_D5_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`/proc/cmdline` တွင် `mitigations=off` စစ်ဆေးပြီး `boundary-policy.conf` ကို mode `600` ထားကာ dangerous settings မပါကြောင်း negative test အောင်မြင်လျှင် `HARDENING_D5_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "POLICY_MODE=600",
+            "hintMy": "`boundary-policy.conf` ကို owner-only `0600` သတ်မှတ်ထားရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "HARDENING_D5_OK",
+            "hintMy": "Forbidden settings (`mitigations=off`, `0666`, `ALLOW_CONTAINER_DEV_KVM=true`) မပါဝင်မှ negative test အောင်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:POLICY_MODE=600;contains:HARDENING_D5_OK",
+          "failHintMy": "`boundary-policy.conf` permissions (`0600`) နှင့် `ALLOW_CONTAINER_DEV_KVM=false` စစ်ဆေးချက်များကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — CPU side-channel mitigation state ကို `/proc/cmdline` နှင့် `/sys/devices/system/cpu/vulnerabilities` မှ စစ်ဆေးပြီး `/dev/kvm` exposure ကာကွယ်သော `0600` hardening policy ကို negative test ဖြင့် အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d5.cpu-mitigations",
+        "animation": {
+          "scene": "VirtualMemory2D",
+          "phases": [
+            "shell-parse",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`host-virt-profile.txt`, `workloads.csv`, နှင့် `boundary-policy.conf` ၃ ဖိုင်လုံးကို Step `LD.5.1.4` တွင် end-to-end audit verifier run ပြီး clean teardown လုပ်ရန် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      },
+      {
+        "id": "LD.5.1.4",
+        "titleMy": "End-to-End Boundary Audit Script တည်ဆောက်စစ်ဆေးပြီး Clean Teardown ပြုလုပ်ပါ",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d5_build/verify-boundary.sh\n#!/usr/bin/env bash\nset -euo pipefail\ngrep -q '^DETECTED_VIRT=' /var/tmp/lt_docker_d5_build/host-virt-profile.txt\ngrep -q '^KVM_DEVICE=' /var/tmp/lt_docker_d5_build/host-virt-profile.txt\ngrep -q 'untrusted-multitenant,linux-isolated-kernel,microvm-kata-firecracker' /var/tmp/lt_docker_d5_build/workloads.csv\ngrep -q '^KVM_DEVICE_MAX_MODE=0660$' /var/tmp/lt_docker_d5_build/boundary-policy.conf\ngrep -q '^ALLOW_CONTAINER_DEV_KVM=false$' /var/tmp/lt_docker_d5_build/boundary-policy.conf\necho 'AUDIT_SCRIPT_PASS'\nEOF\nchmod 0750 /var/tmp/lt_docker_d5_build/verify-boundary.sh && /var/tmp/lt_docker_d5_build/verify-boundary.sh && rm -rf /var/tmp/lt_docker_d5_build && test ! -d /var/tmp/lt_docker_d5_build && echo 'VIRT_WORKFLOW_CLEANED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`verify-boundary.sh` က ယခင် step ၃ ခုမှ ဖိုင်များကို အောင်မြင်စွာ စစ်ဆေး (`AUDIT_SCRIPT_PASS`) ပြီး `/var/tmp/lt_docker_d5_build` ကို clean teardown လုပ်၍ `VIRT_WORKFLOW_CLEANED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "AUDIT_SCRIPT_PASS",
+            "hintMy": "`verify-boundary.sh` သည် ဖိုင် ၃ ခုလုံးရှိ virtualization နှင့် hardening checks များကို အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "VIRT_WORKFLOW_CLEANED",
+            "hintMy": "`/var/tmp/lt_docker_d5_build` sandbox directory ကို အပြီးတိုင် ရှင်းလင်းပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:AUDIT_SCRIPT_PASS;contains:VIRT_WORKFLOW_CLEANED",
+          "failHintMy": "Step `LD.5.1.1`–`LD.5.1.3` မှ ဖိုင်များ ပြည့်စုံကြောင်းနှင့် teardown ပြီးဆုံးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Host virtualization profiling → KVM & workload boundary classification → CPU mitigation & `/dev/kvm` hardening → automated audit & clean teardown workflow တစ်ခုလုံး ပြီးမြောက်ပြီဖြစ်သည်။"
+        },
+        "traceId": "trace.d5.boundary-teardown",
+        "animation": {
+          "scene": "UserSpaceLayers",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`LD.5.1.1`–`LD.5.1.4` မှ ဖန်တီးစစ်ဆေးခဲ့သော `/var/tmp/lt_docker_d5_build` sandbox တစ်ခုလုံးကို clean teardown လုပ်ပြီးဖြစ်သည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d5_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.5.2",
+    "titleMy": "Part 2 (Incident #D5-INC-01): Untrusted Multitenant Boundary, Exposed `/dev/kvm` & Disabled CPU Mitigations Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D5-INC-01: Security audit တွင် `/var/tmp/lt_docker_d5_inc1` multitenant node configuration bundle ၌ အန္တရာယ်ရှိသော fault ၃ ခု တစ်ပြိုင်နက် တွေ့ရှိထားသည် — (1) `config/tenant-runtime.yaml` သည် external untrusted code run သော `untrusted-plugin-runner` ကို `runtimeClass: standard-container` (shared host kernel) နှင့် `exposeHostKvmDevice: true` ဖြင့် deploy ထားသည် (`runtimeClass: kata-microvm` နှင့် `exposeHostKvmDevice: false` သို့ ပြင်ပါ)၊ (2) `config/boot-cmdline.conf` ထဲတွင် benchmark speed အတွက် ထည့်ထားမိသော `mitigations=off` ကျန်နေ၍ Spectre/Meltdown CPU side-channel ကာကွယ်မှုများ ပိတ်နေသည် (`mitigations=off` ကို ဖယ်ရှားပြီး `spectre_v2=auto` ပါဝင်အောင် ပြင်ပါ)၊ (3) Simulated `/dev/kvm` device node `devices/kvm.mock` သည် world-writable (`0666`) ဖြစ်နေ၍ unprivileged local user တိုင်း ဝင်ထိနိုင်နေသည် (`0660` သို့ တင်းကျပ်ပါ)။",
+    "sectionRefs": [
+      "D.5.4",
+      "D.5.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.5.2.1",
+        "titleMy": "Multitenant Runtime, Kernel Boot Mitigations, နှင့် `/dev/kvm` Mode Fault ၃ ခုလုံးကို ပြုပြင်ပြီး Verify လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d5_inc1 && mkdir -p /var/tmp/lt_docker_d5_inc1/config /var/tmp/lt_docker_d5_inc1/devices && cat <<'EOF' > /var/tmp/lt_docker_d5_inc1/config/tenant-runtime.yaml\nworkload: untrusted-plugin-runner\ntenancy: hard-multitenant\nruntimeClass: standard-container\nexposeHostKvmDevice: true\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d5_inc1/config/boot-cmdline.conf\nGRUB_CMDLINE_LINUX=\"crashkernel=1G-4G:192M mitigations=off quiet\"\nEOF\nprintf 'mock-kvm-device-node\n' > /var/tmp/lt_docker_d5_inc1/devices/kvm.mock && chmod 0666 /var/tmp/lt_docker_d5_inc1/devices/kvm.mock",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d5_inc1/config/tenant-runtime.yaml\nworkload: untrusted-plugin-runner\ntenancy: hard-multitenant\nruntimeClass: kata-microvm\nexposeHostKvmDevice: false\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d5_inc1/config/boot-cmdline.conf\nGRUB_CMDLINE_LINUX=\"crashkernel=1G-4G:192M spectre_v2=auto quiet\"\nEOF\nchmod 0660 /var/tmp/lt_docker_d5_inc1/devices/kvm.mock && grep -qx 'runtimeClass: kata-microvm' /var/tmp/lt_docker_d5_inc1/config/tenant-runtime.yaml && grep -qx 'exposeHostKvmDevice: false' /var/tmp/lt_docker_d5_inc1/config/tenant-runtime.yaml && ! grep -q 'standard-container' /var/tmp/lt_docker_d5_inc1/config/tenant-runtime.yaml && ! grep -q 'mitigations=off' /var/tmp/lt_docker_d5_inc1/config/boot-cmdline.conf && grep -q 'spectre_v2=auto' /var/tmp/lt_docker_d5_inc1/config/boot-cmdline.conf && test \"$(stat -c '%a' /var/tmp/lt_docker_d5_inc1/devices/kvm.mock)\" = '660' && echo 'INCIDENT_D5_1_RESOLVED'",
+        "verifyCommand": "grep -qx 'runtimeClass: kata-microvm' /var/tmp/lt_docker_d5_inc1/config/tenant-runtime.yaml && grep -qx 'exposeHostKvmDevice: false' /var/tmp/lt_docker_d5_inc1/config/tenant-runtime.yaml && ! grep -q 'standard-container' /var/tmp/lt_docker_d5_inc1/config/tenant-runtime.yaml && ! grep -q 'mitigations=off' /var/tmp/lt_docker_d5_inc1/config/boot-cmdline.conf && grep -q 'spectre_v2=auto' /var/tmp/lt_docker_d5_inc1/config/boot-cmdline.conf && test \"$(stat -c '%a' /var/tmp/lt_docker_d5_inc1/devices/kvm.mock)\" = '660' && echo 'INCIDENT_D5_1_RESOLVED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`kata-microvm` runtime + `exposeHostKvmDevice: false`, `mitigations=off` ဖယ်ရှား၍ `spectre_v2=auto` ထည့်ခြင်း, နှင့် `kvm.mock` mode `660` အားလုံး ပြင်ဆင်ပြီးလျှင် `INCIDENT_D5_1_RESOLVED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_D5_1_RESOLVED",
+            "hintMy": "Fault ၃ ခုလုံးကို ပြုပြင်ပြီး read-only `verifyCommand` run မှ pass ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_D5_1_RESOLVED",
+          "failHintMy": "`tenant-runtime.yaml` (`kata-microvm`, `exposeHostKvmDevice: false`), `boot-cmdline.conf` (`mitigations=off` မပါဘဲ `spectre_v2=auto` ပါ), နှင့် `devices/kvm.mock` (`0660`) တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Untrusted tenant ကို microVM boundary ပြောင်းလဲခြင်း၊ `/dev/kvm` exposure ပိတ်၍ `0660` တင်းကျပ်ခြင်း၊ နှင့် CPU side-channel mitigations ပြန်ဖွင့်ခြင်း ၃ ခုလုံး အောင်မြင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d5.incident-multitenant",
+        "animation": {
+          "scene": "KernelStack2D",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d5_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LD.5.3",
+    "titleMy": "Part 2 (Incident #D5-INC-02): KubeVirt Nested Virtualization Placement, Startup SLA & QEMU sVirt Hardening Triage",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket #D5-INC-02: Platform team ၏ pre-flight validator `/var/tmp/lt_docker_d5_inc2/bin/preflight-check.sh` သည် fault ၃ ခုကြောင့် ကျရှုံးနေသည် — (1) `specs/kubevirt-vm.env` သည် KVM hardware acceleration (`REQUIRE_KVM_ACCEL=true`) လိုအပ်သော KubeVirt VM ကို `vmx`/`svm` မပါသော cloud VM pool (`NODE_POOL=standard-vm-node`) ပေါ်တွင် schedule ထားသည် (`NODE_POOL=baremetal-kvm-pool` သို့ ပြောင်းပါ)၊ (2) `specs/checkout-api.env` သည် တစ်နေ့ အကြိမ် ၁၀၀ deploy ပြီး `500ms` cold-start SLA လိုသော internal stateless microservice ကို `ISOLATION_TIER=heavy-full-vm` ဟု မှားသတ်မှတ်ထားသည် (`ISOLATION_TIER=hardened-container` သို့ ပြောင်းပါ)၊ (3) `specs/vmm-policy.conf` တွင် `QEMU_RUN_AS=root` နှင့် `SELINUX_SVIRT=disabled` ဖြစ်နေ၍ hypervisor host blast radius ကြီးနေသည် (`QEMU_RUN_AS=qemu` နှင့် `SELINUX_SVIRT=enforcing` သို့ ပြင်ပါ)။",
+    "sectionRefs": [
+      "D.5.2",
+      "D.5.3",
+      "D.5.4",
+      "D.5.5",
+      "D.5.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LD.5.3.1",
+        "titleMy": "KubeVirt Node Placement, Container vs VM SLA Mismatch, နှင့် QEMU/sVirt Policy Fault ၃ ခုလုံးကို ပြုပြင်ပြီး Pre-Flight Check အောင်အောင်လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_docker_d5_inc2 && mkdir -p /var/tmp/lt_docker_d5_inc2/bin /var/tmp/lt_docker_d5_inc2/specs && cat <<'EOF' > /var/tmp/lt_docker_d5_inc2/specs/kubevirt-vm.env\nWORKLOAD=legacy-erp-vm\nREQUIRE_KVM_ACCEL=true\nNODE_POOL=standard-vm-node\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d5_inc2/specs/checkout-api.env\nWORKLOAD=checkout-api\nTRUST_SCOPE=internal-trusted\nCOLD_START_SLA_MS=500\nISOLATION_TIER=heavy-full-vm\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d5_inc2/specs/vmm-policy.conf\nQEMU_RUN_AS=root\nSELINUX_SVIRT=disabled\nEOF\ncat <<'EOF' > /var/tmp/lt_docker_d5_inc2/bin/preflight-check.sh\n#!/usr/bin/env bash\nset -euo pipefail\n. /var/tmp/lt_docker_d5_inc2/specs/kubevirt-vm.env\n. /var/tmp/lt_docker_d5_inc2/specs/checkout-api.env\n. /var/tmp/lt_docker_d5_inc2/specs/vmm-policy.conf\nif [ \"$REQUIRE_KVM_ACCEL\" = \"true\" ] && [ \"$NODE_POOL\" != \"baremetal-kvm-pool\" ]; then\n  echo \"ERR: KubeVirt requires baremetal-kvm-pool (standard-vm-node lacks nested vmx/svm)\" >&2\n  exit 1\nfi\nif [ \"$COLD_START_SLA_MS\" -le 500 ] && [ \"$ISOLATION_TIER\" != \"hardened-container\" ]; then\n  echo \"ERR: heavy-full-vm cannot meet 500ms cold-start SLA for internal stateless API\" >&2\n  exit 1\nfi\nif [ \"$QEMU_RUN_AS\" != \"qemu\" ] || [ \"$SELINUX_SVIRT\" != \"enforcing\" ]; then\n  echo \"ERR: VMM policy must run QEMU as non-root qemu user with SELinux sVirt enforcing\" >&2\n  exit 1\nfi\necho \"PREFLIGHT_ALL_PASS\"\nEOF\nchmod 0750 /var/tmp/lt_docker_d5_inc2/bin/preflight-check.sh",
+        "command": "sed -i 's/^NODE_POOL=standard-vm-node$/NODE_POOL=baremetal-kvm-pool/' /var/tmp/lt_docker_d5_inc2/specs/kubevirt-vm.env && sed -i 's/^ISOLATION_TIER=heavy-full-vm$/ISOLATION_TIER=hardened-container/' /var/tmp/lt_docker_d5_inc2/specs/checkout-api.env && sed -i 's/^QEMU_RUN_AS=root$/QEMU_RUN_AS=qemu/; s/^SELINUX_SVIRT=disabled$/SELINUX_SVIRT=enforcing/' /var/tmp/lt_docker_d5_inc2/specs/vmm-policy.conf && /var/tmp/lt_docker_d5_inc2/bin/preflight-check.sh | grep -qx 'PREFLIGHT_ALL_PASS' && echo 'INCIDENT_D5_2_RESOLVED'",
+        "verifyCommand": "grep -qx 'NODE_POOL=baremetal-kvm-pool' /var/tmp/lt_docker_d5_inc2/specs/kubevirt-vm.env && grep -qx 'ISOLATION_TIER=hardened-container' /var/tmp/lt_docker_d5_inc2/specs/checkout-api.env && grep -qx 'QEMU_RUN_AS=qemu' /var/tmp/lt_docker_d5_inc2/specs/vmm-policy.conf && grep -qx 'SELINUX_SVIRT=enforcing' /var/tmp/lt_docker_d5_inc2/specs/vmm-policy.conf && /var/tmp/lt_docker_d5_inc2/bin/preflight-check.sh | grep -qx 'PREFLIGHT_ALL_PASS' && echo 'INCIDENT_D5_2_RESOLVED'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "KubeVirt ကို `baremetal-kvm-pool`, `checkout-api` ကို `hardened-container`, နှင့် VMM policy ကို `qemu` + `enforcing` သို့ ပြင်ပြီး `preflight-check.sh` run ပါက `INCIDENT_D5_2_RESOLVED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_D5_2_RESOLVED",
+            "hintMy": "`preflight-check.sh` သည် fault ၃ ခုလုံး ပြင်ပြီးမှ `PREFLIGHT_ALL_PASS` နှင့် `INCIDENT_D5_2_RESOLVED` ထုတ်ပေးမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_D5_2_RESOLVED",
+          "failHintMy": "`kubevirt-vm.env` (`NODE_POOL=baremetal-kvm-pool`), `checkout-api.env` (`ISOLATION_TIER=hardened-container`), နှင့် `vmm-policy.conf` (`QEMU_RUN_AS=qemu`, `SELINUX_SVIRT=enforcing`) တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — KubeVirt KVM hardware acceleration placement, container vs VM cold-start SLA trade-off, နှင့် non-root QEMU + SELinux sVirt hardening ၃ ခုလုံးကို မှန်ကန်စွာ ဖြေရှင်းပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.d5.incident-kubevirt",
+        "animation": {
+          "scene": "MMUTranslation",
+          "phases": [
+            "shell-parse",
+            "syscalls",
+            "kernel-path",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d5_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (sandbox command specification; verify on target VM)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

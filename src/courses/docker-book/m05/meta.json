@@ -1,25 +1,39 @@
 {
   "id": "doc-m5",
   "code": "D.5",
-  "level": "Intermediate",
-  "titleEn": "Track E: Docker Compose, Healthchecks & File-Based Secrets",
-  "titleMy": "`compose.yaml` (`services`/`networks`/`volumes`/`secrets`), `condition: service_healthy`, `SIGTERM` & Dev/Prod Overrides",
-  "summaryMy": "Multi-container application stack တစ်ခုလုံးကို `compose.yaml` ဖြင့် reproducible ဖွင့်/ပိတ်နိုင်ပြီး file-based secrets (`/run/secrets/`) နှင့် graceful `SIGTERM` shutdown ကို စနစ်တကျ configure လုပ်ရမည်။",
+  "level": "Beginner",
+  "titleEn": "Chapter 5: Virtual Machines",
+  "titleMy": "Virtual Machines (CPU Rings, VMM/Hypervisor, KVM, Hardware Virtualization & VM vs Container Isolation)",
+  "summaryMy": "Virtual Machine (VM) တစ်လုံးသည် BIOS/UEFI boot အဆင့်မှစ၍ VMM/Hypervisor, CPU Privilege Rings, KVM+QEMU, နှင့် Hardware-Assisted Virtualization (VT-x/AMD-V) တို့ဖြင့် ကိုယ်ပိုင် guest kernel ကို မည်သို့ ခွဲထုတ် run ကြောင်း နားလည်ပြီး Container များနှင့် security boundary, attack surface, performance trade-offs တို့ကို မှန်ကန်စွာ နှိုင်းယှဉ်ဆုံးဖြတ်နိုင်မည်။",
   "deepDiveMy": [
-    "**`depends_on` + `healthcheck`:** `depends_on` သက်သက်သည် container စတင်ရုံသာ စောင့်၍ DB ready မဖြစ်သေးခင် API crash တတ်သည်။ `healthcheck:` + `condition: service_healthy` တွဲသုံးမှ reliable startup order ရမည်။",
-    "**Exec-Form `CMD` & `SIGTERM`:** `CMD [\"/app/server\"]` ကိုသာ သုံးပါ — shell form (`CMD /app/server`) သည် `/bin/sh -c` ကို PID 1 ဖြစ်စေပြီး `SIGTERM` မရောက်ဘဲ 10s ကြာမှ `SIGKILL` (Exit 137) ခံရတတ်သည်။",
-    "**Compose File-Based Secrets (*Container Security* Ch 14):** Environment variables များသည် child processes အားလုံးဆီ inherit ဖြစ်ပြီး crash dumps, `docker inspect`, နှင့် `/proc/<pid>/environ` တို့မှတစ်ဆင့် ပေါက်ကြားနိုင်သည်။ `secrets:` block ဖြင့် memory-backed (`tmpfs`) `/run/secrets/db_password` ကို mount ပြီး `POSTGRES_PASSWORD_FILE=/run/secrets/db_password` ဖြင့် ဖတ်ပါ။",
-    "**Dev vs Prod Overrides:** Base `compose.yaml` + `compose.override.yaml` (dev hot-reload) နှင့် `docker compose -f compose.yaml -f compose.prod.yaml up -d` (production resource limits & restart policies) ခွဲထားပါ။"
+    "**Booting & CPU Privilege Rings (Ring 0 vs Ring 3):** ပုံမှန် physical server တွင် BIOS/UEFI → Bootloader → OS Kernel (Ring 0) → User Space Applications (Ring 3) အတိုင်း run သည်။ Kernel သည် hardware နှင့် process memory အားလုံးကို တိုက်ရိုက်ထိန်းချုပ်သည်။",
+    "**VMM Types (Type 1, Type 2 & Linux KVM):** Type 1 hypervisor (Xen, ESXi, Hyper-V) သည် bare metal ပေါ်တွင် တိုက်ရိုက် run ပြီး Type 2 (VirtualBox, Parallels, QEMU) သည် host OS ပေါ်တွင် run သည်။ Linux KVM သည် host kernel အတွင်း module အဖြစ် run ပြီး QEMU နှင့် တွဲဖက်ကာ hardware-accelerated VMs များ ဖန်တီးပေးသည်။",
+    "**Trap-and-Emulate, VT-x/AMD-V & KubeVirt:** x86 တွင် sensitive ဖြစ်သော်လည်း non-privileged ဖြစ်သော instructions များကို Binary Translation, Paravirtualization (Xen), သို့မဟုတ် Hardware Virtualization (Intel VT-x / AMD-V — VMX root mode \"Ring -1\") ဖြင့် ဖြေရှင်းသည်။ Nested virtualization နှင့် KubeVirt ဖြင့် Kubernetes pod အတွင်း VM run ပုံကိုပါ နားလည်ရမည်။",
+    "**Hypervisor vs Shared-Kernel Attack Surface:** Linux kernel တွင် ကုဒ်လိုင်း သန်း ၂၀ ကျော်ရှိပြီး processes များကြား `/proc`, IPC, shared memory မျှဝေမှုများရှိ၍ attack surface ကြီးမားသည်။ Hypervisor (ဥပမာ Xen ~50,000 LOC) သည် VM များကြား memory မမျှဝေဘဲ ရိုးရှင်းသဖြင့် hard multitenancy အတွက် isolation boundary ပိုခိုင်မာသည်။",
+    "**Security-by-Default & MicroVMs:** Untrusted tenant code ကို shared-kernel container ဖြင့် မရောနှောဘဲ VM သို့မဟုတ် Firecracker/Kata microVM boundary ဖြင့် ခွဲထုတ်ပါ။ `/dev/kvm` ကို `0660 root:kvm` ထားပြီး untrusted container ထဲ မထည့်ရန်နှင့် `/proc/cmdline` တွင် `mitigations=off` မပါစေရန် စစ်ဆေးပါ။"
   ],
   "commands": [
     {
-      "cmd": "docker compose config && docker compose up -d && docker compose ps",
-      "noteMy": "Merged compose.yaml config စစ်ပြီး stack စတင်ကာ health status ကြည့်ခြင်း"
+      "cmd": "systemd-detect-virt && lscpu | grep -Ei 'Virtualization|Hypervisor|Model name'",
+      "noteMy": "လက်ရှိစက်သည် bare metal လား၊ VM/container အတွင်း run နေသလားနှင့် CPU VT-x/AMD-V virtualization support စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "ls -l /dev/kvm && lsmod | grep -E '^kvm'",
+      "noteMy": "KVM kernel module နှင့် `/dev/kvm` device permissions (`0660 root:kvm`) ကို စစ်ဆေးခြင်း"
+    },
+    {
+      "cmd": "virsh list --all",
+      "noteMy": "libvirt/KVM ပေါ်တွင် run နေသော (သို့မဟုတ် shut off ဖြစ်နေသော) Virtual Machines စာရင်းကြည့်ခြင်း"
+    },
+    {
+      "cmd": "grep -o 'mitigations=off' /proc/cmdline || echo 'MITIGATIONS_ENABLED' && grep -H . /sys/devices/system/cpu/vulnerabilities/* | head -n 6",
+      "noteMy": "Kernel boot parameter တွင် Spectre/Meltdown CPU side-channel mitigations ပိတ်မထားကြောင်း အတည်ပြုခြင်း"
     }
   ],
   "keyPointsMy": [
-    "Never store passwords in plain env vars — use Compose `secrets:` (`/run/secrets/`) + `*_FILE` pattern.",
-    "Use exec-form `CMD [...]` so PID 1 handles `SIGTERM` gracefully.",
-    "Pair `healthcheck` with `depends_on: condition: service_healthy` and `restart: unless-stopped`."
+    "Containers share one host Linux kernel; Virtual Machines run a separate guest OS kernel per VM under a VMM/hypervisor.",
+    "Hardware-assisted virtualization (Intel VT-x / AMD-V) runs the hypervisor in VMX root mode ('Ring -1') so guest kernels run cleanly in Ring 0.",
+    "Hypervisors have a much smaller attack surface (~50k LOC vs >20M LOC in Linux) and no inter-VM /proc or shared memory, making VMs/microVMs mandatory for hard multitenancy.",
+    "Never pass `/dev/kvm` into untrusted containers, never set `chmod 666 /dev/kvm`, and never disable CPU side-channel mitigations (`mitigations=off`) on multitenant hosts."
   ]
 }

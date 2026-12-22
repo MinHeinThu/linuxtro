@@ -1,118 +1,292 @@
-### Stage 1 — Beginner (Mental Model)
+### D.5.1 Booting Up a Machine & CPU Privilege Rings <SectionRef section="D.5.1" />
 
-`compose.yaml` ဆိုတာ "ဟင်းချက်နည်းစာအုပ်" လိုပါပဲ — ဘယ်ပစ္စည်းတွေ လိုမလဲ၊ ဘယ်အစီအစဉ်နဲ့ ချက်မလဲဆိုတာကို တစ်နေရာတည်းမှာ ချရေးထားတာပါ။ တစ်ချက်တည်းနဲ့ တစ်ပွဲလုံး (stack တစ်ခုလုံး) ပြန်ချက်နိုင်ပါတယ်။
+Container များနှင့် Virtual Machine (VM) များ၏ လုံခြုံရေးကွာခြားချက်ကို တကယ်နားလည်ချင်လျှင် ရှုပ်ထွေးသော hypervisor terminology များမစမီ **ရိုးရိုးကွန်ပျူတာတစ်လုံး (physical server) ပါဝါဖွင့်လိုက်ချိန် ဘာဖြစ်သွားသလဲ** ကို နေ့စဉ်ဥပမာတစ်ခုဖြင့် အရင်မြင်ကြည့်ပါ။
 
-#### D.5.1 Production `compose.yaml` Anatomy & `condition: service_healthy` <SectionRef section="D.5" />
+**Everyday Mental Model (အဆောက်အဦ တစ်ခုလုံး vs အခန်းခွဲငှားခြင်း):**
+Container များကို **တိုက်ခန်းတစ်တိုက်တည်းထဲက အခန်းခွဲများ (apartments sharing one building)** လို မြင်ကြည့်ပါ။ အခန်းတိုင်းမှာ ကိုယ်ပိုင်တံခါးသော့ (namespaces) နဲ့ မီတာကန့်သတ်ချက် (cgroups) ရှိပေမဲ့ ရေပိုက်၊ မီးကြိုး၊ အခြေခံအုတ်မြစ် (**Host Linux Kernel**) ကိုတော့ တစ်ခုတည်း အတူမျှသုံးနေကြသည်။ **Virtual Machine (VM)** ကတော့ **ခြံဝင်းသီးခြားစီခတ်ထားသော လုံးချင်းအိမ်တစ်လုံးစီ** လိုဖြစ်သည် — အိမ်တစ်လုံးချင်းစီမှာ ကိုယ်ပိုင်မီးစက်၊ ကိုယ်ပိုင်ရေပိုက်၊ ကိုယ်ပိုင် **Guest OS Kernel** တစ်ခုစီ ပါဝင်သည်။
 
-Multi-container stack (API + PostgreSQL + Redis + Reverse Proxy) ကို CLI flag အရှည်ကြီးများဖြင့် တစ်ခုချင်း မrun ဘဲ declarative **`compose.yaml`** ဖြင့် reproducible စီမံနိုင်သည်။
+Physical server တစ်လုံးကို ပါဝါခလုတ်နှိပ်ဖွင့်လိုက်သည်နှင့် အောက်ပါအဆင့် ၃ ဆင့် အစဉ်လိုက် အလုပ်လုပ်သည် (*Container Security*, Ch. 5)-
 
-- **Startup Race Condition Trap:** `depends_on: [db]` သက်သက်သည် PostgreSQL container process စတင်ရုံသာ စောင့်ပေးပြီး database socket readiness မစောင့်ပါ — ထို့ကြောင့် API က စတက်ချိန် `connection refused` ဖြင့် crash တတ်သည်။
-- **Solution:** `db` တွင် `healthcheck:` ရေးပြီး `api` တွင် **`condition: service_healthy`** ချိတ်ထားမှ DB ready ဖြစ်မှ API တက်မည်။
+1. **Firmware Initialization (BIOS / UEFI):** စက်စဖွင့်ချိန်တွင် motherboard ပေါ်ရှိ firmware — ရှေးယခင်က **BIOS (Basic Input Output System)** နှင့် ယနေ့ခေတ် **UEFI (Unified Extensible Firmware Interface)** — က အရင်ဆုံး run သည်။ ၎င်းသည် RAM ဘယ်လောက်ရှိသလဲ၊ CPU core ဘယ်နှစ်ခုရှိသလဲ၊ network interface (NIC), disk, keyboard စသော hardware ပစ္စည်းများကို စာရင်းကောက် (enumerate) ပေးသည်။
+2. **Bootloader → Kernel Load:** Hardware စာရင်းရပြီးသည်နှင့် **Bootloader** (Linux တွင် GRUB2) ကို run ပြီး disk ပေါ်မှ **Operating System Kernel** (Linux, Windows စသည်) ကို RAM ထဲ တင်၍ စတင်အလုပ်လုပ်စေသည်။ Kernel သည် root filesystem mount ခြင်း၊ networking ပြင်ဆင်ခြင်း၊ system daemons စတင်ခြင်းတို့ကို လုပ်ဆောင်သည်။
+3. **User Space Programs & Memory Protection:** Kernel အသင့်ဖြစ်မှ application processes များကို **User Space** တွင် စတင် run ပေးသည်။ CPU thread scheduling နှင့် process တစ်ခု၏ memory block ကို နောက် process တစ်ခုက ဝင်မဖတ်နိုင်အောင် memory management ကို kernel က တာဝန်ယူသည်။
 
-```yaml
-services:
-  api:
-    image: myorg/api:1.2.0
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp:rw,noexec,nosuid,size=64m
-    cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - "127.0.0.1:8080:8080"
-    networks:
-      - frontend
-      - data
-    secrets:
-      - db_password
-    environment:
-      DB_HOST: db
-      DB_PASSWORD_FILE: /run/secrets/db_password
-    depends_on:
-      db:
-        condition: service_healthy
+#### x86 CPU Privilege Rings (Ring 0 မှ Ring 3)
 
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    networks:
-      - data            # Public port မဖွင့်! Internal network တစ်ခုတည်းသာ!
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    secrets:
-      - db_password
-    environment:
-      POSTGRES_USER: app
-      POSTGRES_DB: tasks
-      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d tasks"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
+Chapter 2 (D.2) တွင် Kernel space သည် User space ထက် privilege ပိုမြင့်ကြောင်း လေ့လာခဲ့ပြီးဖြစ်သည်။ Hardware အဆင့်တွင် ဤ privilege ခွဲခြားမှုကို x86 processor များ၌ **Privilege Rings** ဖြင့် တည်ဆောက်ထားသည်-
 
-networks:
-  frontend:
-  data:
-    internal: true
+- **Ring 0 (Most Privileged — Kernel Mode):** Hardware memory, CPU threads, I/O devices များကို တိုက်ရိုက်ထိန်းချုပ်နိုင်သော **privileged instructions** များကို run ခွင့်ရှိသည်။ ပုံမှန် OS (VM မပါသော စက်) တွင် Linux kernel သည် Ring 0 ၌ run သည်။
+- **Ring 1 & Ring 2:** Classic x86 design တွင် device drivers သို့မဟုတ် paravirtualized/ring-deprived guest OS များအတွက် ရည်ရွယ်ထားသော အလယ်အလွှာများဖြစ်ပြီး ပုံမှန် modern OS များတွင် အသုံးနည်းသည်။
+- **Ring 3 (Least Privileged — User Mode):** သင့် application code (`nginx`, `python3`, `postgres`, container processes အားလုံး) သည် Ring 3 တွင်သာ run သည်။ Hardware ကို တိုက်ရိုက်မထိနိုင်ဘဲ kernel ဆီ **system call** ဖြင့်သာ တောင်းခံရသည်။
 
-volumes:
-  pgdata:
+#### Inline Check: လက်ရှိစက်၏ Firmware, Kernel နှင့် Virtualization အခြေအနေ စစ်ဆေးခြင်း
 
-secrets:
-  db_password:
-    file: ./secrets/db_password.txt   # .gitignore ထဲ ထည့်ထားပြီး chmod 600!
-```
-
----
-
-### Stage 2 — Intermediate (Core Mechanics)
-
-Container ရဲ့ PID 1 က `SIGTERM` ကို မှန်ကန်စွာ လက်ခံဖို့ exec-form `CMD` သုံးရပါတယ်။ Password တွေကို env var မဟုတ်ဘဲ file-based secret နဲ့ ဘယ်လိုထားမလဲကိုလည်း လေ့လာပါမယ်။
-
-#### D.5.2 Exec-Form `CMD` & Graceful `SIGTERM` Shutdown
-
-`docker compose down` သို့ Kubernetes pod rolling update လုပ်သည့်အခါ container engine သည် container ၏ **PID 1** သို့ `SIGTERM` ပို့၍ grace period (default 10s) စောင့်သည်။ 10s အတွင်း မထွက်လျှင် `SIGKILL` (`Exit 137`) ဖြင့် ချက်ချင်း ဖြတ်ချပစ်၍ in-flight HTTP requests နှင့် DB transactions များ ပျက်စီးနိုင်သည်။
-
-- **Shell Form (`CMD /app/server`) Bug:** Docker က `/bin/sh -c "/app/server"` ဖြင့် wrap လုပ်ပစ်သဖြင့် `PID 1` သည် `/bin/sh` ဖြစ်သွားပြီး `/app/server` ထံ `SIGTERM` မရောက်တော့ဘဲ 10s ပြည့်မှ `SIGKILL` ခံရသည်။
-- **Exec Form (`CMD ["/app/server"]`) Fix:** `/app/server` ကိုယ်တိုင် `PID 1` ဖြစ်၍ `SIGTERM` ကို တိုက်ရိုက်လက်ခံပြီး graceful shutdown (`srv.Shutdown(ctx)`) 100% အလုပ်လုပ်သည်။
-
----
-
-#### D.5.3 Why Environment Variables Leak Secrets (*Container Security* Ch 14)
-
-Production တွင် database password ကို `POSTGRES_PASSWORD=supersecret` ဟု plain environment variable မထားရသည့် အကြောင်းရင်း ၃ ချက် (*Container Security* Ch 14)-
-1. **Inherited by Child Processes:** Container အတွင်း run သမျှ child processes နှင့် crash-reporting/debug tools အားလုံးက env vars ကို အလိုအလျောက် ဖတ်နိုင်သည်။
-2. **Visible in Inspect & `/proc`:** `docker inspect <container>` JSON output နှင့် `/proc/<pid>/environ` ထဲတွင် plaintext ပေါ်နေသည်။
-3. **Accidental Log Exposure:** Startup error dumps သို့ `env` debugging output များတွင် central log backend (Loki/CloudWatch) ထဲ ပေါက်ကြားလွယ်သည်။
-
-- **Clean Pattern (`secrets:` + `*_FILE`):** Compose `secrets:` block သည် secret ကို RAM-backed `/run/secrets/<name>` ဖိုင်အဖြစ် read-only mount ပေးပြီး app က `DB_PASSWORD_FILE=/run/secrets/db_password` မှတစ်ဆင့် ဖိုင်ကို ဖတ်ယူသည်။
-
----
-
-### Stage 3 — Advanced (Production Internals)
-
-Local dev နဲ့ production ကို config တစ်ခုတည်းနဲ့ မရောနှောဘဲ override files နဲ့ ခွဲထားတာက deployment မှားယွင်းမှုကို လျှော့ချပေးပါတယ်။
-
-#### D.5.4 Dev vs Production Overrides
+Rocky Linux 9/10 terminal တွင် သင့်လက်ရှိစက်သည် UEFI လား BIOS လား၊ ဘယ် kernel run နေသလဲ၊ ပြီးတော့ bare-metal physical server လား VM ထဲမှာ run နေတာလားဆိုတာကို အောက်ပါ command များဖြင့် ချက်ချင်းစစ်နိုင်သည်-
 
 ```bash
-# Base compose.yaml + dev compose.override.yaml (auto-merged in local dev)
-docker compose up -d
+# 1) UEFI vs Legacy BIOS စစ်ဆေးခြင်း (/sys/firmware/efi ရှိလျှင် UEFI)
+test -d /sys/firmware/efi && echo "Firmware: UEFI" || echo "Firmware: Legacy BIOS"
 
-# Production deploy (explicit override files — hot-reload မပါ, resource limits + restart policy ပါ!)
-docker compose -f compose.yaml -f compose.prod.yaml config   # Merged YAML စစ်ဆေးခြင်း
-docker compose -f compose.yaml -f compose.prod.yaml up -d
-docker compose ps && docker compose logs --tail 30 api
+# 2) လက်ရှိ OS Kernel version နှင့် CPU architecture ကြည့်ခြင်း
+uname -srm
+
+# 3) လက်ရှိစက်သည် VM သို့မဟုတ် Container အတွင်း run နေခြင်း ရှိ/မရှိ စစ်ခြင်း
+systemd-detect-virt || echo "none (bare metal)"
+```
+
+- `test -d /sys/firmware/efi`: Modern Linux kernel သည် UEFI firmware ဖြင့် boot တက်ပါက ဤ sysfs directory ကို ဖန်တီးပေးသည်။
+- `uname -srm`: `-s` (kernel name), `-r` (kernel release), `-m` (hardware architecture ဥပမာ `x86_64` သို့ `aarch64`) ကို ပြသည်။
+- `systemd-detect-virt`: စက်သည် hypervisor (`kvm`, `vmware`, `oracle`, `microsoft`, `amazon`, `qemu`) သို့မဟုတ် container (`docker`, `podman`, `lxc`) အတွင်း run နေလျှင် နာမည်ထုတ်ပေးပြီး exit code `0` ပြန်သည်။ Bare metal ဖြစ်ပါက `none` ထုတ်ပြီး exit code `1` ပြန်သဖြင့် script များတွင် `|| true` သို့မဟုတ် `|| echo ...` ဖြင့် ကိုင်တွယ်ရသည်။
+
+**Expected Output (KVM Cloud VM ဥပမာ):**
+
+```text
+Firmware: UEFI
+Linux 5.14.0-503.el9.x86_64 x86_64
+kvm
 ```
 
 ---
 
-## Module D.5 Summary (What to Keep)
+### D.5.2 Enter the VMM: Type 1, Type 2 & KVM <SectionRef section="D.5.2" />
 
-- `depends_on` ကို `healthcheck:` + `condition: service_healthy` နှင့် တွဲသုံးမှ database ready မဖြစ်မီ API crash ဖြစ်ခြင်းကို ကာကွယ်နိုင်သည်။
-- Exec-form `CMD ["/app/server"]` သုံးမှ PID 1 က `SIGTERM` ကို တိုက်ရိုက်လက်ခံ၍ zero-downtime graceful shutdown ရမည်။
-- Plain env vars အစား Compose `secrets:` (`/run/secrets/`) + `*_FILE` pattern ကို သုံးပြီး dev နှင့် prod configs ကို `-f compose.prod.yaml` ဖြင့် ခွဲထားပါ။
+ပုံမှန်စက်တွင် Kernel တစ်ခုတည်းက hardware resource အားလုံးကို တိုက်ရိုက်ပိုင်စိုးထားသည်။ သို့သော် physical server အကြီးကြီးတစ်လုံးပေါ်တွင် **သီးခြား OS Kernel များစွာ** (ဥပမာ Rocky Linux VM တစ်လုံး + Ubuntu VM တစ်လုံး + Windows VM တစ်လုံး) အတူတူ run ချင်လျှင် ဘယ်သူက hardware ကို အရင်ခွဲဝေပေးမလဲ။
+
+ထိုအလုပ်ကို **<TermTooltip term="Virtual Machine Monitor (VMM)" meaningMy="Physical server ၏ CPU, RAM, disk, network resources များကို ပိုင်းခြားခွဲဝေပေးပြီး VM တစ်လုံးစီအတွက် ကိုယ်ပိုင် guest kernel run နိုင်အောင် isolation နှင့် hardware abstraction ဖန်တီးပေးသော virtualization layer (hypervisor)" sectionRef="D.5.2" />** က တာဝန်ယူသည်။ VMM သည် physical server ၏ ပထမအလွှာ resource manager ဖြစ်ပြီး VM တစ်လုံးချင်းစီအတွက် CPU, RAM အပိုင်းအခြား၊ virtual NIC နှင့် virtual disk များ ဖန်တီးပေးကာ guest OS kernel တစ်ခုစီကို စတင်ပေးသည်။ Guest OS ဘက်မှ ကြည့်လျှင် မိမိသည် တကယ့် physical hardware ပေါ်တွင် တိုက်ရိုက် run နေသကဲ့သို့ ထင်ရသော်လည်း တကယ်တမ်းတွင် VMM ပေးထားသော abstraction ကိုသာ မြင်နေရခြင်းဖြစ်ပြီး မိမိခွဲတမ်းပြင်ပရှိ host memory ကို ထိခွင့်မရှိပါ။
+
+> **Terminology Note (VMM vs Virtual Machine Manager):** စာအုပ်နှင့် လက်တွေ့လုပ်ငန်းခွင်တွင် **Virtual Machine Monitor (VMM)** သည် virtualization ကို တကယ်လုပ်ပေးသော core component (hypervisor) ဖြစ်ပြီး **Virtual Machine Manager** (`virt-manager`, vSphere client, macOS ပေါ်ရှိ `lima`, `virsh`) သည် user က VM များကို ဖွင့်/ပိတ်/စီမံရန် သုံးသော CLI/GUI management tool ဖြစ်သည်။ ဥပမာ macOS ပေါ်တွင် `lima` သည် management CLI ဖြစ်ပြီး နောက်ကွယ်မှ QEMU/VZ က virtualization ကို လုပ်ပေးသည်။
+
+VMM များကို အဓိကအားဖြင့် **Type 1**, **Type 2**, နှင့် ကြားအလွှာဖြစ်သော **KVM** ဟူ၍ ၃ မျိုး ခွဲခြားနားလည်နိုင်သည်-
+
+| အမျိုးအစား | Run သည့်နေရာ | ဥပမာများ | လက်တွေ့အသုံးပြုမှု |
+|---|---|---|---|
+| **<TermTooltip term="Type 1 Hypervisor" meaningMy="Host OS မလိုဘဲ physical server (bare metal) ပေါ်တွင် bootloader မှတစ်ဆင့် တိုက်ရိုက် run ပြီး hardware resource များကို VM များထံ တိုက်ရိုက်ခွဲဝေပေးသော bare-metal hypervisor (ဥပမာ Xen, ESXi, Hyper-V)" sectionRef="D.5.2" />** | Bare metal (Hardware ပေါ်တိုက်ရိုက် — Host OS မပါ) | Xen, VMware ESXi, Microsoft Hyper-V | Production data centers နှင့် public cloud providers (AWS Nitro/Xen, Azure Hyper-V) |
+| **Type 2 VMM (Hosted)** | Host OS (macOS/Windows/Linux) ပေါ်တွင် application + driver အဖြစ် | VirtualBox, Parallels, VMware Workstation, QEMU (TCG emulation) | Developer laptop များပေါ်တွင် အခြား OS စမ်းသပ်ခြင်း (ဥပမာ macOS ပေါ်တွင် Linux VM run ခြင်း) |
+| **<TermTooltip term="KVM (Kernel-based Virtual Machine)" meaningMy="Linux kernel ကိုယ်တိုင်ထဲတွင် kernel module (kvm.ko + kvm_intel/kvm_amd) အဖြစ် တပ်ဆင်ပြီး Linux host ကို hardware-accelerated hypervisor အဖြစ် ပြောင်းလဲပေးသော virtualization နည်းပညာ" sectionRef="D.5.2" />** | Linux Host Kernel အတွင်း module အဖြစ် (`/dev/kvm`) + QEMU user-space device model | Linux KVM + QEMU + `libvirt` (`virsh`), AWS Firecracker, Kata Containers | Rocky Linux/RHEL servers, OpenStack, GCP, AWS Nitro/Firecracker, KubeVirt |
+
+#### Type 1 vs Type 2 vs KVM မည်သို့ကွာခြားသနည်း
+
+- **Type 1 Hypervisor:** Bootloader သည် ပုံမှန် OS kernel အစား dedicated hypervisor program ကို Ring 0 (သို့မဟုတ် hardware virtualization တွင် Ring -1) ၌ တိုက်ရိုက် run သည်။ Host OS တစ်ထပ် မခံထားသဖြင့် overhead နည်းပြီး attack surface ကျဉ်းသည်။
+- **Type 2 VMM:** သင့် laptop တွင် macOS kernel run နေစဉ် VirtualBox သို့မဟုတ် QEMU ဖြင့် Linux VM ဖွင့်လိုက်ပါက Linux guest kernel သည် macOS host kernel နှင့် သီးခြားစီ အတူယှဉ်တွဲ run သည်။ VMM တွင် user-space control interface အပြင် privileged kernel driver/extension ပါ တွဲဖက်ပါဝင်သည်။
+- **KVM (Gray Area between Type 1 and Type 2):** KVM သည် Linux kernel ထဲတွင် module အဖြစ် run သဖြင့် Linux kernel ကိုယ်တိုင်က hypervisor ဖြစ်သွားသည်။ အများအားဖြင့် **QEMU** နှင့် တွဲသုံးကြသည် — KVM က CPU နှင့် memory virtualization ကို hardware acceleration ဖြင့် တိုက်ရိုက်ကိုင်တွယ်ပြီး QEMU (user space) က virtual disk, NIC, serial console စသော device emulation ကို ပံ့ပိုးပေးသည်။ ထို့ကြောင့် KVM ကို Type 1 ဟု ခေါ်ကြသော်လည်း Liz Rice မှတ်ချက်ပြုထားသကဲ့သို့ Linux host OS တစ်ခုလုံး ရှိနေဆဲဖြစ်၍ Type 1 နှင့် Type 2 ကြားရှိ **hybrid boundary** ဟု နားလည်ထားခြင်းက ပိုတိကျသည်။
+
+#### Inline Check: Rocky Linux 9/10 တွင် CPU Virtualization, KVM နှင့် `virsh` စစ်ဆေးခြင်း
+
+Server တစ်လုံးတွင် hardware-accelerated KVM run နိုင်စွမ်း ရှိ/မရှိနှင့် libvirt VMs စာရင်းကို အောက်ပါ command များဖြင့် စစ်ဆေးနိုင်သည်-
+
+```bash
+# 1) CPU hardware virtualization support (Intel VT-x = vmx, AMD-V = svm) စစ်ခြင်း
+lscpu | grep -Ei 'Model name|Virtualization|Hypervisor vendor'
+grep -Eo '\b(vmx|svm|hypervisor)\b' /proc/cpuinfo | sort -u
+
+# 2) KVM kernel modules နှင့် /dev/kvm device node စစ်ခြင်း
+lsmod | grep -E '^kvm'
+ls -l /dev/kvm
+
+# 3) libvirt / QEMU-KVM ပေါ်ရှိ VMs စာရင်းကြည့်ခြင်း (libvirt-client ရှိလျှင်)
+virsh list --all
+```
+
+- `lscpu | grep -Ei '...'`: `-E` extended regex, `-i` case-insensitive ဖြင့် CPU model၊ virtualization extension (`VT-x` သို့ `AMD-V`) နှင့် လက်ရှိစက်ကိုယ်တိုင် VM ဖြစ်နေပါက `Hypervisor vendor` ကို ဖော်ပြသည်။
+- `grep -Eo '\b(vmx|svm|hypervisor)\b' /proc/cpuinfo | sort -u`: `/proc/cpuinfo` flags ထဲတွင် Intel VT-x (`vmx`), AMD-V (`svm`), သို့မဟုတ် guest VM indicator (`hypervisor`) ပါဝင်မှုကို ထုတ်ပြသည်။
+- `lsmod | grep -E '^kvm'`: Kernel ထဲတွင် `kvm` နှင့် `kvm_intel` (သို့ `kvm_amd`) module load ဖြစ်နေကြောင်း စစ်ဆေးသည်။
+- `virsh list --all`: Running VM များသာမက shut-off VM များပါ (`--all`) libvirt daemon မှတစ်ဆင့် ဖော်ပြသည်။
+
+**Expected Output (KVM-enabled Rocky Linux Host ဥပမာ):**
+
+```text
+Model name:          AMD EPYC 7R13 Processor
+Virtualization:      AMD-V
+kvm_amd               176128  0
+kvm                  1200128  1 kvm_amd
+crw-rw----. 1 root kvm 10, 232 Dec 20 09:15 /dev/kvm
+ Id   Name             State
+----------------------------------
+ 1    rocky9-tenant-a  running
+ -    win-legacy-erp   shut off
+```
+
+*(မှတ်ချက် — Public cloud VM အများစုတွင် nested virtualization မဖွင့်ထားပါက `vmx`/`svm` နှင့် `/dev/kvm` ကို မတွေ့ရဘဲ `Hypervisor vendor: KVM` ဟုသာ တွေ့ရမည်။)*
+
+---
+
+### D.5.3 Trap-and-Emulate, Hardware Virtualization, Nested VMs & KubeVirt <SectionRef section="D.5.3" />
+
+VMM တစ်ခုသည် guest OS kernel ကို hardware အစစ်မထိခိုက်စေဘဲ ဘယ်လိုထိန်းချုပ်သလဲ။ နေ့စဉ်ဥပမာအနေဖြင့် **လေယာဉ်မောင်း Simulator (Flight Simulator)** ကို စဉ်းစားကြည့်ပါ။ သင်တန်းသား (Guest OS) က ခလုတ်တစ်ခုနှိပ်လိုက်တိုင်း တကယ့်လေယာဉ်အင်ဂျင်ကို မထိဘဲ simulator controller (VMM) က ကြားဖြတ်ဖမ်းယူပြီး ဘေးကင်းသော တုံ့ပြန်မှုတစ်ခုကို ပြန်လုပ်ပြပေးသည်။
+
+#### Trap-and-Emulate နှင့် Non-Virtualizable Instructions ပြဿနာ
+
+CPU instructions များထဲတွင် **Privileged instructions** များသည် Ring 0 တွင်သာ run ခွင့်ရှိသည်။ အကယ်၍ VMM က Ring 0 တွင် နေပြီး Guest OS kernel ကို Ring 1 တွင် ချထားပါက Guest OS က privileged instruction တစ်ခု run လိုက်တိုင်း CPU သည် **trap** (software exception နှင့်တူသော interrupt) တစ်ခု ဖြစ်ပေါ်စေပြီး Ring 0 ရှိ VMM handler ကို လှမ်းခေါ်သည်။ VMM က ထို instruction ကို ဘေးကင်းစွာ အတုလုပ်ပေး (emulate) ပြီး Guest OS ဆီ ရလဒ်ပြန်ပေးသည်။ ဤနည်းလမ်းကို **<TermTooltip term="Trap-and-Emulate" meaningMy="အနိမ့်ပိုင်း privilege ring တွင် run နေသော guest OS က privileged CPU instruction ခေါ်လိုက်ချိန် hardware trap ဖြစ်ပေါ်စေပြီး Ring 0 ရှိ VMM က ကြားဖြတ်ဖမ်းယူ emulate လုပ်ပေးသော virtualization ယန္တရား" sectionRef="D.5.3" />** ဟု ခေါ်သည်။
+
+သို့သော် ရှေး x86 CPU architecture တွင် ကြီးမားသော ပြဿနာတစ်ခု ရှိခဲ့သည်-
+- **Sensitive instructions** (စက်၏ hardware state ကို ပြောင်းလဲစေသော သို့မဟုတ် Ring 0 နှင့် Ring 1 တွင် အပြုအမူကွဲပြားသော instructions) အားလုံးသည် **Privileged instructions** မဟုတ်ကြပါ။
+- Sensitive ဖြစ်သော်လည်း Privileged မဟုတ်သော instructions များကို Guest OS က Ring 1 မှ run လိုက်ပါက **trap မဖြစ်ဘဲ** တိတ်တဆိတ် မှားယွင်းသော ရလဒ်ပြန်ပေးတတ်သည်။ ထို instructions များကို **Non-virtualizable instructions** ဟု ခေါ်သည်။
+
+ဤပြဿနာကို ဖြေရှင်းရန် virtualization သမိုင်းတစ်လျှောက် နည်းလမ်း **၃ မျိုး** ပေါ်ပေါက်ခဲ့သည် (*Container Security*, Ch. 5)-
+
+1. **Binary Translation:** VMM သည် guest OS ၏ machine code ကို runtime တွင် တိုက်ရိုက်စကင်န်ဖတ်ပြီး non-virtualizable instructions များကို ဘေးကင်းသော instruction sequence များအဖြစ် အချိန်နှင့်တစ်ပြေးညီ ပြန်ရေး (rewrite) ပေးသည်။ ရှုပ်ထွေးပြီး CPU overhead များသည်။
+2. **Paravirtualization (PV):** Guest OS kernel ၏ source code ကိုယ်တိုင်ကို ပြင်ဆင်ရေးသားပြီး non-virtualizable instructions များ မသုံးဘဲ hypervisor ဆီ တိုက်ရိုက် **hypercall** (syscall နှင့်ဆင်တူ) ခေါ်စေသည်။ **Xen** hypervisor သည် ဤနည်းလမ်းဖြင့် နာမည်ကြီးခဲ့သည်။ (Windows ကဲ့သို့ closed-source OS များကို kernel ပြင်ရန် မလွယ်သည့် ကန့်သတ်ချက်ရှိသည်။)
+3. **<TermTooltip term="Hardware-Assisted Virtualization (VT-x / AMD-V)" meaningMy="Intel VT-x နှင့် AMD-V CPU extensions များဖြင့် hypervisor အတွက် VMX root mode (Ring -1) ကို ဖန်တီးပေးကာ guest OS kernel များကို ပြင်ဆင်စရာမလိုဘဲ Ring 0 (VMX non-root mode) တွင် တိုက်ရိုက် run နိုင်စေသော modern virtualization နည်းပညာ" sectionRef="D.5.3" />:** Modern Intel (`VT-x`) နှင့် AMD (`AMD-V`) processor များသည် **VMX root mode** ဟုခေါ်သော extra-privileged အလွှာ (**"Ring -1"** ဟု နားလည်နိုင်) ကို hardware ထဲတွင် ထည့်သွင်းပေးထားသည်။ Hypervisor သည် Ring -1 (VMX root mode) တွင် run ပြီး Guest OS kernel များသည် မူလအတိုင်း Ring 0 (VMX non-root mode) တွင် ပြင်ဆင်စရာမလိုဘဲ (unmodified) run နိုင်သည်။ Sensitive operation တစ်ခုခုလိုအပ်ချိန်တွင် CPU ကိုယ်တိုင်က **VM Exit** ဖြင့် Ring -1 hypervisor ဆီ ထိန်းချုပ်မှု လွှဲပေးသည်။ ယနေ့ခေတ် production KVM, ESXi, Hyper-V, Firecracker အားလုံးသည် ဤ hardware virtualization ကို အခြေခံထားသည်။
+
+#### Nested Virtualization နှင့် KubeVirt
+
+- **Nested Virtualization (VM အတွင်း VM run ခြင်း):** Bare-metal Type 1 hypervisor ပေါ်ရှိ cloud VM တစ်လုံးအတွင်း၌ နောက်ထပ် KVM သို့မဟုတ် Type 2 VMM run ခြင်းဖြစ်သည်။ စမ်းသပ်ခန်းနှင့် CI environment များတွင် အသုံးဝင်သော်လည်း VM Exit များ နှစ်ထပ်ဖြစ်၍ performance သိသိသာသာ ကျဆင်းနိုင်ပြီး PCIe device passthrough သို့မဟုတ် GPU acceleration ကဲ့သို့ feature များ မရနိုင်တတ်ပါ။
+- **KubeVirt (Kubernetes Pod အတွင်း VM run ခြင်း):** Enterprise များတွင် legacy VM workloads များ (ဥပမာ Windows app သို့မဟုတ် kernel-specific app) နှင့် container microservices များကို Kubernetes platform တစ်ခုတည်းပေါ်မှ အတူတူ စီမံခန့်ခွဲရန် **KubeVirt** ကို သုံးကြသည်။ KubeVirt သည် pod အတွင်း KVM virtualization ကို အသုံးပြု၍ VM ကို host kernel ၏ `/dev/kvm` ပေါ်တွင် တိုက်ရိုက် run ပေးသည်။ သတိပြုရန်မှာ Kubernetes worker node ကိုယ်တိုင်က public cloud VM ဖြစ်နေပါက KubeVirt run ရန် **nested virtualization** ဖွင့်ထားသော instance type (သို့မဟုတ် bare-metal node ဥပမာ AWS `.metal`) ကို မဖြစ်မနေ ရွေးချယ်ရမည်။
+
+#### Inline Check: Host ပေါ်တွင် Nested Virtualization ဖွင့်ထားခြင်း ရှိ/မရှိ စစ်ဆေးခြင်း
+
+```bash
+# Intel CPU (kvm_intel) သို့မဟုတ် AMD CPU (kvm_amd) တွင် nested virtualization parameter စစ်ခြင်း
+cat /sys/module/kvm_intel/parameters/nested 2>/dev/null || \
+cat /sys/module/kvm_amd/parameters/nested 2>/dev/null || \
+echo "KVM nested parameter not present (no KVM module loaded)"
+
+# ဤစက်သည် bare metal မဟုတ်ဘဲ VM ဖြစ်နေပြီး nested VT-x/AMD-V ရ/မရ စစ်ခြင်း
+if systemd-detect-virt -q; then
+  grep -Eq '\b(vmx|svm)\b' /proc/cpuinfo && echo "Nested HW virt: ENABLED" || echo "Nested HW virt: DISABLED (no vmx/svm)"
+fi
+```
+
+- `/sys/module/kvm_{intel,amd}/parameters/nested`: `Y` သို့ `1` ပြလျှင် host KVM သည် guest VM များဆီ hardware virtualization extensions ပြန်လွှဲပေး (nested enabled) ထားပြီး `N` သို့ `0` ပြလျှင် ပိတ်ထားသည်။
+- `systemd-detect-virt -q`: `-q` (quiet) mode သည် output မထုတ်ဘဲ exit code ဖြင့်သာ VM ဟုတ်/မဟုတ် စစ်ပေးသဖြင့် shell `if` conditions များတွင် သန့်ရှင်းစွာ သုံးနိုင်သည်။
+
+**Expected Output (Standard Cloud VM — Nested Disabled ဥပမာ):**
+
+```text
+KVM nested parameter not present (no KVM module loaded)
+Nested HW virt: DISABLED (no vmx/svm)
+```
+
+---
+
+### D.5.4 Process Isolation, Hypervisor Attack Surface & VM vs Container Trade-offs <SectionRef section="D.5.4" />
+
+“Hypervisor လည်း software code ပဲ၊ Linux kernel လည်း software code ပဲ — ဒါဆို ဘာကြောင့် VM isolation က Container isolation ထက် ပိုခိုင်မာတယ်လို့ ပြောကြတာလဲ။” ဤမေးခွန်းသည် container security တစ်ခုလုံး၏ အဓိကအနှစ်သာရဖြစ်သည်။
+
+#### 1. Physical Isolation → Hypervisor Isolation → Kernel Process Isolation
+
+အခိုင်မာဆုံး isolation သည် **Physical Isolation** (လုံးဝသီးခြား physical server နှစ်လုံးပေါ်တွင် ခွဲ run ခြင်း) ဖြစ်သည်။ သို့သော် cost နှင့် efficiency အတွက် server တစ်လုံးတည်းပေါ်တွင် workload များ မျှဝေ run ရသောအခါ isolation အလွှာ ၂ ခု၏ အလုပ်တာဝန်ချင်း လုံးဝကွာခြားသွားသည်-
+
+- **Linux Kernel (Containers share this):** Linux kernel သည် processes များကို memory ခွဲပေးသော်လည်း processes များအချင်းချင်း **တရားဝင် ဆက်သွယ်/မြင်တွေ့ခွင့်** ပေးထားသော mechanism များစွာ ပါဝင်သည် (`ps`, `/proc`, IPC, shared memory, 300+ system calls, filesystems, network stacks, device drivers)။ ထို့ကြောင့် Linux kernel တွင် **ကုဒ်လိုင်း သန်း ၂၀ ကျော် (>20,000,000 LOC)** ရှိပြီး အဆက်မပြတ် ပြောင်းလဲနေသည်။ ကုဒ်များလေ၊ ရှုပ်ထွေးလေ၊ exploit ဖြစ်နိုင်သော bug (attack surface) ပိုများလေဖြစ်သည်။
+- **Hypervisor (VMs use this):** VM နှစ်လုံးသည် အချင်းချင်း၏ processes များကို မြင်ခွင့်မရှိသလို `/proc` သို့မဟုတ် shared memory ဖြင့် ပုံမှန်တိုက်ရိုက် မျှဝေသုံးစွဲရန် မလိုအပ်ပါ။ ထို့ကြောင့် hypervisor ၏ အလုပ်သည် kernel ထက် အဆပေါင်းများစွာ ရိုးရှင်းသည်။ ဥပမာ **Xen hypervisor** သည် ကုဒ်လိုင်း **~50,000 LOC** ဝန်းကျင်သာ ရှိသည်။ ကုဒ်နည်းလေ၊ **attack surface** သေးလေ၊ exploit ဖြစ်နိုင်ခြေ နည်းလေဖြစ်သည်။
+
+> **Hardware Reality Check (Spectre & Meltdown):** Software isolation ဘယ်လောက်ကောင်းကောင်း အောက်ခံ CPU hardware ၏ **speculative execution** (instruction မရောက်ခင် ကြိုတင်တွက်ချက်ထားခြင်း) တွင် ချို့ယွင်းချက်ရှိပါက **Spectre** နှင့် **Meltdown** ကဲ့သို့ side-channel attacks များဖြင့် memory boundary ကို ကျော်ဖတ်နိုင်ကြောင်း သက်သေပြခဲ့ပြီးဖြစ်သည်။ ထို့အပြင် hypervisor ကိုယ်တိုင်တွင်လည်း VM-escape CVEs (ဥပမာ QEMU device emulation bugs) ဖြစ်ဖူးသဖြင့် NIST guidelines အတိုင်း host microcode, kernel, နှင့် hypervisor patching သည် အမြဲမဖြစ်မနေ လိုအပ်သည်။
+
+#### 2. VM များ၏ အားနည်းချက် ၃ ချက် (Why Containers Still Win for Speed)
+
+VM isolation ပိုခိုင်မာလျှင် ဘာကြောင့် လူတိုင်း VM ချည်း မသုံးကြတာလဲ။ *Container Security* Ch. 5 တွင် အဓိက trade-offs ၃ ချက် ထောက်ပြထားသည်-
+
+1. **Slow Startup Time:** Container တစ်လုံးစတင်ခြင်းသည် Linux process အသစ်တစ်ခု ဖန်တီးရုံ (milliseconds) သာ ကြာသည်။ General-purpose VM တစ်လုံးသည် BIOS/UEFI, bootloader, guest kernel init, systemd daemons အဆင့်အားလုံး ဖြတ်ရသဖြင့် စက္ကန့်ပေါင်းများစွာ (orders of magnitude slower) ကြာပြီး rapid autoscaling နှင့် တစ်နေ့ အကြိမ်များစွာ deploy လုပ်သော CI/CD အတွက် နှေးကွေးသည်။
+2. **Developer Portability Friction:** Container image များသည် “build once, run anywhere” ဖြင့် laptop မှ production အထိ မြန်ဆန်ပေါ့ပါးစွာ ရွှေ့နိုင်သည်။ Full VM machine image တစ်ခုလုံးကို build ပြီး laptop ပေါ် စမ်းရန်မှာ ကြီးမားနှေးကွေးသည်။
+3. **Static Cloud Resource Billing:** Cloud VM ငှားသည့်အခါ vCPU နှင့် RAM ပမာဏကို အသေသတ်မှတ်ငှားရပြီး app က idle ဖြစ်နေချိန်တွင်ပင် ပေးချေနေရသည်။ Container orchestration တွင်မူ node တစ်လုံးပေါ်၌ microservices များစွာကို bin-packing ဖြင့် ထိရောက်စွာ မျှဝေ run နိုင်သည်။
+
+#### 3. The Modern Bridge: MicroVMs (Firecracker & Kata Containers)
+
+“Container လို မြန်ချင်တယ်၊ VM လို ကိုယ်ပိုင် kernel နဲ့ လုံခြုံချင်တယ်” ဆိုသော **<TermTooltip term="Hard Multitenancy" meaningMy="အချင်းချင်း မယုံကြည်ရသော customer များ သို့မဟုတ် untrusted code များကို တူညီသော physical host ပေါ်တွင် တစ်ဦးက တစ်ဦး၏ data/kernel ကို လုံးဝမထိနိုင်အောင် VM/microVM ကဲ့သို့ ခိုင်မာသော security boundary ဖြင့် ခွဲထုတ် run ခြင်း" sectionRef="D.5.4" />** လိုအပ်ချက်အတွက် ခေတ်သစ် cloud-native လောကတွင် **<TermTooltip term="MicroVM (Firecracker / Kata Containers)" meaningMy="KVM hardware virtualization ကို သုံး၍ legacy device emulation များကို ဖြုတ်ထုတ်ထားပြီး milliseconds အတွင်း boot တက်နိုင်သော lightweight VM နည်းပညာ (AWS Lambda/Fargate ၏ Firecracker နှင့် OCI-compatible Kata Containers)" sectionRef="D.5.4" />** များ ပေါ်ပေါက်လာသည် (Chapter 10 တွင် အသေးစိတ် ထပ်မံလေ့လာရမည်)-
+
+- **AWS Firecracker:** Rust ဖြင့် ရေးထားသော minimal KVM VMM ဖြစ်ပြီး legacy BIOS/PCI/USB emulation များ ဖယ်ထုတ်ထား၍ ~125ms အတွင်း microVM စတင်နိုင်သည်။ AWS Lambda နှင့် Fargate တို့တွင် untrusted customer workloads များကို သီးခြား kernel ဖြင့် ခွဲထုတ်ရန် သုံးသည်။
+- **Kata Containers:** OCI container workflow (`podman`, `containerd`, Kubernetes `RuntimeClass`) အတိုင်း သုံးနိုင်သော်လည်း pod တစ်ခုချင်းစီကို ကိုယ်ပိုင် lightweight KVM microVM အတွင်း run ပေးသည်။
+
+#### Inline Check: Container သည် Host Kernel ကို မျှဝေသုံးနေကြောင်း သက်သေပြခြင်း
+
+```bash
+# Host kernel release ကို ကြည့်ခြင်း
+uname -r
+
+# Container အတွင်းမှ uname -r စစ်ကြည့်ခြင်း (Host နှင့် 100% တူညီနေမည်)
+podman run --rm alpine:3.21 uname -r
+```
+
+- `podman run --rm alpine:3.21 uname -r`: `--rm` သည် exit ပြီးသည်နှင့် container ကို အလိုအလျောက် ဖျက်ပေးသည်။ Alpine container image ထဲတွင် Debian/Ubuntu/Rocky userland ဘာပဲထည့်ထားပါစေ `uname -r` output သည် **host machine ၏ kernel version အတိအကျ** ဖြစ်နေမည် — container တွင် ကိုယ်ပိုင် kernel မပါကြောင်း တိုက်ရိုက်သက်သေဖြစ်သည်။
+
+**Expected Output:**
+
+```text
+5.14.0-503.el9.x86_64
+5.14.0-503.el9.x86_64
+```
+
+---
+
+### D.5.5 VM & Container Boundary Security & Pitfalls <SectionRef section="D.5.5" />
+
+VM များက isolation ပိုခိုင်မာသည်ဟု သိထားရုံဖြင့် production တွင် အလိုအလျောက် မလုံခြုံသေးပါ။ လက်တွေ့ဖြစ်ပွားလေ့ရှိသော architecture နှင့် host misconfiguration အမှား ၄ ခုသည် VM နှင့် container boundary နှစ်ခုလုံးကို တစ်ခဏအတွင်း ပျက်စီးစေနိုင်သည်။
+
+<Warning title="Security-by-Default: 4 Critical Virtualization & Multitenancy Pitfalls">
+1. **Shared-Kernel Hard Multitenancy Trap:** Customer A နှင့် Customer B ၏ untrusted code (သို့မဟုတ် arbitrary plugin / CI build jobs) ကို သာမန် Linux containers များအဖြစ် host kernel တစ်ခုတည်းပေါ်တွင် အတူတူ run ထားပါက kernel zero-day CVE တစ်ခု (ဥပမာ Dirty Pipe / netfilter bug) ဖြင့် attacker သည် container မှ ဖောက်ထွက်ပြီး အခြား tenant အားလုံး၏ secrets များကို ခိုးယူနိုင်သည်။
+2. **Exposed `/dev/kvm` or Over-Permissive `kvm`/`libvirt` Access:** `/dev/kvm` ကို `chmod 666` လုပ်ထားခြင်း သို့မဟုတ် untrusted container ထဲသို့ `--device /dev/kvm` mount ပေးခြင်းသည် attacker ကို host kernel ၏ KVM ioctl attack surface နှင့် virtualization subsystem ဆီ တိုက်ရိုက်ဝင်ရောက်ခွင့် ပေးလိုက်ခြင်းဖြစ်သည်။ ထို့အပြင် host ပေါ်ရှိ `libvirt` group membership သည် root-equivalent privilege ဖြစ်သည်။
+3. **Disabling CPU Side-Channel Mitigations (`mitigations=off`):** Benchmark speed 5–15% မြန်ချင်၍ GRUB kernel boot command line တွင် `mitigations=off` ထည့်ထားပါက Spectre, Meltdown, L1TF, MDS စသော cross-tenant CPU side-channel ကာကွယ်မှုအားလုံး ပိတ်သွားပြီး multi-tenant VM/container host တွင် memory data ပေါက်ကြားနိုင်သည်။
+4. **Unhardened Hypervisor / QEMU as Root without sVirt:** QEMU/KVM VM process များကို SELinux sVirt confinement (`svirt_t`) မပါဘဲ root အဖြစ် run ထားပါက guest-to-QEMU escape ဖြစ်ချိန် host တစ်ခုလုံးကို ချက်ချင်း ထိန်းချုပ်ခံရနိုင်သည်။
+</Warning>
+
+#### Secure Defaults & Hardening Verification (Inline Commands)
+
+Rocky Linux 9/10 host ပေါ်တွင် virtualization boundary နှင့် CPU side-channel hardening ကို အောက်ပါ read-only audit commands များဖြင့် စစ်ဆေးအတည်ပြုနိုင်သည်-
+
+```bash
+# 1) Kernel boot cmdline တွင် mitigations=off မပါကြောင်း စစ်ဆေးခြင်း (မပါမှ SECURE)
+if grep -qw 'mitigations=off' /proc/cmdline; then
+  echo "ALERT: CPU mitigations disabled!"
+else
+  echo "OK: mitigations=off not present in /proc/cmdline"
+fi
+
+# 2) Linux kernel ၏ CPU side-channel vulnerability mitigation status စစ်ခြင်း
+grep -H . /sys/devices/system/cpu/vulnerabilities/spectre_v2 \
+          /sys/devices/system/cpu/vulnerabilities/meltdown 2>/dev/null
+
+# 3) /dev/kvm permissions စစ်ဆေးခြင်း (0660 root:kvm ဖြစ်ရမည် — world rw 0666 လုံးဝမဖြစ်ရ!)
+if [ -e /dev/kvm ]; then
+  stat -c '%a %U:%G %n' /dev/kvm
+fi
+
+# 4) Rocky Linux 9/10 SELinux (sVirt VM confinement + container MCS isolation) Enforcing စစ်ခြင်း
+getenforce
+```
+
+- `grep -qw 'mitigations=off' /proc/cmdline`: `-q` quiet, `-w` whole-word match ဖြင့် dangerous boot flag ပါဝင်မှု ရှိ/မရှိ စစ်သည်။
+- `/sys/devices/system/cpu/vulnerabilities/*`: Linux kernel က CPU hardware flaws တစ်ခုချင်းစီအတွက် `Not affected` သို့မဟုတ် `Mitigation: ...` အခြေအနေကို sysfs မှ တိုက်ရိုက်ပြသသည်။ (`Vulnerable` ဟု ပေါ်နေပါက kernel/microcode update သို့မဟုတ် boot flag ပြင်ရန် လိုအပ်သည်။)
+- `stat -c '%a %U:%G %n' /dev/kvm`: Octal permissions (`660`) နှင့် owner:group (`root:kvm`) ကို စစ်ဆေးသည်။
+- `getenforce`: Rocky Linux 9/10 တွင် SELinux `Enforcing` ဖြစ်နေမှ libvirt/KVM ၏ **sVirt** သည် VM တစ်လုံးစီကို သီးခြား MCS label (`svirt_t:s0:c123,c456`) ဖြင့် confine လုပ်ပေးနိုင်သည်။
+
+**Expected Output (Hardened Rocky Linux 9/10 Host):**
+
+```text
+OK: mitigations=off not present in /proc/cmdline
+/sys/devices/system/cpu/vulnerabilities/spectre_v2:Mitigation: Retpolines; IBPB: conditional; ...
+/sys/devices/system/cpu/vulnerabilities/meltdown:Not affected
+660 root:kvm /dev/kvm
+Enforcing
+```
+
+#### Negative Test (ကာကွယ်မှု အမှန်တကယ် အလုပ်လုပ်ကြောင်း စမ်းသပ်ခြင်း)
+
+Unprivileged user (သို့မဟုတ် `kvm` group ထဲ မပါသော non-root container/account) က `/dev/kvm` ကို ဖွင့်ကြည့်ပါက kernel DAC check က ချက်ချင်း ပိတ်ဆို့ (`Permission denied`) ပေးရမည်-
+
+```bash
+# Unprivileged user (kvm group ပြင်ပ) ဖြင့် /dev/kvm access စမ်းသပ်ခြင်း — FAIL ဖြစ်မှ လုံခြုံသည်!
+test ! -r /dev/kvm && test ! -w /dev/kvm && echo "NEGATIVE_TEST_PASS: /dev/kvm blocked for non-kvm user"
+```
+
+*(အကယ်၍ `Permission denied` မဖြစ်ဘဲ read/write ဝင်ရနေပါက `/dev/kvm` mode သည် `0666` ဖြစ်နေခြင်း သို့မဟုတ် လက်ရှိ user ကို `kvm` group ထဲ မလိုအပ်ဘဲ ထည့်ထားခြင်းဖြစ်၍ ချက်ချင်း ပြန်ပြင်ရမည်။)*
+
+---
+
+### D.5.6 Decision Guide: Containers vs VMs vs MicroVMs (What to Keep) <SectionRef section="D.5.6" />
+
+Production architecture ဆုံးဖြတ်ချိန်တွင် “VM အမြဲကောင်းတယ်” သို့မဟုတ် “Container အမြဲကောင်းတယ်” ဟူ၍ တစ်ဖက်သတ် မရွေးချယ်ဘဲ **threat model, kernel requirement, startup latency, နှင့် cost** အပေါ်မူတည်၍ ရွေးချယ်ရမည်-
+
+| စံနှုန်း (Criterion) | Standard Container (Podman / Docker) | MicroVM (Firecracker / Kata) | Full Virtual Machine (KVM / ESXi) |
+|---|---|---|---|
+| **Kernel Isolation** | Shared Host Linux Kernel (အားနည်း) | ကိုယ်ပိုင် Minimal Guest Kernel (ခိုင်မာ) | ကိုယ်ပိုင် Full Guest Kernel (ခိုင်မာ) |
+| **Attack Surface** | ကြီးမား (>20M LOC Linux kernel syscalls) | ကျဉ်းမြောင်း (minimal VMM + KVM) | ကျဉ်းမြောင်း (hypervisor + device model) |
+| **Startup Time** | Milliseconds (အလွန်မြန်) | ~100–300 ms (မြန်) | Seconds – Minutes (နှေး) |
+| **Different OS (e.g. Windows on Linux)** | မရပါ (Linux kernel ချင်းတူမှ) | Linux microVM အဓိက | ရသည် (Windows/BSD/any Linux kernel) |
+| **Best Production Use Case** | တစ်ဖွဲ့တည်း/ယုံကြည်ရသော microservices, rapid CI/CD, high density | Untrusted customer code, serverless (Fargate/Lambda), multi-tenant SaaS | Legacy OS apps, hard compliance isolation, KubeVirt enterprise migration |
+
+#### Module D.5 Summary (What to Keep)
+
+- **Core Difference:** Container များသည် host Linux kernel တစ်ခုတည်းကို namespaces + cgroups ဖြင့် မျှဝေသုံးပြီး VM တစ်လုံးစီတွင် ကိုယ်ပိုင် guest OS kernel ပါရှိသည်။
+- **Hardware & VMM Mechanics:** Modern virtualization (KVM, ESXi, Hyper-V, Firecracker) သည် Intel VT-x / AMD-V (`VMX root mode`, Ring -1) ကို အသုံးပြု၍ unmodified guest kernel များကို Ring 0 တွင် ထိရောက်စွာ run ပေးသည်။
+- **Why VM Isolation Is Stronger:** Hypervisor များသည် Linux kernel (>20M LOC) ထက် အဆပေါင်းများစွာ သေးငယ်ပြီး (~50k LOC in Xen) VM များကြား `/proc`, IPC, shared memory မျှဝေမှုမရှိသဖြင့် attack surface သိသိသာသာ ကျဉ်းမြောင်းသည်။
+- **Security-by-Default Rule:** Untrusted hard multitenancy အတွက် standard shared-kernel containers ကို လုံးဝအားမကိုးဘဲ VM သို့မဟုတ် Firecracker/Kata microVM boundary ကို သုံးပါ။ `/dev/kvm` ကို `0660 root:kvm` ထားပြီး `mitigations=off` ကို production host များတွင် ဘယ်တော့မှ မသုံးပါနှင့်။

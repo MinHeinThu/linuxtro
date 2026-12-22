@@ -1,1 +1,180 @@
-[]
+[
+  {
+    "id": "trace.d5.virt-detect",
+    "command": "systemd-detect-virt && uname -srm && grep -Eo '(vmx|svm|hypervisor)' /proc/cpuinfo",
+    "sectionRef": "D.5.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `systemd-detect-virt`, `uname -srm`, နှင့် `/proc/cpuinfo` flags စစ်ဆေးမှုများကို run ပြီး `host-virt-profile.txt` ဖိုင်ထဲသို့ စုစည်းရေးသားသည်။",
+        "whyMy": "Bare metal တွင် `systemd-detect-virt` က exit code `1` (`none`) ပြန်တတ်၍ `|| echo 'none'` ဖြင့် handle လုပ်မှ script မပြတ်တောက်ဘဲ profile အပြည့်ရမည်။",
+        "evidence": "FIRMWARE=UEFI / DETECTED_VIRT=kvm / VIRT_PROFILE_OK",
+        "verifyWith": "cat /var/tmp/lt_docker_d5_build/host-virt-profile.txt",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel သည် `/sys/firmware/efi` sysfs directory နှင့် CPUID instruction မှ ဖတ်ယူထားသော `/proc/cpuinfo` feature flags (`vmx`, `svm`, `hypervisor`) ကို user space ဆီ ထုတ်ပေးသည်။",
+        "whyMy": "x86 CPU သည် hypervisor အောက်တွင် run နေပါက `hypervisor` bit ဖွင့်ထားပြီး hardware virtualization support ရှိပါက Intel `vmx` သို့ AMD `svm` bit ကို ဖော်ပြသည်။",
+        "evidence": "KERNEL=Linux 5.14.0-... x86_64",
+        "verifyWith": "lscpu | grep -Ei 'Virtualization|Hypervisor'",
+        "beyondBook": false
+      },
+      {
+        "layer": "hardware",
+        "whatMy": "Physical boot တွင် BIOS/UEFI firmware သည် hardware များကို enumerate လုပ်ပြီး bootloader မှတစ်ဆင့် kernel (Ring 0) သို့မဟုတ် hypervisor (VMX root mode / Ring -1) ကို စတင်ပေးသည်။",
+        "whyMy": "လက်ရှိစက်သည် bare metal လား guest VM လား ကြိုသိထားမှသာ nested virtualization နှင့် isolation boundary ကို မှန်ကန်စွာ ဆုံးဖြတ်နိုင်မည်။",
+        "evidence": "CPU_VIRT_FLAGS=hypervisor (or vmx/svm on bare metal)",
+        "verifyWith": "systemd-detect-virt || echo none",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d5.kvm-boundary",
+    "command": "stat /dev/kvm && grep '^kvm' /proc/modules && create workloads.csv",
+    "sectionRef": "D.5.2",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "VFS သည် `/dev/kvm` character device node ရှိ/မရှိနှင့် permissions ကို `stat` ဖြင့် စစ်ဆေးပြီး `/proc/modules` မှ loaded KVM kernel modules များကို ဖတ်ယူသည်။",
+        "whyMy": "Linux KVM သည် kernel module (`kvm.ko` + `kvm_intel`/`kvm_amd`) load ဖြစ်ပြီး `/dev/kvm` device node ပေါ်လာမှသာ QEMU/Firecracker/Kata က hardware acceleration ကို သုံးနိုင်သည်။",
+        "evidence": "KVM_DEVICE=660:root:kvm (or absent on non-nested VM)",
+        "verifyWith": "ls -l /dev/kvm && lsmod | grep -E '^kvm'",
+        "beyondBook": false
+      },
+      {
+        "layer": "driver",
+        "whatMy": "`kvm` kernel driver သည် CPU VT-x/AMD-V hardware virtualization interface ကို `/dev/kvm` ioctl API အဖြစ် user-space VMM (`qemu-kvm`, Firecracker, Kata) များထံ ပံ့ပိုးပေးသည်။",
+        "whyMy": "KVM သည် Linux host kernel အတွင်း run ပြီး QEMU က virtual devices များ emulate လုပ်ပေးသဖြင့် Type 1 နှင့် Type 2 ကြားရှိ hybrid hypervisor architecture ဖြစ်သည်။",
+        "evidence": "kvm_amd / kvm_intel loaded into kernel",
+        "verifyWith": "grep -E '^kvm' /proc/modules",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`workloads.csv` တွင် internal microservice ကို `hardened-container`, untrusted tenant ကို `microvm-kata-firecracker`, legacy Windows ကို `full-vm-kvm` ဟု boundary ခွဲခြားမှတ်တမ်းတင်သည်။",
+        "whyMy": "Shared-kernel container သည် untrusted hard multitenancy သို့မဟုတ် non-Linux OS kernel လိုအပ်သော workload များအတွက် မသင့်တော်ဘဲ VM/microVM boundary လိုအပ်သည်။",
+        "evidence": "BOUNDARY_MATRIX_OK",
+        "verifyWith": "cat /var/tmp/lt_docker_d5_build/workloads.csv",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d5.cpu-mitigations",
+    "command": "grep -qw 'mitigations=off' /proc/cmdline && ls /sys/devices/system/cpu/vulnerabilities && chmod 0600 boundary-policy.conf",
+    "sectionRef": "D.5.5",
+    "steps": [
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel boot parameters (`/proc/cmdline`) တွင် `mitigations=off` မပါကြောင်းနှင့် `/sys/devices/system/cpu/vulnerabilities/` sysfs entries များကို စစ်ဆေးသည်။",
+        "whyMy": "CPU speculative execution flaws (Spectre/Meltdown/MDS) သည် VM နှင့် container memory boundary ကို side-channel ဖြင့် ကျော်ဖောက်နိုင်၍ mitigations ကို ဘယ်တော့မှ မပိတ်ရပါ။",
+        "evidence": "MIT_STATUS=ENFORCED",
+        "verifyWith": "grep -H . /sys/devices/system/cpu/vulnerabilities/spectre_v2",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`chmod 0600` သည် `fchmodat()` syscall ဖြင့် `boundary-policy.conf` ကို owner read/write သီးသန့်အဖြစ် တင်းကျပ်ပြီး negative test ဖြင့် insecure directives မပါကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "`/dev/kvm` ကို `0660 root:kvm` ထားခြင်းနှင့် untrusted container ထဲ `--device /dev/kvm` ပိတ်ခြင်းသည် hypervisor ioctl attack surface ကို ကာကွယ်ပေးသည်။",
+        "evidence": "POLICY_MODE=600 HARDENING_D5_OK",
+        "verifyWith": "stat -c '%a %n' /var/tmp/lt_docker_d5_build/boundary-policy.conf",
+        "beyondBook": false
+      },
+      {
+        "layer": "hardware",
+        "whatMy": "CPU microcode နှင့် kernel retpoline/IBPB/KPTI mitigations များ ပေါင်းစပ်၍ hardware speculative execution leak များကို တားဆီးပေးသည်။",
+        "whyMy": "Software isolation (namespaces သို့ hypervisor) တစ်ခုတည်း မလုံလောက်ဘဲ CPU microcode နှင့် kernel mitigations ပါ အမြဲ update ဖြစ်နေရမည်။",
+        "evidence": "Mitigation: Retpolines; IBPB: conditional",
+        "verifyWith": "grep -o 'mitigations=off' /proc/cmdline || echo MITIGATIONS_ENABLED",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d5.boundary-teardown",
+    "command": "/var/tmp/lt_docker_d5_build/verify-boundary.sh && rm -rf /var/tmp/lt_docker_d5_build",
+    "sectionRef": "D.5.6",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`verify-boundary.sh` (`set -euo pipefail`) သည် ယခင် step ၃ ခုမှ profile, workload matrix, နှင့် hardening policy အားလုံးကို အစဉ်လိုက် verify လုပ်သည်။",
+        "whyMy": "Fail-fast verification script ဖြင့် စစ်ဆေးခြင်းသည် manual drift နှင့် misconfigured isolation boundaries ကို deploy မတိုင်မီ ဖမ်းပေးနိုင်သည်။",
+        "evidence": "AUDIT_SCRIPT_PASS",
+        "verifyWith": "test ! -d /var/tmp/lt_docker_d5_build && echo CLEAN",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`rm -rf /var/tmp/lt_docker_d5_build` သည် isolated sandbox directory နှင့် ဖိုင်အားလုံးကို host ပေါ်၌ အမှိုက်မကျန်အောင် ရှင်းလင်းဖယ်ရှားသည်။",
+        "whyMy": "Lab artifacts များကို `/var/tmp/lt_docker_d5_*` အတွင်းသာ ထားပြီး အပြီးသတ် teardown လုပ်ခြင်းသည် host hygiene နှင့် safety rule ကို ထိန်းသိမ်းပေးသည်။",
+        "evidence": "VIRT_WORKFLOW_CLEANED",
+        "verifyWith": "ls -ld /var/tmp/lt_docker_d5_build 2>&1 || true",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d5.incident-multitenant",
+    "command": "Fix tenant-runtime.yaml (kata-microvm, no /dev/kvm), remove mitigations=off in boot-cmdline.conf, chmod 0660 devices/kvm.mock",
+    "sectionRef": "D.5.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`tenant-runtime.yaml` တွင် `untrusted-plugin-runner` ကို `standard-container` မှ `kata-microvm` သို့ ပြောင်းပြီး `exposeHostKvmDevice: false` ပိတ်လိုက်သည်။",
+        "whyMy": "Untrusted external code သည် shared host kernel ပေါ် run ပါက kernel CVE ဖြင့် cross-tenant breakout ဖြစ်နိုင်၍ microVM ၏ ကိုယ်ပိုင် guest kernel boundary လိုအပ်သည်။",
+        "evidence": "runtimeClass: kata-microvm / exposeHostKvmDevice: false",
+        "verifyWith": "cat /var/tmp/lt_docker_d5_inc1/config/tenant-runtime.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`boot-cmdline.conf` မှ `mitigations=off` ကို ဖယ်ရှားပြီး `spectre_v2=auto` ပြန်ထည့်ခြင်းဖြင့် CPU side-channel ကာကွယ်မှုများ ပြန်လည်အသက်ဝင်စေသည်။",
+        "whyMy": "Multitenant host ပေါ်တွင် `mitigations=off` သုံးခြင်းသည် Spectre/Meltdown တိုက်ခိုက်မှုများဖြင့် cross-VM/cross-container memory ဖတ်ယူခံရနိုင်သည့် အန္တရာယ်ရှိသည်။",
+        "evidence": "GRUB_CMDLINE_LINUX=\"crashkernel=1G-4G:192M spectre_v2=auto quiet\"",
+        "verifyWith": "cat /var/tmp/lt_docker_d5_inc1/config/boot-cmdline.conf",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`devices/kvm.mock` ကို `0666` မှ `0660` သို့ ပြင်လိုက်သဖြင့် `root` နှင့် `kvm` group အဖွဲ့ဝင်များသာ KVM device ကို ဖွင့်ခွင့်ရှိတော့သည်။",
+        "whyMy": "World-writable `/dev/kvm` (`0666`) သည် မည်သည့် unprivileged process မဆို host KVM subsystem ကို ခေါ်ဆိုနိုင်သည့် attack surface ဖွင့်ပေးသဖြင့် ချက်ချင်းပိတ်ရမည်။",
+        "evidence": "INCIDENT_D5_1_RESOLVED",
+        "verifyWith": "stat -c '%a %n' /var/tmp/lt_docker_d5_inc1/devices/kvm.mock",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.d5.incident-kubevirt",
+    "command": "Fix kubevirt-vm.env (baremetal-kvm-pool), checkout-api.env (hardened-container), vmm-policy.conf (qemu + enforcing) && preflight-check.sh",
+    "sectionRef": "D.5.3",
+    "steps": [
+      {
+        "layer": "hardware",
+        "whatMy": "`kubevirt-vm.env` ကို `vmx`/`svm` မပါသော cloud VM node (`standard-vm-node`) မှ `baremetal-kvm-pool` သို့ ပြောင်းရွှေ့သတ်မှတ်သည်။",
+        "whyMy": "KubeVirt သည် pod အတွင်း KVM hardware acceleration သုံး၍ run သဖြင့် nested virtualization မဖွင့်ထားသော cloud VM node ပေါ်တွင် hardware-accelerated VM run မရပါ။",
+        "evidence": "NODE_POOL=baremetal-kvm-pool",
+        "verifyWith": "cat /var/tmp/lt_docker_d5_inc2/specs/kubevirt-vm.env",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`checkout-api.env` ကို `heavy-full-vm` မှ `hardened-container` သို့ ပြောင်းခြင်းဖြင့် 500ms cold-start SLA နှင့် rapid CI/CD scaling လိုအပ်ချက်ကို ပြည့်မီစေသည်။",
+        "whyMy": "Full VM သည် BIOS/UEFI + guest kernel boot အဆင့်များကြောင့် စက္ကန့်ပေါင်းများစွာ ကြာပြီး internal trusted stateless microservice အတွက် container က အသင့်တော်ဆုံးဖြစ်သည်။",
+        "evidence": "ISOLATION_TIER=hardened-container",
+        "verifyWith": "cat /var/tmp/lt_docker_d5_inc2/specs/checkout-api.env",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`vmm-policy.conf` တွင် `QEMU_RUN_AS=qemu` နှင့် `SELINUX_SVIRT=enforcing` ဖွင့်လိုက်ပြီး `preflight-check.sh` ဖြင့် အားလုံး verify လုပ်သည်။",
+        "whyMy": "Non-root `qemu` user နှင့် SELinux sVirt confinement သည် VM/QEMU vulnerability ဖြစ်ပွားလျှင်ပင် host OS ဆီ ဖောက်ထွက်နိုင်မည့် blast radius ကို ကန့်သတ်ပေးသည်။",
+        "evidence": "PREFLIGHT_ALL_PASS / INCIDENT_D5_2_RESOLVED",
+        "verifyWith": "/var/tmp/lt_docker_d5_inc2/bin/preflight-check.sh",
+        "beyondBook": false
+      }
+    ]
+  }
+]
