@@ -1,0 +1,380 @@
+[
+  {
+    "id": "doc-d15-lab1",
+    "titleMy": "Part 1 (Guided Build): Image Runtime Profile Detector, Drift/Hardening Lint, Kill/Virtual-Patch Policy နှင့် Quarantine Evidence Pipeline တည်ဆောက်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် Platform Security Engineer ဖြစ်ပြီး `search:1.4` image အတွက် runtime protection pipeline ကို `/var/tmp/lt_docker_d15_build` sandbox ထဲ အဆင့်ဆင့် တည်ဆောက်ရမည်။ (1) image profile နှင့် event stream ကို နှိုင်းယှဉ်သော detector၊ (2) filesystem drift checker နှင့် insecure `docker run` ကို ပယ်ချသော hardening linter၊ (3) detection ကို KILL/AUDIT/ALLOW နှင့် CVE-2024-3094 virtual-patch (`security_mmap_file`) ဖြတ်ပေးသော Tetragon ပုံစံ policy evaluator၊ (4) network ဖြတ်-freeze-evidence hash အစဉ်လိုက် quarantine ဖြစ်ပြီး နောက်ဆုံးအဆင့်တွင် sandbox ကို သန့်ရှင်းစွာ ဖျက်မည်။ Step တစ်ခုချင်းစီ၏ ဖိုင်များသည် နောက်အဆင့်သို့ ဆက်သွားသည်။ Event များသည် simulated ဖြစ်ပြီး real eBPF sensor မလိုပါ။",
+    "sectionRefs": [
+      "D.15.1",
+      "D.15.2",
+      "D.15.4",
+      "D.15.5",
+      "D.15.6",
+      "D.15.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d15-lab1-s1",
+        "titleMy": "Step 1: Image Runtime Profile နှင့် Event Stream ကို နှိုင်းယှဉ်သော Detector တည်ဆောက်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d15_build && mkdir -m 0700 -p /var/tmp/lt_docker_d15_build && cd /var/tmp/lt_docker_d15_build && cat <<'EOF' > profile.json\n{\"image\":\"search:1.4\",\"user\":10001,\"exec_allow\":[\"/app/search\"],\"sensitive_files\":[\"/etc/shadow\",\"/etc/kubernetes/manifests\"],\"egress_allow\":[\"10.0.0.5:5432\"]}\nEOF\ncat <<'EOF' > events.jsonl\n{\"type\":\"exec\",\"path\":\"/app/search\",\"uid\":10001,\"tty\":0}\n{\"type\":\"exec\",\"path\":\"/bin/sh\",\"uid\":10001,\"tty\":1}\n{\"type\":\"exec\",\"path\":\"/tmp/x\",\"uid\":0,\"tty\":0}\n{\"type\":\"open_write\",\"path\":\"/etc/shadow\",\"uid\":0}\n{\"type\":\"connect\",\"dst\":\"203.0.113.9:3333\",\"uid\":0}\nEOF\necho SETUP_OK",
+        "command": "cd /var/tmp/lt_docker_d15_build && cat <<'PY' > rt-detect.py\nimport json\np = json.load(open(\"profile.json\"))\nalerts = []\nfor line in open(\"events.jsonl\"):\n    e = json.loads(line)\n    if e[\"type\"] == \"exec\":\n        if e[\"path\"] in (\"/bin/sh\", \"/bin/bash\") and e.get(\"tty\"):\n            alerts.append(\"SHELL_IN_CONTAINER\")\n        elif e[\"path\"] not in p[\"exec_allow\"]:\n            alerts.append(\"UNEXPECTED_EXEC\")\n        if e[\"uid\"] != p[\"user\"]:\n            alerts.append(\"UID_MISMATCH\")\n    elif e[\"type\"] == \"open_write\" and e[\"path\"] in p[\"sensitive_files\"]:\n        alerts.append(\"SENSITIVE_FILE_WRITE\")\n    elif e[\"type\"] == \"connect\" and e[\"dst\"] not in p[\"egress_allow\"]:\n        alerts.append(\"UNEXPECTED_EGRESS\")\norder = [\"SHELL_IN_CONTAINER\", \"UNEXPECTED_EXEC\", \"UID_MISMATCH\", \"SENSITIVE_FILE_WRITE\", \"UNEXPECTED_EGRESS\"]\nprint(\"ALERTS=\" + \",\".join(a for a in order if a in alerts))\nPY\npython3 rt-detect.py",
+        "verifyCommand": "test -f /var/tmp/lt_docker_d15_build/rt-detect.py && cd /var/tmp/lt_docker_d15_build && python3 rt-detect.py",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Lab သည် `/var/tmp/lt_docker_d15_*` sandbox ထဲတွင်သာ simulated event/file များဖြင့် run၍ real container, eBPF သို့မဟုတ် host ကို မထိပါ။",
+        "predictPromptMy": "`profile.json` သည် `/app/search` တစ်ခုသာ ခွင့်ပြုပြီး UID 10001 ဖြစ်သည်။ Events ထဲတွင် tty shell၊ `/tmp/x` root exec၊ `/etc/shadow` write နှင့် `203.0.113.9:3333` connect ပါလျှင် Alert အမျိုးအစား မည်မျှထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ALERTS=SHELL_IN_CONTAINER,UNEXPECTED_EXEC,UID_MISMATCH,SENSITIVE_FILE_WRITE,UNEXPECTED_EGRESS",
+            "hintMy": "Alert ၅ မျိုးလုံးကို မှန်ကန်သော အစဉ်ဖြင့် `ALERTS=` တွင် ထုတ်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ALERTS=SHELL_IN_CONTAINER,UNEXPECTED_EXEC,UID_MISMATCH,SENSITIVE_FILE_WRITE,UNEXPECTED_EGRESS;exitCode:0",
+          "failHintMy": "`rt-detect.py` ကို `/var/tmp/lt_docker_d15_build` ထဲ ဖန်တီးပြီး `python3 rt-detect.py` run ပါ။ Shell(tty)→`SHELL_IN_CONTAINER`, allow-list ပြင်ပ exec→`UNEXPECTED_EXEC`, UID≠10001→`UID_MISMATCH`, sensitive path write→`SENSITIVE_FILE_WRITE`, allow-list ပြင်ပ connect→`UNEXPECTED_EGRESS`။",
+          "passTraceMy": "Expected-behavior profile ကို event နှင့်တိုက်စစ်ခြင်းဖြင့် ပုံမှန်မဟုတ်သော အပြုအမူ ၅ မျိုးလုံးကို ဖမ်းမိပြီ။"
+        },
+        "traceId": "trace-d15-lab1-s1",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (profile-vs-event runtime detector, simulated syscall events)",
+        "beyondBook": false,
+        "stateCarryOverMy": "`profile.json`, `events.jsonl` နှင့် `rt-detect.py` ကို Step 3 policy evaluator က ဆက်သုံးမည်။"
+      },
+      {
+        "id": "doc-d15-lab1-s2",
+        "titleMy": "Step 2: Filesystem Drift Checker (`docker diff` ပုံစံ) နှင့် Insecure `docker run` ကို ပယ်ချသော Hardening Linter (Security Hardening)",
+        "setup": "test -d /var/tmp/lt_docker_d15_build && test -f /var/tmp/lt_docker_d15_build/profile.json && echo STEP2_READY",
+        "command": "cd /var/tmp/lt_docker_d15_build && rm -rf image_rootfs ctr_rootfs && mkdir -p image_rootfs/usr/bin image_rootfs/etc ctr_rootfs/usr/bin ctr_rootfs/etc \\\n && echo bin > image_rootfs/usr/bin/search && echo root:x:0 > image_rootfs/etc/passwd \\\n && cp image_rootfs/usr/bin/search ctr_rootfs/usr/bin/search && cp image_rootfs/etc/passwd ctr_rootfs/etc/passwd \\\n && echo miner > ctr_rootfs/usr/bin/dropper && echo \"evil:x:0\" >> ctr_rootfs/etc/passwd \\\n && cat <<'PY' > drift-check.py\nimport hashlib, pathlib\ndef snap(r):\n    root = pathlib.Path(r)\n    return {str(f.relative_to(root)): hashlib.sha256(f.read_bytes()).hexdigest() for f in root.rglob(\"*\") if f.is_file()}\na, b = snap(\"image_rootfs\"), snap(\"ctr_rootfs\")\nout = [\"A:\" + k for k in sorted(b) if k not in a] + [\"C:\" + k for k in sorted(a) if k in b and a[k] != b[k]]\nprint(\"DRIFT=\" + \",\".join(out))\nPY\npython3 drift-check.py\ncat <<'PY' > lint-run.py\nimport sys\nneed = [\"--read-only\", \"--cap-drop ALL\", \"--security-opt no-new-privileges:true\", \"--user 10001:10001\", \"noexec\"]\nbad = [\"--privileged\", \"docker.sock\", \"--cap-add\"]\nt = open(sys.argv[1]).read()\nmiss = [n for n in need if n not in t] + [b for b in bad if b in t]\nprint(\"LINT_FAIL\" if miss else \"LINT_PASS\")\nsys.exit(1 if miss else 0)\nPY\necho \"docker run -d --privileged -v /var/run/docker.sock:/var/run/docker.sock search:1.4\" > run-insecure.txt\necho \"docker run -d --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges:true --user 10001:10001 search:1.4\" > run-hardened.txt\npython3 lint-run.py run-insecure.txt && echo INSECURE_ACCEPTED || echo INSECURE_REJECTED\npython3 lint-run.py run-hardened.txt && echo HARDENED_OK",
+        "verifyCommand": "cd /var/tmp/lt_docker_d15_build && python3 drift-check.py && python3 lint-run.py run-hardened.txt && ! python3 lint-run.py run-insecure.txt",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Lab သည် `/var/tmp/lt_docker_d15_*` sandbox ထဲတွင်သာ simulated event/file များဖြင့် run၍ real container, eBPF သို့မဟုတ် host ကို မထိပါ။",
+        "predictPromptMy": "Image rootfs နှင့် container rootfs ကို hash နှင့်နှိုင်းယှဉ်လျှင် drift အဖြစ် ဘာတွေ့မည်နည်း။ `--privileged` + `docker.sock` ပါသော run command ကို linter က လက်ခံမလား၊ hardened command ကိုရော?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DRIFT=A:usr/bin/dropper,C:etc/passwd",
+            "hintMy": "Drift checker ကို ပြင်ပါ။"
+          },
+          {
+            "kind": "contains",
+            "value": "INSECURE_REJECTED",
+            "hintMy": "Insecure run ကို linter က ပယ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "HARDENED_OK",
+            "hintMy": "Hardened run ကို လက်ခံရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DRIFT=A:usr/bin/dropper,C:etc/passwd;contains:INSECURE_REJECTED;contains:HARDENED_OK;exitCode:0",
+          "failHintMy": "Drift script သည် hash ဖြင့် Added/Changed ကို သီးခြားပြရမည်။ `lint-run.py` သည် `--read-only`, `--cap-drop ALL`, `no-new-privileges`, `--user`, `noexec` မပါလျှင်သော်လည်းကောင်း `--privileged`/`docker.sock`/`--cap-add` ပါလျှင်သော်လည်းကောင်း `LINT_FAIL` နှင့် exit 1 ပေးရမည်။",
+          "passTraceMy": "Drift ကို နာမည်မဟုတ်ဘဲ hash ဖြင့် ဖော်ထုတ်နိုင်ပြီး insecure run command ကို negative test ဖြင့် ပိတ်ဆို့နိုင်ပြီ။"
+        },
+        "traceId": "trace-d15-lab1-s2",
+        "animation": {
+          "scene": "OverlayLayers2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (hash drift diff + run-flag hardening linter, no real container)",
+        "beyondBook": false,
+        "stateCarryOverMy": "Step 1 sandbox ထဲ `drift-check.py`, `lint-run.py`, `run-hardened.txt` ထပ်တိုးသည်။ Step 3 policy နှင့် Step 4 evidence ဖိုင်များ ဆက်ရေးမည်။"
+      },
+      {
+        "id": "doc-d15-lab1-s3",
+        "titleMy": "Step 3: KILL / AUDIT / ALLOW Enforcement Policy နှင့် CVE-2024-3094 Virtual Patching (`TracingPolicy` ပုံစံ) စမ်းသပ်ခြင်း",
+        "setup": "test -f /var/tmp/lt_docker_d15_build/profile.json && test -f /var/tmp/lt_docker_d15_build/events.jsonl && echo STEP3_READY",
+        "command": "cd /var/tmp/lt_docker_d15_build && cat <<'EOF' > policy.json\n{\"name\":\"search-runtime-policy\",\"mode\":\"enforce\",\"rules\":[\n {\"match\":\"exec_not_allowed\",\"action\":\"KILL\"},\n {\"match\":\"sensitive_write\",\"action\":\"KILL\"},\n {\"match\":\"egress_not_allowed\",\"action\":\"KILL\"},\n {\"match\":\"interactive_shell\",\"action\":\"AUDIT\"},\n {\"match\":\"vuln_mmap_lib\",\"binary\":\"/usr/sbin/sshd\",\"libs\":[\"liblzma.so.5.6.0\",\"liblzma.so.5.6.1\"],\"action\":\"POST_ALERT\"}]}\nEOF\ncat <<'PY' > policy-eval.py\nimport json, sys\np = json.load(open(\"profile.json\")); pol = json.load(open(\"policy.json\"))\nact = {r[\"match\"]: r[\"action\"] for r in pol[\"rules\"]}\nvrule = next(r for r in pol[\"rules\"] if r[\"match\"] == \"vuln_mmap_lib\")\nres = []\nfor line in open(sys.argv[1]):\n    e = json.loads(line)\n    if e[\"type\"] == \"mmap_file\" and e.get(\"binary\") == vrule[\"binary\"] and any(e[\"path\"].endswith(lib) for lib in vrule[\"libs\"]):\n        res.append(act[\"vuln_mmap_lib\"])\n    elif e[\"type\"] == \"exec\" and e[\"path\"] in (\"/bin/sh\", \"/bin/bash\") and e.get(\"tty\"):\n        res.append(act[\"interactive_shell\"])\n    elif e[\"type\"] == \"exec\" and e[\"path\"] not in p[\"exec_allow\"]:\n        res.append(act[\"exec_not_allowed\"])\n    elif e[\"type\"] == \"open_write\" and e[\"path\"] in p[\"sensitive_files\"]:\n        res.append(act[\"sensitive_write\"])\n    elif e[\"type\"] == \"connect\" and e[\"dst\"] not in p[\"egress_allow\"]:\n        res.append(act[\"egress_not_allowed\"])\n    else:\n        res.append(\"ALLOW\")\nprint(\"ACTIONS=\" + \",\".join(\"%s:%d\" % (a, res.count(a)) for a in (\"ALLOW\", \"AUDIT\", \"KILL\", \"POST_ALERT\")))\nPY\npython3 policy-eval.py events.jsonl\necho '{\"type\":\"mmap_file\",\"binary\":\"/usr/sbin/sshd\",\"path\":\"/usr/lib64/liblzma.so.5.6.0\"}' > vuln_mmap.jsonl\npython3 policy-eval.py vuln_mmap.jsonl | sed 's/^/VPATCH_/'\necho '{\"type\":\"exec\",\"path\":\"/app/search\",\"uid\":10001,\"tty\":0}' > benign.jsonl\npython3 policy-eval.py benign.jsonl | sed 's/^/BENIGN_/'\npython3 -c \"import json; json.load(open('policy.json')); print('POLICY_VALID')\"",
+        "verifyCommand": "cd /var/tmp/lt_docker_d15_build && python3 policy-eval.py events.jsonl && python3 policy-eval.py vuln_mmap.jsonl | sed 's/^/VPATCH_/' && python3 policy-eval.py benign.jsonl | sed 's/^/BENIGN_/'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Lab သည် `/var/tmp/lt_docker_d15_*` sandbox ထဲတွင်သာ simulated event/file များဖြင့် run၍ real container, eBPF သို့မဟုတ် host ကို မထိပါ။",
+        "predictPromptMy": "Step 1 ၏ events ၅ ခုကို policy ဖြင့်ဆုံးဖြတ်လျှင် ALLOW/AUDIT/KILL မည်မျှစီ ထွက်မည်နည်း။ `/usr/sbin/sshd` က `liblzma.so.5.6.0` ကို mmap လုပ်လျှင် `POST_ALERT` ထွက်မလား၊ ပုံမှန် `/app/search` ကိုရော မသတ်ဘဲ ALLOW ပေးမလား?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ACTIONS=ALLOW:1,AUDIT:1,KILL:3,POST_ALERT:0",
+            "hintMy": "Policy rule map ကို စစ်ပါ။"
+          },
+          {
+            "kind": "contains",
+            "value": "VPATCH_ACTIONS=ALLOW:0,AUDIT:0,KILL:0,POST_ALERT:1",
+            "hintMy": "CVE-2024-3094 mmap rule (`vuln_mmap_lib`) ကို စစ်ပါ။"
+          },
+          {
+            "kind": "contains",
+            "value": "BENIGN_ACTIONS=ALLOW:1,AUDIT:0,KILL:0,POST_ALERT:0",
+            "hintMy": "Benign event ကို မသတ်ရ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ACTIONS=ALLOW:1,AUDIT:1,KILL:3,POST_ALERT:0;contains:VPATCH_ACTIONS=ALLOW:0,AUDIT:0,KILL:0,POST_ALERT:1;contains:BENIGN_ACTIONS=ALLOW:1,AUDIT:0,KILL:0,POST_ALERT:0;contains:POLICY_VALID;exitCode:0",
+          "failHintMy": "Interactive shell→AUDIT၊ allow-list မဟုတ်သော exec/sensitive write/egress→KILL၊ `/usr/sbin/sshd` ၏ `liblzma.so.5.6.0`/`.1` mmap→POST_ALERT၊ ကျန်သည်→ALLOW ဟု `policy.json` တွင် ထည့်ပါ။",
+          "passTraceMy": "Policy သည် malicious ၃ ခုကို KILL၊ shell ကို AUDIT၊ CVE-2024-3094 library mmap ကို virtual-patch POST_ALERT၊ ပုံမှန် service ကို ALLOW လုပ်ပြီး false-positive မရှိကြောင်း အတည်ပြုပြီ။"
+        },
+        "traceId": "trace-d15-lab1-s3",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Tetragon-style action + CVE-2024-3094 security_mmap_file virtual-patch policy evaluator)",
+        "beyondBook": false,
+        "stateCarryOverMy": "`policy.json` + `policy-eval.py` ပြီးပြီ။ Step 4 တွင် KILL ဖြစ်သော container ကို quarantine/evidence လုပ်မည်။"
+      },
+      {
+        "id": "doc-d15-lab1-s4",
+        "titleMy": "Step 4: Quarantine အစဉ်လိုက် (Network ဖြတ် → Freeze → Evidence + SHA256) နှင့် Sandbox Teardown",
+        "setup": "test -f /var/tmp/lt_docker_d15_build/policy.json && echo STEP4_READY",
+        "command": "cd /var/tmp/lt_docker_d15_build && cat <<'PY' > quarantine.py\nimport hashlib, json, os, pathlib\nst = {\"state\": \"running\", \"networks\": [\"bridge\"], \"paused\": False, \"captured\": False}\ndef disconnect(): st[\"networks\"] = []\ndef pause():\n    assert not st[\"networks\"], \"network first\"\n    st[\"paused\"] = True; st[\"state\"] = \"paused\"\ndef capture():\n    if not st[\"paused\"]:\n        raise RuntimeError(\"freeze first\")\n    d = pathlib.Path(\"evidence\"); d.mkdir(mode=0o700, exist_ok=True)\n    (d / \"diff.txt\").write_text(\"A /usr/bin/dropper\\nC /etc/passwd\\n\")\n    (d / \"logs.txt\").write_text(\"miner started\\n\")\n    m = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(d.iterdir())}\n    (d / \"manifest.sha256.json\").write_text(json.dumps(m))\n    for f in d.iterdir(): os.chmod(f, 0o400)\n    st[\"captured\"] = True\ntry:\n    capture()\nexcept RuntimeError:\n    print(\"CAPTURE_BEFORE_FREEZE_REJECTED\")\ndisconnect(); pause(); capture()\njson.dump(st, open(\"container.json\", \"w\"))\nprint(\"QUARANTINE_ORDER_OK\")\nPY\npython3 quarantine.py\npython3 - <<'PY'\nimport hashlib, json, pathlib, stat\nd = pathlib.Path(\"evidence\"); m = json.loads((d / \"manifest.sha256.json\").read_text())\nassert all(hashlib.sha256((d / k).read_bytes()).hexdigest() == v for k, v in m.items())\nassert all(stat.S_IMODE(f.stat().st_mode) == 0o400 for f in d.iterdir())\nprint(\"EVIDENCE_SHA_OK\")\nPY\nchmod -R u+w /var/tmp/lt_docker_d15_build && rm -rf /var/tmp/lt_docker_d15_build && test ! -e /var/tmp/lt_docker_d15_build && echo TEARDOWN_CLEAN",
+        "verifyCommand": "test ! -e /var/tmp/lt_docker_d15_build && echo TEARDOWN_VERIFIED",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Lab သည် `/var/tmp/lt_docker_d15_*` sandbox ထဲတွင်သာ simulated event/file များဖြင့် run၍ real container, eBPF သို့မဟုတ် host ကို မထိပါ။",
+        "predictPromptMy": "Container မ freeze ခင် evidence capture ကို ကြိုးစားလျှင် ဘာဖြစ်မည်နည်း။ အစဉ်မှန်လုပ်ပြီးလျှင် evidence ဖိုင်များ၏ hash နှင့် permission ကို မည်သို့ ပြမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CAPTURE_BEFORE_FREEZE_REJECTED",
+            "hintMy": "Freeze မလုပ်ခင် capture ကို ပယ်ချရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "EVIDENCE_SHA_OK",
+            "hintMy": "Evidence hash ကိုက်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "Sandbox ကို ဖျက်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CAPTURE_BEFORE_FREEZE_REJECTED;contains:QUARANTINE_ORDER_OK;contains:EVIDENCE_SHA_OK;contains:TEARDOWN_CLEAN;exitCode:0",
+          "failHintMy": "`disconnect()` → `pause()` → `capture()` အစဉ်ကို `quarantine.py` တွင် ကျင့်သုံးပါ။ Evidence ဖိုင်များကို `0400` ထားပြီး manifest hash နှင့် ပြန်တိုက်စစ်ပါ။ နောက်ဆုံးတွင် `chmod -R u+w` ပြီး sandbox ကို ဖျက်ပါ။",
+          "passTraceMy": "Quarantine အစဉ်မှန်၍ evidence integrity အတည်ပြုပြီး sandbox သန့်ရှင်းစွာ ဖျက်ပြီ။"
+        },
+        "traceId": "trace-d15-lab1-s4",
+        "animation": {
+          "scene": "PermBits",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "chmod -R u+w /var/tmp/lt_docker_d15_build 2>/dev/null; rm -rf /var/tmp/lt_docker_d15_build"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (quarantine state machine + evidence hashing + clean teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d15-lab2",
+    "titleMy": "Part 2 (Incident #1): Privileged Container, docker.sock Mount, Writable Rootfs & Exec-able /tmp ပြဿနာများ ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D15-601:** Falco သည် `search` service ၏ container ထဲမှ shell နှင့် `/tmp/x` exec ကို alert ပေးခဲ့သည်။ Post-mortem တွင် `/var/tmp/lt_docker_d15_inc1/compose.yaml` ၌ အနည်းဆုံး ၄ ချက် ချို့ယွင်းနေသည်- container က privileged၊ host `docker.sock` ကို mount၊ rootfs ရေးလို့ရ၊ `/tmp` က exec လုပ်လို့ရ။ **Goal:** ထိုချို့ယွင်းချက်များကို ရှာဖွေပြီး `compose.yaml` ကို hardened runtime (non-root, read-only, cap_drop ALL, no-new-privileges, tmpfs noexec) သို့ ပြင်ပါ။ Reference fix ကို Challenge Mode တွင် ဖျောက်ထားသည်။ `verifyCommand` သည် read-only ဖြစ်သည်။",
+    "sectionRefs": [
+      "D.15.2",
+      "D.15.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d15-lab2-s1",
+        "titleMy": "Step 1 (Triage): `compose.yaml` ထဲ runtime ချို့ယွင်းချက်များ ရှာဖွေစာရင်းပြုစုခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d15_inc1 && mkdir -p /var/tmp/lt_docker_d15_inc1 && cat <<'EOF' > /var/tmp/lt_docker_d15_inc1/compose.yaml\nservices:\n  search:\n    image: registry.example.internal/search:1.4\n    privileged: true\n    user: \"0\"\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n    tmpfs:\n      - /tmp\nEOF\necho SETUP_OK",
+        "command": "python3 - <<'PY'\nt = open(\"/var/tmp/lt_docker_d15_inc1/compose.yaml\").read()\nf = []\nif \"privileged: true\" in t: f.append(\"PRIVILEGED_CONTAINER\")\nif \"docker.sock\" in t: f.append(\"DOCKER_SOCK_MOUNTED\")\nif \"read_only: true\" not in t: f.append(\"WRITABLE_ROOTFS\")\nif \"noexec\" not in t: f.append(\"TMP_EXEC_ALLOWED\")\nprint(\"INC1_TRIAGE=\" + \",\".join(f))\nPY",
+        "verifyCommand": "test -f /var/tmp/lt_docker_d15_inc1/compose.yaml && echo INC1_FILE_PRESENT",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Lab သည် `/var/tmp/lt_docker_d15_*` sandbox ထဲတွင်သာ simulated event/file များဖြင့် run၍ real container, eBPF သို့မဟုတ် host ကို မထိပါ။",
+        "predictPromptMy": "`compose.yaml` တွင် `privileged: true`, docker.sock volume, `read_only` မရှိခြင်းနှင့် `/tmp` noexec မပါခြင်းတို့ကြောင့် fault code မည်မျှ ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_TRIAGE=PRIVILEGED_CONTAINER,DOCKER_SOCK_MOUNTED,WRITABLE_ROOTFS,TMP_EXEC_ALLOWED",
+            "hintMy": "Fault ၄ ခုလုံးကို code အတိုင်းရေးထုတ်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_TRIAGE=PRIVILEGED_CONTAINER,DOCKER_SOCK_MOUNTED,WRITABLE_ROOTFS,TMP_EXEC_ALLOWED;exitCode:0",
+          "failHintMy": "`setup` ကို run ပြီး `compose.yaml` ကို ဖတ်၍ fault ၄ ခုလုံးကို စစ်ပါ။",
+          "passTraceMy": "Fault ၄ ခုလုံးကို ဖော်ထုတ်ပြီ။"
+        },
+        "traceId": "trace-d15-lab2-s1",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D15-601 insecure runtime config triage)",
+        "beyondBook": false,
+        "stateCarryOverMy": "Step 2 တွင် ထိုဖိုင်ကိုပင် ပြင်ပါမည်။"
+      },
+      {
+        "id": "doc-d15-lab2-s2",
+        "titleMy": "Step 2 (Remediate): Non-root, `read_only`, `cap_drop`, `no-new-privileges`, tmpfs `noexec` ဖြင့် Hardening ပြုလုပ်ခြင်း",
+        "setup": "test -f /var/tmp/lt_docker_d15_inc1/compose.yaml && echo INC1_READY",
+        "command": "cat <<'EOF' > /var/tmp/lt_docker_d15_inc1/compose.yaml\nservices:\n  search:\n    image: registry.example.internal/search:1.4\n    user: \"10001:10001\"\n    read_only: true\n    cap_drop: [ALL]\n    security_opt:\n      - no-new-privileges:true\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,size=16m\nEOF\necho FIX_APPLIED",
+        "verifyCommand": "python3 - <<'PY'\nt = open(\"/var/tmp/lt_docker_d15_inc1/compose.yaml\").read()\nbad = [x for x in (\"privileged: true\", \"docker.sock\", 'user: \"0\"') if x in t]\nneed = [x for x in (\"read_only: true\", \"noexec\", \"cap_drop: [ALL]\", \"no-new-privileges:true\", \"10001:10001\") if x not in t]\nassert not bad and not need, (bad, need)\nprint(\"INC1_RUNTIME_HARDENED_OK\")\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Lab သည် `/var/tmp/lt_docker_d15_*` sandbox ထဲတွင်သာ simulated event/file များဖြင့် run၍ real container, eBPF သို့မဟုတ် host ကို မထိပါ။",
+        "predictPromptMy": "ပြင်ပြီးလျှင် `verifyCommand` သည် privileged, docker.sock, root user မရှိကြောင်းနှင့် hardening ၅ ခုရှိကြောင်း အတည်ပြုမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_RUNTIME_HARDENED_OK",
+            "hintMy": "ကျန်နေသော fault ကို `verifyCommand` မှ assertion ဖြင့် ပြင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_RUNTIME_HARDENED_OK;exitCode:0",
+          "failHintMy": "`privileged`/`docker.sock`/`user: \"0\"` ကိုဖယ်၍ `user: \"10001:10001\"`, `read_only: true`, `cap_drop: [ALL]`, `security_opt: [no-new-privileges:true]`, `tmpfs: /tmp:rw,noexec,nosuid,size=16m` ထည့်ပါ။",
+          "passTraceMy": "Runtime attack surface ၄ ခုလုံးကို ပိတ်ပြီ။"
+        },
+        "traceId": "trace-d15-lab2-s2",
+        "animation": {
+          "scene": "PermBits",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d15_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D15-601 hardened remediation)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d15-lab3",
+    "titleMy": "Part 2 (Incident #2): Quarantine မပြည့်စုံမှု၊ Evidence Permission နှင့် Integrity Manifest မရှိမှု ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D15-602:** SOC က miner ကူးစက်ထားသော `search` container ကို quarantine လုပ်ခဲ့သော်လည်း Forensics အဖွဲ့က `/var/tmp/lt_docker_d15_inc2/` ကို စစ်ရာတွင် container သည် `bridge` နှင့် `backend` network နှစ်ခုလုံးတွင် ကပ်နေဆဲ၊ မ freeze ရသေး၊ evidence ဖိုင်များ `0644` world-readable ဖြစ်ပြီး hash manifest မရှိဘဲ ရှိနေသည်။ **Goal:** Quarantine state ကို ပြင်၍ network ဖြတ်၊ freeze လုပ်ပြီး evidence ကို `0400`/dir `0700` ထား၍ `sha256` manifest ဖန်တီးပါ။ Reference fix ကို Challenge Mode တွင် ဖျောက်ထားသည်။",
+    "sectionRefs": [
+      "D.15.6",
+      "D.15.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d15-lab3-s1",
+        "titleMy": "Step 1 (Triage): Quarantine နှင့် Evidence ချို့ယွင်းချက် ၄ ခု ရှာဖွေခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d15_inc2 && mkdir -p /var/tmp/lt_docker_d15_inc2/evidence && cd /var/tmp/lt_docker_d15_inc2 && echo '{\"state\":\"running\",\"paused\":false,\"networks\":[\"bridge\",\"backend\"]}' > container.json && echo \"A /usr/bin/dropper\" > evidence/diff.txt && echo \"miner started\" > evidence/logs.txt && chmod 0644 evidence/* && echo SETUP_OK",
+        "command": "python3 - <<'PY'\nimport json, os, stat\nb = \"/var/tmp/lt_docker_d15_inc2/\"\nc = json.load(open(b + \"container.json\")); f = []\nif c[\"networks\"]: f.append(\"NETWORK_STILL_ATTACHED\")\nif not c[\"paused\"]: f.append(\"NOT_FROZEN\")\nif any(stat.S_IMODE(os.stat(b + \"evidence/\" + n).st_mode) & 0o044 for n in os.listdir(b + \"evidence\")): f.append(\"EVIDENCE_WORLD_READABLE\")\nif not os.path.exists(b + \"evidence/manifest.sha256\"): f.append(\"NO_INTEGRITY_MANIFEST\")\nprint(\"INC2_TRIAGE=\" + \",\".join(f))\nPY",
+        "verifyCommand": "test -f /var/tmp/lt_docker_d15_inc2/container.json && echo INC2_FILE_PRESENT",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Lab သည် `/var/tmp/lt_docker_d15_*` sandbox ထဲတွင်သာ simulated event/file များဖြင့် run၍ real container, eBPF သို့မဟုတ် host ကို မထိပါ။",
+        "predictPromptMy": "Container သည် network နှစ်ခုတွင်ကပ်နေ၊ paused=false၊ evidence `0644`၊ manifest မရှိလျှင် fault code မည်မျှထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_TRIAGE=NETWORK_STILL_ATTACHED,NOT_FROZEN,EVIDENCE_WORLD_READABLE,NO_INTEGRITY_MANIFEST",
+            "hintMy": "Fault ၄ ခုလုံးကို ဖော်ထုတ်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_TRIAGE=NETWORK_STILL_ATTACHED,NOT_FROZEN,EVIDENCE_WORLD_READABLE,NO_INTEGRITY_MANIFEST;exitCode:0",
+          "failHintMy": "`container.json` နှင့် `evidence/` permission/manifest ကို စစ်ပါ။",
+          "passTraceMy": "Quarantine ချို့ယွင်းချက် ၄ ခုလုံး ဖော်ထုတ်ပြီ။"
+        },
+        "traceId": "trace-d15-lab3-s1",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D15-602 quarantine triage)",
+        "beyondBook": false,
+        "stateCarryOverMy": "Step 2 တွင် ထိုချို့ယွင်းချက်များကို ပြင်ပါမည်။"
+      },
+      {
+        "id": "doc-d15-lab3-s2",
+        "titleMy": "Step 2 (Remediate): Network ဖြတ်၊ Freeze၊ Evidence `0400` နှင့် SHA256 Manifest ဖန်တီးခြင်း",
+        "setup": "test -f /var/tmp/lt_docker_d15_inc2/container.json && test -d /var/tmp/lt_docker_d15_inc2/evidence && echo INC2_READY",
+        "command": "cd /var/tmp/lt_docker_d15_inc2 && echo '{\"state\":\"paused\",\"paused\":true,\"networks\":[]}' > container.json && (cd evidence && sha256sum diff.txt logs.txt > manifest.sha256) && chmod 0400 evidence/* && chmod 0700 evidence && echo FIX_APPLIED",
+        "verifyCommand": "cd /var/tmp/lt_docker_d15_inc2 && (cd evidence && sha256sum -c manifest.sha256) && python3 - <<'PY'\nimport json, os, stat\nc = json.load(open(\"container.json\"))\nassert c[\"paused\"] and not c[\"networks\"], c\nfiles = sorted(os.listdir(\"evidence\"))\nassert \"manifest.sha256\" in files and \"diff.txt\" in files and \"logs.txt\" in files, files\nfor n in files:\n    assert stat.S_IMODE(os.stat(\"evidence/\" + n).st_mode) == 0o400, n\nassert stat.S_IMODE(os.stat(\"evidence\").st_mode) == 0o700\nprint(\"INC2_QUARANTINE_OK\")\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` နှင့် `sha256sum` ပါပြီးသားဖြစ်သည်။ Lab သည် `/var/tmp/lt_docker_d15_*` sandbox ထဲတွင်သာ simulated event/file များဖြင့် run၍ real container, eBPF သို့မဟုတ် host ကို မထိပါ။",
+        "predictPromptMy": "ပြင်ပြီးလျှင် container သည် paused/network မရှိ၊ evidence `0400` (dir `0700`)၊ `sha256sum -c` အားလုံး OK ဖြစ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_QUARANTINE_OK",
+            "hintMy": "ကျန်နေသော fault ကို `verifyCommand` assertion ဖြင့် ပြင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_QUARANTINE_OK;exitCode:0",
+          "failHintMy": "`container.json` ကို `paused:true`, `networks:[]` ပြင်ပါ။ `evidence/` အတွင်း `(cd evidence && sha256sum diff.txt logs.txt > manifest.sha256)` ပြီး `chmod 0400 evidence/*` နှင့် `chmod 0700 evidence` လုပ်ပါ။",
+          "passTraceMy": "Quarantine စနစ်ကျပြီး evidence integrity ကာကွယ်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d15-lab3-s2",
+        "animation": {
+          "scene": "PermBits",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "chmod -R u+w /var/tmp/lt_docker_d15_inc2 2>/dev/null; rm -rf /var/tmp/lt_docker_d15_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D15-602 quarantine and evidence hardening)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

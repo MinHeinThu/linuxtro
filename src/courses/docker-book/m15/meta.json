@@ -1,0 +1,49 @@
+{
+  "id": "doc-m15",
+  "code": "D.15",
+  "level": "Advanced",
+  "titleEn": "Container Runtime Protection",
+  "titleMy": "Container Runtime Security, eBPF Detection နှင့် Quarantine",
+  "summaryMy": "Container run နေစဉ် compromise ကို ထောက်လှမ်းကာကွယ်ရန် image-based runtime profile (network/executable/file/user)၊ drift prevention (`--read-only`, `docker diff`, fileless execution)၊ runtime tech options (`LD_PRELOAD`/`ptrace`/LSM vs eBPF CO-RE)၊ Falco/Tetragon/Tracee/Inspektor Gadget၊ CVE virtual patching (`CVE-2024-3094`) နှင့် network ဖြတ်-freeze-evidence quarantine အစဉ်ကို *Container Security* Chapter 15 အတိုင်း လေ့လာမည်။",
+  "deepDiveMy": [
+    "**Image Runtime Policies & Drift (15.1):** Microservice တစ်ခုသည် အလုပ်တစ်ခုတည်းလုပ်၍ network traffic, executables, file access (`opensnoop` ၏ ancillary library files vs sensitive watchlists), user/group ID ၄ ဖက်စလုံးအတွက် expected profile သတ်မှတ်နိုင်သည်။ Scan hash ဖြင့် drift prevention နှင့် fileless (`memfd_create`) execution ဖမ်းခြင်း၊ `--read-only` + tmpfs `noexec` နှင့် `docker diff` တို့ကို သုံးသည်။",
+    "**Runtime Tech Options & eBPF CO-RE (15.2):** `LD_PRELOAD` သည် static Go/Rust binary ကို မမြင်၊ `ptrace` သည် overhead များ၍ `CAP_SYS_PTRACE`/Yama ကန့်သတ်ချက်ရှိ၊ Seccomp/LSM သည် static ဖြစ်၍ K8s observability context မပါ။ Shared kernel ပေါ်ရှိ verifier-backed eBPF CO-RE (`modern_ebpf`, Tetragon) သည် legacy kernel module ကို အစားထိုးပြီး sidecar မလိုဘဲ container အားလုံးကို မြင်နိုင်သည်။",
+    "**Falco, Tetragon, Tracee & Inspektor Gadget (15.3):** Falco သည် user-space rule evaluation (alert-first)၊ Tetragon သည် in-kernel filtering + LSM API + synchronous `Sigkill` enforcement + process ancestry ပေးသည်။ Tracee သည် detection/forensic logging၊ Inspektor Gadget သည် live K8s debugging နှင့် baseline profiling အတွက် သုံးသည်။",
+    "**Prevention vs Alerting & Virtual Patching (15.4, 15.5):** Synchronous enforcement သည် exfiltration window ပိတ်သော်လည်း crash-loop/false-positive trade-off ကို ချိန်ဆရမည် (`audit → alert → enforce`)။ Dynamic eBPF policy ဖြင့် `CVE-2024-3094` (`sshd` + `liblzma` `security_mmap_file`) ကဲ့သို့ virtual patching ကို ချက်ချင်း rollout နိုင်သည်။",
+    "**Quarantine & Forensics (15.4):** Docker/Podman တွင် `network disconnect` → `pause` → `diff/logs/inspect/export` + volume snapshot → `sha256sum` + `0400` အစဉ်ဖြင့် containment လုပ်ပြီးမှ ဖျက်ပါ။ Kubernetes တွင် deny-all quarantine label, `kubectl debug`, Kubelet Checkpoint API, node taint ၄ နည်း ပေါင်းသုံးပါ။"
+  ],
+  "commands": [
+    {
+      "cmd": "docker run -d --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges:true --user 10001:10001 <image>",
+      "noteMy": "Immutable rootfs + noexec tmpfs + non-root ဖြင့် drift ကို ကာကွယ်သည်"
+    },
+    {
+      "cmd": "docker diff <container>",
+      "noteMy": "Image မှ filesystem drift (A/C/D) ကို ပြသည်၊ production တွင် ဗလာဖြစ်သင့်"
+    },
+    {
+      "cmd": "cat /proc/sys/kernel/yama/ptrace_scope && ls -la /sys/kernel/btf/vmlinux",
+      "noteMy": "Yama ptrace ကန့်သတ်ချက်နှင့် eBPF CO-RE BTF support ရှိမရှိ စစ်သည်"
+    },
+    {
+      "cmd": "sudo /usr/share/bcc/tools/execsnoop -T",
+      "noteMy": "eBPF ဖြင့် host-wide execve chain ကို timestamp နှင့်ကြည့်သည်"
+    },
+    {
+      "cmd": "docker network disconnect bridge <container> && docker pause <container>",
+      "noteMy": "Quarantine ၏ ပထမ ၂ အဆင့် (network ဖြတ်၊ cgroup freezer ဖြင့် freeze)"
+    },
+    {
+      "cmd": "docker export <container> -o evidence.tar && sha256sum evidence.tar && chmod 0400 evidence.tar",
+      "noteMy": "Forensic filesystem snapshot၊ integrity hash နှင့် tamper-resistant permission"
+    }
+  ],
+  "beyondMy": "Security Evidence Contract (D.15): Production container တိုင်းကို non-root, `--read-only`, `--cap-drop ALL`, `no-new-privileges`, tmpfs `noexec` ဖြင့် run ပါ။ `LD_PRELOAD`/legacy kernel module အစား eBPF CO-RE (Falco `modern_ebpf` / Tetragon) ကို least privilege (`CAP_BPF`, `CAP_PERFMON`, `CAP_SYS_RESOURCE`) ဖြင့် deploy ၍ policy ကို `audit → alert → enforce` တိုးမြှင့်ပါ။ Incident တွင် network ဖြတ် → freeze → evidence (volumes ပါ) → `sha256sum` + `0400` အစဉ်ကို လိုက်နာပြီး sensor dropped-event metric များကို စောင့်ကြည့်ပါ။",
+  "keyPointsMy": [
+    "Image တစ်ခုချင်းစီအတွက် network, executable, file, user ၄ ဖက် runtime profile သတ်မှတ်ပြီး startup vs steady-state ကို ခွဲခြားပါ။",
+    "`--read-only` + tmpfs `noexec` + `--cap-drop ALL` + `no-new-privileges` + `docker diff` သည် drift prevention ၏ အခြေခံဖြစ်သည်။",
+    "`LD_PRELOAD` (static blind), `ptrace` (high overhead), kernel module (crash risk) အစား verifier ပါသော eBPF CO-RE ကို သုံးပါ။",
+    "Falco = user-space detection/alert၊ Tetragon = in-kernel filtering + synchronous `Sigkill` enforcement + dynamic CVE virtual patching (`CVE-2024-3094`)။",
+    "Quarantine အစဉ်: network ဖြတ် → `pause` → diff/logs/export (+ volumes) → sha256 + `0400` → ထို့နောက်မှ ဖျက်ပါ (K8s: deny-all label, `kubectl debug`, Checkpoint API, node taint)။"
+  ]
+}

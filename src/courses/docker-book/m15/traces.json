@@ -1,0 +1,218 @@
+[
+  {
+    "id": "trace-d15-lab1-s1",
+    "command": "python3 rt-detect.py (profile vs syscall events)",
+    "sectionRef": "D.15.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `rt-detect.py` ကို စတင်ပြီး `profile.json` နှင့် `events.jsonl` ကို ဖွင့်သည်။",
+        "whyMy": "Runtime detector သည် 'ခွင့်ပြုထားသော အပြုအမူ' နှင့် 'တကယ်ဖြစ်သည့် event' နှစ်ခုကို နှိုင်းယှဉ်ရသဖြင့် profile နှင့် event stream ကို ဦးစွာ load ရသည်။",
+        "evidence": "profile.json + events.jsonl",
+        "verifyWith": "ls -la /var/tmp/lt_docker_d15_build",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "Event တစ်ခုချင်းသည် `execve`, `openat`(write), `connect` syscall တစ်ခုကို ကိုယ်စားပြုသည်။",
+        "whyMy": "eBPF sensor များက kernel ၏ syscall/LSM hook တွင် ဤ event များကို ဖမ်းပြီး container identity ပါအောင် enrich လုပ်သည်။",
+        "evidence": "execve /bin/sh tty=1",
+        "verifyWith": "cat /var/tmp/lt_docker_d15_build/events.jsonl",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Profile နှင့်မကိုက်သော event ၅ မျိုးကို alert အဖြစ် သတ်မှတ်သည်။",
+        "whyMy": "Container များသည် kernel တစ်ခုတည်းကို မျှဝေသဖြင့် kernel နေရာတစ်ခုတည်းမှ workload အားလုံးကို စောင့်ကြည့်နိုင်သည်။",
+        "evidence": "ALERTS=SHELL_IN_CONTAINER,UNEXPECTED_EXEC,UID_MISMATCH,SENSITIVE_FILE_WRITE,UNEXPECTED_EGRESS",
+        "verifyWith": "python3 /var/tmp/lt_docker_d15_build/rt-detect.py",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d15-lab1-s2",
+    "command": "python3 drift-check.py; python3 lint-run.py (drift + hardening)",
+    "sectionRef": "D.15.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Drift checker နှင့် run-flag linter ကို Shell မှ စတင်သည်။",
+        "whyMy": "Detection (drift) နှင့် prevention (hardening) ကို တစ်ပြိုင်နက် လေ့ကျင့်ရန်ဖြစ်သည်။",
+        "evidence": "drift-check.py + lint-run.py",
+        "verifyWith": "ls /var/tmp/lt_docker_d15_build",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`image_rootfs` နှင့် `ctr_rootfs` ဖိုင်များကို VFS ဖြင့် ဖတ်ပြီး sha256 hash နှိုင်းယှဉ်သည်။",
+        "whyMy": "Image layer သည် immutable ဖြစ်သဖြင့် hash မတူသော ဖိုင်သည် run time တွင် ပြောင်းလဲ (drift) ခဲ့သည်ဟု သက်သေပြသည်။",
+        "evidence": "DRIFT=A:usr/bin/dropper,C:etc/passwd",
+        "verifyWith": "cd /var/tmp/lt_docker_d15_build && python3 drift-check.py",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`--read-only`, `noexec`, `--cap-drop ALL`, `no-new-privileges` တို့သည် kernel mount flag နှင့် capability/NNP bit ဖြစ်လာသည်။",
+        "whyMy": "Linter ပယ်ချသော `--privileged` နှင့် `docker.sock` သည် kernel ၏ isolation ကို ဖျက်သဖြင့် hardening ၏ အဓိက target ဖြစ်သည်။",
+        "evidence": "INSECURE_REJECTED / HARDENED_OK",
+        "verifyWith": "python3 /var/tmp/lt_docker_d15_build/lint-run.py /var/tmp/lt_docker_d15_build/run-hardened.txt",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d15-lab1-s3",
+    "command": "python3 policy-eval.py (KILL/AUDIT/ALLOW + CVE-2024-3094 Virtual Patch)",
+    "sectionRef": "D.15.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Policy file ကို ဖန်တီးပြီး evaluator ကို event stream, CVE mmap event နှင့် benign event များနှင့် run သည်။",
+        "whyMy": "Tetragon `TracingPolicy` ၏ rule → action mapping နှင့် dynamic CVE virtual patching ကို လက်တွေ့စမ်းသပ်ခြင်းဖြစ်သည်။",
+        "evidence": "policy.json + vuln_mmap.jsonl",
+        "verifyWith": "cat /var/tmp/lt_docker_d15_build/policy.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "Event တစ်ခုချင်းကို `exec_not_allowed`, `sensitive_write`, `egress_not_allowed`, `interactive_shell` နှင့် `security_mmap_file` (`sshd` + `liblzma`) rule များနှင့် တိုက်သည်။",
+        "whyMy": "In-kernel selector သည် binary နှင့် filename ကို kernel ထဲတွင် အရင်စစ်ထုတ်၍ user-space overhead အလွန်နည်းသည်။",
+        "evidence": "ACTIONS=ALLOW:1,AUDIT:1,KILL:3,POST_ALERT:0 / VPATCH_ACTIONS=...POST_ALERT:1",
+        "verifyWith": "cd /var/tmp/lt_docker_d15_build && python3 policy-eval.py vuln_mmap.jsonl",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "KILL action သည် `Sigkill` ကို kernel မှ synchronous ပေးခြင်းနှင့် ညီမျှသည်။ Benign event သည် KILL မရှိပါ။",
+        "whyMy": "Enforcement ကို false-positive မရှိကြောင်း benign traffic ဖြင့် စမ်းပြီးမှ production တွင် enforce ပြုလုပ်သင့်သည်။",
+        "evidence": "BENIGN_ACTIONS=ALLOW:1,AUDIT:0,KILL:0,POST_ALERT:0",
+        "verifyWith": "cd /var/tmp/lt_docker_d15_build && python3 policy-eval.py benign.jsonl",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d15-lab1-s4",
+    "command": "python3 quarantine.py (network → freeze → evidence)",
+    "sectionRef": "D.15.6",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`quarantine.py` သည် container state machine ကို အစဉ်လိုက် run ပြီး freeze မတိုင်မီ capture ကို ပယ်ချသည်။",
+        "whyMy": "Quarantine သည် အစဉ်အရေးကြီးသည်- network ဖြတ်၊ freeze၊ ထို့နောက်မှ evidence။",
+        "evidence": "CAPTURE_BEFORE_FREEZE_REJECTED",
+        "verifyWith": "ls /var/tmp/lt_docker_d15_build",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "`network disconnect` နှင့်ညီမျှသော `networks=[]` အဆင့်ကို ပထမဆုံးလုပ်သည်။",
+        "whyMy": "Lateral movement နှင့် exfiltration ကို ချက်ချင်းရပ်ရန် ဖြစ်သည်။",
+        "evidence": "QUARANTINE_ORDER_OK",
+        "verifyWith": "test ! -e /var/tmp/lt_docker_d15_build && echo TEARDOWN_VERIFIED",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Evidence ဖိုင်များကို `0400` ဖြင့်ရေးပြီး manifest sha256 နှင့် ပြန်တိုက်စစ်ပြီးမှ sandbox teardown လုပ်သည်။",
+        "whyMy": "Chain-of-custody အတွက် evidence ကို ပြင်ဆင်ခွင့်မပေးဘဲ integrity ကိုသက်သေပြရသည်။",
+        "evidence": "EVIDENCE_SHA_OK + TEARDOWN_CLEAN",
+        "verifyWith": "test ! -e /var/tmp/lt_docker_d15_build && echo TEARDOWN_VERIFIED",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d15-lab2-s1",
+    "command": "python3 (compose.yaml insecure runtime triage)",
+    "sectionRef": "D.15.8",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Triage script သည် `compose.yaml` ကို ဖတ်သည်။",
+        "whyMy": "Incident တွင် config မှ risk ကို အမြန်ရှာဖွေရသည်။",
+        "evidence": "compose.yaml",
+        "verifyWith": "cat /var/tmp/lt_docker_d15_inc1/compose.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`privileged: true` နှင့် `docker.sock` mount သည် container boundary ကို kernel/daemon အဆင့်တွင် ဖျက်သည်။",
+        "whyMy": "Privileged container သည် host device နှင့် capability အားလုံးရပြီး docker.sock သည် host root နှင့်ညီသည်။",
+        "evidence": "INC1_TRIAGE=PRIVILEGED_CONTAINER,DOCKER_SOCK_MOUNTED,WRITABLE_ROOTFS,TMP_EXEC_ALLOWED",
+        "verifyWith": "grep -c privileged /var/tmp/lt_docker_d15_inc1/compose.yaml",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d15-lab2-s2",
+    "command": "compose.yaml hardening + verify",
+    "sectionRef": "D.15.8",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Hardened compose.yaml ကို ရေးပြီး verify assertion ကို run သည်။",
+        "whyMy": "Remediation ပြီးကြောင်းကို state-based assertion ဖြင့် သက်သေပြရသည်။",
+        "evidence": "compose.yaml",
+        "verifyWith": "cat /var/tmp/lt_docker_d15_inc1/compose.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`read_only: true` နှင့် tmpfs `noexec` သည် mount option ဖြစ်လာပြီး ဖိုင်ရေး/exec ကို VFS တွင် ပိတ်သည်။",
+        "whyMy": "Writable rootfs မရှိလျှင် dropper binary ချနိုင်မည်မဟုတ်၊ noexec ကြောင့် /tmp မှ run မရ။",
+        "evidence": "INC1_RUNTIME_HARDENED_OK",
+        "verifyWith": "python3 -c \"print(open('/var/tmp/lt_docker_d15_inc1/compose.yaml').read())\"",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d15-lab3-s1",
+    "command": "python3 (quarantine evidence triage)",
+    "sectionRef": "D.15.6",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Triage script သည် `container.json` နှင့် evidence permission ကို စစ်သည်။",
+        "whyMy": "Forensics မစမီ containment နှင့် evidence ကာကွယ်မှုအခြေအနေကို သိရမည်။",
+        "evidence": "container.json",
+        "verifyWith": "cat /var/tmp/lt_docker_d15_inc2/container.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Container သည် network ၂ ခုတွင် ကပ်နေဆဲဖြစ်၍ attacker က lateral movement လုပ်နိုင်သေးသည်။",
+        "whyMy": "Quarantine ၏ ပထမအဆင့်မှာ network ဖြတ်ခြင်းဖြစ်သည်။",
+        "evidence": "INC2_TRIAGE=NETWORK_STILL_ATTACHED,NOT_FROZEN,EVIDENCE_WORLD_READABLE,NO_INTEGRITY_MANIFEST",
+        "verifyWith": "ls -l /var/tmp/lt_docker_d15_inc2/evidence",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d15-lab3-s2",
+    "command": "sha256sum + chmod (evidence hardening)",
+    "sectionRef": "D.15.6",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Container state ပြင်၊ `evidence/` အတွင်း relative `manifest.sha256` ဖန်တီး၊ chmod လုပ်သည်။",
+        "whyMy": "Evidence integrity နှင့် confidentiality ကို အတူတကွ ကာကွယ်ရန်။",
+        "evidence": "manifest.sha256",
+        "verifyWith": "ls -l /var/tmp/lt_docker_d15_inc2/evidence",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "ဖိုင်များ `0400`၊ directory `0700` နှင့် `sha256sum -c` အားလုံး OK။",
+        "whyMy": "Attacker/အခြား user များက evidence ကို မဖတ်/မပြင်နိုင်ကြောင်း VFS permission နှင့် hash ဖြင့် သက်သေပြသည်။",
+        "evidence": "INC2_QUARANTINE_OK",
+        "verifyWith": "cd /var/tmp/lt_docker_d15_inc2/evidence && sha256sum -c manifest.sha256",
+        "beyondBook": false
+      }
+    ]
+  }
+]
