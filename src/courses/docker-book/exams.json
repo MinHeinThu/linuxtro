@@ -1,235 +1,448 @@
 [
   {
-    "durationMinutes": 50,
-    "passPercent": 70,
-    "targetDistro": "Disposable Linux VM with Docker Engine 27+",
     "id": "docker-pex-01",
     "code": "DOCKER-PEX-01",
     "courseId": "docker",
-    "titleMy": "ကျိုးနေသော Multi-Stage Build နှင့် Root Container",
-    "titleEn": "Broken multi-stage build & root container",
-    "overviewMy": "Multi-stage Dockerfile ကို build အောင်မြင်စေပြီး image ကို non-root user ဖြင့် run စေပါ။",
-    "brokenStateMy": "`Dockerfile` သည် `go.mod` ကို copy မလုပ်သဖြင့် build ပျက်နေပြီး final stage တွင် `USER` မသတ်မှတ်ထားသဖြင့် root ဖြင့် run ဖြစ်နေသည်။",
-    "setupCmd": "mkdir -p /var/tmp/lt_docker_pex01 && cd /var/tmp/lt_docker_pex01 && rm -rf app && mkdir app && cd app && printf 'package main\\n\\nimport \"fmt\"\\n\\nfunc main() { fmt.Println(\"ok\") }\\n' > main.go && printf 'module example.com/app\\n\\ngo 1.24\\n' > go.mod && printf 'FROM golang:1.24 AS build\\nWORKDIR /src\\nCOPY main.go .\\nRUN go build -o /out/app .\\n\\nFROM gcr.io/distroless/static-debian12\\nCOPY --from=build /out/app /app\\nENTRYPOINT [\"/app\"]\\n' > Dockerfile",
+    "level": "Beginner",
+    "chapterRefs": ["D.0", "D.1", "D.2", "D.3", "D.4", "D.5"],
+    "roleTags": ["linux-sysadmin", "devops", "cloud", "sre"],
+    "durationMinutes": 50,
+    "passPercent": 70,
+    "targetDistro": "Rocky Linux 9/10 (Rootless Podman / Docker Engine)",
+    "titleMy": "Container Isolation Fundamentals: Capabilities, Cgroups v2 & OCI Namespaces",
+    "titleEn": "Container Isolation Fundamentals: Capabilities, Cgroups v2 & OCI Namespaces",
+    "overviewMy": "Performance-based beginner exam covering host-safe container launch baselines, Linux capability dropping, cgroups v2 memory/PIDs limits against OOM spillover and fork bombs, and OCI namespace/user-namespace isolation versus microVM boundaries.",
+    "brokenStateMy": "At /var/tmp/lt_docker_pex01, three staged specifications have severe isolation defects: run-spec.json runs as root with 0.0.0.0 exposure and all capabilities, cgroup-policy.conf allows unlimited memory/swap/PIDs, and oci/config.json lacks user namespace remapping and multitenant VM boundary tagging.",
+    "setupCmd": "rm -rf /var/tmp/lt_docker_pex01 && mkdir -p /var/tmp/lt_docker_pex01/oci && printf '{\"bind\":\"0.0.0.0:8080:80\",\"user\":\"0:0\",\"cap_drop\":[],\"no_new_privileges\":false,\"read_only\":false}\\n' > /var/tmp/lt_docker_pex01/run-spec.json && printf 'memory.max=max\\nmemory.swap.max=max\\npids.max=max\\ncpu.max=max 100000\\n' > /var/tmp/lt_docker_pex01/cgroup-policy.conf && printf '{\"ociVersion\":\"1.1.0\",\"linux\":{\"namespaces\":[{\"type\":\"pid\"},{\"type\":\"mount\"}],\"uidMappings\":[]},\"annotations\":{\"multitenant.boundary\":\"shared-kernel\"}}\\n' > /var/tmp/lt_docker_pex01/oci/config.json",
+    "safetyNoteMy": "Operates strictly on staged spec files under /var/tmp/lt_docker_pex01 without modifying host cgroups or running privileged containers.",
     "milestones": [
       {
+        "id": "DOCKER01-M1",
+        "titleMy": "Harden Container Run Baseline & Drop Linux Capabilities",
+        "objectiveMy": "Update /var/tmp/lt_docker_pex01/run-spec.json so bind uses loopback '127.0.0.1:8080:80', user is non-root '10001:10001', cap_drop includes 'ALL', no_new_privileges is true, and read_only is true.",
+        "brokenStateMy": "run-spec.json binds publicly to 0.0.0.0, runs as UID 0, retains default capabilities, and allows privilege escalation.",
+        "chapterRefs": ["D.0", "D.1", "D.2"],
+        "roleOutcomeMy": "Eliminate root execution, public port bypass, and Linux capability escalation risks at launch time.",
         "runAs": "user",
         "risk": "modifies-files",
-        "tier": "B",
-        "cleanup": [
-          "docker image rm -f lt-pex01:fixed || true"
-        ],
-        "beyondBook": false,
-        "id": "DOCKER01-M1",
-        "titleMy": "Image build ကို အောင်မြင်စေပါ",
-        "objectiveMy": "`Dockerfile` ကို ပြင်ဆင်၍ `docker build -t lt-pex01:fixed .` အောင်မြင်စေပါ။ Build context ထဲက လိုအပ်သော ဖိုင်အားလုံး ပါဝင်ရမည်။",
-        "brokenStateMy": "`go build` သည် `go.mod` မရှိသဖြင့် ပျက်နေသည်။",
+        "tier": "A",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_docker_pex01/app && docker build -t lt-pex01:fixed . >/dev/null 2>&1; echo BUILD_EXIT:$?",
+        "verifyCmd": "python3 -c 'import json; d=json.load(open(\"/var/tmp/lt_docker_pex01/run-spec.json\")); print(\"BIND_OK\" if d.get(\"bind\")==\"127.0.0.1:8080:80\" else \"BIND_FAIL\"); print(\"USER_OK\" if d.get(\"user\")==\"10001:10001\" else \"USER_FAIL\"); print(\"CAPS_OK\" if \"ALL\" in d.get(\"cap_drop\",[]) and d.get(\"no_new_privileges\") is True and d.get(\"read_only\") is True else \"CAPS_FAIL\")'",
         "gates": [
           {
             "id": "DOCKER01-M1-G1",
             "kind": "contains",
-            "value": "BUILD_EXIT:0",
-            "labelMy": "image build success",
-            "failHintMy": "Docker build မအောင်မြင်သေးပါ။ Dockerfile ၏ COPY နှင့် build context ကို စစ်ပါ။",
-            "passTraceMy": "Multi-stage image ကို အောင်မြင်စွာ build ပြီးသည်။"
+            "value": "BIND_OK",
+            "labelMy": "loopback port binding enforced",
+            "failHintMy": "bind in run-spec.json is not set to '127.0.0.1:8080:80'.",
+            "passTraceMy": "Port publishing is restricted to loopback 127.0.0.1."
+          },
+          {
+            "id": "DOCKER01-M1-G2",
+            "kind": "contains",
+            "value": "USER_OK",
+            "labelMy": "non-root runtime UID/GID configured",
+            "failHintMy": "user in run-spec.json must be '10001:10001'.",
+            "passTraceMy": "Container executes as unprivileged UID/GID 10001."
+          },
+          {
+            "id": "DOCKER01-M1-G3",
+            "kind": "contains",
+            "value": "CAPS_OK",
+            "labelMy": "capabilities dropped and no-new-privileges + read_only enabled",
+            "failHintMy": "Ensure cap_drop contains 'ALL', no_new_privileges is true, and read_only is true.",
+            "passTraceMy": "Least-privilege capability and filesystem controls are enforced."
           }
         ],
-        "points": 50
+        "points": 30,
+        "cleanup": [],
+        "beyondBook": false
       },
       {
+        "id": "DOCKER01-M2",
+        "titleMy": "Enforce Cgroups v2 Memory, Swap, CPU & Fork-Bomb Limits",
+        "objectiveMy": "Update /var/tmp/lt_docker_pex01/cgroup-policy.conf so memory.max=268435456 (256 MiB), memory.swap.max=0, pids.max=64, and cpu.max=50000 100000.",
+        "brokenStateMy": "cgroup-policy.conf sets every controller to 'max', leaving the host vulnerable to OOM exhaustion and fork bombs.",
+        "chapterRefs": ["D.3"],
+        "roleOutcomeMy": "Bound container resource usage using cgroups v2 controllers to prevent noisy-neighbor and fork-bomb DoS.",
         "runAs": "user",
         "risk": "modifies-files",
-        "tier": "B",
-        "cleanup": [
-          "docker image rm -f lt-pex01:fixed || true"
-        ],
-        "beyondBook": false,
-        "id": "DOCKER01-M2",
-        "titleMy": "Non-root runtime ကို အတည်ပြုပါ",
-        "objectiveMy": "Distroless ၏ non-root user (`65532`) ဖြင့် container run ဖြစ်စေပါ။ `docker run --rm lt-pex01:fixed id -u` သည် `65532` ပြရမည်။",
-        "brokenStateMy": "Final stage တွင် `USER` မပါဝင်သဖြင့် root (uid 0) ဖြင့် run ဖြစ်နေသည်။",
+        "tier": "A",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_docker_pex01/app && docker build -q -t lt-pex01:fixed . >/dev/null && docker run --rm lt-pex01:fixed id -u",
+        "verifyCmd": "python3 -c 'kv=dict(l.strip().split(\"=\",1) for l in open(\"/var/tmp/lt_docker_pex01/cgroup-policy.conf\") if \"=\" in l); print(\"MEM_OK\" if kv.get(\"memory.max\")==\"268435456\" and kv.get(\"memory.swap.max\")==\"0\" else \"MEM_FAIL\"); print(\"PIDS_OK\" if kv.get(\"pids.max\")==\"64\" else \"PIDS_FAIL\"); print(\"CPU_OK\" if kv.get(\"cpu.max\")==\"50000 100000\" else \"CPU_FAIL\")'",
         "gates": [
           {
             "id": "DOCKER01-M2-G1",
             "kind": "contains",
-            "value": "65532",
-            "labelMy": "non-root uid",
-            "failHintMy": "Container သည် uid 0 (root) ဖြင့် run ဖြစ်နေသေးသည်။ `USER nonroot:nonroot` ထည့်ပါ။",
-            "passTraceMy": "Container သည် non-root uid 65532 ဖြင့် run သည်။"
+            "value": "MEM_OK",
+            "labelMy": "256 MiB memory cap and zero swap spillover",
+            "failHintMy": "Set memory.max=268435456 and memory.swap.max=0 in cgroup-policy.conf.",
+            "passTraceMy": "Memory cap and swap-disable policy are properly configured."
+          },
+          {
+            "id": "DOCKER01-M2-G2",
+            "kind": "contains",
+            "value": "PIDS_OK",
+            "labelMy": "fork-bomb PID limit configured",
+            "failHintMy": "pids.max is not set to 64.",
+            "passTraceMy": "PIDs controller caps processes at 64 to contain fork bombs."
+          },
+          {
+            "id": "DOCKER01-M2-G3",
+            "kind": "contains",
+            "value": "CPU_OK",
+            "labelMy": "CPU quota configured to 50% of one core",
+            "failHintMy": "cpu.max must be '50000 100000'.",
+            "passTraceMy": "CPU bandwidth controller enforces 50ms per 100ms period."
           }
         ],
-        "points": 50
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
+      },
+      {
+        "id": "DOCKER01-M3",
+        "titleMy": "Complete OCI Namespace Isolation, User Remapping & MicroVM Boundary",
+        "objectiveMy": "Update /var/tmp/lt_docker_pex01/oci/config.json so linux.namespaces includes all six types (pid, mount, ipc, uts, network, user), linux.uidMappings maps containerID 0 to hostID 100000 with size 65536, and annotations['multitenant.boundary'] is set to 'microvm'.",
+        "brokenStateMy": "oci/config.json only isolates pid and mount, lacks rootless user namespace uidMappings, and leaves untrusted multitenant workloads on a shared kernel.",
+        "chapterRefs": ["D.4", "D.5"],
+        "roleOutcomeMy": "Verify full Linux namespace isolation, rootless UID remapping, and kernel-boundary selection for untrusted tenants.",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "setupCmd": "true",
+        "verifyCmd": "python3 -c 'import json; d=json.load(open(\"/var/tmp/lt_docker_pex01/oci/config.json\")); ns={n.get(\"type\") for n in d.get(\"linux\",{}).get(\"namespaces\",[])}; need={\"pid\",\"mount\",\"ipc\",\"uts\",\"network\",\"user\"}; print(\"NS_OK\" if need.issubset(ns) else \"NS_FAIL\"); maps=d.get(\"linux\",{}).get(\"uidMappings\",[]); print(\"UIDMAP_OK\" if any(m.get(\"containerID\")==0 and m.get(\"hostID\")==100000 and m.get(\"size\")==65536 for m in maps) else \"UIDMAP_FAIL\"); print(\"VM_OK\" if d.get(\"annotations\",{}).get(\"multitenant.boundary\")==\"microvm\" else \"VM_FAIL\")'",
+        "gates": [
+          {
+            "id": "DOCKER01-M3-G1",
+            "kind": "contains",
+            "value": "NS_OK",
+            "labelMy": "all six core Linux namespaces isolated",
+            "failHintMy": "linux.namespaces is missing one or more of: pid, mount, ipc, uts, network, user.",
+            "passTraceMy": "All six core OCI namespaces are configured."
+          },
+          {
+            "id": "DOCKER01-M3-G2",
+            "kind": "contains",
+            "value": "UIDMAP_OK",
+            "labelMy": "rootless user namespace UID mapping present",
+            "failHintMy": "linux.uidMappings must map containerID=0 to hostID=100000 with size=65536.",
+            "passTraceMy": "Container UID 0 remaps safely to unprivileged host UID 100000."
+          },
+          {
+            "id": "DOCKER01-M3-G3",
+            "kind": "contains",
+            "value": "VM_OK",
+            "labelMy": "untrusted multitenant boundary set to microvm",
+            "failHintMy": "annotations['multitenant.boundary'] is still 'shared-kernel' instead of 'microvm'.",
+            "passTraceMy": "Untrusted multitenant workloads are assigned a dedicated microVM boundary."
+          }
+        ],
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       }
     ],
-    "cleanup": [
-      "rm -rf /var/tmp/lt_docker_pex01",
-      "docker image rm -f lt-pex01:fixed || true"
-    ]
+    "cleanup": ["rm -rf /var/tmp/lt_docker_pex01"]
   },
   {
-    "durationMinutes": 45,
-    "passPercent": 70,
-    "targetDistro": "Disposable Linux VM with Docker Engine 27+",
     "id": "docker-pex-02",
     "code": "DOCKER-PEX-02",
     "courseId": "docker",
-    "titleMy": "Port Mapping, Read-Only Mount နှင့် Healthcheck",
-    "titleEn": "Port mapping, read-only mount & healthcheck",
-    "overviewMy": "လွဲမှားနေသော port mapping ကို ပြင်ပြီး content ကို read-only ဖြင့် mount ကာ restart policy နှင့် healthcheck ထည့်ပါ။",
-    "brokenStateMy": "`lt-web` container သည် host port `8081` တွင် ဖွင့်ထားပြီး content mount သည် read-write ဖြစ်ကာ restart policy နှင့် healthcheck မရှိပါ။",
-    "setupCmd": "mkdir -p /var/tmp/lt_docker_pex02/html && printf 'exam page\\n' > /var/tmp/lt_docker_pex02/html/index.html && docker rm -f lt-web >/dev/null 2>&1 || true && docker run -d --name lt-web -p 8081:80 -v /var/tmp/lt_docker_pex02/html:/usr/share/nginx/html nginx:1.27-alpine",
+    "level": "Intermediate",
+    "chapterRefs": ["D.6", "D.7", "D.8", "D.9", "D.10", "D.11"],
+    "roleTags": ["linux-sysadmin", "devops", "cloud", "sre"],
+    "durationMinutes": 55,
+    "passPercent": 70,
+    "targetDistro": "Rocky Linux 9/10 (Rootless Podman / Docker Engine)",
+    "titleMy": "Multi-Stage Builds, Supply Chain Gates, Compose Hardening & Escape Prevention",
+    "titleEn": "Multi-Stage Builds, Supply Chain Gates, Compose Hardening & Escape Prevention",
+    "overviewMy": "Performance-based intermediate exam covering digest-pinned multi-stage Dockerfiles with BuildKit secret mounts, SBOM/Cosign/CVE release gates, and remediating privileged container escape misconfigurations in Compose.",
+    "brokenStateMy": "At /var/tmp/lt_docker_pex02, Dockerfile uses mutable :latest tags, bakes ENV API_TOKEN into layers, runs as root, and has no .dockerignore; release-gate.json skips signature and CVE checks; compose.yaml enables privileged: true, mounts /var/run/docker.sock, and uses host networking.",
+    "setupCmd": "rm -rf /var/tmp/lt_docker_pex02 && mkdir -p /var/tmp/lt_docker_pex02/app /var/tmp/lt_docker_pex02/policy && printf 'FROM golang:latest\\nENV API_TOKEN=supersecret\\nWORKDIR /src\\nCOPY . .\\nRUN go build -o /app .\\nENTRYPOINT [\"/app\"]\\n' > /var/tmp/lt_docker_pex02/app/Dockerfile && printf '{\"sbom_format\":\"none\",\"verify_signature\":false,\"fail_on_severity\":[]}\\n' > /var/tmp/lt_docker_pex02/policy/release-gate.json && printf 'services:\\n  api:\\n    image: registry.local/api:latest\\n    privileged: true\\n    network_mode: host\\n    volumes:\\n      - /var/run/docker.sock:/var/run/docker.sock\\n      - ./data:/app/data\\n' > /var/tmp/lt_docker_pex02/compose.yaml",
+    "safetyNoteMy": "Audits and remediates Dockerfile, supply-chain policy, and compose.yaml strictly inside /var/tmp/lt_docker_pex02 without launching privileged containers.",
     "milestones": [
       {
+        "id": "DOCKER02-M1",
+        "titleMy": "Harden Multi-Stage Dockerfile, BuildKit Secrets & .dockerignore",
+        "objectiveMy": "Rewrite /var/tmp/lt_docker_pex02/app/Dockerfile as a multi-stage build (at least 2 FROM stages pinned with @sha256: digests), remove ENV API_TOKEN, use RUN --mount=type=secret for build-time auth, copy compiled output with COPY --from=, and set non-root USER 65532:65532. Create /var/tmp/lt_docker_pex02/app/.dockerignore excluding .env and .git.",
+        "brokenStateMy": "Dockerfile uses :latest, hardcodes ENV API_TOKEN, builds in a single bloated root stage, and has no .dockerignore.",
+        "chapterRefs": ["D.6", "D.7"],
+        "roleOutcomeMy": "Build minimal, reproducible, secret-free multi-stage container images pinned by digest.",
         "runAs": "user",
         "risk": "modifies-files",
-        "tier": "B",
-        "cleanup": [
-          "docker rm -f lt-web || true"
-        ],
-        "beyondBook": false,
-        "id": "DOCKER02-M1",
-        "titleMy": "Port နှင့် read-only mount ကို ပြင်ပါ",
-        "objectiveMy": "`lt-web` ကို host port `8080` တွင် ဖွင့်ပြီး content ကို `/usr/share/nginx/html` တွင် read-only (`:ro`) ဖြင့် mount ပြန်လုပ်ပါ။",
-        "brokenStateMy": "Port `8081` ဖြစ်နေပြီး mount သည် read-write ဖြစ်နေသည်။",
+        "tier": "A",
         "setupCmd": "true",
-        "verifyCmd": "docker port lt-web 80 && docker inspect -f '{{range .Mounts}}{{.Destination}}|{{.RW}}{{end}}' lt-web",
+        "verifyCmd": "python3 -c 'import os,re; df=open(\"/var/tmp/lt_docker_pex02/app/Dockerfile\").read(); froms=re.findall(r\"^FROM\\s+\\S+\", df, re.M); print(\"MULTISTAGE_OK\" if len(froms)>=2 and all(\"@sha256:\" in f for f in froms) and \"COPY --from=\" in df else \"MULTISTAGE_FAIL\"); print(\"SECRET_OK\" if \"API_TOKEN\" not in df and \"--mount=type=secret\" in df else \"SECRET_FAIL\"); print(\"USER_OK\" if re.search(r\"^USER\\s+65532:65532\", df, re.M) else \"USER_FAIL\"); p=\"/var/tmp/lt_docker_pex02/app/.dockerignore\"; ig=open(p).read().splitlines() if os.path.exists(p) else []; print(\"IGNORE_OK\" if \".env\" in ig and \".git\" in ig else \"IGNORE_FAIL\")'",
         "gates": [
           {
             "id": "DOCKER02-M1-G1",
             "kind": "contains",
-            "value": "0.0.0.0:8080",
-            "labelMy": "host port 8080",
-            "failHintMy": "Host port 8080 သို့ map မဖြစ်သေးပါ။",
-            "passTraceMy": "Container သည် host port 8080 တွင် ဖွင့်ထားသည်။"
+            "value": "MULTISTAGE_OK",
+            "labelMy": "digest-pinned multi-stage build configured",
+            "failHintMy": "Dockerfile needs >=2 FROM stages each pinned with @sha256: and a COPY --from= instruction.",
+            "passTraceMy": "Multi-stage build and @sha256 digest pinning are enforced."
           },
           {
             "id": "DOCKER02-M1-G2",
             "kind": "contains",
-            "value": "/usr/share/nginx/html|false",
-            "labelMy": "read-only content mount",
-            "failHintMy": "Content mount သည် read-only မဖြစ်သေးပါ။ `:ro` ထည့်ပါ။",
-            "passTraceMy": "Content mount ကို read-only ဖြင့် ချိတ်ထားသည်။"
+            "value": "SECRET_OK",
+            "labelMy": "ENV secret removed and BuildKit secret mount used",
+            "failHintMy": "Remove API_TOKEN from Dockerfile and use RUN --mount=type=secret.",
+            "passTraceMy": "Build secrets stay ephemeral via BuildKit mounts and never bake into layers."
+          },
+          {
+            "id": "DOCKER02-M1-G3",
+            "kind": "contains",
+            "value": "USER_OK",
+            "labelMy": "non-root runtime USER 65532:65532 set",
+            "failHintMy": "Add 'USER 65532:65532' to the final stage.",
+            "passTraceMy": "Final runtime stage executes as unprivileged UID/GID 65532."
+          },
+          {
+            "id": "DOCKER02-M1-G4",
+            "kind": "contains",
+            "value": "IGNORE_OK",
+            "labelMy": ".dockerignore excludes .env and .git",
+            "failHintMy": "Create .dockerignore containing exact lines '.env' and '.git'.",
+            "passTraceMy": "Sensitive local files and git history are excluded from build context."
           }
         ],
-        "points": 50
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       },
       {
+        "id": "DOCKER02-M2",
+        "titleMy": "Enforce SBOM, Cosign Signature & CVE Severity Release Gate",
+        "objectiveMy": "Update /var/tmp/lt_docker_pex02/policy/release-gate.json so sbom_format is 'spdx-json', verify_signature is true, and fail_on_severity contains both 'CRITICAL' and 'HIGH'.",
+        "brokenStateMy": "release-gate.json disables SBOM generation, skips signature verification, and allows CRITICAL/HIGH CVEs into production.",
+        "chapterRefs": ["D.7", "D.8"],
+        "roleOutcomeMy": "Block unsigned, uninventoried, or critically vulnerable images before deployment.",
         "runAs": "user",
         "risk": "modifies-files",
-        "tier": "B",
-        "cleanup": [
-          "docker rm -f lt-web || true"
-        ],
-        "beyondBook": false,
-        "id": "DOCKER02-M2",
-        "titleMy": "Restart policy နှင့် healthcheck ထည့်ပါ",
-        "objectiveMy": "`unless-stopped` restart policy နှင့် HTTP healthcheck ထည့်ပြီး container ကို healthy ဖြစ်စေပါ။",
-        "brokenStateMy": "Restart policy မရှိဘဲ healthcheck မသတ်မှတ်ထားပါ။",
+        "tier": "A",
         "setupCmd": "true",
-        "verifyCmd": "docker inspect -f '{{.HostConfig.RestartPolicy.Name}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}nohealth{{end}}' lt-web",
+        "verifyCmd": "python3 -c 'import json; g=json.load(open(\"/var/tmp/lt_docker_pex02/policy/release-gate.json\")); print(\"SBOM_OK\" if g.get(\"sbom_format\")==\"spdx-json\" else \"SBOM_FAIL\"); print(\"COSIGN_OK\" if g.get(\"verify_signature\") is True else \"COSIGN_FAIL\"); sev=set(g.get(\"fail_on_severity\",[])); print(\"CVE_OK\" if {\"CRITICAL\",\"HIGH\"}.issubset(sev) else \"CVE_FAIL\")'",
         "gates": [
           {
             "id": "DOCKER02-M2-G1",
             "kind": "contains",
-            "value": "unless-stopped",
-            "labelMy": "restart policy",
-            "failHintMy": "Restart policy `unless-stopped` မတွေ့ရပါ။",
-            "passTraceMy": "Restart policy သတ်မှတ်ပြီးသည်။"
+            "value": "SBOM_OK",
+            "labelMy": "SPDX SBOM generation required",
+            "failHintMy": "sbom_format must be 'spdx-json'.",
+            "passTraceMy": "Release policy enforces SPDX SBOM provenance."
           },
           {
             "id": "DOCKER02-M2-G2",
             "kind": "contains",
-            "value": "healthy",
-            "labelMy": "healthcheck healthy",
-            "failHintMy": "Healthcheck မရှိသို့မဟုတ် healthy မဖြစ်သေးပါ။",
-            "passTraceMy": "Healthcheck က container ကို healthy အဖြစ် အတည်ပြုသည်။"
+            "value": "COSIGN_OK",
+            "labelMy": "cryptographic image signature check enabled",
+            "failHintMy": "verify_signature must be true.",
+            "passTraceMy": "Unsigned or tampered images are rejected at admission."
+          },
+          {
+            "id": "DOCKER02-M2-G3",
+            "kind": "contains",
+            "value": "CVE_OK",
+            "labelMy": "CRITICAL and HIGH CVE gate enforced",
+            "failHintMy": "fail_on_severity must include both 'CRITICAL' and 'HIGH'.",
+            "passTraceMy": "CI/CD pipeline blocks CRITICAL and HIGH image vulnerabilities."
           }
         ],
-        "points": 50
+        "points": 30,
+        "cleanup": [],
+        "beyondBook": false
+      },
+      {
+        "id": "DOCKER02-M3",
+        "titleMy": "Remediate Container Escape Vectors & Harden Compose Spec",
+        "objectiveMy": "Fix /var/tmp/lt_docker_pex02/compose.yaml: remove privileged: true, network_mode: host, and /var/run/docker.sock mount; pin the image with @sha256:; add read_only: true, cap_drop: [ALL], security_opt: [no-new-privileges:true], tmpfs for /tmp with noexec,nosuid, and append Rocky Linux SELinux private relabel ':Z' to the ./data:/app/data bind mount.",
+        "brokenStateMy": "compose.yaml exposes trivial host-root escape paths via privileged mode, docker.sock mount, and host networking.",
+        "chapterRefs": ["D.9", "D.10", "D.11"],
+        "roleOutcomeMy": "Eliminate container escape misconfigurations and enforce SELinux/read-only/capability hardening in declarative Compose.",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "setupCmd": "true",
+        "verifyCmd": "python3 -c 'txt=open(\"/var/tmp/lt_docker_pex02/compose.yaml\").read(); print(\"NO_ESCAPE_OK\" if \"privileged: true\" not in txt and \"docker.sock\" not in txt and \"network_mode: host\" not in txt else \"ESCAPE_RISK\"); print(\"HARDEN_OK\" if \"@sha256:\" in txt and \"read_only: true\" in txt and \"ALL\" in txt and \"no-new-privileges:true\" in txt else \"HARDEN_FAIL\"); print(\"SELINUX_TMPFS_OK\" if \"./data:/app/data:Z\" in txt and \"noexec\" in txt and \"nosuid\" in txt else \"SELINUX_TMPFS_FAIL\")'",
+        "gates": [
+          {
+            "id": "DOCKER02-M3-G1",
+            "kind": "contains",
+            "value": "NO_ESCAPE_OK",
+            "labelMy": "privileged, docker.sock, and host network removed",
+            "failHintMy": "Remove privileged: true, /var/run/docker.sock, and network_mode: host from compose.yaml.",
+            "passTraceMy": "Direct container-to-host escape paths have been eliminated."
+          },
+          {
+            "id": "DOCKER02-M3-G2",
+            "kind": "contains",
+            "value": "HARDEN_OK",
+            "labelMy": "digest pin, read_only, cap_drop ALL, and no-new-privileges set",
+            "failHintMy": "Ensure image uses @sha256:, read_only: true, cap_drop ALL, and no-new-privileges:true.",
+            "passTraceMy": "Core CIS container hardening controls are active."
+          },
+          {
+            "id": "DOCKER02-M3-G3",
+            "kind": "contains",
+            "value": "SELINUX_TMPFS_OK",
+            "labelMy": "SELinux :Z bind label and noexec/nosuid tmpfs set",
+            "failHintMy": "Use ./data:/app/data:Z and a tmpfs mount with noexec,nosuid.",
+            "passTraceMy": "SELinux MCS isolation and non-executable tmpfs prevent payload staging."
+          }
+        ],
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       }
     ],
-    "cleanup": [
-      "docker rm -f lt-web || true",
-      "rm -rf /var/tmp/lt_docker_pex02"
-    ]
+    "cleanup": ["rm -rf /var/tmp/lt_docker_pex02"]
   },
   {
-    "durationMinutes": 35,
-    "passPercent": 70,
-    "targetDistro": "Disposable Linux VM with Docker Compose v2",
     "id": "docker-pex-03",
     "code": "DOCKER-PEX-03",
     "courseId": "docker",
-    "titleMy": "Compose Stack ပြုပြင်ခြင်းနှင့် Image Pinning",
-    "titleEn": "Compose stack repair & image pinning",
-    "overviewMy": "မှားနေသော `depends_on` ကို ပြင်ပြီး `latest` tag ကို pinned version ဖြင့် အစားထိုးပါ။",
-    "brokenStateMy": "`compose.yaml` သည် မရှိသော `cache` service ကို depend လုပ်ထားပြီး `nginx:latest` ကို အသုံးပြုနေသည်။",
-    "setupCmd": "mkdir -p /var/tmp/lt_docker_pex03 && cd /var/tmp/lt_docker_pex03 && printf 'services:\\n  web:\\n    image: nginx:latest\\n    ports:\\n      - \"8080:80\"\\n    depends_on:\\n      - cache\\n' > compose.yaml",
+    "level": "Advanced",
+    "chapterRefs": ["D.12", "D.13", "D.14", "D.15", "D.16"],
+    "roleTags": ["linux-sysadmin", "devops", "cloud", "sre"],
+    "durationMinutes": 60,
+    "passPercent": 70,
+    "targetDistro": "Rocky Linux 9/10 (Rootless Podman / Docker Engine + OpenSSL)",
+    "titleMy": "Zero-Trust Networking, mTLS, Secret Delivery, Runtime Defense & OWASP Hardening",
+    "titleEn": "Zero-Trust Networking, mTLS, Secret Delivery, Runtime Defense & OWASP Hardening",
+    "overviewMy": "Performance-based advanced exam covering internal backend network microsegmentation, SAN-enabled mTLS certificate generation, file-based tmpfs secret migration, and eBPF runtime detection plus OWASP SSRF/forensic quarantine policy.",
+    "brokenStateMy": "At /var/tmp/lt_docker_pex03, net/compose.yaml exposes db on a single flat network with 0.0.0.0 publishing and no TLS certificates; secrets/compose.yaml passes DB_PASSWORD in plaintext environment variables with world-readable 0644 secret files; runtime/policy.json ignores shell spawns and allows SSRF access to 169.254.169.254.",
+    "setupCmd": "rm -rf /var/tmp/lt_docker_pex03 && mkdir -p /var/tmp/lt_docker_pex03/net /var/tmp/lt_docker_pex03/tls /var/tmp/lt_docker_pex03/secrets /var/tmp/lt_docker_pex03/runtime && printf 'services:\\n  api:\\n    image: registry.local/api@sha256:aaaa\\n    ports:\\n      - \"8443:8443\"\\n  db:\\n    image: registry.local/db@sha256:bbbb\\n' > /var/tmp/lt_docker_pex03/net/compose.yaml && printf 'prod-db-secret-2026\\n' > /var/tmp/lt_docker_pex03/secrets/db_password.txt && chmod 0644 /var/tmp/lt_docker_pex03/secrets/db_password.txt && printf 'services:\\n  api:\\n    image: registry.local/api@sha256:aaaa\\n    environment:\\n      DB_PASSWORD: prod-db-secret-2026\\n' > /var/tmp/lt_docker_pex03/secrets/compose.yaml && printf '{\"block_shell_spawn\":false,\"blocked_egress_cidrs\":[],\"quarantine_action\":\"kill_immediately_no_logs\"}\\n' > /var/tmp/lt_docker_pex03/runtime/policy.json",
+    "safetyNoteMy": "Runs strictly inside isolated /var/tmp/lt_docker_pex03 using OpenSSL and local policy configs without altering host firewall rules or real workloads.",
     "milestones": [
       {
+        "id": "DOCKER03-M1",
+        "titleMy": "Segment Internal Network & Issue Verified SAN TLS Certificate",
+        "objectiveMy": "Update /var/tmp/lt_docker_pex03/net/compose.yaml so api publishes only '127.0.0.1:8443:8443' and db attaches exclusively to an 'internal: true' backend network. Generate a local CA (/var/tmp/lt_docker_pex03/tls/ca.crt) and signed server cert (/var/tmp/lt_docker_pex03/tls/server.crt) containing Subject Alternative Name 'DNS:api.internal'.",
+        "brokenStateMy": "net/compose.yaml lacks internal backend isolation, binds 0.0.0.0:8443, and tls/ has no CA-signed SAN certificate.",
+        "chapterRefs": ["D.12", "D.13"],
+        "roleOutcomeMy": "Combine L3/L4 internal network segmentation with cryptographic SAN-based TLS workload identity.",
         "runAs": "user",
         "risk": "modifies-files",
-        "tier": "B",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "DOCKER03-M1",
-        "titleMy": "Compose configuration ကို valid ဖြစ်စေပါ",
-        "objectiveMy": "မရှိသော `cache` dependency ကို ဖယ်ရှားပြီး `docker compose config -q` exit 0 ဖြစ်စေပါ။",
-        "brokenStateMy": "`depends_on` သည် မရှိသော service ကို ညွှန်နေသည်။",
+        "tier": "A",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_docker_pex03 && docker compose config -q; echo CONFIG_EXIT:$?",
+        "verifyCmd": "python3 -c 't=open(\"/var/tmp/lt_docker_pex03/net/compose.yaml\").read(); print(\"NET_OK\" if \"127.0.0.1:8443:8443\" in t and \"internal: true\" in t else \"NET_FAIL\")' && openssl verify -CAfile /var/tmp/lt_docker_pex03/tls/ca.crt /var/tmp/lt_docker_pex03/tls/server.crt 2>/dev/null | grep -q ': OK' && echo TLS_CHAIN_OK || echo TLS_CHAIN_FAIL && openssl x509 -in /var/tmp/lt_docker_pex03/tls/server.crt -noout -ext subjectAltName 2>/dev/null | grep -q 'DNS:api.internal' && echo SAN_OK || echo SAN_FAIL",
         "gates": [
           {
             "id": "DOCKER03-M1-G1",
             "kind": "contains",
-            "value": "CONFIG_EXIT:0",
-            "labelMy": "valid compose config",
-            "failHintMy": "Compose config သည် valid မဖြစ်သေးပါ။ `depends_on` ကို စစ်ပါ။",
-            "passTraceMy": "Compose configuration သည် valid ဖြစ်သည်။"
+            "value": "NET_OK",
+            "labelMy": "loopback port bind and internal backend network configured",
+            "failHintMy": "Bind api to '127.0.0.1:8443:8443' and define an 'internal: true' backend network in net/compose.yaml.",
+            "passTraceMy": "Backend network is isolated from external egress and host exposure is loopback-only."
+          },
+          {
+            "id": "DOCKER03-M1-G2",
+            "kind": "contains",
+            "value": "TLS_CHAIN_OK",
+            "labelMy": "server certificate verifies against local CA",
+            "failHintMy": "openssl verify failed for tls/server.crt against tls/ca.crt.",
+            "passTraceMy": "Server certificate chain validates cleanly against local CA."
+          },
+          {
+            "id": "DOCKER03-M1-G3",
+            "kind": "contains",
+            "value": "SAN_OK",
+            "labelMy": "X.509 SAN includes DNS:api.internal",
+            "failHintMy": "tls/server.crt is missing subjectAltName extension 'DNS:api.internal'.",
+            "passTraceMy": "Modern X.509 SAN identity 'DNS:api.internal' is verified."
           }
         ],
-        "points": 50
+        "points": 30,
+        "cleanup": [],
+        "beyondBook": false
       },
       {
+        "id": "DOCKER03-M2",
+        "titleMy": "Migrate Plaintext Env Secrets to File-Based /run/secrets & 0400 Permissions",
+        "objectiveMy": "Update /var/tmp/lt_docker_pex03/secrets/compose.yaml to remove plaintext 'prod-db-secret-2026' from environment, configure top-level and service-level 'secrets:' using db_password.txt so the app reads '/run/secrets/db_password' (e.g. via DB_PASSWORD_FILE), and tighten db_password.txt permissions to 0400.",
+        "brokenStateMy": "DB_PASSWORD is exposed in plaintext environment variables and db_password.txt is world-readable (0644).",
+        "chapterRefs": ["D.14"],
+        "roleOutcomeMy": "Eliminate environment-variable secret leakage in docker inspect and /proc/<pid>/environ.",
         "runAs": "user",
         "risk": "modifies-files",
-        "tier": "B",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "DOCKER03-M2",
-        "titleMy": "Image ကို pinned version ဖြင့် သတ်မှတ်ပါ",
-        "objectiveMy": "`nginx:latest` ကို `nginx:1.27` ဖြင့် အစားထိုးပါ။ `latest` tag လုံးဝ မကျန်ရစေပါ။",
-        "brokenStateMy": "Image tag သည် `latest` ဖြစ်နေသဖြင့် reproducible မဟုတ်ပါ။",
+        "tier": "A",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_docker_pex03 && docker compose config | grep -E 'image:'",
+        "verifyCmd": "python3 -c 'import os; t=open(\"/var/tmp/lt_docker_pex03/secrets/compose.yaml\").read(); print(\"NO_PLAINTEXT_OK\" if \"prod-db-secret-2026\" not in t else \"PLAINTEXT_LEAK\"); print(\"FILE_SECRET_OK\" if \"secrets:\" in t and \"db_password.txt\" in t and \"/run/secrets/db_password\" in t else \"FILE_SECRET_FAIL\"); mode=oct(os.stat(\"/var/tmp/lt_docker_pex03/secrets/db_password.txt\").st_mode)[-3:]; print(\"PERM_OK\" if mode==\"400\" else f\"PERM_FAIL:{mode}\")'",
         "gates": [
           {
             "id": "DOCKER03-M2-G1",
-            "kind": "absent",
-            "value": "latest",
-            "labelMy": "no floating latest tag",
-            "failHintMy": "`latest` tag ကျန်နေသေးသည်။",
-            "passTraceMy": "Floating `latest` tag မရှိတော့ပါ။"
+            "kind": "contains",
+            "value": "NO_PLAINTEXT_OK",
+            "labelMy": "plaintext secret removed from compose environment",
+            "failHintMy": "'prod-db-secret-2026' still appears inside secrets/compose.yaml.",
+            "passTraceMy": "Plaintext credential is no longer exposed in environment config."
           },
           {
             "id": "DOCKER03-M2-G2",
             "kind": "contains",
-            "value": "nginx:1.27",
-            "labelMy": "pinned nginx version",
-            "failHintMy": "`nginx:1.27` pinned version မတွေ့ရပါ။",
-            "passTraceMy": "Nginx image ကို pinned version ဖြင့် သတ်မှတ်ထားသည်။"
+            "value": "FILE_SECRET_OK",
+            "labelMy": "Compose file-based secret mounted at /run/secrets/db_password",
+            "failHintMy": "Configure secrets: with db_password.txt and reference /run/secrets/db_password.",
+            "passTraceMy": "Secret is delivered via tmpfs file mount instead of env vars."
+          },
+          {
+            "id": "DOCKER03-M2-G3",
+            "kind": "contains",
+            "value": "PERM_OK",
+            "labelMy": "secret source file restricted to mode 0400",
+            "failHintMy": "db_password.txt permissions are not 0400.",
+            "passTraceMy": "Host secret file is restricted to owner read-only (0400)."
           }
         ],
-        "points": 50
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
+      },
+      {
+        "id": "DOCKER03-M3",
+        "titleMy": "Configure Runtime Shell Detection, SSRF Egress Block & Forensic Quarantine",
+        "objectiveMy": "Update /var/tmp/lt_docker_pex03/runtime/policy.json so block_shell_spawn is true, blocked_egress_cidrs includes '169.254.169.254/32' (blocking cloud metadata SSRF), and quarantine_action is 'preserve_forensics_then_isolate'.",
+        "brokenStateMy": "runtime/policy.json ignores unexpected shell spawns, permits SSRF to 169.254.169.254/32, and destroys forensic evidence on incident.",
+        "chapterRefs": ["D.15", "D.16"],
+        "roleOutcomeMy": "Detect post-exploitation runtime anomalies, block OWASP SSRF metadata theft, and preserve incident forensics safely.",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "setupCmd": "true",
+        "verifyCmd": "python3 -c 'import json; p=json.load(open(\"/var/tmp/lt_docker_pex03/runtime/policy.json\")); print(\"SHELL_OK\" if p.get(\"block_shell_spawn\") is True else \"SHELL_FAIL\"); print(\"SSRF_OK\" if \"169.254.169.254/32\" in p.get(\"blocked_egress_cidrs\",[]) else \"SSRF_FAIL\"); print(\"QUARANTINE_OK\" if p.get(\"quarantine_action\")==\"preserve_forensics_then_isolate\" else \"QUARANTINE_FAIL\")'",
+        "gates": [
+          {
+            "id": "DOCKER03-M3-G1",
+            "kind": "contains",
+            "value": "SHELL_OK",
+            "labelMy": "unexpected runtime shell spawn policy enabled",
+            "failHintMy": "block_shell_spawn must be true in runtime/policy.json.",
+            "passTraceMy": "Runtime protection flags/blocks unexpected container shell execution."
+          },
+          {
+            "id": "DOCKER03-M3-G2",
+            "kind": "contains",
+            "value": "SSRF_OK",
+            "labelMy": "cloud IMDS SSRF egress CIDR blocked",
+            "failHintMy": "Add '169.254.169.254/32' to blocked_egress_cidrs.",
+            "passTraceMy": "Metadata endpoint 169.254.169.254/32 is blocked against OWASP SSRF."
+          },
+          {
+            "id": "DOCKER03-M3-G3",
+            "kind": "contains",
+            "value": "QUARANTINE_OK",
+            "labelMy": "forensic-preserving quarantine workflow enforced",
+            "failHintMy": "Set quarantine_action to 'preserve_forensics_then_isolate'.",
+            "passTraceMy": "Incident response preserves logs/diff evidence before isolating the container."
+          }
+        ],
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       }
     ],
-    "cleanup": [
-      "cd /var/tmp/lt_docker_pex03 && docker compose down -v || true",
-      "rm -rf /var/tmp/lt_docker_pex03"
-    ]
+    "cleanup": ["rm -rf /var/tmp/lt_docker_pex03"]
   }
 ]
