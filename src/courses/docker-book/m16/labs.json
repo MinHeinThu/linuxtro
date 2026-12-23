@@ -1,0 +1,380 @@
+[
+  {
+    "id": "doc-d16-lab1",
+    "titleMy": "Part 1 (Guided Build): OWASP Top 10 Pre-Flight Gate, A09 7-Class SIEM Collector, A10 SSRF/IMDSv2 Guard နှင့် Capstone Go-Live Evaluator တည်ဆောက်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် Principal Platform Security Engineer ဖြစ်ပြီး production go-live မတိုင်မီ container stack တစ်ခုလုံးကို OWASP Top 10 (A01–A10) နှင့် *Container Security* Appendix checklist အတိုင်း အလိုအလျောက် စစ်ဆေးပေးမည့် capstone security pipeline ကို `/var/tmp/lt_docker_d16_build` sandbox ထဲတွင် အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ရမည်။ (1) A01/A02/A05/A06/A08 pre-flight gate linter၊ (2) A09 centralized SIEM collector နှင့် event ၇ မျိုး + failed-action reconnaissance detector၊ (3) A10 SSRF URL/IP allow-list + NetworkPolicy `169.254.169.254/32` egress block + AWS IMDSv2 (`HttpTokens=required`, `HopLimit=1`) guard၊ (4) အားလုံးကို ပေါင်းစည်း၍ SHA-256 chain-of-custody release report ထုတ်ပြီး sandbox ကို သန့်ရှင်းစွာ teardown ပြုလုပ်မည်။ Step တစ်ခုစီ၏ artifact များကို နောက်အဆင့်က ဆက်လက်အသုံးပြုသည်။",
+    "sectionRefs": [
+      "D.16.1",
+      "D.16.2",
+      "D.16.3",
+      "D.16.4",
+      "D.16.5",
+      "D.16.6",
+      "D.16.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d16-lab1-s1",
+        "titleMy": "Step 1: OWASP A01/A02/A05/A06/A08 Pre-Flight Gate Linter နှင့် Hardened Spec Negative Test (Security Hardening)",
+        "setup": "rm -rf /var/tmp/lt_docker_d16_build && mkdir -m 0700 -p /var/tmp/lt_docker_d16_build && cd /var/tmp/lt_docker_d16_build && cat <<'EOF' > compose-insecure.yaml\nservices:\n  api:\n    image: registry.example.internal/shop/api:latest\n    privileged: true\n    user: \"0\"\n    ports: [\"0.0.0.0:8080:8080\"]\n    environment:\n      DB_PASSWORD: demo-hardcoded-value\nEOF\ncat <<'EOF' > supply-insecure.json\n{\"image\":\"registry.example.internal/shop/api:latest\",\"signed\":false,\"sbom\":false,\"critical_fixable_cves\":2}\nEOF\ncat <<'EOF' > compose-hardened.yaml\nservices:\n  api:\n    image: registry.example.internal/shop/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n    user: \"10001:10001\"\n    read_only: true\n    cap_drop: [ALL]\n    security_opt:\n      - no-new-privileges:true\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,size=16m\n    ports: [\"127.0.0.1:8080:8080\"]\n    secrets:\n      - db_password\n    logging:\n      driver: k8s-file\n      options:\n        max-size: \"10m\"\nEOF\ncat <<'EOF' > supply-hardened.json\n{\"image\":\"registry.example.internal/shop/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"signed\":true,\"sbom\":true,\"critical_fixable_cves\":0}\nEOF\necho SETUP_OK",
+        "command": "cd /var/tmp/lt_docker_d16_build && cat <<'PY' > owasp-gate.py\nimport json, pathlib, re, sys\nc = pathlib.Path(sys.argv[1]).read_text()\ns = json.loads(pathlib.Path(sys.argv[2]).read_text())\nchecks = {\n    \"A01\": \"privileged: true\" not in c and 'user: \"0\"' not in c and \"cap_drop: [ALL]\" in c and \"no-new-privileges:true\" in c and \"user: \\\"10001:10001\\\"\" in c,\n    \"A02\": not re.search(r\"(PASSWORD|SECRET|TOKEN|API_KEY)\\s*:\", c) and \"secrets:\" in c,\n    \"A05\": \"read_only: true\" in c and \"noexec\" in c and \"0.0.0.0:\" not in c,\n    \"A06\": s.get(\"critical_fixable_cves\", 1) == 0 and not re.search(r\":latest\\b\", c),\n    \"A08\": \"@sha256:\" in c and s.get(\"signed\") is True and s.get(\"sbom\") is True,\n}\nfails = [k for k, ok in checks.items() if not ok]\nprint(\"OWASP_FAIL=\" + \",\".join(fails) if fails else \"OWASP_PASS\")\nsys.exit(1 if fails else 0)\nPY\npython3 owasp-gate.py compose-insecure.yaml supply-insecure.json && echo INSECURE_ACCEPTED || echo INSECURE_BLOCKED\npython3 owasp-gate.py compose-hardened.yaml supply-hardened.json && echo HARDENED_ACCEPTED",
+        "verifyCommand": "cd /var/tmp/lt_docker_d16_build && ! python3 owasp-gate.py compose-insecure.yaml supply-insecure.json >/dev/null && python3 owasp-gate.py compose-hardened.yaml supply-hardened.json",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Rocky Linux 9/10 တွင် `python3` ပါပြီးသားဖြစ်သည်။ Lab သည် `/var/tmp/lt_docker_d16_build` sandbox ထဲတွင်သာ manifest နှင့် simulated supply-chain JSON များဖြင့် run သဖြင့် host config ကို မထိပါ။",
+        "predictPromptMy": "`compose-insecure.yaml` + `supply-insecure.json` ကို `owasp-gate.py` ဖြင့် စစ်လျှင် မည်သည့် OWASP code များ fail ဖြစ်ပြီး gate က block လုပ်မည်နည်း။ Hardened spec ကို စစ်လျှင်ရော မည်သည့် output ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "OWASP_FAIL=A01,A02,A05,A06,A08",
+            "hintMy": "Insecure spec တွင် A01, A02, A05, A06, A08 ၅ ခုလုံး fail ဖြစ်ကြောင်း ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "INSECURE_BLOCKED",
+            "hintMy": "Fail-closed gate သည် insecure spec ကို non-zero exit ဖြင့် ပယ်ချရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "OWASP_PASS",
+            "hintMy": "Hardened spec သည် OWASP_PASS ဖြင့် ကျော်ဖြတ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:OWASP_FAIL=A01,A02,A05,A06,A08;contains:INSECURE_BLOCKED;contains:OWASP_PASS;contains:HARDENED_ACCEPTED;exitCode:0",
+          "failHintMy": "`owasp-gate.py` တွင် A01 (non-root, cap_drop, no-new-privileges, no privileged), A02 (no ENV secret, tmpfs secrets), A05 (read_only, noexec, no 0.0.0.0), A06 (0 fixable critical CVE, no :latest), A08 (@sha256, signed, sbom) ၅ ချက်လုံး စစ်ပြီး fail ဖြစ်လျှင် exit 1 ပေးပါ။",
+          "passTraceMy": "OWASP A01/A02/A05/A06/A08 fail-closed pre-flight gate သည် insecure manifest ကို ပယ်ချပြီး hardened manifest ကို အတည်ပြုနိုင်ပြီ။"
+        },
+        "traceId": "trace-d16-lab1-s1",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (OWASP A01/A02/A05/A06/A08 pre-flight gate linter + negative test)",
+        "beyondBook": false,
+        "stateCarryOverMy": "`owasp-gate.py`, `compose-hardened.yaml`, နှင့် `supply-hardened.json` တို့သည် `/var/tmp/lt_docker_d16_build` ထဲတွင် ကျန်ရှိပြီး Step 4 capstone evaluator က ပြန်လည်စစ်ဆေးမည်။"
+      },
+      {
+        "id": "doc-d16-lab1-s2",
+        "titleMy": "Step 2: OWASP A09 Central SIEM Collector — Book-Mandated Event ၇ မျိုး နှင့် Failed-Action Reconnaissance Detector တည်ဆောက်ခြင်း",
+        "setup": "test -f /var/tmp/lt_docker_d16_build/compose-hardened.yaml && echo STEP1_CARRYOVER_OK",
+        "command": "cd /var/tmp/lt_docker_d16_build && cat <<'EOF' > container-events.jsonl\n{\"class\":\"start_stop\",\"action\":\"start\",\"image\":\"api@sha256:0123\",\"user\":\"ci-bot\"}\n{\"class\":\"secret_access\",\"path\":\"/run/secrets/db_password\",\"uid\":10001}\n{\"class\":\"priv_mod\",\"syscall\":\"setuid\",\"result\":\"denied\"}\n{\"class\":\"payload_mod\",\"path\":\"/app/server\",\"op\":\"write\",\"result\":\"EROFS\"}\n{\"class\":\"network_conn\",\"dir\":\"outbound\",\"dst\":\"10.0.2.15:5432\",\"result\":\"ok\"}\n{\"class\":\"volume_mount\",\"src\":\"/var/tmp/cache\",\"dst\":\"/cache\",\"ro\":true}\n{\"class\":\"failed_action\",\"op\":\"open_write\",\"path\":\"/etc/shadow\",\"errno\":\"EROFS\"}\n{\"class\":\"failed_action\",\"op\":\"connect\",\"dst\":\"169.254.169.254:80\",\"errno\":\"EPERM\"}\n{\"class\":\"failed_action\",\"op\":\"chmod\",\"path\":\"/bin/sh\",\"errno\":\"EACCES\"}\nEOF\ncat <<'PY' > siem-audit.py\nimport json, pathlib\nrequired = {\"start_stop\", \"secret_access\", \"priv_mod\", \"payload_mod\", \"network_conn\", \"volume_mount\", \"failed_action\"}\nevents = [json.loads(l) for l in pathlib.Path(\"container-events.jsonl\").read_text().splitlines() if l.strip()]\npathlib.Path(\"siem-central.jsonl\").write_text(\"\\n\".join(json.dumps(e) for e in events) + \"\\n\")\nseen = {e[\"class\"] for e in events}\nmissing = sorted(required - seen)\nrecon = [e for e in events if e[\"class\"] == \"failed_action\"]\nhas_rot = \"max-size:\" in pathlib.Path(\"compose-hardened.yaml\").read_text()\nprint(f\"SIEM_CLASSES={len(seen)}/7 MISSING={','.join(missing) or 'NONE'} RECON_ALERTS={len(recon)} LOG_ROTATION={'OK' if has_rot else 'MISSING'}\")\nPY\npython3 siem-audit.py",
+        "verifyCommand": "cd /var/tmp/lt_docker_d16_build && test -f siem-central.jsonl && python3 siem-audit.py",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Step 1 မှ `/var/tmp/lt_docker_d16_build/compose-hardened.yaml` ကို ဆက်သုံးသည်။ Real Fluentd/ELK မလိုဘဲ central JSONL sink ဖြင့် simulate လုပ်သည်။",
+        "predictPromptMy": "Container event stream ထဲတွင် book-mandated event ၇ မျိုးလုံး ပါဝင်ပြီး failed_action ၃ ခု (`EROFS`, `EPERM`, `EACCES`) ပါနေလျှင် `siem-audit.py` သည် မည်သည့် summary ထုတ်ပေးမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SIEM_CLASSES=7/7 MISSING=NONE RECON_ALERTS=3 LOG_ROTATION=OK",
+            "hintMy": "Event ၇ မျိုးလုံး စုံလင်ခြင်း၊ failed_action reconnaissance ၃ ခု ဖမ်းမိခြင်းနှင့် log rotation OK ဖြစ်ကြောင်း ပြရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SIEM_CLASSES=7/7 MISSING=NONE RECON_ALERTS=3 LOG_ROTATION=OK;exitCode:0",
+          "failHintMy": "`container-events.jsonl` တွင် start_stop, secret_access, priv_mod, payload_mod, network_conn, volume_mount, failed_action ၇ မျိုးလုံး ထည့်ပြီး `siem-central.jsonl` ဆီ ပို့ကာ `compose-hardened.yaml` ၏ `max-size:` rotation ကိုပါ စစ်ပါ။",
+          "passTraceMy": "IBM 2025 ၏ ၁၈၁+၆၀ ရက် breach dwell time ကို လျှော့ချနိုင်ရန် central SIEM sink ထဲ event ၇ မျိုးလုံးနှင့် attacker reconnaissance failed actions ၃ ခုလုံးကို မှတ်တမ်းတင်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d16-lab1-s2",
+        "animation": {
+          "scene": "SreTelemetrySlo2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (A09 central SIEM 7-class event collector + reconnaissance detector)",
+        "beyondBook": false,
+        "stateCarryOverMy": "`siem-audit.py` နှင့် `siem-central.jsonl` ကို `/var/tmp/lt_docker_d16_build` ထဲ သိမ်းထားပြီး Step 4 Go-Live Evaluator က A09 readiness အဖြစ် စစ်ဆေးမည်။"
+      },
+      {
+        "id": "doc-d16-lab1-s3",
+        "titleMy": "Step 3: OWASP A10 SSRF Guard — URL/IP Allow-List, NetworkPolicy `169.254.169.254/32` Egress Drop နှင့် IMDSv2 Hop Limit 1 စစ်ဆေးခြင်း",
+        "setup": "test -f /var/tmp/lt_docker_d16_build/siem-central.jsonl && echo STEP2_CARRYOVER_OK",
+        "command": "cd /var/tmp/lt_docker_d16_build && cat <<'EOF' > egress-netpol.yaml\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: deny-imds-egress\nspec:\n  podSelector:\n    matchLabels:\n      app: img-proxy\n  policyTypes: [\"Egress\"]\n  egress:\n    - to:\n        - ipBlock:\n            cidr: 0.0.0.0/0\n            except:\n              - 169.254.169.254/32\n              - 10.0.0.0/8\nEOF\ncat <<'EOF' > imds-options.json\n{\"HttpEndpoint\":\"enabled\",\"HttpTokens\":\"required\",\"HttpPutResponseHopLimit\":1}\nEOF\ncat <<'PY' > ssrf-guard.py\nimport ipaddress, json, pathlib\nblocked_nets = [ipaddress.ip_network(c) for c in (\"127.0.0.0/8\", \"10.0.0.0/8\", \"172.16.0.0/12\", \"192.168.0.0/16\", \"169.254.0.0/16\")]\ntests = [\"169.254.169.254\", \"10.96.0.1\", \"172.18.0.5\", \"93.184.216.34\"]\nverdicts = [f\"{ip}:{'BLOCK' if any(ipaddress.ip_address(ip) in n for n in blocked_nets) else 'ALLOW'}\" for ip in tests]\nnetpol = pathlib.Path(\"egress-netpol.yaml\").read_text()\nimds = json.loads(pathlib.Path(\"imds-options.json\").read_text())\nnetpol_ok = \"169.254.169.254/32\" in netpol and \"10.0.0.0/8\" in netpol and \"except:\" in netpol\nimds_ok = imds.get(\"HttpTokens\") == \"required\" and imds.get(\"HttpPutResponseHopLimit\") == 1\nprint(\"SSRF=\" + \",\".join(verdicts))\nprint(f\"NETPOL_BLOCK={'OK' if netpol_ok else 'FAIL'} IMDSV2_HOPLIMIT1={'OK' if imds_ok else 'FAIL'}\")\nPY\npython3 ssrf-guard.py",
+        "verifyCommand": "cd /var/tmp/lt_docker_d16_build && python3 ssrf-guard.py",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Python standard library `ipaddress` ဖြင့် RFC1918/loopback/link-local SSRF filtering, NetworkPolicy `except:` blocks နှင့် IMDSv2 hop limit 1 ကို offline စစ်ဆေးသည်။",
+        "predictPromptMy": "`169.254.169.254` (cloud metadata), `10.96.0.1` (K8s API), `172.18.0.5` (internal DB), နှင့် `93.184.216.34` (public allow-listed host) တို့ကို `ssrf-guard.py` က မည်သို့ ဆုံးဖြတ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SSRF=169.254.169.254:BLOCK,10.96.0.1:BLOCK,172.18.0.5:BLOCK,93.184.216.34:ALLOW",
+            "hintMy": "Metadata, K8s API နှင့် internal DB IP ၃ ခုလုံး BLOCK ဖြစ်ပြီး public IP တစ်ခုသာ ALLOW ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NETPOL_BLOCK=OK IMDSV2_HOPLIMIT1=OK",
+            "hintMy": "NetworkPolicy except block နှင့် IMDSv2 HopLimit=1 နှစ်ခုလုံး OK ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SSRF=169.254.169.254:BLOCK,10.96.0.1:BLOCK,172.18.0.5:BLOCK,93.184.216.34:ALLOW;contains:NETPOL_BLOCK=OK IMDSV2_HOPLIMIT1=OK;exitCode:0",
+          "failHintMy": "`egress-netpol.yaml` တွင် `except: [169.254.169.254/32, 10.0.0.0/8]` ထည့်ပြီး `imds-options.json` တွင် `HttpTokens=required` နှင့် `HttpPutResponseHopLimit=1` သတ်မှတ်ပါ။",
+          "passTraceMy": "SSRF ကို app IP filter, CNI egress except block နှင့် AWS IMDSv2 Hop Limit 1 အလွှာ ၃ ထပ်ဖြင့် ပိတ်ဆို့နိုင်ပြီ။"
+        },
+        "traceId": "trace-d16-lab1-s3",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (A10 SSRF IP filter + K8s NetworkPolicy except + IMDSv2 hop-limit 1 check)",
+        "beyondBook": false,
+        "stateCarryOverMy": "`egress-netpol.yaml`, `imds-options.json`, နှင့် `ssrf-guard.py` ကို Step 4 unified Go-Live evaluator က ပေါင်းစည်းစစ်ဆေးပြီးနောက် sandbox ကို teardown လုပ်မည်။"
+      },
+      {
+        "id": "doc-d16-lab1-s4",
+        "titleMy": "Step 4: Unified Book Appendix Go-Live Evaluator, SHA-256 Audit Report (`0400`) နှင့် Clean Sandbox Teardown",
+        "setup": "test -f /var/tmp/lt_docker_d16_build/ssrf-guard.py && echo STEP3_CARRYOVER_OK",
+        "command": "cd /var/tmp/lt_docker_d16_build && cat <<'PY' > prod-ready.py\nimport hashlib, json, os, pathlib, stat, subprocess\ngate_ok = subprocess.run([\"python3\", \"owasp-gate.py\", \"compose-hardened.yaml\", \"supply-hardened.json\"], capture_output=True, text=True).returncode == 0\nsiem_out = subprocess.run([\"python3\", \"siem-audit.py\"], capture_output=True, text=True, check=True).stdout\nssrf_out = subprocess.run([\"python3\", \"ssrf-guard.py\"], capture_output=True, text=True, check=True).stdout\nreport = {\n    \"chapter\": \"D.16\",\n    \"layers\": {\n        \"access_crypto_supplychain_A01_A08\": gate_ok,\n        \"siem_7class_logging_A09\": \"SIEM_CLASSES=7/7\" in siem_out and \"LOG_ROTATION=OK\" in siem_out,\n        \"ssrf_netpol_imdsv2_A10\": \"NETPOL_BLOCK=OK\" in ssrf_out and \"IMDSV2_HOPLIMIT1=OK\" in ssrf_out,\n    }\n}\nreport[\"go_live_approved\"] = all(report[\"layers\"].values())\nrep_path = pathlib.Path(\"release-audit.json\")\nrep_bytes = (json.dumps(report, indent=2, sort_keys=True) + \"\\n\").encode()\nrep_path.write_bytes(rep_bytes)\ndigest = hashlib.sha256(rep_bytes).hexdigest()\npathlib.Path(\"release-audit.sha256\").write_text(f\"{digest}  release-audit.json\\n\")\nos.chmod(rep_path, 0o400)\nos.chmod(\"release-audit.sha256\", 0o400)\nassert stat.S_IMODE(os.stat(rep_path).st_mode) == 0o400\nassert hashlib.sha256(rep_path.read_bytes()).hexdigest() == digest\nprint(\"CAPSTONE_GO_LIVE=\" + (\"APPROVED\" if report[\"go_live_approved\"] else \"REJECTED\"))\nprint(\"AUDIT_SHA256_VERIFIED=OK\")\nPY\npython3 prod-ready.py\ncd / && chmod -R u+w /var/tmp/lt_docker_d16_build && rm -rf /var/tmp/lt_docker_d16_build && test ! -e /var/tmp/lt_docker_d16_build && echo TEARDOWN_CLEAN",
+        "verifyCommand": "test ! -e /var/tmp/lt_docker_d16_build && echo TEARDOWN_VERIFIED",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "Steps 1–3 မှ scripts နှင့် artifacts အားလုံးကို ပေါင်းစည်း၍ `0400` release audit report နှင့် SHA-256 verification လုပ်ပြီး `/var/tmp/lt_docker_d16_build` ကို အပြီးသတ် ဖျက်သိမ်းသည်။",
+        "predictPromptMy": "Steps 1–3 အားလုံး pass ဖြစ်ထားလျှင် `prod-ready.py` သည် `CAPSTONE_GO_LIVE` ကို မည်သို့ ထုတ်ပေးပြီး `0400` ဖိုင်များကို teardown မတိုင်မီ ဘာကြောင့် `chmod -R u+w` လိုအပ်သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CAPSTONE_GO_LIVE=APPROVED",
+            "hintMy": "Steps 1–3 အားလုံး pass ဖြစ်မှ APPROVED ထွက်မည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "AUDIT_SHA256_VERIFIED=OK",
+            "hintMy": "0400 release-audit.json ၏ SHA-256 digest ကိုက်ညီရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_CLEAN",
+            "hintMy": "Sandbox directory ကို သန့်ရှင်းစွာ ဖျက်သိမ်းပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CAPSTONE_GO_LIVE=APPROVED;contains:AUDIT_SHA256_VERIFIED=OK;contains:TEARDOWN_CLEAN;exitCode:0",
+          "failHintMy": "Steps 1–3 artifacts များ ပြည့်စုံကြောင်း စစ်ပြီး `prod-ready.py` ကို run ကာ `chmod -R u+w /var/tmp/lt_docker_d16_build && rm -rf /var/tmp/lt_docker_d16_build` ဖြင့် teardown လုပ်ပါ။",
+          "passTraceMy": "OWASP A01–A10 capstone go-live pipeline အပြည့်အစုံ အတည်ပြုပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းနိုင်ပြီ။"
+        },
+        "traceId": "trace-d16-lab1-s4",
+        "animation": {
+          "scene": "CapstoneDeliveryFlow2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "chmod -R u+w /var/tmp/lt_docker_d16_build 2>/dev/null; rm -rf /var/tmp/lt_docker_d16_build"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (unified OWASP capstone evaluator + 0400 SHA-256 report + clean teardown)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d16-lab2",
+    "titleMy": "Part 2 (Incident #1): Compounding OWASP A01/A02/A05/A06/A08/A09 Production Stack Misconfiguration စုံစမ်းပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D16-701:** Pre-production penetration test တွင် `checkout-api` stack (`/var/tmp/lt_docker_d16_inc1/`) ၌ compounding OWASP ချို့ယွင်းချက် ၅ ခု တစ်ပြိုင်နက် တွေ့ရှိခဲ့သည် — root/privileged + `docker.sock` mount (A01), `environment` ထဲ hardcoded `DB_PASSWORD` (A02), public `0.0.0.0:5432` DB port + writable rootfs (A05), mutable `:latest` tag + unsigned/unscanned deploy policy (A06/A08), နှင့် log rotation မရှိခြင်း (A09)။ **Goal:** Fault ၅ ခုလုံးကို OWASP category အလိုက် triage လုပ်ပြီး `compose.yaml` နှင့် `deploy-policy.json` ကို production hardened state သို့ ပြင်ဆင်ပါ။ Reference fix ကို Challenge Mode တွင် ဖျောက်ထားပြီး `verifyCommand` သည် read-only end-state gate ဖြစ်သည်။",
+    "sectionRefs": [
+      "D.16.1",
+      "D.16.2",
+      "D.16.3",
+      "D.16.6",
+      "D.16.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d16-lab2-s1",
+        "titleMy": "Step 1 (Triage): `/var/tmp/lt_docker_d16_inc1/` ထဲရှိ OWASP ချို့ယွင်းချက် ၅ ခုကို ခွဲခြားဖော်ထုတ်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d16_inc1 && mkdir -m 0700 -p /var/tmp/lt_docker_d16_inc1 && cd /var/tmp/lt_docker_d16_inc1 && cat <<'EOF' > compose.yaml\nservices:\n  checkout:\n    image: registry.example.internal/shop/checkout:latest\n    privileged: true\n    user: \"0\"\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n    ports:\n      - \"0.0.0.0:5432:5432\"\n    environment:\n      DB_PASSWORD: weak-plaintext-secret\n    tmpfs:\n      - /tmp\nEOF\ncat <<'EOF' > deploy-policy.json\n{\"require_signature\":false,\"require_sbom\":false,\"cve_fail_on_high\":false,\"ignore_unfixed\":false}\nEOF\necho SETUP_OK",
+        "command": "python3 - <<'PY'\nimport json, pathlib, re\nb = pathlib.Path(\"/var/tmp/lt_docker_d16_inc1\")\nc = (b / \"compose.yaml\").read_text()\np = json.loads((b / \"deploy-policy.json\").read_text())\nf = []\nif \"privileged: true\" in c or \"docker.sock\" in c or 'user: \"0\"' in c:\n    f.append(\"A01_PRIVILEGED_ROOT\")\nif re.search(r\"DB_PASSWORD\\s*:\", c):\n    f.append(\"A02_ENV_SECRET\")\nif \"0.0.0.0:\" in c or \"read_only: true\" not in c or \"noexec\" not in c:\n    f.append(\"A05_EXPOSED_PORT_MUTABLE_FS\")\nif \":latest\" in c or not p.get(\"require_signature\") or not p.get(\"cve_fail_on_high\"):\n    f.append(\"A06_A08_UNSIGNED_LATEST\")\nif \"logging:\" not in c or \"max-size:\" not in c:\n    f.append(\"A09_NO_LOG_ROTATION\")\nprint(\"INC1_OWASP_FAULTS=\" + \",\".join(f))\nPY",
+        "verifyCommand": "test -f /var/tmp/lt_docker_d16_inc1/compose.yaml && test -f /var/tmp/lt_docker_d16_inc1/deploy-policy.json && echo INC1_FILES_PRESENT",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "`setup` သည် `/var/tmp/lt_docker_d16_inc1/` sandbox ထဲတွင် broken `compose.yaml` နှင့် `deploy-policy.json` ကို ဖန်တီးသည်။ Host စနစ်ကို မထိခိုက်ပါ။",
+        "predictPromptMy": "`compose.yaml` နှင့် `deploy-policy.json` ကို စစ်ဆေးလျှင် OWASP fault code မည်မျှ တွေ့ရှိရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_OWASP_FAULTS=A01_PRIVILEGED_ROOT,A02_ENV_SECRET,A05_EXPOSED_PORT_MUTABLE_FS,A06_A08_UNSIGNED_LATEST,A09_NO_LOG_ROTATION",
+            "hintMy": "OWASP fault ၅ ခုလုံးကို တိကျစွာ ဖော်ထုတ်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_OWASP_FAULTS=A01_PRIVILEGED_ROOT,A02_ENV_SECRET,A05_EXPOSED_PORT_MUTABLE_FS,A06_A08_UNSIGNED_LATEST,A09_NO_LOG_ROTATION;exitCode:0",
+          "failHintMy": "`compose.yaml` နှင့် `deploy-policy.json` နှစ်ဖိုင်လုံးကို ဖတ်ပြီး A01, A02, A05, A06/A08, A09 fault ၅ ခုလုံးကို ထုတ်ပြပါ။",
+          "passTraceMy": "Compounding OWASP ချို့ယွင်းချက် ၅ ခုလုံးကို layer နှင့် category အလိုက် တိကျစွာ ခွဲခြားနိုင်ပြီ။"
+        },
+        "traceId": "trace-d16-lab2-s1",
+        "animation": {
+          "scene": "DockerBuildSteps",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D16-701 compounding OWASP misconfig triage)",
+        "beyondBook": false,
+        "stateCarryOverMy": "Step 2 တွင် `/var/tmp/lt_docker_d16_inc1/compose.yaml` နှင့် `deploy-policy.json` ကို production hardened state သို့ ပြင်ဆင်မည်။"
+      },
+      {
+        "id": "doc-d16-lab2-s2",
+        "titleMy": "Step 2 (Remediate): `compose.yaml` နှင့် `deploy-policy.json` ကို OWASP Hardened Defaults ဖြင့် ပြင်ဆင်ခြင်း (Security Hardening)",
+        "setup": "test -f /var/tmp/lt_docker_d16_inc1/compose.yaml && echo INC1_SANDBOX_READY",
+        "command": "cd /var/tmp/lt_docker_d16_inc1 && cat <<'EOF' > compose.yaml\nservices:\n  checkout:\n    image: registry.example.internal/shop/checkout@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789\n    user: \"10001:10001\"\n    read_only: true\n    cap_drop: [ALL]\n    security_opt:\n      - no-new-privileges:true\n    tmpfs:\n      - /tmp:rw,noexec,nosuid,size=16m\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    secrets:\n      - db_password\n    logging:\n      driver: k8s-file\n      options:\n        max-size: \"10m\"\nsecrets:\n  db_password:\n    file: ./secrets/db_password.txt\nEOF\ncat <<'EOF' > deploy-policy.json\n{\"require_signature\":true,\"require_sbom\":true,\"cve_fail_on_high\":true,\"ignore_unfixed\":true}\nEOF\necho FIX_APPLIED",
+        "verifyCommand": "python3 - <<'PY'\nimport json, pathlib, re\nb = pathlib.Path(\"/var/tmp/lt_docker_d16_inc1\")\nc = (b / \"compose.yaml\").read_text()\np = json.loads((b / \"deploy-policy.json\").read_text())\nbad = [x for x in (\"privileged: true\", \"docker.sock\", 'user: \"0\"', \"0.0.0.0:\", \":latest\") if x in c]\nif re.search(r\"DB_PASSWORD\\s*:\", c): bad.append(\"DB_PASSWORD_ENV\")\nneed = [x for x in (\"@sha256:\", \"10001:10001\", \"read_only: true\", \"cap_drop: [ALL]\", \"no-new-privileges:true\", \"noexec\", \"127.0.0.1:\", \"secrets:\", \"logging:\", \"max-size:\") if x not in c]\npol_bad = [k for k in (\"require_signature\", \"require_sbom\", \"cve_fail_on_high\") if p.get(k) is not True]\nassert not bad and not need and not pol_bad, {\"bad\": bad, \"need\": need, \"pol_bad\": pol_bad}\nprint(\"INC1_OWASP_HARDENED_OK\")\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "`verifyCommand` သည် read-only ဖြစ်ပြီး မပြင်ရသေးသော fault များရှိလျှင် assertion error ဖြင့် အတိအကျ ပြပေးမည်။",
+        "predictPromptMy": "Fault ၅ ခုလုံးကို hardened defaults ဖြင့် ပြင်ပြီးလျှင် `verifyCommand` က မည်သည့်အချက်များကို စစ်ဆေး၍ `INC1_OWASP_HARDENED_OK` ထုတ်ပေးမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_OWASP_HARDENED_OK",
+            "hintMy": "`verifyCommand` assertion တွင် ကျန်နေသော bad/need/pol_bad အချက်များကို ပြင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_OWASP_HARDENED_OK;exitCode:0",
+          "failHintMy": "`compose.yaml` မှ `privileged`, `docker.sock`, `user: \"0\"`, `0.0.0.0:`, `:latest`, `DB_PASSWORD` ENV တို့ကို ဖယ်ပြီး `@sha256:`, non-root `10001:10001`, `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `noexec`, `127.0.0.1:`, `secrets:`, `logging:` (`max-size:`) ထည့်ပါ။ `deploy-policy.json` တွင် signature, sbom, cve_fail_on_high အားလုံး `true` သတ်မှတ်ပါ။",
+          "passTraceMy": "OWASP A01/A02/A05/A06/A08/A09 ချို့ယွင်းချက်အားလုံးကို hardened defaults ဖြင့် ပိတ်ဆို့နိုင်ပြီ။"
+        },
+        "traceId": "trace-d16-lab2-s2",
+        "animation": {
+          "scene": "PermBits",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d16_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D16-701 OWASP stack hardening remediation)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "doc-d16-lab3",
+    "titleMy": "Part 2 (Incident #2): OWASP A10 SSRF Cloud Metadata Credential Theft နှင့် A09 Ephemeral Logging Blind-Spot ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "**Incident Ticket #INC-D16-702:** Image-proxy container တစ်ခုရှိ SSRF bug မှတစ်ဆင့် attacker က `http://169.254.169.254/latest/meta-data/iam/security-credentials/` မှ AWS worker node IAM credentials များကို ခိုးယူသွားခဲ့သည်။ SOC က စစ်ဆေးရာ `/var/tmp/lt_docker_d16_inc2/` တွင် fault ၄ ခု တွေ့ရသည် — (1) `imds-config.json` တွင် `HttpTokens=optional` နှင့် `HttpPutResponseHopLimit=2` ဖြစ်နေခြင်း၊ (2) `egress-netpol.yaml` တွင် `169.254.169.254/32` နှင့် `10.0.0.0/8` egress block မပါခြင်း၊ (3) `siem-pipeline.json` သည် local-only ephemeral logging ဖြစ်ပြီး `failed_action` နှင့် `secret_access` events မပါခြင်း၊ (4) metadata egress alert နှင့် active prevention ပိတ်ထားခြင်း။ **Goal:** Fault ၄ ခုလုံးကို ရှာဖွေပြီး A10 + A09 controls များကို အပြည့်အစုံ ပြင်ဆင်အတည်ပြုပါ။",
+    "sectionRefs": [
+      "D.16.4",
+      "D.16.5",
+      "D.16.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "doc-d16-lab3-s1",
+        "titleMy": "Step 1 (Triage): IMDSv1/HopLimit, Egress NetworkPolicy နှင့် SIEM Blind-Spot ချို့ယွင်းချက် ၄ ခု ရှာဖွေခြင်း",
+        "setup": "rm -rf /var/tmp/lt_docker_d16_inc2 && mkdir -m 0700 -p /var/tmp/lt_docker_d16_inc2 && cd /var/tmp/lt_docker_d16_inc2 && cat <<'EOF' > imds-config.json\n{\"HttpEndpoint\":\"enabled\",\"HttpTokens\":\"optional\",\"HttpPutResponseHopLimit\":2}\nEOF\ncat <<'EOF' > egress-netpol.yaml\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: img-proxy-egress\nspec:\n  podSelector:\n    matchLabels:\n      app: img-proxy\n  policyTypes: [\"Egress\"]\n  egress:\n    - to:\n        - ipBlock:\n            cidr: 0.0.0.0/0\nEOF\ncat <<'EOF' > siem-pipeline.json\n{\"central_siem\":false,\"destination\":\"local-container-stdout-only\",\"logged_events\":[\"start_stop\",\"network_conn\"],\"metadata_egress_alert\":false,\"active_prevention\":false}\nEOF\necho SETUP_OK",
+        "command": "python3 - <<'PY'\nimport json, pathlib\nb = pathlib.Path(\"/var/tmp/lt_docker_d16_inc2\")\nimds = json.loads((b / \"imds-config.json\").read_text())\nnp = (b / \"egress-netpol.yaml\").read_text()\nsiem = json.loads((b / \"siem-pipeline.json\").read_text())\nf = []\nif imds.get(\"HttpTokens\") != \"required\" or imds.get(\"HttpPutResponseHopLimit\") != 1:\n    f.append(\"IMDSV1_OR_HOPLIMIT_TOO_HIGH\")\nif \"169.254.169.254/32\" not in np or \"10.0.0.0/8\" not in np or \"except:\" not in np:\n    f.append(\"EGRESS_IMDS_OPEN\")\nreq_ev = {\"start_stop\",\"secret_access\",\"priv_mod\",\"payload_mod\",\"network_conn\",\"volume_mount\",\"failed_action\"}\nif not siem.get(\"central_siem\") or not req_ev.issubset(set(siem.get(\"logged_events\", []))):\n    f.append(\"EPHEMERAL_MISSING_EVENTS\")\nif not siem.get(\"metadata_egress_alert\") or not siem.get(\"active_prevention\"):\n    f.append(\"NO_METADATA_PREVENTION\")\nprint(\"INC2_TRIAGE=\" + \",\".join(f))\nPY",
+        "verifyCommand": "test -f /var/tmp/lt_docker_d16_inc2/imds-config.json && test -f /var/tmp/lt_docker_d16_inc2/egress-netpol.yaml && test -f /var/tmp/lt_docker_d16_inc2/siem-pipeline.json && echo INC2_FILES_PRESENT",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "`setup` သည် `/var/tmp/lt_docker_d16_inc2/` ထဲတွင် A10 SSRF နှင့် A09 SIEM misconfig ဖိုင် ၃ ခုကို ဖန်တီးသည်။ Real AWS API သို့မဟုတ် cluster ကို မထိပါ။",
+        "predictPromptMy": "`HttpTokens=optional`, `HopLimit=2`, `except:` မပါသော NetworkPolicy နှင့် local-only SIEM config ကြောင့် triage fault code မည်မျှ ထွက်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_TRIAGE=IMDSV1_OR_HOPLIMIT_TOO_HIGH,EGRESS_IMDS_OPEN,EPHEMERAL_MISSING_EVENTS,NO_METADATA_PREVENTION",
+            "hintMy": "Fault ၄ ခုလုံးကို code အတိုင်း ဖော်ထုတ်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_TRIAGE=IMDSV1_OR_HOPLIMIT_TOO_HIGH,EGRESS_IMDS_OPEN,EPHEMERAL_MISSING_EVENTS,NO_METADATA_PREVENTION;exitCode:0",
+          "failHintMy": "`imds-config.json`, `egress-netpol.yaml`, `siem-pipeline.json` ၃ ဖိုင်လုံးကို စစ်ပြီး fault ၄ ခုလုံးကို ထုတ်ပြပါ။",
+          "passTraceMy": "SSRF metadata exposure နှင့် SIEM logging blind-spot fault ၄ ခုလုံးကို တိကျစွာ ဖော်ထုတ်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d16-lab3-s1",
+        "animation": {
+          "scene": "BridgeNetwork",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D16-702 SSRF + SIEM blind-spot triage)",
+        "beyondBook": false,
+        "stateCarryOverMy": "Step 2 တွင် ထိုဖိုင် ၃ ခုလုံးကို IMDSv2 Hop Limit 1, metadata egress drop နှင့် 7-class central SIEM + active prevention သို့ ပြင်ဆင်မည်။"
+      },
+      {
+        "id": "doc-d16-lab3-s2",
+        "titleMy": "Step 2 (Remediate): IMDSv2 Hop Limit 1, Metadata Egress Drop နှင့် 7-Class Central SIEM + Active Prevention ဖွင့်လှစ်ခြင်း (Security Hardening)",
+        "setup": "test -f /var/tmp/lt_docker_d16_inc2/imds-config.json && echo INC2_SANDBOX_READY",
+        "command": "cd /var/tmp/lt_docker_d16_inc2 && cat <<'EOF' > imds-config.json\n{\"HttpEndpoint\":\"enabled\",\"HttpTokens\":\"required\",\"HttpPutResponseHopLimit\":1}\nEOF\ncat <<'EOF' > egress-netpol.yaml\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: img-proxy-egress\nspec:\n  podSelector:\n    matchLabels:\n      app: img-proxy\n  policyTypes: [\"Egress\"]\n  egress:\n    - to:\n        - ipBlock:\n            cidr: 0.0.0.0/0\n            except:\n              - 169.254.169.254/32\n              - 10.0.0.0/8\nEOF\ncat <<'EOF' > siem-pipeline.json\n{\"central_siem\":true,\"destination\":\"siem.internal:6514\",\"logged_events\":[\"start_stop\",\"secret_access\",\"priv_mod\",\"payload_mod\",\"network_conn\",\"volume_mount\",\"failed_action\"],\"metadata_egress_alert\":true,\"active_prevention\":true}\nEOF\necho FIX_APPLIED",
+        "verifyCommand": "python3 - <<'PY'\nimport json, pathlib\nb = pathlib.Path(\"/var/tmp/lt_docker_d16_inc2\")\nimds = json.loads((b / \"imds-config.json\").read_text())\nnp = (b / \"egress-netpol.yaml\").read_text()\nsiem = json.loads((b / \"siem-pipeline.json\").read_text())\nreq_ev = {\"start_stop\",\"secret_access\",\"priv_mod\",\"payload_mod\",\"network_conn\",\"volume_mount\",\"failed_action\"}\nassert imds.get(\"HttpTokens\") == \"required\" and imds.get(\"HttpPutResponseHopLimit\") == 1, imds\nassert \"except:\" in np and \"169.254.169.254/32\" in np and \"10.0.0.0/8\" in np, np\nassert siem.get(\"central_siem\") is True and \"local\" not in siem.get(\"destination\", \"\"), siem\nassert req_ev.issubset(set(siem.get(\"logged_events\", []))), siem\nassert siem.get(\"metadata_egress_alert\") is True and siem.get(\"active_prevention\") is True, siem\nprint(\"INC2_SSRF_SIEM_HARDENED_OK\")\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "installHintMy": "`verifyCommand` သည် read-only ဖြစ်ပြီး A10 IMDSv2/egress block နှင့် A09 7-class central SIEM + active prevention အားလုံး မှန်ကန်မှ pass ဖြစ်မည်။",
+        "predictPromptMy": "IMDSv2 `HttpTokens=required` နှင့် `HopLimit=1` ပြောင်းလိုက်ခြင်း၊ NetworkPolicy တွင် `169.254.169.254/32` နှင့် `10.0.0.0/8` ကို `except:` ထည့်ခြင်း၊ SIEM တွင် event ၇ မျိုးလုံး + active prevention ဖွင့်ခြင်းပြီးလျှင် `verifyCommand` က ဘာထုတ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_SSRF_SIEM_HARDENED_OK",
+            "hintMy": "`verifyCommand` assertion တွင် ကျန်နေသော အချက်ကို စစ်ပြင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_SSRF_SIEM_HARDENED_OK;exitCode:0",
+          "failHintMy": "`imds-config.json` (`HttpTokens=required`, `HttpPutResponseHopLimit=1`), `egress-netpol.yaml` (`except: [169.254.169.254/32, 10.0.0.0/8]`), နှင့် `siem-pipeline.json` (`central_siem: true`, non-local destination, all 7 event classes, `metadata_egress_alert: true`, `active_prevention: true`) တို့ကို ပြည့်စုံအောင် ပြင်ပါ။",
+          "passTraceMy": "Cloud metadata SSRF လမ်းကြောင်းကို IMDSv2 Hop Limit 1 + CNI egress block ဖြင့် ပိတ်ဆို့ပြီး 7-class central SIEM + active runtime prevention အပြည့်အစုံ ပြင်ဆင်နိုင်ပြီ။"
+        },
+        "traceId": "trace-d16-lab3-s2",
+        "animation": {
+          "scene": "K8sReconcileLoop2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_docker_d16_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9.4 (Incident #INC-D16-702 SSRF IMDSv2/egress + SIEM hardening)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,45 @@
+{
+  "id": "doc-m16",
+  "code": "D.16",
+  "level": "Advanced",
+  "titleEn": "Containers and the OWASP Top 10",
+  "titleMy": "OWASP Top 10 Risks နှင့် Production Container Hardening Checklist",
+  "summaryMy": "OWASP Top 10 (A01–A10) တစ်ခုချင်းစီကို container layer ကာကွယ်ချက်များ (least privilege, crypto/mTLS, CIS/CSPM, CVE rebuild pipeline, Cosign/SBOM integrity, centralized 7-class event logging, SSRF/IMDSv2 egress block) နှင့် ချိတ်ဆက်ပြီး D.0–D.15 တစ်ခုလုံးကို production hardening checklist နှင့် 6-step incident triage rubric အဖြစ် *Container Security* Chapter 16 & Appendix အတိုင်း ပေါင်းစည်းလေ့လာမည်။",
+  "deepDiveMy": [
+    "**A01 Broken Access Control & A02 Cryptographic Failures (16.1):** Non-root, `--cap-drop=ALL`, `no-new-privileges`, K8s RBAC, rootless Podman နှင့် runtime policy တို့က blast radius ကို ကန့်သတ်သော်လည်း app-level authorization (IDOR) ကို မဖြေရှင်းနိုင်ပါ။ Strong NIST/NCSC crypto (post-quantum agility), mTLS, least-privilege secrets နှင့် image secret scanning တို့ဖြင့် A02 ကို ကာကွယ်သည်။",
+    "**A03 Injection, A04 Insecure Design & A05 Misconfiguration (16.2):** Injection ကို app code တွင် ပြင်ရမည်ဖြစ်ပြီး container သည် dependency scan နှင့် `--read-only`/`noexec` containment သာ ပေးနိုင်သည်။ Microservices သည် component-level threat modeling အတွက် အားသာသည်။ CIS Benchmarks (Docker/K8s/Linux), CSPM (Prowler, Cloud Custodian, CloudSploit), ENV secret မသုံးခြင်း, registry ACL နှင့် NetworkPolicy တို့ဖြင့် A05 ကို ထိန်းချုပ်သည်။",
+    "**A06 Vulnerable Components, A07 Auth & A08 Integrity Failures (16.3):** Image CVE scanning + minimal base + automated rebuild + running container replacement process ၄ ရပ်လိုအပ်သည်။ Container credentials ကို runtime tmpfs secrets ဖြင့်ပို့ပြီး service identity အတွက် mTLS/SPIFFE သုံးသည်။ Supply chain အတွက် signed `@sha256:` images + SBOM + CI hardening နှင့် app data integrity (insecure deserialization) ကို ခွဲခြားကာကွယ်သည်။",
+    "**A09 Security Logging & Monitoring Failures (16.4):** IBM 2025 report အရ breach ဖော်ထုတ်ရန် ပျမ်းမျှ ၁၈၁ ရက် + ထိန်းချုပ်ရန် ၆၀ ရက် ကြာသည်။ Ephemeral container logs မပျောက်စေရန် central SIEM/ELK/Fluentd ဆီ ပို့ပြီး book-mandated container event ၇ မျိုးလုံး (အထူးသဖြင့် attacker reconnaissance ဖြစ်သော failed actions) ကို မှတ်တမ်းတင်ကာ eBPF ဖြင့် active prevention တွဲသုံးသည်။",
+    "**A10 SSRF, Metadata Defense & Capstone Rubric (16.5):** Container ကမ္ဘာတွင် SSRF သည် cloud metadata (`169.254.169.254`), K8s API နှင့် internal DBs များကို ထိခိုက်စေနိုင်၍ အထူးအန္တရာယ်ကြီးသည်။ App allow-list + default-deny egress (`nftables`/NetworkPolicy) + AWS IMDSv2 (`HttpTokens=required`, `HopLimit=1`) + runtime alerts ဖြင့် ပိတ်ဆို့ပြီး Book Appendix checklist နှင့် 6-step triage rubric ဖြင့် production readiness ကို အတည်ပြုသည်။"
+  ],
+  "commands": [
+    {
+      "cmd": "podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt no-new-privileges:true --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m <image@sha256:...> sh -c 'id -u; grep -E \"^(CapEff|NoNewPrivs):\" /proc/self/status'",
+      "noteMy": "A01/A03/A05: Least-privilege non-root, capability drop, no-new-privileges နှင့် immutable rootfs + noexec /tmp ကို စစ်ဆေးသည်"
+    },
+    {
+      "cmd": "trivy image --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 <image@sha256:...>",
+      "noteMy": "A02/A06: Embedded secrets နှင့် fix ရှိသော HIGH/CRITICAL CVEs ကို CI fail-closed gate ဖြင့် စစ်သည်"
+    },
+    {
+      "cmd": "cosign verify --key cosign.pub <registry/app@sha256:...>",
+      "noteMy": "A08: Deploy မတိုင်မီ immutable digest ၏ cryptographic signature ကို အတည်ပြုသည်"
+    },
+    {
+      "cmd": "podman events --since 1m --format '{{.Time}} status={{.Status}} image={{.Image}}'",
+      "noteMy": "A09: Container lifecycle events များကို central logging/SIEM pipeline အတွက် စောင့်ကြည့်သည်"
+    },
+    {
+      "cmd": "nft -c -f /var/tmp/lt_docker_d16_imds.nft",
+      "noteMy": "A10: Container forwarded traffic မှ 169.254.169.254 cloud metadata IP ကို drop လုပ်သော nftables rule syntax စစ်သည်"
+    }
+  ],
+  "beyondMy": "Security Evidence Contract (D.16 Capstone): Production container stack တိုင်းကို OWASP Top 10 (A01–A10) နှင့် Book Appendix 5-layer checklist ဖြင့် automated gate စစ်ပါ — non-root + `--cap-drop=ALL` + `no-new-privileges` + `--read-only` + `noexec` `/tmp`, zero `ENV` secrets (tmpfs `/run/secrets/*`), `@sha256:` digest pin + `cosign verify` + `trivy --exit-code 1`, default-deny egress blocking `169.254.169.254/32` + AWS IMDSv2 (`HttpTokens=required`, `HopLimit=1`), နှင့် centralized SIEM logging (7 event classes + `max-size` rotation)။ Container isolation သည် app-level authorization, input validation နှင့် data integrity checks တို့ကို အစားမထိုးနိုင်ကြောင်း အမြဲသတိပြုပါ။",
+  "keyPointsMy": [
+    "Container သည် OWASP application bug (IDOR, SQLi, insecure deserialization) ကို မပြင်ပေးနိုင် — blast radius ကိုသာ နံရံအထပ်ထပ်ဖြင့် ကန့်သတ်ပေးသည်။",
+    "A01/A02/A05 အခြေခံ: non-root, `--cap-drop=ALL`, `no-new-privileges`, `--read-only`, loopback bind (`127.0.0.1`), tmpfs secrets (zero `ENV`), CIS Benchmarks & CSPM။",
+    "A06/A08 supply-chain gate: minimal base + continuous CVE scan + automated rebuild/replace running containers + immutable `@sha256:` digest + `cosign verify` + SBOM။",
+    "A09 logging: IBM 2025 ၏ ၁၈၁+၆၀ ရက် breach dwell time ကို လျှော့ချရန် central SIEM နှင့် event ၇ မျိုးလုံး (အထူးသဖြင့် failed actions) + eBPF active prevention သုံးပါ။",
+    "A10 SSRF: Container ကမ္ဘာတွင် အထူးအန္တရာယ်ကြီးသဖြင့် app allow-list + default-deny egress (`169.254.169.254/32` drop) + AWS IMDSv2 (`HttpTokens=required`, `HopLimit=1`) ဖြင့် ကာကွယ်ပါ။"
+  ]
+}

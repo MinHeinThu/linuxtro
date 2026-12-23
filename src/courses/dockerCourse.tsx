@@ -20,6 +20,8 @@ const DockerCh11 = lazy(() => import("./docker-book/m11/content.mdx"));
 const DockerCh12 = lazy(() => import("./docker-book/m12/content.mdx"));
 const DockerCh13 = lazy(() => import("./docker-book/m13/content.mdx"));
 const DockerCh14 = lazy(() => import("./docker-book/m14/content.mdx"));
+const DockerCh15 = lazy(() => import("./docker-book/m15/content.mdx"));
+const DockerCh16 = lazy(() => import("./docker-book/m16/content.mdx"));
 
 import m00Meta from "./docker-book/m00/meta.json";
 import m01Meta from "./docker-book/m01/meta.json";
@@ -36,6 +38,8 @@ import m11Meta from "./docker-book/m11/meta.json";
 import m12Meta from "./docker-book/m12/meta.json";
 import m13Meta from "./docker-book/m13/meta.json";
 import m14Meta from "./docker-book/m14/meta.json";
+import m15Meta from "./docker-book/m15/meta.json";
+import m16Meta from "./docker-book/m16/meta.json";
 
 import m00Labs from "./docker-book/m00/labs.json";
 import m01Labs from "./docker-book/m01/labs.json";
@@ -52,6 +56,8 @@ import m11Labs from "./docker-book/m11/labs.json";
 import m12Labs from "./docker-book/m12/labs.json";
 import m13Labs from "./docker-book/m13/labs.json";
 import m14Labs from "./docker-book/m14/labs.json";
+import m15Labs from "./docker-book/m15/labs.json";
+import m16Labs from "./docker-book/m16/labs.json";
 
 import m00Quiz from "./docker-book/m00/quiz.json";
 import m01Quiz from "./docker-book/m01/quiz.json";
@@ -68,6 +74,8 @@ import m11Quiz from "./docker-book/m11/quiz.json";
 import m12Quiz from "./docker-book/m12/quiz.json";
 import m13Quiz from "./docker-book/m13/quiz.json";
 import m14Quiz from "./docker-book/m14/quiz.json";
+import m15Quiz from "./docker-book/m15/quiz.json";
+import m16Quiz from "./docker-book/m16/quiz.json";
 
 import m00Traces from "./docker-book/m00/traces.json";
 import m01Traces from "./docker-book/m01/traces.json";
@@ -84,6 +92,8 @@ import m11Traces from "./docker-book/m11/traces.json";
 import m12Traces from "./docker-book/m12/traces.json";
 import m13Traces from "./docker-book/m13/traces.json";
 import m14Traces from "./docker-book/m14/traces.json";
+import m15Traces from "./docker-book/m15/traces.json";
+import m16Traces from "./docker-book/m16/traces.json";
 
 import multiStageSteps from "./docker-book/m02/diagram-steps.json";
 import netVolSteps from "./docker-book/m03/diagram-steps.json";
@@ -218,6 +228,8 @@ const modules: CourseModule[] = [
   { ...(m12Meta as unknown as ModuleMeta), contentMdx: DockerCh12 },
   { ...(m13Meta as unknown as ModuleMeta), contentMdx: DockerCh13 },
   { ...(m14Meta as unknown as ModuleMeta), contentMdx: DockerCh14 },
+  { ...(m15Meta as unknown as ModuleMeta), contentMdx: DockerCh15 },
+  { ...(m16Meta as unknown as ModuleMeta), contentMdx: DockerCh16 },
 ];
 
 const labs: Lab[] = [
@@ -236,6 +248,8 @@ const labs: Lab[] = [
   ...(m12Labs as unknown as Lab[]),
   ...(m13Labs as unknown as Lab[]),
   ...(m14Labs as unknown as Lab[]),
+  ...(m15Labs as unknown as Lab[]),
+  ...(m16Labs as unknown as Lab[]),
 ];
 
 const quizzes: Question[] = [
@@ -254,6 +268,8 @@ const quizzes: Question[] = [
   ...(m12Quiz as unknown as Question[]),
   ...(m13Quiz as unknown as Question[]),
   ...(m14Quiz as unknown as Question[]),
+  ...(m15Quiz as unknown as Question[]),
+  ...(m16Quiz as unknown as Question[]),
 ];
 
 const traces: CommandTrace[] = [
@@ -272,6 +288,8 @@ const traces: CommandTrace[] = [
   ...(m12Traces as unknown as CommandTrace[]),
   ...(m13Traces as unknown as CommandTrace[]),
   ...(m14Traces as unknown as CommandTrace[]),
+  ...(m15Traces as unknown as CommandTrace[]),
+  ...(m16Traces as unknown as CommandTrace[]),
 ];
 
 export const DOCKER_COURSE: CourseTrack = {

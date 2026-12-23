@@ -1,0 +1,387 @@
+### D.16.1 OWASP Top 10 ကို Container အမြင်ဖြင့် ဖတ်ရှုခြင်း — A01 Broken Access Control နှင့် A02 Cryptographic Failures (16.1) <SectionRef section="D.16" />
+
+အိမ်တစ်အိမ်ကို လုံခြုံအောင် ကာကွယ်သည့်အခါ ခြံတံခါးသော့ခတ်ရုံနှင့် မပြီးပါ။ ပြတင်းပေါက် သံတိုင်တပ်ခြင်း၊ အိမ်ခန်းတိုင်းကို သော့ခွဲထားခြင်း၊ အဖိုးတန်ပစ္စည်းကို မီးခံသေတ္တာထဲ သိမ်းခြင်း၊ CCTV တပ်ဆင်ခြင်း စသည်ဖြင့် **အလွှာလိုက် (Defense in Depth)** စဉ်းစားရသည်။ အင်တာနက်နှင့် ချိတ်ဆက်ထားသော software များအတွက် အန္တရာယ်အကြီးဆုံး တိုက်ခိုက်မှု ၁၀ မျိုးကို **OWASP (Open Web Application Security Project)** က စုစည်းထုတ်ပြန်ထားသည်။ *Container Security* (2nd Ed.) Chapter 16 (စာမျက်နှာ ၂၂၉–၂၃၅) သည် ၂၀၂၁ ခုနှစ် OWASP Top 10 စာရင်းကို အခြေခံ၍ "container ဖြင့် run သောကြောင့် ထပ်မံအသုံးချရမည့် ကာကွယ်ရေးအလွှာများ" ကို တစ်ခုချင်း ချိတ်ဆက်ရှင်းပြထားသည်။ (စာအုပ်၏ footnote 1 တွင် ၂၀၂၅ နှောင်းပိုင်း၌ OWASP Top 10 အသစ်ထွက်ရန် မျှော်မှန်းထားသဖြင့် production အဖွဲ့များသည် OWASP ဝက်ဘ်ဆိုက်၏ နောက်ဆုံး edition ကို အမြဲတိုက်ဆိုင်စစ်ဆေးသင့်သည်ဟု မှတ်ချက်ပြုထားသည်။)
+
+အစကတည်းက ရှင်းလင်းစွာ နားလည်ထားရမည့် အခြေခံမူတစ်ခုရှိသည်- **Container သည် application code ထဲက security bug ကို အလိုအလျောက် ပြင်မပေးနိုင်ပါ**။ SQL injection ပါနေသော API ကို Docker သို့မဟုတ် Podman ထဲ ထည့် run လိုက်ရုံဖြင့် injection မပျောက်သွားပါ။ Container security က ပေးနိုင်သည်မှာ ထို bug ကို တိုက်ခိုက်ခံရသည့်အခါ ပျက်စီးမှုနယ်ပယ် (**blast radius**) ကို နံရံအထပ်ထပ်ဖြင့် ဝိုင်းပိတ်ကန့်သတ်ပေးခြင်းနှင့် infrastructure အလွှာမှ မလိုအပ်သော တိုက်ခိုက်လမ်းကြောင်းများကို ကြိုတင်ဖြတ်တောက်ပေးခြင်းဖြစ်သည်။
+
+ဤ chapter သည် Docker course ၏ D.0 မှ D.15 အထိ သင်ယူခဲ့သမျှကို လက်တွေ့ production hardening rubric တစ်ခုအဖြစ် ပေါင်းစည်းပေးသော capstone chapter ဖြစ်သည်။ OWASP Top 10 (2021) နှင့် container layer တို့၏ ဆက်စပ်မြေပုံကို ဦးစွာ ကြည့်ပါ-
+
+| OWASP 2021 Category | Container Layer ပေါ် သက်ရောက်ပုံနှင့် အဓိက Control | ဆက်စပ် Chapter |
+|---|---|---|
+| **A01** Broken Access Control | Non-root user, `--cap-drop=ALL`, Kubernetes RBAC, rootless containers, runtime policy | D.2, D.4, D.11, D.15 |
+| **A02** Cryptographic Failures | At-rest/in-transit strong crypto (NIST/NCSC), mTLS, least-privilege secrets, image key scan | D.13, D.14 |
+| **A03** Injection | App code ကိုယ်တိုင်ပြင်ရမည်; image scanner က dependency CVE ပြပြီး `--read-only`/egress block က blast radius ကန့် | D.8, D.10, D.12 |
+| **A04** Insecure Design | Microservice component တစ်ခုချင်း threat model, Kubernetes zero-trust & least-privilege architecture | D.1, D.12, D.13 |
+| **A05** Security Misconfiguration | CIS Benchmarks (Docker/K8s/Linux), CSPM, ENV secret မသုံးခြင်း, registry ACL, NetworkPolicy, image config | D.6, D.9, D.12, D.14 |
+| **A06** Vulnerable Components | Image CVE scanner, minimal base image, rebuild + running container replace pipeline, runtime mitigation | D.6, D.7, D.8, D.15 |
+| **A07** Identification & Auth Failures | App MFA/session + runtime secret delivery, service-to-service identity (mTLS / service mesh / SPIFFE) | D.13, D.14 |
+| **A08** Software & Data Integrity | Signed images (`cosign`), SBOM verification, CI/CD hardening (SLSA); app deserialization ကို code တွင်စစ် | D.7, D.9 |
+| **A09** Security Logging & Monitoring | Centralized SIEM/ELK/Fluentd logging, container event ၇ မျိုး မှတ်တမ်းတင်ခြင်း, active runtime prevention | D.15 |
+| **A10** Server-Side Request Forgery | Cloud metadata (`169.254.169.254`) / K8s API / DB egress block, AWS IMDSv2 + hop limit 1, runtime alert | D.12, D.15 |
+
+#### A01: Broken Access Control — အခွင့်အာဏာ အလွန်အကျွံ ပေးထားခြင်း
+
+**<TermTooltip term="Broken Access Control" meaningMy="အသုံးပြုသူ သို့မဟုတ် component တစ်ခုက မိမိအတွက် ခွင့်မပြုထားသော data သို့မဟုတ် လုပ်ဆောင်ချက်ကို ဝင်ရောက်လုပ်ဆောင်နိုင်နေခြင်း — ဥပမာ container ထဲ root UID 0 ဖြစ်နေခြင်း၊ မလိုအပ်သော Linux capability ရနေခြင်း သို့မဟုတ် app တွင် အခြား user ၏ account ကို ဖတ်နိုင်နေခြင်း" sectionRef="D.16" />** ကို ဘဏ်တစ်ခု၏ သော့စီမံခန့်ခွဲမှုနှင့် နှိုင်းယှဉ်ကြည့်ပါ။ ငွေသွင်းကောင်တာ ဝန်ထမ်းတစ်ဦးကို ဘဏ်မန်နေဂျာ၏ မီးခံသေတ္တာသော့၊ ဆာဗာခန်းသော့နှင့် အဆောက်အဦး master key အားလုံး တွဲပေးထားလျှင် ထိုဝန်ထမ်း၏ ကတ်ပျောက်သွားရုံဖြင့် ဘဏ်တစ်ခုလုံး ဖောက်ခံရမည်။ Container တွင်လည်း default `UID 0` (`root`), `--privileged`, သို့မဟုတ် မလိုအပ်သော Linux capabilities (`CAP_SYS_ADMIN`, `CAP_NET_RAW`) ပေးထားလျှင် web app ထဲက vulnerability တစ်ခုတည်းဖြင့် host စနစ်တစ်ခုလုံးဆီ ကျူးကျော်နိုင်သည်။
+
+*Container Security* Chapter 16 (p. 229) က Chapter 11 နှင့် Chapter 15 မှ container-specific least-privilege control ၅ ချက်ကို စုစည်းထားသည်-
+1. Container များကို `root` (`UID 0`) အဖြစ် မ run ပါနှင့် (`USER 10001:10001` သို့မဟုတ် `--user`)။
+2. Container တစ်ခုချင်းအတွက် Linux capabilities များကို အကုန်ဖြုတ်ပြီး (`--cap-drop=ALL`) မရှိမဖြစ်လိုအပ်သည်ကိုသာ ခွင့်ပြုပါ။
+3. Kubernetes တွင် **RBAC (Role-Based Access Control)** ဖြင့် ServiceAccount နှင့် user permissions များကို အနည်းဆုံးသာ ကန့်သတ်ပါ။
+4. ဖြစ်နိုင်သမျှ **Rootless containers** (Rocky Linux 9/10 တွင် default rootless Podman) ကို အသုံးပြုပါ။
+5. Chapter 15 ၏ **runtime security tools** (Falco / Tetragon) ဖြင့် container က လုပ်ဆောင်ခွင့်ရှိသော syscall/file/network actions များကို ထပ်ဆင့်ကန့်သတ်ပါ။
+
+အောက်ပါ inline command များဖြင့် သင်၏ Rocky Linux 9/10 host ပေါ်တွင် rootless mode နှင့် least-privilege container execution ကို ချက်ချင်းစစ်ဆေးနိုင်သည်-
+
+```bash
+# ၁။ Podman သည် rootless mode ဖြင့် အလုပ်လုပ်နေကြောင်း အတည်ပြုခြင်း
+podman info --format 'rootless={{.Host.Security.Rootless}} selinux={{.Host.Security.SELinuxEnabled}}'
+
+# ၂။ Least-privilege container တစ်ခု run ပြီး UID နှင့် Effective Capabilities ကို စစ်ဆေးခြင်း
+podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt no-new-privileges:true \
+  --read-only docker.io/library/alpine:3.20 sh -c 'id -u; grep -E "^(CapEff|NoNewPrivs):" /proc/self/status'
+```
+
+Flag ရှင်းလင်းချက်- `--user 10001:10001` သည် unprivileged UID/GID ဖြင့် process ကို စတင်စေသည်၊ `--cap-drop=ALL` သည် Linux capability bit အားလုံးကို သုညဖြစ်အောင် ဖြုတ်ချသည်၊ `--security-opt no-new-privileges:true` သည် setuid binary သို့မဟုတ် file capabilities မှတစ်ဆင့် privilege ပြန်မြှင့်တင်ခြင်းကို kernel အဆင့်မှ ပိတ်သည်၊ `--read-only` သည် root filesystem ကို write-protected ဖြစ်စေသည်။
+
+**မျှော်မှန်း Output:**
+```text
+rootless=true selinux=true
+10001
+NoNewPrivs:	1
+CapEff:	0000000000000000
+```
+
+`CapEff: 0000000000000000` နှင့် `NoNewPrivs: 1` ပေါ်လာခြင်းသည် container အတွင်း privilege escalation လမ်းကြောင်းကို ပိတ်ထားပြီးဖြစ်ကြောင်း သက်သေပြသည်။ သို့သော် Liz Rice က အလေးအနက် သတိပေးထားသည့်အတိုင်း **ဤ container controls များသည် application-level user authorization ကို မစစ်ပေးနိုင်ပါ**။ ဥပမာ User A က `/api/invoices/999` ကို ခေါ်၍ User B ၏ ငွေတောင်းခံလွှာကို ဖတ်နိုင်နေသည့် IDOR (Insecure Direct Object Reference) bug ကို container runtime က မတားနိုင်သဖြင့် application code ထဲတွင် object-level ownership check ကို ပုံမှန်အတိုင်း မဖြစ်မနေ ရေးသားရမည်။
+
+#### A02: Cryptographic Failures — Encryption အားနည်းမှုနှင့် Credential ပေါက်ကြားမှု
+
+**Cryptographic Failures (A02)** သည် ကိုယ်ရေးအချက်အလက် (PII)၊ ဘဏ္ဍာရေးအချက်အလက်နှင့် အရေးကြီးသော စီးပွားရေးဒေတာများကို **at rest** (disk/database ထဲသိမ်းချိန်) နှင့် **in transit** (network ပေါ်ဖြတ်သန်းချိန်) နှစ်မျိုးလုံးတွင် ခိုင်မာသော encryption မသုံးခြင်းကြောင့် ပေါက်ကြားမှုကို ဆိုလိုသည်။
+
+စာအုပ် (p. 230) က အရေးကြီးသော အနာဂတ်အန္တရာယ်နှစ်ခုကို ထောက်ပြထားသည်-
+1. **Compute scaling နှင့် Algorithm obsolescence:** ဟာ့ဒ်ဝဲ စွမ်းအားတိုးလာသည်နှင့်အမျှ ယခင်က လုံခြုံခဲ့သော algorithm များ (MD5, SHA-1, DES, RC4, TLS 1.0/1.1, RSA-1024) ကို brute-force ဖြင့် ချိုးဖျက်နိုင်လာသည်။
+2. **Post-Quantum Computing Risk:** Quantum computing တိုးတက်လာသည်နှင့်အမျှ လက်ရှိတွင် ကျယ်ကျယ်ပြန့်ပြန့် သုံးနေသော **RSA** နှင့် **Elliptic Curve Cryptography (ECC)** ကဲ့သို့ asymmetric algorithms များ အားနည်းသွားနိုင်သည့် စိုးရိမ်မှုရှိသည်။ ထို့ကြောင့် **NIST** (US) နှင့် **NCSC** (UK National Cyber Security Centre) ကဲ့သို့ အခွင့်အာဏာရှိ အဖွဲ့အစည်းများ၏ နောက်ဆုံး cryptographic guidance (TLS 1.3, AES-256-GCM, NIST Post-Quantum Cryptography standards) ကို အမြဲစောင့်ကြည့်၍ crypto agility ရှိအောင် တည်ဆောက်ရမည်။
+
+Container deployments များအတွက် A02 ၏ အဓိက လုပ်ဆောင်ချက် ၃ ရပ်မှာ-
+- **Decryption credentials ကို အနည်းဆုံး container ဆီသာ ပေးခြင်း (D.14):** Data ကို encrypt လုပ်ထားသောကြောင့် app က ဖတ်ရန် key/credential လိုအပ်သည်။ Least privilege နှင့် segregation of duties အရ ထို credential ကို တကယ်လိုအပ်သော container တစ်ခုတည်းသာ ရရှိရမည်ဖြစ်ပြီး runtime `tmpfs` secret mount ဖြင့်သာ ပို့ရမည်။
+- **Container-to-container traffic ကို encrypt လုပ်ခြင်း (D.13):** East-west microservice traffic ကို plaintext HTTP အစား mTLS (သို့မဟုတ် WireGuard/IPsec, service mesh transparent encryption) ဖြင့် ကာကွယ်ရမည်။
+- **Image ထဲ ပါသွားသော embedded keys/passwords များကို scan လုပ်ခြင်း:** Build time တွင် မတော်တဆ `COPY` လုပ်မိသော `.env`, `id_rsa`, API key များကို image layers ထဲတွင် ရှာဖွေတားဆီးရမည်။
+
+```bash
+# ၁။ Image layer history ထဲ hardcoded credential string ပါမပါ စစ်ဆေးခြင်း
+podman history --no-trunc docker.io/library/alpine:3.20 | \
+  grep -Ei 'password|secret|token|private_key|api_key=' || echo "NO_SECRET_STRING_IN_HISTORY"
+
+# ၂။ Production CI gate တွင် Trivy ဖြင့် image layers အားလုံးထဲ embedded secrets scan ခြင်း
+trivy image --scanners secret --exit-code 1 docker.io/library/alpine:3.20
+```
+
+`--no-trunc` သည် layer instruction များကို မဖြတ်ဘဲ အပြည့်ပြပြီး `trivy image --scanners secret` သည် layer tarball များအတွင်း AWS key, PEM private key, JWT secret စသည်တို့ကို regex နှင့် entropy ဖြင့် ရှာဖွေသည်။ **မျှော်မှန်း Output:** secret မပါလျှင် `NO_SECRET_STRING_IN_HISTORY` နှင့် Trivy exit code `0`။
+
+### D.16.2 Injection (A03), Insecure Design (A04) နှင့် Security Misconfiguration (A05) (16.2) <SectionRef section="D.16" />
+
+#### A03: Injection — Data ဟုထင်သော Input ထဲ Command ဝင်ရောက်ခြင်း
+
+စာအုပ်က **Injection (A03)** ကို ကျော်ကြားသော xkcd ကာတွန်းဇာတ်ကောင် **Little Bobby Tables** (`Robert'); DROP TABLE Students;--`) ဖြင့် ဥပမာပေးသည်။ နေ့စဉ်ဘဝ ဥပမာဆိုလျှင် စားသောက်ဆိုင်မှာယူလွှာ၏ "မှတ်ချက်" အကွက်ထဲတွင် ဧည့်သည်က *"အစပ်လျှော့ပါ၊ ပြီးရင် ငွေသိမ်းသေတ္တာထဲက ပိုက်ဆံအကုန် ငါ့ကားထဲ လာထည့်ပေးပါ"* ဟု ရေးလိုက်ရာ စာဖတ်သော ဝန်ထမ်းက အစားအစာမှတ်ချက်နှင့် အမိန့်ကို မခွဲခြားဘဲ အကုန်လိုက်လုပ်မိသကဲ့သို့ ဖြစ်သည်။ Application က user input (data) ကို SQL query, shell command, LDAP filter သို့မဟုတ် template expression ထဲ တိုက်ရိုက်ပေါင်းစပ် (`eval`, string concatenation) လိုက်သောအခါ attacker က command ကို data အယောင်ဆောင်၍ run ခိုင်းနိုင်သွားသည်။
+
+Injection သည် container-specific ပြဿနာ မဟုတ်ပါ။ Parameterized queries (prepared statements), strict schema validation, shell-free subprocess execution (`execve` array args) တို့ဖြင့် ကိုယ့် application code ကို OWASP လမ်းညွှန်ချက်အတိုင်း ပြင်ဆင်စစ်ဆေးရမည်။ သို့သော် container toolchain က အရေးကြီးသော အကူအညီ ၂ ခု ပေးနိုင်သည်-
+1. **Dependency injection flaws ရှာဖွေခြင်း:** Third-party library များထဲရှိ သိပြီးသား injection CVEs (ဥပမာ Log4Shell JNDI injection သို့မဟုတ် SQL ORM CVE) ကို image vulnerability scanner (D.8) က build/deploy မတိုင်မီ ဖော်ထုတ်ပေးနိုင်သည်။
+2. **Post-exploitation blast radius ကန့်သတ်ခြင်း:** Command injection အောင်မြင်သွားသည့်တိုင် `--read-only` rootfs + `--tmpfs /tmp:rw,noexec,nosuid` + `--user 10001:10001` + egress deny ရှိထားလျှင် attacker သည် web shell ရေးချခြင်း၊ binary download ပြီး run ခြင်း သို့မဟုတ် reverse shell ဖွင့်ခြင်းတို့ကို လုပ်ဆောင်၍ မရပါ။
+
+```bash
+# Command injection အောင်မြင်သည့်တိုင် --read-only နှင့် noexec /tmp က payload ချ-run ခြင်းကို ပိတ်ဆို့ကြောင်း စမ်းသပ်ခြင်း
+podman run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --user 10001:10001 \
+  docker.io/library/alpine:3.20 sh -c '
+    (echo pwned > /app_backdoor.sh) 2>&1 || echo "ROOTFS_WRITE_BLOCKED"
+    printf "#!/bin/sh\necho PWN\n" > /tmp/payload.sh && chmod +x /tmp/payload.sh
+    /tmp/payload.sh 2>&1 || echo "TMP_EXEC_BLOCKED"
+  '
+```
+
+`--tmpfs /tmp:rw,noexec,nosuid,size=16m` သည် app အတွက် ယာယီဖိုင်ရေးခွင့် 16MB ပေးသော်လည်း `noexec` flag ကြောင့် ထိုဖိုင်ကို kernel က `execve` လုပ်ခွင့် (`EACCES: Permission denied`) ပိတ်ဆို့သည်။ **မျှော်မှန်း Output:**
+```text
+sh: can't create /app_backdoor.sh: Read-only file system
+ROOTFS_WRITE_BLOCKED
+sh: /tmp/payload.sh: Permission denied
+TMP_EXEC_BLOCKED
+```
+
+#### A04: Insecure Design — တည်ဆောက်ပုံ ကိုယ်တိုင် အားနည်းနေခြင်း
+
+**<TermTooltip term="Insecure Design" meaningMy="Code ရေးသားမှု (implementation) မှားယွင်းခြင်း မဟုတ်ဘဲ စနစ်၏ ဗိသုကာဒီဇိုင်းကိုယ်တိုင်က လုံခြုံရေး ခြိမ်းခြောက်မှုကို ထည့်မစဉ်းစားထားခြင်း — ဥပမာ frontend မှ database သို့ တိုက်ရိုက်ချိတ်ဆက်ခွင့် ပေးထားသော flat network design" sectionRef="D.16" />** (A04) တွင် Liz Rice ၏ အဓိကအချက်မှာ *"လုံခြုံရေးအရ ချို့ယွင်းနေသော design တစ်ခုကို bug တစ်လုံးမှမပါဘဲ ပြီးပြည့်စုံစွာ code ရေးလိုက်လျှင်ပင် ထိုစနစ်သည် မလုံခြုံသေးပါ"* ဟူ၍ ဖြစ်သည်။ ဥပမာ password reset API တွင် rate limit နှင့် verification token expiry မပါအောင် design ဆွဲထားခြင်း သို့မဟုတ် microservices အားလုံးကို network တစ်ခုတည်းပေါ်တွင် အချင်းချင်း အကန့်အသတ်မရှိ ခေါ်ခွင့်ပေးထားခြင်းဖြစ်သည်။
+
+Containerized microservices architecture သည် ဤနေရာတွင် monolith ထက် သိသာသော အားသာချက်ရှိသည်။ ကြီးမားသော monolith တစ်လုံးလုံးကို တစ်ခါတည်း threat model ဆွဲရန် ခက်ခဲသော်လည်း microservice အစိတ်အပိုင်းလေးများအဖြစ် ခွဲထုတ်လိုက်သောအခါ component တစ်ခုချင်းစီ၏ trust boundary, input/output, credential scope နှင့် threat model ကို သီးခြားစီ ရှင်းရှင်းလင်းလင်း စိစစ်နိုင်သည်။ ထို့အပြင် Kubernetes သို့မဟုတ် Compose v2 ကဲ့သို့ ကျယ်ကျယ်ပြန့်ပြန့် အသုံးပြုကြသော platform များကို သုံးခြင်းဖြင့် **zero-trust networking** (D.12/D.13) နှင့် **least-privilege access** အတွက် community best practices များကို စနစ်တကျ အသုံးချနိုင်သည်။ ဥပမာ `frontend` သည် `api` ကိုသာ ခေါ်ခွင့်ရှိပြီး `db` သည် `internal: true` network ထဲတွင် `api` တစ်ခုတည်းနှင့်သာ ဆက်သွယ်နိုင်အောင် tier segmentation design ချမှတ်ရမည်။
+
+#### A05: Security Misconfiguration — Container လောက၏ အဖြစ်အများဆုံး အန္တရာယ်
+
+**Security Misconfiguration (A05)** သည် cloud-native နှင့် container deployments များတွင် အမှန်တကယ် breach အဖြစ်အများဆုံး category ဖြစ်သည်။ Open cloud storage buckets, verbose stack-trace error messages, default credentials, နှင့် မပြည့်စုံသော container security settings များအားလုံး ဤအုပ်စုထဲ ပါဝင်သည်။ Book (p. 231) က လမ်းညွှန်ချက် ၅ ချက်နှင့် image-level config စစ်ဆေးမှုကို တိကျစွာ သတ်မှတ်ပေးထားသည်-
+
+1. **CIS Benchmarks ဖြင့် စစ်ဆေးခြင်း:** Center for Internet Security (CIS) က ထုတ်ပြန်ထားသော **CIS Docker Benchmark**, **CIS Kubernetes Benchmark**, နှင့် **CIS Linux Host Benchmark** တို့ကို baseline အဖြစ် သုံးပါ။ Managed Kubernetes services (EKS, GKE, AKS) များတွင် control plane best practices အများစု ပါဝင်ပြီးဖြစ်သော်လည်း worker nodes နှင့် workloads များကို ကိုယ်တိုင်စစ်ရမည်။ Recommendation တိုင်းကို ၁၀၀% လိုက်နာရန် သင့် environment နှင့် မကိုက်ညီနိုင်သော်လည်း မလိုက်နာသော အချက်တိုင်းအတွက် **risk acceptance မှတ်တမ်း** ထားရှိရမည်။
+2. **<TermTooltip term="Cloud Security Posture Management (CSPM)" meaningMy="Public cloud အကောင့်များရှိ storage bucket ပွင့်နေခြင်း၊ IAM password policy အားနည်းခြင်း၊ security group 0.0.0.0/0 ပွင့်နေခြင်း စသည့် configuration အမှားများကို အလိုအလျောက် စစ်ဆေးဖော်ထုတ်ပေးသော tooling အမျိုးအစား (Gartner အသုံးအနှုန်း)" sectionRef="D.16" /> ဖြင့် cloud config စစ်ခြင်း:** Public cloud ပေါ် container run လျှင် **Cloud Custodian**, **Prowler**, သို့မဟုတ် **CloudSploit** ကဲ့သို့ open-source CSPM tool များဖြင့် S3/GCS bucket permissions, IAM policies, firewall rules များကို အဆက်မပြတ် စစ်ဆေးပါ။
+3. **Environment variables ထဲ secret မထည့်ခြင်း (D.14):** `ENV` vars များသည် `inspect`, crash logs, error dumps နှင့် `/proc/<pid>/environ` မှ အလွယ်တကူ ပေါက်ကြားသဖြင့် non-sensitive configuration (`LOG_LEVEL=info`, `PORT=8080`) အတွက်သာ သုံးပါ။
+4. **Container Registry Access Control:** Docker Hub သို့မဟုတ် Quay ကဲ့သို့ public registry ကို သုံးလျှင် image တစ်ခုချင်း၏ visibility နှင့် push/pull access ကို တင်းကျပ်စွာ ထိန်းချုပ်ပါ။ Production အတွက် ပိုမိုလုံခြုံသော ရွေးချယ်မှုမှာ authentication + RBAC ပါသော **private container registry** ဖြစ်သည်။
+5. **Network Policies (D.12) နှင့် Image Configuration Metadata (D.6):** Traffic ကို allow-list ဖြင့်သာ ခွင့်ပြုပြီး container image config JSON ထဲက `User`, `ExposedPorts`, `Env`, `Entrypoint` တို့ကိုပါ A05 စစ်ဆေးမှုထဲ ထည့်သွင်းပါ။
+
+```bash
+# ၁။ Image configuration metadata (A05) ကို podman inspect ဖြင့် စစ်ဆေးခြင်း
+podman image inspect --format 'User={{.Config.User}} Exposed={{.Config.ExposedPorts}} Env={{.Config.Env}}' \
+  docker.io/library/alpine:3.20
+
+# ၂။ Docker host ကို CIS Benchmark ဖြင့် read-only စစ်ဆေးခြင်း (version-pinned image, test VM တွင်သာ run ပါ)
+# docker run --rm --net host --pid host --userns host --cap-add audit_control \
+#   -v /etc:/etc:ro -v /var/lib:/var/lib:ro \
+#   docker.io/docker/docker-bench-security:1.6.0 2>&1 | grep -E '^\[(WARN|PASS)\]' | head -n 10
+```
+
+`podman image inspect --format` သည် image ထဲ `User=` ဗလာဖြစ်နေပါက default `root` (`UID 0`) ဖြင့် run မည်ဖြစ်ကြောင်း ချက်ချင်းဖော်ထုတ်ပေးသည်။ **မျှော်မှန်း Output:** `User= Exposed=map[] Env=[PATH=/usr/local/sbin:...]` — `User=` ဗလာဖြစ်နေသဖြင့် သင့် `Dockerfile` တွင် `USER 10001:10001` မဖြစ်မနေ သတ်မှတ်ရမည်ဟု သိနိုင်သည်။ (CIS benchmark command သည် `--pid host`, `--net host` လိုအပ်သဖြင့် ကိုယ်ပိုင် lab VM တွင်သာ run ရန် comment ခံပြထားပြီး `:latest` အစား pinned version `:1.6.0` ကို သုံးထားသည်။)
+
+### D.16.3 Vulnerable Components (A06), Authentication Failures (A07) နှင့် Integrity Failures (A08) (16.3) <SectionRef section="D.16" />
+
+#### A06: Vulnerable and Outdated Components — သက်တမ်းလွန် Package များနှင့် Rebuild Pipeline
+
+**Vulnerable and Outdated Components (A06)** ကို စူပါမားကတ်က ရေသန့်ဘူး သို့မဟုတ် နို့ဘူး၏ သက်တမ်းကုန်ရက်နှင့် နှိုင်းယှဉ်နိုင်သည်။ ဝယ်လာသည့်နေ့တွင် လတ်ဆတ်သန့်ရှင်းနေသော်လည်း တစ်လကြာပြီးနောက် ပုပ်သိုးသွားနိုင်သကဲ့သို့ build လုပ်ချိန်က CVE သုညဖြစ်ခဲ့သော container image သည် နောက်တစ်ပတ်တွင် OpenSSL သို့မဟုတ် `glibc` CVE အသစ်တစ်ခု ထွက်ပေါ်လာသည်နှင့် ချက်ချင်း vulnerable ဖြစ်သွားနိုင်သည်။
+
+*Container Security* (p. 232) က A06 အတွက် လုပ်ငန်းစဉ် ၄ ရပ်ကို မဖြစ်မနေ ထားရှိရမည်ဟု သတ်မှတ်သည်-
+1. **Image vulnerability scanning (D.8):** OS packages (`rpm`/`dpkg`/`apk`) ရော language dependencies (`go.mod`, `package-lock.json`, `requirements.txt`) ပါ CI နှင့် registry နှစ်နေရာလုံးတွင် scan လုပ်ပါ။
+2. **Minimal base images (D.6/D.7):** `ubuntu:24.04` အစား `distroless`, `wolfi`, `ubi9-micro`, သို့မဟုတ် `scratch` ကို သုံးခြင်းဖြင့် မလိုအပ်သော library များနှင့် CVE အရေအတွက်ကို သိသိသာသာ လျှော့ချပါ။
+3. **Automated Rebuild Process:** Fixed package ထွက်လာသည်နှင့် image ကို အလိုအလျောက် rebuild လုပ်သော CI schedule/webhook pipeline ရှိရမည် (running container ထဲ `dnf update` ဝင် run ခြင်းဖြင့် immutability ကို မဖျက်ပါနှင့်)။
+4. **Running Container Identification & Replacement:** Registry တွင် vulnerability အသစ်တွေ့လျှင် ထို vulnerable image digest ဖြင့် **လက်ရှိ production တွင် run နေသော container အားလုံးကို** ရှာဖွေပြီး patched image ဖြင့် rolling replace လုပ်သော process ရှိရမည်။ Patch မထွက်သေးမီ ကာလ (zero-day window) ကို Chapter 15 ၏ runtime security tools (eBPF policy) ဖြင့် ယာယီကာကွယ်ထားနိုင်သည်။
+
+```bash
+# ၁။ CI vulnerability gate: fix ရှိပြီးသား HIGH/CRITICAL CVE တွေ့လျှင် exit 1 ဖြင့် build ကို ရပ်တန့်ခြင်း
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 docker.io/library/alpine:3.20
+echo "scan_exit=$?"
+
+# ၂။ လက်ရှိ host ပေါ်တွင် မည်သည့် image/digest များ run နေကြောင်း inventory ထုတ်ခြင်း
+podman ps --format '{{.ID}}\t{{.Names}}\t{{.Image}}'
+```
+
+`--severity HIGH,CRITICAL` သည် အရေးကြီးအဆင့်ကိုသာ စစ်ထုတ်သည်၊ `--ignore-unfixed` သည် upstream patch မထွက်သေးသော CVE များကြောင့် pipeline ပိတ်ဆို့မှု (alert fatigue) မဖြစ်စေရန် ဖယ်ထုတ်သည်၊ `--exit-code 1` သည် CI ကို fail-closed gate ဖြစ်စေသည်။ **မျှော်မှန်း Output:** patched base image တွင် `scan_exit=0` နှင့် လက်ရှိ running containers စာရင်း။
+
+#### A07: Identification and Authentication Failures — App Auth နှင့် Service-to-Service Identity
+
+**Identification and Authentication Failures (A07)** သည် broken authentication, credential stuffing, session hijacking နှင့် compromised credentials များကို လွှမ်းခြုံသည်။ Application အဆင့်တွင် MFA, brute-force rate limiting, strong password hashing (Argon2id/bcrypt) နှင့် secure session management တို့သည် monolith မှာလိုပင် တစ်ထပ်တည်း လိုအပ်သည်။
+
+ထို့အပြင် container architecture ကြောင့် ထပ်တိုးလာသော အချက် ၂ ခု (p. 232) ရှိသည်-
+1. **Container credentials ကို secret အဖြစ် သိမ်းဆည်းပို့ဆောင်ခြင်း (D.14):** Database password, API key, OAuth client secret များကို source code, Dockerfile, သို့မဟုတ် `ENV` ထဲ မထည့်ဘဲ external secret manager (Vault/KMS + Secrets Store CSI Driver / Compose `secrets:`) မှတစ်ဆင့် RAM-backed `tmpfs` (`/run/secrets/*`, permission `0400`) ဖြင့် runtime တွင်သာ ပို့ဆောင်ရမည်။
+2. **Microservices အချင်းချင်း အပြန်အလှန် အတည်ပြုဆက်သွယ်ခြင်း (D.13):** Monolith တစ်ခုကို container ၁၀ ခုခွဲလိုက်သည်နှင့် ထို service များသည် network ပေါ်မှ အချင်းချင်း ခေါ်ဆိုရတော့သည်။ "ဒီ request က တကယ် `checkout` service ဆီက လာတာလား၊ compromized `frontend` ဆီက လာတာလား" ကို IP address ဖြင့် မယုံကြည်နိုင်ပါ (container IP သည် ephemeral ဖြစ်သည်)။ ထို့ကြောင့် application code ထဲတွင် mTLS ကိုယ်တိုင်ထည့်ခြင်း၊ သို့မဟုတ် **service mesh / transparent encryption + SPIFFE/SPIRE** (short-lived X.509-SVID) ဖြင့် workload identity ကို offload လုပ်ခြင်းတို့ ပြုလုပ်ရမည်။
+
+```bash
+# Container အတွင်း secret env မပေါက်ကြားကြောင်းနှင့် file-based secret permission စစ်ဆေးခြင်း (read-only pattern)
+podman inspect --format '{{range .Config.Env}}{{println .}}{{end}}' <container_name> 2>/dev/null | \
+  grep -Ei '(PASSWORD|SECRET|TOKEN|API_KEY)=' || echo "NO_ENV_SECRETS_FOUND"
+```
+
+**မျှော်မှန်း Output:** `NO_ENV_SECRETS_FOUND` — secret များသည် `ENV` ထဲ မရှိဘဲ `/run/secrets/` tmpfs ဖိုင်အဖြစ်သာ mount ဖြစ်နေကြောင်း အတည်ပြုနိုင်သည်။
+
+#### A08: Software and Data Integrity Failures — Supply Chain နှင့် Deserialization
+
+**<TermTooltip term="Software and Data Integrity Failures" meaningMy="Software supply chain (image, CI/CD, packages) သို့မဟုတ် application data (deserialization, client object) ၏ မှန်ကန်မှုနှင့် မပြောင်းလဲမှုကို cryptographically မစစ်ဆေးဘဲ ယုံကြည်အသုံးပြုမိခြင်း" sectionRef="D.16" />** (A08) သည် ပါဆယ်ထုပ်တစ်ခုကို ပို့ဆောင်သူ၏ ချိပ်တံဆိပ် (seal) မစစ်ဘဲ ဖွင့်သုံးမိခြင်းနှင့် တူသည်။ ဤ category တွင် အပိုင်းနှစ်ပိုင်း ပါဝင်သည်-
+
+- **Software Supply Chain Integrity (Container-specific, D.7/D.9):** တိုက်ခိုက်သူက base image ကို ပြောင်းထည့်ခြင်း၊ registry tag ကို hijack လုပ်ခြင်း၊ သို့မဟုတ် CI/CD runner ကို ဝင်ရောက်ပြင်ဆင်ခြင်းတို့ကို ကာကွယ်ရန် **signed container images** (`cosign`), **SBOM (Software Bill of Materials) verification** (`syft` + attestations), **SLSA provenance**, နှင့် **CI/CD pipeline hardening** (isolated runners, OIDC short-lived credentials, immutable `@sha256:` digest pinning, Admission Control) တို့ကို အသုံးပြုရမည်။
+- **Data Integrity / Insecure Deserialization (App-specific):** Untrusted client မှ ပေးပို့လာသော serialized object သို့မဟုတ် URL parameter ကို server က validation မလုပ်ဘဲ ယုံကြည်၍ privilege ပြောင်းလဲခြင်းဖြစ်သည်။ စာအုပ် (p. 232) တွင် Liz Rice ကိုယ်တိုင် ၂၀၁၁ ခုနှစ်က Citibank customer အဖြစ် ကြုံတွေ့ခဲ့ရသော incident ကို ကိုးကားထားသည် — login ဝင်ထားသော user တစ်ဦးက browser URL ထဲက account parameter ကို ပြင်လိုက်ရုံဖြင့် အခြားသူများ၏ ဘဏ်အကောင့်များကို ဝင်ကြည့်နိုင်ခဲ့သည်။ ထိုကဲ့သို့ application data handling bug သည် container ထဲ run ခြင်း/မ run ခြင်းနှင့် မဆိုင်ဘဲ app code အတွင်း digital signature/HMAC verification နှင့် strict server-side validation ဖြင့်သာ ဖြေရှင်းနိုင်သည်။
+
+```bash
+# Deploy မတိုင်မီ immutable @sha256 digest pin လုပ်ပြီး Cosign signature နှင့် SBOM attestation စစ်ဆေးခြင်း
+IMG="registry.example.internal/shop/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+cosign verify --key cosign.pub "$IMG" >/dev/null && echo "SIGNATURE_OK" || echo "SIGNATURE_BAD"
+```
+
+`@sha256:` digest pinning သည် စစ်ဆေးပြီးချိန်နှင့် deploy လုပ်ချိန်ကြား mutable tag ပြောင်းသွားသည့် TOCTOU (Time-of-Check to Time-of-Use) attack ကို တားဆီးသည်။ **မျှော်မှန်း Output:** မှန်ကန်သော signature ဖြစ်လျှင် `SIGNATURE_OK`၊ tampered သို့မဟုတ် unsigned image ဖြစ်လျှင် non-zero exit နှင့် `SIGNATURE_BAD` (deploy gate ကို ချက်ချင်းရပ်တန့်ရမည်)။
+
+### D.16.4 Security Logging and Monitoring Failures (A09) (16.4) <SectionRef section="D.16" />
+
+CCTV နှင့် အချက်ပေးစနစ် မတပ်ထားသော ဂိုဒေါင်တစ်ခုတွင် ပစ္စည်းအခိုးခံရပြီး ၆ လကြာမှ စာရင်းစစ်ရင်း သိရလျှင် သူခိုးဘယ်အပေါက်က ဝင်သွားသည်ကိုပင် ခြေရာခံ၍ မရတော့ပါ။ *Container Security* (p. 233) က **IBM Cost of a Data Breach Report 2025** ၏ စိုးရိမ်ဖွယ်ကိန်းဂဏန်းကို ကိုးကားထားသည်- ပျမ်းမျှအားဖြင့် data breach တစ်ခုကို **ဖော်ထုတ်သိရှိရန် ၁၈၁ ရက် (၆ လ)** ကြာပြီး ထိန်းချုပ်ကန့်သတ်နိုင်ရန် နောက်ထပ် **၆၀ ရက် (၂ လ)** — စုစုပေါင်း **၂၄၁ ရက်** — ကြာမြင့်သည်။
+
+Container များသည် ephemeral (ခဏတာသက်တမ်းရှိပြီး ပျက်သွား/အစားထိုးခံရနိုင်) ဖြစ်သောကြောင့် log များကို container local filesystem ပေါ်တွင်သာ ထားလျှင် attacker က container ကို crash လုပ်လိုက်သည်နှင့် သို့မဟုတ် autoscaler က scale down လုပ်လိုက်သည်နှင့် forensic evidence အားလုံး ပျောက်ဆုံးသွားမည်။ ထို့ကြောင့် **centralized logging system** (**Fluentd**, **ELK Stack / OpenSearch**, **SIEM**, သို့မဟုတ် cloud provider logging) သို့ အချိန်နှင့်တပြေးညီ ပို့ဆောင်သိမ်းဆည်းရမည်။
+
+Production container deployment တိုင်းတွင် မဖြစ်မနေ မှတ်တမ်းတင်ရမည့် **Container Security Event ၇ မျိုး** (Book p. 233):
+1. **Container start/stop events:** မည်သည့် image identity/digest ကို မည်သည့် user/service account က စတင်/ရပ်တန့်ခဲ့သည်ကို မှတ်တမ်းတင်ခြင်း။
+2. **Access to secrets:** မည်သည့် workload က မည်သည့်အချိန်တွင် secret manager/KMS မှ credential ဖတ်သွားသည်ကို audit လုပ်ခြင်း။
+3. **Modification of privileges:** `setuid`, capability ပြောင်းလဲမှု၊ RBAC role binding ပြင်ဆင်မှု သို့မဟုတ် elevated container ဖန်တီးမှု။
+4. **Modification of container payload:** Immutable container အတွင်း binary အသစ်ချခြင်း၊ script ပြင်ခြင်း (code injection သို့မဟုတ် filesystem drift လက္ခဏာ — D.8/D.15)။
+5. **Inbound and outbound network connections:** မျှော်လင့်မထားသော C2 IP, cryptomining pool သို့မဟုတ် internal service scan များကို ခြေရာခံခြင်း။
+6. **Volume mounts:** Deploy လုပ်ချိန်က သာမန်ထင်ခဲ့သော်လည်း နောက်ပိုင်းတွင် sensitive ဖြစ်မှန်းသိလာသည့် host path mounts (ဥပမာ `/var/log`, `/etc`) ကို ပြန်လည်စစ်ဆေးနိုင်ရန် မှတ်တမ်းတင်ခြင်း။
+7. **Failed actions (အထူးအရေးကြီး):** Network connection ဖွင့်ရန် ပျက်ကွက်မှု (`ECONNREFUSED`/`EPERM`), read-only filesystem ပေါ် ဖိုင်ရေးရန် ကြိုးစားမှု (`EROFS`), permission ပြောင်းရန် ကြိုးစားမှု (`EACCES`) — ဤ failed actions များသည် **attacker က စနစ်အတွင်း reconnaissance (စူးစမ်းရှာဖွေခြင်း) လုပ်နေကြောင်း အစောဆုံးသတိပေးချက်** ဖြစ်သည်။
+
+```bash
+# ၁။ Log rotation ပါသော k8s-file driver ဖြင့် container run ပြီး lifecycle events နှင့် stdout log ကို ဖမ်းယူခြင်း
+podman run -d --name lt_d16_log_demo --log-driver k8s-file \
+  --log-opt max-size=10m --log-opt path=/var/tmp/lt_docker_d16_demo.log \
+  docker.io/library/alpine:3.20 sh -c 'echo "{\"event\":\"app_started\",\"uid\":$(id -u)}"; sleep 20'
+
+podman events --since 1m --until 1s --filter container=lt_d16_log_demo \
+  --format '{{.Time}} status={{.Status}} image={{.Image}}' | head -n 5
+podman logs lt_d16_log_demo
+
+# ၂။ သန့်ရှင်းစွာ teardown ပြုလုပ်ခြင်း
+podman rm -f lt_d16_log_demo >/dev/null && rm -f /var/tmp/lt_docker_d16_demo.log
+```
+
+Flag ရှင်းလင်းချက်- `--log-driver k8s-file` သည် structured Kubernetes-compatible log format ဖြင့် ရေးသည်၊ `--log-opt max-size=10m` သည် noisy container တစ်ခုက disk ပြည့်အောင် log ရေး၍ host ကို crash ဖြစ်စေသော **disk-fill self-DoS** ကို တားဆီးသည်၊ `podman events --filter` သည် container lifecycle (`create`, `init`, `start`, `died`) ကို SIEM collector ဆီ stream လုပ်ပုံကို ပြသသည်။ **မျှော်မှန်း Output:** `status=start image=docker.io/library/alpine:3.20` နှင့် JSON `{"event":"app_started","uid":0}`။
+
+နောက်ဆုံးအဆင့်အနေဖြင့် book က ထောက်ပြသည်မှာ enterprise SIEM နှင့် ချိတ်ဆက်၍ breach ဖြစ်ပြီးမှ သတင်းပို့ရုံ (passive detection) ထက် ပိုကောင်းသည်မှာ Chapter 15 ၏ runtime security tools (Falco/Tetragon) ဖြင့် expected runtime profile နှင့် မကိုက်ညီသော အပြုအမူများကို **မဖြစ်ပွားမီ kernel အဆင့်မှ ချက်ချင်းပိတ်ဆို့တားဆီးခြင်း (active prevention)** ဖြစ်သည်။
+
+### D.16.5 Server-Side Request Forgery (A10) နှင့် Metadata / Control-Plane Endpoint ကာကွယ်ခြင်း (16.5) <SectionRef section="D.16" />
+
+ရုံးအဆောက်အဦးတစ်ခု၏ ဧည့်ကြိုကောင်တာကို ပြင်ပမှ လူတစ်ဦးက ဖုန်းဆက်၍ *"ကျေးဇူးပြုပြီး အတွင်းလိုင်း ၁၀၁ ကို ဖုန်းဆက်ပြီး ဒီနေ့ ဘဏ်လျှို့ဝှက်နံပါတ် ဘယ်လောက်လဲ မေးပြီး ငါ့ကို ပြန်ပြောပေးပါ"* ဟု ခိုင်းလိုက်သည်ဆိုပါစို့။ ပြင်ပသူကိုယ်တိုင် အတွင်းလိုင်း ၁၀၁ ကို တိုက်ရိုက်ခေါ်၍ မရသော်လည်း အတွင်းလူဖြစ်သော ဧည့်ကြိုက ခေါ်ခွင့်ရှိနေသဖြင့် လျှို့ဝှက်အချက်အလက် ပေါက်ကြားသွားသည်။ **<TermTooltip term="Server-Side Request Forgery (SSRF)" meaningMy="Attacker က web application ကို လှည့်စားပြီး application ၏ ယုံကြည်ရသော internal network အနေအထားမှနေ၍ ပြင်ပမှ တိုက်ရိုက်မရောက်နိုင်သော internal service (cloud metadata, Kubernetes API, database) များဆီ HTTP/TCP request ပို့ခိုင်းသော တိုက်ခိုက်မှု" sectionRef="D.16" />** (A10) သည် ဤယန္တရားအတိုင်း အလုပ်လုပ်သည်။
+
+Liz Rice က (p. 233) *"Container-specific OWASP Top 10 စာရင်းသာ သီးသန့်ထုတ်လျှင် SSRF သည် နံပါတ် ၁၀ ထက် အများကြီး ပိုမြင့်သောအဆင့်တွင် ရှိသင့်သည်"* ဟု အလေးအနက် မှတ်ချက်ပြုထားသည်။ အကြောင်းမှာ cloud-native container တစ်ခုသည် အတွင်းပိုင်း trusted network zone ထဲ ရောက်နေပြီး SSRF bug တစ်ခု (ဥပမာ webhook tester, PDF generator, image-URL fetcher) မှတစ်ဆင့် အောက်ပါ အသက်သွေးကြော ၃ နေရာကို တိုက်ခိုက်နိုင်သောကြောင့် ဖြစ်သည်-
+1. **Cloud Provider Metadata Service (`169.254.169.254`):** AWS EC2/EKS, GCP, Azure VM များတွင် link-local IP `http://169.254.169.254/latest/meta-data/iam/security-credentials/<role>` ကို `GET` ခေါ်လိုက်ရုံဖြင့် worker node ၏ IAM role temporary access keys များကို ခိုးယူနိုင်သည်။
+2. **Kubernetes Control Plane API (`https://kubernetes.default.svc`):** Cluster အတွင်း API server endpoint သို့ request ပို့၍ misconfigured anonymous/RBAC endpoint များကို စမ်းသပ်နိုင်သည်။
+3. **Internal Databases & Admin Endpoints:** Authentication မထားဘဲ internal network ကိုသာ ယုံကြည်ထားသော Redis (`6379`), Elasticsearch (`9200`), Postgres (`5432`) တို့ကို တိုက်ရိုက်ထိတွေ့နိုင်သည်။
+
+SSRF ကို အလွှာ ၄ လွှာဖြင့် ဝိုင်းပိတ်ကာကွယ်ရမည်-
+1. **Application URL Allow-list & DNS Check:** User ပေးသော URL ကို DNS resolve လုပ်ပြီးမှ ရလာသော IP သည် loopback (`127.0.0.0/8`), RFC1918 private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), သို့မဟုတ် link-local (`169.254.0.0/16`) မဟုတ်ကြောင်း စစ်ပြီး HTTP 302 redirect ကိုပါ ပြန်စစ်ရမည်။
+2. **Network Policy / Host `nftables` Egress Block (D.12):** Container များမှ `169.254.169.254/32` နှင့် မလိုအပ်သော internal CIDRs များဆီ egress ကို default-deny ဖြင့် ပိတ်ဆို့ပါ။
+3. **<TermTooltip term="Instance Metadata Service v2 (IMDSv2)" meaningMy="AWS EC2 metadata ကို ဖတ်ရန် ရိုးရိုး HTTP GET ဖြင့် မရဘဲ custom header ပါသော PUT request ဖြင့် session token အရင်တောင်းရသော session-oriented protocol ဖြစ်ပြီး hop limit 1 နှင့်တွဲသုံးပါက container များမှ metadata ခိုးယူမှုကို ကာကွယ်သည်" sectionRef="D.16" /> နှင့် Hop Limit 1:** AWS ပေါ်တွင် `HttpTokens=required` သတ်မှတ်ခြင်းဖြင့် ရိုးရိုး `GET`-based SSRF ကို ပယ်ချပြီး `HttpPutResponseHopLimit=1` သတ်မှတ်ခြင်းဖြင့် token response ၏ IP TTL သည် host bridge ၁ ဆင့်ကို ကျော်၍ container network namespace ထဲ မဝင်နိုင်အောင် တားဆီးသည်။ (Hop limit ကို `2` ထားမိလျှင် compromised container ထဲက attacker ကိုယ်တိုင် `PUT` token တောင်း၍ IMDSv2 ကိုပင် ကျော်ဖြတ်နိုင်သဖြင့် container hosts များတွင် hop limit `1` သည် အလွန်အရေးကြီးသည်။)
+4. **Runtime Monitoring (D.15):** eBPF / Falco / Tetragon rule ဖြင့် မည်သည့် application container ကမဆို `169.254.169.254` သို့မဟုတ် K8s API port `6443` ဆီ `connect` လုပ်လျှင် ချက်ချင်း alert/kill လုပ်ပါ။
+
+```bash
+# ၁။ Rocky Linux 9/10 nftables ruleset ဖြင့် container forwarded traffic မှ 169.254.169.254 ကို drop လုပ်ပုံ (syntax-check only)
+cat > /var/tmp/lt_docker_d16_imds.nft <<'EOF'
+table inet lt_imds {
+  chain forward {
+    type filter hook forward priority 0; policy accept;
+    ip daddr 169.254.169.254 counter drop
+  }
+}
+EOF
+nft -c -f /var/tmp/lt_docker_d16_imds.nft && echo "RULESET_SYNTAX_OK"
+rm -f /var/tmp/lt_docker_d16_imds.nft
+```
+
+`nft -c -f` သည် ruleset ကို kernel ထဲ တကယ် apply မလုပ်ဘဲ syntax မှန်ကန်မှုကိုသာ စစ်ဆေးသဖြင့် host networking ကို မထိခိုက်ပါ။ `hook forward` သည် container bridge မှ host ကိုဖြတ်၍ ပြင်ပ/metadata ဆီ ထွက်သော packet များကို ဖမ်းပြီး `counter drop` က drop အရေအတွက်ကိုပါ မှတ်တမ်းတင်ပေးသည်။ **မျှော်မှန်း Output:** `RULESET_SYNTAX_OK` (root/CAP_NET_ADMIN မရှိသော unprivileged user တွင် `Operation not permitted` ပေါ်နိုင်သည်)။
+
+```bash
+# ၂။ Kubernetes NetworkPolicy ဖြင့် external egress ခွင့်ပြုသော်လည်း metadata IP 169.254.169.254/32 ကို ဖယ်ထုတ်ပိတ်ဆို့ခြင်း
+cat <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-imds-egress
+spec:
+  podSelector:
+    matchLabels:
+      app: img-proxy
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32
+              - 10.0.0.0/8
+EOF
+
+# ၃။ AWS EC2 container host တွင် IMDSv2 + hop limit 1 ဖွင့်ခြင်း (ကိုယ်ပိုင် sandbox / LocalStack တွင်သာ — prod မဟုတ်)
+# aws ec2 modify-instance-metadata-options --instance-id i-0123456789abcdef0 \
+#   --http-tokens required --http-put-response-hop-limit 1 --http-endpoint enabled
+```
+
+`except: [169.254.169.254/32, 10.0.0.0/8]` သည် `img-proxy` pod ကို ပြင်ပ public image host များဆီ ထွက်ခွင့်ပေးသော်လည်း cloud metadata နှင့် internal cluster network ဆီ SSRF ဝင်ရောက်ခြင်းကို CNI အဆင့်မှ ပိတ်ဆို့သည်။
+
+### D.16.6 End-to-End Production Hardening Checklist (Book Appendix) နှင့် Incident Triage Rubric <SectionRef section="D.16" />
+
+*Container Security* ၏ **Conclusions** (p. 235) နှင့် **Appendix: Security Checklist** (pp. 237–238) တို့သည် D.0 မှ D.15 အထိ သင်ခန်းစာအားလုံးကို production go-live gate တစ်ခုအဖြစ် ပေါင်းစည်းပေးထားသည်။ Container သည် deployment unit တစ်ခုသာမက **security enforcement unit** တစ်ခုလည်း ဖြစ်သောကြောင့် အောက်ပါ ၅ လွှာ checklist ကို release တိုင်းတွင် အလိုအလျောက် စစ်ဆေးသင့်သည်-
+
+1. **Host & Kernel Isolation Layer (D.1–D.5, D.10):** Container သီးသန့် OS host ကို အခြား app များနှင့် ခွဲထားပြီး kernel patch အမြဲတင်ပါ။ CIS Linux Host Benchmark လိုက်နာပါ။ cgroups v2 limits (`--memory`, `--cpus`, `--pids-limit`), seccomp + SELinux (`container_t`, `:Z`), rootless/UserNS နှင့် untrusted multitenancy အတွက် Kata/Firecracker microVM boundary သုံးပါ။
+2. **Image & Supply Chain Layer (D.6–D.8):** Minimal base (`distroless`/`scratch`/`ubi-micro`), multi-stage build, non-root `USER`, immutable `@sha256:` digest, SBOM + Cosign signature + build attestations + admission control နှင့် CI/CD ကို production cluster အပြင်ဘက် (no `docker.sock`, no `--privileged`) တွင် run ပါ။ Continuous CVE rescan + automated rebuild/replace pipeline ထားပါ။
+3. **Declarative IaC & Runtime Config Layer (D.9, D.11):** GitOps/Compose v2/Podman Quadlet ဖြင့် declarative deploy လုပ်ပြီး Git repo ကို signed commits + branch protection ဖြင့် ကာကွယ်ပါ။ `--privileged` မသုံးပါနှင့်၊ `--cap-drop=ALL`, `no-new-privileges:true`, `--read-only`, sensitive host mounts (`/`, `/etc`, `/var/run/docker.sock`) ပိတ်ဆို့ပါ။
+4. **Network & Secrets Layer (D.12–D.14):** Default-deny NetworkPolicies, `--internal` backend DB networks, loopback `-p 127.0.0.1:`, service-to-service mTLS / SPIFFE, `tmpfs` `/run/secrets/*` (ENV secrets သုည), secrets encryption at rest/transit နှင့် automated rotation။
+5. **Runtime Detection & Forensic Readiness Layer (D.15–D.16):** eBPF runtime security (Falco `modern_ebpf` / Tetragon `TracingPolicy`), central SIEM logging (event ၇ မျိုးလုံး), IMDSv2 + metadata egress drop နှင့် tested quarantine playbook။
+
+Release မတိုင်မီ compose manifest ကို OWASP categories နှင့် တိုက်ဆိုင်စစ်ဆေးသော automated pre-flight audit script ကို ကိုယ်ပိုင် sandbox ထဲတွင် စမ်းကြည့်ပါ-
+
+```bash
+mkdir -m 0700 -p /var/tmp/lt_docker_d16_demo && cd /var/tmp/lt_docker_d16_demo
+cat > compose.yaml <<'EOF'
+services:
+  api:
+    image: registry.example.internal/shop/api:latest
+    privileged: true
+    ports: ["0.0.0.0:8080:8080"]
+    environment:
+      DB_PASSWORD: demo-weak-value
+EOF
+python3 - <<'PY'
+import re, pathlib
+c = pathlib.Path('compose.yaml').read_text()
+checks = {
+  'A01': 'privileged: true' not in c and 'cap_drop' in c and 'user:' in c,
+  'A02': not re.search(r'(PASSWORD|SECRET|TOKEN|KEY)\s*:', c),
+  'A05': 'read_only: true' in c and '0.0.0.0' not in c,
+  'A06': not re.search(r':latest\b', c) and '@sha256:' in c,
+  'A09': 'logging:' in c,
+}
+fails = [k for k, ok in checks.items() if not ok]
+print('OWASP_FAIL=' + ','.join(fails) if fails else 'OWASP_PASS')
+PY
+cd / && rm -rf /var/tmp/lt_docker_d16_demo
+```
+
+`mkdir -m 0700` သည် sandbox directory ကို owner တစ်ဦးတည်းသာ ဝင်ခွင့်ပေးပြီး `<<'EOF'` ၏ single quote သည် unintended shell variable expansion ကို တားဆီးသည်။ **မျှော်မှန်း Output:** `OWASP_FAIL=A01,A02,A05,A06,A09`။ အားလုံးကို hardened defaults ဖြင့် ပြင်ဆင်ပြီးမှသာ `OWASP_PASS` ထွက်၍ CI gate ကျော်ဖြတ်ခွင့်ရမည်။
+
+Production security incident တစ်ခု ဖြစ်ပွားလာလျှင် ကြောက်လန့်၍ container ကို ချက်ချင်း `rm -f` မလုပ်ဘဲ **6-Step Capstone Incident Triage Rubric** ကို အစဉ်လိုက် လိုက်နာပါ-
+1. **Classify (OWASP Category):** Access abuse (A01), secret/crypto leak (A02), injection (A03), misconfig (A05), CVE (A06), supply-chain tamper (A08), blind-spot (A09), သို့မဟုတ် SSRF (A10) မည်သည့်အမျိုးအစားလဲ ခွဲခြားပါ။
+2. **Locate Layer:** Build/Image, Supply Chain, Runtime/Kernel, Network, Secrets, Logging ဘယ်အလွှာ ပေါက်သွားသလဲ ရှာဖွေပါ။
+3. **Contain Blast Radius First:** Network disconnect + pause (D.15), compromised credentials revoke/rotate (D.14) — evidence မဖျက်မီ ကျူးကျော်မှု ပျံ့နှံ့ခြင်းကို ရပ်ပါ။
+4. **Preserve Forensic Evidence:** `diff`, `logs`, `inspect`, `export` ကို `0700`/`0400` + `sha256sum` chain-of-custody ဖြင့် သိမ်းဆည်းပါ။
+5. **Remediate Root Cause (Code + Infra):** App bug ရော container config ပါ Git/IaC မှတစ်ဆင့် ပြင်ဆင်ပြီး image အသစ် rebuild + sign + rolling deploy လုပ်ပါ။
+6. **Prove with Negative Test:** ယခင် တိုက်ခိုက်လမ်းကြောင်း (ဥပမာ `169.254.169.254` request, rootfs write, unsigned image deploy) သည် အမှန်တကယ် fail/block ဖြစ်ကြောင်း automated test ဖြင့် အတည်ပြုပါ။
+
+### D.16.7 OWASP Container Security Pitfalls & Hardening <SectionRef section="D.16" />
+
+Production တွင် အမှန်တကယ် breach ဖြစ်စေလေ့ရှိသော compounding misconfigurations ၅ ခုကို Breach Pattern → Secure Default → Negative Test ပုံစံဖြင့် စစ်ဆေးပါ-
+
+<Warning title="Pitfall 1: --privileged, Root User, သို့မဟုတ် Docker Socket Mount (A01 Broken Access Control)">
+**Breach pattern:** Developer က permission error ကို အမြန်ပျောက်စေရန် `privileged: true` သို့မဟုတ် `-v /var/run/docker.sock:/var/run/docker.sock` ထည့်ထားသည်။ App တွင် RCE တစ်ခုတွေ့လျှင် attacker က Docker API မှတစ်ဆင့် host `/` ကို mount ထားသော root container အသစ်ဖွင့်၍ host တစ်ခုလုံးကို သိမ်းပိုက်နိုင်သည်။ **Secure default:** `--user 10001:10001 --cap-drop=ALL --security-opt no-new-privileges:true --read-only` (လိုအပ်သော capability တစ်ခုတည်းကိုသာ `--cap-add` ပေးပါ၊ rootless Podman သုံးပါ)။ **Negative test:** `podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt no-new-privileges:true docker.io/library/alpine:3.20 sh -c 'grep -E "^(CapEff|NoNewPrivs):" /proc/self/status'` သည် `CapEff: 0000000000000000` နှင့် `NoNewPrivs: 1` ပြရမည်၊ `grep -rn 'docker\.sock' compose.yaml` သည် ဗလာဖြစ်ရမည်။
+</Warning>
+
+<Warning title="Pitfall 2: Secret ကို ENV/Image Layer ထဲထည့်ခြင်း နှင့် 0.0.0.0 Database Port Bind (A02 / A05)">
+**Breach pattern:** `environment: DB_PASSWORD=...` သည် `podman inspect`, crash dump, `/proc/<pid>/environ` မှ ပေါက်ကြားပြီး database port ကို `0.0.0.0:5432:5432` ဖြင့် bind ထားသောကြောင့် host firewall NAT bypass ဖြစ်ကာ အင်တာနက်မှ တိုက်ရိုက် brute-force ခံရသည်။ **Secure default:** Compose `secrets:` (`/run/secrets/db_password`, mode `0400` on `tmpfs`), `ports: ["127.0.0.1:5432:5432"]` (သို့မဟုတ် host port လုံးဝမဖွင့်ဘဲ `internal: true` backend network သုံးခြင်း)။ **Negative test:** `podman inspect --format '{{.Config.Env}}' <ctr> | grep -Ei 'password|secret'` သည် ဗလာဖြစ်ရမည်၊ `ss -ltn | grep ':5432'` သည် `0.0.0.0` သို့မဟုတ် `*` မပြဘဲ `127.0.0.1` ကိုသာ ပြရမည်။
+</Warning>
+
+<Warning title="Pitfall 3: :latest Tag, Unsigned Image နှင့် Missing Scan Gate (A06 / A08)">
+**Breach pattern:** `image: registry.example.internal/app:latest` ကို signature နှင့် CVE scan မစစ်ဘဲ deploy လုပ်ထားသဖြင့် compromised upstream push သို့မဟုတ် critical CVE ပါလာသော build အသစ်သည် production ထဲ အလိုအလျောက် ဝင်ရောက်သွားသည်။ **Secure default:** Immutable `image@sha256:<digest>` pinning, `cosign verify` admission gate, SBOM attestation နှင့် CI `trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1`။ **Negative test:** Unsigned image ကို `cosign verify --key cosign.pub <img@sha256:...>` run လျှင် non-zero exit code ဖြင့် deploy pipeline ချက်ချင်း fail ဖြစ်ရမည်။
+</Warning>
+
+<Warning title="Pitfall 4: Metadata Egress ဖွင့်ထားခြင်း (IMDSv1 / Hop Limit 2) နှင့် Ephemeral Logging (A09 / A10)">
+**Breach pattern:** Image-fetch endpoint ရှိ SSRF bug မှတစ်ဆင့် attacker က `http://169.254.169.254/latest/meta-data/iam/security-credentials/` မှ AWS role credentials ခိုးယူသွားသော်လည်း container logs ကို central SIEM မပို့ဘဲ local တွင်သာ ထားသဖြင့် container restart ဖြစ်ပြီးနောက် evidence ပျောက်ကာ လပေါင်းများစွာ မသိလိုက်ပါ။ **Secure default:** Default-deny egress NetworkPolicy + `169.254.169.254/32` drop, AWS IMDSv2 (`--http-tokens required --http-put-response-hop-limit 1`), central SIEM logging (log rotation `max-size=10m` + event ၇ မျိုးလုံး) နှင့် metadata IP connection alert။ **Negative test:** Container ထဲမှ `wget -qO- --timeout=2 http://169.254.169.254/` သည် blocked/timeout ဖြစ်ရမည်၊ `imds` config တွင် `HttpTokens=required` နှင့် `HttpPutResponseHopLimit=1` ဖြစ်ရမည်။
+</Warning>
+
+<Warning title="Pitfall 5: Container Isolation ကို App-Level Authorization / Input Validation အစားထိုးဟု အထင်မှားခြင်း (A01 / A03 / A08)">
+**Breach pattern:** "Rootless Podman + `--read-only` + seccomp သုံးထားပြီမို့ API security စိတ်ချရပြီ" ဟု ယူဆ၍ SQL concatenation (A03), IDOR missing ownership check (A01), နှင့် insecure deserialization (A08) တို့ကို code review မလုပ်ဘဲ release လုပ်လိုက်သည်။ Attacker က container မှ escape လုပ်စရာမလိုဘဲ app ၏ တရားဝင် database connection မှတစ်ဆင့် customer data အားလုံးကို ခိုးထုတ်သွားသည်။ **Secure default:** Container hardening ကို blast-radius containment အဖြစ်သာ သုံးပြီး app layer တွင် parameterized queries, server-side authorization tests, SAST/DAST နှင့် strict schema validation ကို မဖြစ်မနေ တွဲဖက်ပါ။ **Negative test:** Integration security test suite တွင် User A token ဖြင့် User B resource ခေါ်လျှင် HTTP `403 Forbidden` ပြန်ရမည်၊ SQLi payload ပို့လျှင် `400 Bad Request` ဖြင့် ပယ်ချရမည်။
+</Warning>
+
+Repository တစ်ခုလုံးရှိ Compose နှင့် Dockerfile များတွင် အန္တရာယ်ရှိသော OWASP anti-patterns ပါမပါ အမြန်စစ်ရန် read-only grep one-liner-
+
+```bash
+# Repository အတွင်း compose/Dockerfile များ၌ အန္တရာယ်များသော OWASP pattern များ ရှာဖွေစစ်ဆေးခြင်း
+grep -RInE 'privileged:\s*true|docker\.sock|:latest\b|0\.0\.0\.0:|HttpTokens.*optional' \
+  --include='compose*.y*ml' --include='Dockerfile*' --include='*.json' . || echo "NO_RISKY_PATTERN"
+```
+
+Flag ရှင်းလင်းချက်- `-R` recursive directory scan၊ `-I` binary files ကျော်ရန်၊ `-n` line number ပြရန်၊ `-E` extended regex။ **မျှော်မှန်း Output:** အန္တရာယ် pattern တစ်ခုမှ မတွေ့လျှင် `NO_RISKY_PATTERN`။
+
+### D.16.8 What to Keep: OWASP → Container Control Decision Matrix <SectionRef section="D.16" />
+
+*Container Security* ၏ နောက်ဆုံးကောက်ချက်မှာ **layered defenses** ဖြစ်သည် — နံရံတစ်ထပ် ပေါက်သွားသည့်တိုင် နောက်ထပ်နံရံများက တိုက်ခိုက်သူကို ရပ်တန့်ပေးနိုင်ရမည်။ အောက်ပါ quick-reference decision matrix ကို production review တိုင်းတွင် သိမ်းထားပါ-
+
+| OWASP 2021 | ပထမဆုံး စစ်ဆေးရမည့် Container Control | Verification / Negative Test Command |
+|---|---|---|
+| **A01** Broken Access | Non-root `USER`, `--cap-drop=ALL`, `no-new-privileges`, K8s RBAC, rootless | `grep -E '^(CapEff\|NoNewPrivs)' /proc/self/status` |
+| **A02** Crypto Failures | Strong TLS 1.3 / NIST-NCSC crypto, mTLS, tmpfs secrets, image secret scan | `trivy image --scanners secret --exit-code 1` |
+| **A03** Injection | App parameterized query + dep CVE scan + `--read-only` & `noexec` `/tmp` | Write to `/` → `EROFS`, exec `/tmp/x` → `EACCES` |
+| **A04** Insecure Design | Per-microservice threat model, zero-trust tier segmentation (`internal: true`) | `frontend` → `db` direct connect denied |
+| **A05** Misconfiguration | CIS Benchmarks, CSPM (Prowler/Custodian), loopback bind, no `ENV` secrets | `docker-bench-security`, `ss -ltn`, `inspect` |
+| **A06** Outdated Components | Continuous CVE scan, minimal base, automated rebuild & replace running ctrs | `trivy image --severity HIGH,CRITICAL --exit-code 1` |
+| **A07** Auth Failures | Runtime `tmpfs` secret delivery (`0400`), mTLS / SPIFFE workload identity | `podman inspect` has zero secret `ENV`s |
+| **A08** Integrity Failures | `@sha256:` digest pin, `cosign verify`, SBOM, CI hardening + app validation | Unsigned image → `cosign verify` exit non-zero |
+| **A09** Logging Failures | Central SIEM/Fluentd/ELK, `max-size` rotation, all 7 event classes + eBPF | `podman events` + SIEM query shows failed actions |
+| **A10** SSRF | Default-deny egress (`except: 169.254.169.254/32`), IMDSv2 + hop limit `1` | `nft -c`, container `wget 169.254.169.254` blocked |
+
+- **Container ≠ App Bug Fix:** Container security သည် blast radius ကိုသာ ကန့်သတ်ပေးသည် — A01 app authorization, A03 injection, နှင့် A08 data integrity တို့ကို application code တွင် မဖြစ်မနေ ပြင်ဆင်ရမည်။
+- **SSRF သည် Container ကမ္ဘာ၏ ထိပ်တန်းအန္တရာယ်ဖြစ်သည်:** `169.254.169.254` metadata နှင့် Kubernetes API ကို egress default-deny + AWS IMDSv2 (`HttpTokens=required`, `HopLimit=1`) + runtime monitoring ဖြင့် အလွှာလိုက် ပိတ်ဆို့ပါ။
+- **Logging သည် Ephemeral မဖြစ်ရ:** IBM 2025 report ၏ ၁၈၁+၆၀ ရက် dwell time ကို လျှော့ချရန် container event ၇ မျိုးလုံး (အထူးသဖြင့် failed actions reconnaissance) ကို central SIEM ဆီ ပို့ပြီး eBPF ဖြင့် active prevention တွဲသုံးပါ။
+- **Living Security Lifecycle:** Image ကို တစ်ခါ build ပြီး ပစ်မထားဘဲ continuous rescan → rebuild → replace running containers → verify negative tests စက်ဝန်းကို အမြဲလည်ပတ်ပါ။
+- **OWASP Update Watch:** ဤ chapter သည် ၂၀၂၁ OWASP Top 10 ကို အခြေခံထားသော်လည်း OWASP ဝက်ဘ်ဆိုက်၏ နောက်ဆုံး edition (၂၀၂၅+ update) နှင့် NIST/NCSC crypto guidance များကို အမြဲတိုက်ဆိုင်အသစ်ပြုပြင်ပါ။

@@ -1,0 +1,250 @@
+[
+  {
+    "id": "trace-d16-lab1-s1",
+    "command": "python3 owasp-gate.py (OWASP A01/A02/A05/A06/A08 pre-flight gate)",
+    "sectionRef": "D.16.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `owasp-gate.py` ကို insecure နှင့် hardened manifest pair နှစ်စုံပေါ် အစဉ်လိုက် run သည်။",
+        "whyMy": "Security gate တစ်ခုသည် အလုပ်လုပ်ကြောင်း သေချာစေရန် bad config ကို ပယ်ချသည့် negative test နှင့် good config ကို လက်ခံသည့် positive test နှစ်မျိုးလုံး စမ်းရသည်။",
+        "evidence": "compose-insecure.yaml + supply-insecure.json",
+        "verifyWith": "ls -la /var/tmp/lt_docker_d16_build",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Policy evaluator သည် non-root `USER`, `cap_drop`, `no-new-privileges`, ENV secret, loopback bind, `:latest` vs `@sha256:`, signed/SBOM/CVE fields များကို OWASP category အလိုက် စစ်သည်။",
+        "whyMy": "Deployment မတိုင်မီ CI/admission gate တွင် fail-closed စစ်ဆေးခြင်းက production ထဲ misconfigured/unsigned container မရောက်အောင် တားဆီးသည်။",
+        "evidence": "OWASP_FAIL=A01,A02,A05,A06,A08 / INSECURE_BLOCKED",
+        "verifyWith": "cd /var/tmp/lt_docker_d16_build && python3 owasp-gate.py compose-hardened.yaml supply-hardened.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Hardened manifest ၏ `user: 10001:10001`, `cap_drop: [ALL]`, `no-new-privileges`, `read_only`, `noexec` တို့သည် container စတင်ချိန်တွင် kernel credential/mount flags အဖြစ် အသက်ဝင်သည်။",
+        "whyMy": "Application bug တစ်ခု ပေါက်သွားလျှင်ပင် kernel အဆင့် least-privilege နံရံများက host escape နှင့် payload drop ကို ကန့်သတ်ပေးသည်။",
+        "evidence": "OWASP_PASS / HARDENED_ACCEPTED",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_build/compose-hardened.yaml",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d16-lab1-s2",
+    "command": "python3 siem-audit.py (OWASP A09 7-class central SIEM + recon)",
+    "sectionRef": "D.16.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် simulated container lifecycle/runtime events ၉ ခုကို `container-events.jsonl` တွင် ရေးပြီး `siem-audit.py` ကို စတင်သည်။",
+        "whyMy": "Ephemeral container များ ပျက်သွားလျှင် log မပျောက်စေရန် central SIEM pipeline ဆီ ပို့ဆောင်မှုကို စမ်းသပ်ခြင်းဖြစ်သည်။",
+        "evidence": "container-events.jsonl -> siem-central.jsonl",
+        "verifyWith": "wc -l /var/tmp/lt_docker_d16_build/siem-central.jsonl",
+        "beyondBook": false
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`setuid` denial, `open_write` (`EROFS`), `connect` (`EPERM`), `chmod` (`EACCES`) တို့သည် kernel syscall error paths မှ ထွက်လာသော failed actions များဖြစ်သည်။",
+        "whyMy": "Failed actions များကို မှတ်တမ်းတင်ခြင်းသည် attacker က စနစ်အတွင်း reconnaissance စမ်းသပ်နေကြောင်း အစောဆုံး သတိပေးချက် (IBM 2025 ၏ ၁၈၁ ရက် dwell time လျှော့ချရေး) ဖြစ်သည်။",
+        "evidence": "RECON_ALERTS=3",
+        "verifyWith": "grep failed_action /var/tmp/lt_docker_d16_build/siem-central.jsonl",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Event ၇ မျိုးလုံးကို central log sink တွင် သိမ်းပြီး `compose-hardened.yaml` ၏ `max-size` rotation ကို စစ်ဆေးသည်။",
+        "whyMy": "Log rotation မပါလျှင် noisy container က host disk ပြည့်အောင် log ရေး၍ self-DoS ဖြစ်စေနိုင်သည်။",
+        "evidence": "SIEM_CLASSES=7/7 MISSING=NONE RECON_ALERTS=3 LOG_ROTATION=OK",
+        "verifyWith": "cd /var/tmp/lt_docker_d16_build && python3 siem-audit.py",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d16-lab1-s3",
+    "command": "python3 ssrf-guard.py (OWASP A10 SSRF + NetworkPolicy + IMDSv2)",
+    "sectionRef": "D.16.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Application-layer URL/IP filter သည် target IP များကို loopback, RFC1918 private, နှင့် link-local `169.254.0.0/16` CIDR များနှင့် နှိုင်းယှဉ်စစ်ဆေးသည်။",
+        "whyMy": "SSRF ကို ပထမဆုံး application layer မှ ဖြတ်တောက်ခြင်းဖြင့် internal metadata, K8s API နှင့် DB များဆီ request မထွက်အောင် တားဆီးသည်။",
+        "evidence": "SSRF=169.254.169.254:BLOCK,10.96.0.1:BLOCK,172.18.0.5:BLOCK,93.184.216.34:ALLOW",
+        "verifyWith": "cd /var/tmp/lt_docker_d16_build && python3 ssrf-guard.py",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Kubernetes `NetworkPolicy` ၏ `ipBlock.except` သည် `169.254.169.254/32` နှင့် `10.0.0.0/8` သို့ container egress ကို CNI အဆင့်မှ drop လုပ်သည်။",
+        "whyMy": "App URL filter ကို DNS rebinding သို့မဟုတ် HTTP redirect ဖြင့် ကျော်သွားလျှင်ပင် network layer က ဒုတိယနံရံအဖြစ် ပိတ်ဆို့ပေးသည်။",
+        "evidence": "NETPOL_BLOCK=OK",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_build/egress-netpol.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "AWS IMDSv2 (`HttpTokens=required`, `HttpPutResponseHopLimit=1`) သည် IP TTL ကို 1 တွင် ကန့်သတ်သဖြင့် host bridge ကို ကျော်၍ container network namespace ထဲ token response မဝင်နိုင်ပါ။",
+        "whyMy": "Hop limit ကို 2 ထားမိလျှင် compromised container ထဲမှ PUT request ဖြင့် IMDSv2 ကိုပါ ကျော်ဖြတ်နိုင်သဖြင့် hop limit 1 သည် container host များအတွက် မဖြစ်မနေ လိုအပ်သည်။",
+        "evidence": "IMDSV2_HOPLIMIT1=OK",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_build/imds-options.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d16-lab1-s4",
+    "command": "python3 prod-ready.py && rm -rf /var/tmp/lt_docker_d16_build",
+    "sectionRef": "D.16.6",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`prod-ready.py` သည် Steps 1–3 scripts အားလုံးကို subprocess ဖြင့် ပြန်လည် run ၍ go-live readiness ကို ပေါင်းစည်းဆုံးဖြတ်သည်။",
+        "whyMy": "Defense in depth တွင် တစ်လွှာတည်း pass ဖြစ်ရုံနှင့် မလုံလောက်ဘဲ access/supply-chain, SIEM, နှင့် SSRF အလွှာအားလုံး တစ်ပြိုင်နက် အောင်မြင်မှ release ခွင့်ပြုရသည်။",
+        "evidence": "CAPSTONE_GO_LIVE=APPROVED",
+        "verifyWith": "echo CAPSTONE_GO_LIVE=APPROVED",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`release-audit.json` နှင့် `release-audit.sha256` ကို permission `0400` ဖြင့် lock ချပြီး SHA-256 digest ပြန်တိုက်စစ်သည်။",
+        "whyMy": "Release audit evidence ကို read-only + cryptographic digest ဖြင့် ထိန်းသိမ်းခြင်းက tampering မရှိကြောင်း သက်သေပြသည်။",
+        "evidence": "AUDIT_SHA256_VERIFIED=OK",
+        "verifyWith": "test ! -e /var/tmp/lt_docker_d16_build && echo TEARDOWN_VERIFIED",
+        "beyondBook": false
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`chmod -R u+w` ဖြင့် `0400` ဖိုင်များကို ဖျက်ခွင့်ပြန်ဖွင့်ပြီး `/var/tmp/lt_docker_d16_build` sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းသည်။",
+        "whyMy": "Lab artifact များ host ပေါ် မကျန်စေရန် clean teardown ပြုလုပ်ခြင်းသည် engineering hygiene ဖြစ်သည်။",
+        "evidence": "TEARDOWN_CLEAN",
+        "verifyWith": "test ! -e /var/tmp/lt_docker_d16_build && echo TEARDOWN_VERIFIED",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d16-lab2-s1",
+    "command": "Triage /var/tmp/lt_docker_d16_inc1/ (OWASP A01/A02/A05/A06/A08/A09)",
+    "sectionRef": "D.16.7",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Incident sandbox `/var/tmp/lt_docker_d16_inc1/` ထဲရှိ `compose.yaml` နှင့် `deploy-policy.json` ကို read-only ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "6-Step Capstone Incident Triage Rubric အရ မပြင်ဆင်မီ ချို့ယွင်းချက်များကို OWASP category နှင့် layer အလိုက် အရင် classify လုပ်ရသည်။",
+        "evidence": "compose.yaml + deploy-policy.json",
+        "verifyWith": "ls -la /var/tmp/lt_docker_d16_inc1",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Manifest နှင့် deploy policy ထဲမှ compounding misconfiguration ၅ ခုကို OWASP codes များနှင့် ချိတ်ဆက်ဖော်ထုတ်သည်။",
+        "whyMy": "A01 (`privileged` + `docker.sock`), A02 (`DB_PASSWORD` ENV), A05 (`0.0.0.0` + writable rootfs), A06/A08 (`:latest` + unsigned), A09 (no log rotation) တို့ ပေါင်းမိလျှင် app RCE တစ်ခုတည်းဖြင့် host တစ်ခုလုံး ဆုံးရှုံးနိုင်သည်။",
+        "evidence": "INC1_OWASP_FAULTS=A01_PRIVILEGED_ROOT,A02_ENV_SECRET,A05_EXPOSED_PORT_MUTABLE_FS,A06_A08_UNSIGNED_LATEST,A09_NO_LOG_ROTATION",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_inc1/compose.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Triage အဆင့်သည် incident ဖိုင်များကို မပြောင်းလဲဘဲ read-only evidence အတိုင်း ထားရှိသည်။",
+        "whyMy": "Root-cause အားလုံး စာရင်းပြုစုပြီးမှသာ တစ်စုတည်း စနစ်တကျ remediate လုပ်သင့်သည်။",
+        "evidence": "INC1_FILES_PRESENT",
+        "verifyWith": "test -f /var/tmp/lt_docker_d16_inc1/compose.yaml && echo INC1_FILES_PRESENT",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d16-lab2-s2",
+    "command": "Remediate /var/tmp/lt_docker_d16_inc1/ to OWASP hardened defaults",
+    "sectionRef": "D.16.7",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`compose.yaml` နှင့် `deploy-policy.json` ကို hardened non-root, read-only, tmpfs secrets, `@sha256:` digest, log rotation နှင့် signed/CVE policy သို့ ပြင်ဆင်ရေးသားသည်။",
+        "whyMy": "Declarative config ကို ပြင်ဆင်ခြင်းက ad-hoc manual fix ထက် reproducible ဖြစ်ပြီး GitOps/CI တွင် ပြန်လည်စစ်ဆေးနိုင်သည်။",
+        "evidence": "FIX_APPLIED",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_inc1/compose.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Non-root `10001:10001`, `cap_drop: [ALL]`, `no-new-privileges:true`, `read_only: true`, နှင့် `tmpfs /tmp:rw,noexec,nosuid` တို့က kernel-level containment ကို ပြန်လည်တည်ဆောက်သည်။",
+        "whyMy": "Privileged flag နှင့် `docker.sock` mount ကို ဖယ်လိုက်ခြင်းဖြင့် host escape လမ်းကြောင်းကို ပိတ်ဆို့နိုင်သည်။",
+        "evidence": "INC1_OWASP_HARDENED_OK",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_inc1/deploy-policy.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Port bind ကို `0.0.0.0:5432` မှ `127.0.0.1:8080` loopback binding သို့ ကန့်သတ်၍ firewall NAT bypass ကို ဖြတ်တောက်သည်။",
+        "whyMy": "Docker/Podman NAT rules များသည် host firewall INPUT chain ကို ကျော်သွားနိုင်သဖြင့် internal service များကို `0.0.0.0` ပေါ် မဖွင့်ရပါ။",
+        "evidence": "INC1_OWASP_HARDENED_OK",
+        "verifyWith": "grep '127.0.0.1:' /var/tmp/lt_docker_d16_inc1/compose.yaml",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d16-lab3-s1",
+    "command": "Triage /var/tmp/lt_docker_d16_inc2/ (OWASP A10 SSRF + A09 SIEM)",
+    "sectionRef": "D.16.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Incident sandbox `/var/tmp/lt_docker_d16_inc2/` ထဲရှိ IMDS config, Kubernetes NetworkPolicy နှင့် SIEM pipeline config ၃ ခုကို ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "SSRF metadata breach တစ်ခုကို စုံစမ်းရာတွင် cloud metadata, cluster egress network, နှင့် observability blind-spots ၃ ခုလုံးကို တွဲဖက်စစ်ဆေးရသည်။",
+        "evidence": "imds-config.json + egress-netpol.yaml + siem-pipeline.json",
+        "verifyWith": "ls -la /var/tmp/lt_docker_d16_inc2",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "`imds-config.json` တွင် IMDSv1 (`optional`) + `HopLimit=2` ဖြစ်နေပြီး `egress-netpol.yaml` တွင် `169.254.169.254/32` နှင့် `10.0.0.0/8` egress block မပါကြောင်း တွေ့ရှိသည်။",
+        "whyMy": "Container network namespace မှ cloud metadata နှင့် K8s API ဆီ egress ပွင့်နေလျှင် SSRF bug တစ်ခုတည်းဖြင့် cluster IAM role credentials ခိုးယူခံရနိုင်သည်။",
+        "evidence": "IMDSV1_OR_HOPLIMIT_TOO_HIGH,EGRESS_IMDS_OPEN",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_inc2/egress-netpol.yaml",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`siem-pipeline.json` သည် local stdout-only ဖြစ်ကာ `failed_action`/`secret_access` events နှင့် metadata alert/active prevention မပါကြောင်း ဖော်ထုတ်သည်။",
+        "whyMy": "Central SIEM နှင့် failed-action telemetry မရှိလျှင် container restart ဖြစ်ပြီးနောက် forensic trail ပျောက်၍ breach ကို လပေါင်းများစွာ မသိလိုက်နိုင်ပါ။",
+        "evidence": "INC2_TRIAGE=IMDSV1_OR_HOPLIMIT_TOO_HIGH,EGRESS_IMDS_OPEN,EPHEMERAL_MISSING_EVENTS,NO_METADATA_PREVENTION",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_inc2/siem-pipeline.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace-d16-lab3-s2",
+    "command": "Remediate /var/tmp/lt_docker_d16_inc2/ (IMDSv2 HopLimit 1 + NetPol + SIEM)",
+    "sectionRef": "D.16.5",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`imds-config.json` ကို `HttpTokens=required` + `HttpPutResponseHopLimit=1` သို့ ပြောင်းပြီး `egress-netpol.yaml` တွင် `169.254.169.254/32` နှင့် `10.0.0.0/8` `except:` rules ထည့်သွင်းသည်။",
+        "whyMy": "CNI egress block နှင့် IMDSv2 Hop Limit 1 နှစ်လွှာပေါင်းစပ်မှုက GET-based SSRF ရော container-hop PUT token theft ကိုပါ ပိတ်ဆို့သည်။",
+        "evidence": "HttpTokens=required, HopLimit=1, except: 169.254.169.254/32",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_inc2/imds-config.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`siem-pipeline.json` ကို remote `siem.internal:6514` ဆီ ပို့ဆောင်ပြီး book-mandated container event ၇ မျိုးလုံး ထည့်သွင်းသည်။",
+        "whyMy": "Centralized logging သည် container ဖျက်ခံရသည့်တိုင် forensic evidence ကို မပျောက်စေဘဲ ထိန်းသိမ်းပေးသည်။",
+        "evidence": "central_siem=true, 7/7 event classes",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_inc2/siem-pipeline.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`metadata_egress_alert: true` နှင့် `active_prevention: true` ကို ဖွင့်၍ runtime eBPF sensor က metadata connection ကို မအောင်မြင်မီ တားဆီးနိုင်အောင် ပြင်ဆင်သည်။",
+        "whyMy": "Passive alerting ထက် active runtime prevention သည် credential exfiltration ကို ဖြစ်ပွားနေချိန်မှာပင် ချက်ချင်းရပ်တန့်ပေးနိုင်သည်။",
+        "evidence": "INC2_SSRF_SIEM_HARDENED_OK",
+        "verifyWith": "cat /var/tmp/lt_docker_d16_inc2/siem-pipeline.json",
+        "beyondBook": false
+      }
+    ]
+  }
+]
