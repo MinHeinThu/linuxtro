@@ -1,248 +1,432 @@
 [
   {
-    "durationMinutes": 35,
-    "passPercent": 70,
-    "targetDistro": "Disposable Linux VM (GitHub Actions syntax only)",
     "id": "cicd-pex-01",
     "code": "CICD-PEX-01",
     "courseId": "cicd",
-    "titleMy": "ကျိုးနေသော Workflow Graph ကို ပြုပြင်ခြင်း",
-    "titleEn": "Broken workflow graph repair",
-    "overviewMy": "မရှိသော `build` job ကို ဖန်တီးပြီး action များကို SHA ဖြင့် pin ကာ least-privilege permissions သတ်မှတ်ပါ။",
-    "brokenStateMy": "Workflow တွင် `test` သည် မရှိသော `build` ကို depend လုပ်နေသည်။ `actions/checkout@v4` ကို floating tag ဖြင့် သုံးနေပြီး permissions မသတ်မှတ်ထားပါ။",
-    "setupCmd": "mkdir -p /var/tmp/lt_cicd_pex01/.github/workflows && cd /var/tmp/lt_cicd_pex01 && printf 'name: ci\\non: [push]\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    needs: build\\n    steps:\\n      - uses: actions/checkout@v4\\n      - run: make test\\n  deploy:\\n    runs-on: ubuntu-latest\\n    needs: test\\n    steps:\\n      - run: ./deploy.sh\\n' > .github/workflows/ci.yml",
+    "level": "Beginner",
+    "chapterRefs": ["CI.1", "CI.2", "CI.3", "CI.4", "CI.5", "CI.6", "CI.7"],
+    "roleTags": ["devops", "sre", "cloud"],
+    "durationMinutes": 50,
+    "passPercent": 70,
+    "targetDistro": "Rocky Linux 9/10 / Ubuntu 24.04 disposable VM",
+    "titleMy": "Hardened Walking-Skeleton Pipeline, Fail-Closed Automation & Dev-CI Parity",
+    "titleEn": "Hardened Walking-Skeleton Pipeline, Fail-Closed Automation & Dev-CI Parity",
+    "overviewMy": "Performance-based beginner exam covering GitHub Actions DAG repair, least-privilege permissions, 40-char SHA action pinning, script injection & pull_request_target remediation, fail-closed CI scripts, and trunk-based dev-CI parity hygiene.",
+    "brokenStateMy": "At /var/tmp/lt_cicd_pex01, .github/workflows/ci.yml is missing its build job, uses pull_request_target with floating @v4 tags, lacks permissions, and interpolates pull_request.title directly in run:; scripts/ci-gate.sh uses npm install with '|| true' and leaks API_SECRET; .nvmrc, CODEOWNERS, and .gitignore rules are missing.",
+    "setupCmd": "rm -rf /var/tmp/lt_cicd_pex01 && mkdir -p /var/tmp/lt_cicd_pex01/.github/workflows /var/tmp/lt_cicd_pex01/scripts && printf 'name: ci\\non:\\n  pull_request_target:\\n    branches: [main]\\njobs:\\n  test:\\n    runs-on: ubuntu-latest\\n    needs: build\\n    steps:\\n      - uses: actions/checkout@v4\\n      - run: echo \"PR: ${{ github.event.pull_request.title }}\"\\n  deploy:\\n    runs-on: ubuntu-latest\\n    needs: test\\n    steps:\\n      - run: ./scripts/ci-gate.sh\\n' > /var/tmp/lt_cicd_pex01/.github/workflows/ci.yml && printf '#!/usr/bin/env bash\\nnpm install\\necho \"Using $API_SECRET\"\\nnpm test || true\\n' > /var/tmp/lt_cicd_pex01/scripts/ci-gate.sh && chmod +x /var/tmp/lt_cicd_pex01/scripts/ci-gate.sh",
+    "safetyNoteMy": "Runs strictly inside isolated /var/tmp/lt_cicd_pex01 without modifying real repository workflows or credentials.",
     "milestones": [
       {
+        "id": "CICD01-M1",
+        "titleMy": "Repair Pipeline DAG & Harden GitHub Actions Workflow Security",
+        "objectiveMy": "Update /var/tmp/lt_cicd_pex01/.github/workflows/ci.yml to: (1) define a 'build' job so the DAG is build -> test -> deploy, (2) replace 'pull_request_target' with 'pull_request', (3) add top-level 'permissions:' with 'contents: read', (4) pin actions/checkout to a 40-character hex commit SHA, and (5) pass github.event.pull_request.title via an 'env:' variable instead of direct shell interpolation.",
+        "brokenStateMy": "ci.yml has a broken DAG, Pwn Request trigger, floating @v4 tag, missing permissions, and shell script injection.",
+        "chapterRefs": ["CI.1", "CI.2", "CI.3"],
+        "roleOutcomeMy": "Build a hardened walking-skeleton CI workflow immune to Pwn Request and script-injection exploits.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "CICD01-M1",
-        "titleMy": "Build job ကို ထည့်ပါ",
-        "objectiveMy": "`test` မတိုင်မီ run မည့် `build` job ကို ထည့်ပြီး dependency graph ကို `build → test → deploy` ဖြစ်စေပါ။",
-        "brokenStateMy": "`build` job မရှိသဖြင့် workflow graph ကျိုးနေသည်။",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_cicd_pex01 && grep -nE '^  (build|test|deploy):|needs:' .github/workflows/ci.yml",
+        "verifyCmd": "python3 -c 'import re; t=open(\"/var/tmp/lt_cicd_pex01/.github/workflows/ci.yml\").read(); print(\"DAG_OK\" if re.search(r\"^  build:\", t, re.M) and \"needs: build\" in t and \"needs: test\" in t else \"DAG_FAIL\"); print(\"TRIGGER_PERMS_OK\" if \"pull_request_target\" not in t and \"pull_request:\" in t and \"permissions:\" in t and \"contents: read\" in t else \"TRIGGER_PERMS_FAIL\"); print(\"SHA_OK\" if re.search(r\"uses:\\s*actions/checkout@[0-9a-f]{40}\", t) else \"SHA_FAIL\"); bad_inj=re.search(r\"run:.*\\$\\{\\{\\s*github\\.event\\.pull_request\\.title\\s*\\}\\}\", t); print(\"INJECT_OK\" if (not bad_inj) and \"env:\" in t else \"INJECT_FAIL\")'",
         "gates": [
           {
             "id": "CICD01-M1-G1",
             "kind": "contains",
-            "value": "build:",
-            "labelMy": "build job exists",
-            "failHintMy": "`build:` job မတွေ့ရသေးပါ။",
-            "passTraceMy": "Build job ကို ဖန်တီးပြီးသည်။"
+            "value": "DAG_OK",
+            "labelMy": "build -> test -> deploy job graph complete",
+            "failHintMy": "Define 'build:' job and ensure test needs build and deploy needs test.",
+            "passTraceMy": "Workflow job graph executes build -> test -> deploy cleanly."
           },
           {
             "id": "CICD01-M1-G2",
-            "kind": "regex",
-            "value": "needs:\\s*test",
-            "labelMy": "test dependency",
-            "failHintMy": "`needs: test` မတွေ့ရပါ။",
-            "passTraceMy": "Deploy သည် test အောင်မြင်မှ run မည်ဖြစ်သည်။"
+            "kind": "contains",
+            "value": "TRIGGER_PERMS_OK",
+            "labelMy": "safe pull_request trigger and least-privilege permissions set",
+            "failHintMy": "Remove pull_request_target, use pull_request:, and set permissions: contents: read.",
+            "passTraceMy": "Pwn Request trigger is removed and token scope is minimized."
+          },
+          {
+            "id": "CICD01-M1-G3",
+            "kind": "contains",
+            "value": "SHA_OK",
+            "labelMy": "actions/checkout pinned to immutable 40-char commit SHA",
+            "failHintMy": "Replace actions/checkout@v4 with a full 40-hex commit SHA.",
+            "passTraceMy": "Third-party action is pinned immutably by commit SHA."
+          },
+          {
+            "id": "CICD01-M1-G4",
+            "kind": "contains",
+            "value": "INJECT_OK",
+            "labelMy": "untrusted PR title passed safely via env:",
+            "failHintMy": "Do not interpolate ${{ github.event.pull_request.title }} directly in run:; pass it via env:.",
+            "passTraceMy": "Workflow script injection vector is neutralized."
           }
         ],
-        "points": 50
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       },
       {
+        "id": "CICD01-M2",
+        "titleMy": "Harden CI Gate Script: Strict Mode, Lockfile & Secret Masking",
+        "objectiveMy": "Update /var/tmp/lt_cicd_pex01/scripts/ci-gate.sh to enable 'set -euo pipefail', use 'npm ci' instead of 'npm install', remove '|| true' from 'npm test' so failures stay fail-closed, and mask API_SECRET using '::add-mask::' without echoing the secret value.",
+        "brokenStateMy": "ci-gate.sh lacks strict mode, runs mutable npm install, swallows test failures via '|| true', and prints API_SECRET to CI logs.",
+        "chapterRefs": ["CI.4", "CI.5"],
+        "roleOutcomeMy": "Ensure CI automation is deterministic, fail-closed on test failures, and never leaks secrets into build logs.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "CICD01-M2",
-        "titleMy": "Action pinning နှင့် permissions",
-        "objectiveMy": "`actions/checkout` ကို 40-character commit SHA ဖြင့် pin ပြီး workflow တွင် `permissions: contents: read` သတ်မှတ်ပါ။",
-        "brokenStateMy": "Floating `@v4` tag နှင့် default broad token permissions ရှိနေသည်။",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_cicd_pex01 && grep -nE 'actions/checkout@|contents:' .github/workflows/ci.yml",
+        "verifyCmd": "python3 -c 't=open(\"/var/tmp/lt_cicd_pex01/scripts/ci-gate.sh\").read(); print(\"STRICT_OK\" if \"set -euo pipefail\" in t else \"STRICT_FAIL\"); print(\"LOCKFILE_OK\" if \"npm ci\" in t and \"npm install\" not in t else \"LOCKFILE_FAIL\"); print(\"FAILCLOSED_OK\" if \"npm test\" in t and \"|| true\" not in t else \"FAILCLOSED_FAIL\"); print(\"MASK_OK\" if \"::add-mask::\" in t and \"Using $API_SECRET\" not in t else \"MASK_FAIL\")'",
         "gates": [
           {
             "id": "CICD01-M2-G1",
-            "kind": "regex",
-            "value": "actions/checkout@[0-9a-f]{40}",
-            "labelMy": "action pinned to SHA",
-            "failHintMy": "`actions/checkout` ကို 40-char SHA ဖြင့် မတွေ့ရပါ။",
-            "passTraceMy": "Checkout action ကို immutable SHA ဖြင့် pin ထားသည်။"
+            "kind": "contains",
+            "value": "STRICT_OK",
+            "labelMy": "bash strict mode enabled",
+            "failHintMy": "Add 'set -euo pipefail' to scripts/ci-gate.sh.",
+            "passTraceMy": "Script aborts immediately on command, unset-var, or pipe failures."
           },
           {
             "id": "CICD01-M2-G2",
             "kind": "contains",
-            "value": "contents: read",
-            "labelMy": "least-privilege token",
-            "failHintMy": "`permissions: contents: read` မတွေ့ရပါ။",
-            "passTraceMy": "Workflow token ကို read-only သတ်မှတ်ထားသည်။"
+            "value": "LOCKFILE_OK",
+            "labelMy": "lockfile-strict npm ci used",
+            "failHintMy": "Replace 'npm install' with 'npm ci'.",
+            "passTraceMy": "Dependencies install reproducibly from lockfile."
+          },
+          {
+            "id": "CICD01-M2-G3",
+            "kind": "contains",
+            "value": "FAILCLOSED_OK",
+            "labelMy": "fail-open '|| true' removed from test step",
+            "failHintMy": "Remove '|| true' after 'npm test'.",
+            "passTraceMy": "Failed tests properly break the build."
+          },
+          {
+            "id": "CICD01-M2-G4",
+            "kind": "contains",
+            "value": "MASK_OK",
+            "labelMy": "secret masked and plaintext echo removed",
+            "failHintMy": "Add ::add-mask:: and remove 'Using $API_SECRET' echo.",
+            "passTraceMy": "CI logs are protected against credential leakage."
           }
         ],
-        "points": 50
-      }
-    ],
-    "cleanup": [
-      "rm -rf /var/tmp/lt_cicd_pex01"
-    ]
-  },
-  {
-    "durationMinutes": 40,
-    "passPercent": 70,
-    "targetDistro": "Disposable Linux VM (GitHub Actions syntax only)",
-    "id": "cicd-pex-02",
-    "code": "CICD-PEX-02",
-    "courseId": "cicd",
-    "titleMy": "Static AWS Key မှ OIDC သို့ ပြောင်းခြင်း",
-    "titleEn": "Migrate static AWS keys to OIDC",
-    "overviewMy": "Static access key များကို ဖယ်ရှားပြီး GitHub OIDC role assumption နှင့် production environment protection ထည့်ပါ။",
-    "brokenStateMy": "Deploy workflow သည် `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` secrets ကို သုံးနေပြီး `id-token` permission မရှိပါ။",
-    "setupCmd": "mkdir -p /var/tmp/lt_cicd_pex02/.github/workflows && cd /var/tmp/lt_cicd_pex02 && printf 'name: deploy\\non:\\n  push:\\n    branches: [main]\\npermissions:\\n  contents: read\\njobs:\\n  deploy:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - uses: aws-actions/configure-aws-credentials@v4\\n        with:\\n          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}\\n          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}\\n          aws-region: ap-southeast-1\\n' > .github/workflows/deploy.yml",
-    "milestones": [
+        "points": 30,
+        "cleanup": [],
+        "beyondBook": false
+      },
       {
+        "id": "CICD01-M3",
+        "titleMy": "Enforce Dev-CI Toolchain Parity, CODEOWNERS & Secret Ignore Hygiene",
+        "objectiveMy": "Under /var/tmp/lt_cicd_pex01/, create .nvmrc containing '22', create .github/CODEOWNERS assigning '/.github/workflows/ @sec-team', and create .gitignore containing exact lines '.env' and '*.pem'.",
+        "brokenStateMy": "Toolchain version is unpinned, workflow changes lack security-team CODEOWNERS review, and secret files are not gitignored.",
+        "chapterRefs": ["CI.6", "CI.7"],
+        "roleOutcomeMy": "Eliminate local-to-CI drift and enforce peer security ownership over pipeline code.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "CICD02-M1",
-        "titleMy": "OIDC role assumption သို့ ပြောင်းပါ",
-        "objectiveMy": "Static key နှစ်ခုကို ဖယ်ရှားပြီး `role-to-assume` နှင့် `id-token: write` ကို အသုံးပြုပါ။",
-        "brokenStateMy": "Long-lived AWS secret key များကို workflow တွင် သုံးနေသည်။",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_cicd_pex02 && grep -nE 'AWS_SECRET_ACCESS_KEY|role-to-assume|id-token:' .github/workflows/deploy.yml",
+        "verifyCmd": "python3 -c 'import os; p=\"/var/tmp/lt_cicd_pex01\"; nvm=open(f\"{p}/.nvmrc\").read().strip() if os.path.exists(f\"{p}/.nvmrc\") else \"\"; co=open(f\"{p}/.github/CODEOWNERS\").read() if os.path.exists(f\"{p}/.github/CODEOWNERS\") else \"\"; ig=open(f\"{p}/.gitignore\").read().splitlines() if os.path.exists(f\"{p}/.gitignore\") else []; print(\"NVM_OK\" if nvm==\"22\" else \"NVM_FAIL\"); print(\"CODEOWNERS_OK\" if \"/.github/workflows/\" in co and \"@sec-team\" in co else \"CODEOWNERS_FAIL\"); print(\"IGNORE_OK\" if \".env\" in ig and \"*.pem\" in ig else \"IGNORE_FAIL\")'",
+        "gates": [
+          {
+            "id": "CICD01-M3-G1",
+            "kind": "contains",
+            "value": "NVM_OK",
+            "labelMy": "Node 22 pinned in .nvmrc",
+            "failHintMy": ".nvmrc must contain '22'.",
+            "passTraceMy": "Local dev environment matches CI Node 22 toolchain."
+          },
+          {
+            "id": "CICD01-M3-G2",
+            "kind": "contains",
+            "value": "CODEOWNERS_OK",
+            "labelMy": "workflow directory protected by @sec-team CODEOWNERS",
+            "failHintMy": ".github/CODEOWNERS must map '/.github/workflows/' to '@sec-team'.",
+            "passTraceMy": "Pipeline modifications require security team code review."
+          },
+          {
+            "id": "CICD01-M3-G3",
+            "kind": "contains",
+            "value": "IGNORE_OK",
+            "labelMy": ".gitignore excludes .env and *.pem",
+            "failHintMy": "Add exact lines '.env' and '*.pem' to .gitignore.",
+            "passTraceMy": "Local secrets and private keys are excluded from commits."
+          }
+        ],
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
+      }
+    ],
+    "cleanup": ["rm -rf /var/tmp/lt_cicd_pex01"]
+  },
+  {
+    "id": "cicd-pex-02",
+    "code": "CICD-PEX-02",
+    "courseId": "cicd",
+    "level": "Intermediate",
+    "chapterRefs": ["CI.8", "CI.9", "CI.10", "CI.11", "CI.12", "CI.13", "CI.14", "CI.15"],
+    "roleTags": ["devops", "sre", "cloud"],
+    "durationMinutes": 60,
+    "passPercent": 70,
+    "targetDistro": "Rocky Linux 9/10 / Ubuntu 24.04 disposable VM",
+    "titleMy": "Immutable Supply-Chain Promotion, NFR/Migration Gates & OIDC Canary Release",
+    "titleEn": "Immutable Supply-Chain Promotion, NFR/Migration Gates & OIDC Canary Release",
+    "overviewMy": "Performance-based intermediate exam covering immutable digest promotion, SLSA/SBOM/CVE/approval gates, automated p95 latency & DAST gates, zero-downtime Expand-and-Contract SQL migration safety, and keyless OIDC progressive canary delivery.",
+    "brokenStateMy": "At /var/tmp/lt_cicd_pex02, pipeline-policy.json promotes by mutable tag without SBOM/SLSA/approval guardrails; nfr-gates.json allows slow latency and fail-open DAST; migrations/002_user_email.sql runs destructive DROP COLUMN; release.yml uses static AWS keys and big-bang rollout without auto-rollback.",
+    "setupCmd": "rm -rf /var/tmp/lt_cicd_pex02 && mkdir -p /var/tmp/lt_cicd_pex02/.github/workflows /var/tmp/lt_cicd_pex02/migrations && printf '{\"promote_by_digest\":false,\"sbom_required\":false,\"slsa_provenance\":false,\"cve_fail_on\":[],\"prod_environment\":{\"required_reviewers\":0,\"prevent_self_review\":false}}\\n' > /var/tmp/lt_cicd_pex02/pipeline-policy.json && printf '{\"p95_latency_ms_max\":2000,\"error_rate_max_pct\":10.0,\"fail_closed_dast\":false}\\n' > /var/tmp/lt_cicd_pex02/nfr-gates.json && printf 'ALTER TABLE users DROP COLUMN old_email;\\n' > /var/tmp/lt_cicd_pex02/migrations/002_user_email.sql && printf 'name: release\\non: [workflow_dispatch]\\njobs:\\n  deploy:\\n    runs-on: ubuntu-latest\\n    env:\\n      AWS_ACCESS_KEY_ID: AKIAFAKEKEY12345\\n      AWS_SECRET_ACCESS_KEY: fake-secret\\n    steps:\\n      - run: echo deploy\\n' > /var/tmp/lt_cicd_pex02/.github/workflows/release.yml && printf '{\"strategy\":\"big-bang\",\"canary_steps\":[100],\"auto_rollback\":false}\\n' > /var/tmp/lt_cicd_pex02/rollout.json",
+    "safetyNoteMy": "Runs strictly inside isolated /var/tmp/lt_cicd_pex02 with no real cloud credentials or databases.",
+    "milestones": [
+      {
+        "id": "CICD02-M1",
+        "titleMy": "Enforce Immutable Artifact Promotion, SLSA Provenance & Two-Person Approval",
+        "objectiveMy": "Update /var/tmp/lt_cicd_pex02/pipeline-policy.json so promote_by_digest, sbom_required, and slsa_provenance are true, cve_fail_on includes both 'CRITICAL' and 'HIGH', and prod_environment has required_reviewers >= 1 and prevent_self_review set to true.",
+        "brokenStateMy": "pipeline-policy.json permits mutable tags, skips SBOM/SLSA/CVE checks, and allows unreviewed self-approved prod deploys.",
+        "chapterRefs": ["CI.8", "CI.9", "CI.10", "CI.11"],
+        "roleOutcomeMy": "Protect artifact integrity across commit, acceptance, and approval stages using SLSA and separation of duties.",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "setupCmd": "true",
+        "verifyCmd": "python3 -c 'import json; d=json.load(open(\"/var/tmp/lt_cicd_pex02/pipeline-policy.json\")); print(\"SUPPLY_OK\" if d.get(\"promote_by_digest\") is True and d.get(\"sbom_required\") is True and d.get(\"slsa_provenance\") is True else \"SUPPLY_FAIL\"); print(\"CVE_OK\" if {\"CRITICAL\",\"HIGH\"}.issubset(set(d.get(\"cve_fail_on\",[]))) else \"CVE_FAIL\"); env=d.get(\"prod_environment\",{}); print(\"APPROVAL_OK\" if env.get(\"required_reviewers\",0)>=1 and env.get(\"prevent_self_review\") is True else \"APPROVAL_FAIL\")'",
         "gates": [
           {
             "id": "CICD02-M1-G1",
-            "kind": "absent",
-            "value": "AWS_SECRET_ACCESS_KEY",
-            "labelMy": "static secret removed",
-            "failHintMy": "`AWS_SECRET_ACCESS_KEY` ကျန်နေသေးသည်။",
-            "passTraceMy": "Static AWS secret key ကို ဖယ်ရှားပြီးသည်။"
+            "kind": "contains",
+            "value": "SUPPLY_OK",
+            "labelMy": "digest promotion, SBOM, and SLSA provenance required",
+            "failHintMy": "Set promote_by_digest, sbom_required, and slsa_provenance to true.",
+            "passTraceMy": "Immutable artifact provenance controls are enforced."
           },
           {
             "id": "CICD02-M1-G2",
             "kind": "contains",
-            "value": "role-to-assume",
-            "labelMy": "OIDC role configured",
-            "failHintMy": "`role-to-assume` မတွေ့ရပါ။",
-            "passTraceMy": "OIDC role assumption ကို သတ်မှတ်ထားသည်။"
+            "value": "CVE_OK",
+            "labelMy": "CRITICAL and HIGH CVE fail-closed gate active",
+            "failHintMy": "cve_fail_on must include both 'CRITICAL' and 'HIGH'.",
+            "passTraceMy": "Severe vulnerabilities block artifact promotion."
           },
           {
             "id": "CICD02-M1-G3",
             "kind": "contains",
-            "value": "id-token: write",
-            "labelMy": "OIDC token permission",
-            "failHintMy": "`id-token: write` permission မတွေ့ရပါ။",
-            "passTraceMy": "OIDC token ထုတ်ယူခွင့် ရှိသည်။"
+            "value": "APPROVAL_OK",
+            "labelMy": "production approval with prevent_self_review enabled",
+            "failHintMy": "Set prod_environment.required_reviewers >= 1 and prevent_self_review: true.",
+            "passTraceMy": "Two-person production promotion gate is active."
           }
         ],
-        "points": 60
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       },
       {
+        "id": "CICD02-M2",
+        "titleMy": "Tighten Performance/DAST NFR Gates & Fix Zero-Downtime SQL Migration",
+        "objectiveMy": "Update /var/tmp/lt_cicd_pex02/nfr-gates.json so p95_latency_ms_max <= 250, error_rate_max_pct <= 1.0, and fail_closed_dast is true. Rewrite /var/tmp/lt_cicd_pex02/migrations/002_user_email.sql into an Expand-phase backward-compatible migration adding 'email_v2' (ALTER TABLE users ADD COLUMN email_v2 TEXT;) with no DROP COLUMN statement.",
+        "brokenStateMy": "nfr-gates.json permits 2000ms p95 / 10% errors / fail-open DAST, and 002_user_email.sql runs destructive DROP COLUMN breaking running code and rollback.",
+        "chapterRefs": ["CI.12", "CI.13", "CI.14"],
+        "roleOutcomeMy": "Gate latency, security, and backward-compatible schema migrations automatically before production release.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "CICD02-M2",
-        "titleMy": "Production environment gate ထည့်ပါ",
-        "objectiveMy": "Deploy job တွင် `environment: production` နှင့် `if: github.ref == 'refs/heads/main'` ထည့်ပါ။",
-        "brokenStateMy": "Deploy သည် environment protection မရှိဘဲ branch စစ်ဆေးမှုမရှိပါ။",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_cicd_pex02 && grep -nE 'environment:|github\\.ref' .github/workflows/deploy.yml",
+        "verifyCmd": "python3 -c 'import json; n=json.load(open(\"/var/tmp/lt_cicd_pex02/nfr-gates.json\")); print(\"PERF_OK\" if 0 < n.get(\"p95_latency_ms_max\",9999) <= 250 and 0 < n.get(\"error_rate_max_pct\",99) <= 1.0 else \"PERF_FAIL\"); print(\"DAST_OK\" if n.get(\"fail_closed_dast\") is True else \"DAST_FAIL\"); sql=open(\"/var/tmp/lt_cicd_pex02/migrations/002_user_email.sql\").read().upper(); print(\"MIGRATE_OK\" if \"ADD COLUMN\" in sql and \"EMAIL_V2\" in sql and \"DROP COLUMN\" not in sql else \"MIGRATE_FAIL\")'",
         "gates": [
           {
             "id": "CICD02-M2-G1",
             "kind": "contains",
-            "value": "environment: production",
-            "labelMy": "protected environment",
-            "failHintMy": "`environment: production` မတွေ့ရပါ။",
-            "passTraceMy": "Production environment protection ကို ချိတ်ထားသည်။"
+            "value": "PERF_OK",
+            "labelMy": "p95 latency <= 250ms and error rate <= 1.0% enforced",
+            "failHintMy": "Set p95_latency_ms_max <= 250 and error_rate_max_pct <= 1.0.",
+            "passTraceMy": "Automated performance regression budgets are configured."
           },
           {
             "id": "CICD02-M2-G2",
-            "kind": "regex",
-            "value": "github\\.ref\\s*==\\s*'refs/heads/main'",
-            "labelMy": "main branch guard",
-            "failHintMy": "Main branch guard condition မတွေ့ရပါ။",
-            "passTraceMy": "Deploy ကို main branch အတွက်သာ ကန့်သတ်ထားသည်။"
+            "kind": "contains",
+            "value": "DAST_OK",
+            "labelMy": "DAST security gate set to fail-closed",
+            "failHintMy": "Set fail_closed_dast to true in nfr-gates.json.",
+            "passTraceMy": "DAST security failures block deployment."
+          },
+          {
+            "id": "CICD02-M2-G3",
+            "kind": "contains",
+            "value": "MIGRATE_OK",
+            "labelMy": "Expand-phase additive SQL migration without DROP COLUMN",
+            "failHintMy": "Replace DROP COLUMN with ADD COLUMN email_v2 in 002_user_email.sql.",
+            "passTraceMy": "Migration preserves zero-downtime compatibility and safe rollback."
           }
         ],
-        "points": 40
+        "points": 30,
+        "cleanup": [],
+        "beyondBook": false
+      },
+      {
+        "id": "CICD02-M3",
+        "titleMy": "Switch to Keyless OIDC Deployment & Progressive Canary Auto-Rollback",
+        "objectiveMy": "Update /var/tmp/lt_cicd_pex02/.github/workflows/release.yml to remove static AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY and add 'id-token: write' under permissions. Update /var/tmp/lt_cicd_pex02/rollout.json to set strategy to 'canary', canary_steps to [5, 25, 100], and auto_rollback to true.",
+        "brokenStateMy": "release.yml hardcodes static AWS keys without OIDC and rollout.json performs an unguarded 100% big-bang deploy.",
+        "chapterRefs": ["CI.15"],
+        "roleOutcomeMy": "Replace static cloud deploy keys with short-lived OIDC federation and progressive canary auto-rollback.",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "setupCmd": "true",
+        "verifyCmd": "python3 -c 'import json; y=open(\"/var/tmp/lt_cicd_pex02/.github/workflows/release.yml\").read(); print(\"OIDC_OK\" if \"AWS_ACCESS_KEY_ID\" not in y and \"AWS_SECRET_ACCESS_KEY\" not in y and \"id-token: write\" in y else \"OIDC_FAIL\"); r=json.load(open(\"/var/tmp/lt_cicd_pex02/rollout.json\")); print(\"CANARY_OK\" if r.get(\"strategy\")==\"canary\" and r.get(\"canary_steps\")==[5,25,100] and r.get(\"auto_rollback\") is True else \"CANARY_FAIL\")'",
+        "gates": [
+          {
+            "id": "CICD02-M3-G1",
+            "kind": "contains",
+            "value": "OIDC_OK",
+            "labelMy": "static cloud keys removed and OIDC id-token: write configured",
+            "failHintMy": "Remove AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY and add 'id-token: write' in release.yml.",
+            "passTraceMy": "Workflow uses short-lived OIDC federation instead of static secrets."
+          },
+          {
+            "id": "CICD02-M3-G2",
+            "kind": "contains",
+            "value": "CANARY_OK",
+            "labelMy": "progressive canary 5->25->100 with auto_rollback enabled",
+            "failHintMy": "Set strategy='canary', canary_steps=[5, 25, 100], and auto_rollback=true in rollout.json.",
+            "passTraceMy": "Progressive canary rollout with automated rollback is active."
+          }
+        ],
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       }
     ],
-    "cleanup": [
-      "rm -rf /var/tmp/lt_cicd_pex02"
-    ]
+    "cleanup": ["rm -rf /var/tmp/lt_cicd_pex02"]
   },
   {
-    "durationMinutes": 35,
-    "passPercent": 70,
-    "targetDistro": "Disposable Linux VM (GitHub Actions syntax only)",
     "id": "cicd-pex-03",
     "code": "CICD-PEX-03",
     "courseId": "cicd",
-    "titleMy": "Release Gate နှင့် Vulnerability Blocking",
-    "titleEn": "Release gate & vulnerability blocking",
-    "overviewMy": "Deploy မတိုင်မီ build/test/scan အားလုံး ဖြတ်ရမည့် gate နှင့် HIGH/CRITICAL vulnerability ကို block လုပ်သည့် scan ကို ဖန်တီးပါ။",
-    "brokenStateMy": "Deploy သည် test/scan မလိုအပ်ဘဲ run နေပြီး Trivy သည် `--exit-code 0` ဖြင့် vulnerability ကို လျစ်လျူရှုနေသည်။",
-    "setupCmd": "mkdir -p /var/tmp/lt_cicd_pex03/.github/workflows && cd /var/tmp/lt_cicd_pex03 && printf 'name: release\\non: [push]\\njobs:\\n  build:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: make build\\n  test:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: make test\\n  scan:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: trivy image --exit-code 0 --severity CRITICAL,HIGH app:latest\\n  deploy:\\n    runs-on: ubuntu-latest\\n    steps:\\n      - run: ./deploy.sh\\n' > .github/workflows/release.yml",
+    "level": "Advanced",
+    "chapterRefs": ["CI.16", "CI.17", "CI.18", "CI.19", "CI.20"],
+    "roleTags": ["devops", "sre", "cloud"],
+    "durationMinutes": 60,
+    "passPercent": 70,
+    "targetDistro": "Rocky Linux 9/10 / Ubuntu 24.04 disposable VM",
+    "titleMy": "Ephemeral IaC Runners, SLSA L3 Compliance, DORA Telemetry & LMAX Governance",
+    "titleEn": "Ephemeral IaC Runners, SLSA L3 Compliance, DORA Telemetry & LMAX Governance",
+    "overviewMy": "Performance-based advanced exam covering ephemeral runner isolation, SLSA 1.2 Level 3 continuous compliance and Policy-as-Code, accurate DORA metric computation with anti-gaming guardrails, and LMAX-grade deterministic delivery governance.",
+    "brokenStateMy": "At /var/tmp/lt_cicd_pex03, compliance/governance.json allows persistent self-hosted runners on public forks at SLSA L0 without SoD; metrics/dora-report.json has not been computed from releases.json; lmax-pipeline.json disables deterministic replay, digest promotion, and signed audit trails.",
+    "setupCmd": "rm -rf /var/tmp/lt_cicd_pex03 && mkdir -p /var/tmp/lt_cicd_pex03/compliance /var/tmp/lt_cicd_pex03/metrics && printf '{\"ephemeral_runners\":false,\"allow_public_fork_self_hosted\":true,\"slsa_build_level\":0,\"separation_of_duties\":false,\"policy_as_code_enforced\":false}\\n' > /var/tmp/lt_cicd_pex03/compliance/governance.json && printf '{\"window_days\":5,\"total_deploys\":10,\"failed_deploys\":2,\"total_recovery_minutes\":40,\"median_lead_time_minutes\":30}\\n' > /var/tmp/lt_cicd_pex03/metrics/releases.json && printf '{\"deterministic_replay_tests\":false,\"immutable_sha256_promotion\":false,\"zero_downtime_switch\":false,\"blast_radius_isolation\":\"shared-global\",\"audit_trail_signed\":false}\\n' > /var/tmp/lt_cicd_pex03/lmax-pipeline.json",
+    "safetyNoteMy": "Runs strictly inside isolated /var/tmp/lt_cicd_pex03 without external network calls or live runner mutations.",
     "milestones": [
       {
+        "id": "CICD03-M1",
+        "titleMy": "Enforce Ephemeral Runners, SLSA Build Level 3 & Policy-as-Code Compliance",
+        "objectiveMy": "Update /var/tmp/lt_cicd_pex03/compliance/governance.json so ephemeral_runners is true, allow_public_fork_self_hosted is false, slsa_build_level is 3, separation_of_duties is true, and policy_as_code_enforced is true.",
+        "brokenStateMy": "governance.json permits persistent self-hosted runners on untrusted public forks and disables SLSA L3 and Policy-as-Code.",
+        "chapterRefs": ["CI.16", "CI.17"],
+        "roleOutcomeMy": "Eliminate persistent runner compromise and replace manual CAB bottlenecks with automated SLSA L3 compliance.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "CICD03-M1",
-        "titleMy": "Deploy ကို build/test/scan ဖြင့် gate လုပ်ပါ",
-        "objectiveMy": "`deploy` job တွင် `needs: [build, test, scan]` ထည့်ပါ။ Job တစ်ခုခု ပျက်လျှင် deploy မ run ရ။",
-        "brokenStateMy": "Deploy job တွင် `needs` မရှိပါ။",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_cicd_pex03 && sed -n '/  deploy:/,/^  [a-z]/p' .github/workflows/release.yml",
+        "verifyCmd": "python3 -c 'import json; g=json.load(open(\"/var/tmp/lt_cicd_pex03/compliance/governance.json\")); print(\"RUNNER_OK\" if g.get(\"ephemeral_runners\") is True and g.get(\"allow_public_fork_self_hosted\") is False else \"RUNNER_FAIL\"); print(\"SLSA_OK\" if g.get(\"slsa_build_level\")==3 and g.get(\"separation_of_duties\") is True and g.get(\"policy_as_code_enforced\") is True else \"SLSA_FAIL\")'",
         "gates": [
           {
             "id": "CICD03-M1-G1",
-            "kind": "regex",
-            "value": "needs:\\s*\\[(?:build,\\s*test,\\s*scan|build,\\s*scan,\\s*test)\\]",
-            "labelMy": "full release gate",
-            "failHintMy": "`needs: [build, test, scan]` မတွေ့ရပါ။",
-            "passTraceMy": "Deploy သည် job သုံးခုလုံး အောင်မြင်မှ run မည်ဖြစ်သည်။"
+            "kind": "contains",
+            "value": "RUNNER_OK",
+            "labelMy": "ephemeral runners enforced and public fork self-hosted runners blocked",
+            "failHintMy": "Set ephemeral_runners: true and allow_public_fork_self_hosted: false.",
+            "passTraceMy": "Self-hosted runner lateral movement risk is eliminated."
+          },
+          {
+            "id": "CICD03-M1-G2",
+            "kind": "contains",
+            "value": "SLSA_OK",
+            "labelMy": "SLSA Build Level 3, SoD, and Policy-as-Code enabled",
+            "failHintMy": "Set slsa_build_level: 3, separation_of_duties: true, and policy_as_code_enforced: true.",
+            "passTraceMy": "Automated tamper-evident compliance controls meet SLSA L3."
           }
         ],
-        "points": 50
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       },
       {
+        "id": "CICD03-M2",
+        "titleMy": "Compute Verified DORA Four Key Metrics with Anti-Gaming Guardrails",
+        "objectiveMy": "From /var/tmp/lt_cicd_pex03/metrics/releases.json, compute and write /var/tmp/lt_cicd_pex03/metrics/dora-report.json with exact fields: deploy_freq_per_day (2.0), lead_time_minutes (30), change_failure_rate_pct (20.0), mttr_minutes (20.0), and anti_gaming_paired (true).",
+        "brokenStateMy": "dora-report.json does not exist yet; engineering leadership lacks balanced throughput + stability telemetry.",
+        "chapterRefs": ["CI.18"],
+        "roleOutcomeMy": "Measure delivery throughput and stability accurately without falling into Goodhart's Law vanity metrics.",
         "runAs": "user",
         "risk": "modifies-files",
         "tier": "A",
-        "cleanup": [],
-        "beyondBook": false,
-        "id": "CICD03-M2",
-        "titleMy": "HIGH/CRITICAL vulnerability ကို block ပါ",
-        "objectiveMy": "Trivy ကို `--exit-code 1` ဖြင့် run စေပြီး `--severity CRITICAL,HIGH` ကို ထိန်းသိမ်းပါ။",
-        "brokenStateMy": "`--exit-code 0` ဖြစ်နေသဖြင့် scan တွေ့သော်လည်း pipeline ဆက်သွားနေသည်။",
         "setupCmd": "true",
-        "verifyCmd": "cd /var/tmp/lt_cicd_pex03 && grep -nE 'trivy|severity|exit-code' .github/workflows/release.yml",
+        "verifyCmd": "python3 -c 'import json,os; p=\"/var/tmp/lt_cicd_pex03/metrics/dora-report.json\"; d=json.load(open(p)) if os.path.exists(p) else {}; print(\"THROUGHPUT_OK\" if abs(float(d.get(\"deploy_freq_per_day\",0))-2.0)<0.01 and int(d.get(\"lead_time_minutes\",0))==30 else \"THROUGHPUT_FAIL\"); print(\"STABILITY_OK\" if abs(float(d.get(\"change_failure_rate_pct\",0))-20.0)<0.01 and abs(float(d.get(\"mttr_minutes\",0))-20.0)<0.01 else \"STABILITY_FAIL\"); print(\"GUARD_OK\" if d.get(\"anti_gaming_paired\") is True else \"GUARD_FAIL\")'",
         "gates": [
           {
             "id": "CICD03-M2-G1",
             "kind": "contains",
-            "value": "--exit-code 1",
-            "labelMy": "scan blocks on findings",
-            "failHintMy": "Trivy `--exit-code 1` မတွေ့ရပါ။",
-            "passTraceMy": "Vulnerability တွေ့လျှင် pipeline ပျက်မည်ဖြစ်သည်။"
+            "value": "THROUGHPUT_OK",
+            "labelMy": "Deployment Frequency (2.0/day) and Lead Time (30m) accurate",
+            "failHintMy": "Verify deploy_freq_per_day = 10/5 = 2.0 and lead_time_minutes = 30.",
+            "passTraceMy": "Throughput metrics match raw release telemetry."
           },
           {
             "id": "CICD03-M2-G2",
             "kind": "contains",
-            "value": "CRITICAL,HIGH",
-            "labelMy": "severity policy",
-            "failHintMy": "`CRITICAL,HIGH` severity policy မတွေ့ရပါ။",
-            "passTraceMy": "HIGH/CRITICAL ကို block လုပ်သည်။"
+            "value": "STABILITY_OK",
+            "labelMy": "Change Failure Rate (20.0%) and MTTR (20.0m) accurate",
+            "failHintMy": "Verify change_failure_rate_pct = 2/10*100 = 20.0 and mttr_minutes = 40/2 = 20.0.",
+            "passTraceMy": "Stability metrics accurately reflect recovery performance."
+          },
+          {
+            "id": "CICD03-M2-G3",
+            "kind": "contains",
+            "value": "GUARD_OK",
+            "labelMy": "anti-gaming paired metric guardrail enabled",
+            "failHintMy": "Set anti_gaming_paired: true in dora-report.json.",
+            "passTraceMy": "Throughput and stability are paired against Goodhart's Law."
           }
         ],
-        "points": 50
+        "points": 30,
+        "cleanup": [],
+        "beyondBook": false
+      },
+      {
+        "id": "CICD03-M3",
+        "titleMy": "Harden LMAX-Grade Deterministic Delivery & Signed Audit Architecture",
+        "objectiveMy": "Update /var/tmp/lt_cicd_pex03/lmax-pipeline.json so deterministic_replay_tests, immutable_sha256_promotion, zero_downtime_switch, and audit_trail_signed are true, and blast_radius_isolation is 'cell-based'.",
+        "brokenStateMy": "lmax-pipeline.json lacks deterministic replay testing, immutable SHA-256 promotion, cell isolation, and signed audit trails.",
+        "chapterRefs": ["CI.19", "CI.20"],
+        "roleOutcomeMy": "Design high-reliability, zero-downtime, cryptographically auditable deployment pipelines for mission-critical systems.",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "tier": "A",
+        "setupCmd": "true",
+        "verifyCmd": "python3 -c 'import json; d=json.load(open(\"/var/tmp/lt_cicd_pex03/lmax-pipeline.json\")); print(\"REPLAY_OK\" if d.get(\"deterministic_replay_tests\") is True and d.get(\"immutable_sha256_promotion\") is True else \"REPLAY_FAIL\"); print(\"ARCH_OK\" if d.get(\"zero_downtime_switch\") is True and d.get(\"blast_radius_isolation\")==\"cell-based\" and d.get(\"audit_trail_signed\") is True else \"ARCH_FAIL\")'",
+        "gates": [
+          {
+            "id": "CICD03-M3-G1",
+            "kind": "contains",
+            "value": "REPLAY_OK",
+            "labelMy": "deterministic replay tests and immutable SHA-256 promotion enabled",
+            "failHintMy": "Set deterministic_replay_tests and immutable_sha256_promotion to true.",
+            "passTraceMy": "Deterministic testing and artifact immutability are enforced."
+          },
+          {
+            "id": "CICD03-M3-G2",
+            "kind": "contains",
+            "value": "ARCH_OK",
+            "labelMy": "zero-downtime switch, cell-based isolation, and signed audit trail active",
+            "failHintMy": "Set zero_downtime_switch: true, blast_radius_isolation: 'cell-based', and audit_trail_signed: true.",
+            "passTraceMy": "End-to-end high-reliability pipeline architecture is verified."
+          }
+        ],
+        "points": 35,
+        "cleanup": [],
+        "beyondBook": false
       }
     ],
-    "cleanup": [
-      "rm -rf /var/tmp/lt_cicd_pex03"
-    ]
+    "cleanup": ["rm -rf /var/tmp/lt_cicd_pex03"]
   }
 ]

@@ -9,7 +9,7 @@
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
 | Docker | **migrated** | 17/17 (D.0–D.16) | 3 × 3 milestones, 100 pts each (100% English, 17/17 chapters) |
-| CI/CD | **legacy, in progress** | 20/20 (CI.1–CI.20) | 2-milestone exams (pending rebuild) |
+| CI/CD | **migrated** | 20/20 (CI.1–CI.20) | 3 × 3 milestones, 100 pts each (100% English, 20/20 chapters) |
 | AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -86,12 +86,12 @@
 
 ## Next step
 
-**04. CI/CD** — all 20/20 chapters (`CI.1`–`CI.20`) complete. Rebuild the 3 CI/CD practical exams (`src/courses/cicd-book/exams.json`) to ≥3 milestones / ≥2 gates per milestone / ≥100 points covering ≥80% of core chapters across all three level bands, then flip `src/curriculum/cicd.json` to `migrated`.
+**05. AWS** — run `scripts/workflows/course-batch.py` (`docs/blueprints/aws.md` + 3–4 chapters per parallel batch with 2-Part Practical Labs & Security-by-Default).
 
 ## Open issues
 
-- Do not regress migrated courses (`linux`, `git`, `docker`).
-- Courses 04–10 (`cicd`, `aws`, `iac`, `k8s`, `sre`, `go`, `capstone`) remain `legacy` pending migration one course at a time.
+- Do not regress migrated courses (`linux`, `git`, `docker`, `cicd`).
+- Courses 05–10 (`aws`, `iac`, `k8s`, `sre`, `go`, `capstone`) remain `legacy` pending migration one course at a time.
 
 ## Validation commands
 
