@@ -1,0 +1,178 @@
+[
+  {
+    "id": "ci20-trace-l1-s1",
+    "command": "End-to-End Hardened Workflow Policy Validation",
+    "sectionRef": "CI.20",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Workflow YAML ဖိုင်ကို `/var/tmp/lt_cicd_m20_build/.github/workflows/release-pipeline.yml` သို့ ရေးသားပြီး Python policy checker ခေါ်ဆိုသည်။",
+        "whyMy": "Pipeline-as-Code ကို Git push မလုပ်မီ local တွင်ပင် default-deny permissions နှင့် SHA pinning ကို စောစီးစွာ စစ်ဆေးနိုင်ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Workspace directory နှင့် workflow YAML ဖိုင်ကို isolated `/var/tmp/lt_cicd_m20_build` path အတွင်း ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "Host repository သို့မဟုတ် system path များကို မထိခိုက်ဘဲ isolated sandbox ထဲတွင် ဘေးကင်းစွာ စမ်းသပ်နိုင်ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Static policy analyzer က `permissions: {}`, 40-char commit SHAs, `concurrency`, `env:` safe indirection နှင့် OIDC/attestation scopes ၉ ချက်လုံးကို စစ်ဆေးသည်။",
+        "whyMy": "CI runner စတင်ချိန်တွင် token over-privilege သို့မဟုတ် script injection ကွက်လပ်များ မဝင်နိုင်အောင် ကြိုတင်တားဆီးရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci20-trace-l1-s2",
+    "command": "Build-Once Artifact Digest, SBOM, CVE Gate & SLSA 1.2 Provenance",
+    "sectionRef": "CI.20",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Source config ကို `tar -czf` ဖြင့် immutable release archive ထုပ်ပိုးပြီး `sha256sum` ဖြင့် 64-hex digest တွက်ချက်သည်။",
+        "whyMy": "Artifact ကို တစ်ကြိမ်တည်း build လုပ်ပြီး ၎င်း၏ cryptographic content hash ဖြင့်သာ stage အားလုံးသို့ promote လုပ်ရန် (Build-Once) ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`dist/` ထဲတွင် `sbom.cdx.json`, `trivy-report.json` နှင့် `provenance.slsa.json` ဖိုင်များကို သိမ်းဆည်းပြီး binary bytes များကို ပြန်လည်ဖတ်ရှုသည်။",
+        "whyMy": "Verify အဆင့်တွင် ကြေညာထားသော digest နှင့် disk ပေါ်ရှိ တကယ့် artifact bytes တို့ အတိအကျ ကိုက်ညီမှု ရှိမရှိ စစ်ဆေးရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Fail-closed supply-chain verifier က digest match, CycloneDX components, zero CRITICAL/HIGH CVEs နှင့် SLSA v1 hosted builder identity တို့ကို အတည်ပြုသည်။",
+        "whyMy": "Mutable tag TOCTOU လဲလှယ်မှု သို့မဟုတ် unpatched CRITICAL vulnerability ပါဝင်လျှင် deployment ကို ချက်ချင်းပိတ်ဆို့ရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci20-trace-l1-s3",
+    "command": "Scoped OIDC Federation & Canary Rollback Circuit Breaker",
+    "sectionRef": "CI.20",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "IAM OIDC trust policy ၏ `StringEquals` conditions (`aud` နှင့် exact `sub`) ကို wildcard မပါကြောင်း စစ်ဆေးအတည်ပြုသည်။",
+        "whyMy": "Static cloud credentials များ မသိမ်းဘဲ production environment run တစ်ခုတည်းကသာ short-lived role token ရယူနိုင်စေရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Progressive Canary traffic 5% → 25% → 100% ဖြတ်သန်းမှု၏ telemetry (`error_rate_pct`, `p99_ms`) ကို SLO budget နှင့် နှိုင်းယှဉ်စစ်ဆေးသည်။",
+        "whyMy": "Traffic အနည်းငယ်ပေါ်တွင်သာ စမ်းသပ်ခြင်းဖြင့် bug ပါလာပါက blast radius ကို ကန့်သတ်ထားနိုင်ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Fault-injection negative test (`error_rate 2.4%`, `p99 410ms`) ကို ထည့်သွင်းစမ်းသပ်ပြီး `ROLLBACK` exit path အလုပ်လုပ်ကြောင်း သက်သေပြသည်။",
+        "whyMy": "Automated rollback circuit breaker သည် တကယ့် production incident ဖြစ်ချိန်တွင် စိတ်ချစွာ အလုပ်လုပ်မည်ကို ကြိုတင်အတည်ပြုရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci20-trace-l1-s4",
+    "command": "DORA Telemetry Aggregation, Continuous Compliance & Teardown",
+    "sectionRef": "CI.20",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Release တိုင်း၏ structured JSONL events (`dora-events.jsonl`) ကို ဖတ်ရှုပြီး `dora-scorecard.json` ထုတ်လုပ်သည်။",
+        "whyMy": "Manual spreadsheets မလိုဘဲ pipeline ကိုယ်တိုင်က throughput, stability နှင့် SLSA compliance သက်သေများ ထုတ်ပေးနိုင်ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Median Lead Time (40 min), Change Failure Rate (20%), MTTR (6 min) နှင့် SLSA Compliance (100%) တို့ကို တွက်ချက်စစ်ဆေးသည်။",
+        "whyMy": "Speed နှင့် stability နှစ်ဖက်လုံးကို ဟန်ချက်ညီစွာ မြင်နိုင်ပြီး Goodhart's Law vanity metrics များကို ရှောင်ရှားနိုင်ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "Cleanup အဆင့်တွင် `rm -rf /var/tmp/lt_cicd_m20_build` ဖြင့် sandbox directory နှင့် temporary files အားလုံးကို unlink လုပ်ဖျက်သိမ်းသည်။",
+        "whyMy": "Ephemeral sandbox မူအတိုင်း host filesystem ပေါ်တွင် ကျန်ရစ်သော state drift မရှိစေရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci20-trace-l2-s1",
+    "command": "Incident #CI20-01A: Remediating Multi-Fault Vulnerable Workflow",
+    "sectionRef": "CI.20",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Broken `.github/workflows/deploy.yml` ဖိုင်ထဲရှိ `pull_request_target`, `write-all`, `@v4`, shell injection နှင့် `|| true` ချို့ယွင်းချက်များကို ဖတ်ရှုဖော်ထုတ်သည်။",
+        "whyMy": "Multi-fault incident တွင် fault တစ်ခုတည်းမဟုတ်ဘဲ attack surface အားလုံးကို စနစ်တကျ စစ်ဆေးဖော်ထုတ်ရန် လိုအပ်သောကြောင့် ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Workflow ကို `pull_request`, `permissions: {}`, 40-char SHA, `env:` safe indirection နှင့် `--exit-code 1` fail-closed Trivy gate ဖြင့် ပြင်ဆင်ရေးသားသည်။",
+        "whyMy": "Pwn Request, supply-chain action hijack နှင့် silent fail-open CVE bypass လမ်းကြောင်းအားလုံးကို တစ်ပြိုင်နက် ပိတ်ဆို့ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Read-only policy verifier က ချို့ယွင်းချက် ၆ မျိုးလုံး ကင်းစင်ကြောင်း exit code 0 ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "ပြင်ဆင်မှုသည် အပေါ်ယံမဟုတ်ဘဲ verifiable end-state အမှန်တကယ် ရောက်ရှိကြောင်း သက်သေပြရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci20-trace-l2-s2",
+    "command": "Incident #CI20-01B: Closing Digest TOCTOU & SLSA Provenance Tampering",
+    "sectionRef": "CI.20",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`sha256sum` ဖြင့် `billing-v3.1.0.bin` ၏ တကယ့် content digest ကို တွက်ချက်ထုတ်ယူသည်။",
+        "whyMy": "`:latest` mutable tag နှင့် fake `deadbeef...` digest ကို စစ်မှန်သော immutable hash ဖြင့် အစားထိုးရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`deploy-target.json` နှင့် `provenance.slsa.json` ဖိုင်နှစ်ခုလုံးကို exact `@sha256:` digest, SLSA v1 predicateType နှင့် trusted hosted builder ID ဖြင့် ပြန်လည်ရေးသားသည်။",
+        "whyMy": "Deploy target နှင့် provenance attestation ကြား cryptographic chain of custody ပြန်လည်ချိတ်ဆက်ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Admission verifier က artifact bytes, deploy-target digest နှင့် SLSA v1 builder identity ကိုက်ညီမှုကို စစ်ဆေးအတည်ပြုသည်။",
+        "whyMy": "Manual laptop build သို့မဟုတ် tampered artifact များ production ထဲ မဝင်နိုင်အောင် fail-closed ကာကွယ်ရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci20-trace-l3-s1",
+    "command": "Incident #CI20-02A: OIDC Scoping, Static Key Purge & Expand-Only SQL",
+    "sectionRef": "CI.20",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`oidc-trust.json`, `deploy.env`, `prod-env.json` နှင့် `004_orders_migration.sql` ဖိုင် ၄ ခုရှိ production risk များကို စစ်ဆေးပြင်ဆင်သည်။",
+        "whyMy": "Identity, human approval နှင့် database compatibility သည် production release ဘေးကင်းရေးအတွက် အပြန်အလှန် မှီခိုနေသောကြောင့် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Exact `StringEquals` OIDC claim, zero static keys, two-person review (`prevent_self_review: true`) နှင့် non-destructive `ADD COLUMN` SQL တို့ကို policy checker ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "Single-person fraud, over-privileged cloud assumption နှင့် rollback-breaking DB drop တို့ကို တစ်ပြိုင်နက် တားဆီးရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Cloud STS federation တွင် `repo:acme/checkout:environment:production` JWT subject တစ်ခုတည်းသာ short-lived credentials ရယူနိုင်သော boundary ကို ပုံဖော်သည်။",
+        "whyMy": "အခြား repository သို့မဟုတ် non-production branch များက production cloud role ကို မရယူနိုင်အောင် ကန့်သတ်ရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci20-trace-l3-s2",
+    "command": "Incident #CI20-02B: Hardening Tail-Latency p99 Canary Rollback Gate",
+    "sectionRef": "CI.20",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`canary-policy.json` ထဲရှိ `avg_latency_ms` (1000ms), `25%` error budget နှင့် `auto_rollback: false` တို့ကို `p99_ms <= 250`, `error <= 1.0%`, `auto_rollback: true` သို့ ပြင်ဆင်သည်။",
+        "whyMy": "Average latency သည် tail-latency outage (480ms p99) ကို ဖုံးကွယ်တတ်ပြီး auto-rollback ပိတ်ထားလျှင် bad canary ဆက်လက်ပြန့်နှံ့သွားနိုင်သောကြောင့် ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Canary telemetry sample နှစ်ခု (`bad_canary` နှင့် `good_canary`) ကို hardened policy gate ဖြတ်သန်းစမ်းသပ်သည်။",
+        "whyMy": "Faulty rollout ကို အလိုအလျောက် rollback လုပ်နိုင်ပြီး healthy rollout ကို မှားယွင်းမပိတ်မိကြောင်း (zero false positive) နှစ်ဖက်လုံး စစ်ဆေးရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "Verification ပြီးနောက် `rm -rf /var/tmp/lt_cicd_m20_inc2` ဖြင့် incident sandbox ကို သန့်ရှင်းစွာ teardown ပြုလုပ်သည်။",
+        "whyMy": "Isolated lab ပြီးဆုံးတိုင်း temporary state အားလုံးကို ဘေးကင်းစွာ ဖယ်ရှားရန် ဖြစ်သည်။"
+      }
+    ]
+  }
+]

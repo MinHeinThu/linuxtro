@@ -1,0 +1,290 @@
+[
+  {
+    "id": "ci20-lab1-e2e-pipeline-build",
+    "titleEn": "Part 1 (Guided Build): Construct an End-to-End Hardened CI/CD Release Pipeline Sandbox",
+    "titleMy": "အပိုင်း ၁ (လက်တွေ့တည်ဆောက်ခြင်း) — အစအဆုံး လုံခြုံခိုင်မာသော CI/CD Release Pipeline Sandbox တည်ဆောက်ခြင်း",
+    "kind": "guided-build",
+    "tier": "A",
+    "sectionRefs": ["CI.20.2", "CI.20.3", "CI.20.4", "CI.20.5", "CI.20.6"],
+    "requires": [],
+    "scenarioMy": "Payments API အဖွဲ့အတွက် CI.1–CI.19 မူဝါဒအားလုံးကို ပေါင်းစည်းထားသော End-to-End Hardened CI/CD Sandbox တစ်ခုကို `/var/tmp/lt_cicd_m20_build` ထဲတွင် အဆင့် ၄ ဆင့်ဖြင့် အစမှအဆုံး ကိုယ်တိုင်တည်ဆောက်မည်။ (၁) Hardened GitHub Actions Workflow ဖန်တီးစစ်ဆေးခြင်း၊ (၂) Immutable Artifact + SBOM + Fail-Closed CVE + SLSA 1.2 Provenance ထုတ်လုပ်အတည်ပြုခြင်း၊ (၃) Scoped OIDC Policy + Canary 5%→25%→100% Rollback Circuit Breaker စမ်းသပ်ခြင်းနှင့် (၄) DORA Telemetry + Continuous Compliance Scorecard ထုတ်လုပ်ပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းခြင်းတို့ ပါဝင်သည်။",
+    "steps": [
+      {
+        "id": "ci20-l1-s1",
+        "titleEn": "Step 1: Author & Validate a Hardened Multi-Stage GitHub Actions Workflow",
+        "titleMy": "အဆင့် ၁ — Default-Deny, SHA-Pinned နှင့် Safe-Env GitHub Actions Workflow တည်ဆောက်စစ်ဆေးခြင်း",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Top-level `permissions: {}`, 40-char SHA pinning, `env:` safe indirection နှင့် `environment: production` ပါသော workflow ကို static policy checker ဖြင့် စစ်ဆေးလျှင် checks ၉ ချက်လုံး PASS ဖြစ်မည်လား?",
+        "instructionMy": "`/var/tmp/lt_cicd_m20_build` workspace ကို ဖန်တီးပြီး top-level `permissions: {}`, `concurrency`, 40-char SHA-pinned actions, `env:` safe indirection, `attestations: write`, `id-token: write`, နှင့် `environment: production` ပါဝင်သော `release-pipeline.yml` ကို ရေးသားကာ security policy checks ၉ ချက်လုံး PASS ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+        "command": "mkdir -p /var/tmp/lt_cicd_m20_build/.github/workflows /var/tmp/lt_cicd_m20_build/src /var/tmp/lt_cicd_m20_build/dist /var/tmp/lt_cicd_m20_build/policy && cat <<'EOF' > /var/tmp/lt_cicd_m20_build/.github/workflows/release-pipeline.yml\nname: hardened-release-pipeline\non:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\npermissions: {}\nconcurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: false\njobs:\n  commit-gate:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n      - name: Safe PR metadata check\n        env:\n          PR_TITLE: ${{ github.event.pull_request.title }}\n        run: |\n          set -euo pipefail\n          printf 'Checking commit/PR: %s\\n' \"${PR_TITLE:-main-push}\"\n  build-and-attest:\n    needs: commit-gate\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      packages: write\n      id-token: write\n      attestations: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n      - uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2.2.3\n        with:\n          subject-path: dist/app-v2.4.0.tar.gz\n  deploy-canary-prod:\n    needs: build-and-attest\n    runs-on: ubuntu-24.04\n    environment: production\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2\n        with:\n          role-to-assume: arn:aws:iam::123456789012:role/cicd-prod-oidc-deploy\n          aws-region: ap-southeast-1\nEOF",
+        "verifyCommand": "python3 - <<'PY'\nimport re, pathlib, sys\nwf = pathlib.Path('/var/tmp/lt_cicd_m20_build/.github/workflows/release-pipeline.yml').read_text()\nchecks = {\n    'default_deny_permissions': bool(re.search(r'^permissions:\\s*\\{\\}', wf, re.M)),\n    'no_write_all': 'write-all' not in wf,\n    'no_pr_target': 'pull_request_target' not in wf,\n    'concurrency_set': 'concurrency:' in wf and 'cancel-in-progress: false' in wf,\n    'oidc_id_token': 'id-token: write' in wf,\n    'attestations_write': 'attestations: write' in wf,\n    'prod_environment': 'environment: production' in wf,\n    'sha_pinned_actions': all(re.search(r'@[0-9a-f]{40}\\b', line) for line in wf.splitlines() if 'uses:' in line),\n    'no_inline_untrusted_expr': not any('run:' in line and '${{ github.event.' in line for line in wf.splitlines()),\n}\nfor k, v in checks.items():\n    print(f\"[{'PASS' if v else 'FAIL'}] {k}\")\nif not all(checks.values()):\n    sys.exit(1)\nprint('WORKFLOW_POLICY_OK: 9/9 checks passed')\nPY",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "WORKFLOW_POLICY_OK: 9/9 checks passed",
+            "hintMy": "Workflow တွင် `permissions: {}`, 40-char SHA pinning, `concurrency`, `env:` indirection နှင့် `environment: production` အားလုံး ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:WORKFLOW_POLICY_OK: 9/9 checks passed;exitCode:0",
+          "failHintMy": "`[FAIL]` ပြနေသော policy item ကို `release-pipeline.yml` ထဲတွင် ပြန်လည်စစ်ဆေးပြင်ဆင်ပါ။",
+          "passTraceMy": "Default-deny token scopes, immutable action SHAs နှင့် safe env indirection ၉ ချက်လုံး အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "ci20-trace-l1-s1",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "expectedOutput": "[PASS] default_deny_permissions\n[PASS] no_write_all\n[PASS] no_pr_target\n[PASS] concurrency_set\n[PASS] oidc_id_token\n[PASS] attestations_write\n[PASS] prod_environment\n[PASS] sha_pinned_actions\n[PASS] no_inline_untrusted_expr\nWORKFLOW_POLICY_OK: 9/9 checks passed",
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 (isolated sandbox /var/tmp/lt_cicd_m20_build)"
+      },
+      {
+        "id": "ci20-l1-s2",
+        "titleEn": "Step 2: Build-Once Immutable Artifact, SBOM, CVE Gate & SLSA 1.2 Provenance",
+        "titleMy": "အဆင့် ၂ — Build-Once Artifact, CycloneDX SBOM, CVE Gate နှင့် SLSA 1.2 Provenance ထုတ်လုပ်အတည်ပြုခြင်း",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Build လုပ်ထားသော `app-v2.4.0.tar.gz` ၏ SHA-256 digest သည် SLSA v1 provenance subject digest နှင့် ကိုက်ညီပြီး CRITICAL/HIGH CVE သုညဖြစ်ကြောင်း verifier က မည်သို့အတည်ပြုမည်နည်း?",
+        "stateCarryOverMy": "အဆင့် ၁ တွင် ဖန်တီးခဲ့သော `/var/tmp/lt_cicd_m20_build` workspace နှင့် workflow ဖွဲ့စည်းပုံကို ဆက်လက်အသုံးပြုပြီး `src/` မှ immutable artifact tarball တည်ဆောက်ကာ `dist/` ထဲတွင် SBOM, CVE scan report နှင့် SLSA v1 provenance တို့ကို ချိတ်ဆက်ထုတ်လုပ်မည်။",
+        "instructionMy": "`dist/app-v2.4.0.tar.gz` artifact ကို build လုပ်ပြီး `sha256sum` ဖြင့် digest ယူကာ `sbom.cdx.json`, `trivy-report.json` (0 CRITICAL/HIGH), နှင့် `provenance.slsa.json` (SLSA v1 + trusted hosted runner builder) တို့ကို ထုတ်လုပ်ပြီး fail-closed verifier ဖြင့် စစ်ဆေးပါ။",
+        "command": "printf 'service=payments-api\\nversion=2.4.0\\n' > /var/tmp/lt_cicd_m20_build/src/app.conf && tar -czf /var/tmp/lt_cicd_m20_build/dist/app-v2.4.0.tar.gz -C /var/tmp/lt_cicd_m20_build/src app.conf && DIGEST=$(sha256sum /var/tmp/lt_cicd_m20_build/dist/app-v2.4.0.tar.gz | awk '{print $1}') && printf '%s  dist/app-v2.4.0.tar.gz\\n' \"$DIGEST\" > /var/tmp/lt_cicd_m20_build/dist/artifact.sha256 && python3 - \"$DIGEST\" <<'PY'\nimport json, pathlib, sys\ndigest = sys.argv[1]\nbase = pathlib.Path('/var/tmp/lt_cicd_m20_build/dist')\n(base / 'sbom.cdx.json').write_text(json.dumps({\n    'bomFormat': 'CycloneDX', 'specVersion': '1.6',\n    'metadata': {'component': {'name': 'payments-api', 'version': '2.4.0'}},\n    'components': [\n        {'name': 'openssl', 'version': '3.2.2', 'purl': 'pkg:rpm/rocky/openssl@3.2.2'},\n        {'name': 'express', 'version': '4.21.2', 'purl': 'pkg:npm/express@4.21.2'}\n    ]\n}, indent=2))\n(base / 'trivy-report.json').write_text(json.dumps({\n    'ArtifactName': f'payments-api@sha256:{digest}',\n    'Summary': {'CRITICAL': 0, 'HIGH': 0, 'MEDIUM': 1, 'LOW': 2}\n}, indent=2))\n(base / 'provenance.slsa.json').write_text(json.dumps({\n    '_type': 'https://in-toto.io/Statement/v1',\n    'subject': [{'name': 'dist/app-v2.4.0.tar.gz', 'digest': {'sha256': digest}}],\n    'predicateType': 'https://slsa.dev/provenance/v1',\n    'predicate': {\n        'buildDefinition': {'buildType': 'https://actions.github.io/buildtypes/workflow/v1'},\n        'runDetails': {'builder': {'id': 'https://github.com/actions/runner/github-hosted'}}\n    }\n}, indent=2))\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport hashlib, json, pathlib\nbase = pathlib.Path('/var/tmp/lt_cicd_m20_build/dist')\nactual = hashlib.sha256((base / 'app-v2.4.0.tar.gz').read_bytes()).hexdigest()\nsbom = json.loads((base / 'sbom.cdx.json').read_text())\ntrivy = json.loads((base / 'trivy-report.json').read_text())\nprov = json.loads((base / 'provenance.slsa.json').read_text())\nassert prov['subject'][0]['digest']['sha256'] == actual, 'Digest mismatch'\nassert prov['predicateType'] == 'https://slsa.dev/provenance/v1', 'Invalid SLSA predicate'\nassert prov['predicate']['runDetails']['builder']['id'].startswith('https://github.com/actions/runner/'), 'Untrusted builder'\nassert sbom['bomFormat'] == 'CycloneDX' and len(sbom['components']) >= 2, 'Invalid SBOM'\nassert trivy['Summary']['CRITICAL'] == 0 and trivy['Summary']['HIGH'] == 0, 'Fail-closed CVE gate tripped'\nprint(f\"SUPPLY_CHAIN_VERIFIED digest=sha256:{actual[:16]}... sbom_components={len(sbom['components'])} cve_crit=0 slsa=v1\")\nPY",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SUPPLY_CHAIN_VERIFIED",
+            "hintMy": "Artifact SHA-256 digest, CycloneDX SBOM, zero CRITICAL/HIGH CVEs နှင့် SLSA v1 hosted builder provenance ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "regex:SUPPLY_CHAIN_VERIFIED.*cve_crit=0 slsa=v1;exitCode:0",
+          "failHintMy": "`dist/app-v2.4.0.tar.gz` ၏ တကယ့် SHA-256 hash သည် `provenance.slsa.json` နှင့် တူညီကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Build-Once artifact digest, SBOM, CVE gate နှင့် SLSA v1 provenance chain of custody အပြည့်အဝ အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "ci20-trace-l1-s2",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "expectedOutput": "SUPPLY_CHAIN_VERIFIED digest=sha256:40f00dd4fb56c6d8... sbom_components=2 cve_crit=0 slsa=v1",
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 (isolated sandbox /var/tmp/lt_cicd_m20_build)"
+      },
+      {
+        "id": "ci20-l1-s3",
+        "titleEn": "Step 3: Configure Scoped OIDC Trust Policy & Verify Canary Auto-Rollback Circuit Breaker",
+        "titleMy": "အဆင့် ၃ — Scoped OIDC Trust Policy နှင့် Canary Rollback Circuit Breaker စမ်းသပ်ခြင်း",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Exact `StringEquals` OIDC policy ကို စစ်ဆေးပြီး Canary fault injection (`error_rate 2.4%`, `p99 410ms`) ထည့်သွင်းသောအခါ healthy rollout နှင့် fault negative test ရလဒ်များ မည်သို့ထွက်ပေါ်မည်နည်း?",
+        "stateCarryOverMy": "အဆင့် ၂ တွင် supply-chain အတည်ပြုပြီးသား release candidate ကို production သို့ keyless OIDC ဖြင့် promote လုပ်ရန် `/var/tmp/lt_cicd_m20_build/policy/` အတွင်း OIDC trust policy နှင့် Canary SLO policy များကို ဆက်လက်တည်ဆောက်မည်။",
+        "instructionMy": "Exact `StringEquals` OIDC trust policy (`repo:acme/payments-api:environment:production`) နှင့် Canary 5%→25%→100% + fault-injection negative test data ကို ရေးသားပြီး healthy stages promote ဖြစ်ကာ fault injection (`error_rate 2.4%`, `p99 410ms`) က instant `ROLLBACK` trigger ဖြစ်ကြောင်း အတည်ပြုပါ။",
+        "command": "cat <<'EOF' > /var/tmp/lt_cicd_m20_build/policy/oidc-trust-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": { \"Federated\": \"arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com\" },\n      \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"token.actions.githubusercontent.com:aud\": \"sts.amazonaws.com\",\n          \"token.actions.githubusercontent.com:sub\": \"repo:acme/payments-api:environment:production\"\n        }\n      }\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m20_build/policy/canary-run.json\n{\n  \"max_error_rate_pct\": 1.0,\n  \"max_p99_ms\": 250,\n  \"healthy_rollout\": [\n    {\"weight_pct\": 5, \"error_rate_pct\": 0.12, \"p99_ms\": 118},\n    {\"weight_pct\": 25, \"error_rate_pct\": 0.18, \"p99_ms\": 134},\n    {\"weight_pct\": 100, \"error_rate_pct\": 0.21, \"p99_ms\": 142}\n  ],\n  \"fault_injection\": {\"weight_pct\": 25, \"error_rate_pct\": 2.40, \"p99_ms\": 410}\n}\nEOF",
+        "verifyCommand": "python3 - <<'PY'\nimport json, pathlib\np = pathlib.Path('/var/tmp/lt_cicd_m20_build/policy')\noidc = json.loads((p / 'oidc-trust-policy.json').read_text())\ncond = oidc['Statement'][0]['Condition']['StringEquals']\nsub = cond['token.actions.githubusercontent.com:sub']\nassert '*' not in sub and sub == 'repo:acme/payments-api:environment:production'\nassert cond['token.actions.githubusercontent.com:aud'] == 'sts.amazonaws.com'\ncanary = json.loads((p / 'canary-run.json').read_text())\ndef evaluate(stage):\n    if stage['error_rate_pct'] > canary['max_error_rate_pct'] or stage['p99_ms'] > canary['max_p99_ms']:\n        return 'ROLLBACK'\n    return 'PROMOTE'\nresults = [evaluate(s) for s in canary['healthy_rollout']]\nneg = evaluate(canary['fault_injection'])\nassert results == ['PROMOTE', 'PROMOTE', 'PROMOTE']\nassert neg == 'ROLLBACK'\nprint(f'OIDC_SCOPED={sub}')\nprint(f\"CANARY_HEALTHY={','.join(results)} FAULT_NEGATIVE_TEST={neg}\")\nPY",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "FAULT_NEGATIVE_TEST=ROLLBACK",
+            "hintMy": "OIDC policy တွင် wildcard မပါဘဲ exact production environment scope ဖြစ်ရမည်ဖြစ်ပြီး fault injection သည် `ROLLBACK` ပြန်ပေးရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CANARY_HEALTHY=PROMOTE,PROMOTE,PROMOTE FAULT_NEGATIVE_TEST=ROLLBACK;exitCode:0",
+          "failHintMy": "`oidc-trust-policy.json` ၏ `StringEquals` claims နှင့် `canary-run.json` threshold များကို စစ်ဆေးပါ။",
+          "passTraceMy": "Scoped OIDC trust နှင့် Canary SLO automated rollback circuit breaker နှစ်ခုလုံး အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "ci20-trace-l1-s3",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "expectedOutput": "OIDC_SCOPED=repo:acme/payments-api:environment:production\nCANARY_HEALTHY=PROMOTE,PROMOTE,PROMOTE FAULT_NEGATIVE_TEST=ROLLBACK",
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 (isolated sandbox /var/tmp/lt_cicd_m20_build)"
+      },
+      {
+        "id": "ci20-l1-s4",
+        "titleEn": "Step 4: Emit DORA Telemetry, Compute Compliance Scorecard & Clean Teardown",
+        "titleMy": "အဆင့် ၄ — DORA Telemetry & Compliance Scorecard ထုတ်လုပ်ပြီး Sandbox Teardown လုပ်ခြင်း",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Deployment events ၅ ခု (rollback ၁ ခု၊ restore 6 min၊ အားလုံး SLSA verified) မှ တွက်ချက်ရရှိမည့် CFR, MTTR နှင့် SLSA compliance percentage များမှာ မည်မျှဖြစ်မည်နည်း?",
+        "stateCarryOverMy": "အဆင့် ၁–၃ မှ ထွက်ပေါ်လာသော release events များကို `/var/tmp/lt_cicd_m20_build/dist/dora-events.jsonl` ထဲသို့ စုစည်းပြီး DORA Four Keys + SLSA compliance scorecard ထုတ်လုပ်ကာ sandbox တစ်ခုလုံးကို cleanup လုပ်မည်။",
+        "instructionMy": "Deployment events ၅ ခုပါသော `dora-events.jsonl` ကို ဖန်တီးပြီး median lead time, CFR, MTTR နှင့် SLSA compliance coverage ကို `dora-scorecard.json` အဖြစ် တွက်ချက်စစ်ဆေးပါ။ ထို့နောက် cleanup ဖြင့် `/var/tmp/lt_cicd_m20_build` ကို ရှင်းလင်းဖျက်သိမ်းပါ။",
+        "command": "cat <<'EOF' > /var/tmp/lt_cicd_m20_build/dist/dora-events.jsonl\n{\"release\":\"rc-240\",\"commit_to_deploy_min\":42,\"status\":\"success\",\"slsa_verified\":true,\"restore_min\":0}\n{\"release\":\"rc-241\",\"commit_to_deploy_min\":38,\"status\":\"success\",\"slsa_verified\":true,\"restore_min\":0}\n{\"release\":\"rc-242\",\"commit_to_deploy_min\":50,\"status\":\"rollback\",\"slsa_verified\":true,\"restore_min\":6}\n{\"release\":\"rc-243\",\"commit_to_deploy_min\":35,\"status\":\"success\",\"slsa_verified\":true,\"restore_min\":0}\n{\"release\":\"rc-244\",\"commit_to_deploy_min\":40,\"status\":\"success\",\"slsa_verified\":true,\"restore_min\":0}\nEOF\npython3 - <<'PY'\nimport json, pathlib, statistics\nrows = [json.loads(l) for l in pathlib.Path('/var/tmp/lt_cicd_m20_build/dist/dora-events.jsonl').read_text().splitlines() if l.strip()]\ntotal = len(rows)\nfailed = [r for r in rows if r['status'] != 'success']\nreport = {\n    'deployments_total': total,\n    'median_lead_time_min': statistics.median(r['commit_to_deploy_min'] for r in rows),\n    'change_failure_rate_pct': round(len(failed) * 100.0 / total, 1),\n    'mttr_min': statistics.mean(r['restore_min'] for r in failed) if failed else 0,\n    'slsa_compliance_pct': round(sum(1 for r in rows if r['slsa_verified']) * 100.0 / total, 1)\n}\npathlib.Path('/var/tmp/lt_cicd_m20_build/dist/dora-scorecard.json').write_text(json.dumps(report, indent=2))\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json, pathlib\nr = json.loads(pathlib.Path('/var/tmp/lt_cicd_m20_build/dist/dora-scorecard.json').read_text())\nassert r['deployments_total'] == 5\nassert r['median_lead_time_min'] == 40\nassert r['change_failure_rate_pct'] == 20.0\nassert r['mttr_min'] == 6\nassert r['slsa_compliance_pct'] == 100.0\nprint(json.dumps(r))\nPY",
+        "cleanup": ["rm -rf /var/tmp/lt_cicd_m20_build"],
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "\"slsa_compliance_pct\": 100.0",
+            "hintMy": "`dora-scorecard.json` တွင် median lead time 40, CFR 20.0, MTTR 6 နှင့် SLSA compliance 100.0% ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:\"slsa_compliance_pct\": 100.0;exitCode:0",
+          "failHintMy": "`dora-events.jsonl` မှ ၅ ကြောင်းလုံးမှန်ကန်စွာ parse ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "DORA telemetry နှင့် 100% SLSA compliance evidence scorecard ထုတ်လုပ်ပြီး sandbox teardown ပြီးစီးပါပြီ။"
+        },
+        "traceId": "ci20-trace-l1-s4",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "syscalls", "evidence"]
+        },
+        "expectedOutput": "{\"deployments_total\": 5, \"median_lead_time_min\": 40, \"change_failure_rate_pct\": 20.0, \"mttr_min\": 6, \"slsa_compliance_pct\": 100.0}",
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 (isolated sandbox /var/tmp/lt_cicd_m20_build)"
+      }
+    ]
+  },
+  {
+    "id": "ci20-lab2-incident-workflow-supplychain",
+    "titleEn": "Part 2 (Incident #CI20-01): Remediate Compromised Workflow & Supply-Chain TOCTOU Bypass",
+    "titleMy": "အပိုင်း ၂ (Incident #CI20-01) — လုံခြုံရေးကွက်လပ်ပါသော Workflow နှင့် Supply-Chain TOCTOU Bypass ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "tier": "B",
+    "sectionRefs": ["CI.20.2", "CI.20.3", "CI.20.7"],
+    "requires": [],
+    "scenarioMy": "Incident Ticket #CI20-01 (Priority: CRITICAL) — Security Audit အဖွဲ့က `billing-service` repository (`/var/tmp/lt_cicd_m20_inc1`) တွင် အန္တရာယ်ရှိသော CI/CD misconfiguration များနှင့် supply-chain integrity ကျိုးပေါက်မှုများ တွေ့ရှိသဖြင့် production deploy ကို ချက်ချင်းရပ်ဆိုင်းထားသည်။ သင်၏တာဝန်မှာ (၁) `.github/workflows/deploy.yml` အတွင်းရှိ Pwn Request (`pull_request_target`), `permissions: write-all`, unpinned action tags, PR title script injection နှင့် fail-open Trivy bypass များကို အားလုံးပိတ်ဆို့ရန်နှင့် (၂) `dist/deploy-target.json` နှင့် `dist/provenance.slsa.json` တို့ရှိ `:latest` tag + digest mismatch + untrusted laptop builder ကို စစ်မှန်သော SHA-256 digest နှင့် SLSA v1 hosted builder provenance ဖြင့် ပြင်ဆင်ရန်ဖြစ်သည်။",
+    "steps": [
+      {
+        "id": "ci20-l2-s1",
+        "titleEn": "Incident 1A: Harden Vulnerable GitHub Actions Workflow (4+ Security Faults)",
+        "titleMy": "Incident 1A — Workflow အတွင်းရှိ Security ချို့ယွင်းချက်များအားလုံးကို ရှာဖွေပိတ်ဆို့ခြင်း",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Setup script က ဖန်တီးထားသော `.github/workflows/deploy.yml` တွင် လုံခြုံရေးချို့ယွင်းချက် ဘယ်နှစ်ခု ပါဝင်နေပြီး verifier က မည်သည့်အချက်များကို စစ်ဆေးမည်နည်း?",
+        "instructionMy": "`/var/tmp/lt_cicd_m20_inc1/.github/workflows/deploy.yml` ကို စစ်ဆေးပြီး `pull_request_target` ကို `pull_request` သို့ ပြောင်းခြင်း၊ top-level `permissions: {}` + job-level `contents: read` သတ်မှတ်ခြင်း၊ actions များကို 40-char SHA pin လုပ်ခြင်း၊ PR title ကို `env:` ဖြင့် safely pass လုပ်ခြင်းနှင့် Trivy CVE scan ကို `continue-on-error`/`|| true` ဖယ်၍ `--exit-code 1` fail-closed ဖြစ်အောင် ပြင်ဆင်ပါ။",
+        "setup": "rm -rf /var/tmp/lt_cicd_m20_inc1 && mkdir -p /var/tmp/lt_cicd_m20_inc1/.github/workflows /var/tmp/lt_cicd_m20_inc1/dist && cat <<'EOF' > /var/tmp/lt_cicd_m20_inc1/.github/workflows/deploy.yml\nname: legacy-deploy\non:\n  pull_request_target:\n    branches: [main]\npermissions: write-all\njobs:\n  build_and_scan:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v4\n      - name: Print PR Title\n        run: echo \"Deploying ${{ github.event.pull_request.title }}\"\n      - name: Vulnerability Scan\n        continue-on-error: true\n        run: trivy image --severity CRITICAL app:latest || true\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_cicd_m20_inc1/.github/workflows/deploy.yml\nname: hardened-deploy\non:\n  pull_request:\n    branches: [main]\npermissions: {}\njobs:\n  build_and_scan:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n      - name: Print PR Title Safely\n        env:\n          PR_TITLE: ${{ github.event.pull_request.title }}\n        run: printf 'Checking PR: %s\\n' \"$PR_TITLE\"\n      - name: Vulnerability Scan\n        run: trivy image --severity CRITICAL --exit-code 1 app@sha256:0000000000000000000000000000000000000000000000000000000000000000\nEOF",
+        "verifyCommand": "python3 - <<'PY'\nimport re, pathlib, sys\nwf = pathlib.Path('/var/tmp/lt_cicd_m20_inc1/.github/workflows/deploy.yml').read_text()\nerrs = []\nif not re.search(r'^permissions:\\s*\\{\\}', wf, re.M) or 'write-all' in wf:\n    errs.append('permissions must be top-level {} (no write-all)')\nif 'pull_request_target' in wf:\n    errs.append('pull_request_target must be replaced with pull_request')\nif not all(re.search(r'@[0-9a-f]{40}\\b', l) for l in wf.splitlines() if 'uses:' in l):\n    errs.append('all actions must be pinned to 40-char commit SHA')\nif any('run:' in l and '${{ github.event.' in l for l in wf.splitlines()):\n    errs.append('untrusted github.event expression inside run: (use env:)')\nif 'continue-on-error: true' in wf or '|| true' in wf:\n    errs.append('fail-open CVE scanner bypass detected')\nif '--exit-code 1' not in wf:\n    errs.append('scanner must enforce fail-closed --exit-code 1')\nif errs:\n    for e in errs:\n        print('FAIL:', e)\n    sys.exit(1)\nprint('INCIDENT1_STEP1_FIXED: workflow hardened (least-privilege, SHA-pinned, safe env, fail-closed scan)')\nPY",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT1_STEP1_FIXED",
+            "hintMy": "`pull_request_target`, `write-all`, `@v4`, shell injection နှင့် `|| true`/`continue-on-error` အားလုံးကို ဖယ်ရှားပြီး `--exit-code 1` ထည့်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT1_STEP1_FIXED: workflow hardened;exitCode:0",
+          "failHintMy": "`verifyCommand` မှ ထွက်လာသော `FAIL:` စာကြောင်းတိုင်းကို `deploy.yml` ထဲတွင် ပြင်ဆင်ပါ။",
+          "passTraceMy": "Workflow အတွင်းရှိ Pwn Request, token over-privilege, mutable action နှင့် fail-open CVE bypass များအားလုံး ပိတ်ဆို့ပြီးဖြစ်သည်။"
+        },
+        "traceId": "ci20-trace-l2-s1",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "expectedOutput": "INCIDENT1_STEP1_FIXED: workflow hardened (least-privilege, SHA-pinned, safe env, fail-closed scan)",
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 (isolated sandbox /var/tmp/lt_cicd_m20_inc1)"
+      },
+      {
+        "id": "ci20-l2-s2",
+        "titleEn": "Incident 1B: Repair Immutable Digest Pinning & SLSA 1.2 Provenance Mismatch",
+        "titleMy": "Incident 1B — Mutable `:latest` Tag နှင့် SLSA Provenance Digest Mismatch ပြင်ဆင်ခြင်း",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "`billing-v3.1.0.bin` ၏ တကယ့် SHA-256 digest ကို တွက်ချက်ပြီး `deploy-target.json` နှင့် `provenance.slsa.json` နှစ်ခုလုံးကို ပြင်ဆင်ပြီးနောက် admission verifier က ဘာကို အတည်ပြုမည်နည်း?",
+        "stateCarryOverMy": "Incident 1A တွင် workflow ကို harden လုပ်ပြီးနောက် `/var/tmp/lt_cicd_m20_inc1/dist/` ထဲရှိ deploy target manifest နှင့် SLSA provenance ဖိုင်များကို စစ်ဆေးပြင်ဆင်မည်။",
+        "instructionMy": "`/var/tmp/lt_cicd_m20_inc1/dist/billing-v3.1.0.bin` ၏ စစ်မှန်သော SHA-256 digest ကို တွက်ချက်ပြီး `deploy-target.json` တွင် `:latest` အစား `registry.internal/billing@sha256:<actual>` + `sha256` ကို pin လုပ်ကာ `provenance.slsa.json` ကို SLSA v1 (`https://slsa.dev/provenance/v1`) နှင့် trusted hosted CI builder ID ဖြင့် ပြင်ဆင်ပါ။",
+        "setup": "printf 'billing-service v3.1.0\\n' > /var/tmp/lt_cicd_m20_inc1/dist/billing-v3.1.0.bin && cat <<'EOF' > /var/tmp/lt_cicd_m20_inc1/dist/deploy-target.json\n{\"artifact\": \"billing-v3.1.0.bin\", \"ref\": \"registry.internal/billing:latest\", \"sha256\": \"deadbeef00000000000000000000000000000000000000000000000000000000\"}\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m20_inc1/dist/provenance.slsa.json\n{\"_type\": \"https://in-toto.io/Statement/v1\", \"subject\": [{\"name\": \"billing-v3.1.0.bin\", \"digest\": {\"sha256\": \"deadbeef00000000000000000000000000000000000000000000000000000000\"}}], \"predicateType\": \"https://slsa.dev/provenance/v0.1\", \"predicate\": {\"runDetails\": {\"builder\": {\"id\": \"manual-laptop\"}}}}\nEOF",
+        "command": "REAL_SHA=$(sha256sum /var/tmp/lt_cicd_m20_inc1/dist/billing-v3.1.0.bin | awk '{print $1}') && python3 - \"$REAL_SHA\" <<'PY'\nimport json, pathlib, sys\nsha = sys.argv[1]\nd = pathlib.Path('/var/tmp/lt_cicd_m20_inc1/dist')\n(d / 'deploy-target.json').write_text(json.dumps({\n    'artifact': 'billing-v3.1.0.bin',\n    'ref': f'registry.internal/billing@sha256:{sha}',\n    'sha256': sha\n}, indent=2))\n(d / 'provenance.slsa.json').write_text(json.dumps({\n    '_type': 'https://in-toto.io/Statement/v1',\n    'subject': [{'name': 'billing-v3.1.0.bin', 'digest': {'sha256': sha}}],\n    'predicateType': 'https://slsa.dev/provenance/v1',\n    'predicate': {'runDetails': {'builder': {'id': 'https://github.com/actions/runner/github-hosted'}}}\n}, indent=2))\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport hashlib, json, pathlib, sys\nd = pathlib.Path('/var/tmp/lt_cicd_m20_inc1/dist')\nactual = hashlib.sha256((d / 'billing-v3.1.0.bin').read_bytes()).hexdigest()\ntarget = json.loads((d / 'deploy-target.json').read_text())\nprov = json.loads((d / 'provenance.slsa.json').read_text())\nerrs = []\nif ':latest' in target.get('ref', '') or f'@sha256:{actual}' not in target.get('ref', ''):\n    errs.append('deploy-target.json ref must pin immutable @sha256:<actual>')\nif target.get('sha256') != actual:\n    errs.append('deploy-target.json sha256 mismatch')\nif prov.get('predicateType') != 'https://slsa.dev/provenance/v1':\n    errs.append('provenance must use SLSA v1 predicateType')\nif prov.get('subject', [{}])[0].get('digest', {}).get('sha256') != actual:\n    errs.append('provenance digest mismatch')\nif not prov.get('predicate', {}).get('runDetails', {}).get('builder', {}).get('id', '').startswith('https://github.com/actions/runner/'):\n    errs.append('builder id must be trusted hosted CI runner')\nif errs:\n    for e in errs:\n        print('FAIL:', e)\n    sys.exit(1)\nprint(f'INCIDENT1_STEP2_FIXED: digest=@sha256:{actual[:16]}... slsa_v1_builder=verified')\nPY",
+        "cleanup": ["rm -rf /var/tmp/lt_cicd_m20_inc1"],
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT1_STEP2_FIXED",
+            "hintMy": "`deploy-target.json` နှင့် `provenance.slsa.json` နှစ်ခုလုံးတွင် `billing-v3.1.0.bin` ၏ exact SHA-256 နှင့် SLSA v1 hosted builder ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "regex:INCIDENT1_STEP2_FIXED: digest=@sha256:.*slsa_v1_builder=verified;exitCode:0",
+          "failHintMy": "`sha256sum /var/tmp/lt_cicd_m20_inc1/dist/billing-v3.1.0.bin` ရလဒ်ကို ဖိုင်နှစ်ခုလုံးတွင် တူညီအောင် ထည့်သွင်းပါ။",
+          "passTraceMy": "Mutable `:latest` tag နှင့် untrusted laptop provenance ကို immutable digest + SLSA v1 hosted builder ဖြင့် ပြင်ဆင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "ci20-trace-l2-s2",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "expectedOutput": "INCIDENT1_STEP2_FIXED: digest=@sha256:2345058908710700... slsa_v1_builder=verified",
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 (isolated sandbox /var/tmp/lt_cicd_m20_inc1)"
+      }
+    ]
+  },
+  {
+    "id": "ci20-lab3-incident-oidc-canary-db",
+    "titleEn": "Part 2 (Incident #CI20-02): Fix Over-Privileged OIDC, Destructive Migration & Broken Canary Rollback",
+    "titleMy": "အပိုင်း ၂ (Incident #CI20-02) — Over-Privileged OIDC, Destructive SQL Migration နှင့် အလုပ်မလုပ်သော Canary Rollback ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "tier": "C",
+    "sectionRefs": ["CI.20.4", "CI.20.5", "CI.20.7"],
+    "requires": [],
+    "scenarioMy": "Incident Ticket #CI20-02 (Priority: HIGH) — `checkout` service (`/var/tmp/lt_cicd_m20_inc2`) ၏ production rollout အတွင်း ယမန်နေ့က latency spike 480ms p99 နှင့် 3.2% 5xx errors ဖြစ်ပွားခဲ့သော်လည်း Canary gate က auto-rollback မလုပ်ခဲ့ဘဲ manual rollback လုပ်ချိန်တွင် destructive `DROP COLUMN` migration ကြောင့် old binary ပါ crash ဖြစ်ခဲ့သည်။ Postmortem စစ်ဆေးချက်အရ wildcard OIDC trust policy, static deploy keys နှင့် self-approved prod environment များပါ တွေ့ရှိရသဖြင့် အားလုံးကို အပြီးသတ်ပြင်ဆင်အတည်ပြုပါ။",
+    "steps": [
+      {
+        "id": "ci20-l3-s1",
+        "titleEn": "Incident 2A: Lock Down OIDC Trust, Purge Static Keys, Enforce Two-Person Approval & Expand-Only SQL",
+        "titleMy": "Incident 2A — OIDC Trust Policy, Static Keys ဖယ်ရှားမှု, Two-Person Approval နှင့် Expand-Only SQL ပြင်ဆင်ခြင်း",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Wildcard `StringLike: repo:acme/*`, static keys, `prevent_self_review: false` နှင့် `DROP COLUMN` တို့ကို ပြင်ဆင်ပြီးလျှင် policy verifier က ချို့ယွင်းချက်အားလုံး ကင်းစင်ကြောင်း မည်သို့အတည်ပြုမည်နည်း?",
+        "instructionMy": "`/var/tmp/lt_cicd_m20_inc2` အတွင်းရှိ ချို့ယွင်းချက် ၄ ခုကို ပြင်ဆင်ပါ — (၁) `policy/oidc-trust.json` ကို `StringEquals` + `aud: sts.amazonaws.com` + `sub: repo:acme/checkout:environment:production` ဖြစ်အောင် ကန့်သတ်ပါ၊ (၂) `policy/deploy.env` မှ static key placeholders များဖယ်၍ `OIDC_ROLE_ARN` သတ်မှတ်ပါ၊ (၃) `policy/prod-env.json` တွင် `required_reviewers: 2` နှင့် `prevent_self_review: true` ဖွင့်ပါ၊ (၄) `migrations/004_orders_migration.sql` မှ destructive `DROP COLUMN` ကို ဖယ်ပြီး backward-compatible `ADD COLUMN` expand migration သို့ ပြောင်းပါ။",
+        "setup": "rm -rf /var/tmp/lt_cicd_m20_inc2 && mkdir -p /var/tmp/lt_cicd_m20_inc2/policy /var/tmp/lt_cicd_m20_inc2/migrations && cat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/policy/oidc-trust.json\n{\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRoleWithWebIdentity\",\"Condition\":{\"StringLike\":{\"token.actions.githubusercontent.com:sub\":\"repo:acme/*\"}}}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/policy/deploy.env\nCLOUD_STATIC_KEY_ID=PLACEHOLDER_STATIC_KEY_001\nCLOUD_STATIC_SECRET=PLACEHOLDER_STATIC_SECRET_DO_NOT_USE\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/policy/prod-env.json\n{\"environment\":\"production\",\"required_reviewers\":0,\"prevent_self_review\":false}\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/migrations/004_orders_migration.sql\nALTER TABLE orders DROP COLUMN legacy_currency;\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/policy/oidc-trust.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"token.actions.githubusercontent.com:aud\": \"sts.amazonaws.com\",\n          \"token.actions.githubusercontent.com:sub\": \"repo:acme/checkout:environment:production\"\n        }\n      }\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/policy/deploy.env\nOIDC_ROLE_ARN=arn:aws:iam::123456789012:role/acme-checkout-prod-oidc\nAWS_REGION=ap-southeast-1\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/policy/prod-env.json\n{\"environment\":\"production\",\"required_reviewers\":2,\"prevent_self_review\":true}\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/migrations/004_orders_migration.sql\n-- Expand phase: keep legacy_currency readable for zero-downtime canary rollback\nALTER TABLE orders ADD COLUMN IF NOT EXISTS currency_iso VARCHAR(3) DEFAULT 'USD';\nEOF",
+        "verifyCommand": "python3 - <<'PY'\nimport json, pathlib, sys\nbase = pathlib.Path('/var/tmp/lt_cicd_m20_inc2')\noidc = json.loads((base / 'policy/oidc-trust.json').read_text())\nenv_txt = (base / 'policy/deploy.env').read_text()\npenv = json.loads((base / 'policy/prod-env.json').read_text())\nsql = (base / 'migrations/004_orders_migration.sql').read_text().upper()\nerrs = []\ncond = oidc['Statement'][0].get('Condition', {})\nse = cond.get('StringEquals', {})\nif 'StringLike' in cond or se.get('token.actions.githubusercontent.com:sub') != 'repo:acme/checkout:environment:production':\n    errs.append('OIDC trust must use StringEquals with exact repo:acme/checkout:environment:production')\nif se.get('token.actions.githubusercontent.com:aud') != 'sts.amazonaws.com':\n    errs.append('OIDC trust must verify aud=sts.amazonaws.com')\nif 'CLOUD_STATIC_SECRET' in env_txt or 'CLOUD_STATIC_KEY_ID' in env_txt or 'OIDC_ROLE_ARN=' not in env_txt:\n    errs.append('deploy.env must remove static keys and configure OIDC_ROLE_ARN')\nif penv.get('required_reviewers', 0) < 2 or penv.get('prevent_self_review') is not True:\n    errs.append('prod-env.json must enforce >=2 reviewers and prevent_self_review=true')\nif 'DROP COLUMN' in sql or 'DROP TABLE' in sql or 'ADD COLUMN' not in sql:\n    errs.append('migration must be backward-compatible expand-only (ADD COLUMN, no DROP COLUMN)')\nif errs:\n    for e in errs:\n        print('FAIL:', e)\n    sys.exit(1)\nprint('INCIDENT2_STEP1_FIXED: OIDC scoped, static keys purged, two-person review active, expand-only SQL verified')\nPY",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT2_STEP1_FIXED",
+            "hintMy": "OIDC exact scope, static key ဖယ်ရှားမှု, two-person review နှင့် expand-only SQL ၄ ချက်လုံး ပြင်ဆင်ပြီးဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT2_STEP1_FIXED: OIDC scoped;exitCode:0",
+          "failHintMy": "`verifyCommand` မှ `FAIL:` အချက်များကို ဖိုင်တစ်ခုချင်းစီတွင် ပြန်စစ်ဆေးပြင်ဆင်ပါ။",
+          "passTraceMy": "OIDC trust scope, keyless config, separation of duties နှင့် rollback-safe SQL migration အားလုံး အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "ci20-trace-l3-s1",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "expectedOutput": "INCIDENT2_STEP1_FIXED: OIDC scoped, static keys purged, two-person review active, expand-only SQL verified",
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 (isolated sandbox /var/tmp/lt_cicd_m20_inc2)"
+      },
+      {
+        "id": "ci20-l3-s2",
+        "titleEn": "Incident 2B: Fix Tail-Latency (p99) Canary Gate & Enable Auto-Rollback Circuit Breaker",
+        "titleMy": "Incident 2B — Average Latency အစား `p99_ms` Canary Gate နှင့် Auto-Rollback ဖွင့်လှစ်အတည်ပြုခြင်း",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "`canary-policy.json` ကို `p99_ms <= 250`, `error <= 1.0%`, `auto_rollback: true` သို့ ပြင်ဆင်ပြီးလျှင် `bad_canary` (480ms p99, 3.2% err) နှင့် `good_canary` (160ms p99, 0.2% err) အတွက် မည်သည့်ဆုံးဖြတ်ချက်များ ထွက်ပေါ်မည်နည်း?",
+        "stateCarryOverMy": "Incident 2A တွင် identity, approval နှင့် database safety ကို ပြင်ဆင်ပြီးနောက် `/var/tmp/lt_cicd_m20_inc2/policy/canary-policy.json` ၏ မမှန်ကန်သော latency metric နှင့် ပိတ်ထားသော auto-rollback ကို ဆက်လက်ပြင်ဆင်မည်။",
+        "instructionMy": "`/var/tmp/lt_cicd_m20_inc2/policy/canary-policy.json` ကို `latency_metric: \"p99_ms\"`, `max_latency_ms: 250`, `max_error_rate_pct: 1.0`, နှင့် `auto_rollback: true` ဖြစ်အောင် ပြင်ဆင်ပြီး `canary-telemetry.json` ရှိ `bad_canary` အပေါ် `ROLLBACK_TRIGGERED` နှင့် `good_canary` အပေါ် `PROMOTE` ထွက်ကြောင်း စစ်ဆေးအတည်ပြုပါ။",
+        "setup": "cat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/policy/canary-policy.json\n{\"latency_metric\":\"avg_latency_ms\",\"max_latency_ms\":1000,\"max_error_rate_pct\":25.0,\"auto_rollback\":false}\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/policy/canary-telemetry.json\n{\n  \"bad_canary\": {\"avg_latency_ms\": 140, \"p99_ms\": 480, \"error_rate_pct\": 3.2},\n  \"good_canary\": {\"avg_latency_ms\": 85, \"p99_ms\": 160, \"error_rate_pct\": 0.2}\n}\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_cicd_m20_inc2/policy/canary-policy.json\n{\"latency_metric\":\"p99_ms\",\"max_latency_ms\":250,\"max_error_rate_pct\":1.0,\"auto_rollback\":true}\nEOF",
+        "verifyCommand": "python3 - <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/var/tmp/lt_cicd_m20_inc2/policy')\npol = json.loads((p / 'canary-policy.json').read_text())\ntel = json.loads((p / 'canary-telemetry.json').read_text())\nerrs = []\nif pol.get('latency_metric') != 'p99_ms':\n    errs.append('canary policy must gate on tail latency p99_ms (not avg_latency_ms)')\nif pol.get('max_latency_ms', 9999) > 250:\n    errs.append('max_latency_ms budget must be <= 250ms')\nif pol.get('max_error_rate_pct', 100) > 1.0:\n    errs.append('max_error_rate_pct budget must be <= 1.0%')\nif pol.get('auto_rollback') is not True:\n    errs.append('auto_rollback must be enabled (true)')\ndef decide(sample):\n    breach = sample[pol['latency_metric']] > pol['max_latency_ms'] or sample['error_rate_pct'] > pol['max_error_rate_pct']\n    if breach and pol.get('auto_rollback'):\n        return 'ROLLBACK_TRIGGERED'\n    return 'PROMOTE'\nif not errs:\n    bad_res = decide(tel['bad_canary'])\n    good_res = decide(tel['good_canary'])\n    if bad_res != 'ROLLBACK_TRIGGERED':\n        errs.append(f'bad_canary did not trigger rollback: {bad_res}')\n    if good_res != 'PROMOTE':\n        errs.append(f'good_canary did not promote: {good_res}')\nif errs:\n    for e in errs:\n        print('FAIL:', e)\n    sys.exit(1)\nprint('INCIDENT2_STEP2_FIXED: bad_canary=ROLLBACK_TRIGGERED good_canary=PROMOTE')\nPY",
+        "cleanup": ["rm -rf /var/tmp/lt_cicd_m20_inc2"],
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT2_STEP2_FIXED",
+            "hintMy": "`canary-policy.json` တွင် `p99_ms`, `max_latency_ms <= 250`, `max_error_rate_pct <= 1.0` နှင့် `auto_rollback: true` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:bad_canary=ROLLBACK_TRIGGERED good_canary=PROMOTE;exitCode:0",
+          "failHintMy": "`canary-policy.json` ၏ `latency_metric`, budget values နှင့် `auto_rollback` flag ကို ပြန်စစ်ဆေးပါ။",
+          "passTraceMy": "Tail-latency p99 Canary circuit breaker သည် bad canary ကို rollback လုပ်ပြီး good canary ကို promote လုပ်ကြောင်း အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "ci20-trace-l3-s2",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "syscalls", "evidence"]
+        },
+        "expectedOutput": "INCIDENT2_STEP2_FIXED: bad_canary=ROLLBACK_TRIGGERED good_canary=PROMOTE",
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 (isolated sandbox /var/tmp/lt_cicd_m20_inc2)"
+      }
+    ]
+  }
+]
