@@ -1,56 +1,189 @@
-### Stage 1 — Beginner (Mental Model)
+### A.3.1 IAM Foundations: Authentication, Authorization & Evaluation Logic <SectionRef section="A.3" />
 
-EC2 ဆိုတာ "ငှားထားတဲ့ ကွန်ပျူတာတစ်လုံး" ပါ — ကိုယ်တိုင် တည်ဆောက်စရာ မလိုဘဲ လိုတဲ့ specification နဲ့ ငှားလို့ရပါတယ်။
+AWS Cloud access ကို **လုံခြုံရေးတင်းကျပ်သော ရုံးအဆောက်အဦး** နှင့် နှိုင်းယှဉ်ကြည့်ပါ။ ဂိတ်ဝတွင် ဝန်ထမ်းကတ်နှင့် လက်ဗွေစစ်၍ "သင်ဘယ်သူလဲ" အတည်ပြုခြင်းသည် **Authentication** ဖြစ်ပြီး၊ အထဲတွင် "သင့်ကတ်က Server Room ဖွင့်ခွင့်ရှိလား" စစ်ဆေးခြင်းသည် **Authorization** ဖြစ်သည်။ တားမြစ်စာရင်း (Blacklist) ထဲ ပါနေပါက အခြားခွင့်ပြုချက်မည်မျှရှိစေကာမူ ဝင်ခွင့်မပေးပါ — ၎င်းသည် AWS IAM ၏ **<TermTooltip term="Explicit Deny" meaning="Policy သို့မဟုတ် SCP တစ်ခုခုထဲတွင် Effect: Deny ဖြင့် အတိအလင်း တားမြစ်ထားချက် — မည်သည့် Explicit Allow ကိုမဆို အမြဲအနိုင်ယူ ပိတ်ဆို့သည်">Explicit Deny</TermTooltip>** မူဝါဒဖြစ်သည်။
 
-#### A.3.1 Compute Selection, Launch Templates & Auto Scaling (*SAA-C03* Ch 9) <SectionRef section="A.3" />
+AWS **Identity and Access Management (IAM)** သည် Region အားလုံးကို တစ်ပြိုင်နက် ထိန်းချုပ်သော **Global Service** (အခမဲ့) ဖြစ်သည်။ Shared Responsibility Model အရ AWS က physical infrastructure (`Security OF the Cloud`) ကို ကာကွယ်ပြီး၊ သင်က IAM users, roles, policies, MFA နှင့် least privilege (`Security IN the Cloud`) ကို တာဝန်ယူရသည်။
 
-Production တွင် standalone EC2 instance တစ်လုံးတည်း ဖွင့်ထားခြင်းသည် Single Point of Failure (SPOF) ဖြစ်သည်။ Workload အမျိုးအစားအလိုက် compute ရွေးချယ်ပါ-
+#### Request Anatomy, ARN & Evaluation Order
 
-- **EC2 Instance Families:** General Purpose (`t3`/`m7i` — balanced web/API), Compute Optimized (`c7i` — CPU-heavy processing), Memory Optimized (`r7i` — in-memory cache/DB), Storage Optimized (`i4i` — high local NVMe IOPS)။
-- **Launch Template + Auto Scaling Group (ASG):** Versioned **Launch Template** ထဲတွင် hardened AMI, instance type, least-privilege **IAM Instance Profile**, Security Group, IMDSv2 setting, နှင့် user-data bootstrap script ထည့်ပြီး Multi-AZ **ASG** နှင့် တွဲသုံးမှ instance ၁ လုံး crash/AZ outage ဖြစ်လျှင် အလိုအလျောက် အစားထိုးပေးမည်။
-- **Serverless & Managed Containers:**
-  - **AWS Lambda:** Event-driven short functions (max 15 min execution, zero OS patching, pay-per-millisecond)။
-  - **ECS Fargate / EKS:** Containerized microservices (Fargate = serverless containers with no EC2 nodes to patch; EKS = full Kubernetes ecosystem)။
+API call တစ်ခုတိုင်းတွင် **Principal** (တောင်းဆိုသူ), **Action** (`s3:GetObject`), **Resource** (<TermTooltip term="ARN" meaning="Amazon Resource Name — AWS cloud ထဲရှိ resource တိုင်းကို partition, service, region, account-id, resource-id ဖြင့် တိကျစွာ ညွှန်ပြသော လိပ်စာ">ARN</TermTooltip> ဥပမာ `arn:aws:s3:::lt-prod-artifacts/app.tar.gz`), **Environment/Context** (`aws:SourceIp`, `aws:SecureTransport`, `aws:RequestedRegion`), နှင့် **Resource Tags** ပါဝင်သည်။ IAM သည် အောက်ပါ strict order အတိုင်း စစ်ဆေးသည်-
+
+1. **Default Implicit Deny:** Policy မတပ်ထားသော identity အသစ်သည် မည်သည့် action မျှ လုပ်ခွင့်မရှိပါ။
+2. **Explicit Deny Always Wins:** Identity, Resource, Permission Boundary, Session policy သို့မဟုတ် SCP ထဲတွင် matching `Effect: "Deny"` တစ်ခုတွေ့ရုံဖြင့် ချက်ချင်း **DENY** ဖြစ်သည်။
+3. **Explicit Allow:** Explicit Deny မရှိမှ Allow ကို စစ်ဆေးသည် (Cross-account တွင် caller Identity policy နှင့် target Resource/Trust policy နှစ်ဖက်လုံး Allow ဖြစ်ရမည်)။
+
+#### Root User, IAM Users, Groups, MFA & Key Rotation
+
+- **Root User:** နေ့စဉ်အလုပ်အတွက် လုံးဝမသုံးရပါ — **MFA** (Virtual TOTP app, FIDO2/U2F USB security key, သို့မဟုတ် Hardware MFA appliance) မဖြစ်မနေဖွင့်ပြီး **Access Keys 0 ခု** ထားပါ။
+- **IAM Groups:** Users များကို role/team အလိုက် စုစည်းပေးသည် (**nesting မရပါ** — Group ထဲ Group ထပ်ထည့်မရ, Group သည် login/authenticate မလုပ်နိုင်ပါ, user တစ်ဦး group 10 ခုအထိ, account တစ်ခု users 5,000 အထိ)။ Console တွင် custom Account Alias sign-in URL သတ်မှတ်နိုင်သည်။
+- **Password Policy & Zero-Downtime Access Key Rotation:** Account Settings တွင် password length, complexity, expiration နှင့် reuse prevention သတ်မှတ်ထားပါ။ Legacy system ကြောင့် static IAM key မလွှဲမရှောင်သာ သုံးရပါက zero-downtime rotation ၄ ဆင့် (1. New key ဖန်တီး → 2. App/CI config ပြောင်း → 3. Old key ကို `Inactive` ပိတ်၍ စောင့်ကြည့် → 4. Error မရှိမှ Old key ကို `Delete`) အတိုင်း ပုံမှန် rotate လုပ်ရမည်။
+
+**Inline Command — Identity Sanity Check (Daily & Incident):**
+- **When to run (Daily / Pre-Change):** CLI command တစ်ခုခု မrun မီ သို့မဟုတ် Incident triage စတင်ချိန်တွင် dev vs prod account မမှားစေရန် အမြဲအရင် run ပါ။
+- **Flags:** `aws sts get-caller-identity` သည် read-only ဖြစ်ပြီး `--output json` ဖြင့် structured JSON ပြန်ပေးသည် (LocalStack တွင် `--endpoint-url http://127.0.0.1:4566` ထည့်သုံးနိုင်)။
+- **Before → After (Simulated):** AWS state မပြောင်းဘဲ active Account ID, UserId နှင့် Assumed Role ARN ကို ပြန်ပြသည်။
+
+```bash
+aws sts get-caller-identity --output json
+# Simulated output:
+# {
+#   "UserId": "AROAEXAMPLE1234567890:ops-session",
+#   "Account": "111122223333",
+#   "Arn": "arn:aws:sts::111122223333:assumed-role/OpsReadOnlyRole/ops-session"
+# }
+```
 
 ---
 
-### Stage 2 — Intermediate (Core Mechanics)
+### A.3.2 IAM Policies, Conditions, ABAC & Permission Boundaries
 
-EC2 ကို harden လုပ်တဲ့အခါ အတွင်းပိုင်း metadata service ကို abuse လုပ်တဲ့ SSRF attack ကို အရင်ပိတ်ရပါတယ်။
+**Identity-based policy** သည် User/Group/Role ပေါ်တပ်၍ "ဘယ်သူ ဘာလုပ်ခွင့်ရှိသလဲ" သတ်မှတ်ပြီး၊ **Resource-based policy** သည် S3 bucket, KMS key, SQS queue ပေါ်တပ်၍ "ဘယ်သူ့ကို ဤ resource ဝင်ခွင့်ပေးမလဲ" သတ်မှတ်သည်။
 
-#### A.3.2 EC2 Hardening — IMDSv2 (SSRF Defense) & Zero-SSH SSM Session Manager
+#### Policy Types, Versioning & Conditions (ABAC)
 
-EC2 instance ပေါ်တွင် production job တိုင်း စစ်ဆေးသော security controls ၂ ခု-
+- **AWS Managed & Job Function Policies:** Read-only reusable policies ဖြစ်ပြီး ဖျက်၍မရဘဲ detach သာ ရသည်။ `SystemAdministrator` ကဲ့သို့ Job Function policies များသည် over-privileged ဖြစ်တတ်၍ production တွင် **Customer Managed Policies** (max **5 versions** သိမ်းပေးပြီး rollback လွယ်) ကိုသာ ဦးစားပေးပါ။ **Inline Policies** သည် 1:1 ချိတ်ဆက်ထား၍ identity ဖျက်လျှင် အတူပျက်သည်။ Policy Summary တွင် Services, Actions, Resources ဇယား ၃ ခုဖြင့် စစ်ဆေးနိုင်သည်။
+- **Critical Condition Keys & ABAC:** `aws:SecureTransport` (HTTPS-only), `aws:MultiFactorAuthPresent` (`BoolIfExists` MFA guard), `aws:RequestedRegion` (region lock), `aws:PrincipalOrgID` (internal org boundary), `aws:SourceIp`/`aws:SourceVpce`, နှင့် **ABAC** (`aws:PrincipalTag/<key>` နှင့် `iam:ResourceTag/<key>` တူညီမှ ခွင့်ပြုခြင်း)။
 
-##### 1. Enforce IMDSv2 (`HttpTokens=required`, `HopLimit=1`)
-EC2 instances များသည် `http://169.254.169.254/latest/meta-data/` မှတစ်ဆင့် IAM Role temporary credentials များ ရယူသည်။
-- **IMDSv1 Risk:** ရိုးရိုး `GET` request တစ်ခုတည်းဖြင့် credentials ဖတ်နိုင်၍ web app တွင် **SSRF (Server-Side Request Forgery)** bug တစ်ခု ရှိရုံဖြင့် attacker က AWS IAM keys ကို ချက်ချင်း ခိုးယူနိုင်သည် (2019 Capital One breach pattern)။
-- **IMDSv2 Fix:** `PUT` request ဖြင့် session token (`X-aws-ec2-metadata-token`) အရင်တောင်းပြီးမှ header ထည့် `GET` လုပ်ရ၍ standard SSRF များကို ပိတ်ဆို့ပေးသည်။ Containerized workloads များတွင် **`HttpPutResponseHopLimit=1`** ထားခြင်းဖြင့် host ပေါ်ရှိ container ထဲမှ host EC2 role credentials မခိုးနိုင်အောင် တားဆီးသည်။
+#### Permission Boundaries, Session Policies & Policy Matrix
+
+Delegated admin တစ်ဦးက `AdministratorAccess` ပါသော role အသစ်ဖန်တီးပြီး privilege escalate မလုပ်နိုင်စေရန် **<TermTooltip term="Permission Boundary" meaning="IAM user သို့မဟုတ် role တစ်ခု ရရှိနိုင်သည့် အမြင့်ဆုံး permission မျက်နှာကြက် (ceiling) ကို သတ်မှတ်သော managed policy — ကိုယ်တိုင် permission မပေးဘဲ Identity policy နှင့် ထပ်တူကျသော intersection ကိုသာ ခွင့်ပြုသည်">Permission Boundary</TermTooltip>** ကို သုံးသည်။ Permission Boundary သည် ကိုယ်တိုင် permission မပေးဘဲ **Identity Policy ∩ Permission Boundary** ဘုံအပိုင်းကိုသာ ခွင့်ပြုသည်။ **Session Policy** သည် `sts:AssumeRole` ခေါ်ချိန်တွင် ထို temporary session တစ်ခုတည်းကို ထပ်မံကျဉ်းမြောင်းစေသည်။
+
+| Policy Layer | Attach Target | Grants Permissions? | Role in Evaluation |
+|---|---|---|---|
+| **Identity-Based** | IAM User, Group, Role | Yes (Allow/Deny) | Principal လုပ်နိုင်သော actions သတ်မှတ်သည် |
+| **Resource-Based** | S3, KMS, SQS, Role Trust | Yes (Allow/Deny) | Target resource ကို ဘယ် Principal ဝင်နိုင်မလဲ သတ်မှတ်သည် |
+| **Permission Boundary** | IAM User or Role | **No** (Ceiling only) | Identity Policy နှင့် intersection (ဘုံအပိုင်း) ကိုသာ ခွင့်ပြုသည် |
+| **Session Policy** | STS `AssumeRole` call | **No** (Ceiling only) | Temporary session တစ်ခုတည်း၏ scope ကို ထပ်မံကျဉ်းမြောင်းစေသည် |
+| **Organizations SCP** | Org Root, OU, Member Account | **No** (Ceiling only) | Member account တစ်ခုလုံး (Root အပါအဝင်) အတွက် org-wide guardrail |
+
+**Inline Command — Dry-Run Policy Simulation (Pre-Deploy & Incident):**
+- **When to run (Pre-Deploy / Incident):** Policy deploy မလုပ်မီ သို့မဟုတ် `AccessDenied` debug လုပ်ချိန်တွင် production resource မထိဘဲ effective decision စမ်းသပ်ရန် run ပါ။
+- **Flags:** `--policy-source-arn` (စစ်မည့် role/user ARN), `--action-names` (စမ်းမည့် API actions), `--resource-arns` (target ARN), `--context-entries` (condition key simulation)။
+- **Before → After (Simulated):** Resource state မပြောင်းဘဲ `allowed`, `implicitDeny`, သို့မဟုတ် `explicitDeny` JSON ပြန်ပေးသည်။
 
 ```bash
-# Existing EC2 instance တွင် IMDSv2 enforce လုပ်ခြင်း
-aws ec2 modify-instance-metadata-options \
-  --instance-id i-0123456789abcdef0 \
-  --http-tokens required \
-  --http-put-response-hop-limit 1 \
-  --http-endpoint enabled
+aws iam simulate-principal-policy \
+  --policy-source-arn arn:aws:iam::111122223333:role/AppDevRole \
+  --action-names s3:GetObject s3:DeleteBucket \
+  --resource-arns arn:aws:s3:::lt-prod-artifacts/release.tar.gz \
+  --context-entries ContextKeyName=aws:SecureTransport,ContextKeyValues=true,ContextKeyType=boolean
+# Simulated JSON excerpt:
+# "EvaluationResults": [
+#   { "EvalActionName": "s3:GetObject", "EvalDecision": "allowed" },
+#   { "EvalActionName": "s3:DeleteBucket", "EvalDecision": "explicitDeny" }
+# ]
 ```
 
-### Stage 3 — Advanced (Production Internals)
+---
 
-Port 22 ကို လုံးဝမဖွင့်ဘဲ IAM-audited shell access ရအောင် SSM Session Manager ကို production standard အဖြစ် သုံးပါတယ်။
+### A.3.3 IAM Roles, AWS STS & IAM Identity Center
 
-#### 2. Zero-SSH Access with AWS Systems Manager (SSM Session Manager)
-- **❌ Legacy Pattern:** Security Group Port `22` ကို `0.0.0.0/0` ဖွင့်ပြီး `.pem` SSH keys များကို developer laptops များပေါ် ဖြန့်ဝေခြင်း။
-- **✅ Production Pattern:** Port 22 လုံးဝမဖွင့်ဘဲ EC2 Instance Profile တွင် `AmazonSSMManagedInstanceCore` attach ပြီး **SSM Session Manager** (`aws ssm start-session --target i-...`) ဖြင့် Private Subnet ထဲက server ကို IAM-authenticated + CloudTrail-audited shell ဝင်သုံးပါ (bastion host နှင့် `.pem` keys လုံးဝမလို!)။
+အမြဲတမ်းမာစတာသော့ပေးမည့်အစား **၁ နာရီအကြာတွင် အလိုအလျောက်သက်တမ်းကုန်သော ဧည့်သည်ကတ်** ထုတ်ပေးသကဲ့သို့ **IAM Role** တွင် permanent password သို့မဟုတ် static key မရှိပါ။ Role တိုင်းတွင် **Trust Policy** (`sts:AssumeRole` ဘယ်သူလုပ်ခွင့်ရှိသလဲ) နှင့် **Permissions Policy** (assume ပြီး ဘာလုပ်ခွင့်ရှိသလဲ) ၂ ခု ပါဝင်သည်။
 
-<Warning title="Never Store Static AWS Keys on EC2 Disk (~/.aws/credentials)">
-EC2 instance ပေါ်တွင် `aws configure` ဖြင့် static keys မထည့်ပါနှင့် — အမြဲ **IAM Instance Profile (Role)** ကိုသာ attach ပြီး IMDSv2 ဖွင့်သုံးပါ။
+Role assume လုပ်ချိန်တွင် **<TermTooltip term="AWS STS" meaning="AWS Security Token Service — IAM Role သို့မဟုတ် Federated User များအတွက် သက်တမ်းကန့်သတ်ထားသော temporary AccessKeyId (ASIA...), SecretAccessKey နှင့် SessionToken ထုတ်ပေးသည့် ဝန်ဆောင်မှု">AWS STS</TermTooltip>** က Trust Policy စစ်ဆေးပြီး temporary credentials (`ASIA...` AccessKeyId + SecretAccessKey + SessionToken, 15 min – 12 hr) ထုတ်ပေးသည်။ အဓိက Role scenarios များ-
+
+- **EC2 Instance Profiles:** `~/.aws/credentials` static keys လုံးဝမသိမ်းဘဲ EC2 ပေါ် attach ထားသော Role (1 role/instance) မှ auto-rotated STS tokens ယူသည်။
+- **Service-Linked Roles:** AWS Config, Inspector, CloudWatch, EFS တို့အတွက် AWS-managed service permissions။
+- **Cross-Account, Third-Party & Federation:** Cross-account `sts:AssumeRole`, SAML 2.0 (AD/Okta), OIDC (GitHub Actions / Amazon Cognito mobile apps), နှင့် IAM RDS DB token auth။
+- **<TermTooltip term="IAM Identity Center" meaning="AWS Organizations တစ်ခုလုံးရှိ multi-account များသို့ လူသားဝန်ထမ်းများ Single Sign-On ဖြင့် ဝင်ရောက်နိုင်အောင် Permission Sets + short-lived STS credentials စီမံပေးသော ဗဟိုဝန်ဆောင်မှု (ယခင် AWS SSO)">IAM Identity Center</TermTooltip> (Replaces Legacy AWS SSO):** Account တိုင်းတွင် IAM Users မဖန်တီးဘဲ corporate IdP (Entra ID/Okta/AD) နှင့်ချိတ်၍ **Permission Sets** ဖြင့် multi-account workforce access ကို ဗဟိုမှ စီမံရန် modern standard ဖြစ်သည်။
+
+**Inline Command — Cross-Account STS AssumeRole (Daily & Incident):**
+- **When to run (Daily Automation / Incident Break-Glass):** Cross-account audit သို့မဟုတ် triage အတွက် static keys မသုံးဘဲ 15-min STS session ယူရန် run ပါ။
+- **Flags:** `--role-arn` (target role), `--role-session-name` (CloudTrail audit label), `--external-id` (Confused Deputy shared secret), `--duration-seconds 900` (15-minute minimum TTL)။
+- **Before → After (Simulated):** Temporary `ASIA...` credentials + `Expiration` timestamp JSON ပြန်ရသည်။
+
+```bash
+aws sts assume-role \
+  --role-arn arn:aws:iam::222233334444:role/CrossAccountAuditRole \
+  --role-session-name incident-triage-4031 \
+  --external-id lt-ext-94821 \
+  --duration-seconds 900
+# Simulated excerpt: { "Credentials": { "AccessKeyId": "ASIAEXAMPLE987654321", "Expiration": "2026-12-26T06:45:00+00:00" } }
+```
+
+---
+
+### A.3.4 Multi-Account Governance: AWS Organizations, SCPs, RAM & Control Tower
+
+Dev, Staging, Prod နှင့် Security logs ကို AWS Account ခွဲထားခြင်းဖြင့် blast radius ကို ကန့်သတ်ပြီး အောက်ပါ services ၃ ခုဖြင့် ဗဟိုမှ အုပ်ချုပ်သည်-
+
+- **AWS Organizations & <TermTooltip term="Service Control Policy (SCP)" meaning="AWS Organizations Root, OU သို့မဟုတ် Member Account level တွင် ချမှတ်သော organization-wide permission ceiling — ကိုယ်တိုင် permission မပေးဘဲ member accounts များ၏ အမြင့်ဆုံးလုပ်ပိုင်ခွင့်ကို ကန့်သတ်သည်">Service Control Policies (SCPs)</TermTooltip>:** Nested **Organizational Units (OUs)**, Consolidated Billing, နှင့် member accounts ပိတ်မရသော org-wide CloudTrail ပေးသည်။
+  1. **Ceiling Only:** SCP သည် ကိုယ်တိုင် permission မပေးပါ (`SCP ∩ Permission Boundary ∩ IAM Policy`)။
+  2. **Member Root Covered:** Member account ၏ **Root User** ကိုပင် SCP ဖြင့် ပိတ်ဆို့နိုင်သည်။
+  3. **Exclusions:** SCP သည် **Management Account** နှင့် **Service-Linked Roles** ကို လုံးဝမသက်ရောက်ပါ (ထို့ကြောင့် Management Account တွင် workloads မတင်ရ)။
+- **AWS Resource Access Manager (RAM):** Subnets, Transit Gateways, Aurora DB clusters, Capacity Reservations, Dedicated Hosts, Outposts, Glue Catalogs များကို accounts/OUs ကြား duplicate မဆောက်ဘဲ ဗဟိုမှ မျှဝေပေးသည်။ Resource owner က **Resource Share** ဖန်တီး၍ permissions နှင့် principals (AWS accounts, OUs, Organization) ရွေးချယ်ပြီး Organizations အတွင်း auto-share ဖြစ်ကာ Organizations ပြင်ပ account ဖြစ်ပါက invitation accept လုပ်မှ အသုံးပြုနိုင်သည်။
+- **AWS Control Tower:** AWS Organizations, IAM Identity Center နှင့် central CloudTrail/Config S3 log archive ပါသော **Landing Zone** ကို best-practice blueprint ဖြင့် အလိုအလျောက် တည်ဆောက်ပေးသည်။ **Account Factory** ဖြင့် pre-approved VPC network နှင့် region baseline ပါ accounts အသစ်များ provision လုပ်ပြီး **Guardrails** ၂ မျိုးဖြင့် စဉ်ဆက်မပြတ် ထိန်းကျောင်းသည်-
+  - **Preventive Guardrails (SCP-backed):** မမှန်သော deploy (ဥပမာ S3 logging configuration ပြောင်းလဲခြင်း) ကို အစကတည်းက ပိတ်ဆို့တားဆီးသည်။
+  - **Detective Guardrails (AWS Config-backed):** Deployed resources များတွင် Root MFA ပိတ်နေခြင်း သို့မဟုတ် public bucket ဖြစ်နေခြင်းကဲ့သို့ non-compliance များကို စဉ်ဆက်မပြတ် စောင့်ကြည့်အကြောင်းကြားသည်။
+- **IAM Security Audit Tools:** Account အတွင်း least-privilege ထိန်းသိမ်းရန် **IAM Credential Report** (CSV ဖြင့် users အားလုံး၏ password/MFA/key age စစ်), **IAM Access Advisor** (service တစ်ခုချင်းစီ နောက်ဆုံးအသုံးပြုခဲ့သည့် ရက်စွဲကြည့်၍ မသုံးသော permissions ဖြုတ်), **IAM Access Analyzer** (unintended external/public access နှင့် policy validation စစ်), နှင့် **IAM Policy Simulator** ကို ပုံမှန်အသုံးပြုပါ။
+
+**Inline Command — Auditing Active SCPs (Audit & Incident):**
+- **When to run (Audit / Incident):** IAM Admin policy ရှိနေသော်လည်း `AccessDeniedException` တက်ချိန်တွင် OU/Account SCP ကြောင့် ပိတ်ခံရခြင်း ရှိ/မရှိ စစ်ရန် run ပါ။
+- **Flags:** `--filter SERVICE_CONTROL_POLICY` (SCPs သီးသန့်စစ်ထုတ်), `--query` (Name/ID projection), `--output table` (ဇယားဖော်ပြချက်)။
+- **Before → After (Simulated):** Read-only ဖြစ်ပြီး Organization အတွင်း active SCP စာရင်းကို ပြန်ပြသည်။
+
+```bash
+aws organizations list-policies \
+  --filter SERVICE_CONTROL_POLICY \
+  --query 'Policies[].{Name:Name,Id:Id}' \
+  --output table
+# Simulated output: p-FullAWSAccess (FullAWSAccess), p-reglock991 (DenyUnapprovedRegions)
+```
+
+---
+
+### A.3.5 IAM Security Pitfalls, Confused Deputy Defense & Production Hardening
+
+Production AWS breaches အများစုသည် အောက်ပါ **IAM misconfiguration** ၄ မျိုးမှ ဖြစ်ပွားသည်-
+
+1. **Static Key Leak:** EC2 disk သို့မဟုတ် Git ထဲ static IAM user keys ထားမိခြင်း → **Fix:** Workforce အတွက် IAM Identity Center၊ workloads/CI အတွက် IAM Roles + OIDC/STS သုံးပါ။
+2. **Delegated Privilege Escalation:** `iam:CreateRole`/`AttachRolePolicy` တွင် `iam:PermissionsBoundary` condition မတပ်မိခြင်း သို့မဟုတ် user က မိမိ boundary ကို ဖြုတ်ချနိုင်နေခြင်း → **Fix:** Boundary condition enforce လုပ်ပြီး `iam:DeleteRolePermissionsBoundary` / `iam:DeleteUserPermissionsBoundary` ကို Explicit Deny လုပ်ပါ။
+3. **Cross-Account <TermTooltip term="Confused Deputy" meaning="Third-party service တစ်ခုက သင့် AWS account ကို ဝင်ခွင့်ရှိသော IAM Role ကို အခြားမသမာသူ customer တစ်ဦး၏ တောင်းဆိုချက်အရ မှားယွင်း assume လုပ်မိစေသော လုံခြုံရေးတိုက်ခိုက်မှု">Confused Deputy</TermTooltip> Attack:** Third-party SaaS vendor trust policy တွင် Account ID တစ်ခုတည်း စစ်ထားပါက အခြား tenant က သင့် Role ARN ကို သုံး၍ vendor ကို လှည့်ဖြားဝင်နိုင်သည် → **Fix:** Third-party trust တွင် **`sts:ExternalId`** နှင့် internal org resources တွင် **`aws:PrincipalOrgID`** ကို အမြဲ enforce လုပ်ပါ။
+4. **Wildcard & Stale Credentials:** `"Action": "*"` / `"Resource": "*"` နှင့် unused keys → **Fix:** **IAM Access Analyzer**, **Access Advisor**, နှင့် **Credential Report** ဖြင့် ပုံမှန် prune လုပ်ပါ။
+
+<Warning title="Confused Deputy & Boundary Bypass Prevention (Mandatory Hardening)">
+Cross-account Role Trust Policy တွင် `"Principal": "*"` လုံးဝမသုံးရပါ — တိကျသော partner ARN + `sts:ExternalId` condition မဖြစ်မနေ ထည့်ပါ။ Internal Organization buckets တွင် `aws:PrincipalOrgID` + `aws:SecureTransport=false` Explicit Deny တပ်ပြီး၊ Delegated Admin roles တွင် boundary delete actions ကို Explicit Deny လုပ်ထားပါ။
 </Warning>
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ScopedPartnerAssumeWithExternalId",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::555566667777:root" },
+      "Action": "sts:AssumeRole",
+      "Condition": { "StringEquals": { "sts:ExternalId": "lt-analytics-ext-7741" } }
+    }
+  ]
+}
+```
+
+**Inline Verification Command — Policy Validation & Negative Test (Security Gate):**
+- **When to run (Pre-Merge CI / Security Audit):** Policy JSON deploy မလုပ်မီ security findings စစ်ရန်နှင့် unsafe action သည် `explicitDeny` ဖြစ်ကြောင်း negative test အတည်ပြုရန် run ပါ။
+- **Flags:** `--policy-type RESOURCE_POLICY`, `--validate-policy-resource-type AWS::IAM::AssumeRolePolicyDocument`, `--policy-document file://...`။
+- **Before → After (Simulated):** Vulnerable policy တွင် `SECURITY_WARNING`/`ERROR` ပြပြီး hardened policy တွင် `"findings": []` နှင့် `us-east-1` simulator တွင် `"EvalDecision": "explicitDeny"` ပြန်ရမည်။
+
+```bash
+aws accessanalyzer validate-policy \
+  --policy-type RESOURCE_POLICY \
+  --validate-policy-resource-type AWS::IAM::AssumeRolePolicyDocument \
+  --policy-document file://partner-trust-policy.json
+# Expected hardened output: { "findings": [] }
+
+aws iam simulate-principal-policy \
+  --policy-source-arn arn:aws:iam::111122223333:role/AppDevRole \
+  --action-names ec2:RunInstances \
+  --context-entries ContextKeyName=aws:RequestedRegion,ContextKeyValues=us-east-1,ContextKeyType=string
+# Expected negative-test output: "EvalDecision": "explicitDeny"
+```
 
 ---
 
 ## Module A.3 Summary (What to Keep)
 
-- Production EC2 workloads များကို versioned **Launch Template + Multi-AZ ASG** ဖြင့် run ပြီး least-privilege IAM Instance Profile attach ပါ။
-- **IMDSv2 (`HttpTokens=required`, `HopLimit=1`)** ကို အမြဲ enforce ပြီး public SSH Port 22 အစား **SSM Session Manager** ကိုသာ သုံးပါ။
+- **Default Deny & Explicit Deny Wins:** IAM သည် Implicit Deny ဖြင့် စတင်ပြီး SCP, Permission Boundary, Session, Resource, Identity policies အားလုံးထဲတွင် Explicit Deny တစ်ခုတွေ့ရုံဖြင့် အမြဲပိတ်ဆို့သည်။
+- **Zero Static Keys:** Root user တွင် MFA ဖွင့်၍ access keys 0 ထားပါ။ Workforce အတွက် **IAM Identity Center** နှင့် workloads/cross-account အတွက် short-lived **IAM Roles (AWS STS)** ကိုသာ သုံးပါ။
+- **Ceilings & Confused Deputy Defense:** **Permission Boundaries** နှင့် **SCPs** သည် maximum ceiling သတ်မှတ်သည် (SCP သည် member root ကို သက်ရောက်သော်လည်း management account နှင့် service-linked roles ကို မသက်ရောက်)။ Third-party trust တွင် **`sts:ExternalId`** နှင့် internal sharing တွင် **`aws:PrincipalOrgID`** ကို enforce လုပ်ပါ။
+- **Multi-Account Scale:** **AWS Organizations**, **AWS RAM**, နှင့် **AWS Control Tower** (Account Factory + Preventive/Detective Guardrails) တို့ကို **IAM Policy Simulator** / **Access Analyzer** နှင့် တွဲဖက်အသုံးပြုပါ။

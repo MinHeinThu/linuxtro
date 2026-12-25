@@ -1,1 +1,119 @@
-[]
+[
+  {
+    "id": "trace-a3-b1",
+    "command": "cat <<'EOF' > /var/tmp/lt_aws_a3_build/dev-s3-policy.json && python3 -m json.tool ...",
+    "sectionRef": "A.3.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell က isolated sandbox directory `/var/tmp/lt_aws_a3_build` ကို ဖန်တီးပြီး single-quoted heredoc (`<<'EOF'`) ဖြင့် JSON policy ကို variable expansion မဖြစ်စေဘဲ ရေးသွင်းသည်။",
+        "whyMy": "IAM policy JSON ထဲရှိ `${aws:username}` သို့မဟုတ် quotes များ မပျက်စီးစေရန်နှင့် real AWS account ကို မထိဘဲ offline တွင် တိကျစွာ author လုပ်နိုင်ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Linux VFS က `dev-s3-policy.json` ဖိုင်ကို `/var/tmp/lt_aws_a3_build` အောက်တွင် သိမ်းဆည်းပြီး `python3 -m json.tool` က syntax မှန်ကန်ကြောင်း ဖတ်စစ်သည်။",
+        "whyMy": "Trailing comma သို့မဟုတ် bracket လွဲမှားမှုရှိသော IAM JSON သည် AWS API တွင် `MalformedPolicyDocument` ဖြင့် ချက်ချင်း reject ခံရမည်ဖြစ်၍ syntax validation ကြိုလုပ်ရသည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Policy evaluator logic အရ `s3:GetObject`/`s3:PutObject` ကို exact bucket ARN + `aws:SecureTransport=true` + `aws:RequestedRegion=ap-southeast-1` conditions ဖြင့် least-privilege ကန့်သတ်ထားသည်။",
+        "whyMy": "Wildcard `\"Resource\": \"*\"` နှင့် plaintext HTTP access ကို ပိတ်ဆို့ပြီး default Implicit Deny မူဝါဒအောက်တွင် လိုအပ်သော action ၂ ခုကိုသာ ခွင့်ပြုရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace-a3-b2",
+    "command": "cat <<'EOF' > /var/tmp/lt_aws_a3_build/dev-boundary.json && cat <<'EOF' > .../org-scp.json",
+    "sectionRef": "A.3.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Permission Boundary (`dev-boundary.json`) နှင့် Organization SCP (`org-scp.json`) JSON guardrails ၂ ခုကို sandbox ထဲ ထပ်တိုးရေးသားသည်။",
+        "whyMy": "Identity-based policy တစ်ခုတည်းအပေါ် မှီခိုမနေဘဲ defense-in-depth ceiling အလွှာ ၂ ခု ထပ်ဆင့်တည်ဆောက်ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "IAM evaluation engine သည် Identity Policy ∩ Permission Boundary ∩ SCP ၏ ဘုံအပိုင်း (intersection) ကိုသာ Allow လုပ်ပြီး မည်သည့်အလွှာတွင်မဆို Explicit Deny တွေ့လျှင် ချက်ချင်း ပိတ်ဆို့သည်။",
+        "whyMy": "Delegated admin က မိမိ boundary ကို ဖျက်၍ privilege escalate လုပ်ခြင်းနှင့် unapproved region များတွင် shadow resources ဖွင့်ခြင်းကို အမြစ်ပြတ် တားဆီးရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace-a3-b3",
+    "command": "cat <<'EOF' > .../partner-trust-policy.json && python3 - <<'PY' (IAM Policy Evaluator)",
+    "sectionRef": "A.3.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Cross-account Role Trust Policy တွင် `Principal.AWS` ကို partner account ARN တစ်ခုတည်းသို့ ကန့်သတ်ပြီး `sts:ExternalId` + `aws:PrincipalOrgID` conditions တွဲထည့်သည်။",
+        "whyMy": "Third-party SaaS vendor ကို လှည့်ဖြား၍ အခြား tenant က သင့် role ကို assume လုပ်သည့် Confused Deputy attack ကို ပိတ်ဆို့ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Production တွင် `aws sts assume-role` သည် TLS မှတစ်ဆင့် AWS STS endpoint သို့ Trust Policy + ExternalId စစ်ဆေးခံပြီး 15-minute `ASIA...` temporary credentials ပြန်ယူသည်။",
+        "whyMy": "Long-lived static keys (`AKIA...`) ဖြန့်ဝေခြင်းကို လုံးဝဖယ်ရှားပြီး credential leak blast radius ကို မိနစ်ပိုင်းအတွင်း ကန့်သတ်ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Local Python evaluator က case ၄ ခုကို စမ်းသပ်ရာ valid `ap-southeast-1` request သာ `allowed` ဖြစ်ပြီး `us-east-1` (`explicitDeny(SCP)`), boundary delete (`explicitDeny(Boundary)`), နှင့် ExternalId မဲ့ AssumeRole တို့ ပိတ်ဆို့ခံရသည်။",
+        "whyMy": "Positive test တစ်ခုတည်းမဟုတ်ဘဲ negative tests များဖြင့် guardrails များ တကယ်အလုပ်လုပ်ကြောင်း သက်သေပြရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace-a3-b4",
+    "command": "python3 policy-audit && rm -rf /var/tmp/lt_aws_a3_build",
+    "sectionRef": "A.3.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Static security audit script က policy JSON ၄ ခုလုံးကို စကင်ဖတ်ပြီး `Principal: *` သို့မဟုတ် `Allow` wildcard (`Action: *` + `Resource: *`) လုံးဝမရှိကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Production CI pipeline တွင် `aws accessanalyzer validate-policy` ဖြင့် fail-closed policy gate ချထားသည့် လုပ်ငန်းစဉ်နှင့် တစ်ထပ်တည်းဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`rm -rf /var/tmp/lt_aws_a3_build` က isolated temp sandbox directory တစ်ခုတည်းကိုသာ ဖယ်ရှားပြီး host filesystem ကို သန့်ရှင်းသော မူလအခြေအနေသို့ ပြန်ထားသည်။",
+        "whyMy": "Lab artifacts များ မကျန်ရစ်စေဘဲ repeatable, zero-residue lab hygiene ထိန်းသိမ်းရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace-a3-inc1",
+    "command": "Remediate delegated-admin.json, team-boundary.json, and org-scp.json in /var/tmp/lt_aws_a3_inc1",
+    "sectionRef": "A.3.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Incident setup ဖန်တီးထားသော vulnerable policy ၃ ခုကို `/var/tmp/lt_aws_a3_inc1` အတွင်းတွင် hardened JSON versions ဖြင့် အစားထိုးပြင်ဆင်သည်။",
+        "whyMy": "Broken state မှ least-privilege + Explicit Deny guardrails state သို့ တိုက်ရိုက်ပြောင်းလဲရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`delegated-admin.json` တွင် `iam:PermissionsBoundary` condition မဖြစ်မနေ တောင်းဆိုပြီး `team-boundary.json` တွင် boundary delete actions ကို Explicit Deny ထည့်သွင်းသည်။",
+        "whyMy": "Delegated IAM admin က boundary မပါသော Admin role ဖန်တီးခြင်း သို့မဟုတ် မိမိ boundary ကို ဖြုတ်ပစ်ခြင်း (classic IAM privilege escalation path) ကို ပိတ်ဆို့ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`org-scp.json` တွင် global services (`iam:*`, `sts:*`, `organizations:*`) ကို `NotAction` ဖြင့် ချန်လှပ်ပြီး `ap-southeast-1` ပြင်ပ region calls အားလုံးကို Explicit Deny သတ်မှတ်သည်။",
+        "whyMy": "Global IAM/STS control plane ကို မပျက်စီးစေဘဲ unapproved regions များတွင် crypto-mining သို့မဟုတ် compliance-violating workloads ဖွင့်ခြင်းကို organization-wide တားဆီးရန် ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace-a3-inc2",
+    "command": "Harden analytics-trust.json (ExternalId) and shared-bucket-policy.json (PrincipalOrgID + TLS Deny)",
+    "sectionRef": "A.3.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`analytics-trust.json` ရှိ wide-open `Principal.AWS: *` ကို partner account ARN တိကျစွာ ပြောင်းလဲပြီး `sts:ExternalId` condition ထည့်သွင်းသည်။",
+        "whyMy": "မည်သည့် external AWS account မဆို role assume လုပ်နိုင်သည့် public trust hole နှင့် third-party Confused Deputy risk ကို တစ်ပြိုင်နက် ပိတ်ဆို့ရန် ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`shared-bucket-policy.json` တွင် `aws:PrincipalOrgID` ဖြင့် မိမိ Organization accounts များကိုသာ ခွင့်ပြုပြီး `aws:SecureTransport: false` ကို Explicit Deny လုပ်၍ plaintext HTTP ကို ပိတ်ဆို့သည်။",
+        "whyMy": "Resource-based policy တွင် `Principal: *` ကို org-ID guard မပါဘဲ ဖွင့်မိခြင်းကြောင့် ဖြစ်တတ်သော public S3 leak နှင့် unencrypted data-in-transit ကို ကာကွယ်ရန် ဖြစ်သည်။"
+      }
+    ]
+  }
+]

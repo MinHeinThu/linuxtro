@@ -1,1 +1,255 @@
-[]
+[
+  {
+    "id": "LA.3.build",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Guided Build: Least-Privilege IAM Policy, Permission Boundary, SCP & Cross-Account Trust Policy",
+    "scenarioMy": "Production engineering အဖွဲ့အသစ်အတွက် isolated policy sandbox (`/var/tmp/lt_aws_a3_build`) ထဲတွင် least-privilege S3 Identity Policy၊ Permission Boundary၊ Region-Lock SCP နှင့် Confused-Deputy-safe Cross-Account Trust Policy တို့ကို အဆင့် ၄ ဆင့်ဖြင့် ချိတ်ဆက်တည်ဆောက်ပြီး effective permissions evaluation နှင့် negative tests များကို အတည်ပြုရမည်။",
+    "sectionRefs": [
+      "A.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.3.1",
+        "titleMy": "Step 1 — Isolated Sandbox တွင် Least-Privilege S3 Identity Policy (TLS + Region Condition) တည်ဆောက်စစ်ဆေးပါ",
+        "command": "rm -rf /var/tmp/lt_aws_a3_build && mkdir -p /var/tmp/lt_aws_a3_build && cat <<'EOF' > /var/tmp/lt_aws_a3_build/dev-s3-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"ScopedArtifactReadWrite\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"s3:GetObject\", \"s3:PutObject\"],\n      \"Resource\": \"arn:aws:s3:::lt-prod-artifacts/*\",\n      \"Condition\": {\n        \"Bool\": { \"aws:SecureTransport\": \"true\" },\n        \"StringEquals\": { \"aws:RequestedRegion\": \"ap-southeast-1\" }\n      }\n    }\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a3_build/dev-s3-policy.json'))\ns = d['Statement'][0]\nassert s['Effect'] == 'Allow' and s['Resource'] == 'arn:aws:s3:::lt-prod-artifacts/*'\nassert s['Action'] == ['s3:GetObject', 's3:PutObject']\nassert s['Condition']['Bool']['aws:SecureTransport'] == 'true'\nassert s['Condition']['StringEquals']['aws:RequestedRegion'] == 'ap-southeast-1'\nprint('IAM_IDENTITY_POLICY_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Exact S3 ARN + `aws:SecureTransport=true` + `aws:RequestedRegion=ap-southeast-1` ပါသော least-privilege Identity Policy ဖန်တီးပြီး `IAM_IDENTITY_POLICY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "IAM_IDENTITY_POLICY_OK",
+            "hintMy": "Identity Policy JSON သည် exact ARN နှင့် TLS + Region conditions နှစ်ခုလုံး ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:IAM_IDENTITY_POLICY_OK",
+          "failHintMy": "`/var/tmp/lt_aws_a3_build/dev-s3-policy.json` တွင် exact S3 ARN နှင့် conditions မှန်ကန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Least-privilege S3 Identity Policy (exact ARN + TLS + ap-southeast-1 condition) ကို အောင်မြင်စွာ ဖန်တီးပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace-a3-b1",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a3_build policy sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.3.2",
+        "titleMy": "Step 2 (Security Hardening) — Permission Boundary နှင့် Region-Lock Explicit Deny SCP ထပ်ပေါင်းတည်ဆောက်ပါ",
+        "stateCarryOverMy": "Step 1 မှ `/var/tmp/lt_aws_a3_build/dev-s3-policy.json` ပေါ်တွင် အမြင့်ဆုံး ceiling အဖြစ် `dev-boundary.json` (boundary deletion Explicit Deny) နှင့် `org-scp.json` (`ap-southeast-1` ပြင်ပ Explicit Deny) တို့ကို ဆက်လက်တည်ဆောက်သည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a3_build/dev-boundary.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"AllowedCeiling\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"logs:PutLogEvents\"],\n      \"Resource\": \"*\"\n    },\n    {\n      \"Sid\": \"DenyBoundaryRemoval\",\n      \"Effect\": \"Deny\",\n      \"Action\": [\"iam:DeleteRolePermissionsBoundary\", \"iam:DeleteUserPermissionsBoundary\"],\n      \"Resource\": \"*\"\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a3_build/org-scp.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"DenyUnapprovedRegions\",\n      \"Effect\": \"Deny\",\n      \"NotAction\": [\"iam:*\", \"sts:*\", \"organizations:*\"],\n      \"Resource\": \"*\",\n      \"Condition\": {\n        \"StringNotEquals\": { \"aws:RequestedRegion\": \"ap-southeast-1\" }\n      }\n    }\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\nb = json.load(open('/var/tmp/lt_aws_a3_build/dev-boundary.json'))\nscp = json.load(open('/var/tmp/lt_aws_a3_build/org-scp.json'))\nassert any(s['Effect'] == 'Deny' and 'iam:DeleteRolePermissionsBoundary' in s['Action'] for s in b['Statement'])\nassert any(s['Effect'] == 'Deny' and s.get('Condition', {}).get('StringNotEquals', {}).get('aws:RequestedRegion') == 'ap-southeast-1' for s in scp['Statement'])\nprint('BOUNDARY_AND_SCP_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Permission Boundary တွင် boundary deletion Explicit Deny နှင့် SCP တွင် `ap-southeast-1` ပြင်ပ Explicit Deny နှစ်ခုလုံး ပါဝင်ကြောင်း `BOUNDARY_AND_SCP_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "BOUNDARY_AND_SCP_OK",
+            "hintMy": "Boundary deletion Explicit Deny နှင့် Region-Lock SCP နှစ်ခုလုံး မှန်ကန်စွာ ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:BOUNDARY_AND_SCP_OK",
+          "failHintMy": "`dev-boundary.json` နှင့် `org-scp.json` ထဲရှိ Explicit Deny statements များကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Permission Boundary ceiling (anti-tamper Explicit Deny) နှင့် Region-Lock SCP guardrail ကို အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace-a3-b2",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a3_build policy sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.3.3",
+        "titleMy": "Step 3 — Cross-Account Trust Policy (`sts:ExternalId` + `aws:PrincipalOrgID`) ရေးသား၍ IAM Evaluation Simulate လုပ်ပါ",
+        "stateCarryOverMy": "Step 1–2 မှ policy ၃ ခုအပြင် `partner-trust-policy.json` ကို ထည့်သွင်းပြီး local IAM evaluation script ဖြင့် positive နှင့် negative cases ၄ ခုလုံးကို စမ်းသပ်အတည်ပြုသည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a3_build/partner-trust-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"HardenedCrossAccountTrust\",\n      \"Effect\": \"Allow\",\n      \"Principal\": { \"AWS\": \"arn:aws:iam::222233334444:root\" },\n      \"Action\": \"sts:AssumeRole\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"sts:ExternalId\": \"lt-partner-2026-991\",\n          \"aws:PrincipalOrgID\": \"o-ltprod9988\"\n        }\n      }\n    }\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\nidp = json.load(open('/var/tmp/lt_aws_a3_build/dev-s3-policy.json'))\nbnd = json.load(open('/var/tmp/lt_aws_a3_build/dev-boundary.json'))\nscp = json.load(open('/var/tmp/lt_aws_a3_build/org-scp.json'))\ntrust = json.load(open('/var/tmp/lt_aws_a3_build/partner-trust-policy.json'))\n\ndef eval_req(action, region, tls=True):\n    for s in scp['Statement']:\n        if s['Effect'] == 'Deny' and action.split(':')[0] + ':*' not in s.get('NotAction', []) and region != s['Condition']['StringNotEquals']['aws:RequestedRegion']:\n            return 'explicitDeny(SCP)'\n    for s in bnd['Statement']:\n        if s['Effect'] == 'Deny' and action in s['Action']:\n            return 'explicitDeny(Boundary)'\n    id_ok = any(s['Effect'] == 'Allow' and action in s['Action'] and tls and region == 'ap-southeast-1' for s in idp['Statement'])\n    bn_ok = any(s['Effect'] == 'Allow' and action in s['Action'] for s in bnd['Statement'])\n    return 'allowed' if (id_ok and bn_ok) else 'implicitDeny'\n\ndef eval_assume(principal, ext_id, org_id):\n    s = trust['Statement'][0]\n    c = s['Condition']['StringEquals']\n    return 'allowed' if (s['Principal']['AWS'] == principal and c['sts:ExternalId'] == ext_id and c['aws:PrincipalOrgID'] == org_id) else 'implicitDeny(ConfusedDeputyBlocked)'\n\nassert eval_req('s3:GetObject', 'ap-southeast-1', True) == 'allowed'\nassert eval_req('s3:GetObject', 'us-east-1', True) == 'explicitDeny(SCP)'\nassert eval_req('iam:DeleteRolePermissionsBoundary', 'ap-southeast-1', True) == 'explicitDeny(Boundary)'\nassert eval_req('logs:PutLogEvents', 'ap-southeast-1', True) == 'implicitDeny'\nassert eval_assume('arn:aws:iam::222233334444:root', '', 'o-ltprod9988') == 'implicitDeny(ConfusedDeputyBlocked)'\nassert eval_assume('arn:aws:iam::222233334444:root', 'lt-partner-2026-991', 'o-ltprod9988') == 'allowed'\nprint('IAM_EVAL_AND_TRUST_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`us-east-1` call (`explicitDeny(SCP)`), boundary delete (`explicitDeny(Boundary)`), Identity တွင်မပါသော `logs:PutLogEvents` (`implicitDeny`), နှင့် ExternalId မဲ့ AssumeRole ပိတ်ဆို့မှုအားလုံး အောင်မြင်၍ `IAM_EVAL_AND_TRUST_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "IAM_EVAL_AND_TRUST_OK",
+            "hintMy": "Policy intersection, Explicit Deny wins, နှင့် ExternalId Confused Deputy defense assertions အားလုံး PASS ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:IAM_EVAL_AND_TRUST_OK",
+          "failHintMy": "`partner-trust-policy.json` တွင် `sts:ExternalId` နှင့် `aws:PrincipalOrgID` ထည့်သွင်းပြီး evaluation cases အားလုံး စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Effective IAM evaluation (Identity ∩ Boundary ∩ SCP, Explicit Deny wins) နှင့် ExternalId trust check ကို အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace-a3-b3",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a3_build policy sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.3.4",
+        "titleMy": "Step 4 — Policy Bundle Security Negative-Test Audit စစ်ဆေးပြီး Clean Teardown ပြုလုပ်ပါ",
+        "stateCarryOverMy": "Step 1–3 တွင် ဖန်တီးခဲ့သော policy ၄ ဖိုင်လုံးတွင် dangerous wildcard (`Action: *` + `Resource: *` Allow သို့ `Principal: *`) လုံးဝမပါကြောင်း static security gate စစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်သည်။",
+        "command": "python3 - <<'PY'\nimport json, glob\nfiles = sorted(glob.glob('/var/tmp/lt_aws_a3_build/*.json'))\nassert len(files) == 4, f'expected 4 policy files, got {len(files)}'\nfor f in files:\n    doc = json.load(open(f))\n    for st in doc['Statement']:\n        assert st.get('Principal') != '*', f'wildcard principal in {f}'\n        if st['Effect'] == 'Allow':\n            assert not (st.get('Action') == '*' and st.get('Resource') == '*'), f'admin wildcard in {f}'\nprint('IAM_BUNDLE_AUDIT_OK count=4')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Policy ၄ ဖိုင်လုံး wildcard exposure audit အောင်မြင်၍ `IAM_BUNDLE_AUDIT_OK count=4` ထွက်ပြီး teardown သန့်ရှင်းမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "IAM_BUNDLE_AUDIT_OK count=4",
+            "hintMy": "Policy ၄ ဖိုင်လုံး ရှိပြီး wildcard admin/principal မပါကြောင်း အတည်ပြုရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:IAM_BUNDLE_AUDIT_OK count=4",
+          "failHintMy": "Step 1–3 မှ policy ၄ ဖိုင်လုံး ရှိပြီး wildcard exposure မပါကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — IAM policy bundle ၄ ခုလုံး static security gate အောင်မြင်ပြီး clean teardown အသင့်ဖြစ်သည်။"
+        },
+        "traceId": "trace-a3-b4",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a3_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a3_build policy sandbox)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.3.inc1",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident #1: Delegated Admin Privilege Escalation & Broken Region SCP",
+    "scenarioMy": "Incident Ticket INC-4031 (HIGH): Security Audit တွင် `/var/tmp/lt_aws_a3_inc1` ရှိ policy ၃ ခု၌ critical flaws ၃ ခု တွေ့ရှိသည် — (1) `delegated-admin.json` သည် `iam:PermissionsBoundary` (`arn:aws:iam::111122223333:policy/TeamBoundary`) condition မပါဘဲ `iam:CreateRole`/`iam:AttachRolePolicy` ခွင့်ပြုနေခြင်း၊ (2) `team-boundary.json` သည် `iam:DeleteRolePermissionsBoundary` ကို Allow ပေးမိထားပြီး boundary delete actions (`DeleteRolePermissionsBoundary`, `DeleteUserPermissionsBoundary`) ကို Explicit Deny မလုပ်ထားခြင်း၊ (3) `org-scp.json` သည် `ap-southeast-1` ပြင်ပ actions များကို Explicit Deny လုပ်ရမည့်အစား `Allow *` မှားရေးထားခြင်း။ Policy ၃ ခုလုံးကို ပြင်ဆင်ပြီး read-only verify command ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.3.inc1.1",
+        "titleMy": "INC-4031 — Delegated Boundary Condition, Anti-Tamper Explicit Deny နှင့် Region-Lock SCP ၃ ခုလုံး ပြင်ဆင်အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a3_inc1 && mkdir -p /var/tmp/lt_aws_a3_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a3_inc1/delegated-admin.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"DelegatedRoleMgmt\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"iam:CreateRole\", \"iam:AttachRolePolicy\"],\n      \"Resource\": \"*\"\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a3_inc1/team-boundary.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"TeamCeiling\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"s3:*\", \"ec2:*\", \"iam:DeleteRolePermissionsBoundary\"],\n      \"Resource\": \"*\"\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a3_inc1/org-scp.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"BrokenRegionGuard\",\n      \"Effect\": \"Allow\",\n      \"Action\": \"*\",\n      \"Resource\": \"*\"\n    }\n  ]\n}\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a3_inc1/delegated-admin.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"DelegatedRoleMgmtWithMandatoryBoundary\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"iam:CreateRole\", \"iam:AttachRolePolicy\"],\n      \"Resource\": \"*\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"iam:PermissionsBoundary\": \"arn:aws:iam::111122223333:policy/TeamBoundary\"\n        }\n      }\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a3_inc1/team-boundary.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"TeamCeiling\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"s3:*\", \"ec2:*\"],\n      \"Resource\": \"*\"\n    },\n    {\n      \"Sid\": \"DenyBoundaryTampering\",\n      \"Effect\": \"Deny\",\n      \"Action\": [\"iam:DeleteRolePermissionsBoundary\", \"iam:DeleteUserPermissionsBoundary\"],\n      \"Resource\": \"*\"\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a3_inc1/org-scp.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"DenyOutsideSingapore\",\n      \"Effect\": \"Deny\",\n      \"NotAction\": [\"iam:*\", \"sts:*\", \"organizations:*\"],\n      \"Resource\": \"*\",\n      \"Condition\": {\n        \"StringNotEquals\": { \"aws:RequestedRegion\": \"ap-southeast-1\" }\n      }\n    }\n  ]\n}\nEOF",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a3_inc1/delegated-admin.json'))\nb = json.load(open('/var/tmp/lt_aws_a3_inc1/team-boundary.json'))\ns = json.load(open('/var/tmp/lt_aws_a3_inc1/org-scp.json'))\nassert d['Statement'][0].get('Condition', {}).get('StringEquals', {}).get('iam:PermissionsBoundary') == 'arn:aws:iam::111122223333:policy/TeamBoundary', 'missing boundary condition'\nassert not any(st['Effect'] == 'Allow' and 'iam:DeleteRolePermissionsBoundary' in st.get('Action', []) for st in b['Statement']), 'boundary still allows delete'\nassert any(st['Effect'] == 'Deny' and 'iam:DeleteRolePermissionsBoundary' in st.get('Action', []) and 'iam:DeleteUserPermissionsBoundary' in st.get('Action', []) for st in b['Statement']), 'missing explicit deny on boundary delete'\nassert any(st['Effect'] == 'Deny' and st.get('Condition', {}).get('StringNotEquals', {}).get('aws:RequestedRegion') == 'ap-southeast-1' for st in s['Statement']), 'missing region explicit deny SCP'\nprint('INC4031_PRIVESC_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Delegated boundary condition, boundary-delete Explicit Deny, နှင့် `ap-southeast-1` region-lock Explicit Deny SCP ၃ ခုလုံး ပြင်ဆင်ပြီးနောက် `INC4031_PRIVESC_FIXED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC4031_PRIVESC_FIXED_OK",
+            "hintMy": "Policy ၃ ဖိုင်လုံး (delegated-admin.json, team-boundary.json, org-scp.json) ပြင်ဆင်ပြီးမှ verifyCommand PASS ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC4031_PRIVESC_FIXED_OK",
+          "failHintMy": "`/var/tmp/lt_aws_a3_inc1/` ရှိ policy ၃ ခုလုံးတွင် boundary condition, Explicit Deny boundary protection, နှင့် region-lock SCP ပြည့်စုံကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Delegated IAM privilege escalation path နှင့် broken region SCP faults ၃ ခုလုံး remediate လုပ်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace-a3-inc1",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a3_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a3_inc1 incident sandbox)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.3.inc2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident #2: Cross-Account Confused Deputy & Exposed Org Bucket Policy",
+    "scenarioMy": "Incident Ticket INC-4088 (CRITICAL): IAM Access Analyzer တွင် `/var/tmp/lt_aws_a3_inc2` ရှိ policy ၂ ခု၌ external exposure alert တက်နေသည် — (1) `analytics-trust.json` သည် `Principal.AWS: '*'` ဖြင့် `sts:ExternalId` မပါဘဲ မည်သည့် account မဆို assume လုပ်နိုင်နေခြင်း (`arn:aws:iam::555566667777:root` နှင့် `sts:ExternalId: lt-analytics-ext-7741` သာ ခွင့်ပြုရမည်)၊ (2) `shared-bucket-policy.json` သည် `aws:PrincipalOrgID` (`o-ltorg12345`) ကန့်သတ်ချက်မပါဘဲ public ဖြစ်နေပြီး non-TLS (`aws:SecureTransport: false`) ကို Explicit Deny မလုပ်ထားခြင်း။ Policy ၂ ခုလုံးကို harden လုပ်ပြီး read-only verify command ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.3.inc2.1",
+        "titleMy": "INC-4088 — Cross-Account Trust ExternalId နှင့် Org Bucket PrincipalOrgID + TLS Explicit Deny ပြင်ဆင်အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a3_inc2 && mkdir -p /var/tmp/lt_aws_a3_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a3_inc2/analytics-trust.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"WideOpenPartnerTrust\",\n      \"Effect\": \"Allow\",\n      \"Principal\": { \"AWS\": \"*\" },\n      \"Action\": \"sts:AssumeRole\"\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a3_inc2/shared-bucket-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"PublicOrgBucket\",\n      \"Effect\": \"Allow\",\n      \"Principal\": \"*\",\n      \"Action\": \"s3:GetObject\",\n      \"Resource\": \"arn:aws:s3:::lt-internal-reports/*\"\n    }\n  ]\n}\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a3_inc2/analytics-trust.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"ScopedPartnerTrustWithExternalId\",\n      \"Effect\": \"Allow\",\n      \"Principal\": { \"AWS\": \"arn:aws:iam::555566667777:root\" },\n      \"Action\": \"sts:AssumeRole\",\n      \"Condition\": {\n        \"StringEquals\": { \"sts:ExternalId\": \"lt-analytics-ext-7741\" }\n      }\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a3_inc2/shared-bucket-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"AllowOrgReadOnly\",\n      \"Effect\": \"Allow\",\n      \"Principal\": \"*\",\n      \"Action\": \"s3:GetObject\",\n      \"Resource\": \"arn:aws:s3:::lt-internal-reports/*\",\n      \"Condition\": {\n        \"StringEquals\": { \"aws:PrincipalOrgID\": \"o-ltorg12345\" }\n      }\n    },\n    {\n      \"Sid\": \"DenyInsecureTransport\",\n      \"Effect\": \"Deny\",\n      \"Principal\": \"*\",\n      \"Action\": \"s3:*\",\n      \"Resource\": [\n        \"arn:aws:s3:::lt-internal-reports\",\n        \"arn:aws:s3:::lt-internal-reports/*\"\n      ],\n      \"Condition\": {\n        \"Bool\": { \"aws:SecureTransport\": \"false\" }\n      }\n    }\n  ]\n}\nEOF",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nt = json.load(open('/var/tmp/lt_aws_a3_inc2/analytics-trust.json'))\nb = json.load(open('/var/tmp/lt_aws_a3_inc2/shared-bucket-policy.json'))\nts = t['Statement'][0]\nassert ts['Principal']['AWS'] == 'arn:aws:iam::555566667777:root' and ts.get('Condition', {}).get('StringEquals', {}).get('sts:ExternalId') == 'lt-analytics-ext-7741', 'trust policy still vulnerable'\nallow_ok = any(s['Effect'] == 'Allow' and s.get('Condition', {}).get('StringEquals', {}).get('aws:PrincipalOrgID') == 'o-ltorg12345' for s in b['Statement'])\ndeny_tls = any(s['Effect'] == 'Deny' and s.get('Condition', {}).get('Bool', {}).get('aws:SecureTransport') == 'false' for s in b['Statement'])\nassert allow_ok and deny_tls, 'bucket policy missing PrincipalOrgID or TLS explicit deny'\nprint('INC4088_CONFUSED_DEPUTY_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Scoped partner ARN + `sts:ExternalId` နှင့် `aws:PrincipalOrgID` + `aws:SecureTransport=false` Explicit Deny ၂ ဖိုင်လုံး ပြင်ပြီးနောက် `INC4088_CONFUSED_DEPUTY_FIXED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC4088_CONFUSED_DEPUTY_FIXED_OK",
+            "hintMy": "Trust Policy တွင် exact partner ARN + ExternalId နှင့် Bucket Policy တွင် PrincipalOrgID + TLS Explicit Deny ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC4088_CONFUSED_DEPUTY_FIXED_OK",
+          "failHintMy": "`/var/tmp/lt_aws_a3_inc2/` ရှိ `analytics-trust.json` နှင့် `shared-bucket-policy.json` ၂ ဖိုင်လုံးကို harden လုပ်ပါ။",
+          "passTraceMy": "Gate pass — Cross-account Confused Deputy vulnerability နှင့် exposed org bucket policy ကို အပြည့်အစုံ remediate လုပ်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace-a3-inc2",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a3_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a3_inc2 incident sandbox)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
