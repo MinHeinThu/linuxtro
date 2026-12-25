@@ -9,7 +9,7 @@
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
 | Docker | **migrated** | 17/17 (D.0–D.16) | 3 × 3 milestones, 100 pts each (100% English, 17/17 chapters) |
-| CI/CD | **legacy, in progress** | 7/20 (CI.1–CI.7) | 2-milestone exams (pending rebuild) |
+| CI/CD | **legacy, in progress** | 11/20 (CI.1–CI.11) | 2-milestone exams (pending rebuild) |
 | AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -70,10 +70,14 @@
 - CI.5 Automate Nearly Everything — ✅ commit `1f0fde6` (2,018 words, 7 H3, 6 tooltips, 3 labs / 6 steps, 6 quizzes; 13 concepts for CI.5–CI.7 registered in `concepts.ts`)
 - CI.6 Version Control — ✅ commit `45a31f1` (2,002 words, 6 H3, 8 tooltips, 2 labs / 6 steps, 6 quizzes)
 - CI.7 The Development Environment — ✅ commit `48866ba` (1,996 words, 6 H3, 7 tooltips, 3 labs / 6 steps, 6 quizzes; `m07` wired into `cicdCourse.tsx`)
+- CI.8 The Commit Cycle — ✅ commit `7669b7d` (2,700 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes; 18 concepts for CI.8–CI.11 registered in `concepts.ts`)
+- CI.9 The Artifact Repository — ✅ commit `741a92a` (2,815 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 7 quizzes)
+- CI.10 The Acceptance Stage — ✅ commit `23a396f` (2,550 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes)
+- CI.11 Manual Testing — ✅ commit `41db71e` (2,548 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes; `m08`–`m11` wired into `cicdCourse.tsx`)
 
 ## Next step
 
-**04. CI/CD** — continue next parallel batch (`CI.8`–`CI.10` / `CI.11`, Intermediate) via `scripts/workflows/course-batch.py` (2-Part Practical Labs & Security-by-Default).
+**04. CI/CD** — continue next parallel batch (`CI.12`–`CI.15`, Intermediate) via `scripts/workflows/course-batch.py` (2-Part Practical Labs & Security-by-Default).
 
 ## Open issues
 
