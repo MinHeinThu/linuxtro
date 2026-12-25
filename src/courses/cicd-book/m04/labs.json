@@ -1,37 +1,145 @@
 [
   {
-    "id": "LC.4",
-    "titleMy": "Canary Rollout Approval & Automated Metric Rollback Simulation Lab",
+    "id": "LC.4A",
+    "titleMy": "Part 1 (Hands-On Build): Red-Green-Refactor, Dependency Inversion & Fail-Closed Security Test Gate",
+    "kind": "guided-build",
+    "scenarioMy": "Deploy gate service တစ်ခုအတွက် role-based authorization module (`auth_gate.py`) ကို TDD (RED → GREEN → REFACTOR with Dependency Inversion → Security Hardening Gate) အဆင့် ၄ ဆင့်ဖြင့် သုညမှစ၍ တည်ဆောက်ပြီး negative mutation check ဖြင့် ကာကွယ်မှု အလုပ်လုပ်ကြောင်း အတည်ပြုပါမည်။",
     "sectionRefs": [
-      "CI.4",
-      "CI.5"
+      "CI.4"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LC.4.1",
-        "titleMy": "5% Canary error rate (`2.4% > 1.0%` threshold) တက်လာချိန် automated rollback trigger လုပ်ပြီး post-deploy smoke log စစ်ဆေးပါ",
-        "setup": "rm -rf /var/tmp/lt_ci_4 && mkdir -p /var/tmp/lt_ci_4 && printf '{\"version\":\"v2.1\",\"canary_5xx_pct\":2.4,\"threshold_pct\":1.0,\"approved\":true}\\n' > /var/tmp/lt_ci_4/canary.json",
-        "command": "python3 - <<'PY'\nimport json\nc = json.load(open('/var/tmp/lt_ci_4/canary.json'))\nassert c['approved'] is True\naction = 'AUTO_ROLLBACK_TO_V2_0' if c['canary_5xx_pct'] > c['threshold_pct'] else 'PROMOTE_100_PCT'\nassert action == 'AUTO_ROLLBACK_TO_V2_0'\nprint('CANARY_DECISION=' + action)\nPY",
+        "id": "LC.4A.1",
+        "titleMy": "Step 1 (RED): Stub နှင့် Test-First Unit Tests (Happy + Negative Security Path) ရေးပြီး RED fail ဖြစ်ကြောင်း အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m04_build && mkdir -p /var/tmp/lt_cicd_m04_build && cat <<'PY' > /var/tmp/lt_cicd_m04_build/auth_gate.py\ndef can_deploy(role, env, token_valid):\n    raise NotImplementedError('stub')\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m04_build/test_auth_gate.py\nimport unittest\nfrom auth_gate import can_deploy\n\nclass TestAuthGate(unittest.TestCase):\n    def test_deployer_allowed_in_staging(self):\n        self.assertTrue(can_deploy('deployer', 'staging', True))\n\n    def test_viewer_denied_in_production(self):\n        self.assertFalse(can_deploy('viewer', 'production', True))\n\n    def test_invalid_token_always_denied(self):\n        self.assertFalse(can_deploy('admin', 'production', False))\nPY",
+        "command": "cd /var/tmp/lt_cicd_m04_build && python3 -m unittest -v test_auth_gate.py; rc=$?; echo \"RED_CONFIRMED_EXIT=$rc\"",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Canary 5xx error rate သည် threshold 1.0% ထက် ကျော်လွန်နေသဖြင့် `CANARY_DECISION=AUTO_ROLLBACK_TO_V2_0` ထွက်မည်လား။",
+        "predictPromptMy": "Production implementation မရေးရသေးခင် `test_auth_gate.py` ကို run လိုက်လျှင် exit code `0` ထွက်မည်လား သို့မဟုတ် non-zero (`1`) ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "CANARY_DECISION=AUTO_ROLLBACK_TO_V2_0",
-            "hintMy": "Error threshold ကျော်လျှင် auto-rollback ဆုံးဖြတ်ရမည်။"
+            "value": "RED_CONFIRMED_EXIT=1",
+            "hintMy": "Stub function က NotImplementedError ပစ်သောကြောင့် RED အဆင့်တွင် exit code 1 ထွက်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:CANARY_DECISION=AUTO_ROLLBACK_TO_V2_0",
-          "failHintMy": "Error threshold ကျော်လျှင် auto-rollback ဆုံးဖြတ်ရမည်။",
-          "passTraceMy": "Gate pass — Workflow security audit သည် least-privilege `permissions:`, OIDC `id-token: write`, နှင့် `run:` block ထဲ untrusted `${{ github.event.* }}` script injection မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:RED_CONFIRMED_EXIT=1",
+          "failHintMy": "Test ကို အရင် run ၍ RED_CONFIRMED_EXIT=1 ထွက်ကြောင်း အတည်ပြုပါ။",
+          "passTraceMy": "Gate pass — RED အဆင့်အောင်မြင်သည် (`EXIT=1`)။ Code မရေးမီ test fail ဖြစ်ကြောင်း မျက်မြင်အတည်ပြုခြင်းဖြင့် test ကိုယ်တိုင် bug ဖမ်းနိုင်ကြောင်း သက်သေပြပြီးဖြစ်သည်။"
         },
-        "traceId": "trace.cicd.audit",
+        "traceId": "trace.cicd.tdd.red",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_cicd_m04_build` နှင့် failing `test_auth_gate.py` ကို Step 2 (GREEN implementation) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.4A.2",
+        "titleMy": "Step 2 (GREEN): Fail-Closed Minimal Implementation ရေး၍ Test Suite ကို GREEN (exit 0) ပြောင်းပါ",
+        "command": "cd /var/tmp/lt_cicd_m04_build && cat <<'PY' > auth_gate.py\nALLOWED_BY_ENV = {\n    'dev': {'admin', 'deployer'},\n    'staging': {'admin', 'deployer'},\n    'production': {'admin'},\n}\n\ndef can_deploy(role, env, token_valid):\n    if token_valid is not True:\n        return False\n    allowed = ALLOWED_BY_ENV.get(env, set())\n    return isinstance(role, str) and role in allowed\nPY\npython3 -m unittest -v test_auth_gate.py && echo 'GREEN_PASS_EXIT=0'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fail-closed allowlist logic ကို ရေးပြီးနောက် unit test ၃ ခုလုံး `OK` ဖြစ်ပြီး `GREEN_PASS_EXIT=0` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "GREEN_PASS_EXIT=0",
+            "hintMy": "Test ၃ ခုလုံး pass ဖြစ်မှ && နောက်က GREEN_PASS_EXIT=0 ထွက်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:GREEN_PASS_EXIT=0",
+          "failHintMy": "auth_gate.py တွင် allowlist နှင့် token_valid စစ်ဆေးချက် မှန်ကန်စွာ ထည့်၍ test pass ဖြစ်အောင် run ပါ။",
+          "passTraceMy": "Gate pass — GREEN အဆင့်အောင်မြင်သည် (`EXIT=0`)။ Unknown environment/role တိုင်းအတွက် default deny ဖြစ်သော minimal implementation ဖြင့် test ၃ ခုလုံး စိမ်းသွားပြီ။"
+        },
+        "traceId": "trace.cicd.tdd.green",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Passing `auth_gate.py` နှင့် `test_auth_gate.py` ကို Step 3 (REFACTOR with Dependency Inversion) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.4A.3",
+        "titleMy": "Step 3 (REFACTOR — Dependency Inversion): Real Clock အစား Injectable `now_fn` ဖြင့် Token Expiry ကို Deterministic စမ်းသပ်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m04_build && cat <<'PY' > auth_gate.py\nimport time\n\nALLOWED_BY_ENV = {\n    'dev': {'admin', 'deployer'},\n    'staging': {'admin', 'deployer'},\n    'production': {'admin'},\n}\n\ndef can_deploy(role, env, token_exp, now_fn=time.time):\n    if isinstance(token_exp, bool) or not isinstance(token_exp, (int, float)):\n        return False\n    if token_exp <= now_fn():\n        return False\n    allowed = ALLOWED_BY_ENV.get(env, set())\n    return isinstance(role, str) and role in allowed\nPY\ncat <<'PY' > test_auth_gate.py\nimport unittest\nfrom auth_gate import can_deploy\n\nFIXED_NOW = lambda: 1700000000.0\n\nclass TestAuthGate(unittest.TestCase):\n    def test_deployer_allowed_in_staging_with_valid_token(self):\n        self.assertTrue(can_deploy('deployer', 'staging', 1700000300, now_fn=FIXED_NOW))\n\n    def test_viewer_denied_in_production(self):\n        self.assertFalse(can_deploy('viewer', 'production', 1700000300, now_fn=FIXED_NOW))\n\n    def test_expired_and_boundary_tokens_denied(self):\n        self.assertFalse(can_deploy('admin', 'production', 1700000000, now_fn=FIXED_NOW))\n        self.assertFalse(can_deploy('admin', 'production', 1699999999, now_fn=FIXED_NOW))\nPY\npython3 -m unittest -v test_auth_gate.py && echo 'REFACTOR_DI_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`now_fn=FIXED_NOW` fake clock ကို inject လုပ်ထားသဖြင့် `time.sleep()` မလိုဘဲ exact expiry boundary (`1700000000 <= 1700000000`) ကို ချက်ချင်း ငြင်းပယ်ကြောင်း စစ်ဆေးနိုင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "REFACTOR_DI_OK",
+            "hintMy": "Dependency Inversion refactor ပြီးနောက် unit tests အားလုံး deterministic pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:REFACTOR_DI_OK",
+          "failHintMy": "auth_gate.py တွင် now_fn=time.time နှင့် test_auth_gate.py တွင် FIXED_NOW fake clock ကို မှန်ကန်စွာ ထည့်သွင်းပါ။",
+          "passTraceMy": "Gate pass — Dependency Inversion ဖြင့် wall clock ကို decoupling လုပ်လိုက်သဖြင့် flaky timing နှင့် sleep() မရှိဘဲ millisecond ပိုင်းအတွင်း boundary condition များကို စစ်ဆေးနိုင်ပြီ။"
+        },
+        "traceId": "trace.cicd.tdd.di-refactor",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Refactored `auth_gate.py` နှင့် deterministic tests ကို Step 4 (Security Hardening CI Gate & Negative Mutation Check) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.4A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Negative Security Tests + Fail-Closed CI Gate Script တည်ဆောက်ပြီး Negative Mutation Test ဖြင့် အတည်ပြုပါ",
+        "command": "cd /var/tmp/lt_cicd_m04_build && cat <<'PY' >> test_auth_gate.py\n\nclass TestAuthGateSecurityNegative(unittest.TestCase):\n    def test_spoofed_none_and_case_roles_denied(self):\n        for bad_role in (None, '', ' admin ', 'ADMIN', 'admin\\n'):\n            self.assertFalse(can_deploy(bad_role, 'production', 1700000300, now_fn=FIXED_NOW))\n\n    def test_bool_and_none_expiry_denied(self):\n        for bad_exp in (True, False, None, '9999999999'):\n            self.assertFalse(can_deploy('admin', 'production', bad_exp, now_fn=FIXED_NOW))\n\n    def test_unknown_environment_denied(self):\n        self.assertFalse(can_deploy('admin', 'prod-shadow', 1700000300, now_fn=FIXED_NOW))\nPY\ncat <<'SH' > ci_test_gate.sh\n#!/usr/bin/env bash\nset -euo pipefail\nif grep -rnE 'unittest\\.skip|TEST_BYPASS|\\|\\|[[:space:]]*true' . --include='*.py'; then\n  echo 'POLICY_VIOLATION: skip or backdoor detected' >&2\n  exit 1\nfi\noutput=$(python3 -m unittest discover -s . -p 'test_*.py' -v 2>&1)\necho \"$output\"\necho \"$output\" | grep -qE 'Ran [1-9][0-9]* tests'\nSH\nchmod +x ci_test_gate.sh\n./ci_test_gate.sh\npython3 - <<'PY'\nimport unittest, auth_gate, test_auth_gate\n# Negative mutation verification: simulate an auth-bypass bug and verify tests FAIL\ntest_auth_gate.can_deploy = lambda role, env, exp, now_fn=None: True\nsuite = unittest.defaultTestLoader.loadTestsFromModule(test_auth_gate)\nres = unittest.TextTestRunner(verbosity=0).run(suite)\nassert not res.wasSuccessful(), 'Mutation was not caught!'\nprint('NEGATIVE_MUTATION_BLOCKED=1')\nPY\necho 'CI_GATE_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Negative security tests များ ထည့်ပြီးနောက် fail-open auth mutation တစ်ခု ထိုးသွင်းစမ်းသပ်လျှင် test suite က ဖမ်းမိပြီး `NEGATIVE_MUTATION_BLOCKED=1` နှင့် `CI_GATE_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEGATIVE_MUTATION_BLOCKED=1",
+            "hintMy": "Negative security tests များသည် auth bypass mutation ကို fail ဖြစ်အောင် ဖမ်းနိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CI_GATE_HARDENED_OK",
+            "hintMy": "ci_test_gate.sh နှင့် mutation check နှစ်ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEGATIVE_MUTATION_BLOCKED=1;contains:CI_GATE_HARDENED_OK",
+          "failHintMy": "Negative security tests, ci_test_gate.sh နှင့် mutation verification ကို အပြည့်အစုံ run ပါ။",
+          "passTraceMy": "Gate pass — Fail-closed CI gate သည် skip/backdoor/0-test trap များကို ပိတ်ဆို့ထားပြီး negative mutation test ဖြင့် auth bypass bug ကို ဖမ်းနိုင်ကြောင်း သက်သေပြပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.cicd.tdd.security-gate",
         "animation": {
           "scene": "CicdPipelineGate2D",
           "phases": [
@@ -41,9 +149,111 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_ci_4"
+          "rm -rf /var/tmp/lt_cicd_m04_build"
         ],
-        "capturedOn": "Rocky Linux 9/10 (canary rollback simulation)",
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.4B",
+    "titleMy": "Part 2 (Incident Ticket #1): Silent Fail-Open CI Gate & Skipped Auth Security Regression",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Production deploy ပြီးနောက် `viewer` role account က production release API ကို ခေါ်နိုင်သွားသော auth bypass ဖြစ်ပွားခဲ့သော်လည်း CI pipeline သည် Green (exit 0) ပြခဲ့သည်။ `/var/tmp/lt_cicd_m04_inc1` ထဲတွင် ချို့ယွင်းချက် ၃ ခု ရှိနေသည် — (1) `ci_run.sh` တွင် `|| true` ခံထား၍ fail-open ဖြစ်နေခြင်း၊ (2) `test_security.py` တွင် security regression test ကို `@unittest.skip` ဖြင့် ကျော်ထားခြင်း၊ (3) `policy.py` တွင် production role allowlist conditional ပြောင်းပြန်ဖြစ်နေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.4"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.4B.1",
+        "titleMy": "Multi-Fault Incident Fix: `policy.py`, `test_security.py`, နှင့် `ci_run.sh` ချို့ယွင်းချက် ၃ ခုလုံးကို fail-closed ပြန်ပြင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m04_inc1 && mkdir -p /var/tmp/lt_cicd_m04_inc1 && cat <<'PY' > /var/tmp/lt_cicd_m04_inc1/policy.py\ndef allow_prod_deploy(role):\n    # FAULT 1: reversed/broken condition allows viewer!\n    return role != 'banned'\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m04_inc1/test_security.py\nimport unittest\nfrom policy import allow_prod_deploy\n\nclass TestProdPolicy(unittest.TestCase):\n    def test_admin_allowed(self):\n        self.assertTrue(allow_prod_deploy('admin'))\n\n    # FAULT 2: skipped security regression test!\n    @unittest.skip('temporary skip before release')\n    def test_viewer_and_guest_denied(self):\n        self.assertFalse(allow_prod_deploy('viewer'))\n        self.assertFalse(allow_prod_deploy('guest'))\n        self.assertFalse(allow_prod_deploy(None))\nPY\ncat <<'SH' > /var/tmp/lt_cicd_m04_inc1/ci_run.sh\n#!/usr/bin/env bash\n# FAULT 3: fail-open || true hides test failures!\npython3 -m unittest discover -s /var/tmp/lt_cicd_m04_inc1 -v || true\nSH\nchmod +x /var/tmp/lt_cicd_m04_inc1/ci_run.sh",
+        "command": "cat <<'PY' > /var/tmp/lt_cicd_m04_inc1/policy.py\nPROD_ALLOWED_ROLES = {'admin', 'release-bot'}\n\ndef allow_prod_deploy(role):\n    return isinstance(role, str) and role in PROD_ALLOWED_ROLES\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m04_inc1/test_security.py\nimport unittest\nfrom policy import allow_prod_deploy\n\nclass TestProdPolicy(unittest.TestCase):\n    def test_admin_allowed(self):\n        self.assertTrue(allow_prod_deploy('admin'))\n\n    def test_viewer_and_guest_denied(self):\n        self.assertFalse(allow_prod_deploy('viewer'))\n        self.assertFalse(allow_prod_deploy('guest'))\n        self.assertFalse(allow_prod_deploy(None))\nPY\ncat <<'SH' > /var/tmp/lt_cicd_m04_inc1/ci_run.sh\n#!/usr/bin/env bash\nset -euo pipefail\npython3 -m unittest discover -s /var/tmp/lt_cicd_m04_inc1 -p 'test_*.py' -v\nSH\nchmod +x /var/tmp/lt_cicd_m04_inc1/ci_run.sh\n! grep -qE '\\|\\|[[:space:]]*true|continue-on-error' /var/tmp/lt_cicd_m04_inc1/ci_run.sh && ! grep -q 'unittest\\.skip' /var/tmp/lt_cicd_m04_inc1/test_security.py && /var/tmp/lt_cicd_m04_inc1/ci_run.sh && python3 -c \"import sys; sys.path.insert(0, '/var/tmp/lt_cicd_m04_inc1'); import policy; assert policy.allow_prod_deploy('viewer') is False and policy.allow_prod_deploy('admin') is True; print('INC1_FAIL_CLOSED_VERIFIED')\"",
+        "verifyCommand": "! grep -qE '\\|\\|[[:space:]]*true|continue-on-error' /var/tmp/lt_cicd_m04_inc1/ci_run.sh && ! grep -q 'unittest\\.skip' /var/tmp/lt_cicd_m04_inc1/test_security.py && /var/tmp/lt_cicd_m04_inc1/ci_run.sh && python3 -c \"import sys; sys.path.insert(0, '/var/tmp/lt_cicd_m04_inc1'); import policy; assert policy.allow_prod_deploy('viewer') is False and policy.allow_prod_deploy('admin') is True; print('INC1_FAIL_CLOSED_VERIFIED')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`|| true` နှင့် `@unittest.skip` ကို ဖယ်ရှားပြီး `policy.py` ကို strict allowlist ပြောင်းလိုက်မှသာ `verifyCommand` က `INC1_FAIL_CLOSED_VERIFIED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_FAIL_CLOSED_VERIFIED",
+            "hintMy": "Fault ၃ ခုလုံး (policy.py allowlist, test_security.py unskip, ci_run.sh fail-closed) ပြင်ပြီးမှ INC1_FAIL_CLOSED_VERIFIED ထွက်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_FAIL_CLOSED_VERIFIED",
+          "failHintMy": "ci_run.sh ထဲက || true ဖယ်ပါ၊ test_security.py ထဲက @unittest.skip ဖယ်ပါ၊ policy.py ကို allowlist ဖြင့် fail-closed ပြင်ပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးဖြစ်သည်။ Fail-open CI wrapper, skipped security test, နှင့် broken prod auth policy ၃ ခုလုံး fail-closed ဖြစ်သွားပြီ။"
+        },
+        "traceId": "trace.cicd.tdd.inc1-failclosed",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m04_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.4C",
+    "titleMy": "Part 2 (Incident Ticket #2): Flaky Wall-Clock Test & Test-Only Auth Backdoor Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Security audit တွင် production module `/var/tmp/lt_cicd_m04_inc2/token_guard.py` ထဲ၌ developer တစ်ဦးက test pass ဖြစ်စေရန် ထည့်ထားသော `TEST_BYPASS` backdoor ကို တွေ့ရှိခဲ့ပြီး၊ real wall clock (`time.time()`) ကို hard-code လုပ်ထားသဖြင့် flaky ဖြစ်နေသည်။ ချို့ယွင်းချက် ၃ ခုလုံးကို ဖြေရှင်းပါ — (1) `TEST_BYPASS` backdoor ကို production code နှင့် test နှစ်ခုလုံးမှ ဖယ်ရှားပါ၊ (2) `is_token_active(expires_at, now_fn=time.time)` အဖြစ် Dependency Inversion ဖြင့် refactor လုပ်ပါ၊ (3) deterministic fake clock ဖြင့် valid, boundary (`==`), နှင့် expired (`<`) tokens များကို စစ်ဆေးပါ။",
+    "sectionRefs": [
+      "CI.4"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.4C.1",
+        "titleMy": "Multi-Fault Incident Fix: `TEST_BYPASS` backdoor ဖယ်ရှားပြီး Dependency Inversion ဖြင့် deterministic token tests ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m04_inc2 && mkdir -p /var/tmp/lt_cicd_m04_inc2 && cat <<'PY' > /var/tmp/lt_cicd_m04_inc2/token_guard.py\nimport os, time\n\ndef is_token_active(expires_at):\n    # FAULT 1: dangerous test-only backdoor in production code!\n    if os.getenv('TEST_BYPASS') == '1':\n        return True\n    # FAULT 2: un-injectable real wall clock\n    return expires_at > time.time()\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m04_inc2/test_token_guard.py\nimport os, unittest\nfrom token_guard import is_token_active\n\nclass TestTokenGuard(unittest.TestCase):\n    def test_token_check_with_backdoor(self):\n        # FAULT 3: relies on TEST_BYPASS so expired tokens falsely pass!\n        os.environ['TEST_BYPASS'] = '1'\n        self.assertTrue(is_token_active(1))\nPY",
+        "command": "cat <<'PY' > /var/tmp/lt_cicd_m04_inc2/token_guard.py\nimport time\n\ndef is_token_active(expires_at, now_fn=time.time):\n    if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)):\n        return False\n    return expires_at > now_fn()\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m04_inc2/test_token_guard.py\nimport unittest\nfrom token_guard import is_token_active\n\nFAKE_NOW = lambda: 1700000000.0\n\nclass TestTokenGuard(unittest.TestCase):\n    def test_active_token_allowed(self):\n        self.assertTrue(is_token_active(1700000060, now_fn=FAKE_NOW))\n\n    def test_exact_boundary_token_denied(self):\n        self.assertFalse(is_token_active(1700000000, now_fn=FAKE_NOW))\n\n    def test_expired_token_denied(self):\n        self.assertFalse(is_token_active(1699999999, now_fn=FAKE_NOW))\nPY\n! grep -q 'TEST_BYPASS' /var/tmp/lt_cicd_m04_inc2/token_guard.py /var/tmp/lt_cicd_m04_inc2/test_token_guard.py && TEST_BYPASS=1 python3 -c \"import sys; sys.path.insert(0, '/var/tmp/lt_cicd_m04_inc2'); import token_guard; assert token_guard.is_token_active(1, now_fn=lambda: 1700000000.0) is False\" && for i in 1 2 3; do python3 -m unittest discover -s /var/tmp/lt_cicd_m04_inc2 -p 'test_*.py' -q; done && echo 'INC2_DETERMINISTIC_SECURE_OK'",
+        "verifyCommand": "! grep -q 'TEST_BYPASS' /var/tmp/lt_cicd_m04_inc2/token_guard.py /var/tmp/lt_cicd_m04_inc2/test_token_guard.py && TEST_BYPASS=1 python3 -c \"import sys; sys.path.insert(0, '/var/tmp/lt_cicd_m04_inc2'); import token_guard; assert token_guard.is_token_active(1, now_fn=lambda: 1700000000.0) is False\" && for i in 1 2 3; do python3 -m unittest discover -s /var/tmp/lt_cicd_m04_inc2 -p 'test_*.py' -q; done && echo 'INC2_DETERMINISTIC_SECURE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`TEST_BYPASS` ကို ဖယ်ရှားပြီး `now_fn` inject လုပ်နိုင်အောင် ပြင်လိုက်လျှင် attacker က `TEST_BYPASS=1` ပေးထားသည့်တိုင် expired token ငြင်းပယ်ခံရပြီး test ၃ ကြိမ်ဆက်တိုက် deterministic pass ဖြစ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_DETERMINISTIC_SECURE_OK",
+            "hintMy": "TEST_BYPASS ဖယ်ရှားခြင်း၊ now_fn DI refactor နှင့် 3x deterministic run အားလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_DETERMINISTIC_SECURE_OK",
+          "failHintMy": "token_guard.py နှင့် test_token_guard.py ထဲမှ TEST_BYPASS ဖယ်ရှားပြီး now_fn parameter ဖြင့် deterministic tests ရေးပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးဖြစ်သည်။ Production auth backdoor ပျောက်သွားပြီး fake clock Dependency Inversion ဖြင့် test များ 100% deterministic ဖြစ်သွားပြီ။"
+        },
+        "traceId": "trace.cicd.tdd.inc2-deterministic",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m04_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
         "beyondBook": false
       }
     ]

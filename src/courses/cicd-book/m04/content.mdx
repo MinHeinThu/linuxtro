@@ -1,57 +1,361 @@
-### Stage 1 — Beginner (Mental Model)
+### CI.4.1 What Is TDD? Double-Entry Verification & Red-Green-Refactor <SectionRef section="CI.4" />
 
-Deploy ဆိုတာ "လူနာကို ဆေးအသစ်ပေးတာ" လိုပါပဲ — တစ်ခါတည်း အားလုံးကို မပေးဘဲ နည်းနည်းချင်း ပေးပြီး ဘေးထွက်ဆိုးကျိုး ရှိမရှိ စောင့်ကြည့်တာက ပိုလုံခြုံပါတယ်။
+ဆော့ဖ်ဝဲရေးသားခြင်းကို ဘဏ်စာရင်းကိုင်လုပ်ငန်းတစ်ခုနှင့် နှိုင်းယှဉ်ကြည့်ပါ။ ဘဏ်တစ်ခုသည် ငွေလွှဲတစ်ခုကို စာရင်းစာအုပ်တစ်အုပ်တည်းတွင်သာ မှတ်တမ်းတင်ထားပါက ဂဏန်းတစ်လုံး မှားရိုက်မိသည်နှင့် ဘယ်သူမျှ ချက်ချင်း မသိနိုင်တော့ပါ။ ထို့ကြောင့် စာရင်းကိုင်ပညာတွင် ငွေလွှဲတိုင်းကို **Debit** နှင့် **Credit** ဟူ၍ သီးခြားလမ်းကြောင်းနှစ်ခုမှ နှစ်ကြိမ်မှတ်တမ်းတင်ပြီး ချိန်ခွင်ညှိစစ်ဆေးသည့် **Double-Entry Bookkeeping** စနစ်ကို ရာစုနှစ်များစွာ သုံးခဲ့ကြသည်။
 
-#### CI.4.1 Deployment Strategies — Rolling vs Blue-Green vs Canary <SectionRef section="CI.4" />
+Dave Farley ၏ *Continuous Delivery Pipelines* (Chapter 4) တွင် <TermTooltip term="Test-Driven Development (TDD)" meaningMy="Production code မရေးမီ လိုချင်သော behavior ကို သက်သေပြမည့် automated test ကို အရင်ရေးပြီး Red → Green → Refactor အဆင့်ငယ်များဖြင့် ဒီဇိုင်းနှင့် code ကို တည်ဆောက်သော engineering နည်းလမ်း" sectionRef="CI.4" /> ကို ဆော့ဖ်ဝဲအင်ဂျင်နီယာများအတွက် **Double-Entry Error Detection Protocol** ဟု တင်စားထားသည်။ Production outage အများစုသည် ရှုပ်ထွေးလှသော distributed consensus bug များကြောင့် မဟုတ်ဘဲ **off-by-one error** (`>` အစား `>=` ရေးမိခြင်း) သို့မဟုတ် **reversed conditional** (`if is_admin:` အစား `if not is_admin:` ရေးမိခြင်း) ကဲ့သို့ သေးငယ်လွန်းသော လူ့အမှားများကြောင့် ဖြစ်ပွားလေ့ရှိသည်။ Code သည် ထိလွယ်ရှလွယ် (fragile) ဖြစ်သောကြောင့် ကျွန်ုပ်တို့၏ ရည်ရွယ်ချက် (intent) ကို လမ်းကြောင်းနှစ်ခုဖြင့် ဖော်ပြသည် —
 
-Production deployment တိုင်းသည် zero-downtime ဖြစ်ရမည်ဖြစ်ပြီး bug တွေ့လျှင် စက္ကန့်ပိုင်းအတွင်း ပြန်ဆုတ်နိုင်ရမည်-
+1. **Test ဘက်မှ** — "ဒီ function ကို ဘယ် input ပေးလိုက်ရင် ဘယ် behavior ထွက်ရမယ်" ဟု specification အဖြစ် ရေးသည်။
+2. **Production Code ဘက်မှ** — ထို behavior ကို တကယ်အကောင်အထည်ဖော်သော logic အဖြစ် ရေးသည်။
 
-| Strategy | အလုပ်လုပ်ပုံ | Compute Cost | Rollback Speed | Blast Radius |
-|---|---|---|---|---|
-| **Rolling Update** | Old pods/instances များကို တစ်ခုချင်း new version ဖြင့် အစားထိုး | `1x` (အသက်သာဆုံး) | Medium (reverse rollout) | Medium (v1 နှင့် v2 ခေတ္တရော run) |
-| **Blue-Green** | Green (`v2`) full stack တင် + smoke test ပြီးမှ LB 100% switch | `2x` during deploy | **Instant** (LB switch back to Blue) | 100% at switch moment |
-| **Canary** | Traffic `5% → 25% → 100%` ဖြည်းဖြည်းလွှဲ၍ 5xx/p99 latency စောင့်ကြည့် | `~1.1x` | **Instant** (drain 5% back to `v1`) | **Smallest (5% users only!)** |
+ထိုလမ်းကြောင်းနှစ်ခုသည် test ၏ `assert` နေရာတွင် လာဆုံကြသည်။ တစ်ဖက်ဖက်တွင် သေးငယ်သော တွေးမှား/ရိုက်မှားမှု ရှိသည်နှင့် assertion ချက်ချင်း ကျိုးပေါက်ပြီး စက္ကန့်ပိုင်းအတွင်း သတိပေးသည်။ ဤနေရာတွင် အရေးကြီးဆုံး အတွေးအခေါ်မှာ **TDD သည် စမ်းသပ်ခြင်း (testing) ထက် ဒီဇိုင်း (design) နှင့် ပိုသက်ဆိုင်သည်** ဟူသော အချက်ဖြစ်သည်။ TDD သည် developer တစ်ဦး၏ စွမ်းရည်ကို မြှင့်တင်ပေးသော **talent amplifier** တစ်ခုဖြစ်ပြီး၊ CI/CD deployment pipeline ထဲသို့ နေ့စဉ် အသေးစိတ် ပြောင်းလဲမှုများကို ယုံကြည်စိတ်ချစွာ ပို့နိုင်ရန် မရှိမဖြစ် အခြေခံအုတ်မြစ်ဖြစ်သည် (`CI.15` တွင် သင်ယူမည့် automated canary rollout များ အလုပ်လုပ်နိုင်ရန် ဤ fast commit-stage confidence ကို အရင်တည်ဆောက်ရသည်)။
+
+TDD ၏ နှလုံးသားမှာ <TermTooltip term="Red-Green-Refactor" meaningMy="TDD ၏ အခြေခံ လည်ပတ်မှု ၃ ဆင့် — RED (failing test အရင်ရေး၍ fail ကြောင်းအတည်ပြု) → GREEN (အနည်းဆုံး code ဖြင့် pass ဖြစ်အောင်ရေး) → REFACTOR (test များ စိမ်းနေချိန်တွင် code နှင့် test ကို သန့်စင်တိုးတက်စေ)" sectionRef="CI.4" /> လည်ပတ်မှုဖြစ်သည် —
+
+| အဆင့် | ရည်ရွယ်ချက် | လုပ်ဆောင်ရမည့် စည်းကမ်း | မျှော်မှန်း Exit Code |
+|---|---|---|---|
+| **1. RED** | လိုချင်သော behavior အသစ်အတွက် အရိုးရှင်းဆုံး failing test တစ်ခု အရင်ရေးပါ | Implementation မရေးမီ test ကို run ပြီး **တကယ် fail ဖြစ်ကြောင်း မျက်မြင်အတည်ပြုပါ** | Non-zero (`1`) |
+| **2. GREEN** | Fail နေသော test ကို pass ဖြစ်စေရန် အသေးငယ်ဆုံး code ပြောင်းလဲမှုကိုသာ ရေးပါ | Over-engineering မလုပ်ပါနှင့် — test စိမ်းသွားရန် လိုသလောက်သာ အမြန်ရေးပါ | `0` |
+| **3. REFACTOR** | Test များအားလုံး စိမ်းနေသည့် ဘေးကင်းသော အခြေအနေတွင် code နှင့် test ကို သန့်စင်ပါ | Duplication ဖယ်ရှားပါ၊ နာမည်ရှင်းလင်းအောင် ပြင်ပါ၊ step တိုင်းပြီးတိုင်း test ပြန် run ပါ | `0` |
+
+#### လက်တွေ့ Inline Walkthrough — Red → Green → Refactor ကို Terminal ပေါ်တွင် ကြည့်ခြင်း
+
+Linux/macOS စက်တိုင်းတွင် built-in ပါဝင်သော `python3 -m unittest` ဖြင့် deploy batch-size စစ်ဆေးသည့် function ငယ်တစ်ခုကို TDD အတိုင်း စမ်းကြည့်ပါ။ ပထမဆုံး **RED** အဆင့်တွင် stub function နှင့် failing test ကို ရေး၍ run ပါ —
+
+```bash
+mkdir -p /var/tmp/lt_tdd_demo && cd /var/tmp/lt_tdd_demo
+
+cat <<'PY' > gate.py
+def is_safe_batch(changed_files: int) -> bool:
+    raise NotImplementedError("not implemented yet")
+PY
+
+cat <<'PY' > test_gate.py
+import unittest
+from gate import is_safe_batch
+
+class TestBatchGate(unittest.TestCase):
+    def test_small_batch_is_allowed(self):
+        self.assertTrue(is_safe_batch(5))
+
+    def test_zero_or_negative_batch_is_rejected(self):
+        self.assertFalse(is_safe_batch(0))
+        self.assertFalse(is_safe_batch(-3))
+PY
+
+python3 -m unittest -v test_gate.py
+echo "EXIT_CODE=$?"
+```
+
+Flag ရှင်းလင်းချက် — `-m unittest` သည် Python ၏ built-in test discovery runner ကို module အဖြစ် ခေါ်ဆိုပြီး၊ `-v` (`--verbose`) သည် test case တစ်ခုချင်းစီ၏ အမည်နှင့် `ok`/`FAIL`/`ERROR` ရလဒ်ကို အသေးစိတ်ပြပေးသည်။ `echo "EXIT_CODE=$?"` သည် နောက်ဆုံး run ခဲ့သော command ၏ Unix exit status ကို ဖော်ပြသည်။ မျှော်မှန်း output မှာ —
+
+```text
+test_small_batch_is_allowed (test_gate.TestBatchGate) ... ERROR
+test_zero_or_negative_batch_is_rejected (test_gate.TestBatchGate) ... ERROR
+
+FAILED (errors=2)
+EXIT_CODE=1
+```
+
+`EXIT_CODE=1` ထွက်လာခြင်းသည် **RED အဆင့် အောင်မြင်ခြင်း** ဖြစ်သည်။ ထို့နောက် **GREEN** အဆင့်အတွက် အသေးငယ်ဆုံး implementation ကို ရေး၍ ပြန် run ပါ —
+
+```bash
+cat <<'PY' > gate.py
+def is_safe_batch(changed_files: int) -> bool:
+    return 1 <= changed_files <= 20
+PY
+
+python3 -m unittest -v test_gate.py
+echo "EXIT_CODE=$?"
+```
+
+မျှော်မှန်း output —
+
+```text
+test_small_batch_is_allowed (test_gate.TestBatchGate) ... ok
+test_zero_or_negative_batch_is_rejected (test_gate.TestBatchGate) ... ok
+
+Ran 2 tests in 0.000s
+
+OK
+EXIT_CODE=0
+```
+
+ထို့နောက် **REFACTOR** အဆင့်တွင် magic number `20` ကို `MAX_SAFE_BATCH = 20` constant အဖြစ် ထုတ်၍ type validation (`isinstance(changed_files, int)` နှင့် `bool` rejection) ကို ထည့်ပြီး test suite ကို ထပ်မံ run ၍ `EXIT_CODE=0` ဆက်လက်ဖြစ်နေကြောင်း အတည်ပြုကာ နောက်ဆုံးတွင် `rm -rf /var/tmp/lt_tdd_demo` ဖြင့် ရှင်းလင်းနိုင်သည်။
+
+<Warning title="TDD သည် Test Coverage 100% လိုက်ဖမ်းခြင်း မဟုတ်ပါ" sectionRef="CI.4">
+Beginner များ အမှားအများဆုံး လုပ်တတ်သော အယူအဆမှာ "Code မရေးခင် test အပုဒ် ၅၀ ကို တစ်ခါတည်း အကုန်ကြိုရေးထားရမယ်" သို့မဟုတ် "Line coverage 100% ပြည့်အောင် လိုက်ဖြည့်တာက TDD ပဲ" ဟု ထင်ခြင်းဖြစ်သည်။ Dave Farley အတိအလင်း သတိပေးထားသည့်အတိုင်း **High coverage သည် TDD ၏ ဘေးထွက်အကျိုးကျေးဇူး (side-benefit) သာဖြစ်ပြီး ပန်းတိုင်မဟုတ်ပါ**။ Assertion မခိုင်မာသော test များဖြင့် line coverage 100% ရနေသော်လည်း production bug များ လွတ်ထွက်သွားနိုင်သည်။ TDD အစစ်အမှန်မှာ အရိုးရှင်းဆုံး test **တစ်ခုတည်း** ကို အရင်ရေး၊ RED ဖြစ်တာမြင်၊ GREEN ဖြစ်အောင်ရေး၊ Refactor လုပ်ပြီးမှ နောက် test တစ်ခု ဆက်တိုးသွားခြင်းဖြစ်သည်။
+</Warning>
 
 ---
 
-### Stage 2 — Intermediate (Core Mechanics)
+### CI.4.2 Test First: Why Writing Tests Before Code Wins <SectionRef section="CI.4" />
 
-Deploy နဲ့ release ကို ခွဲထုတ်တဲ့ feature flag နဲ့ database migration ကို backward-compatible ဖြစ်အောင် လုပ်နည်းကို လေ့လာပါမယ်။
+အဖွဲ့အစည်းတစ်ခုတွင် deadline နီးလာတိုင်း "အချိန်မရှိဘူး၊ code ကို အရင်မြန်မြန်ရေးလိုက်၊ test ကို နောက်မှ ဖြည့်မယ်" ဟု ဖိအားပေးခံရလေ့ရှိသည်။ သို့သော် Test-After (code ရေးပြီးမှ test ရေးခြင်း) သည် ရေတိုတွင် မြန်သယောင် ထင်ရသော်လည်း လက်တွေ့တွင် rework နှင့် bug-fix အချိန်များကြောင့် ပိုနှေးပြီး ကုန်ကျစရိတ်ပိုများသည်။ *Continuous Delivery Pipelines* တွင် **Test First** ကို ဘာကြောင့် မဖြစ်မနေ ဦးစားပေးရသနည်းဆိုသည့် အကြောင်းရင်း ၅ ချက်ကို တိတိကျကျ ဖော်ပြထားသည် —
 
-#### CI.4.2 Feature Flags — Decoupling Deploy from Release
+1. **Test ကိုယ်တိုင်ကို စမ်းသပ်နိုင်ခြင်း (Test the Test):** Code မရေးမီ test ကို run ကြည့်၍ **RED** ဖြစ်သွားမှသာ ဤ test သည် အမှန်တကယ် bug ကို ဖမ်းနိုင်ကြောင်း သေချာသည်။ Code မရှိသေးဘဲ test က **GREEN** ဖြစ်နေလျှင် test logic ကိုယ်တိုင် မှားနေသည် (ဥပမာ — assertion မပါခြင်း၊ `==` နေရာတွင် always-true expression ရေးမိခြင်း၊ သို့မဟုတ် test runner က test function ကို ရှာမတွေ့ခြင်း) ဟု ချက်ချင်း သိနိုင်သည်။
+2. **Public API မှ စတင်ဒီဇိုင်းဆွဲစေခြင်း (Design-by-Contract):** Test ကို အရင်ရေးသည့်အခါ သင်သည် မိမိ function/module ၏ **ပထမဆုံး caller (consumer)** ဖြစ်လာသည်။ ထို့ကြောင့် parameter အမည်များ၊ return value များနှင့် error contract များကို caller ဘက်မှ သုံးရလွယ်ကူရှင်းလင်းအောင် အလိုအလျောက် ပုံဖော်မိသည်။
+3. **Test နှင့် Implementation ကြား Loose Coupling ရရှိခြင်း:** Code ရေးပြီးမှ test ရေးလျှင် internal private helper များနှင့် implementation details များကို လိုက်စစ်မိတတ်သဖြင့် code refactor လုပ်တိုင်း test များ အကုန်ကျိုးတတ် (brittle tests) သည်။ Test First သည် အပြင်ပိုင်း behavior (observable outcome) ကိုသာ assert လုပ်စေသဖြင့် အတွင်းပိုင်း code ကို ဘယ်လိုပြင်ပြင် test suite က ခိုင်မာစွာ ဆက်အလုပ်လုပ်သည်။
+4. **Testability အတွက် ဒီဇိုင်းဆွဲမိစေခြင်း:** စမ်းသပ်ရလွယ်ကူသော code ၏ ဂုဏ်သတ္တိများသည် အရည်အသွေးမြင့် software ၏ ဂုဏ်သတ္တိများနှင့် ထပ်တူကျသည်။
+5. **Delivery တစ်ခုလုံး ပိုမြန်ဆန်ခြင်း:** Defect ကို developer စက်ပေါ်တွင် ၂ စက္ကန့်အတွင်း ဖမ်းနိုင်ခြင်းသည် production တွင် customer တွေ့မှ ပြင်ရခြင်းထက် အဆ ၁၀၀ မက သက်သာမြန်ဆန်သည်။
 
-Dave Farley ၏ *Continuous Delivery Pipelines* တွင် **Deploy** (code ကို production servers ပေါ် တင်ခြင်း — technical event) နှင့် **Release** (users များကို feature အသစ် ဖွင့်ပြခြင်း — business event) ကို **<TermTooltip term="Feature Flag" meaningMy="Code ကို re-deploy မလုပ်ဘဲ runtime configuration ဖြင့် feature တစ်ခုကို user percentage အလိုက် အဖွင့်/အပိတ် ထိန်းချုပ်နိုင်သော toggle" sectionRef="CI.4" />** ဖြင့် ခွဲထုတ်ရန် အလေးထားသည်။
+#### Test-First vs Test-After နှိုင်းယှဉ်ချက်
 
-- Unfinished feature ကို dark-launched (flag OFF) ဖြင့် `main` သို့ နေ့စဉ် merge/deploy လုပ်နိုင်၍ long-lived branch merge hell မဖြစ်တော့ပါ။
-- Rollout: Internal staff `1%` → Beta users `10%` → General Availability `100%`။ Production bug တွေ့လျှင် re-deploy 10 မိနစ် မစောင့်ဘဲ **1 second အတွင်း flag OFF kill-switch** ဖြင့် ချက်ချင်း ပိတ်နိုင်သည်။ *(Stale feature flags များကို rollout ပြီးနောက် code မှ ပြန်ရှင်းထုတ်ရန် မမေ့ပါနှင့်။)*
-
----
-
-#### CI.4.3 Expand-and-Contract Database Migrations (*Continuous Delivery Pipelines* Ch 14)
-
-Rollback များ fail ဖြစ်ရခြင်း၏ #1 အကြောင်းရင်းမှာ **destructive database schema changes** ဖြစ်သည်။ Version `v2` deploy တွင် `ALTER TABLE users DROP COLUMN full_name;` run လိုက်ပြီးနောက် `v2` bug တက်၍ `v1` ပြန် rollback လုပ်လျှင် `v1` က `full_name` column မရှိတော့ဘဲ ချက်ချင်း crash မည်!
-
-- **Zero-Downtime Expand-and-Contract Pattern (3 Safe Deploys):**
-  1. **Expand (v2):** Column အသစ် (`display_name`) ထည့်ပြီး app `v2` က column ဟောင်းရော အသစ်ပါ dual-write လုပ်သည် (`v1` နှင့် `v2` နှစ်ခုလုံး DB schema နှင့် 100% compatible!)။
-  2. **Backfill & Migrate (v3):** Data ဟောင်းများကို background job ဖြင့် backfill ပြီး app `v3` က column အသစ်မှ ဖတ်သည် (`v2` သို့ အချိန်မရွေး rollback နိုင်)။
-  3. **Contract (v4):** `v3` တည်ငြိမ်ပြီးမှသာ column ဟောင်း (`full_name`) ကို ဖယ်ရှားသည်။
-- Database migration scripts များကို production မတိုင်မီ deployment pipeline ၏ staging/acceptance stage ထဲတွင် real DB snapshot/testcontainer ဖြင့် အမြဲ run စမ်းသပ်ပါ။
+| ရှုထောင့် | Test-First (TDD) | Test-After (Code First) |
+|---|---|---|
+| **False-Positive Test Detection** | RED အဆင့်တွင် test bug ကို ချက်ချင်းဖမ်းမိသည် | Test က အမြဲ pass နေသော tautology ဖြစ်နေလည်း သတိမထားမိနိုင် |
+| **API Usability** | Caller ရှုထောင့်မှ သန့်ရှင်းသော interface ထွက်လာသည် | Implementation အဆင်ပြေသလို ရှုပ်ထွေးသော parameters ဖြစ်တတ်သည် |
+| **Refactoring Safety** | Behavior ကိုသာ assert လုပ်၍ refactor လုပ်တိုင်း test မကျိုး | Internal method များကို ချိတ်စစ်မိ၍ refactor လုပ်ရန် ကြောက်လာသည် |
+| **Deadline Pressure** | Feature ပြီးသည်နှင့် regression safety net ပါ ပြီးသားဖြစ်သည် | Deadline နီးလျှင် "နောက်မှရေးမယ်" ဆိုပြီး test အမြဲကျန်ရစ်တတ်သည် |
 
 ---
 
-### Stage 3 — Advanced (Production Internals)
+### CI.4.3 Test All the Time: From Fast Commit Units to Pipeline Releasability <SectionRef section="CI.4" />
 
-Production environment ကို approval နဲ့ ကာကွယ်တာ၊ push နဲ့ pull (GitOps) delivery ကွာခြားချက်ကို သိထားမှ လုံခြုံတဲ့ deploy စနစ် တည်ဆောက်နိုင်ပါတယ်။
+TDD ဟု ဆိုလိုက်လျှင် unit test တစ်မျိုးတည်းဟု အထင်မှားတတ်ကြသည်။ အမှန်တကယ်တွင် TDD သည် Commit Stage ၏ စက္ကန့်ပိုင်း/မိနစ်ပိုင်းအတွင်း run နိုင်သော မြန်ဆန်သည့် technical unit tests များကို ဖန်တီးရန် အကောင်းဆုံးနည်းလမ်း ဖြစ်သော်လည်း၊ **Test-First စိတ်ဓာတ်ကို Deployment Pipeline တစ်ခုလုံးတွင် အသုံးချရမည်** ဟု Dave Farley က အလေးအနက် ညွှန်ကြားထားသည်။
 
-#### CI.4.4 Protected Environments & Push CI/CD vs Pull GitOps
+Deployment Pipeline တစ်ခုတွင် စမ်းသပ်မှုအလွှာများသည် အမြန်ဆုံး feedback မှ အနက်ရှိုင်းဆုံး production confidence သို့ အဆင့်ဆင့် စီးဆင်းသည် —
 
-- **Protected Environments (`dev → staging → production`):** GitHub `production` environment တွင် **Required Reviewers** + **`main`-only deployment branch policy** + immutable `@sha256:` image digest ခံထားပါ။
-- **Push vs Pull (GitOps):** Push CI/CD (GitHub Actions က `kubectl apply` / AWS CLI ဖြင့် cluster ထဲ လှမ်း push) သည် CI runner ထံ production write credentials ပေးရသည်။ **Pull GitOps** (ArgoCD inside Kubernetes — Course 07) တွင် cluster အတွင်းမှ controller က Git repo ကို read-only pull ယူ၍ reconcile လုပ်သဖြင့် cluster admin credentials အပြင်မထွက်တော့ပါ။
+1. **Commit Stage (Developer-Centered Fast Feedback — `5 မိနစ်အောက်`):**
+   - **Unit Tests:** Code သည် developer ရည်ရွယ်ထားသည့်အတိုင်း အလုပ်လုပ်ကြောင်း မီလီစက္ကန့်ပိုင်းအတွင်း စစ်ဆေးသည်။
+   - **Static & Hygiene Checks:** Coding standards (linter), type checks (`tsc --noEmit`), common error checks နှင့် SAST rules များ ပါဝင်သည်။
+2. **Acceptance Stage (User-Centered Behavior Verification):**
+   - Real user scenario များကို production နှင့် အနီးစပ်ဆုံးတူသော ephemeral environment ထဲတွင် executable specification အဖြစ် run စစ်ဆေးသည် (`CI.10` တွင် အသေးစိတ် တည်ဆောက်မည်)။
+3. **Releasability & Non-Functional Verification Stages:**
+   - Software ၏ ရှုပ်ထွေးမှုနှင့် risk အလိုက် လိုအပ်သော စစ်ဆေးမှုအားလုံးကို pipeline ထဲ ထည့်သွင်းသည် —
+     - **System & Component Performance** (`CI.12` — latency/throughput regression gates)
+     - **Resilience & Scalability** (`CI.13` — failover, load spikes)
+     - **Security, Compliance & Regulatory Checks** (`CI.13`, `CI.17` — vulnerability scans, negative auth tests, policy-as-code)
+     - **Data Migration Verification** (`CI.14` — backward-compatible schema upgrades)
+4. **Manual Exploratory Testing (Human Creativity Only):**
+   - ထပ်ခါတလဲလဲ လုပ်ရသော regression စစ်ဆေးမှုများကို စက် (automation) ကသာ လုပ်ရမည်။ လူသား QA / engineers များ၏ ဖန်တီးနိုင်စွမ်းကိုမူ **Exploratory Testing** (usability စစ်ဆေးခြင်း၊ automation မတွေးမိသေးသော "crazy edge cases" များ ရှာဖွေခြင်း) အတွက်သာ အသုံးချသင့်သည် (`CI.11`)။
+
+Pipeline ၏ automated tests အားလုံး စိမ်းသွားပြီး ထပ်စမ်းစရာ မကျန်တော့သည့်အချိန်တွင် Release Candidate သည် production သို့ တင်ရန် အပြည့်အဝ အသင့်ဖြစ်နေပြီဖြစ်သည်။
+
+#### Modern 2026 Multi-Language Commit-Stage Commands (Inline Reference)
+
+DevOps / SRE engineer တစ်ဦးအနေဖြင့် stack အမျိုးမျိုး၏ commit-stage test runner command များနှင့် ၎င်းတို့၏ အရေးကြီး flags များကို ကျွမ်းကျင်ထားရမည် —
+
+```bash
+# 1) Node.js / TypeScript (Vitest / Jest / npm scripts)
+npm test -- --run
+
+# 2) Python (pytest with strict mode & short tracebacks)
+pytest -v --strict-markers --tb=short
+
+# 3) Go (race detector ON + cache disabled to expose flakiness)
+go test -race -count=1 -v ./...
+```
+
+Flag ရှင်းလင်းချက်များ —
+- `npm test -- --run`: Vitest ကဲ့သို့ modern runner များကို watch mode တွင် ရပ်မနေစေဘဲ CI single-run mode ဖြင့် run ပြီး pass/fail exit code (`0`/`1`) ချက်ချင်းပြန်စေသည်။
+- `pytest -v --strict-markers --tb=short`: `-v` သည် test case တစ်ခုချင်းစီကို ပြသည်၊ `--strict-markers` သည် typo ဖြစ်နေသော `@pytest.mark.securty` ကဲ့သို့ unregistered marker ကြောင့် security test များ ကျန်ရစ်ခြင်းကို error ပြ၍ ပိတ်ဆို့သည်၊ `--tb=short` သည် CI log ထဲတွင် failure trace ကို ရှင်းလင်းစွာ ဖတ်နိုင်စေသည်။
+- `go test -race -count=1 -v ./...`: `-race` သည် concurrent goroutine data race များကို runtime တွင် ဖမ်းပေးသည် (security/stability bug များစွာကို ကာကွယ်သည်)၊ `-count=1` သည် Go ၏ cached test result ကို ပိတ်၍ test အားလုံးကို တကယ်အသစ် run စေသည်။
+
+မျှော်မှန်း output နမူနာ (`go test -race -count=1 -v ./...`) —
+
+```text
+=== RUN   TestCanDeployViewerDenied
+--- PASS: TestCanDeployViewerDenied (0.00s)
+=== RUN   TestCanDeployExpiredTokenDenied
+--- PASS: TestCanDeployExpiredTokenDenied (0.00s)
+PASS
+ok      example.com/deploygate/auth    0.042s
+```
+
+---
+
+### CI.4.4 Testability Drives Design: Loose Coupling & Dependency Inversion <SectionRef section="CI.4" />
+
+"TDD သည် testing ထက် design နှင့် ပိုသက်ဆိုင်သည်" ဟူသော စကားကို လက်တွေ့ code ပေါ်တွင် နားလည်ရန် **testability pressure** မည်သို့ အလုပ်လုပ်ကြောင်း ကြည့်ကြစို့။
+
+Test ကို အရင်ရေးသည့်အခါ သင်သည် စာကြောင်း ၈၀ ရှည်သော mock setup ကြီး မရေးချင်သဖြင့် function ကို သေးငယ်ရှင်းလင်းအောင်၊ input/output ပီပြင်အောင် အလိုအလျောက် ခွဲထုတ်မိသည်။ ထိုအခါ code တွင် အောက်ပါ high-quality software ဂုဏ်သတ္တိများ ပေါ်ထွက်လာသည် —
+
+- **Simple, Readable & Maintainable:** Function တစ်ခုချင်းစီသည် အလုပ်တစ်ခုတည်းကိုသာ ရှင်းရှင်းလင်းလင်း လုပ်သည်။
+- **Modular & Loosely Coupled:** အစိတ်အပိုင်းတစ်ခုကို ပြင်လျှင် အခြားနေရာများသို့ ဘေးထွက်မထိခိုက်စေဘဲ compartment အလိုက် ခွဲထားနိုင်သည်။
+- **High Cohesion & Separation of Concerns:** Business logic နှင့် infrastructure I/O (database, clock, network) ကို မရောနှောဘဲ သီးခြားခွဲထားသည်။
+- **Working Code:** Design diagram ပေါ်တွင်သာ လှနေခြင်းမဟုတ်ဘဲ automated assertion ဖြင့် အလုပ်လုပ်ကြောင်း သက်သေပြပြီးသားဖြစ်သည်။
+
+**အရေးကြီးသော Diagnostic Signal:** Unit test တစ်ခု ရေးရန် အလွန်ခက်ခဲနေခြင်း (ဥပမာ — live PostgreSQL database ဖွင့်ရခြင်း၊ real system clock ကို စောင့်ရခြင်း၊ global environment variables များစွာ ကြိုညှိရခြင်း) သည် "testing က အလုပ်ရှုပ်တယ်" ဟု အဓိပ္ပာယ်မရပါ — **သင့် production code ၏ ဒီဇိုင်းက ရှုပ်ထွေးပြီး coupling များလွန်းနေကြောင်း** သတိပေးနေသော အချက်ပြမီးဖြစ်သည်။
+
+ဤပြဿနာကို TDD က <TermTooltip term="Dependency Inversion" meaningMy="High-level business logic သည် concrete infrastructure (ဥပမာ real wall clock, live DB, HTTP client) ကို တိုက်ရိုက်မမှီခိုဘဲ abstraction/callable parameter အဖြစ် အပြင်မှ inject လုပ်ယူစေသော ဒီဇိုင်းမူ" sectionRef="CI.4" /> ဖြင့် ဖြေရှင်းပေးသည်။ Production code ထဲတွင် real clock သို့မဟုတ် real network gateway ကို hard-code မလုပ်ဘဲ parameter အဖြစ် inject လုပ်ခွင့်ပေးလိုက်လျှင် test ချိန်၌ <TermTooltip term="Test Double" meaningMy="Automated test အတွင်း real database, clock, သို့မဟုတ် external API အစား အစားထိုးထည့်သွင်း၍ interaction နှင့် behavior ကို deterministic ဖြစ်စွာ စစ်ဆေးပေးသော fake, stub, သို့မဟုတ် spy object" sectionRef="CI.4" /> ကို အလွယ်တကူ ထည့်သွင်းစမ်းသပ်နိုင်သည်။
+
+#### Before vs After Dependency Inversion (Inline Runnable Example)
+
+**Tightly Coupled (စမ်းသပ်ရခက်ပြီး Flaky ဖြစ်နိုင်သော ပုံစံ):**
+
+```python
+import time
+
+def is_token_valid(expires_at: int) -> bool:
+    # Bad: real wall clock ကို အတွင်းထဲတွင် hard-code လုပ်ထားသည်
+    return expires_at > int(time.time())
+```
+
+အထက်ပါ code ကို စမ်းသပ်လျှင် `expires_at = int(time.time()) + 1` ဟု ရေးပြီး `time.sleep(2)` စောင့်ရမည် — စက်နှေးသွားလျှင် fail ဖြစ်နိုင်ပြီး test suite ကိုပါ နှေးကွေးစေသည်။
+
+**Refactored with Dependency Inversion (Deterministic & Instant):**
+
+```bash
+python3 - <<'PY'
+import time
+from typing import Callable
+
+def is_token_valid(expires_at: int, now_fn: Callable[[], float] = time.time) -> bool:
+    if not isinstance(expires_at, (int, float)) or isinstance(expires_at, bool):
+        return False
+    return expires_at > now_fn()
+
+# Deterministic fake clock (Test Double) — sleep မလို၊ 0.0001s အတွင်း အမြဲတူညီသောရလဒ်
+fake_clock = lambda: 1700000000.0
+assert is_token_valid(1700000300, now_fn=fake_clock) is True
+assert is_token_valid(1700000000, now_fn=fake_clock) is False  # exact expiry boundary = fail closed
+assert is_token_valid(1699999999, now_fn=fake_clock) is False
+print("DI_CLOCK_TEST_OK")
+PY
+```
+
+မျှော်မှန်း output —
+
+```text
+DI_CLOCK_TEST_OK
+```
+
+Production တွင် `is_token_valid(token.exp)` ဟု ခေါ်လျှင် default `time.time` ကို အလိုအလျောက် သုံးမည်ဖြစ်ပြီး၊ CI unit test တွင်မူ `now_fn=fake_clock` ထည့်ပေးရုံဖြင့် exact boundary condition (`expires_at == now`) ကိုပါ မီလီစက္ကန့်ပိုင်းအတွင်း 100% deterministic ဖြစ်စွာ သက်သေပြနိုင်သည်။
+
+---
+
+### CI.4.5 Deterministic Runners, Exit Codes & Flaky-Test Elimination <SectionRef section="CI.4" />
+
+Continuous Delivery pipeline တစ်ခုသည် test runner ၏ **exit code** ကို ကြည့်၍ release candidate ကို ဆက်သွားမည် (`0`) သို့မဟုတ် ရပ်တန့်မည် (non-zero) ဟု အလိုအလျောက် ဆုံးဖြတ်သည်။ ထို့ကြောင့် DevOps engineer တိုင်းသည် test exit codes နှင့် determinism ကို တိကျစွာ နားလည်ထားရမည် —
+
+| Exit Code | အဓိပ္ပာယ် (pytest / unittest / npm / go test) | Pipeline ဆုံးဖြတ်ချက် |
+|---|---|---|
+| `0` | စုဆောင်းရမိသော tests အားလုံး အောင်မြင်သည် | **PASS** — နောက် stage သို့ ဆက်သွားခွင့်ပြု |
+| `1` | Test failure သို့မဟုတ် assertion/runtime error တစ်ခုနှင့်အထက် ရှိသည် | **FAIL CLOSED** — build ကို ချက်ချင်းရပ် |
+| `2` | Syntax error, broken import, သို့မဟုတ် interrupted execution | **FAIL CLOSED** — build ကို ချက်ချင်းရပ် |
+| `5` (`pytest` specific) | **Tests 0 ခုသာ တွေ့ရှိသည် (`no tests collected`)** | **FAIL CLOSED** — test directory/pattern မှားနေခြင်းကို ဖမ်းပေးသည် |
+
+#### Flaky Test ဆိုသည်မှာ အဘယ်နည်း၊ ဘာကြောင့် Pipeline ကို ဖျက်ဆီးသနည်း?
+
+<TermTooltip term="Flaky Test" meaningMy="Code တစ်လုံးမျှ မပြောင်းလဲဘဲ run တိုင်း တစ်ခါ pass ဖြစ်လိုက် တစ်ခါ fail ဖြစ်လိုက် မတည်ငြိမ်သော non-deterministic automated test" sectionRef="CI.4" /> သည် Continuous Delivery ၏ အကြီးမားဆုံး အဆိပ်တစ်မျိုးဖြစ်သည်။ Pipeline က တစ်နေ့ ၃ ကြိမ်လောက် အကြောင်းမဲ့ အနီရောင်ပြနေလျှင် developers များသည် "အော် ဒါ flaky test ကြီးပါ၊ Re-run နှိပ်လိုက်မယ်" ဟု အကျင့်ပါသွား (**alert fatigue**) ပြီး၊ တကယ့် production bug သို့မဟုတ် security regression ကြောင့် နီလာချိန်တွင်ပင် လျစ်လျူရှုမိသွားတတ်သည်။
+
+Flaky tests များ၏ အဖြစ်အများဆုံး root causes ၅ ခုနှင့် ဖြေရှင်းနည်း —
+
+1. **Wall-Clock & Timezone Coupling:** `datetime.now()` / `time.time()` ကို တိုက်ရိုက်သုံးခြင်း → Dependency Inversion ဖြင့် fake clock inject လုပ်ပါ။
+2. **Shared Mutable State:** Test များက `/tmp/test.db` တစ်ဖိုင်တည်း သို့မဟုတ် global variable တစ်ခုတည်းကို မျှဝေသုံးပြီး cleanup မလုပ်ခြင်း → Test တစ်ခုချင်းစီအတွက် isolated temp directory (`tempfile.TemporaryDirectory()` / `t.TempDir()`) သုံးပါ။
+3. **Live External Network Calls:** Real third-party API ကို unit test ထဲမှ လှမ်းခေါ်ခြင်း → Contract-tested local stub / test double ဖြင့် အစားထိုးပါ။
+4. **Hard-Coded `sleep()` & Concurrency Races:** `time.sleep(0.5)` ဖြင့် async အလုပ်ပြီးရန် မှန်းစောင့်ခြင်း → Synchronization event/channel နှင့် `go test -race` သုံးပါ။
+5. **Test-Order Dependency:** `test_a` အရင် run မှ `test_b` pass ဖြစ်ခြင်း → Test order randomization နှင့် isolated fixtures ဖြင့် ဖော်ထုတ်ရှင်းလင်းပါ။
+
+#### Flakiness နှင့် Order-Coupling စစ်ဆေးသော Inline Command
+
+```bash
+# Test suite ကို ၅ ကြိမ်ဆက်တိုက် run ပြီး ၁ ကြိမ်မျှ fail မဖြစ်ကြောင်း အတည်ပြုခြင်း
+set -euo pipefail
+for run in 1 2 3 4 5; do
+  python3 -m unittest discover -s /var/tmp/lt_cicd_sample -p "test_*.py" -q
+done
+echo "DETERMINISTIC_5X_PASS"
+```
+
+Flag ရှင်းလင်းချက် — `set -euo pipefail` သည် မည်သည့် iteration တွင်မဆို command တစ်ခု non-zero exit ဖြစ်သည်နှင့် script ကို ချက်ချင်းရပ်စေသည် (`-e`), undefined variable သုံးလျှင် error ပြသည် (`-u`), pipe အလယ်တွင် fail ဖြစ်မှုကို မဖုံးကွယ်စေပါ (`-o pipefail`)။ `discover -s <dir> -p "test_*.py"` သည် သတ်မှတ် directory အတွင်းမှ test ဖိုင်အားလုံးကို ရှာဖွေ run ပေးသည်။
+
+---
+
+### CI.4.6 TDD Security & Pitfalls: Fail-Closed Negative Security Tests <SectionRef section="CI.4" />
+
+CI/CD တွင် **Security-by-Default** ဆိုသည်မှာ security ကို နောက်ဆုံးအဆင့် scanner တစ်ခုတည်းအပေါ် ပုံချမထားဘဲ **TDD ၏ ပထမဆုံး RED test မှ စတင်ထည့်သွင်းခြင်း** ဖြစ်သည်။ ယနေ့ခေတ် production breach များစွာသည် zero-day exploit ကြောင့် မဟုတ်ဘဲ ရိုးရှင်းသော authorization check တစ်ကြောင်း refactor လုပ်ရင်း ပျက်သွားပြီး test suite က မဖမ်းမိလိုက်ခြင်းကြောင့် ဖြစ်ပွားသည်။
+
+<Warning title="Real-World TDD & CI Security Breach Patterns (ဘယ်လို လွတ်ထွက်သွားတတ်သလဲ)" sectionRef="CI.4">
+Production incidents များတွင် အတွေ့အများဆုံး TDD/CI anti-patterns ၄ ခုမှာ —
+1. **Happy-Path-Only TDD Blind Spot:** `admin` user ဝင်ခွင့်ရကြောင်း test ရေးထားသော်လည်း `viewer`, `guest`, expired token, သို့မဟုတ် `role=None` ကို **အတိအကျ ငြင်းပယ်ကြောင်း** <TermTooltip term="Negative Security Test" meaningMy="Unauthorized user, expired token, malformed input, သို့မဟုတ် privilege escalation ကြိုးပမ်းမှုများကို စနစ်က အတိအကျ ငြင်းပယ် (fail closed / deny) ကြောင်း သက်သေပြသည့် automated security test" sectionRef="CI.4" /> မရေးထားခြင်း။ တစ်နေ့တွင် `if role == "admin":` ကို မတော်တဆ ဖျက်မိလျှင် happy-path test က ဆက်လက် GREEN ဖြစ်နေမည်။
+2. **Skipped Tests & Fail-Open CI Steps:** CI workflow ထဲတွင် `pytest || true` သို့မဟုတ် GitHub Actions ၏ `continue-on-error: true` ထည့်ထားခြင်း၊ သို့မဟုတ် fail နေသော security test ကို `@unittest.skip("fix later")` / `test.skip(...)` ဖြင့် ယာယီပိတ်ထားခြင်း။ ထိုအခါ broken authorization code သည် **Green checkmark** ဖြင့် production သို့ ရောက်သွားသည်။
+3. **Test-Only Auth Backdoors in Production Code:** Test ရေးရလွယ်အောင် production code ထဲသို့ `if os.getenv("TEST_BYPASS") == "1": return True` ကဲ့သို့ backdoor ထည့်ထားခြင်း။ Environment variable injection သို့မဟုတ် misconfigured staging/prod config ကြောင့် authentication တစ်ခုလုံး ကျိုးပေါက်နိုင်သည်။
+4. **Over-Mocking Security Boundaries:** Unit test ထဲတွင် auth verifier function ကိုယ်တိုင်ကို `mock.return_value = True` ဟု အစားထိုးလိုက်ခြင်းဖြင့် တကယ့် authorization policy logic ကို လုံးဝမစစ်ဆေးတော့ဘဲ false confidence ရနေခြင်း။
+</Warning>
+
+#### Secure Default: Fail-Closed CI Test Gate & Anti-Skip Policy Check (Inline)
+
+အောက်ပါ hardened GitHub Actions step နှင့် local shell gate သည် (1) fail-open (`|| true`, `continue-on-error: true`) ကို ပိတ်ဆို့သည်၊ (2) skipped security tests နှင့် `TEST_BYPASS` backdoor pattern များကို ငြင်းပယ်သည်၊ (3) tests 0 ခုသာ run ဖြစ်သွားသော silent empty suite ကို fail ဖြစ်စေသည် —
+
+```yaml
+# Hardened GitHub Actions Commit-Stage Test Job (Security-by-Default)
+jobs:
+  unit-and-security-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+      - name: Guard against skipped tests & test-only auth backdoors
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -rnE 'unittest\.skip|pytest\.mark\.skip|test\.skip|TEST_BYPASS' src/ tests/; then
+            echo "ERROR: Skipped test or test-only bypass detected!" >&2
+            exit 1
+          fi
+      - name: Run deterministic unit & negative security tests (fail closed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p "test_*.py" -v
+```
+
+*(မှတ်ချက် — `continue-on-error: true` နှင့် `|| true` ကို test gate တွင် မည်သည့်အခါမျှ မထည့်ပါနှင့်။ `permissions: contents: read` သည် `CI.3` တွင် သင်ယူခဲ့သော least-privilege baseline ကို ဆက်လက်ထိန်းသိမ်းသည်။)*
+
+#### Defense Verification (Negative Mutation Test)
+
+သင့် negative security test သည် အမှန်တကယ် ကာကွယ်နိုင်ကြောင်း သက်သေပြရန် **negative verification test** (mutation check) ပြုလုပ်နိုင်သည် — production policy ၏ allowlist ကို ခေတ္တ ဖွင့်ကြည့် (fail-open mutation) လိုက်ချိန်တွင် test suite သည် `EXIT_CODE=1` ဖြင့် **မဖြစ်မနေ fail ဖြစ်ရမည်** —
+
+```bash
+python3 - <<'PY'
+import unittest
+
+# 1) Hardened production policy (fail-closed allowlist)
+ALLOWED_PROD_ROLES = {"admin", "release-bot"}
+def allow_prod_deploy(role: str | None) -> bool:
+    return isinstance(role, str) and role in ALLOWED_PROD_ROLES
+
+# 2) Negative security tests (unauthorized & malformed inputs MUST fail closed)
+class TestProdAuthSecurity(unittest.TestCase):
+    def test_authorized_role_allowed(self):
+        self.assertTrue(allow_prod_deploy("release-bot"))
+
+    def test_viewer_denied(self):
+        self.assertFalse(allow_prod_deploy("viewer"))
+
+    def test_none_and_whitespace_spoofing_denied(self):
+        self.assertFalse(allow_prod_deploy(None))
+        self.assertFalse(allow_prod_deploy(" admin "))
+        self.assertFalse(allow_prod_deploy("ADMIN"))
+
+suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestProdAuthSecurity)
+res = unittest.TextTestRunner(verbosity=0).run(suite)
+assert res.wasSuccessful(), "Hardened policy must pass"
+
+# 3) Negative mutation check: if policy regresses to fail-open, test MUST fail!
+allow_prod_deploy = lambda role: True  # simulated auth-bypass regression
+res_mut = unittest.TextTestRunner(verbosity=0).run(suite)
+assert not res_mut.wasSuccessful(), "Security tests failed to catch auth bypass!"
+print("NEGATIVE_SECURITY_MUTATION_CAUGHT=TRUE")
+PY
+```
+
+မျှော်မှန်း output —
+
+```text
+NEGATIVE_SECURITY_MUTATION_CAUGHT=TRUE
+```
+
+အကယ်၍ mutation ကြောင့် `allow_prod_deploy` က လူတိုင်းကို `True` ပြန်ပေးနေချိန်တွင်ပင် သင့် test suite က ဆက်လက် pass ဖြစ်နေပါက ထို test suite တွင် negative security coverage မရှိကြောင်း ချက်ချင်း ဖော်ထုတ်နိုင်သည်။
 
 ---
 
 ## Module CI.4 Summary (What to Keep)
 
-- **Canary** သည် blast radius အနည်းဆုံး (`5%`), **Blue-Green** သည် instant switchback, **Feature Flags** သည် deploy နှင့် release ကို ခွဲထုတ်ပေးသည်။
-- Rollback အလုပ်လုပ်စေရန် DB schema changes များကို **Expand-and-Contract** pattern ဖြင့်သာ deploy လုပ်ပါ။
-- Production deploy ကို Protected Environment approval + immutable `@sha256:` digest + automated metric rollback ဖြင့် ထိန်းချုပ်ပါ။
+- **TDD is Double-Entry Design Verification:** Code မရေးမီ test အရင်ရေးပြီး **RED → GREEN → REFACTOR** အဆင့်ငယ်များဖြင့် သွားခြင်းသည် bug ဖမ်းရုံမက clean, modular ဒီဇိုင်းကို ဖန်တီးပေးသည်။
+- **Always Test the Test (See RED First):** Code မရှိမီ test ကို run ၍ fail ဖြစ်ကြောင်း မျက်မြင်စစ်ဆေးပါ — coverage 100% လိုက်ဖမ်းခြင်းသည် TDD မဟုတ်ပါ။
+- **Test All the Time Across the Pipeline:** Fast Commit-Stage unit tests မှစ၍ Acceptance, Performance, Resilience, Data Migration, နှင့် Security checks အထိ automate လုပ်ပြီး လူသားများကို Exploratory Testing အတွက်သာ သုံးပါ။
+- **Use Testability & Dependency Inversion:** Test ရေးရခက်နေခြင်းသည် tight coupling design smell ဖြစ်သည်။ Clock, DB နှင့် network များကို inject လုပ်၍ deterministic test doubles များဖြင့် စမ်းသပ်ပါ။
+- **Security-by-Default in Every Test Suite:** Happy-path test တိုင်းကို **negative security regression test** နှင့် တွဲရေးပါ။ Skipped tests (`@unittest.skip`), `|| true`, `continue-on-error: true`, flaky wall-clock tests, နှင့် `TEST_BYPASS` backdoors များကို fail-closed CI gate ဖြင့် ပိတ်ဆို့ပါ။

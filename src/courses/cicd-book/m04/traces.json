@@ -1,1 +1,160 @@
-[]
+[
+  {
+    "id": "trace.cicd.tdd.red",
+    "command": "python3 -m unittest -v test_auth_gate.py",
+    "sectionRef": "CI.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell က `python3 -m unittest -v test_auth_gate.py` process ကို စတင်ခေါ်ဆိုပြီး exit status (`$?`) ကို ဖမ်းယူရန် ပြင်ဆင်သည်။",
+        "whyMy": "CI/CD pipelines များသည် human log text ထက် process exit code (`0` vs non-zero) ပေါ်မူတည်၍ build gate ကို fail-closed ဆုံးဖြတ်သည်။",
+        "evidence": "RED_CONFIRMED_EXIT=1",
+        "verifyWith": "echo $?"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`unittest` runner က `TestAuthGate` class ထဲမှ `test_*` methods ၃ ခုကို ရှာဖွေပြီး stub `can_deploy()` ကို ခေါ်ဆိုရာ `NotImplementedError` ဖြင့် fail ဖြစ်သည်။",
+        "whyMy": "Implementation မရေးမီ test fail ဖြစ်ကြောင်း မျက်မြင်အတည်ပြုခြင်း ('test the test') သည် test logic ကိုယ်တိုင် အမြဲ-pass နေသော bug မဟုတ်ကြောင်း သက်သေပြသည်။",
+        "evidence": "FAILED (errors=3)",
+        "verifyWith": "python3 -m unittest -v test_auth_gate.py"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Python interpreter က `exit_group(1)` ဖြင့် exit status `1` ကို parent shell သို့ ပြန်ပေးသည်။",
+        "whyMy": "Non-zero exit status သည် CI runner အား RED state ဖြစ်ကြောင်း တိကျစွာ အသိပေးသည်။",
+        "evidence": "exit code 1"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.tdd.green",
+    "command": "python3 -m unittest -v test_auth_gate.py && echo 'GREEN_PASS_EXIT=0'",
+    "sectionRef": "CI.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`cat <<'PY' > auth_gate.py` က sandbox directory `/var/tmp/lt_cicd_m04_build/auth_gate.py` တွင် minimal fail-closed allowlist logic ကို ရေးသားသည်။",
+        "whyMy": "TDD GREEN အဆင့်တွင် failing test များကို စိမ်းစေရန် အသေးငယ်ဆုံးနှင့် အရှင်းလင်းဆုံး production code ကိုသာ ရေးသားသည်။",
+        "evidence": "auth_gate.py written"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`unittest` runner က happy path (`deployer` in `staging`) နှင့် negative paths (`viewer` in `production`, `token_valid=False`) ၃ ခုလုံးကို double-entry assertion ဖြင့် စစ်ဆေးအောင်မြင်သည်။",
+        "whyMy": "Test (specification) နှင့် production code (implementation) နှစ်ဖက်လုံး assertion တွင် တိုက်ဆိုင်မှန်ကန်သွားပြီ။",
+        "evidence": "Ran 3 tests ... OK",
+        "verifyWith": "python3 -m unittest -v test_auth_gate.py"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`unittest` က exit code `0` ပြန်ပေးသဖြင့် `&&` short-circuit operator က `echo 'GREEN_PASS_EXIT=0'` ကို ဆက် run သည်။",
+        "whyMy": "`&&` သည် fail-closed chaining ဖြစ်ပြီး ရှေ့ command fail ဖြစ်လျှင် နောက်အဆင့် (ဥပမာ deploy) သို့ လုံးဝ မကူးစေပါ။",
+        "evidence": "GREEN_PASS_EXIT=0"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.tdd.di-refactor",
+    "command": "python3 -m unittest -v test_auth_gate.py && echo 'REFACTOR_DI_OK'",
+    "sectionRef": "CI.4",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`can_deploy(role, env, token_exp, now_fn=time.time)` သည် real system clock ကို hard-code မလုပ်ဘဲ callable parameter `now_fn` ကို inject လုပ်ခွင့်ပေးသည်။",
+        "whyMy": "Dependency Inversion သည် testability ကို မြှင့်တင်ပေးရုံသာမက business logic နှင့် infrastructure time dependency ကို cleanly ခွဲထုတ်ပေးသည်။",
+        "evidence": "now_fn=FIXED_NOW (1700000000.0)"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`test_expired_and_boundary_tokens_denied` က `token_exp == now` (exact expiry boundary) နှင့် `token_exp < now` နှစ်ခုလုံးကို `time.sleep()` မလိုဘဲ millisecond ပိုင်းအတွင်း စစ်ဆေးသည်။",
+        "whyMy": "Wall-clock flakiness ကို အမြစ်ဖြတ်ပြီး off-by-one bug (`<` vs `<=`) ကို တိကျစွာ ဖမ်းနိုင်စေသည်။",
+        "evidence": "REFACTOR_DI_OK",
+        "verifyWith": "python3 -m unittest -v test_auth_gate.py"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Refactored suite အားလုံး exit `0` ဖြင့် ပြီးဆုံးသဖြင့် regression မဝင်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "GREEN state ကို ထိန်းထားလျက် small safe steps ဖြင့် refactor လုပ်ခြင်းသည် TDD ၏ တတိယမဏ္ဍိုင်ဖြစ်သည်။",
+        "evidence": "EXIT=0"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.tdd.security-gate",
+    "command": "./ci_test_gate.sh && negative mutation verification",
+    "sectionRef": "CI.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`ci_test_gate.sh` သည် `set -euo pipefail` ဖြင့် run ပြီး source/test files ထဲတွင် `unittest.skip`, `TEST_BYPASS`, သို့မဟုတ် `|| true` ပါဝင်မှုကို အရင်စစ်ဆေးသည်။",
+        "whyMy": "Security tests များကို ယာယီကျော်ထားခြင်း သို့မဟုတ် fail-open wrapper ဖြင့် ဖုံးကွယ်ခြင်းကို CI policy gate ဖြင့် အလိုအလျောက် တားဆီးရန်ဖြစ်သည်။",
+        "evidence": "0 policy violations",
+        "verifyWith": "grep -rnE 'unittest\\.skip|TEST_BYPASS' /var/tmp/lt_cicd_m04_build"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`unittest` discovery က test အရေအတွက် `>= 1` တကယ် run ကြောင်း (`Ran [1-9][0-9]* tests`) အတည်ပြုပြီး malformed/spoofed role နှင့် invalid expiry negative security tests အားလုံး pass ဖြစ်သည်။",
+        "whyMy": "Silent 0-test pass trap ကို ပိတ်ဆို့ပြီး happy-path တစ်ခုတည်းမဟုတ်ဘဲ deny paths များကိုပါ အတည်ပြုသည်။",
+        "evidence": "Ran 6 tests ... OK"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Negative mutation verification တွင် `can_deploy` ကို always-True (fail-open bug) အဖြစ် ခေတ္တပြောင်းကြည့်ရာ negative security tests များက ချက်ချင်း fail ပြ၍ `NEGATIVE_MUTATION_BLOCKED=1` ကို သက်သေပြသည်။",
+        "whyMy": "Security test တစ်ခုသည် real authorization bug ဝင်လာချိန်တွင် တကယ်နီပြနိုင်ကြောင်း (non-tautological assertion) အတည်ပြုခြင်းဖြစ်သည်။",
+        "evidence": "NEGATIVE_MUTATION_BLOCKED=1"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.tdd.inc1-failclosed",
+    "command": "Verify fail-closed CI gate, unskipped security test & strict prod allowlist",
+    "sectionRef": "CI.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`grep` policy check က `ci_run.sh` ထဲမှ `|| true` နှင့် `test_security.py` ထဲမှ `@unittest.skip` ဖယ်ရှားပြီးဖြစ်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "`|| true` သည် exit code `1` ကို `0` သို့ ပြောင်းပစ်ပြီး `@unittest.skip` သည် failing auth regression test ကို လုံးဝမ run စေဘဲ silent green ဖြစ်စေသည်။",
+        "evidence": "No fail-open or skip directives found",
+        "verifyWith": "cat /var/tmp/lt_cicd_m04_inc1/ci_run.sh"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`ci_run.sh` (`set -euo pipefail`) က `test_security.py` ကို run ပြီး `policy.allow_prod_deploy()` သည် `{'admin', 'release-bot'}` allowlist မှလွဲ၍ `viewer`, `guest`, `None` အားလုံးကို `False` ပြန်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Denylist (`role != 'banned'`) အစား fail-closed allowlist သုံးမှသာ unknown သို့မဟုတ် low-privilege roles များ production deploy မလုပ်နိုင်မည်။",
+        "evidence": "INC1_FAIL_CLOSED_VERIFIED",
+        "verifyWith": "/var/tmp/lt_cicd_m04_inc1/ci_run.sh"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Verification command တစ်ခုလုံး exit code `0` ဖြင့် ပြီးဆုံးပြီး incident sandbox ကို cleanup လုပ်ရန် အသင့်ဖြစ်သည်။",
+        "whyMy": "End-state verification သည် fix ၃ ခုလုံး အတူတကွ အလုပ်လုပ်ကြောင်း သက်သေပြသည်။",
+        "evidence": "EXIT=0"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.tdd.inc2-deterministic",
+    "command": "Verify TEST_BYPASS removal, DI fake clock & 3x deterministic runs",
+    "sectionRef": "CI.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`grep` စစ်ဆေးချက်က `token_guard.py` နှင့် `test_token_guard.py` ဖိုင်နှစ်ခုလုံးတွင် `TEST_BYPASS` backdoor မရှိတော့ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Production code ထဲသို့ test-only auth bypass ထည့်ထားခြင်းသည် env-var injection သို့မဟုတ် config drift ကြောင့် authentication တစ်ခုလုံး ကျိုးပေါက်စေနိုင်သော critical vulnerability ဖြစ်သည်။",
+        "evidence": "TEST_BYPASS absent in both files"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`TEST_BYPASS=1` env var ကို တမင်ပေး၍ စမ်းသပ်သော်လည်း `is_token_active(1, now_fn=...)` က `False` သာ ပြန်ပေးပြီး expired token ကို ဆက်လက်ပိတ်ဆို့သည်။",
+        "whyMy": "Negative security verification ဖြင့် attacker က environment variable ထိုးသွင်းလျှင်ပင် bypass မရနိုင်ကြောင်း သက်သေပြသည်။",
+        "evidence": "TEST_BYPASS=1 ignored -> False"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`python3 -m unittest discover` ကို ၃ ကြိမ်ဆက်တိုက် run ရာ fake clock (`FAKE_NOW`) ကြောင့် အကြိမ်တိုင်း တူညီသော exit `0` ဖြင့် deterministic pass ဖြစ်သည်။",
+        "whyMy": "Dependency Inversion ဖြင့် wall-clock coupling ကို ဖယ်ရှားလိုက်သဖြင့် flaky timing failures များ အပြီးပျောက်ကွယ်သွားသည်။",
+        "evidence": "INC2_DETERMINISTIC_SECURE_OK",
+        "verifyWith": "python3 -m unittest discover -s /var/tmp/lt_cicd_m04_inc2 -v"
+      }
+    ]
+  }
+]
