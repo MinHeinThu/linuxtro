@@ -1,0 +1,296 @@
+[
+  {
+    "id": "LC.15A",
+    "titleMy": "Part 1 (Hands-On Build): Blue/Green Cutover, Progressive Canary Auto-Rollback, Release Notes & Keyless OIDC Security Gate",
+    "kind": "guided-build",
+    "scenarioMy": "Acceptance, Performance, Security နှင့် Data Migration stages (`CI.10`–`CI.14`) အားလုံး အောင်မြင်ပြီးသော Release Candidate (`v1.5.0`) အတွက် Production Release Pipeline ကို `/var/tmp/lt_cicd_m15_build` တွင် သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Loopback `127.0.0.1` Blue/Green atomic slot switcher + fail-closed `curl -sf` smoke check, (2) Feature Flag kill-switch နှင့် Progressive Canary Controller (`5% → 25% → 100%`) + automated rollback trigger, (3) Auto-generated `RELEASE_NOTES.md` နှင့် append-only `audit-trail.jsonl` authorisations, နှင့် (4) Keyless GitHub Actions OIDC (`id-token: write`), strictly scoped OIDC trust policy နှင့် 12-Factor telemetry redaction negative security tests ၃ ခု။",
+    "sectionRefs": [
+      "CI.15"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.15A.1",
+        "titleMy": "Step 1: Blue/Green Atomic Slot Switcher နှင့် Loopback Post-Deploy Smoke Check (`127.0.0.1:18151`) တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m15_build && mkdir -p /var/tmp/lt_cicd_m15_build/scripts /var/tmp/lt_cicd_m15_build/.github/workflows",
+        "command": "cd /var/tmp/lt_cicd_m15_build && cat <<'JSON' > release-state.json\n{\n  \"active_slot\": \"blue\",\n  \"blue\": {\"version\": \"v1.4.0\", \"digest\": \"sha256:1111111111111111111111111111111111111111111111111111111111111111\", \"weight\": 100},\n  \"green\": {\"version\": \"v1.4.0\", \"digest\": \"sha256:1111111111111111111111111111111111111111111111111111111111111111\", \"weight\": 0}\n}\nJSON\ncat <<'PY' > prod_service.py\nimport http.server, json, os, sys\n\nSLOT = os.environ['RELEASE_SLOT']\nVERSION = os.environ['RELEASE_VERSION']\nDIGEST = os.environ['RELEASE_DIGEST']\nPORT = int(os.environ.get('BIND_PORT', '18151'))\n\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        if self.path == '/health':\n            body = json.dumps({'status': 'ok', 'slot': SLOT, 'version': VERSION, 'digest': DIGEST}).encode()\n            self.send_response(200)\n            self.send_header('Content-Type', 'application/json')\n            self.send_header('X-Release-Slot', SLOT)\n            self.send_header('Content-Length', str(len(body)))\n            self.end_headers()\n            self.wfile.write(body)\n            print(json.dumps({'event': 'smoke_probe', 'slot': SLOT, 'version': VERSION, 'status_code': 200}), flush=True)\n        else:\n            self.send_response(404)\n            self.end_headers()\n    def log_message(self, *args):\n        pass\n\nhttp.server.HTTPServer(('127.0.0.1', PORT), Handler).serve_forever()\nPY\ncat <<'SH' > scripts/blue_green_switch.sh\n#!/usr/bin/env bash\nset -euo pipefail\nNEW_VER=\"${1:?Usage: blue_green_switch.sh <version> <sha256-digest>}\"\nNEW_DIGEST=\"${2:?Usage: blue_green_switch.sh <version> <sha256-digest>}\"\nPORT=\"${3:-18151}\"\n[[ \"$NEW_DIGEST\" == sha256:* ]] || { echo 'BLOCKED: immutable sha256 digest required' >&2; exit 1; }\nTARGET_SLOT=$(python3 -c \"import json; s=json.load(open('release-state.json')); print('green' if s['active_slot']=='blue' else 'blue')\")\nRELEASE_SLOT=\"$TARGET_SLOT\" RELEASE_VERSION=\"$NEW_VER\" RELEASE_DIGEST=\"$NEW_DIGEST\" BIND_PORT=\"$PORT\" python3 prod_service.py > smoke_stdout.jsonl &\nAPP_PID=$!\ntrap 'kill \"$APP_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\nRESP=$(curl -sf --max-time 5 -i \"http://127.0.0.1:${PORT}/health\")\necho \"$RESP\" | grep -qi \"X-Release-Slot: ${TARGET_SLOT}\"\necho \"$RESP\" | grep -q \"\\\"version\\\": \\\"${NEW_VER}\\\"\"\npython3 - \"$TARGET_SLOT\" \"$NEW_VER\" \"$NEW_DIGEST\" <<'PY'\nimport json, os, sys\ntarget, ver, dig = sys.argv[1:4]\nold = 'blue' if target == 'green' else 'green'\nstate = json.load(open('release-state.json'))\nstate[target] = {'version': ver, 'digest': dig, 'weight': 100}\nstate[old]['weight'] = 0\nstate['active_slot'] = target\nwith open('release-state.json.tmp', 'w') as f:\n    json.dump(state, f, indent=2)\nos.replace('release-state.json.tmp', 'release-state.json')\nprint(f'BLUE_GREEN_CUTOVER_OK active={target} standby={old} version={ver}')\nPY\nSH\nchmod +x scripts/blue_green_switch.sh\n./scripts/blue_green_switch.sh v1.5.0 sha256:2222222222222222222222222222222222222222222222222222222222222222 18151 && echo 'STEP1_BLUE_GREEN_SMOKE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`blue_green_switch.sh` သည် inactive `green` slot ပေါ်တွင် `v1.5.0` (`sha256:...`) ကို boot တင်၍ `curl -sf --max-time 5` smoke check အောင်မြင်ပြီးမှ `release-state.json` ကို atomically `green` သို့ cutover လုပ်ကာ `STEP1_BLUE_GREEN_SMOKE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "BLUE_GREEN_CUTOVER_OK active=green standby=blue version=v1.5.0",
+            "hintMy": "blue_green_switch.sh သည် smoke check pass ပြီးနောက် active_slot ကို green သို့ cutover လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_BLUE_GREEN_SMOKE_OK",
+            "hintMy": "release-state.json, prod_service.py နှင့် scripts/blue_green_switch.sh ကို ဖန်တီး run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:BLUE_GREEN_CUTOVER_OK active=green standby=blue version=v1.5.0;contains:STEP1_BLUE_GREEN_SMOKE_OK",
+          "failHintMy": "sha256: digest ဖြင့် green slot ကို 127.0.0.1:18151 ပေါ် boot တင်၍ curl -sf --max-time 5 smoke check အောင်မြင်ပြီး atomic os.replace ဖြင့် cutover ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Inactive Green slot ကို fail-closed smoke check + 12-Factor JSON stdout logging ဖြင့် စစ်ဆေးပြီးမှ atomic router cutover (blue → green, warm blue standby) အောင်မြင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.release.blue-green-smoke",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m15_build` ရှိ `release-state.json`, `smoke_stdout.jsonl`, နှင့် `scripts/blue_green_switch.sh` ကို Step 2 (Feature Flag Kill-Switch & Progressive Canary Auto-Rollback) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 + curl loopback sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.15A.2",
+        "titleMy": "Step 2: Feature Flag Kill-Switch နှင့် Progressive Canary Controller (`5% → 25% → 100%`) + Automated Rollback တည်ဆောက်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m15_build && cat <<'JSON' > flags.json\n{\n  \"checkout_v2\": {\n    \"enabled\": true,\n    \"rollout_pct\": 5\n  }\n}\nJSON\ncat <<'JSON' > telemetry_healthy.json\n[\n  {\"step_pct\": 5, \"error_rate_pct\": 0.1, \"p95_latency_ms\": 135},\n  {\"step_pct\": 25, \"error_rate_pct\": 0.3, \"p95_latency_ms\": 162},\n  {\"step_pct\": 100, \"error_rate_pct\": 0.2, \"p95_latency_ms\": 155}\n]\nJSON\ncat <<'JSON' > telemetry_spike.json\n[\n  {\"step_pct\": 5, \"error_rate_pct\": 0.2, \"p95_latency_ms\": 145},\n  {\"step_pct\": 25, \"error_rate_pct\": 4.6, \"p95_latency_ms\": 780}\n]\nJSON\ncat <<'PY' > scripts/canary_rollout.py\nimport json, os, sys\n\nMAX_ERR_PCT = 1.0\nMAX_P95_MS = 250.0\n\ndef atomic_write(path: str, data: dict) -> None:\n    tmp = f'{path}.tmp'\n    with open(tmp, 'w') as f:\n        json.dump(data, f, indent=2)\n    os.replace(tmp, path)\n\nwindows = json.load(open(sys.argv[1]))\nflags = json.load(open('flags.json'))\nfor w in windows:\n    pct, err, p95 = int(w['step_pct']), float(w['error_rate_pct']), float(w['p95_latency_ms'])\n    if err > MAX_ERR_PCT or p95 > MAX_P95_MS:\n        flags['checkout_v2']['enabled'] = False\n        flags['checkout_v2']['rollout_pct'] = 0\n        atomic_write('flags.json', flags)\n        print(f'AUTO_ROLLBACK_EXECUTED at={pct}% err={err}% p95={p95}ms flag_enabled=False')\n        sys.exit(2)\n    flags['checkout_v2']['enabled'] = True\n    flags['checkout_v2']['rollout_pct'] = pct\n    atomic_write('flags.json', flags)\n    print(f'CANARY_PROMOTED pct={pct}% err={err}% p95={p95}ms')\nprint('CANARY_FULL_RELEASE_OK pct=100%')\nPY\npython3 scripts/canary_rollout.py telemetry_healthy.json\npython3 scripts/canary_rollout.py telemetry_spike.json || RC=$?\ntest \"${RC:-0}\" -eq 2\npython3 -c \"import json; f=json.load(open('flags.json'))['checkout_v2']; assert f['enabled'] is False and f['rollout_pct'] == 0; print('KILL_SWITCH_VERIFIED_OFF')\"\necho 'STEP2_CANARY_ROLLBACK_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`canary_rollout.py` သည် healthy metrics တွင် `5% → 25% → 100%` promote လုပ်ပြီး error spike (`4.6%`, `p95=780ms`) တွေ့သောအခါ exit code `2` ဖြင့် auto-rollback လုပ်ကာ `flags.json` kill-switch ကို `enabled: false, rollout_pct: 0` ပိတ်ချပြီး `STEP2_CANARY_ROLLBACK_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CANARY_FULL_RELEASE_OK pct=100%",
+            "hintMy": "telemetry_healthy.json တွင် 5% -> 25% -> 100% promote ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "AUTO_ROLLBACK_EXECUTED at=25%",
+            "hintMy": "telemetry_spike.json ၏ 25% window တွင် error/latency breach ဖြစ်၍ auto-rollback trigger ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "KILL_SWITCH_VERIFIED_OFF",
+            "hintMy": "Rollback ပြီးနောက် flags.json တွင် enabled=false နှင့် rollout_pct=0 ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP2_CANARY_ROLLBACK_OK",
+            "hintMy": "Healthy promotion နှင့် spike auto-rollback နှစ်ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CANARY_FULL_RELEASE_OK pct=100%;contains:AUTO_ROLLBACK_EXECUTED at=25%;contains:KILL_SWITCH_VERIFIED_OFF;contains:STEP2_CANARY_ROLLBACK_OK",
+          "failHintMy": "MAX_ERR_PCT=1.0 နှင့် MAX_P95_MS=250.0 ကျော်လျှင် flags.json ကို enabled=False, rollout_pct=0 ပြောင်းပြီး exit(2) ပြန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Progressive Canary 5%→25%→100% promotion နှင့် SLO breach ဖြစ်လျှင် Automated Rollback + Feature Flag Kill-Switch ချက်ချင်းပိတ်ချပုံကို အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.release.canary-killswitch",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`release-state.json`, `flags.json`, နှင့် `scripts/canary_rollout.py` ကို Step 3 (Auto-Generated Release Notes & Pipeline Audit Ledger) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 canary controller sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.15A.3",
+        "titleMy": "Step 3: Auto-Generated Release Notes (`RELEASE_NOTES.md`) နှင့် Pipeline Audit Authorisations (`audit-trail.jsonl`) တည်ဆောက်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m15_build && cat <<'JSON' > release-input.json\n{\n  \"version\": \"v1.5.0\",\n  \"commit_sha\": \"7c9e6679742540de944be07fc1f90ae7\",\n  \"actor\": \"dev-alice\",\n  \"approver\": \"sre-lead\",\n  \"commits\": [\n    \"feat(checkout): add idempotency key for safe retries\",\n    \"security(oidc): enforce strict environment:production trust policy\",\n    \"fix(telemetry): emit structured JSON logs to stdout\"\n  ]\n}\nJSON\ncat <<'PY' > scripts/generate_release_notes.py\nimport json, sys\nfrom datetime import datetime, timezone\n\nmeta = json.load(open('release-input.json'))\nstate = json.load(open('release-state.json'))\nactive = state['active_slot']\ndigest = state[active]['digest']\nif meta['actor'] == meta['approver']:\n    sys.exit('BLOCKED: actor and approver must be distinct (Separation of Duties)')\nif not digest.startswith('sha256:'):\n    sys.exit('BLOCKED: missing immutable sha256 digest')\n\nlines = [\n    f\"# Release {meta['version']}\",\n    f\"- Active Slot: `{active}`\",\n    f\"- Commit: `{meta['commit_sha'][:12]}`\",\n    f\"- Artifact Digest: `{digest}`\",\n    f\"- Authorised By: `{meta['approver']}` (triggered by `{meta['actor']}`)\",\n    '',\n    '## Changes',\n] + [f\"- {c}\" for c in meta['commits']]\nopen('RELEASE_NOTES.md', 'w').write('\\n'.join(lines) + '\\n')\n\naudit = {\n    'timestamp_utc': datetime.now(timezone.utc).isoformat(),\n    'version': meta['version'],\n    'active_slot': active,\n    'artifact_digest': digest,\n    'actor': meta['actor'],\n    'approver': meta['approver'],\n    'status': 'RELEASED',\n}\nwith open('audit-trail.jsonl', 'a') as f:\n    f.write(json.dumps(audit) + '\\n')\nprint(f\"RELEASE_NOTES_AND_AUDIT_OK version={meta['version']} approver={meta['approver']}\")\nPY\npython3 scripts/generate_release_notes.py\ngrep -q 'sha256:22222222' RELEASE_NOTES.md\ngrep -q '\"approver\": \"sre-lead\"' audit-trail.jsonl\necho 'STEP3_RELEASE_AUDIT_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`generate_release_notes.py` သည် Step 1 မှ `release-state.json` ၏ active immutable digest နှင့် distinct actor/approver ကို စစ်ဆေး၍ `RELEASE_NOTES.md` နှင့် `audit-trail.jsonl` ထုတ်ပေးပြီး `STEP3_RELEASE_AUDIT_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "RELEASE_NOTES_AND_AUDIT_OK version=v1.5.0 approver=sre-lead",
+            "hintMy": "generate_release_notes.py သည် RELEASE_NOTES.md နှင့် audit-trail.jsonl ကို ထုတ်ပေးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP3_RELEASE_AUDIT_OK",
+            "hintMy": "RELEASE_NOTES.md ထဲတွင် sha256 digest နှင့် audit-trail.jsonl ထဲတွင် approver မှတ်တမ်းပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:RELEASE_NOTES_AND_AUDIT_OK;contains:STEP3_RELEASE_AUDIT_OK",
+          "failHintMy": "release-state.json မှ green active slot digest ကို ဖတ်၍ RELEASE_NOTES.md နှင့် audit-trail.jsonl ထုတ်ပေးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Dave Farley Ch 15.4 ၏ Auto-Generated Release Notes နှင့် Pipeline Audit Authorisations မှတ်တမ်းတင်စနစ်ကို အလိုအလျောက် တည်ဆောက်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.release.notes-audit",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`release-state.json`, `smoke_stdout.jsonl`, နှင့် `audit-trail.jsonl` ကို Step 4 (Keyless OIDC Security Hardening & Negative Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 release automation sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.15A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Keyless GitHub OIDC Workflow (`id-token: write`), Scoped Trust Policy & Telemetry Scrubber Negative Tests ၃ ခုဖြင့် သက်သေပြပါ",
+        "command": "cd /var/tmp/lt_cicd_m15_build && cat <<'YAML' > .github/workflows/deploy-prod.yml\nname: Deploy Production (Keyless OIDC)\non:\n  workflow_dispatch:\n    inputs:\n      image_digest:\n        required: true\n        type: string\npermissions:\n  contents: read\njobs:\n  deploy:\n    runs-on: ubuntu-24.04\n    environment:\n      name: production\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d4db1c3492c\n        with:\n          role-to-assume: arn:aws:iam::123456789012:role/github-prod-deployer\n          role-session-duration: 900\n          aws-region: ap-southeast-1\n      - name: Run Canary Release\n        env:\n          IMAGE_DIGEST: ${{ inputs.image_digest }}\n        run: ./scripts/blue_green_switch.sh v1.5.0 \"$IMAGE_DIGEST\"\nYAML\ncat <<'JSON' > oidc-trust-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Federated\": \"arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com\"\n      },\n      \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"token.actions.githubusercontent.com:aud\": \"sts.amazonaws.com\",\n          \"token.actions.githubusercontent.com:sub\": \"repo:acme/payments:environment:production\"\n        }\n      }\n    }\n  ]\n}\nJSON\ncat <<'PY' > scripts/release_security_gate.py\nimport json, re, sys\n\nSECRET_RE = re.compile(r'(AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AKIA[0-9A-Z]{16}|sk_live_[A-Za-z0-9]+|Bearer\\s+[A-Za-z0-9_.-]+)')\n\ndef check_workflow(wf_text: str) -> None:\n    if 'write-all' in wf_text:\n        raise ValueError('permissions: write-all is forbidden')\n    if SECRET_RE.search(wf_text):\n        raise ValueError('static cloud keys forbidden; use OIDC id-token: write')\n    if 'id-token: write' not in wf_text or 'name: production' not in wf_text:\n        raise ValueError('missing OIDC id-token: write or environment: production')\n    uses_lines = [l.strip() for l in wf_text.splitlines() if 'uses:' in l]\n    if not uses_lines or not all(re.search(r'@[0-9a-f]{40}$', l) for l in uses_lines):\n        raise ValueError('all actions must be 40-char SHA pinned')\n\ndef check_oidc_policy(policy: dict, token_sub: str) -> None:\n    cond = policy['Statement'][0]['Condition'].get('StringEquals', {})\n    pol_sub = cond.get('token.actions.githubusercontent.com:sub', '')\n    pol_aud = cond.get('token.actions.githubusercontent.com:aud', '')\n    if '*' in pol_sub or not pol_sub.endswith(':environment:production'):\n        raise ValueError('OIDC sub must pin exact :environment:production with zero wildcards')\n    if pol_aud != 'sts.amazonaws.com':\n        raise ValueError('OIDC aud must equal sts.amazonaws.com')\n    if token_sub != pol_sub:\n        raise ValueError('OIDC token subject does not match production environment policy')\n\ndef check_telemetry_logs(jsonl_text: str) -> None:\n    for line in jsonl_text.splitlines():\n        if not line.strip():\n            continue\n        rec = json.loads(line)\n        if SECRET_RE.search(line) or any(k in rec for k in ('db_password', 'secret_key')):\n            raise ValueError('unredacted secret/credential detected in 12-Factor stdout JSON log')\n\nif __name__ == '__main__':\n    mode = sys.argv[1]\n    if mode == 'workflow':\n        check_workflow(open(sys.argv[2]).read())\n        print('WORKFLOW_OIDC_PASS')\n    elif mode == 'oidc':\n        check_oidc_policy(json.load(open(sys.argv[2])), sys.argv[3])\n        print('OIDC_TRUST_PASS')\n    elif mode == 'logs':\n        check_telemetry_logs(open(sys.argv[2]).read())\n        print('TELEMETRY_LOG_CLEAN')\nPY\npython3 scripts/release_security_gate.py workflow .github/workflows/deploy-prod.yml\npython3 scripts/release_security_gate.py oidc oidc-trust-policy.json repo:acme/payments:environment:production\npython3 scripts/release_security_gate.py logs smoke_stdout.jsonl\nprintf 'env:\\n  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE\\n' > bad_wf.yml\npython3 scripts/release_security_gate.py workflow bad_wf.yml 2>/dev/null || echo 'NEG_STATIC_AWS_KEY_BLOCKED=1'\npython3 scripts/release_security_gate.py oidc oidc-trust-policy.json repo:acme/payments:ref:refs/heads/feat/pr-99 2>/dev/null || echo 'NEG_WILDCARD_OIDC_SUB_BLOCKED=1'\necho '{\"event\":\"req\",\"authorization\":\"Bearer sk_live_998877\"}' > bad_log.jsonl\npython3 scripts/release_security_gate.py logs bad_log.jsonl 2>/dev/null || echo 'NEG_LOG_SECRET_LEAK_BLOCKED=1'\nrm -f bad_wf.yml bad_log.jsonl\necho 'STEP4_OIDC_SECURITY_HARDENING_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened OIDC workflow, scoped trust policy, နှင့် clean JSON telemetry logs ၃ ခုလုံး pass ဖြစ်ပြီး Static AWS Key, Feature-branch OIDC claim, နှင့် Bearer secret log leak negative tests ၃ ခုလုံး fail-closed block ဖြစ်ကာ `STEP4_OIDC_SECURITY_HARDENING_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG_STATIC_AWS_KEY_BLOCKED=1",
+            "hintMy": "Static AWS_ACCESS_KEY_ID ပါသော workflow ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_WILDCARD_OIDC_SUB_BLOCKED=1",
+            "hintMy": "Feature branch OIDC subject claim ကို production trust policy က reject လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_LOG_SECRET_LEAK_BLOCKED=1",
+            "hintMy": "Bearer token / secret ပါသော stdout telemetry log ကို reject လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_OIDC_SECURITY_HARDENING_OK",
+            "hintMy": "Positive security checks ၃ ခုနှင့် Negative tests ၃ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEG_STATIC_AWS_KEY_BLOCKED=1;contains:NEG_WILDCARD_OIDC_SUB_BLOCKED=1;contains:NEG_LOG_SECRET_LEAK_BLOCKED=1;contains:STEP4_OIDC_SECURITY_HARDENING_OK",
+          "failHintMy": "release_security_gate.py ဖြင့် workflow/oidc/logs positive checks နှင့် negative tests ၃ ခုလုံး run ၍ =1 markers ထွက်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Keyless GitHub OIDC (`id-token: write` + exact `:environment:production` trust policy), 40-char SHA pinning နှင့် zero-secret 12-Factor JSON telemetry ၃ ခုလုံး negative security tests ဖြင့် သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.release.oidc-security-gate",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m15_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 OIDC/telemetry security sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.15B",
+    "titleMy": "Part 2 (Incident Ticket #1 — SEV-1 Outage): Broken Canary Auto-Rollback, Fail-Open Smoke Check & Stuck Kill-Switch Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Production Outage): Checkout service ၏ release sandbox `/var/tmp/lt_cicd_m15_inc1` တွင် `v2.1.0` canary rollout လုပ်စဉ် 5xx errors 6.8% တက်သွားသော်လည်း outage ဖြစ်သွားခဲ့သည် — root cause ၃ ခု တွေ့ရှိထားသည် — (1) `smoke_check.sh` သည် `curl -s \"$URL\" || true` သုံးထား၍ HTTP `503 Service Unavailable` ဖြစ်နေသည့်တိုင် exit `0` ဖြင့် fail-open ဖြစ်နေခြင်း၊ (2) `canary_controller.py` သည် `error_rate_pct > 1.0` သို့မဟုတ် `p95_latency_ms > 250` ဖြစ်နေသော်လည်း rollback မလုပ်ဘဲ `100%` သို့ မျက်စိမှိတ် promote လုပ်နေခြင်း၊ (3) `flags.json` ၏ `new_checkout_v2` kill-switch သည် rollback ဖြစ်ချိန်တွင် `enabled: false, rollout_pct: 0` သို့ အလိုအလျောက် မပိတ်ချခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် true end-state ကို အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.15"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.15B.1",
+        "titleMy": "Multi-Fault Incident Fix: Fail-Closed `smoke_check.sh` (`curl -sf`), SLO-Gated `canary_controller.py` နှင့် Kill-Switch Rollback ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m15_inc1 && mkdir -p /var/tmp/lt_cicd_m15_inc1 && cd /var/tmp/lt_cicd_m15_inc1 && cat <<'SH' > smoke_check.sh\n#!/usr/bin/env bash\n# FAULT 1: missing -f (--fail) and has || true -> silently passes on HTTP 503!\nURL=\"${1:?missing url}\"\ncurl -s \"$URL\" >/dev/null || true\necho \"SMOKE_OK\"\nSH\nchmod +x smoke_check.sh\ncat <<'JSON' > flags.json\n{\n  \"new_checkout_v2\": {\n    \"enabled\": true,\n    \"rollout_pct\": 100\n  }\n}\nJSON\ncat <<'JSON' > spike_metrics.json\n{\"step_pct\": 25, \"error_rate_pct\": 6.8, \"p95_latency_ms\": 890}\nJSON\ncat <<'JSON' > healthy_metrics.json\n{\"step_pct\": 100, \"error_rate_pct\": 0.2, \"p95_latency_ms\": 130}\nJSON\ncat <<'PY' > canary_controller.py\nimport json, sys\n# FAULT 2 & 3: ignores error_rate_pct & p95_latency_ms, promotes blindly, never disables flags.json!\nprint('PROMOTED_TO_100')\nsys.exit(0)\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m15_inc1\ncat <<'SH' > smoke_check.sh\n#!/usr/bin/env bash\nset -euo pipefail\nURL=\"${1:?Usage: smoke_check.sh <url>}\"\ncurl -sf --max-time 5 \"$URL\" >/dev/null\necho \"SMOKE_PASS url=${URL}\"\nSH\nchmod +x smoke_check.sh\ncat <<'PY' > canary_controller.py\nimport json, os, sys\n\nMAX_ERR = 1.0\nMAX_P95 = 250.0\nm = json.load(open(sys.argv[1]))\nflags = json.load(open('flags.json'))\n\ndef save_flags(data: dict) -> None:\n    with open('flags.json.tmp', 'w') as f:\n        json.dump(data, f, indent=2)\n    os.replace('flags.json.tmp', 'flags.json')\n\nif float(m['error_rate_pct']) > MAX_ERR or float(m['p95_latency_ms']) > MAX_P95:\n    flags['new_checkout_v2']['enabled'] = False\n    flags['new_checkout_v2']['rollout_pct'] = 0\n    save_flags(flags)\n    print('AUTO_ROLLBACK_TRIGGERED')\n    sys.exit(2)\n\nflags['new_checkout_v2']['enabled'] = True\nflags['new_checkout_v2']['rollout_pct'] = int(m['step_pct'])\nsave_flags(flags)\nprint(f\"CANARY_PROMOTED pct={m['step_pct']}\")\nPY\npython3 - <<'PY' &\nimport http.server\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        code = 200 if self.path == '/ok' else 503\n        self.send_response(code); self.end_headers(); self.wfile.write(b'status')\n    def log_message(self, *a): pass\nhttp.server.HTTPServer(('127.0.0.1', 18152), H).serve_forever()\nPY\nSRV_PID=$!\ntrap 'kill \"$SRV_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\n! ./smoke_check.sh http://127.0.0.1:18152/fail >/dev/null 2>&1\n./smoke_check.sh http://127.0.0.1:18152/ok | grep -q 'SMOKE_PASS'\npython3 canary_controller.py healthy_metrics.json | grep -q 'CANARY_PROMOTED pct=100'\n! python3 canary_controller.py spike_metrics.json >/dev/null 2>&1\npython3 -c \"import json; f=json.load(open('flags.json'))['new_checkout_v2']; assert f['enabled'] is False and f['rollout_pct'] == 0\"\necho 'INC1_CANARY_ROLLBACK_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m15_inc1\npython3 - <<'PY' &\nimport http.server\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        code = 200 if self.path == '/ok' else 503\n        self.send_response(code); self.end_headers(); self.wfile.write(b'status')\n    def log_message(self, *a): pass\nhttp.server.HTTPServer(('127.0.0.1', 18152), H).serve_forever()\nPY\nSRV_PID=$!\ntrap 'kill \"$SRV_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\n! ./smoke_check.sh http://127.0.0.1:18152/fail >/dev/null 2>&1\n./smoke_check.sh http://127.0.0.1:18152/ok | grep -q 'SMOKE_PASS'\npython3 canary_controller.py healthy_metrics.json | grep -q 'CANARY_PROMOTED pct=100'\n! python3 canary_controller.py spike_metrics.json >/dev/null 2>&1\npython3 -c \"import json; f=json.load(open('flags.json'))['new_checkout_v2']; assert f['enabled'] is False and f['rollout_pct'] == 0\"\necho 'INC1_CANARY_ROLLBACK_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`smoke_check.sh` က HTTP 503 ကို non-zero ဖြင့် ပယ်ချပြီး HTTP 200 ကို pass ပေးကာ၊ `canary_controller.py` က `spike_metrics.json` တွင် rollback လုပ်၍ `flags.json` kill-switch ကို `enabled: false, rollout_pct: 0` ပိတ်ချမှ `INC1_CANARY_ROLLBACK_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_CANARY_ROLLBACK_OK",
+            "hintMy": "Fault ၃ ခုလုံး (fail-closed smoke_check.sh, SLO-gated canary_controller.py, kill-switch rollback in flags.json) ပြင်ဆင်ပြီး verifyCommand run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_CANARY_ROLLBACK_OK",
+          "failHintMy": "smoke_check.sh တွင် curl -sf --max-time 5 သုံး၍ || true ဖယ်ပါ၊ canary_controller.py တွင် error_rate_pct > 1.0 သို့မဟုတ် p95_latency_ms > 250 ဖြစ်လျှင် flags.json kill-switch ပိတ်ပြီး non-zero exit ပြန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးပြီ။ Fail-closed smoke check, automated canary rollback နှင့် feature flag kill-switch ၃ ခုလုံး end-state verification အောင်မြင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.release.inc1-canary-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m15_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 + curl loopback sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.15C",
+    "titleMy": "Part 2 (Incident Ticket #2 — Security Audit): Static AWS Deploy Keys, Wildcard OIDC Trust Policy & Secret-Leaking Telemetry Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Security Audit): Production release repository sandbox `/var/tmp/lt_cicd_m15_inc2` တွင် critical security findings ၃ ခု တွေ့ရှိထားသည် — (1) `.github/workflows/prod-deploy.yml` သည် long-lived static `secrets.AWS_ACCESS_KEY_ID`/`secrets.AWS_SECRET_ACCESS_KEY`, `permissions: write-all`, mutable `actions/checkout@v4`, နှင့် mutable `payments:latest` tag သုံးနေခြင်း၊ (2) `oidc-trust-policy.json` တွင် `token.actions.githubusercontent.com:sub: repo:acme/payments:*` wildcard ပါနေ၍ မည်သည့် branch/PR မဆို prod IAM role assume လုပ်နိုင်နေခြင်း၊ (3) `telemetry_logger.py` သည် `authorization` (`Bearer ...`) နှင့် `db_password` ကို redact မလုပ်ဘဲ `stdout` JSON log ထဲ တိုက်ရိုက်ထုတ်နေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.15"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.15C.1",
+        "titleMy": "Multi-Fault Security Fix: Keyless OIDC `prod-deploy.yml`, Exact-Environment `oidc-trust-policy.json` နှင့် Redacting `telemetry_logger.py` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m15_inc2 && mkdir -p /var/tmp/lt_cicd_m15_inc2/.github/workflows && cd /var/tmp/lt_cicd_m15_inc2 && cat <<'YAML' > .github/workflows/prod-deploy.yml\nname: Insecure Prod Deploy\non:\n  workflow_dispatch:\npermissions: write-all\njobs:\n  deploy:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v4\n      - name: Deploy with static AWS keys and latest tag\n        env:\n          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}\n          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}\n        run: echo \"deploying payments:latest\"\nYAML\ncat <<'JSON' > oidc-trust-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Federated\": \"arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com\"\n      },\n      \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n      \"Condition\": {\n        \"StringLike\": {\n          \"token.actions.githubusercontent.com:sub\": \"repo:acme/payments:*\"\n        }\n      }\n    }\n  ]\n}\nJSON\ncat <<'PY' > telemetry_logger.py\nimport json\n\ndef emit_log(event: dict) -> str:\n    # FAULT 3: leaks raw authorization & db_password into stdout JSON!\n    return json.dumps(event)\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m15_inc2\ncat <<'YAML' > .github/workflows/prod-deploy.yml\nname: Hardened Production OIDC Deploy\non:\n  workflow_dispatch:\n    inputs:\n      image_digest:\n        required: true\n        type: string\npermissions:\n  contents: read\njobs:\n  deploy:\n    runs-on: ubuntu-24.04\n    environment:\n      name: production\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d4db1c3492c\n        with:\n          role-to-assume: arn:aws:iam::123456789012:role/github-prod-deployer\n          role-session-duration: 900\n          aws-region: ap-southeast-1\n      - name: Deploy immutable digest\n        env:\n          IMAGE_DIGEST: ${{ inputs.image_digest }}\n        run: echo \"deploying payments@${IMAGE_DIGEST}\"\nYAML\ncat <<'JSON' > oidc-trust-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": {\n        \"Federated\": \"arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com\"\n      },\n      \"Action\": \"sts:AssumeRoleWithWebIdentity\",\n      \"Condition\": {\n        \"StringEquals\": {\n          \"token.actions.githubusercontent.com:aud\": \"sts.amazonaws.com\",\n          \"token.actions.githubusercontent.com:sub\": \"repo:acme/payments:environment:production\"\n        }\n      }\n    }\n  ]\n}\nJSON\ncat <<'PY' > telemetry_logger.py\nimport json, re\n\nSENSITIVE_KEYS = {'authorization', 'db_password', 'password', 'secret', 'api_key', 'token'}\nSECRET_RE = re.compile(r'(Bearer\\s+\\S+|sk_live_[A-Za-z0-9]+|AKIA[0-9A-Z]{16})')\n\ndef emit_log(event: dict) -> str:\n    clean = {}\n    for k, v in event.items():\n        if k.lower() in SENSITIVE_KEYS:\n            clean[k] = '[REDACTED]'\n        elif isinstance(v, str) and SECRET_RE.search(v):\n            clean[k] = '[REDACTED]'\n        else:\n            clean[k] = v\n    return json.dumps(clean)\nPY\npython3 - <<'PY'\nimport json, re\nfrom telemetry_logger import emit_log\n\nwf = open('.github/workflows/prod-deploy.yml').read()\nassert 'write-all' not in wf\nassert 'AWS_ACCESS_KEY_ID' not in wf and 'AWS_SECRET_ACCESS_KEY' not in wf\nassert ':latest' not in wf\nassert 'id-token: write' in wf and 'name: production' in wf\nuses = [l.strip() for l in wf.splitlines() if 'uses:' in l]\nassert len(uses) >= 2 and all(re.search(r'@[0-9a-f]{40}$', l) for l in uses)\n\npol = json.load(open('oidc-trust-policy.json'))\ncond = pol['Statement'][0]['Condition']\nassert 'StringLike' not in cond and 'StringEquals' in cond\neq = cond['StringEquals']\nassert eq.get('token.actions.githubusercontent.com:aud') == 'sts.amazonaws.com'\nassert eq.get('token.actions.githubusercontent.com:sub') == 'repo:acme/payments:environment:production'\nassert '*' not in json.dumps(eq)\n\nline = emit_log({'release_version': 'v1.5.0', 'slot': 'green', 'status_code': 200, 'latency_ms': 42, 'authorization': 'Bearer sk_live_topsecret', 'db_password': 'ProdPassword!'})\nrec = json.loads(line)\nassert rec['release_version'] == 'v1.5.0' and rec['status_code'] == 200\nassert 'sk_live_topsecret' not in line and 'ProdPassword!' not in line\nassert rec['authorization'] == '[REDACTED]' and rec['db_password'] == '[REDACTED]'\nprint('INC2_OIDC_TELEMETRY_HARDENED_OK')\nPY",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m15_inc2\npython3 - <<'PY'\nimport json, re\nfrom telemetry_logger import emit_log\n\nwf = open('.github/workflows/prod-deploy.yml').read()\nassert 'write-all' not in wf\nassert 'AWS_ACCESS_KEY_ID' not in wf and 'AWS_SECRET_ACCESS_KEY' not in wf\nassert ':latest' not in wf\nassert 'id-token: write' in wf and 'name: production' in wf\nuses = [l.strip() for l in wf.splitlines() if 'uses:' in l]\nassert len(uses) >= 2 and all(re.search(r'@[0-9a-f]{40}$', l) for l in uses)\n\npol = json.load(open('oidc-trust-policy.json'))\ncond = pol['Statement'][0]['Condition']\nassert 'StringLike' not in cond and 'StringEquals' in cond\neq = cond['StringEquals']\nassert eq.get('token.actions.githubusercontent.com:aud') == 'sts.amazonaws.com'\nassert eq.get('token.actions.githubusercontent.com:sub') == 'repo:acme/payments:environment:production'\nassert '*' not in json.dumps(eq)\n\nline = emit_log({'release_version': 'v1.5.0', 'slot': 'green', 'status_code': 200, 'latency_ms': 42, 'authorization': 'Bearer sk_live_topsecret', 'db_password': 'ProdPassword!'})\nrec = json.loads(line)\nassert rec['release_version'] == 'v1.5.0' and rec['status_code'] == 200\nassert 'sk_live_topsecret' not in line and 'ProdPassword!' not in line\nassert rec['authorization'] == '[REDACTED]' and rec['db_password'] == '[REDACTED]'\nprint('INC2_OIDC_TELEMETRY_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`prod-deploy.yml` တွင် static AWS keys/write-all/@v4/:latest ဖယ်ရှား၍ OIDC + 40-char SHA pins ပြောင်းပြီး၊ `oidc-trust-policy.json` ကို exact `StringEquals` `:environment:production` သတ်မှတ်ကာ `telemetry_logger.py` က secrets redact လုပ်မှ `INC2_OIDC_TELEMETRY_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_OIDC_TELEMETRY_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (keyless OIDC workflow, exact StringEquals trust policy, secret-redacting telemetry_logger.py) ပြင်ဆင်ပြီး verifyCommand run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_OIDC_TELEMETRY_HARDENED_OK",
+          "failHintMy": "prod-deploy.yml မှ static AWS keys/write-all/:latest/mutable tags ဖယ်ပြီး OIDC + SHA pin ထည့်ပါ၊ oidc-trust-policy.json တွင် StringEquals + exact :environment:production + aud: sts.amazonaws.com သုံးပါ၊ telemetry_logger.py တွင် sensitive keys redact လုပ်ပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးပြီ။ Static AWS deploy keys, wildcard OIDC trust policy နှင့် secret-leaking telemetry logs ၃ ခုလုံး အပြီးသတ် Harden လုပ်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.release.inc2-oidc-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m15_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 OIDC/telemetry security sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

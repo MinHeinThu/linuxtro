@@ -16,6 +16,10 @@ const CicdCh08 = lazy(() => import("./cicd-book/m08/content.mdx"));
 const CicdCh09 = lazy(() => import("./cicd-book/m09/content.mdx"));
 const CicdCh10 = lazy(() => import("./cicd-book/m10/content.mdx"));
 const CicdCh11 = lazy(() => import("./cicd-book/m11/content.mdx"));
+const CicdCh12 = lazy(() => import("./cicd-book/m12/content.mdx"));
+const CicdCh13 = lazy(() => import("./cicd-book/m13/content.mdx"));
+const CicdCh14 = lazy(() => import("./cicd-book/m14/content.mdx"));
+const CicdCh15 = lazy(() => import("./cicd-book/m15/content.mdx"));
 
 import m01Meta from "./cicd-book/m01/meta.json";
 import m02Meta from "./cicd-book/m02/meta.json";
@@ -28,6 +32,10 @@ import m08Meta from "./cicd-book/m08/meta.json";
 import m09Meta from "./cicd-book/m09/meta.json";
 import m10Meta from "./cicd-book/m10/meta.json";
 import m11Meta from "./cicd-book/m11/meta.json";
+import m12Meta from "./cicd-book/m12/meta.json";
+import m13Meta from "./cicd-book/m13/meta.json";
+import m14Meta from "./cicd-book/m14/meta.json";
+import m15Meta from "./cicd-book/m15/meta.json";
 
 import m01Labs from "./cicd-book/m01/labs.json";
 import m02Labs from "./cicd-book/m02/labs.json";
@@ -40,6 +48,10 @@ import m08Labs from "./cicd-book/m08/labs.json";
 import m09Labs from "./cicd-book/m09/labs.json";
 import m10Labs from "./cicd-book/m10/labs.json";
 import m11Labs from "./cicd-book/m11/labs.json";
+import m12Labs from "./cicd-book/m12/labs.json";
+import m13Labs from "./cicd-book/m13/labs.json";
+import m14Labs from "./cicd-book/m14/labs.json";
+import m15Labs from "./cicd-book/m15/labs.json";
 
 import m01Quiz from "./cicd-book/m01/quiz.json";
 import m02Quiz from "./cicd-book/m02/quiz.json";
@@ -52,6 +64,10 @@ import m08Quiz from "./cicd-book/m08/quiz.json";
 import m09Quiz from "./cicd-book/m09/quiz.json";
 import m10Quiz from "./cicd-book/m10/quiz.json";
 import m11Quiz from "./cicd-book/m11/quiz.json";
+import m12Quiz from "./cicd-book/m12/quiz.json";
+import m13Quiz from "./cicd-book/m13/quiz.json";
+import m14Quiz from "./cicd-book/m14/quiz.json";
+import m15Quiz from "./cicd-book/m15/quiz.json";
 
 import m01Traces from "./cicd-book/m01/traces.json";
 import m02Traces from "./cicd-book/m02/traces.json";
@@ -64,6 +80,10 @@ import m08Traces from "./cicd-book/m08/traces.json";
 import m09Traces from "./cicd-book/m09/traces.json";
 import m10Traces from "./cicd-book/m10/traces.json";
 import m11Traces from "./cicd-book/m11/traces.json";
+import m12Traces from "./cicd-book/m12/traces.json";
+import m13Traces from "./cicd-book/m13/traces.json";
+import m14Traces from "./cicd-book/m14/traces.json";
+import m15Traces from "./cicd-book/m15/traces.json";
 
 import pipeSteps from "./cicd-book/m01/diagram-steps.json";
 import ghaSteps from "./cicd-book/m02/diagram-steps.json";
@@ -224,6 +244,10 @@ const modules: CourseModule[] = [
   { ...(m09Meta as unknown as ModuleMeta), contentMdx: CicdCh09 },
   { ...(m10Meta as unknown as ModuleMeta), contentMdx: CicdCh10 },
   { ...(m11Meta as unknown as ModuleMeta), contentMdx: CicdCh11 },
+  { ...(m12Meta as unknown as ModuleMeta), contentMdx: CicdCh12 },
+  { ...(m13Meta as unknown as ModuleMeta), contentMdx: CicdCh13 },
+  { ...(m14Meta as unknown as ModuleMeta), contentMdx: CicdCh14 },
+  { ...(m15Meta as unknown as ModuleMeta), contentMdx: CicdCh15 },
 ];
 
 const labs: Lab[] = [
@@ -238,6 +262,10 @@ const labs: Lab[] = [
   ...(m09Labs as unknown as Lab[]),
   ...(m10Labs as unknown as Lab[]),
   ...(m11Labs as unknown as Lab[]),
+  ...(m12Labs as unknown as Lab[]),
+  ...(m13Labs as unknown as Lab[]),
+  ...(m14Labs as unknown as Lab[]),
+  ...(m15Labs as unknown as Lab[]),
 ];
 
 const quizzes: Question[] = [
@@ -252,6 +280,10 @@ const quizzes: Question[] = [
   ...(m09Quiz as unknown as Question[]),
   ...(m10Quiz as unknown as Question[]),
   ...(m11Quiz as unknown as Question[]),
+  ...(m12Quiz as unknown as Question[]),
+  ...(m13Quiz as unknown as Question[]),
+  ...(m14Quiz as unknown as Question[]),
+  ...(m15Quiz as unknown as Question[]),
 ];
 
 const traces: CommandTrace[] = [
@@ -266,6 +298,10 @@ const traces: CommandTrace[] = [
   ...(m09Traces as unknown as CommandTrace[]),
   ...(m10Traces as unknown as CommandTrace[]),
   ...(m11Traces as unknown as CommandTrace[]),
+  ...(m12Traces as unknown as CommandTrace[]),
+  ...(m13Traces as unknown as CommandTrace[]),
+  ...(m14Traces as unknown as CommandTrace[]),
+  ...(m15Traces as unknown as CommandTrace[]),
 ];
 
 export const CICD_COURSE: CourseTrack = {

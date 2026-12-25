@@ -1,0 +1,136 @@
+[
+  {
+    "id": "trace.cicd.release.blue-green-smoke",
+    "command": "Boot inactive green slot on 127.0.0.1:18151, run fail-closed curl -sf smoke check, and atomically cutover release-state.json",
+    "sectionRef": "CI.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`release-state.json` (`active_slot: blue`), `prod_service.py` (12-Factor JSON stdout logger), နှင့် `scripts/blue_green_switch.sh` ကို `/var/tmp/lt_cicd_m15_build` ထဲတွင် ဖန်တီးသည်။",
+        "whyMy": "Blue/Green deployment တွင် live traffic (`blue`) ကို မထိခိုက်စေဘဲ inactive slot (`green`) ကို version-controlled state file ဖြင့် သီးခြားစီမံရန်ဖြစ်သည်။",
+        "evidence": "release-state.json + prod_service.py + scripts/blue_green_switch.sh created"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`green` slot (`v1.5.0`, immutable `sha256:` digest) ကို `127.0.0.1:18151` တွင် စတင်ပြီး `curl -sf --max-time 5 -i http://127.0.0.1:18151/health` ဖြင့် HTTP 200, `X-Release-Slot: green`, နှင့် expected version JSON ကို စစ်ဆေးသည်။",
+        "whyMy": "Traffic မလွှဲမီ inactive environment ပေါ်တွင် fail-closed post-deploy smoke test အောင်မြင်ကြောင်း သေချာစေရန်ဖြစ်သည်။",
+        "evidence": "HTTP 200 + X-Release-Slot: green verified"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`os.replace('release-state.json.tmp', 'release-state.json')` ဖြင့် `active_slot` ကို `green` (100%) သို့ atomically cutover လုပ်ပြီး `blue` ကို warm rollback standby (0%) အဖြစ် ချန်ထားကာ `trap` ဖြင့် test server ကို ပိတ်သိမ်းသည်။",
+        "whyMy": "Atomic rename သည် partial-write router corruption ကို ကာကွယ်ပြီး warm Blue standby ကြောင့် စက္ကန့်ပိုင်းအတွင်း instant rollback လုပ်နိုင်သည်။",
+        "evidence": "BLUE_GREEN_CUTOVER_OK active=green standby=blue version=v1.5.0",
+        "verifyWith": "cat /var/tmp/lt_cicd_m15_build/release-state.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.release.canary-killswitch",
+    "command": "Run progressive Canary 5%->25%->100% rollout on healthy telemetry and trigger automated rollback + kill-switch on spike telemetry",
+    "sectionRef": "CI.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`flags.json` (`checkout_v2`), `telemetry_healthy.json`, `telemetry_spike.json`, နှင့် `scripts/canary_rollout.py` ကို ရေးသားသည်။",
+        "whyMy": "Feature Flag configuration ဖြင့် Code Deployment နှင့် User-Facing Release ကို ခွဲထုတ်ပြီး metric window အလိုက် progression စမ်းသပ်ရန်ဖြစ်သည်။",
+        "evidence": "flags.json + telemetry fixtures + scripts/canary_rollout.py created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`telemetry_healthy.json` တွင် error rate (< 1.0%) နှင့် p95 latency (<= 250ms) အောင်မြင်သဖြင့် `5% → 25% → 100%` အဆင့်ဆင့် promote လုပ်၍ `CANARY_FULL_RELEASE_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Progressive Canary သည် low-volume traffic မှစ၍ SLO အောင်မြင်မှသာ traffic တဖြည်းဖြည်း တိုးမြှင့်ပေးသည်။",
+        "evidence": "CANARY_FULL_RELEASE_OK pct=100%"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`telemetry_spike.json` ၏ `25%` window တွင် error `4.6%` / p95 `780ms` ကျော်လွန်သည်နှင့် `canary_rollout.py` က exit code `2` ပြန်ပြီး `flags.json` ကို `enabled: false, rollout_pct: 0` သို့ အလိုအလျောက် ပိတ်ချသည်။",
+        "whyMy": "Automated Rollback + Feature Flag Kill-Switch သည် 100% users ထံ မပျံ့နှံ့မီ စက္ကန့်ပိုင်းအတွင်း blast radius ကို 0% သို့ ဖြတ်တောက်ပေးသည်။",
+        "evidence": "AUTO_ROLLBACK_EXECUTED at=25% & KILL_SWITCH_VERIFIED_OFF"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.release.notes-audit",
+    "command": "Generate RELEASE_NOTES.md and append-only audit-trail.jsonl from verified release state and distinct actor/approver",
+    "sectionRef": "CI.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`release-input.json` နှင့် `scripts/generate_release_notes.py` ကို ဖန်တီးပြီး `release-state.json` မှ active slot ၏ immutable `sha256:` digest ကို ဖတ်ယူသည်။",
+        "whyMy": "Release Notes နှင့် audit log သည် လက်ဖြင့်ကူးရေးသော စာသားမဟုတ်ဘဲ တကယ် deploy ဖြစ်ခဲ့သည့် immutable artifact digest နှင့် တိုက်ရိုက်ချိတ်ဆက်နေရမည်။",
+        "evidence": "release-state.json active digest loaded"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`actor != approver` (Separation of Duties) စစ်ဆေးပြီးနောက် `RELEASE_NOTES.md` နှင့် append-only `audit-trail.jsonl` မှတ်တမ်းကို အလိုအလျောက် ရေးထုတ်သည်။",
+        "whyMy": "Dave Farley Ch 15.4 အရ မကြာခဏ release လုပ်သော အဖွဲ့များအတွက် release notes နှင့် pipeline authorisations ကို အလိုအလျောက် မှတ်တမ်းတင်ခြင်းက manual toil လျှော့ချပြီး audit readiness ကို အာမခံသည်။",
+        "evidence": "STEP3_RELEASE_AUDIT_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m15_build/RELEASE_NOTES.md"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.release.oidc-security-gate",
+    "command": "Validate hardened Keyless OIDC workflow, scoped trust policy & clean JSON logs with 3 fail-closed negative security tests",
+    "sectionRef": "CI.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.github/workflows/deploy-prod.yml` (`id-token: write`, 40-char SHA-pinned actions, `environment: production`), `oidc-trust-policy.json` (`StringEquals`, exact `:environment:production`), နှင့် `scripts/release_security_gate.py` ကို ရေးသားသည်။",
+        "whyMy": "Long-lived static AWS keys များကို ဖယ်ရှားပြီး short-lived OIDC federation နှင့် strict environment trust scoping ကို enforce လုပ်ရန်ဖြစ်သည်။",
+        "evidence": "deploy-prod.yml + oidc-trust-policy.json created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Positive checks ၃ ခု (`WORKFLOW_OIDC_PASS`, `OIDC_TRUST_PASS`, `TELEMETRY_LOG_CLEAN`) အောင်မြင်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Hardened production release လမ်းကြောင်းမှန်သည် keyless OIDC နှင့် clean 12-Factor JSON logs ဖြင့် ချောမွေ့စွာ အလုပ်လုပ်ကြောင်း သေချာစေသည်။",
+        "evidence": "WORKFLOW_OIDC_PASS & OIDC_TRUST_PASS & TELEMETRY_LOG_CLEAN"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Negative tests ၃ ခု (static `AWS_ACCESS_KEY_ID`, feature-branch OIDC subject `ref:refs/heads/feat/pr-99`, နှင့် `Bearer sk_live_998877` telemetry log) အားလုံး non-zero exit ဖြင့် fail-closed block ဖြစ်၍ `=1` markers ၃ ခုလုံး ထွက်သည်။",
+        "whyMy": "Security controls များသည် attack vectors များကို အမှန်တကယ် ပိတ်ဆို့နိုင်ကြောင်း negative verification tests ဖြင့် သက်သေပြရမည်။",
+        "evidence": "STEP4_OIDC_SECURITY_HARDENING_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.release.inc1-canary-fix",
+    "command": "Verify fail-closed smoke_check.sh (503 fail / 200 pass), SLO-gated canary_controller.py & automatic flags.json kill-switch disable",
+    "sectionRef": "CI.15",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Loopback test server (`127.0.0.1:18152`) ၏ `/fail` (HTTP 503) ကို `smoke_check.sh` က non-zero exit ဖြင့် ပယ်ချပြီး `/ok` (HTTP 200) ကို `SMOKE_PASS` ပြန်ပေးကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "`curl -sf --max-time 5` ဖြင့် `|| true` fail-open bug ကို ဖယ်ရှားပြီး broken endpoint ကို ချက်ချင်း ဖမ်းမိကြောင်း အတည်ပြုသည်။",
+        "evidence": "HTTP 503 rejected & HTTP 200 SMOKE_PASS"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`canary_controller.py` က `healthy_metrics.json` ကို `100%` promote လုပ်ပြီး `spike_metrics.json` (`6.8%` errors, `890ms` p95) တွင် non-zero exit ဖြင့် rollback လုပ်ကာ `flags.json` kill-switch ကို `enabled: false, rollout_pct: 0` ပြောင်းကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "SLO breach ဖြစ်ချိန်တွင် blind promotion ကို ရပ်တန့်၍ automated rollback + feature flag kill-switch အလုပ်လုပ်ကြောင်း true end-state စစ်ဆေးခြင်းဖြစ်သည်။",
+        "evidence": "INC1_CANARY_ROLLBACK_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.release.inc2-oidc-fix",
+    "command": "Verify keyless OIDC prod-deploy.yml, StringEquals exact-environment oidc-trust-policy.json & secret-redacting telemetry_logger.py",
+    "sectionRef": "CI.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.github/workflows/prod-deploy.yml` တွင် `write-all`, static AWS keys, `:latest`, နှင့် mutable tags ကင်းစင်၍ `id-token: write`, `environment: production`, 40-char SHA pins ပါဝင်ကြောင်းနှင့် `oidc-trust-policy.json` တွင် `StringEquals` + `aud: sts.amazonaws.com` + exact `:environment:production` (zero `*`) ဖြစ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Static credential exposure နှင့် wildcard OIDC branch-takeover vulnerability ၂ ခုလုံးကို အမြစ်ဖြတ်ပြီးကြောင်း အတည်ပြုသည်။",
+        "evidence": "prod-deploy.yml & oidc-trust-policy.json hardened"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`telemetry_logger.py` ၏ `emit_log()` သည် `release_version`/`status_code` ကို ထိန်းသိမ်းထားပြီး `authorization` (`Bearer sk_live_...`) နှင့် `db_password` ကို `[REDACTED]` ပြောင်းပေးကြောင်း အတည်ပြု၍ `INC2_OIDC_TELEMETRY_HARDENED_OK` ထွက်သည်။",
+        "whyMy": "12-Factor `stdout` JSON telemetry logs များတွင် operational debugging fields ကျန်ရှိပြီး secrets/credentials လုံးဝ မပေါက်ကြားကြောင်း သက်သေပြသည်။",
+        "evidence": "INC2_OIDC_TELEMETRY_HARDENED_OK"
+      }
+    ]
+  }
+]
