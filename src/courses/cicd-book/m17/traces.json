@@ -1,0 +1,218 @@
+[
+  {
+    "id": "ci-m17-trace-1-1",
+    "command": "sha256sum order-router.bin && python3 sign_slsa_v1.py",
+    "sectionRef": "CI.17",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`set -euo pipefail` ဖြင့် fail-closed mode ဖွင့်ပြီး `control-plane/` (`0700`) နှင့် `signer.key` (`0600`) ကို user build workspace နှင့် ခွဲထုတ်တည်ဆောက်သည်။",
+        "whyMy": "Signing material ကို build directory နှင့် ခွဲထုတ်ထားမှသာ SLSA L3 trusted control-plane isolation boundary ကို အမှန်တကယ် ထိန်းသိမ်းနိုင်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Git repository commit မှ 40-char `gitCommit` SHA နှင့် `sha256sum` မှ `order-router.bin` ၏ 64-hex SHA-256 digest ကို ထုတ်ယူသည်။",
+        "whyMy": "Mutable tag (`:latest`) အစား immutable commit SHA နှင့် binary digest ကို ချိတ်ဆက်မှသာ source-to-artifact traceability ခိုင်မာသည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Trusted signer process က `control-plane/signer.key` ကို ဖတ်ပြီး canonical JSON (`https://slsa.dev/provenance/v1`) ကို HMAC-SHA256 sign လုပ်ကာ `order-router.provenance.json` အဖြစ် ရေးသားသည်။",
+        "whyMy": "Canonical `sort_keys=True` serialization ကြောင့် downstream verifier က signature ကို deterministic အတိအကျ ပြန်လည်စစ်ဆေးနိုင်သည်။"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Kernel VFS inode permission check က isolated directory (`0700`) နှင့် signing key file (`0600`) mode များကို enforce လုပ်သည်။",
+        "whyMy": "OS kernel level တွင် permission ကန့်သတ်ထားခြင်းဖြင့် မသက်ဆိုင်သော unprivileged process များက signing key ကို ခိုးဖတ်ခွင့် ပိတ်ဆို့သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci-m17-trace-1-2",
+    "command": "python3 scripts/compliance_gate.py order-router.bin order-router.provenance.json signer.key rc-input.json",
+    "sectionRef": "CI.17",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`policy/compliance.rego`, `order-router.bin`, `order-router.provenance.json`, `signer.key` နှင့် `rc-input.json` ဖိုင်များကို read-only ဖွင့်ဖတ်သည်။",
+        "whyMy": "Compliance gate သည် release candidate artifacts များကို မပြင်ဆင်ဘဲ (read-only) စစ်ဆေးမှသာ audit integrity မထိခိုက်ပါ။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`hmac.compare_digest` ဖြင့် provenance signature ကို စစ်ဆေးပြီး `order-router.bin` ၏ real SHA-256 ကို `subject[0].digest.sha256` နှင့် တိုက်စစ်သည်။",
+        "whyMy": "Signature valid ဖြစ်ရုံဖြင့် မလုံလောက်ဘဲ deploy မည့် binary ဖိုင်အစစ်၏ digest နှင့် တိုက်ရိုက်ကိုက်ညီမှသာ artifact substitution/TOCTOU ကို တားဆီးနိုင်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`predicateType`, trusted `builder.id`, `commit_signature == 'G'`, `author != reviewer`, `actor != approver` နှင့် `prevent_self_review`/`allow_bypass_admins` ကို စစ်ဆေးသည်။",
+        "whyMy": "Single-person self-approval နှင့် untrusted builder မှ လာသော artifacts များကို automated technical controls ဖြင့် ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "`denies` စာရင်း လုံးဝ ဗလာဖြစ်မှသာ `exit_group(0)` (`COMPLIANCE_GATE_PASS`) ပြန်ပေးပြီး violation ရှိပါက `exit(1)` ဖြင့် promote ကို ပိတ်ဆို့သည်။",
+        "whyMy": "Non-zero exit code ဖြင့် fail-closed ရပ်တန့်မှသာ downstream deployment stage သည် non-compliant RC ကို မတင်မိအောင် တားဆီးနိုင်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci-m17-trace-1-3",
+    "command": "python3 scripts/audit_ledger.py --init-demo audit-ledger.jsonl order-router.provenance.json rc-input.json",
+    "sectionRef": "CI.17",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Signed provenance မှ `gitCommit` နှင့် `sha256` digest ကို ဖတ်ယူ၍ human manual entry မပါဘဲ machine-generated payload တည်ဆောက်သည်။",
+        "whyMy": "လူက လက်ဖြင့်ဖြည့်သော spreadsheet များတွင် အမှားနှင့် bias ပါနိုင်၍ pipeline မှ တိုက်ရိုက်ထုတ်ယူမှသာ ယုံကြည်စိတ်ချရသော evidence ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Entry 1 ကို `prev_hash = GENESIS` ဖြင့် hash တွက်ပြီး Entry 2 ၏ `prev_hash` ကို Entry 1 ၏ `entry_hash` နှင့် ချိတ်ဆက်သည်။",
+        "whyMy": "Entry တစ်ခုချင်းစီကို အရှေ့ entry hash နှင့် ချိတ်ဆက်ထားခြင်းဖြင့် သမိုင်းကြောင်းတစ်နေရာကို ဝင်ပြင်လိုက်ရုံဖြင့် နောက်ဆက်တွဲ chain တစ်ခုလုံး ပြတ်သွားစေသည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "JSONL ledger entries များနှင့် automated `release-notes.md` ကို disk ပေါ်သို့ ရေးသားသိမ်းဆည်းသည်။",
+        "whyMy": "Release Candidate တိုင်းအတွက် human-readable release notes နှင့် machine-verifiable JSONL audit log နှစ်မျိုးလုံး အဆင်သင့်ထွက်ရှိစေသည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`verify_ledger()` က line 1 မှစ၍ `prev_hash` link နှင့် recomputed `entry_hash` ကို အဆုံးထိ ပြန်စစ်၍ `AUDIT_LEDGER_VERIFIED entries=2` ထုတ်ပေးသည်။",
+        "whyMy": "Write ပြီးတိုင်း full-chain replay စစ်ဆေးခြင်းဖြင့် ledger file corruption သို့မဟုတ် tamper မရှိကြောင်း ချက်ချင်း အတည်ပြုနိုင်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci-m17-trace-1-4",
+    "command": "compliance_gate.py (tampered + self-approved) && audit_ledger.py --verify (tampered) && rm -rf /var/tmp/lt_cicd_m17_build",
+    "sectionRef": "CI.17",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`tampered.bin` သို့ extra bytes ပေါင်းထည့်လိုက်ရာ SHA-256 ပြောင်းသွားပြီး `compliance_gate.py` က `artifact_digest_mismatch` ဖြင့် ပိတ်ဆို့သည်။",
+        "whyMy": "Build ပြီးနောက် artifact injection တိုက်ခိုက်မှုကို SLSA subject digest check က fail-closed တားဆီးနိုင်ကြောင်း သက်သေပြသည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`reviewer` ကို `alice` အဖြစ် ပြောင်းလိုက်ရာ `author == reviewer` ဖြစ်သွားပြီး `sod_pr_self_approval` ဖြင့် ပိတ်ဆို့သည်။",
+        "whyMy": "Separation of Duties policy သည် တစ်ဦးတည်း code ရေးပြီး ကိုယ်တိုင် approve လုပ်ခြင်းကို တကယ်တားဆီးနိုင်ကြောင်း အတည်ပြုသည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`audit-ledger.jsonl` line 1 တွင် `alice` ကို `mallory` ပြောင်းလိုက်ရာ `entry_hash_mismatch` ဖြင့် `audit_ledger.py` က ချက်ချင်း ဖမ်းမိသည်။",
+        "whyMy": "Insider က audit log ကို တိတ်တဆိတ် ပြင်ဆင်၍ ခြေရာဖျောက်ခြင်းကို hash-chain verification က ဖော်ထုတ်နိုင်ကြောင်း သက်သေပြသည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`rm -rf /var/tmp/lt_cicd_m17_build` ဖြင့် temporary sandbox artifacts နှင့် test keys အားလုံးကို ရှင်းလင်းသည်။",
+        "whyMy": "Isolated `/var/tmp/lt_cicd_m17_*` directory ကို သန့်ရှင်းစွာ teardown လုပ်ခြင်းဖြင့် host ပေါ် stale state မကျန်စေပါ။"
+      }
+    ]
+  },
+  {
+    "id": "ci-m17-trace-2-1",
+    "command": "Rewrite release.yml (permissions:{}, SHA-pinned attestation, fail-closed) & policy/ruleset.json",
+    "sectionRef": "CI.17",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Broken `release.yml` နှင့် `ruleset.json` ကို ဖတ်ရှု၍ SLSA L3, least-privilege နှင့် SoD ချိုးဖောက်ချက် ၆ ခုကို ဖော်ထုတ်သည်။",
+        "whyMy": "Remediation မလုပ်မီ fail-open gate နှင့် exposed signing key တို့၏ root cause အားလုံးကို တိကျစွာ ခွဲခြမ်းစိတ်ဖြာရန် လိုအပ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`permissions: {}`, 40-char SHA pinned `actions/checkout` နှင့် `actions/attest-build-provenance`, `environment: production`, နှင့် fail-closed `set -euo pipefail` ဖြင့် ပြင်ဆင်ရေးသားသည်။",
+        "whyMy": "Signing key ကို user build env မှ ဖယ်ရှားပြီး control-plane attestation သုံးမှသာ SLSA L3 boundary ခိုင်မာမည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`required_approving_review_count: 1`, `require_signed_commits: true`, `allow_force_pushes: false`, `allow_bypass_admins: false` နှင့် `prevent_self_review: true` သတ်မှတ်သည်။",
+        "whyMy": "Compromised admin account တစ်ခုတည်းဖြင့် branch protection ကျော်၍ prod deploy လုပ်နိုင်သည့် insider risk ကို ပိတ်ဆို့သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Verifier script က workflow YAML နှင့် ruleset JSON တွင် fail-open patterns နှင့် exposed keys လုံးဝမရှိတော့ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "State-based end-state verification ဖြင့် audit finding တစ်ခုချင်းစီ ပြေလည်သွားကြောင်း သက်သေပြသည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci-m17-trace-2-2",
+    "command": "Rewrite scripts/compliance_gate.py & verify valid-rc PASS + attack-self-approve BLOCKED",
+    "sectionRef": "CI.17",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`author == reviewer`, `actor == approver` နှင့် `commit_sig != 'G'` စစ်ဆေးချက် ၃ ခုနှင့် `sys.exit(1)` fail-closed logic ထည့်သွင်းသည်။",
+        "whyMy": "Placeholder always-pass gate script သည် compliance theater သာဖြစ်၍ explicit deny checks + non-zero exit code မဖြစ်မနေ လိုအပ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Alice (author) → Bob (reviewer) → Carol (approver) + signed `G` ဖြစ်သော `valid-rc.json` သည် `SOD_GATE_PASSED` (exit 0) ရရှိသည်။",
+        "whyMy": "Compliant release candidates များကို မမှားယွင်းဘဲ ချောမွေ့စွာ ဖြတ်သန်းခွင့်ပြုကြောင်း အတည်ပြုသည်။"
+      },
+      {
+        "layer": "syscall",
+        "whatMy": "Mallory self-approved + unsigned `N` payload ကို `subprocess` run ကြည့်ရာ non-zero exit code `1` ဖြင့် fail-closed block ဖြစ်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Unauthorized self-approval path ကို gate က အမှန်တကယ် ပိတ်ဆို့ကြောင်း regression test ဖြင့် သက်သေပြသည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Incident 1 sandbox directory ကို အပြီးသတ် ဖယ်ရှားသန့်စင်သည်။",
+        "whyMy": "Lab ပြီးဆုံးချိန်တွင် temporary incident files များကို host ပေါ် မကျန်စေရန် သန့်ရှင်းသည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci-m17-trace-3-1",
+    "command": "Reconcile trade-08 digest/power-peg & re-issue signed SLSA v1 provenance",
+    "sectionRef": "CI.17",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Release Candidate binary ဖိုင်အစစ်မှ ground-truth SHA-256 digest ကို တွက်ချက်ယူသည်။",
+        "whyMy": "Fleet hosts အားလုံးနှင့် provenance subject ကို တစ်ခုတည်းသော immutable artifact digest ပေါ် ချိတ်ဆက်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`fleet-inventory.json` ရှိ hosts ၈ လုံးလုံးကို တူညီသော `sha256:` digest သို့ ညှိပြီး `legacy_modules` ကို ရှင်းလင်းသည်။",
+        "whyMy": "2012 Knight Capital $440M outage ကဲ့သို့ server ၁ လုံးတည်း ကျန်ရစ်၍ legacy dead code ပြန်နိုးသော ဘေးအန္တရာယ်ကို အမြစ်ပြတ် ဖယ်ရှားသည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Legacy `v0.2`/laptop provenance အစား trusted SLSA L3 builder URI နှင့် `https://slsa.dev/provenance/v1` signed attestation ကို ပြန်ထုတ်သည်။",
+        "whyMy": "Untrusted developer laptop build ကို ပယ်ချပြီး trusted SLSA L3 control-plane attestation ဖြင့်သာ deploy ခွင့်ပြုရမည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Read-only verifier က hosts 8/8 digest parity, zero legacy modules, valid HMAC signature နှင့် matching binary digest ကို အတည်ပြုသည်။",
+        "whyMy": "Fleet parity နှင့် cryptographic provenance နှစ်ခုလုံး ပြည့်စုံမှသာ regulated production release ဘေးကင်းသည်။"
+      }
+    ]
+  },
+  {
+    "id": "ci-m17-trace-3-2",
+    "command": "Quarantine tampered ledger (chmod 400) & rebuild verified 3-entry GENESIS ledger",
+    "sectionRef": "CI.17",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`audit-ledger.jsonl` ကို `audit-ledger.tampered.forensic` သို့ ကူးယူပြီး `chmod 400` ဖြင့် မတော်တဆ overwrite မဖြစ်အောင် ကာကွယ်သည်။",
+        "whyMy": "Security incident စုံစမ်းစစ်ဆေးမှုနှင့် regulator audit အတွက် tampering evidence ကို မဖျက်ဆီးဘဲ read-only ထိန်းသိမ်းရသည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`build_and_attest`, `fleet_parity_reconciled`, `deploy_prod_approved` entries ၃ ခုကို canonical JSON + `prev_hash` chaining ဖြင့် ပြန်လည်ထုတ်ပေးသည်။",
+        "whyMy": "Trusted verified pipeline records များမှ `GENESIS` ချိတ်ဆက်မှုအပြည့်ဖြင့် clean tamper-evident ledger ပြန်လည်တည်ဆောက်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "`os.stat` ဖြင့် `0o400` mode ကို စစ်ဆေးပြီး entries ၃ ခုလုံး၏ hash chain နှင့် SoD distinct identities ကို အတည်ပြုသည်။",
+        "whyMy": "Kernel inode permissions (`0400`) နှင့် cryptographic SHA-256 chain နှစ်ခုလုံး ကိုက်ညီကြောင်း သက်သေပြသည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Cleanup အဆင့်တွင် `chmod -R u+w` ပြီးမှ sandbox directory ကို သန့်ရှင်းစွာ ဖယ်ရှားသည်။",
+        "whyMy": "`0400` read-only forensic ဖိုင်ကြောင့် teardown မပိတ်ဆို့စေဘဲ sandbox တစ်ခုလုံးကို သန့်ရှင်းစွာ ဖယ်ရှားနိုင်ရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]

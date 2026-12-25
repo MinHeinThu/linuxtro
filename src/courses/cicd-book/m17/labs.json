@@ -1,0 +1,282 @@
+[
+  {
+    "id": "ci-m17-lab-1",
+    "titleMy": "Part 1: Continuous Compliance Pipeline အပြည့်အစုံ တည်ဆောက်ခြင်း (SLSA L3, SoD, Policy-as-Code နှင့် Audit Ledger)",
+    "kind": "guided-build",
+    "tier": "B",
+    "sectionRefs": ["CI.17.3", "CI.17.4", "CI.17.5", "CI.17.6", "CI.17.7"],
+    "requires": [],
+    "scenarioMy": "Regulated fintech အဖွဲ့အစည်းတစ်ခုအတွက် နှေးကွေးသော quarterly manual CAB sign-off အစား Continuous Compliance Pipeline တစ်ခုကို သုညမှစတင် တည်ဆောက်မည်။ ဤ 4-step guided build တွင် (1) isolated SLSA 1.2 Build L3 control-plane signing ဖြင့် immutable Release Candidate provenance ထုတ်ခြင်း၊ (2) Rego Policy-as-Code (`policy/compliance.rego`) + Separation of Duties fail-closed gate run ခြင်း၊ (3) machine-generated release notes နှင့် SHA-256 hash-chained append-only audit ledger ဖန်တီးစစ်ဆေးခြင်း၊ နှင့် (4) tampered artifact, self-approval နှင့် tampered ledger attack ၃ ခုလုံး fail-closed ပိတ်ဆို့ခံရကြောင်း negative test စမ်းသပ်၍ သန့်ရှင်းစွာ teardown လုပ်မည်။",
+    "steps": [
+      {
+        "id": "ci-m17-lab-1-s1",
+        "titleMy": "Step 1: Immutable RC Artifact Build နှင့် Isolated SLSA 1.2 L3 Provenance Signing",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "traceId": "ci-m17-trace-1-1",
+        "stateCarryOverMy": "ဤ step တွင် ဖန်တီးထားသော `/var/tmp/lt_cicd_m17_build/artifacts/order-router.bin`, `order-router.provenance.json` နှင့် isolated `control-plane/signer.key` တို့ကို Step 2 ၏ fail-closed Policy-as-Code compliance gate တွင် တိုက်ရိုက် ဆက်လက်စစ်ဆေးမည်။",
+        "setup": "rm -rf /var/tmp/lt_cicd_m17_build",
+        "command": "set -euo pipefail\nmkdir -p /var/tmp/lt_cicd_m17_build/{workspace,control-plane,artifacts,policy,scripts}\nchmod 700 /var/tmp/lt_cicd_m17_build/control-plane\nprintf 'slsa-l3-control-plane-isolated-key-m17\\n' > /var/tmp/lt_cicd_m17_build/control-plane/signer.key\nchmod 600 /var/tmp/lt_cicd_m17_build/control-plane/signer.key\n\ngit -C /var/tmp/lt_cicd_m17_build/workspace init -q -b main\ngit -C /var/tmp/lt_cicd_m17_build/workspace config user.name \"Alice Dev\"\ngit -C /var/tmp/lt_cicd_m17_build/workspace config user.email \"alice@acme-bank.local\"\nprintf 'service=order-router\\nversion=3.4.2\\n' > /var/tmp/lt_cicd_m17_build/workspace/app.conf\ngit -C /var/tmp/lt_cicd_m17_build/workspace add app.conf\ngit -C /var/tmp/lt_cicd_m17_build/workspace commit -q -m \"feat(router): release v3.4.2\"\nGIT_SHA=$(git -C /var/tmp/lt_cicd_m17_build/workspace rev-parse HEAD)\nprintf 'order-router-binary-v3.4.2\\n' > /var/tmp/lt_cicd_m17_build/artifacts/order-router.bin\nART_SHA=$(sha256sum /var/tmp/lt_cicd_m17_build/artifacts/order-router.bin | awk '{print $1}')\n\npython3 - \"$GIT_SHA\" \"$ART_SHA\" <<'PY'\nimport hashlib, hmac, json, sys\ngit_sha, art_sha = sys.argv[1], sys.argv[2]\nbase = \"/var/tmp/lt_cicd_m17_build\"\nkey = open(f\"{base}/control-plane/signer.key\", \"rb\").read()\nstatement = {\n    \"_type\": \"https://in-toto.io/Statement/v1\",\n    \"subject\": [{\"name\": \"order-router.bin\", \"digest\": {\"sha256\": art_sha}}],\n    \"predicateType\": \"https://slsa.dev/provenance/v1\",\n    \"predicate\": {\n        \"buildDefinition\": {\n            \"buildType\": \"https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1\",\n            \"externalParameters\": {\n                \"workflow\": {\n                    \"repository\": \"https://github.com/acme-bank/order-router\",\n                    \"ref\": \"refs/heads/main\",\n                    \"path\": \".github/workflows/release.yml\",\n                }\n            },\n            \"resolvedDependencies\": [\n                {\"uri\": \"git+https://github.com/acme-bank/order-router@refs/heads/main\", \"digest\": {\"gitCommit\": git_sha}}\n            ],\n        },\n        \"runDetails\": {\n            \"builder\": {\"id\": \"https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml\"}\n        },\n    },\n}\ncanonical = json.dumps(statement, sort_keys=True, separators=(\",\", \":\")).encode()\nsig = hmac.new(key, canonical, hashlib.sha256).hexdigest()\nwith open(f\"{base}/artifacts/order-router.provenance.json\", \"w\") as f:\n    json.dump({\"statement\": statement, \"signature_hmac_sha256\": sig}, f, indent=2)\nprint(f\"SLSA_L3_PROVENANCE_ISSUED artifact=order-router.bin sha256={art_sha[:16]}... builder=slsa3\")\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json, os, stat\nbase = \"/var/tmp/lt_cicd_m17_build\"\nassert stat.S_IMODE(os.stat(f\"{base}/control-plane\").st_mode) == 0o700\nassert stat.S_IMODE(os.stat(f\"{base}/control-plane/signer.key\").st_mode) == 0o600\nenv = json.load(open(f\"{base}/artifacts/order-router.provenance.json\"))\nst = env[\"statement\"]\nassert st[\"predicateType\"] == \"https://slsa.dev/provenance/v1\"\nassert len(st[\"subject\"][0][\"digest\"][\"sha256\"]) == 64\nassert len(st[\"predicate\"][\"buildDefinition\"][\"resolvedDependencies\"][0][\"digest\"][\"gitCommit\"]) == 40\nprint(\"STEP1_OK slsa_predicate=v1 key_mode=0600\")\nPY",
+        "predictPromptMy": "SLSA 1.2 Build Level 3 တွင် `signer.key` ကို `workspace/` ထဲမထားဘဲ သီးခြား `control-plane/` (`chmod 700`, key `chmod 600`) တွင် ခွဲထားရခြင်း၏ အဓိကလုံခြုံရေးအကြောင်းရင်းက ဘာလဲ?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SLSA_L3_PROVENANCE_ISSUED",
+            "hintMy": "Isolated control-plane signing key (`0600`) ဖြင့် SLSA v1 provenance attestation အောင်မြင်စွာ ထုတ်ပေးပြီး `SLSA_L3_PROVENANCE_ISSUED` output ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SLSA_L3_PROVENANCE_ISSUED",
+          "failHintMy": "`order-router.bin` နှင့် `control-plane/signer.key` (`0600`) တည်ဆောက်ပြီး `SLSA_L3_PROVENANCE_ISSUED` output ထွက်အောင် စစ်ဆေးပါ။",
+          "passTraceMy": "Isolated control-plane key (`0600`) ဖြင့် `https://slsa.dev/provenance/v1` attestation ထုတ်ပေးနိုင်ပြီ — Step 2 Policy-as-Code gate သို့ ဆက်သွားနိုင်သည်။"
+        },
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "syscalls", "state-diff", "evidence"]
+        },
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 / Git 2.54.0 local isolated sandbox (POSIX/Rocky 9 compatible)"
+      },
+      {
+        "id": "ci-m17-lab-1-s2",
+        "titleMy": "Step 2: Rego Policy-as-Code (`compliance.rego`) နှင့် Fail-Closed SLSA + SoD Compliance Gate",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "traceId": "ci-m17-trace-1-2",
+        "stateCarryOverMy": "Gate အောင်မြင်ထားသော `order-router.provenance.json`, `rc-input.json` နှင့် `scripts/compliance_gate.py` တို့ကို Step 3 ၏ tamper-evident audit ledger နှင့် Step 4 ၏ negative security verification တွင် ဆက်လက်အသုံးပြုမည်။",
+        "command": "set -euo pipefail\ncat <<'REGO' > /var/tmp/lt_cicd_m17_build/policy/compliance.rego\npackage cicd.compliance\n\nimport rego.v1\n\ntrusted_builder := \"https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml\"\n\ndeny contains msg if {\n  input.slsa.predicateType != \"https://slsa.dev/provenance/v1\"\n  msg := \"SLSA predicateType must be https://slsa.dev/provenance/v1\"\n}\n\ndeny contains msg if {\n  input.slsa.builder_id != trusted_builder\n  msg := sprintf(\"Untrusted SLSA builder: %v\", [input.slsa.builder_id])\n}\n\ndeny contains msg if {\n  not startswith(input.artifact_digest, \"sha256:\")\n  msg := \"Artifact must use immutable sha256: digest\"\n}\n\ndeny contains msg if {\n  input.pr.author == input.pr.reviewer\n  msg := \"SoD violation: PR author cannot self-approve\"\n}\n\ndeny contains msg if {\n  input.deploy.actor == input.deploy.approver\n  msg := \"SoD violation: deploy actor cannot self-approve\"\n}\n\ndeny contains msg if {\n  input.commit_signature != \"G\"\n  msg := \"Unsigned or invalid Git commit signature\"\n}\nREGO\n\ncat <<'JSON' > /var/tmp/lt_cicd_m17_build/artifacts/rc-input.json\n{\n  \"rc_id\": \"rc-1701\",\n  \"commit_signature\": \"G\",\n  \"pr\": {\"author\": \"alice\", \"reviewer\": \"bob\"},\n  \"deploy\": {\"actor\": \"alice\", \"approver\": \"carol\"},\n  \"ruleset\": {\n    \"required_approving_review_count\": 1,\n    \"require_signed_commits\": true,\n    \"prevent_self_review\": true,\n    \"allow_bypass_admins\": false,\n    \"allow_force_pushes\": false\n  }\n}\nJSON\n\ncat <<'PY' > /var/tmp/lt_cicd_m17_build/scripts/compliance_gate.py\nimport hashlib, hmac, json, sys\n\nTRUSTED_BUILDER = \"https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml\"\nartifact_path, prov_path, key_path, input_path = sys.argv[1:5]\n\nenv = json.load(open(prov_path))\nst = env[\"statement\"]\nkey = open(key_path, \"rb\").read()\nrc = json.load(open(input_path))\ndenies = []\n\nexpected_sig = hmac.new(key, json.dumps(st, sort_keys=True, separators=(\",\", \":\")).encode(), hashlib.sha256).hexdigest()\nif not hmac.compare_digest(env.get(\"signature_hmac_sha256\", \"\"), expected_sig):\n    denies.append(\"invalid_provenance_signature\")\nactual_sha = hashlib.sha256(open(artifact_path, \"rb\").read()).hexdigest()\nif st[\"subject\"][0][\"digest\"][\"sha256\"] != actual_sha:\n    denies.append(\"artifact_digest_mismatch\")\nif st.get(\"predicateType\") != \"https://slsa.dev/provenance/v1\":\n    denies.append(\"invalid_slsa_predicate_type\")\nif st[\"predicate\"][\"runDetails\"][\"builder\"][\"id\"] != TRUSTED_BUILDER:\n    denies.append(\"untrusted_slsa_builder\")\nif rc.get(\"commit_signature\") != \"G\":\n    denies.append(\"unsigned_commit\")\nif rc[\"pr\"][\"author\"] == rc[\"pr\"][\"reviewer\"]:\n    denies.append(\"sod_pr_self_approval\")\nif rc[\"deploy\"][\"actor\"] == rc[\"deploy\"][\"approver\"]:\n    denies.append(\"sod_deploy_self_approval\")\nrs = rc.get(\"ruleset\", {})\nif not rs.get(\"prevent_self_review\") or rs.get(\"allow_bypass_admins\", True) or not rs.get(\"require_signed_commits\"):\n    denies.append(\"weak_ruleset_controls\")\n\nif denies:\n    print(\"COMPLIANCE_GATE_BLOCKED:\", \", \".join(denies), file=sys.stderr)\n    sys.exit(1)\nprint(f\"COMPLIANCE_GATE_PASS rc={rc['rc_id']} sha256={actual_sha[:16]}... denies=0\")\nPY\n\npython3 /var/tmp/lt_cicd_m17_build/scripts/compliance_gate.py \\\n  /var/tmp/lt_cicd_m17_build/artifacts/order-router.bin \\\n  /var/tmp/lt_cicd_m17_build/artifacts/order-router.provenance.json \\\n  /var/tmp/lt_cicd_m17_build/control-plane/signer.key \\\n  /var/tmp/lt_cicd_m17_build/artifacts/rc-input.json",
+        "verifyCommand": "test -f /var/tmp/lt_cicd_m17_build/policy/compliance.rego && grep -q 'import rego.v1' /var/tmp/lt_cicd_m17_build/policy/compliance.rego && python3 /var/tmp/lt_cicd_m17_build/scripts/compliance_gate.py /var/tmp/lt_cicd_m17_build/artifacts/order-router.bin /var/tmp/lt_cicd_m17_build/artifacts/order-router.provenance.json /var/tmp/lt_cicd_m17_build/control-plane/signer.key /var/tmp/lt_cicd_m17_build/artifacts/rc-input.json",
+        "predictPromptMy": "Provenance signature valid ဖြစ်နေသော်လည်း `order-router.bin` ဖိုင်အစစ်၏ SHA-256 digest ကို `subject[0].digest.sha256` နှင့် ထပ်မံတိုက်စစ်ရခြင်းက ဘာကြောင့်လဲ?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "COMPLIANCE_GATE_PASS",
+            "hintMy": "SLSA v1 signature, binary SHA-256 digest, trusted builder နှင့် SoD rules အားလုံး 0 denies ဖြင့် `COMPLIANCE_GATE_PASS` ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:COMPLIANCE_GATE_PASS",
+          "failHintMy": "Step 1 ဖိုင်များ ရှိမရှိနှင့် `compliance_gate.py` မှ `COMPLIANCE_GATE_PASS` + `denies=0` ထွက်မထွက် စစ်ဆေးပါ။",
+          "passTraceMy": "Policy-as-Code + SLSA L3 + SoD compliance gate အောင်မြင်ပြီ — Step 3 audit ledger ထုတ်ပေးနိုင်သည်။"
+        },
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "syscalls", "evidence"]
+        },
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 local isolated sandbox (POSIX/Rocky 9 compatible)"
+      },
+      {
+        "id": "ci-m17-lab-1-s3",
+        "titleMy": "Step 3: Machine-Generated Release Notes နှင့် SHA-256 Hash-Chained Audit Ledger",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "traceId": "ci-m17-trace-1-3",
+        "stateCarryOverMy": "တည်ဆောက်ပြီးသား `order-router.provenance.json`, `scripts/compliance_gate.py`, `scripts/audit_ledger.py` နှင့် `artifacts/audit-ledger.jsonl` တို့ကို Step 4 တွင် negative security attacks ၃ ခုဖြင့် စမ်းသပ်ပြီး teardown လုပ်မည်။",
+        "command": "set -euo pipefail\ncat <<'PY' > /var/tmp/lt_cicd_m17_build/scripts/audit_ledger.py\nimport hashlib, json, sys\n\nGENESIS = \"0\" * 64\n\ndef append_entry(path, payload):\n    prev = GENESIS\n    lines = []\n    try:\n        lines = [l.strip() for l in open(path) if l.strip()]\n        if lines:\n            prev = json.loads(lines[-1])[\"entry_hash\"]\n    except FileNotFoundError:\n        pass\n    rec = {\"seq\": 1 if prev == GENESIS else len(lines) + 1, \"prev_hash\": prev, \"payload\": payload}\n    rec[\"entry_hash\"] = hashlib.sha256(json.dumps(rec, sort_keys=True, separators=(\",\", \":\")).encode()).hexdigest()\n    with open(path, \"a\") as f:\n        f.write(json.dumps(rec, sort_keys=True) + \"\\n\")\n\ndef verify_ledger(path):\n    expected = GENESIS\n    count = 0\n    for idx, raw in enumerate(open(path), 1):\n        rec = json.loads(raw)\n        if rec[\"prev_hash\"] != expected:\n            print(f\"LEDGER_TAMPER_DETECTED line={idx} reason=prev_hash_broken\", file=sys.stderr)\n            sys.exit(2)\n        saved = rec.pop(\"entry_hash\")\n        computed = hashlib.sha256(json.dumps(rec, sort_keys=True, separators=(\",\", \":\")).encode()).hexdigest()\n        if computed != saved:\n            print(f\"LEDGER_TAMPER_DETECTED line={idx} reason=entry_hash_mismatch\", file=sys.stderr)\n            sys.exit(2)\n        expected = saved\n        count += 1\n    print(f\"AUDIT_LEDGER_VERIFIED entries={count}\")\n\nmode = sys.argv[1]\nledger_path = sys.argv[2]\nif mode == \"--init-demo\":\n    prov = json.load(open(sys.argv[3]))[\"statement\"]\n    rc = json.load(open(sys.argv[4]))\n    open(ledger_path, \"w\").close()\n    git_sha = prov[\"predicate\"][\"buildDefinition\"][\"resolvedDependencies\"][0][\"digest\"][\"gitCommit\"]\n    art_sha = prov[\"subject\"][0][\"digest\"][\"sha256\"]\n    append_entry(ledger_path, {\"rc_id\": rc[\"rc_id\"], \"stage\": \"build_and_attest\", \"git_sha\": git_sha, \"author\": rc[\"pr\"][\"author\"], \"reviewer\": rc[\"pr\"][\"reviewer\"], \"slsa_level\": \"Build-L3\"})\n    append_entry(ledger_path, {\"rc_id\": rc[\"rc_id\"], \"stage\": \"deploy_prod\", \"actor\": rc[\"deploy\"][\"actor\"], \"approver\": rc[\"deploy\"][\"approver\"], \"artifact_digest\": f\"sha256:{art_sha}\", \"fleet_hosts\": 8})\n    with open(\"/var/tmp/lt_cicd_m17_build/artifacts/release-notes.md\", \"w\") as rn:\n        rn.write(f\"# Release {rc['rc_id']}\\n- Digest: sha256:{art_sha}\\n- Author/Reviewer: {rc['pr']['author']}/{rc['pr']['reviewer']}\\n- Approver: {rc['deploy']['approver']}\\n\")\n    verify_ledger(ledger_path)\nelif mode == \"--verify\":\n    verify_ledger(ledger_path)\nPY\n\npython3 /var/tmp/lt_cicd_m17_build/scripts/audit_ledger.py --init-demo \\\n  /var/tmp/lt_cicd_m17_build/artifacts/audit-ledger.jsonl \\\n  /var/tmp/lt_cicd_m17_build/artifacts/order-router.provenance.json \\\n  /var/tmp/lt_cicd_m17_build/artifacts/rc-input.json",
+        "verifyCommand": "test -s /var/tmp/lt_cicd_m17_build/artifacts/release-notes.md && python3 /var/tmp/lt_cicd_m17_build/scripts/audit_ledger.py --verify /var/tmp/lt_cicd_m17_build/artifacts/audit-ledger.jsonl",
+        "predictPromptMy": "Audit ledger entry တိုင်းတွင် canonical `sort_keys=True` နှင့် အရှေ့ entry ၏ `entry_hash` ကို `prev_hash` အဖြစ် ချိတ်ဆက်ထားခြင်းက ဘာကို အာမခံသနည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "AUDIT_LEDGER_VERIFIED entries=2",
+            "hintMy": "GENESIS မှ ချိတ်ဆက်ထားသော 2-entry hash-chained audit ledger နှင့် release notes ကို ထုတ်ပေးပြီး `AUDIT_LEDGER_VERIFIED entries=2` ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:AUDIT_LEDGER_VERIFIED entries=2",
+          "failHintMy": "`audit_ledger.py --init-demo` ကို run ပြီး `AUDIT_LEDGER_VERIFIED entries=2` ထွက်မထွက် စစ်ဆေးပါ။",
+          "passTraceMy": "Machine-generated release notes နှင့် tamper-evident SHA-256 audit ledger အောင်မြင်စွာ တည်ဆောက်ပြီးပြီ။"
+        },
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 local isolated sandbox (POSIX/Rocky 9 compatible)"
+      },
+      {
+        "id": "ci-m17-lab-1-s4",
+        "titleMy": "Step 4: Negative Security Verification (Tampered Artifact, Self-Approval & Ledger Tamper) + Clean Teardown",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "traceId": "ci-m17-trace-1-4",
+        "stateCarryOverMy": "Part 1 build sandbox `/var/tmp/lt_cicd_m17_build` ကို ဤ final step တွင် အပြီးသတ် သန့်ရှင်းဖယ်ရှားပြီး Part 2 problem-solving incident labs များအတွက် အဆင်သင့်ဖြစ်စေသည်။",
+        "command": "set -euo pipefail\ncp /var/tmp/lt_cicd_m17_build/artifacts/order-router.bin /var/tmp/lt_cicd_m17_build/artifacts/tampered.bin\nprintf 'backdoor-payload\\n' >> /var/tmp/lt_cicd_m17_build/artifacts/tampered.bin\npython3 /var/tmp/lt_cicd_m17_build/scripts/compliance_gate.py \\\n  /var/tmp/lt_cicd_m17_build/artifacts/tampered.bin \\\n  /var/tmp/lt_cicd_m17_build/artifacts/order-router.provenance.json \\\n  /var/tmp/lt_cicd_m17_build/control-plane/signer.key \\\n  /var/tmp/lt_cicd_m17_build/artifacts/rc-input.json 2>&1 || echo \"NEG1_TAMPERED_ARTIFACT_BLOCKED=1\"\n\nsed 's/\"reviewer\": \"bob\"/\"reviewer\": \"alice\"/' /var/tmp/lt_cicd_m17_build/artifacts/rc-input.json > /var/tmp/lt_cicd_m17_build/artifacts/self-approved.json\npython3 /var/tmp/lt_cicd_m17_build/scripts/compliance_gate.py \\\n  /var/tmp/lt_cicd_m17_build/artifacts/order-router.bin \\\n  /var/tmp/lt_cicd_m17_build/artifacts/order-router.provenance.json \\\n  /var/tmp/lt_cicd_m17_build/control-plane/signer.key \\\n  /var/tmp/lt_cicd_m17_build/artifacts/self-approved.json 2>&1 || echo \"NEG2_SOD_SELF_APPROVAL_BLOCKED=1\"\n\nsed 's/\"alice\"/\"mallory\"/' /var/tmp/lt_cicd_m17_build/artifacts/audit-ledger.jsonl > /var/tmp/lt_cicd_m17_build/artifacts/tampered-ledger.jsonl\npython3 /var/tmp/lt_cicd_m17_build/scripts/audit_ledger.py --verify \\\n  /var/tmp/lt_cicd_m17_build/artifacts/tampered-ledger.jsonl 2>&1 || echo \"NEG3_LEDGER_TAMPER_BLOCKED=1\"\n\nrm -rf /var/tmp/lt_cicd_m17_build && test ! -e /var/tmp/lt_cicd_m17_build && echo \"CLEANUP_OK\"",
+        "verifyCommand": "test ! -e /var/tmp/lt_cicd_m17_build && echo \"PART1_TEARDOWN_VERIFIED\"",
+        "predictPromptMy": "Negative test ၃ ခုလုံးတွင် `|| echo \"...=1\"` ကို ဘာကြောင့် သုံးထားပြီး၊ တကယ့် production CI workflow gate step တွင်မူ `|| true` ကို ဘာကြောင့် လုံးဝ မသုံးရသနည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG1_TAMPERED_ARTIFACT_BLOCKED=1",
+            "hintMy": "Post-build binary tampering ကို compliance gate က digest mismatch ဖြင့် fail-closed ပိတ်ဆို့ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG2_SOD_SELF_APPROVAL_BLOCKED=1",
+            "hintMy": "PR self-approval (`alice == alice`) ကို SoD policy gate က ပိတ်ဆို့ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG3_LEDGER_TAMPER_BLOCKED=1",
+            "hintMy": "Audit ledger silent edit ကို SHA-256 hash-chain verifier က ဖမ်းမိပိတ်ဆို့ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CLEANUP_OK",
+          "failHintMy": "Negative test markers ၃ ခုလုံး (`=1`) နှင့် `CLEANUP_OK` ထွက်မထွက် စစ်ဆေးပါ။",
+          "passTraceMy": "Attack vectors ၃ ခုလုံး fail-closed ပိတ်ဆို့ခံရပြီး Part 1 sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးပြီ။"
+        },
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "syscalls", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m17_build"
+        ],
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 local isolated sandbox (POSIX/Rocky 9 compatible)"
+      }
+    ]
+  },
+  {
+    "id": "ci-m17-lab-2",
+    "titleMy": "Part 2 Incident INC-1701: Fail-Open Compliance Workflow, Exposed Signing Key နှင့် Broken SoD ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "tier": "B",
+    "sectionRefs": ["CI.17.4", "CI.17.5", "CI.17.6", "CI.17.7"],
+    "requires": [],
+    "scenarioMy": "Incident Ticket INC-1701 (SEC/FCA Pre-Audit Critical Finding): `/var/tmp/lt_cicd_m17_inc1` ရှိ fintech release pipeline တွင် critical compliance breaches ၃ ခု တွေ့ရှိထားသည် — (1) `.github/workflows/release.yml` တွင် `permissions: write-all`, user build step ထဲ `SIGNING_KEY: ${{ secrets.PROVENANCE_SIGNING_KEY }}` ထုတ်ပေးထားခြင်း (SLSA L3 ချိုးဖောက်မှု), mutable `@v4` action နှင့် compliance gate step ၌ `continue-on-error: true` + `|| true` (fail-open) ပါနေခြင်း၊ (2) `policy/ruleset.json` တွင် `required_approving_review_count: 0`, `require_signed_commits: false`, `allow_force_pushes: true`, `allow_bypass_admins: true`, `prevent_self_review: false` ဖြစ်နေခြင်း၊ (3) `scripts/compliance_gate.py` က self-approval နှင့် unsigned commits ကို လုံးဝ မစစ်ဘဲ အမြဲ pass ပေးနေခြင်း။ Faults အားလုံးကို harden လုပ်ပြီး valid RC pass + attack RC fail-closed block ဖြစ်ကြောင်း verify လုပ်ပါ။",
+    "steps": [
+      {
+        "id": "ci-m17-lab-2-s1",
+        "titleMy": "Step 1: Hardening `.github/workflows/release.yml` နှင့် `policy/ruleset.json` (SLSA L3 + Zero Admin Bypass)",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "traceId": "ci-m17-trace-2-1",
+        "stateCarryOverMy": "Hardened `release.yml` နှင့် `ruleset.json` ရှိသော `/var/tmp/lt_cicd_m17_inc1` sandbox ကို Step 2 တွင် `scripts/compliance_gate.py` SoD enforcement ပြင်ဆင်စမ်းသပ်ရန် ဆက်လက်သုံးမည်။",
+        "setup": "rm -rf /var/tmp/lt_cicd_m17_inc1 && mkdir -p /var/tmp/lt_cicd_m17_inc1/{.github/workflows,policy,scripts}\ncat <<'YAML' > /var/tmp/lt_cicd_m17_inc1/.github/workflows/release.yml\nname: Regulated Release\non:\n  push:\n    branches: [main]\npermissions: write-all\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v4\n      - name: Build and sign locally\n        env:\n          SIGNING_KEY: ${{ secrets.PROVENANCE_SIGNING_KEY }}\n        run: ./scripts/build.sh\n  compliance-gate:\n    needs: build\n    runs-on: ubuntu-24.04\n    steps:\n      - name: Run Policy-as-Code Gate\n        continue-on-error: true\n        run: python3 ./scripts/compliance_gate.py rc.json || true\nYAML\ncat <<'JSON' > /var/tmp/lt_cicd_m17_inc1/policy/ruleset.json\n{\n  \"branch\": \"main\",\n  \"required_approving_review_count\": 0,\n  \"require_signed_commits\": false,\n  \"allow_force_pushes\": true,\n  \"allow_bypass_admins\": true,\n  \"prod_environment\": {\n    \"name\": \"production\",\n    \"prevent_self_review\": false,\n    \"required_reviewers\": []\n  }\n}\nJSON\ncat <<'PY' > /var/tmp/lt_cicd_m17_inc1/scripts/compliance_gate.py\nimport json, sys\nrc = json.load(open(sys.argv[1]))\nprint(f\"GATE_PASSED rc={rc.get('rc_id')}\")\nPY\ncat <<'JSON' > /var/tmp/lt_cicd_m17_inc1/valid-rc.json\n{\"rc_id\": \"rc-1709\", \"author\": \"alice\", \"reviewer\": \"bob\", \"actor\": \"alice\", \"approver\": \"carol\", \"commit_sig\": \"G\"}\nJSON\ncat <<'JSON' > /var/tmp/lt_cicd_m17_inc1/attack-self-approve.json\n{\"rc_id\": \"rc-1709-evil\", \"author\": \"mallory\", \"reviewer\": \"mallory\", \"actor\": \"mallory\", \"approver\": \"mallory\", \"commit_sig\": \"N\"}\nJSON",
+        "command": "cat <<'YAML' > /var/tmp/lt_cicd_m17_inc1/.github/workflows/release.yml\nname: Regulated Release\non:\n  push:\n    branches: [main]\npermissions: {}\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n      attestations: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Build deterministic artifact\n        run: ./scripts/build.sh\n      - name: Generate SLSA provenance via isolated control plane\n        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2\n        with:\n          subject-path: dist/order-router.bin\n  compliance-gate:\n    needs: build\n    runs-on: ubuntu-24.04\n    environment:\n      name: production\n    permissions:\n      contents: read\n      attestations: read\n    steps:\n      - name: Run Fail-Closed Policy-as-Code Gate\n        run: |\n          set -euo pipefail\n          python3 ./scripts/compliance_gate.py rc.json\nYAML\ncat <<'JSON' > /var/tmp/lt_cicd_m17_inc1/policy/ruleset.json\n{\n  \"branch\": \"main\",\n  \"required_approving_review_count\": 1,\n  \"require_signed_commits\": true,\n  \"allow_force_pushes\": false,\n  \"allow_bypass_admins\": false,\n  \"prod_environment\": {\n    \"name\": \"production\",\n    \"prevent_self_review\": true,\n    \"required_reviewers\": [\"platform-release-approvers\"]\n  }\n}\nJSON",
+        "verifyCommand": "python3 - <<'PY'\nimport json, re, sys\nwf = open(\"/var/tmp/lt_cicd_m17_inc1/.github/workflows/release.yml\").read()\nrs = json.load(open(\"/var/tmp/lt_cicd_m17_inc1/policy/ruleset.json\"))\nerrs = []\nif \"continue-on-error: true\" in wf or \"|| true\" in wf:\n    errs.append(\"fail_open_gate\")\nif \"SIGNING_KEY\" in wf or \"PROVENANCE_SIGNING_KEY\" in wf:\n    errs.append(\"exposed_signing_key\")\nif \"permissions: write-all\" in wf or \"permissions: {}\" not in wf:\n    errs.append(\"broad_permissions\")\nif \"attest-build-provenance@\" not in wf or not re.search(r\"@[0-9a-f]{40}\", wf):\n    errs.append(\"missing_sha_pinned_attestation\")\nif rs.get(\"required_approving_review_count\", 0) < 1 or not rs.get(\"require_signed_commits\") or rs.get(\"allow_force_pushes\") or rs.get(\"allow_bypass_admins\"):\n    errs.append(\"weak_branch_ruleset\")\npe = rs.get(\"prod_environment\", {})\nif not pe.get(\"prevent_self_review\") or not pe.get(\"required_reviewers\"):\n    errs.append(\"weak_prod_environment\")\nif errs:\n    print(\"VERIFY_FAILED:\", \", \".join(errs), file=sys.stderr)\n    sys.exit(1)\nprint(\"LAB2_S1_VERIFIED workflow=hardened ruleset=sod_enforced\")\nPY",
+        "predictPromptMy": "`release.yml` တွင် `SIGNING_KEY` ကို build job ၏ `env:` ထဲမှ ဖယ်ရှားပြီး `actions/attest-build-provenance@<40-char-sha>` + `id-token: write` ဖြင့် အစားထိုးခြင်းက မည်သည့် SLSA level ကို အမှန်တကယ် ပြည့်မီစေသနည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LAB2_S1_VERIFIED workflow=hardened ruleset=sod_enforced",
+            "hintMy": "Workflow fail-open bypasses, exposed signing key နှင့် weak ruleset findings အားလုံး ပြင်ဆင်ပြီး `LAB2_S1_VERIFIED` ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:LAB2_S1_VERIFIED",
+          "failHintMy": "`release.yml` မှ `continue-on-error: true`, `|| true`, `SIGNING_KEY`, `write-all` ကို ဖယ်ပြီး `ruleset.json` တွင် `prevent_self_review: true` နှင့် `allow_bypass_admins: false` သတ်မှတ်ပါ။",
+          "passTraceMy": "INC-1701 Step 1: Workflow YAML နှင့် Repository Ruleset နှစ်ခုလုံး SLSA L3 + SoD baseline သို့ harden ပြီးပြီ။"
+        },
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 local isolated sandbox (POSIX/Rocky 9 compatible)"
+      },
+      {
+        "id": "ci-m17-lab-2-s2",
+        "titleMy": "Step 2: `compliance_gate.py` SoD Fail-Closed Remediation & Attack Regression Verify",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "traceId": "ci-m17-trace-2-2",
+        "stateCarryOverMy": "INC-1701 ၏ faults အားလုံး ပြင်ဆင်စစ်ဆေးပြီး `/var/tmp/lt_cicd_m17_inc1` ကို သန့်ရှင်းစွာ ဖယ်ရှားမည်။",
+        "command": "cat <<'PY' > /var/tmp/lt_cicd_m17_inc1/scripts/compliance_gate.py\nimport json, sys\n\nrc = json.load(open(sys.argv[1]))\nerrs = []\nif rc.get(\"author\") == rc.get(\"reviewer\"):\n    errs.append(\"sod_pr_self_approval\")\nif rc.get(\"actor\") == rc.get(\"approver\"):\n    errs.append(\"sod_deploy_self_approval\")\nif rc.get(\"commit_sig\") != \"G\":\n    errs.append(\"unsigned_commit\")\nif errs:\n    print(\"SOD_GATE_BLOCKED:\", \", \".join(errs), file=sys.stderr)\n    sys.exit(1)\nprint(f\"SOD_GATE_PASSED rc={rc.get('rc_id')} author={rc['author']} reviewer={rc['reviewer']} approver={rc['approver']}\")\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport subprocess, sys\nbase = \"/var/tmp/lt_cicd_m17_inc1\"\nok = subprocess.run([\"python3\", f\"{base}/scripts/compliance_gate.py\", f\"{base}/valid-rc.json\"], capture_output=True, text=True)\nbad = subprocess.run([\"python3\", f\"{base}/scripts/compliance_gate.py\", f\"{base}/attack-self-approve.json\"], capture_output=True, text=True)\nif ok.returncode != 0:\n    sys.exit(f\"VERIFY_FAILED valid_rc_blocked: {ok.stderr.strip()}\")\nif bad.returncode == 0:\n    sys.exit(\"VERIFY_FAILED attack_self_approve_was_allowed\")\nprint(f\"LAB2_S2_VERIFIED valid_rc=PASS attack_rc=BLOCKED(exit={bad.returncode})\")\nPY",
+        "predictPromptMy": "SoD compliance gate ကို စစ်ဆေးရာတွင် `valid-rc.json` pass ဖြစ်ရုံတင်မကဘဲ `attack-self-approve.json` fail ဖြစ်ကြောင်းပါ ဘာကြောင့် တပြိုင်နက် စစ်ဆေးရသနည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LAB2_S2_VERIFIED valid_rc=PASS attack_rc=BLOCKED(exit=1)",
+            "hintMy": "Valid two-person signed RC pass ဖြစ်ပြီး self-approved unsigned attack RC သည် exit 1 ဖြင့် fail-closed block ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:LAB2_S2_VERIFIED",
+          "failHintMy": "`compliance_gate.py` တွင် `author == reviewer`, `actor == approver`, `commit_sig != 'G'` စစ်ဆေး၍ `sys.exit(1)` ပြန်ပေးအောင် ပြင်ဆင်ပါ။",
+          "passTraceMy": "INC-1701 ပြီးဆုံး — fail-closed SoD gate သည် attack payload ကို exit 1 ဖြင့် ပိတ်ဆို့နိုင်ပြီ။"
+        },
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "syscalls", "evidence"]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m17_inc1"
+        ],
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 local isolated sandbox (POSIX/Rocky 9 compatible)"
+      }
+    ]
+  },
+  {
+    "id": "ci-m17-lab-3",
+    "titleMy": "Part 2 Incident INC-1702: Knight Capital Fleet Drift, Forged SLSA Provenance နှင့် Tampered Audit Ledger ဖြေရှင်းခြင်း",
+    "kind": "problem-solving",
+    "tier": "B",
+    "sectionRefs": ["CI.17.2", "CI.17.3", "CI.17.4", "CI.17.7"],
+    "requires": [],
+    "scenarioMy": "Incident Ticket INC-1702 (P1 Release Integrity & Audit Tamper Alert): `/var/tmp/lt_cicd_m17_inc2` ရှိ trading cluster pre-flight gate ကျရှုံးနေသည် — (1) `artifacts/fleet-inventory.json` ရှိ servers ၈ လုံးအနက် `trade-08` တွင် stale binary digest နှင့် decommissioned `power-peg` legacy module ကျန်နေခြင်း (2012 Knight Capital $440M failure pattern)၊ (2) `artifacts/provenance.json` သည် legacy `v0.2` predicateType, untrusted `https://laptop.local/manual-build` builder, zeroed digest နှင့် invalid signature ဖြစ်နေခြင်း၊ (3) `artifacts/audit-ledger.jsonl` ၏ line 2 ကို insider က `approver` အမည် ဝင်ပြင်ထား၍ SHA-256 hash chain ပြတ်နေခြင်း။ Faults ၃ ခုလုံးကို စနစ်တကျ remediate လုပ်ပြီး forensic evidence ထိန်းသိမ်းကာ verified state ပြန်တည်ဆောက်ပါ။",
+    "steps": [
+      {
+        "id": "ci-m17-lab-3-s1",
+        "titleMy": "Step 1: `trade-08` Fleet Digest Parity ပြန်ညှိခြင်းနှင့် Valid SLSA v1 Provenance ပြန်ထုတ်ခြင်း",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "traceId": "ci-m17-trace-3-1",
+        "stateCarryOverMy": "Reconciled `fleet-inventory.json` နှင့် verified `provenance.json` ရှိသော `/var/tmp/lt_cicd_m17_inc2` ကို Step 2 တွင် tampered `audit-ledger.jsonl` forensic quarantine နှင့် clean ledger rebuild အတွက် ဆက်သုံးမည်။",
+        "setup": "rm -rf /var/tmp/lt_cicd_m17_inc2 && mkdir -p /var/tmp/lt_cicd_m17_inc2/{control-plane,artifacts}\nchmod 700 /var/tmp/lt_cicd_m17_inc2/control-plane\nprintf 'slsa-l3-prod-control-plane-key-inc2\\n' > /var/tmp/lt_cicd_m17_inc2/control-plane/signer.key\nchmod 600 /var/tmp/lt_cicd_m17_inc2/control-plane/signer.key\nprintf 'order-router-rlp-v2.0.1\\n' > /var/tmp/lt_cicd_m17_inc2/artifacts/order-router.bin\nREAL_SHA=$(sha256sum /var/tmp/lt_cicd_m17_inc2/artifacts/order-router.bin | awk '{print $1}')\npython3 - \"$REAL_SHA\" <<'PY'\nimport hashlib, json, sys\nreal_sha = sys.argv[1]\nbase = \"/var/tmp/lt_cicd_m17_inc2\"\nservers = [{\"host\": f\"trade-0{i}\", \"digest\": f\"sha256:{real_sha}\", \"legacy_modules\": []} for i in range(1, 8)]\nservers.append({\"host\": \"trade-08\", \"digest\": \"sha256:00000000000000000000000000000000000000000000000000000000deadbeef\", \"legacy_modules\": [\"power-peg\"]})\njson.dump({\"expected_release\": \"rlp-v2.0.1\", \"expected_digest\": f\"sha256:{real_sha}\", \"servers\": servers}, open(f\"{base}/artifacts/fleet-inventory.json\", \"w\"), indent=2)\nbad_prov = {\n    \"statement\": {\n        \"_type\": \"https://in-toto.io/Statement/v0.1\",\n        \"subject\": [{\"name\": \"order-router.bin\", \"digest\": {\"sha256\": \"0\" * 64}}],\n        \"predicateType\": \"https://slsa.dev/provenance/v0.2\",\n        \"predicate\": {\"runDetails\": {\"builder\": {\"id\": \"https://laptop.local/manual-build\"}}},\n    },\n    \"signature_hmac_sha256\": \"forged-invalid-signature\",\n}\njson.dump(bad_prov, open(f\"{base}/artifacts/provenance.json\", \"w\"), indent=2)\nGENESIS = \"0\" * 64\nr1 = {\"seq\": 1, \"prev_hash\": GENESIS, \"payload\": {\"rc_id\": \"rc-1702\", \"stage\": \"build_and_attest\", \"author\": \"alice\", \"reviewer\": \"bob\", \"slsa_level\": \"Build-L3\"}}\nr1[\"entry_hash\"] = hashlib.sha256(json.dumps(r1, sort_keys=True, separators=(\",\", \":\")).encode()).hexdigest()\nr2 = {\"seq\": 2, \"prev_hash\": r1[\"entry_hash\"], \"payload\": {\"rc_id\": \"rc-1702\", \"stage\": \"deploy_prod\", \"actor\": \"alice\", \"approver\": \"carol\", \"digest\": f\"sha256:{real_sha}\"}}\nr2[\"entry_hash\"] = hashlib.sha256(json.dumps(r2, sort_keys=True, separators=(\",\", \":\")).encode()).hexdigest()\nr2[\"payload\"][\"approver\"] = \"mallory\"\nwith open(f\"{base}/artifacts/audit-ledger.jsonl\", \"w\") as f:\n    f.write(json.dumps(r1, sort_keys=True) + \"\\n\")\n    f.write(json.dumps(r2, sort_keys=True) + \"\\n\")\nPY",
+        "command": "python3 - <<'PY'\nimport hashlib, hmac, json\nbase = \"/var/tmp/lt_cicd_m17_inc2\"\nreal_sha = hashlib.sha256(open(f\"{base}/artifacts/order-router.bin\", \"rb\").read()).hexdigest()\ninv = json.load(open(f\"{base}/artifacts/fleet-inventory.json\"))\nfor s in inv[\"servers\"]:\n    s[\"digest\"] = f\"sha256:{real_sha}\"\n    s[\"legacy_modules\"] = []\njson.dump(inv, open(f\"{base}/artifacts/fleet-inventory.json\", \"w\"), indent=2)\n\nkey = open(f\"{base}/control-plane/signer.key\", \"rb\").read()\nst = {\n    \"_type\": \"https://in-toto.io/Statement/v1\",\n    \"subject\": [{\"name\": \"order-router.bin\", \"digest\": {\"sha256\": real_sha}}],\n    \"predicateType\": \"https://slsa.dev/provenance/v1\",\n    \"predicate\": {\n        \"buildDefinition\": {\n            \"buildType\": \"https://slsa-framework.github.io/github-actions-buildtypes/workflow/v1\",\n            \"resolvedDependencies\": [{\"uri\": \"git+https://github.com/acme-bank/order-router@refs/heads/main\", \"digest\": {\"gitCommit\": \"9d4e2f8a1c3b5e7f90123456789abcdef0123456\"}}],\n        },\n        \"runDetails\": {\"builder\": {\"id\": \"https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml\"}},\n    },\n}\nsig = hmac.new(key, json.dumps(st, sort_keys=True, separators=(\",\", \":\")).encode(), hashlib.sha256).hexdigest()\njson.dump({\"statement\": st, \"signature_hmac_sha256\": sig}, open(f\"{base}/artifacts/provenance.json\", \"w\"), indent=2)\nprint(f\"RECONCILED_FLEET_AND_SLSA hosts=8 sha256={real_sha[:16]}...\")\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport hashlib, hmac, json, sys\nbase = \"/var/tmp/lt_cicd_m17_inc2\"\nTRUSTED = \"https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml\"\nreal_sha = hashlib.sha256(open(f\"{base}/artifacts/order-router.bin\", \"rb\").read()).hexdigest()\ninv = json.load(open(f\"{base}/artifacts/fleet-inventory.json\"))\nfor s in inv[\"servers\"]:\n    if s[\"digest\"] != f\"sha256:{real_sha}\" or s.get(\"legacy_modules\"):\n        sys.exit(f\"VERIFY_FAILED host={s['host']}\")\nenv = json.load(open(f\"{base}/artifacts/provenance.json\"))\nst = env[\"statement\"]\nkey = open(f\"{base}/control-plane/signer.key\", \"rb\").read()\nsig = hmac.new(key, json.dumps(st, sort_keys=True, separators=(\",\", \":\")).encode(), hashlib.sha256).hexdigest()\nassert hmac.compare_digest(env[\"signature_hmac_sha256\"], sig), \"bad_sig\"\nassert st[\"predicateType\"] == \"https://slsa.dev/provenance/v1\", \"bad_predicate\"\nassert st[\"predicate\"][\"runDetails\"][\"builder\"][\"id\"] == TRUSTED, \"untrusted_builder\"\nassert st[\"subject\"][0][\"digest\"][\"sha256\"] == real_sha, \"digest_mismatch\"\nprint(f\"LAB3_S1_VERIFIED hosts={len(inv['servers'])} slsa=v1_l3 sha256={real_sha[:16]}...\")\nPY",
+        "predictPromptMy": "2012 Knight Capital ဖြစ်ရပ်တွင် servers ၈ လုံးအနက် ၁ လုံးတည်းပေါ်၌ `power-peg` ကျန်နေရုံဖြင့် $440M ဆုံးရှုံးခဲ့ရသည့် မူလ process အားနည်းချက် ၂ ခုက ဘာလဲ?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LAB3_S1_VERIFIED hosts=8 slsa=v1_l3",
+            "hintMy": "Servers 8/8 digest parity ကိုက်ညီပြီး `power-peg` ဖယ်ရှားကာ signed SLSA v1 provenance ပြန်လည်ထုတ်ပေးရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:LAB3_S1_VERIFIED",
+          "failHintMy": "`trade-08` digest နှင့် `legacy_modules` ကို ပြင်ပြီး `provenance.json` ကို `https://slsa.dev/provenance/v1` + trusted builder + valid HMAC signature ဖြင့် ပြန်ထုတ်ပါ။",
+          "passTraceMy": "INC-1702 Step 1: 8-host immutable digest parity နှင့် SLSA L3 provenance integrity ပြန်လည်အတည်ပြုပြီးပြီ။"
+        },
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 local isolated sandbox (POSIX/Rocky 9 compatible)"
+      },
+      {
+        "id": "ci-m17-lab-3-s2",
+        "titleMy": "Step 2: Tampered Audit Ledger Forensic Quarantine (`0400`) & Clean Hash-Chained Rebuild",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "traceId": "ci-m17-trace-3-2",
+        "stateCarryOverMy": "Forensic evidence preservation နှင့် clean 3-entry hash-chained ledger verify ပြီးနောက် `/var/tmp/lt_cicd_m17_inc2` ကို သန့်ရှင်းစွာ teardown လုပ်မည်။",
+        "command": "cp /var/tmp/lt_cicd_m17_inc2/artifacts/audit-ledger.jsonl /var/tmp/lt_cicd_m17_inc2/artifacts/audit-ledger.tampered.forensic\nchmod 400 /var/tmp/lt_cicd_m17_inc2/artifacts/audit-ledger.tampered.forensic\npython3 - <<'PY'\nimport hashlib, json\nbase = \"/var/tmp/lt_cicd_m17_inc2\"\nreal_sha = hashlib.sha256(open(f\"{base}/artifacts/order-router.bin\", \"rb\").read()).hexdigest()\nentries = [\n    {\"rc_id\": \"rc-1702\", \"stage\": \"build_and_attest\", \"author\": \"alice\", \"reviewer\": \"bob\", \"slsa_level\": \"Build-L3\"},\n    {\"rc_id\": \"rc-1702\", \"stage\": \"fleet_parity_reconciled\", \"hosts\": 8, \"legacy_modules_removed\": [\"power-peg\"], \"digest\": f\"sha256:{real_sha}\"},\n    {\"rc_id\": \"rc-1702\", \"stage\": \"deploy_prod_approved\", \"actor\": \"alice\", \"approver\": \"carol\", \"digest\": f\"sha256:{real_sha}\"},\n]\nprev = \"0\" * 64\nwith open(f\"{base}/artifacts/audit-ledger.jsonl\", \"w\") as f:\n    for seq, payload in enumerate(entries, 1):\n        rec = {\"seq\": seq, \"prev_hash\": prev, \"payload\": payload}\n        rec[\"entry_hash\"] = hashlib.sha256(json.dumps(rec, sort_keys=True, separators=(\",\", \":\")).encode()).hexdigest()\n        f.write(json.dumps(rec, sort_keys=True) + \"\\n\")\n        prev = rec[\"entry_hash\"]\nprint(\"REBUILT_HASH_CHAINED_LEDGER entries=3 forensic_preserved=true\")\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport hashlib, json, os, stat\nbase = \"/var/tmp/lt_cicd_m17_inc2\"\nforensic = f\"{base}/artifacts/audit-ledger.tampered.forensic\"\nassert stat.S_IMODE(os.stat(forensic).st_mode) == 0o400, \"forensic_not_0400\"\nprev = \"0\" * 64\nlines = [l.strip() for l in open(f\"{base}/artifacts/audit-ledger.jsonl\") if l.strip()]\nassert len(lines) == 3, f\"expected_3_got_{len(lines)}\"\nfor idx, raw in enumerate(lines, 1):\n    rec = json.loads(raw)\n    assert rec[\"prev_hash\"] == prev, f\"broken_prev_at_{idx}\"\n    saved = rec.pop(\"entry_hash\")\n    comp = hashlib.sha256(json.dumps(rec, sort_keys=True, separators=(\",\", \":\")).encode()).hexdigest()\n    assert comp == saved, f\"broken_hash_at_{idx}\"\n    p = rec[\"payload\"]\n    if \"author\" in p and \"reviewer\" in p:\n        assert p[\"author\"] != p[\"reviewer\"]\n    if \"actor\" in p and \"approver\" in p:\n        assert p[\"actor\"] != p[\"approver\"]\n    prev = saved\nprint(\"LAB3_S2_VERIFIED ledger_entries=3 hash_chain=VALID forensic_mode=0400\")\nPY",
+        "predictPromptMy": "Tamper ဖြစ်နေသော `audit-ledger.jsonl` ကို တိုက်ရိုက် overwrite ဖျက်မပစ်ဘဲ `audit-ledger.tampered.forensic` (`chmod 400`) အဖြစ် ဘာကြောင့် သီးခြားသိမ်းဆည်းရသနည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LAB3_S2_VERIFIED ledger_entries=3 hash_chain=VALID forensic_mode=0400",
+            "hintMy": "Tampered ledger ကို 0400 read-only forensic artifact အဖြစ် ထိန်းသိမ်းပြီး 3-entry GENESIS hash chain အသစ် verify အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:LAB3_S2_VERIFIED",
+          "failHintMy": "`audit-ledger.tampered.forensic` (`chmod 400`) သိမ်းဆည်းပြီး `audit-ledger.jsonl` တွင် GENESIS ချိတ်ဆက်ထားသော 3 entries အပြည့်ရှိကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "INC-1702 ပြီးဆုံး — forensic chain-of-custody နှင့် verified 3-entry audit ledger အောင်မြင်စွာ ပြန်တည်ဆောက်ပြီးပြီ။"
+        },
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "kernel-path", "state-diff", "evidence"]
+        },
+        "cleanup": [
+          "chmod -R u+w /var/tmp/lt_cicd_m17_inc2 2>/dev/null || true",
+          "rm -rf /var/tmp/lt_cicd_m17_inc2"
+        ],
+        "capturedOn": "Darwin 27.3.0 arm64 / Python 3.14.3 local isolated sandbox (POSIX/Rocky 9 compatible)"
+      }
+    ]
+  }
+]
