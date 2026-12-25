@@ -5,10 +5,143 @@
     "sectionRef": "CI.3",
     "steps": [
       {
+        "layer": "shell",
+        "whatMy": "Shell သည် `grep -nE` regex pattern ကို quote လုပ်၍ workflow YAML ဖိုင်များသို့ argument အဖြစ် ပေးပို့သည်။",
+        "whyMy": "PR review နှင့် local pre-push အဆင့်မှာတင် least-privilege `permissions:`, OIDC `id-token:`, နှင့် script injection patterns များကို မြန်မြန်စစ်ဆေးနိုင်ရန်။",
+        "verifyWith": "grep -n 'permissions:' .github/workflows/*.yml",
+        "beyondBook": false
+      },
+      {
         "layer": "user",
         "whatMy": "Workflow security audit သည် least-privilege `permissions:`, OIDC `id-token: write`, နှင့် `run:` block ထဲ untrusted `${{ github.event.* }}` script injection မပါကြောင်း စစ်ဆေးသည်။",
         "whyMy": "CI/CD supply-chain vulnerabilities များကို PR review အဆင့်ကတည်းက ဖမ်းနိုင်ရန်။",
         "verifyWith": "grep -n 'permissions:' .github/workflows/*.yml",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci3.commit-rc",
+    "command": "python3 -m unittest discover -s tests -p 'test_*.py' -v && tar -czf artifacts/rc-001.tar.gz app db scripts",
+    "sectionRef": "3.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`set -euo pipefail` ဖွင့်ထားသော bash shell သည် `unittest` exit code 0 ဖြစ်မှသာ `tar` packaging step ကို ဆက် run သည်။",
+        "whyMy": "Fast unit test တစ်ခု fail ဖြစ်လျှင်ပင် deployable Release Candidate လုံးဝမထွက်စေရန် (fail-closed Commit Stage)။",
+        "verifyWith": "echo $?",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Python `unittest discover` သည် `tests/test_*.py` naming convention အတိုင်း unit tests အားလုံးကို အလိုအလျောက် run ပြီးနောက် `tar` + SHA-256 digest ဖြင့် `rc-001.tar.gz` ကို ထုပ်ပိုးသည်။",
+        "whyMy": "Walking Skeleton မှ ထွက်လာသော artifact တိုင်းတွင် Unique RC ID နှင့် tamper-evident checksum ရှိနေစေရန်။",
+        "verifyWith": "ls -lh /var/tmp/lt_cicd_ci3_build/artifacts/",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Release Candidate tarball (`rc-001.tar.gz`) နှင့် digest manifest (`rc-001.tar.gz.sha256`) ကို isolated Artifact Repository directory ထဲ သိမ်းဆည်းသည်။",
+        "whyMy": "နောက်အဆင့် (Acceptance, Production) များက source မှ ပြန်မ build ဘဲ ဤ immutable artifact တစ်ခုတည်းကိုသာ ဆွဲသုံးနိုင်ရန်။",
+        "verifyWith": "cat /var/tmp/lt_cicd_ci3_build/artifacts/rc-001.tar.gz.sha256",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci3.acceptance-spec",
+    "command": "./scripts/deploy.sh artifacts/rc-001.tar.gz acceptance-env && PYTHONPATH=acceptance-env python3 acceptance_spec",
+    "sectionRef": "3.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`deploy.sh` သည် extract မလုပ်မီ `rc-001.tar.gz` ၏ SHA-256 hash ကို `.sha256` ဖိုင်နှင့် တိုက်စစ်ပြီး clean `acceptance-env/` ထဲ ဖြည်ချသည်။",
+        "whyMy": "Corrupted သို့မဟုတ် tampered artifact ကို Acceptance Environment ထဲ deploy မဖြစ်အောင် တားဆီးရန်။",
+        "verifyWith": "ls -la /var/tmp/lt_cicd_ci3_build/acceptance-env/",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Clean SQLite database (`app.db`) ကို repo ထဲရှိ `db/init.sql` ဖြင့် သုညမှစ၍ တည်ဆောက်ပြီး Executable Specification test က end-to-end order creation ကို စစ်ဆေးသည်။",
+        "whyMy": "DB schema script နှင့် application behavior (WHAT) နှစ်ခုလုံး အမှန်တကယ် တွဲဖက်အလုပ်လုပ်ကြောင်း သက်သေပြရန်။",
+        "verifyWith": "cat /var/tmp/lt_cicd_ci3_build/artifacts/rc-results.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Acceptance ရလဒ် (`PASSED`) ကို Release Candidate ID (`rc-001`) key ဖြင့် `artifacts/rc-results.json` ထဲ ရေးမှတ်သည်။",
+        "whyMy": "Production promotion gate က မည်သည့် RC များ acceptance အောင်ထားကြောင်း auditable record ဖြင့် ဆုံးဖြတ်နိုင်ရန်။",
+        "verifyWith": "cat /var/tmp/lt_cicd_ci3_build/artifacts/rc-results.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci3.prod-hardening",
+    "command": "promote_rc rc-001 && python3 scripts/audit_workflow.py .github/workflows/pipeline.yml",
+    "sectionRef": "CI.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`promote_rc` သည် `rc-results.json` status ကို စစ်၍ `PASSED` ဖြစ်သော `rc-001` ကိုသာ Acceptance တွင် သုံးခဲ့သည့် `scripts/deploy.sh` ဖြင့် `prod-env/` သို့ deploy လုပ်ပြီး `FAILED` ဖြစ်သော `rc-002` ကို ပိတ်ဆို့သည်။",
+        "whyMy": "Acceptance တွင် စမ်းသပ်ပြီးသား deploy mechanism ကို Production တွင် ပြန်သုံးခြင်းဖြင့် untried manual deploy drift ကို ဖယ်ရှားရန်။",
+        "verifyWith": "cat /var/tmp/lt_cicd_ci3_build/prod-env/ACTIVE_RC",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`audit_workflow.py` သည် hardened `pipeline.yml` (`permissions: {}`, `contents: read`, 40-char SHA, `env:` indirection) ကို `AUDIT_PASS` ပေးပြီး vulnerable `insecure_fixture.yml` ကို non-zero exit code (`NEGATIVE_SEC_GATE_OK`) ဖြင့် fail-closed block လုပ်သည်။",
+        "whyMy": "Security policy gate သည် vulnerable workflow များကို အမှန်တကယ် တားဆီးနိုင်ကြောင်း negative test ဖြင့် သက်သေပြရန်။",
+        "verifyWith": "python3 /var/tmp/lt_cicd_ci3_build/scripts/audit_workflow.py /var/tmp/lt_cicd_ci3_build/.github/workflows/pipeline.yml",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci3.teardown",
+    "command": "rm -rf /var/tmp/lt_cicd_ci3_build && test ! -e /var/tmp/lt_cicd_ci3_build",
+    "sectionRef": "3.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Final production RC နှင့် workflow audit evidence ကို အတည်ပြုပြီးနောက် `/var/tmp/lt_cicd_ci3_build` sandbox တစ်ခုလုံးကို အပြီးသတ် ဖျက်သိမ်းသည်။",
+        "whyMy": "Isolated lab runs များအကြား stale artifacts သို့မဟုတ် state contamination မကျန်ရစ်စေရန်။",
+        "verifyWith": "test ! -e /var/tmp/lt_cicd_ci3_build && echo CLEAN",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci3.inc-workflow-sec",
+    "command": "python3 workflow_security_verify.py /var/tmp/lt_cicd_ci3_inc1/.github/workflows/ci.yml",
+    "sectionRef": "CI.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Read-only security verifier သည် `ci.yml` တွင် `pull_request_target` ဖယ်ရှားထားခြင်း, top-level `permissions: {}` + job `contents: read` ပါခြင်း, actions အားလုံး 40-char hex SHA pin ဖြစ်ခြင်း, နှင့် `PR_TITLE` ကို `env:` မှတစ်ဆင့်သာ pass ခြင်းတို့ကို စစ်ဆေးသည်။",
+        "whyMy": "Fork PR secret theft (Pwn Request), mutable tag supply-chain hijack, over-privileged `GITHUB_TOKEN`, နှင့် shell command injection RCE ၄ မျိုးလုံးကို တစ်ပြိုင်နက် ကာကွယ်ရန်။",
+        "verifyWith": "grep -nE 'pull_request|permissions:|uses:|PR_TITLE' /var/tmp/lt_cicd_ci3_inc1/.github/workflows/ci.yml",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci3.inc-pipeline-gate",
+    "command": "scripts/acceptance.sh && scripts/promote_prod.sh rc-010",
+    "sectionRef": "3.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "ပြင်ဆင်ပြီး `acceptance.sh` သည် `|| true` မပါဘဲ untested RCs ထဲမှ အသစ်ဆုံး (`rc-010`) ဆီ တန်းခုန်စစ်ဆေးပြီး `rc-007`/`rc-008` backlog queue ကို ကျော်ဖြတ်သည်။",
+        "whyMy": "Acceptance Stage တွင် backlog မစုပုံစေဘဲ အသစ်ဆုံး code state ၏ feedback ကို အမြန်ဆုံး ရရှိရန်။",
+        "verifyWith": "cat /var/tmp/lt_cicd_ci3_inc2/artifacts/rc-results.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`promote_prod.sh` သည် `rc-results.json` status (`PASSED`) နှင့် `.sha256` digest နှစ်ခုလုံးကို စစ်ဆေးသဖြင့် `FAILED` ဖြစ်သော `rc-009` ကို exit 1 ဖြင့် ပိတ်ဆို့ပြီး `rc-010` ကိုသာ `prod-env/` သို့ deploy သည်။",
+        "whyMy": "မည်သည့် test fail ဖြစ်သော Release Candidate မဆို Production သို့ လုံးဝမရောက်နိုင်အောင် fail-closed gate တည်ဆောက်ရန်။",
+        "verifyWith": "cat /var/tmp/lt_cicd_ci3_inc2/prod-env/ACTIVE_RC",
         "beyondBook": false
       }
     ]

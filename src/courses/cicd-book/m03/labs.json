@@ -1,1 +1,293 @@
-[]
+[
+  {
+    "id": "LCI.3.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 (Guided Build): Walking Skeleton Deployment Pipeline — Commit Stage, Artifact Repo, Acceptance Stage, Same-Mechanism Production Deploy နှင့် Day-1 Workflow Security Hardening",
+    "scenarioMy": "သင်သည် DevOps Engineer အဖြစ် အဖွဲ့သစ်တစ်ခု၏ Day-1 Walking Skeleton Deployment Pipeline ကို isolated `/var/tmp/lt_cicd_ci3_build` sandbox ထဲတွင် ၄ ဆင့် ဆက်တိုက် တည်ဆောက်စမ်းသပ်ရမည် — (1) Web/Logic/SQLite Walking Skeleton + Commit Stage unit tests ဖြင့် Unique ID (`rc-001`) + SHA-256 checksum ပါ Release Candidate ကို Artifact Repository ထဲ သိမ်းဆည်းခြင်း၊ (2) တူညီသော `scripts/deploy.sh` ဖြင့် clean Acceptance Environment + SQLite DB init လုပ်၍ Executable Specification acceptance test run ပြီး `artifacts/rc-results.json` ထဲ မှတ်တမ်းတင်ခြင်း၊ (3) တူညီသော deploy mechanism ဖြင့် `PASSED` RC ကို `prod-env/` သို့ promote လုပ်ခြင်း (`FAILED` RC block negative test အပါအဝင်) နှင့် Day-1 Hardened GitHub Actions workflow (`permissions: {}`, 40-char SHA pinning, `env:` safe input, `on: pull_request`) ကို negative security policy gate ဖြင့် အတည်ပြုခြင်း (Security Hardening)၊ (4) Production deployed artifact digest အတည်ပြုပြီး sandbox တစ်ခုလုံးကို clean teardown လုပ်ခြင်း။",
+    "sectionRefs": [
+      "3.1",
+      "3.2",
+      "3.3",
+      "3.4",
+      "CI.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LCI.3.1.1",
+        "titleMy": "Step 1 — Walking Skeleton App + Commit Stage Fast Tests နှင့် Immutable Release Candidate (`rc-001`) Packaging",
+        "setup": "rm -rf /var/tmp/lt_cicd_ci3_build && mkdir -p /var/tmp/lt_cicd_ci3_build/{app,db,tests,scripts,artifacts,acceptance-env,prod-env,.github/workflows} && echo SETUP_OK",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_ci3_build\ngit init -q -b main\ncat <<'EOF' > app/orders.py\nimport sqlite3\n\ndef create_order(db_path: str, item: str, qty: int) -> int:\n    if qty <= 0:\n        raise ValueError(\"qty must be positive\")\n    with sqlite3.connect(db_path) as conn:\n        cur = conn.execute(\"INSERT INTO orders(item, qty) VALUES (?, ?)\", (item, qty))\n        return cur.lastrowid\nEOF\ncat <<'EOF' > db/init.sql\nCREATE TABLE IF NOT EXISTS orders (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    item TEXT NOT NULL,\n    qty INTEGER NOT NULL CHECK (qty > 0)\n);\nEOF\ncat <<'EOF' > tests/test_unit.py\nimport unittest\nfrom app.orders import create_order\n\nclass TestOrderUnit(unittest.TestCase):\n    def test_rejects_zero_qty(self):\n        with self.assertRaises(ValueError):\n            create_order(\":memory:\", \"monitor\", 0)\nEOF\ncat <<'EOF' > scripts/deploy.sh\n#!/usr/bin/env bash\nset -euo pipefail\nRC_TAR=\"$1\"\nTARGET_DIR=\"$2\"\npython3 -c \"import hashlib, pathlib, sys; expected, fname = pathlib.Path(sys.argv[1]+'.sha256').read_text().split()[:2]; actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); assert actual == expected, f'DIGEST_MISMATCH {actual} != {expected}'\" \"$RC_TAR\"\nrm -rf \"$TARGET_DIR\" && mkdir -p \"$TARGET_DIR\"\ntar -xzf \"$RC_TAR\" -C \"$TARGET_DIR\"\npython3 -c \"import sqlite3, pathlib, sys; c = sqlite3.connect(pathlib.Path(sys.argv[1])/'app.db'); c.executescript((pathlib.Path(sys.argv[1])/'db/init.sql').read_text()); c.close()\" \"$TARGET_DIR\"\necho \"DEPLOY_READY target=$TARGET_DIR\"\nEOF\nchmod +x scripts/deploy.sh\npython3 -m unittest discover -s tests -p \"test_*.py\" -v\ntar -czf artifacts/rc-001.tar.gz app db scripts\npython3 -c \"import hashlib, pathlib; p = pathlib.Path('artifacts/rc-001.tar.gz'); h = hashlib.sha256(p.read_bytes()).hexdigest(); pathlib.Path('artifacts/rc-001.tar.gz.sha256').write_text(f'{h}  rc-001.tar.gz\\n'); print('RC_SHA256=' + h[:16])\"\ntest -f artifacts/rc-001.tar.gz && test -f artifacts/rc-001.tar.gz.sha256 && echo COMMIT_STAGE_RC001_OK",
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_ci3_build` အတွင်းရှိ `artifacts/rc-001.tar.gz`, `artifacts/rc-001.tar.gz.sha256`, နှင့် `scripts/deploy.sh` ကို Step 2 (`LCI.3.1.2`) Acceptance Stage တွင် ဆက်လက် deploy စမ်းသပ်ရန် ချန်ထားမည် — Step 4 မှ teardown လုပ်မည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Walking Skeleton ၏ unit test (`tests/test_unit.py`) အောင်မြင်ပြီးမှသာ `artifacts/rc-001.tar.gz` နှင့် `.sha256` ဖိုင်ကို ထုတ်ပေး၍ `COMMIT_STAGE_RC001_OK` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "OK",
+            "hintMy": "Unit test pass ဖြစ်ကြောင်း `unittest` output တွင် `OK` ပါရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "COMMIT_STAGE_RC001_OK",
+            "hintMy": "Tarball နှင့် SHA-256 digest နှစ်ခုလုံး `artifacts/` ထဲ ရောက်ရှိပြီး `COMMIT_STAGE_RC001_OK` ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:COMMIT_STAGE_RC001_OK;exitCode:0",
+          "failHintMy": "`python3 -m unittest` fail ဖြစ်ခြင်း သို့မဟုတ် `artifacts/rc-001.tar.gz` မထွက်ခြင်း ရှိ/မရှိ စစ်ဆေးပါ။",
+          "passTraceMy": "Commit Stage fast unit tests အောင်မြင်ပြီး Unique ID + SHA-256 digest ပါသော immutable Release Candidate (`rc-001`) ကို Artifact Repository ထဲ သိမ်းဆည်းနိုင်ပြီ။"
+        },
+        "traceId": "trace.cicd.ci3.commit-rc",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (simulated offline pipeline sandbox; verified locally on POSIX shell)",
+        "beyondBook": false
+      },
+      {
+        "id": "LCI.3.1.2",
+        "titleMy": "Step 2 — Acceptance Stage: Clean DB Init, Executable Specification Test နှင့် RC Result Recording",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_ci3_build\n./scripts/deploy.sh /var/tmp/lt_cicd_ci3_build/artifacts/rc-001.tar.gz /var/tmp/lt_cicd_ci3_build/acceptance-env\nPYTHONPATH=/var/tmp/lt_cicd_ci3_build/acceptance-env python3 - <<'PY'\nimport json, pathlib, sqlite3\nfrom app.orders import create_order\ndb = '/var/tmp/lt_cicd_ci3_build/acceptance-env/app.db'\noid = create_order(db, 'mechanical-keyboard', 3)\nrow = sqlite3.connect(db).execute('SELECT item, qty FROM orders WHERE id=?', (oid,)).fetchone()\nassert row == ('mechanical-keyboard', 3), f'Spec mismatch: {row}'\nresults_path = pathlib.Path('/var/tmp/lt_cicd_ci3_build/artifacts/rc-results.json')\nresults = {'rc-001': 'PASSED', 'rc-002': 'FAILED'}\nresults_path.write_text(json.dumps(results, indent=2) + '\\n')\nprint('ACCEPTANCE_STAGE_RC001_PASSED order_id=' + str(oid))\nPY",
+        "stateCarryOverMy": "`artifacts/rc-results.json` (`rc-001: PASSED`, `rc-002: FAILED`) နှင့် စမ်းသပ်အောင်မြင်ပြီး `scripts/deploy.sh` ကို Step 3 (`LCI.3.1.3`) Production Promotion နှင့် Workflow Security Hardening တွင် ဆက်သုံးမည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`scripts/deploy.sh` က `rc-001.tar.gz` ၏ SHA-256 ကို စစ်ဆေးပြီး clean SQLite DB တည်ဆောက်ကာ Executable Specification test အောင်မြင်၍ `ACCEPTANCE_STAGE_RC001_PASSED` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DEPLOY_READY target=/var/tmp/lt_cicd_ci3_build/acceptance-env",
+            "hintMy": "`scripts/deploy.sh` သည် digest check + clean DB init ပြီးဆုံးကြောင်း ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "ACCEPTANCE_STAGE_RC001_PASSED",
+            "hintMy": "Executable Specification test အောင်မြင်ပြီး `rc-results.json` ထဲ `PASSED` မှတ်တမ်းတင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DEPLOY_READY;contains:ACCEPTANCE_STAGE_RC001_PASSED;exitCode:0",
+          "failHintMy": "Step 1 မှ `rc-001.tar.gz` နှင့် `scripts/deploy.sh` ရှိမရှိ စစ်ဆေးပြီး clean DB initialization ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Acceptance Stage သည် Artifact Repository မှ `rc-001` ကို digest verify လုပ် deploy ပြီး clean DB ပေါ်တွင် Executable Specification (WHAT) ကို အောင်မြင်စွာ စစ်ဆေးမှတ်တမ်းတင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.ci3.acceptance-spec",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (simulated offline pipeline sandbox; verified locally on POSIX shell)",
+        "beyondBook": false
+      },
+      {
+        "id": "LCI.3.1.3",
+        "titleMy": "Step 3 (Security Hardening) — Same-Mechanism Production Promotion + Hardened Day-1 GitHub Actions Workflow & Negative Security Policy Gate",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_ci3_build\npromote_rc() {\n  local rc=\"$1\"\n  local status\n  status=$(python3 -c \"import json,sys; print(json.load(open('artifacts/rc-results.json')).get(sys.argv[1],'MISSING'))\" \"$rc\")\n  if [ \"$status\" != \"PASSED\" ]; then\n    echo \"PROMOTE_BLOCKED rc=$rc status=$status\"\n    return 1\n  fi\n  ./scripts/deploy.sh \"/var/tmp/lt_cicd_ci3_build/artifacts/${rc}.tar.gz\" /var/tmp/lt_cicd_ci3_build/prod-env\n  printf '%s\\n' \"$rc\" > /var/tmp/lt_cicd_ci3_build/prod-env/ACTIVE_RC\n  echo \"PROD_PROMOTE_OK rc=$rc\"\n}\npromote_rc rc-001\nif promote_rc rc-002; then exit 1; else echo \"FAILED_RC_BLOCKED_OK\"; fi\ncat <<'EOF' > .github/workflows/pipeline.yml\nname: Hardened Walking Skeleton Pipeline\non:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\npermissions: {}\nconcurrency:\n  group: ws-${{ github.ref }}\n  cancel-in-progress: true\njobs:\n  commit:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n      - name: Safe PR metadata log\n        if: github.event_name == 'pull_request'\n        env:\n          PR_TITLE: ${{ github.event.pull_request.title }}\n        run: printf 'PR: %s\\n' \"$PR_TITLE\"\n      - run: python3 -m unittest discover -s tests -p \"test_*.py\" -v\nEOF\ncat <<'EOF' > .github/workflows/insecure_fixture.yml\non: pull_request_target\njobs:\n  bad:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - run: echo \"${{ github.event.pull_request.title }}\"\nEOF\ncat <<'EOF' > scripts/audit_workflow.py\nimport re, sys\ntext = open(sys.argv[1]).read()\nerrs = []\nif not re.search(r'^permissions:\\s*\\{\\}', text, re.M):\n    errs.append('NO_EMPTY_TOP_PERMISSIONS')\nif 'pull_request_target' in text and 'head.sha' in text:\n    errs.append('PWN_REQUEST_PR_TARGET')\nif re.search(r'uses:\\s*[\\w.-]+/[\\w.-]+@(?!([0-9a-f]{40})\\b)', text):\n    errs.append('MUTABLE_ACTION_TAG')\nif re.search(r'run:.*\\$\\{\\{\\s*github\\.event\\.', text):\n    errs.append('SCRIPT_INJECTION_RUN')\nif errs:\n    print('AUDIT_FAIL:' + ','.join(errs))\n    sys.exit(1)\nprint('AUDIT_PASS:' + sys.argv[1])\nEOF\npython3 scripts/audit_workflow.py .github/workflows/pipeline.yml\nif python3 scripts/audit_workflow.py .github/workflows/insecure_fixture.yml; then exit 1; else echo \"NEGATIVE_SEC_GATE_OK\"; fi",
+        "stateCarryOverMy": "Hardened `prod-env/ACTIVE_RC` (`rc-001`), `.github/workflows/pipeline.yml`, နှင့် `scripts/audit_workflow.py` ကို Step 4 (`LCI.3.1.4`) တွင် နောက်ဆုံး end-state စစ်ဆေးပြီးမှ clean teardown လုပ်မည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`rc-001` သည် `prod-env/` သို့ promote ဖြစ်ပြီး `rc-002` (`FAILED`) သည် block ခံရကာ၊ hardened `pipeline.yml` က `AUDIT_PASS` ဖြစ်ပြီး vulnerable `insecure_fixture.yml` ကို policy gate က block (`NEGATIVE_SEC_GATE_OK`) လုပ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PROD_PROMOTE_OK rc=rc-001",
+            "hintMy": "`PASSED` ဖြစ်သော `rc-001` ကို တူညီသော `scripts/deploy.sh` ဖြင့် `prod-env/` သို့ deploy လုပ်နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "FAILED_RC_BLOCKED_OK",
+            "hintMy": "`FAILED` ဖြစ်သော `rc-002` ကို promotion gate က fail-closed ပိတ်ဆို့ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "AUDIT_PASS:.github/workflows/pipeline.yml",
+            "hintMy": "Hardened workflow သည် security policy check အားလုံး အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEGATIVE_SEC_GATE_OK",
+            "hintMy": "Vulnerable fixture workflow ကို policy checker က non-zero exit code ဖြင့် တားဆီးနိုင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:PROD_PROMOTE_OK rc=rc-001;contains:FAILED_RC_BLOCKED_OK;contains:AUDIT_PASS:.github/workflows/pipeline.yml;contains:NEGATIVE_SEC_GATE_OK;exitCode:0",
+          "failHintMy": "Promotion status gate နှင့် `scripts/audit_workflow.py` ၏ regex checks ၄ ခုစလုံး မှန်ကန်စွာ run ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Same-mechanism Production Promotion Gate နှင့် Day-1 Workflow Security Hardening (positive + negative test နှစ်မျိုးလုံး) အောင်မြင်ပြီ။"
+        },
+        "traceId": "trace.cicd.ci3.prod-hardening",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (simulated offline pipeline sandbox; verified locally on POSIX shell)",
+        "beyondBook": true
+      },
+      {
+        "id": "LCI.3.1.4",
+        "titleMy": "Step 4 — End-to-End Evidence Verification နှင့် Clean Sandbox Teardown",
+        "command": "set -euo pipefail\ntest \"$(cat /var/tmp/lt_cicd_ci3_build/prod-env/ACTIVE_RC)\" = \"rc-001\"\npython3 /var/tmp/lt_cicd_ci3_build/scripts/audit_workflow.py /var/tmp/lt_cicd_ci3_build/.github/workflows/pipeline.yml\nrm -rf /var/tmp/lt_cicd_ci3_build\ntest ! -e /var/tmp/lt_cicd_ci3_build && echo CI3_BUILD_TEARDOWN_OK",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`prod-env/ACTIVE_RC` သည် `rc-001` ဖြစ်ပြီး `pipeline.yml` audit pass ဖြစ်ကြောင်း အတည်ပြုပြီးနောက် `/var/tmp/lt_cicd_ci3_build` ကို အပြီးသတ် ဖျက်သိမ်း၍ `CI3_BUILD_TEARDOWN_OK` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "AUDIT_PASS:",
+            "hintMy": "Teardown မလုပ်မီ final workflow audit pass ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CI3_BUILD_TEARDOWN_OK",
+            "hintMy": "Sandbox directory လုံးဝဖျက်ပြီးကြောင်း `test ! -e` ဖြင့် အတည်ပြုရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CI3_BUILD_TEARDOWN_OK;exitCode:0",
+          "failHintMy": "`prod-env/ACTIVE_RC` ကို Step 3 မှ ဖန်တီးပြီးဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Walking Skeleton Pipeline Guided Build ၄ ဆင့်လုံး ပြီးဆုံးပြီး isolated sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.ci3.teardown",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_ci3_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (simulated offline pipeline sandbox; verified locally on POSIX shell)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LCI.3.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Problem-Solving Incident): Multi-Fault GitHub Actions Security Remediation — Pwn Request, Mutable Tags, Over-Privileged Token နှင့် Script Injection RCE ဖြေရှင်းခြင်း",
+    "scenarioMy": "Incident Ticket [INC-CI3-401]: Junior developer တစ်ဦး တင်လိုက်သော `/var/tmp/lt_cicd_ci3_inc1/.github/workflows/ci.yml` ကို Security Review က **Critical Findings ၄ ခု** ဖြင့် block ထားသည် — (1) `on: pull_request_target` ဖြင့် fork PR head (`github.event.pull_request.head.sha`) ကို checkout လုပ်၍ test run နေခြင်း (Pwn Request secret theft), (2) Top-level `permissions: {}` မပါဘဲ job တွင် မလိုအပ်သော `contents: write` ပေးထားခြင်း, (3) `actions/checkout@v4` နှင့် `actions/upload-artifact@v4` တို့ကို mutable tags ဖြင့် သုံးထားခြင်း, (4) `run: echo \"Testing PR: ${{ github.event.pull_request.title }}\"` တွင် raw script injection RCE ပါနေခြင်း။ သင့်တာဝန်မှာ `ci.yml` ကို ဤ fault ၄ ခုလုံး ကင်းစင်အောင် ပြင်ဆင်ပြီး read-only `verifyCommand` ဖြင့် `INC1_HARDENED_OK` ရသည်အထိ အတည်ပြုရန် ဖြစ်သည်။",
+    "sectionRefs": [
+      "CI.3",
+      "3.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LCI.3.2.1",
+        "titleMy": "Incident INC-CI3-401 — Vulnerable `.github/workflows/ci.yml` မှ Security Faults ၄ ခုလုံးကို ပြင်ဆင်အတည်ပြုခြင်း",
+        "setup": "rm -rf /var/tmp/lt_cicd_ci3_inc1 && mkdir -p /var/tmp/lt_cicd_ci3_inc1/.github/workflows && cat <<'EOF' > /var/tmp/lt_cicd_ci3_inc1/.github/workflows/ci.yml\nname: Insecure PR Workflow\non:\n  pull_request_target:\n    branches: [main]\njobs:\n  commit-stage:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - name: Print PR Title\n        run: echo \"Testing PR: ${{ github.event.pull_request.title }}\"\n      - name: Run Unit Tests\n        run: python3 -m unittest discover -s tests\n      - uses: actions/upload-artifact@v4\n        with:\n          name: rc-bundle\n          path: dist/\nEOF\necho INC1_FAULTY_SETUP_OK",
+        "command": "cat <<'EOF' > /var/tmp/lt_cicd_ci3_inc1/.github/workflows/ci.yml\nname: Hardened PR Workflow\non:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\npermissions: {}\nconcurrency:\n  group: ci-${{ github.ref }}\n  cancel-in-progress: true\njobs:\n  commit-stage:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n      - name: Print PR Title Safely\n        if: github.event_name == 'pull_request'\n        env:\n          PR_TITLE: ${{ github.event.pull_request.title }}\n        run: printf 'Testing PR: %s\\n' \"$PR_TITLE\"\n      - name: Run Unit Tests\n        run: python3 -m unittest discover -s tests\n      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2\n        with:\n          name: rc-bundle\n          path: dist/\nEOF\npython3 - /var/tmp/lt_cicd_ci3_inc1/.github/workflows/ci.yml <<'PY'\nimport re, sys\ntext = open(sys.argv[1]).read()\nassert 'pull_request_target' not in text, 'FAIL: pull_request_target still present'\nassert re.search(r'\\bpull_request\\s*:', text), 'FAIL: pull_request trigger missing'\nassert re.search(r'^permissions:\\s*\\{\\}', text, re.M), 'FAIL: top-level permissions: {} missing'\nassert 'contents: write' not in text and re.search(r'contents:\\s*read', text), 'FAIL: job must use contents: read'\nuses = re.findall(r'uses:\\s*([^\\s#]+)', text)\nassert len(uses) >= 2 and all(re.search(r'@[0-9a-f]{40}$', u) for u in uses), f'FAIL: unpinned uses: {uses}'\nassert not re.search(r'run:.*\\$\\{\\{\\s*github\\.event\\.', text), 'FAIL: script injection still in run:'\nassert re.search(r'env:\\s*\\n\\s+PR_TITLE:\\s*\\$\\{\\{\\s*github\\.event\\.pull_request\\.title\\s*\\}\\}', text), 'FAIL: PR_TITLE must pass via env:'\nprint('INC1_HARDENED_OK pinned_actions=' + str(len(uses)))\nPY",
+        "verifyCommand": "python3 - /var/tmp/lt_cicd_ci3_inc1/.github/workflows/ci.yml <<'PY'\nimport re, sys\ntext = open(sys.argv[1]).read()\nassert 'pull_request_target' not in text, 'FAIL: pull_request_target still present'\nassert re.search(r'\\bpull_request\\s*:', text), 'FAIL: pull_request trigger missing'\nassert re.search(r'^permissions:\\s*\\{\\}', text, re.M), 'FAIL: top-level permissions: {} missing'\nassert 'contents: write' not in text and re.search(r'contents:\\s*read', text), 'FAIL: job must use contents: read'\nuses = re.findall(r'uses:\\s*([^\\s#]+)', text)\nassert len(uses) >= 2 and all(re.search(r'@[0-9a-f]{40}$', u) for u in uses), f'FAIL: unpinned uses: {uses}'\nassert not re.search(r'run:.*\\$\\{\\{\\s*github\\.event\\.', text), 'FAIL: script injection still in run:'\nassert re.search(r'env:\\s*\\n\\s+PR_TITLE:\\s*\\$\\{\\{\\s*github\\.event\\.pull_request\\.title\\s*\\}\\}', text), 'FAIL: PR_TITLE must pass via env:'\nprint('INC1_HARDENED_OK pinned_actions=' + str(len(uses)))\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`ci.yml` တွင် `pull_request_target` ကို `pull_request` သို့ ပြောင်း၊ `permissions: {}` + `contents: read` ထည့်၊ actions အားလုံးကို 40-char SHA pin လုပ်ပြီး `PR_TITLE` ကို `env:` မှတစ်ဆင့် pass ပြီးနောက် `verifyCommand` က `INC1_HARDENED_OK` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_HARDENED_OK",
+            "hintMy": "Security invariants ၄ ခုလုံး (`pull_request`, `permissions: {}` + `contents: read`, 40-char SHA, `env:` indirection) ကိုက်ညီမှ `INC1_HARDENED_OK` ထွက်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_HARDENED_OK;exitCode:0",
+          "failHintMy": "`verifyCommand` မှ assertion error message ကို ဖတ်၍ မပြင်ရသေးသော security fault ကို ပြန်ပြင်ပါ။",
+          "passTraceMy": "Pwn Request (`pull_request_target`), over-privileged token, mutable tag hijack, နှင့် script injection RCE fault ၄ ခုလုံးကို အောင်မြင်စွာ ဖယ်ရှား hardening လုပ်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.ci3.inc-workflow-sec",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_ci3_inc1"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (simulated offline pipeline sandbox; verified locally on POSIX shell)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "LCI.3.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Problem-Solving Incident): Broken Pipeline Gate — Fail-Open Acceptance (`|| true`), Old RC Backlog Queue နှင့် Unchecked Production Promotion ဖြေရှင်းခြင်း",
+    "scenarioMy": "Incident Ticket [INC-CI3-402]: `/var/tmp/lt_cicd_ci3_inc2` ထဲရှိ Walking Skeleton pipeline သည် Acceptance Test fail ဖြစ်သော Release Candidate (`rc-009`) ကို Production ထဲ မှားယွင်း deploy လုပ်မိသွားသည်။ Root-cause triage တွင် **Pipeline Fault ၃ ခု** တွေ့ရှိရသည် — (1) `scripts/acceptance.sh` သည် test command ကို `|| true` (fail-open!) ဖြင့် run ပြီး fail ဖြစ်သော်လည်း `PASSED` ဟု မှတ်တမ်းတင်နေခြင်း, (2) `scripts/acceptance.sh` သည် newest untested RC (`rc-010`) ဆီ တန်းမခုန်ဘဲ အဟောင်း RCs (`rc-007`, `rc-008`, `rc-009`) အားလုံးကို တန်းစီ loop ပတ်နေခြင်း (backlog queue!), (3) `scripts/promote_prod.sh` သည် `artifacts/rc-results.json` status နှင့် `.sha256` checksum ကို မစစ်ဘဲ မည်သည့် RC ကိုမဆို `prod-env/` သို့ တိုက်ရိုက် deploy လုပ်ပေးနေခြင်း။ Script ၂ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် `INC2_PIPELINE_FIXED_OK` အတည်ပြုပါ။",
+    "sectionRefs": [
+      "3.2",
+      "3.3",
+      "3.4"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LCI.3.3.1",
+        "titleMy": "Incident INC-CI3-402 — Fail-Closed Acceptance Stage, Newest-RC Jump နှင့် Verified Production Promotion Gate ပြန်လည်တည်ဆောက်ခြင်း",
+        "setup": "rm -rf /var/tmp/lt_cicd_ci3_inc2 && mkdir -p /var/tmp/lt_cicd_ci3_inc2/{scripts,artifacts,acceptance-env,prod-env} && python3 - <<'PY'\nimport hashlib, json, pathlib, tarfile, io\nroot = pathlib.Path('/var/tmp/lt_cicd_ci3_inc2')\nfor rc, ok in [('rc-007', True), ('rc-008', True), ('rc-009', False), ('rc-010', True)]:\n    tar_path = root / 'artifacts' / f'{rc}.tar.gz'\n    with tarfile.open(tar_path, 'w:gz') as tf:\n        code = b'import sys; sys.exit(0)\\n' if ok else b'import sys; sys.exit(1)\\n'\n        info = tarfile.TarInfo(name='spec_test.py')\n        info.size = len(code)\n        tf.addfile(info, io.BytesIO(code))\n    digest = hashlib.sha256(tar_path.read_bytes()).hexdigest()\n    (root / 'artifacts' / f'{rc}.tar.gz.sha256').write_text(f'{digest}  {rc}.tar.gz\\n')\n(root / 'artifacts' / 'rc-results.json').write_text(json.dumps({'rc-009': 'FAILED'}, indent=2) + '\\n')\nPY\ncat <<'EOF' > /var/tmp/lt_cicd_ci3_inc2/scripts/acceptance.sh\n#!/usr/bin/env bash\n# BROKEN: loops all old RCs AND uses || true (fail-open)\ncd /var/tmp/lt_cicd_ci3_inc2\nfor t in artifacts/rc-*.tar.gz; do\n  rc=$(basename \"$t\" .tar.gz)\n  tar -xzf \"$t\" -C acceptance-env\n  python3 acceptance-env/spec_test.py || true\n  echo \"PROCESSED $rc\"\ndone\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_ci3_inc2/scripts/promote_prod.sh\n#!/usr/bin/env bash\n# BROKEN: no status check, no sha256 check\nRC=\"$1\"\ntar -xzf \"/var/tmp/lt_cicd_ci3_inc2/artifacts/${RC}.tar.gz\" -C /var/tmp/lt_cicd_ci3_inc2/prod-env\necho \"$RC\" > /var/tmp/lt_cicd_ci3_inc2/prod-env/ACTIVE_RC\nEOF\nchmod +x /var/tmp/lt_cicd_ci3_inc2/scripts/*.sh && echo INC2_FAULTY_SETUP_OK",
+        "command": "set -euo pipefail\ncat <<'EOF' > /var/tmp/lt_cicd_ci3_inc2/scripts/acceptance.sh\n#!/usr/bin/env bash\nset -euo pipefail\ncd /var/tmp/lt_cicd_ci3_inc2\nNEWEST=$(python3 - <<'PY'\nimport json, pathlib\nresults = json.loads(pathlib.Path('artifacts/rc-results.json').read_text())\ncandidates = sorted(p.name.replace('.tar.gz','') for p in pathlib.Path('artifacts').glob('rc-*.tar.gz'))\nuntested = [c for c in candidates if c not in results]\nprint(untested[-1] if untested else '')\nPY\n)\ntest -n \"$NEWEST\" || { echo \"NO_NEW_RC\"; exit 0; }\nTAR=\"artifacts/${NEWEST}.tar.gz\"\npython3 -c \"import hashlib, pathlib, sys; exp = pathlib.Path(sys.argv[1]+'.sha256').read_text().split()[0]; act = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); assert act == exp\" \"$TAR\"\nrm -rf acceptance-env && mkdir -p acceptance-env\ntar -xzf \"$TAR\" -C acceptance-env\nif python3 acceptance-env/spec_test.py; then\n  STATUS=\"PASSED\"\nelse\n  STATUS=\"FAILED\"\nfi\npython3 -c \"import json, pathlib, sys; p = pathlib.Path('artifacts/rc-results.json'); d = json.loads(p.read_text()); d[sys.argv[1]] = sys.argv[2]; p.write_text(json.dumps(d, indent=2)+'\\n')\" \"$NEWEST\" \"$STATUS\"\necho \"ACCEPTANCE_DONE rc=$NEWEST status=$STATUS\"\ntest \"$STATUS\" = \"PASSED\"\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_ci3_inc2/scripts/promote_prod.sh\n#!/usr/bin/env bash\nset -euo pipefail\nRC=\"$1\"\ncd /var/tmp/lt_cicd_ci3_inc2\nSTATUS=$(python3 -c \"import json,sys; print(json.load(open('artifacts/rc-results.json')).get(sys.argv[1],'MISSING'))\" \"$RC\")\nif [ \"$STATUS\" != \"PASSED\" ]; then\n  echo \"PROMOTE_DENIED rc=$RC status=$STATUS\" >&2\n  exit 1\nfi\nTAR=\"artifacts/${RC}.tar.gz\"\npython3 -c \"import hashlib, pathlib, sys; exp = pathlib.Path(sys.argv[1]+'.sha256').read_text().split()[0]; act = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest(); assert act == exp\" \"$TAR\"\nrm -rf prod-env && mkdir -p prod-env\ntar -xzf \"$TAR\" -C prod-env\nprintf '%s\\n' \"$RC\" > prod-env/ACTIVE_RC\necho \"PROMOTE_OK rc=$RC\"\nEOF\nchmod +x /var/tmp/lt_cicd_ci3_inc2/scripts/*.sh\n/var/tmp/lt_cicd_ci3_inc2/scripts/acceptance.sh\n/var/tmp/lt_cicd_ci3_inc2/scripts/promote_prod.sh rc-010\npython3 - <<'PY'\nimport json, pathlib, subprocess\nroot = pathlib.Path('/var/tmp/lt_cicd_ci3_inc2')\nacc_src = (root / 'scripts/acceptance.sh').read_text()\nassert '|| true' not in acc_src, 'FAIL: fail-open || true remains'\nres = json.loads((root / 'artifacts/rc-results.json').read_text())\nassert res.get('rc-010') == 'PASSED', f'FAIL: rc-010 not PASSED: {res}'\nassert 'rc-007' not in res and 'rc-008' not in res, f'FAIL: old backlog RCs should be skipped: {res}'\nblocked = subprocess.run([str(root / 'scripts/promote_prod.sh'), 'rc-009'], capture_output=True)\nassert blocked.returncode != 0, 'FAIL: FAILED rc-009 must be rejected by promote_prod.sh'\nactive = (root / 'prod-env/ACTIVE_RC').read_text().strip()\nassert active == 'rc-010', f'FAIL: prod ACTIVE_RC expected rc-010, got {active}'\nprint('INC2_PIPELINE_FIXED_OK active_rc=' + active)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json, pathlib, subprocess\nroot = pathlib.Path('/var/tmp/lt_cicd_ci3_inc2')\nacc_src = (root / 'scripts/acceptance.sh').read_text()\nassert '|| true' not in acc_src, 'FAIL: fail-open || true remains'\nres = json.loads((root / 'artifacts/rc-results.json').read_text())\nassert res.get('rc-010') == 'PASSED', f'FAIL: rc-010 not PASSED: {res}'\nassert 'rc-007' not in res and 'rc-008' not in res, f'FAIL: old backlog RCs should be skipped: {res}'\nblocked = subprocess.run([str(root / 'scripts/promote_prod.sh'), 'rc-009'], capture_output=True)\nassert blocked.returncode != 0, 'FAIL: FAILED rc-009 must be rejected by promote_prod.sh'\nactive = (root / 'prod-env/ACTIVE_RC').read_text().strip()\nassert active == 'rc-010', f'FAIL: prod ACTIVE_RC expected rc-010, got {active}'\nprint('INC2_PIPELINE_FIXED_OK active_rc=' + active)\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`acceptance.sh` သည် `|| true` မပါဘဲ အဟောင်း `rc-007`/`rc-008` ကို ကျော်၍ အသစ်ဆုံး untested `rc-010` ကိုသာ စစ်ပြီး၊ `promote_prod.sh` က `FAILED` ဖြစ်သော `rc-009` ကို ပိတ်ဆို့၍ `rc-010` ကိုသာ Production deploy လုပ်ကာ `INC2_PIPELINE_FIXED_OK` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_PIPELINE_FIXED_OK active_rc=rc-010",
+            "hintMy": "Fail-closed acceptance, newest-RC jump (`rc-010`), နှင့် `rc-009` promotion block အားလုံး မှန်ကန်မှ `INC2_PIPELINE_FIXED_OK` ထွက်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_PIPELINE_FIXED_OK active_rc=rc-010;exitCode:0",
+          "failHintMy": "`acceptance.sh` တွင် `|| true` ဖယ်ရှားမှု၊ newest untested RC (`rc-010`) ရွေးချယ်မှုနှင့် `promote_prod.sh` ၏ `PASSED` + SHA-256 check ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Fail-open `|| true`၊ old RC backlog queue, နှင့် unchecked production promotion faults ၃ ခုလုံးကို အောင်မြင်စွာ ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.ci3.inc-pipeline-gate",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_ci3_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (simulated offline pipeline sandbox; verified locally on POSIX shell)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
