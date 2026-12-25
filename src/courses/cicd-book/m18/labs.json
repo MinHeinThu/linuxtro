@@ -1,0 +1,366 @@
+[
+  {
+    "id": "LC.18A",
+    "titleMy": "Part 1 (Hands-On Build): DORA 4-Metrics Engine, Value Stream Mapping (5m/1h), CVE MTTR + AARRR Scorecard & Hash-Chained Anti-Gaming Telemetry Guard",
+    "kind": "guided-build",
+    "scenarioMy": "Production Delivery Engineering အဖွဲ့အတွက် Evidence-Based Success Measurement စနစ်တစ်ခုလုံးကို `/var/tmp/lt_cicd_m18_build` တွင် သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Deployment & Incident JSONL telemetry မှ DORA 4 Key Metrics (DF, Median/p90 Lead Time, CFR, MTTR) နှင့် Balanced Tier တွက်ချက်သည့် Engine၊ (2) Value Stream Mapping (Active Work vs Wait/Queue Time, Flow Efficiency %) နှင့် Farley ၏ `<5m` Commit / `<60m` Full Pipeline Budget စစ်ဆေးစနစ်၊ (3) SBOM Security CVE Remediation MTTR (`<=24h` Critical SLA) နှင့် Production AARRR Purpose funnel ချိတ်ဆက်သည့် Delivery Scorecard၊ နှင့် (4) Goodhart's Law Metric Gaming (no-op deploys, skipped security gates), PII/secret leakage နှင့် post-hoc ledger tampering ကို ပိတ်ဆို့သော SHA-256 Hash-Chained Anti-Gaming Telemetry Guard + Negative Security Tests ၃ ခု။",
+    "sectionRefs": [
+      "CI.18"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.18A.1",
+        "titleMy": "Step 1: Pipeline Telemetry Ledger မှ DORA Four Key Metrics (DF, Lead Time, CFR, MTTR) Calculator တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m18_build && mkdir -p /var/tmp/lt_cicd_m18_build/scripts /var/tmp/lt_cicd_m18_build/data /var/tmp/lt_cicd_m18_build/reports",
+        "command": "cd /var/tmp/lt_cicd_m18_build && cat <<'JSONL' > data/deployments.jsonl\n{\"deploy_id\":\"rel-101\",\"release\":\"v1.7.0\",\"commit_ts\":1740000000,\"deploy_ts\":1740002400,\"artifact_digest\":\"sha256:1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa\",\"changed_files\":6,\"security_gate_passed\":true,\"outcome\":\"success\",\"recovery_min\":0}\n{\"deploy_id\":\"rel-102\",\"release\":\"v1.7.1\",\"commit_ts\":1740086400,\"deploy_ts\":1740088500,\"artifact_digest\":\"sha256:2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb\",\"changed_files\":4,\"security_gate_passed\":true,\"outcome\":\"success\",\"recovery_min\":0}\n{\"deploy_id\":\"rel-103\",\"release\":\"v1.7.2\",\"commit_ts\":1740172800,\"deploy_ts\":1740175500,\"artifact_digest\":\"sha256:3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc\",\"changed_files\":8,\"security_gate_passed\":true,\"outcome\":\"rollback\",\"recovery_min\":22}\n{\"deploy_id\":\"rel-104\",\"release\":\"v1.7.3\",\"commit_ts\":1740259200,\"deploy_ts\":1740261300,\"artifact_digest\":\"sha256:4444dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444dddd\",\"changed_files\":3,\"security_gate_passed\":true,\"outcome\":\"success\",\"recovery_min\":0}\n{\"deploy_id\":\"rel-105\",\"release\":\"v1.7.4\",\"commit_ts\":1740345600,\"deploy_ts\":1740347700,\"artifact_digest\":\"sha256:5555eeee5555eeee5555eeee5555eeee5555eeee5555eeee5555eeee5555eeee\",\"changed_files\":5,\"security_gate_passed\":true,\"outcome\":\"success\",\"recovery_min\":0}\n{\"deploy_id\":\"rel-106\",\"release\":\"v1.7.5\",\"commit_ts\":1740432000,\"deploy_ts\":1740434400,\"artifact_digest\":\"sha256:6666ffff6666ffff6666ffff6666ffff6666ffff6666ffff6666ffff6666ffff\",\"changed_files\":7,\"security_gate_passed\":true,\"outcome\":\"success\",\"recovery_min\":0}\n{\"deploy_id\":\"rel-107\",\"release\":\"v1.7.6\",\"commit_ts\":1740518400,\"deploy_ts\":1740520200,\"artifact_digest\":\"sha256:7777000077770000777700007777000077770000777700007777000077770000\",\"changed_files\":2,\"security_gate_passed\":true,\"outcome\":\"success\",\"recovery_min\":0}\n{\"deploy_id\":\"rel-108\",\"release\":\"v1.7.7\",\"commit_ts\":1740604800,\"deploy_ts\":1740606900,\"artifact_digest\":\"sha256:8888111188881111888811118888111188881111888811118888111188881111\",\"changed_files\":4,\"security_gate_passed\":true,\"outcome\":\"success\",\"recovery_min\":0}\n{\"deploy_id\":\"rel-109\",\"release\":\"v1.7.8\",\"commit_ts\":1740691200,\"deploy_ts\":1740693600,\"artifact_digest\":\"sha256:9999222299992222999922229999222299992222999922229999222299992222\",\"changed_files\":5,\"security_gate_passed\":true,\"outcome\":\"success\",\"recovery_min\":0}\n{\"deploy_id\":\"rel-110\",\"release\":\"v1.8.0\",\"commit_ts\":1740777600,\"deploy_ts\":1740779700,\"artifact_digest\":\"sha256:aaaa3333aaaa3333aaaa3333aaaa3333aaaa3333aaaa3333aaaa3333aaaa3333\",\"changed_files\":9,\"security_gate_passed\":true,\"outcome\":\"success\",\"recovery_min\":0}\nJSONL\ncat <<'PY' > scripts/dora_metrics.py\nimport json, statistics, sys\n\nFAILURE_OUTCOMES = {'failed', 'rollback', 'hotfix_required'}\n\ndef compute_dora(path: str, window_days: float = 10.0) -> dict:\n    rows = [json.loads(l) for l in open(path) if l.strip()]\n    if not rows:\n        raise ValueError('empty deployment ledger')\n    lead_mins = sorted((r['deploy_ts'] - r['commit_ts']) / 60.0 for r in rows)\n    failed = [r for r in rows if r.get('outcome') in FAILURE_OUTCOMES]\n    df_per_day = round(len(rows) / window_days, 2)\n    median_lt = round(statistics.median(lead_mins), 1)\n    p90_lt = round(lead_mins[max(0, int(len(lead_mins) * 0.9) - 1)], 1)\n    cfr_pct = round((len(failed) / len(rows)) * 100.0, 1)\n    mttr_min = round(statistics.median(r['recovery_min'] for r in failed), 1) if failed else 0.0\n\n    if df_per_day >= 1.0 and median_lt <= 60.0 and cfr_pct <= 10.0 and mttr_min <= 60.0:\n        tier = 'Elite'\n    elif df_per_day >= 0.25 and median_lt <= 1440.0 and cfr_pct <= 15.0:\n        tier = 'High'\n    else:\n        tier = 'Low'\n    return {\n        'deployments': len(rows),\n        'df_per_day': df_per_day,\n        'median_lead_time_min': median_lt,\n        'p90_lead_time_min': p90_lt,\n        'cfr_pct': cfr_pct,\n        'mttr_min': mttr_min,\n        'tier': tier,\n    }\n\nif __name__ == '__main__':\n    res = compute_dora(sys.argv[1], float(sys.argv[2]))\n    open('reports/dora-summary.json', 'w').write(json.dumps(res, indent=2) + '\\n')\n    print(f\"DORA_CALC_OK df={res['df_per_day']}/day lt_med={res['median_lead_time_min']}m cfr={res['cfr_pct']}% mttr={res['mttr_min']}m tier={res['tier']}\")\nPY\npython3 scripts/dora_metrics.py data/deployments.jsonl 10\necho 'STEP1_DORA_ENGINE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`dora_metrics.py` သည် 10-day deployment ledger (rollback ၁ ခုပါ) မှ `df=1.0/day`, `lt_med=35.0m`, `cfr=10.0%`, `mttr=22.0m`, `tier=Elite` တွက်ချက်၍ `reports/dora-summary.json` ရေးထုတ်ကာ `STEP1_DORA_ENGINE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DORA_CALC_OK df=1.0/day lt_med=35.0m cfr=10.0% mttr=22.0m tier=Elite",
+            "hintMy": "dora_metrics.py သည် commit_ts မှ deploy_ts အထိ Lead Time နှင့် rollback ပါဝင်သော CFR/MTTR ကို မှန်ကန်စွာ တွက်ချက်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_DORA_ENGINE_OK",
+            "hintMy": "data/deployments.jsonl နှင့် scripts/dora_metrics.py ဖန်တီးပြီး run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DORA_CALC_OK df=1.0/day lt_med=35.0m cfr=10.0% mttr=22.0m tier=Elite;contains:STEP1_DORA_ENGINE_OK",
+          "failHintMy": "rollback outcome ကို CFR ထဲထည့်တွက်ပြီး commit_ts->deploy_ts Lead Time နှင့် 4-metric balanced Elite tier စစ်ဆေးကြောင်း ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — DORA Four Key Metrics Engine သည် Throughput (DF, Lead Time) နှင့် Stability (CFR, MTTR) ၄ ခုလုံးကို တစ်ပြိုင်နက် တိုင်းတာ၍ Balanced Elite Tier သတ်မှတ်နိုင်ပြီ။"
+        },
+        "traceId": "trace.cicd.measure.dora-engine",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m18_build` ရှိ `data/deployments.jsonl` နှင့် `reports/dora-summary.json` ကို Step 2 (Value Stream Mapping & 5m/1h Budget Analyzer) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 telemetry sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.18A.2",
+        "titleMy": "Step 2: Value Stream Mapping (VSM) & Farley `<5m / <60m` Pipeline Budget Analyzer တည်ဆောက်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m18_build && cat <<'JSON' > data/vsm_before.json\n[\n  {\"stage\":\"commit_stage\",\"work_min\":4,\"wait_min\":0,\"parallel_group\":null},\n  {\"stage\":\"artifact_sbom\",\"work_min\":3,\"wait_min\":1,\"parallel_group\":null},\n  {\"stage\":\"manual_cab_queue\",\"work_min\":5,\"wait_min\":180,\"parallel_group\":null},\n  {\"stage\":\"acceptance_stage\",\"work_min\":18,\"wait_min\":4,\"parallel_group\":null},\n  {\"stage\":\"security_dast\",\"work_min\":15,\"wait_min\":2,\"parallel_group\":null},\n  {\"stage\":\"prod_deploy\",\"work_min\":3,\"wait_min\":0,\"parallel_group\":null}\n]\nJSON\ncat <<'JSON' > data/vsm_after.json\n[\n  {\"stage\":\"commit_stage\",\"work_min\":4,\"wait_min\":0,\"parallel_group\":null},\n  {\"stage\":\"artifact_sbom\",\"work_min\":3,\"wait_min\":0,\"parallel_group\":null},\n  {\"stage\":\"auto_policy_gate\",\"work_min\":2,\"wait_min\":0,\"parallel_group\":null},\n  {\"stage\":\"acceptance_stage\",\"work_min\":18,\"wait_min\":2,\"parallel_group\":\"verify\"},\n  {\"stage\":\"security_dast\",\"work_min\":15,\"wait_min\":1,\"parallel_group\":\"verify\"},\n  {\"stage\":\"prod_deploy\",\"work_min\":3,\"wait_min\":0,\"parallel_group\":null}\n]\nJSON\ncat <<'PY' > scripts/vsm_analyzer.py\nimport json, sys\n\ndef analyze_vsm(path: str) -> dict:\n    stages = json.load(open(path))\n    total_work = sum(s['work_min'] for s in stages)\n    total_wait = sum(s['wait_min'] for s in stages)\n    flow_eff = round((total_work / (total_work + total_wait)) * 100.0, 1)\n    commit_dur = next(s['work_min'] + s['wait_min'] for s in stages if s['stage'] == 'commit_stage')\n    bottleneck = max(stages, key=lambda s: s['work_min'] + s['wait_min'])\n\n    wall_min = 0\n    seen = set()\n    for s in stages:\n        grp = s.get('parallel_group')\n        if grp is None:\n            wall_min += s['work_min'] + s['wait_min']\n        elif grp not in seen:\n            seen.add(grp)\n            wall_min += max(x['work_min'] + x['wait_min'] for x in stages if x.get('parallel_group') == grp)\n\n    return {\n        'commit_min': commit_dur,\n        'wall_lead_time_min': wall_min,\n        'total_work_min': total_work,\n        'total_wait_min': total_wait,\n        'flow_efficiency_pct': flow_eff,\n        'top_bottleneck': bottleneck['stage'],\n        'budget_pass': commit_dur <= 5 and wall_min <= 60,\n    }\n\nif __name__ == '__main__':\n    res = analyze_vsm(sys.argv[1])\n    print(f\"VSM_REPORT lt={res['wall_lead_time_min']}m flow_eff={res['flow_efficiency_pct']}% bottleneck={res['top_bottleneck']} budget_pass={res['budget_pass']}\")\n    if len(sys.argv) > 2 and sys.argv[2] == '--save':\n        open('reports/vsm-summary.json', 'w').write(json.dumps(res, indent=2) + '\\n')\n    if not res['budget_pass']:\n        sys.exit(2)\nPY\npython3 scripts/vsm_analyzer.py data/vsm_before.json || RC=$?\ntest \"${RC:-0}\" -eq 2\npython3 scripts/vsm_analyzer.py data/vsm_after.json --save\necho 'STEP2_VSM_BUDGET_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`vsm_analyzer.py` သည် `vsm_before.json` (`235m`, `manual_cab_queue`, `flow_eff=20.4%`) ကို exit code `2` ဖြင့် budget fail ပြပြီး၊ parallelized `vsm_after.json` (`32m<=60m`, `commit=4m<=5m`, `flow_eff=93.8%`) ကို `budget_pass=True` ဖြင့် အောင်မြင်ကာ `STEP2_VSM_BUDGET_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VSM_REPORT lt=235m flow_eff=20.4% bottleneck=manual_cab_queue budget_pass=False",
+            "hintMy": "vsm_before.json တွင် manual_cab_queue bottleneck နှင့် budget_pass=False ဖော်ထုတ်နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "VSM_REPORT lt=32m flow_eff=93.8% bottleneck=acceptance_stage budget_pass=True",
+            "hintMy": "vsm_after.json တွင် parallel verify group ဖြင့် Lead Time 32m <= 60m အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP2_VSM_BUDGET_OK",
+            "hintMy": "Before fail (exit 2) နှင့် After pass နှစ်ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:VSM_REPORT lt=235m flow_eff=20.4% bottleneck=manual_cab_queue budget_pass=False;contains:VSM_REPORT lt=32m flow_eff=93.8% bottleneck=acceptance_stage budget_pass=True;contains:STEP2_VSM_BUDGET_OK",
+          "failHintMy": "parallel_group wall-clock တွက်ချက်မှုနှင့် commit<=5m, total<=60m budget check ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Value Stream Mapping ဖြင့် 185m manual queue bottleneck ကို ဖော်ထုတ်ပြီး parallelization + automated policy gate ဖြင့် Farley ၏ <5m Commit / <60m Full Pipeline စံနှုန်းပြည့်မီကြောင်း အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.measure.vsm-budget",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`reports/dora-summary.json`, `reports/vsm-summary.json`, နှင့် `data/deployments.jsonl` ကို Step 3 (Security CVE MTTR & AARRR Purpose Scorecard) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 VSM analyzer sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.18A.3",
+        "titleMy": "Step 3: Security CVE Remediation MTTR (`<=24h`) & Production Purpose (AARRR) Scorecard ချိတ်ဆက်တည်ဆောက်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m18_build && cat <<'JSON' > data/cve_alerts.json\n[\n  {\"cve_id\":\"CVE-2026-8801\",\"severity\":\"CRITICAL\",\"detected_ts\":1740761400,\"fixed_in_deploy\":\"rel-110\"},\n  {\"cve_id\":\"CVE-2026-8844\",\"severity\":\"HIGH\",\"detected_ts\":1740714900,\"fixed_in_deploy\":\"rel-110\"}\n]\nJSON\ncat <<'JSON' > data/aarrr_releases.json\n[\n  {\"release\":\"v1.7.0\",\"acquired\":2000,\"activated\":820,\"retained_7d\":328,\"paid\":120,\"referred\":35},\n  {\"release\":\"v1.8.0\",\"acquired\":2100,\"activated\":1050,\"retained_7d\":494,\"paid\":172,\"referred\":68}\n]\nJSON\ncat <<'PY' > scripts/cve_aarrr_report.py\nimport json, sys\n\nSLA_HOURS = {'CRITICAL': 24.0, 'HIGH': 168.0}\ndeploys = {r['deploy_id']: r for r in (json.loads(l) for l in open('data/deployments.jsonl') if l.strip())}\nalerts = json.load(open('data/cve_alerts.json'))\naarrr = json.load(open('data/aarrr_releases.json'))\n\ncve_results = []\nfor a in alerts:\n    dep = deploys.get(a['fixed_in_deploy'])\n    if not dep or not dep['artifact_digest'].startswith('sha256:') or not dep['security_gate_passed']:\n        sys.exit(f\"UNVERIFIED_PATCH_DEPLOY: {a['cve_id']}\")\n    mttr_h = round((dep['deploy_ts'] - a['detected_ts']) / 3600.0, 2)\n    sla_h = SLA_HOURS[a['severity']]\n    if mttr_h > sla_h:\n        sys.exit(f\"CVE_SLA_BREACH: {a['cve_id']} {mttr_h}h > {sla_h}h\")\n    cve_results.append({'cve_id': a['cve_id'], 'severity': a['severity'], 'mttr_hours': mttr_h, 'sla_hours': sla_h, 'digest': dep['artifact_digest']})\n\nb, n = aarrr[0], aarrr[-1]\nact_delta = round(((n['activated']/n['acquired']) - (b['activated']/b['acquired'])) * 100.0, 1)\nret_delta = round(((n['retained_7d']/n['activated']) - (b['retained_7d']/b['activated'])) * 100.0, 1)\n\nscorecard = {\n    'dora': json.load(open('reports/dora-summary.json')),\n    'vsm': json.load(open('reports/vsm-summary.json')),\n    'security_cve_mttr': cve_results,\n    'purpose_aarrr_delta': {'from': b['release'], 'to': n['release'], 'activation_pp': act_delta, 'retention_pp': ret_delta},\n}\nopen('reports/delivery-scorecard.json', 'w').write(json.dumps(scorecard, indent=2) + '\\n')\nprint(f\"SCORECARD_OK crit_cve_mttr={cve_results[0]['mttr_hours']}h activation_delta={act_delta:+.1f}pp retention_delta={ret_delta:+.1f}pp\")\nPY\npython3 scripts/cve_aarrr_report.py\ngrep -q '\"mttr_hours\": 5.08' reports/delivery-scorecard.json\necho 'STEP3_CVE_AARRR_SCORECARD_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`cve_aarrr_report.py` သည် SBOM CVE alerts များကို `data/deployments.jsonl` မှ immutable `sha256:` deploy receipts နှင့် ချိတ်ဆက်ကာ Critical CVE MTTR `5.08h <= 24h` နှင့် AARRR `activation_delta=+9.0pp` တွက်ထုတ်၍ `reports/delivery-scorecard.json` သိမ်းပြီး `STEP3_CVE_AARRR_SCORECARD_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SCORECARD_OK crit_cve_mttr=5.08h activation_delta=+9.0pp retention_delta=+7.0pp",
+            "hintMy": "Critical CVE MTTR 5.08h နှင့် AARRR Activation +9.0pp / Retention +7.0pp တွက်ချက်နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP3_CVE_AARRR_SCORECARD_OK",
+            "hintMy": "reports/delivery-scorecard.json ဖန်တီးပြီး အတည်ပြုပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SCORECARD_OK crit_cve_mttr=5.08h activation_delta=+9.0pp retention_delta=+7.0pp;contains:STEP3_CVE_AARRR_SCORECARD_OK",
+          "failHintMy": "cve_alerts.json ကို deployments.jsonl ၏ deploy_ts + sha256 digest ဖြင့် join ၍ delivery-scorecard.json ထုတ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Purpose (AARRR), Quality & Efficiency (DORA + VSM) နှင့် Security CVE Remediation MTTR အားလုံးကို တစ်ခုတည်းသော Evidence-Based Scorecard အဖြစ် ပေါင်းစည်းပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.measure.cve-aarrr-scorecard",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`reports/delivery-scorecard.json` နှင့် `data/deployments.jsonl` ကို Step 4 (Security Hardening: Hash-Chained Anti-Gaming Telemetry Guard + Negative Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 scorecard sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.18A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Goodhart's Law Anti-Gaming, PII Redaction & SHA-256 Hash-Chained Telemetry Guard ကို Negative Security Tests ၃ ခုဖြင့် သက်သေပြပါ",
+        "command": "cd /var/tmp/lt_cicd_m18_build && cat <<'PY' > scripts/telemetry_guard.py\nimport hashlib, json, re, sys\n\nSECRET_RE = re.compile(r'(Bearer\\s+\\S+|ghp_[A-Za-z0-9]+|AKIA[0-9A-Z]{16}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})')\nDROP_KEYS = {'author_email', 'developer_id', 'api_token', 'authorization', 'password'}\n\ndef entry_hash(prev_hash: str, payload: dict) -> str:\n    raw = json.dumps({'prev_hash': prev_hash, 'payload': payload}, sort_keys=True, separators=(',', ':')).encode()\n    return hashlib.sha256(raw).hexdigest()\n\ndef ingest(ledger_path: str, event: dict) -> dict:\n    if int(event.get('changed_files', 0)) <= 0:\n        raise ValueError('BLOCKED_NOOP_GAMING: changed_files must be > 0')\n    if event.get('security_gate_passed') is not True:\n        raise ValueError('BLOCKED_SECURITY_BYPASS: security_gate_passed must be true')\n    if not str(event.get('artifact_digest', '')).startswith('sha256:'):\n        raise ValueError('BLOCKED_MUTABLE_ARTIFACT: sha256 digest required')\n\n    clean = {}\n    for k, v in event.items():\n        if k.lower() in DROP_KEYS:\n            continue\n        if isinstance(v, str) and SECRET_RE.search(v):\n            raise ValueError(f'BLOCKED_SECRET_OR_PII in {k}')\n        clean[k] = v\n\n    prev_hash = '0' * 64\n    try:\n        lines = [l for l in open(ledger_path).read().splitlines() if l.strip()]\n        if lines:\n            prev_hash = json.loads(lines[-1])['entry_hash']\n    except FileNotFoundError:\n        pass\n\n    rec = {'prev_hash': prev_hash, 'payload': clean, 'entry_hash': entry_hash(prev_hash, clean)}\n    with open(ledger_path, 'a') as f:\n        f.write(json.dumps(rec, sort_keys=True) + '\\n')\n    return rec\n\ndef verify(ledger_path: str) -> int:\n    prev_hash = '0' * 64\n    count = 0\n    for idx, line in enumerate(open(ledger_path), 1):\n        if not line.strip():\n            continue\n        rec = json.loads(line)\n        if rec['prev_hash'] != prev_hash or rec['entry_hash'] != entry_hash(prev_hash, rec['payload']):\n            raise ValueError(f'BLOCKED_LEDGER_TAMPER at line {idx}')\n        prev_hash = rec['entry_hash']\n        count += 1\n    return count\n\nif __name__ == '__main__':\n    cmd = sys.argv[1]\n    if cmd == 'ingest':\n        r = ingest(sys.argv[2], json.loads(sys.argv[3]))\n        print(f\"INGEST_OK hash={r['entry_hash'][:12]}\")\n    elif cmd == 'verify':\n        n = verify(sys.argv[2])\n        print(f'CHAIN_VERIFY_OK count={n}')\nPY\nrm -f reports/verified-ledger.jsonl\npython3 scripts/telemetry_guard.py ingest reports/verified-ledger.jsonl '{\"service\":\"checkout\",\"changed_files\":5,\"security_gate_passed\":true,\"artifact_digest\":\"sha256:aaaa3333\",\"lead_time_min\":32,\"author_email\":\"dev@acme.test\",\"api_token\":\"ghp_secret123\"}'\n! grep -qE 'dev@acme.test|ghp_secret123' reports/verified-ledger.jsonl\npython3 scripts/telemetry_guard.py verify reports/verified-ledger.jsonl\npython3 scripts/telemetry_guard.py ingest reports/verified-ledger.jsonl '{\"service\":\"checkout\",\"changed_files\":0,\"security_gate_passed\":true,\"artifact_digest\":\"sha256:aaaa3333\"}' 2>/dev/null || echo 'NEG_NOOP_GAMING_BLOCKED=1'\npython3 scripts/telemetry_guard.py ingest reports/verified-ledger.jsonl '{\"service\":\"checkout\",\"changed_files\":3,\"security_gate_passed\":false,\"artifact_digest\":\"sha256:aaaa3333\"}' 2>/dev/null || echo 'NEG_SKIPPED_SEC_GATE_BLOCKED=1'\nsed 's/\"lead_time_min\": 32/\"lead_time_min\": 9/; s/\"lead_time_min\":32/\"lead_time_min\":9/' reports/verified-ledger.jsonl > reports/tampered.jsonl\npython3 scripts/telemetry_guard.py verify reports/tampered.jsonl 2>/dev/null || echo 'NEG_TAMPERED_LEDGER_BLOCKED=1'\necho 'STEP4_ANTI_GAMING_SECURITY_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Valid event သည် PII/token strip ပြီး hash-chained ledger ထဲ ဝင်ကာ `CHAIN_VERIFY_OK` ဖြစ်ပြီး၊ no-op commit gaming, skipped security gate, နှင့် tampered ledger negative tests ၃ ခုလုံး fail-closed block ဖြစ်၍ `STEP4_ANTI_GAMING_SECURITY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CHAIN_VERIFY_OK count=1",
+            "hintMy": "Valid event ကို PII/token ဖယ်ရှားပြီး SHA-256 hash chain ဖြင့် သိမ်းဆည်း verify နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_NOOP_GAMING_BLOCKED=1",
+            "hintMy": "changed_files=0 no-op deploy inflation ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_SKIPPED_SEC_GATE_BLOCKED=1",
+            "hintMy": "security_gate_passed=false deploy ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_TAMPERED_LEDGER_BLOCKED=1",
+            "hintMy": "Ledger ထဲမှ lead_time_min ကို နောက်မှ ခိုးပြင်လိုက်လျှင် hash chain verify fail ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_ANTI_GAMING_SECURITY_OK",
+            "hintMy": "Positive check နှင့် negative security tests ၃ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CHAIN_VERIFY_OK count=1;contains:NEG_NOOP_GAMING_BLOCKED=1;contains:NEG_SKIPPED_SEC_GATE_BLOCKED=1;contains:NEG_TAMPERED_LEDGER_BLOCKED=1;contains:STEP4_ANTI_GAMING_SECURITY_OK",
+          "failHintMy": "telemetry_guard.py တွင် changed_files>0, security_gate_passed==True, PII/token drop, နှင့် SHA-256 prev_hash chain verification ပါဝင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Goodhart's Law anti-gaming filter, team-level PII/secret redaction နှင့် SHA-256 tamper-evident hash chain ၃ ခုလုံး negative verification tests ဖြင့် သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.measure.anti-gaming-guard",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m18_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 security telemetry sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.18B",
+    "titleMy": "Part 2 (Incident Ticket #1 — Misleading 'Elite' Dashboard): Inflated DORA Metrics, Hidden Queue Wait Time & Lead Time Budget Optimization",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2 Engineering Governance): Billing service dashboard က `Lead Time = 12m, CFR = 0.0% (Elite)` ဟု ပြနေသော်လည်း customers များက feature နောက်ကျပြီး outage ခဏခဏ ဖြစ်နေသည်ဟု တိုင်ကြားထားသည်။ Sandbox `/var/tmp/lt_cicd_m18_inc1` ကို စစ်ဆေးရာ root causes ၃ ခု တွေ့ရှိရသည် — (1) `dora_calc.py` သည် Lead Time ကို `commit_ts` အစား `deploy_start_ts` မှသာ တွက်နေပြီး `outcome == 'rollback'` နှင့် `'hotfix_required'` များကို CFR မှ ချန်လှပ်ထားခြင်း၊ (2) `vsm_budget.py` သည် `wait_min` (queue delay) ကို လျစ်လျူရှု၍ `work_min` တစ်ခုတည်းဖြင့် Lead Time နှင့် Flow Efficiency ကို တွက်နေခြင်း၊ (3) `pipeline_stages.json` တွင် 210m `manual_cab_queue` နှင့် serial tests များကြောင့် တကယ့် Lead Time မှာ `259m` ဖြစ်နေခြင်း။ အဆင့် ၂ ဆင့်ဖြင့် metrics bugs များပြင်ပြီး Lean pipeline optimization အထိ အပြီးသတ် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.18"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.18B.1",
+        "titleMy": "Incident #1 Step 1: Broken `dora_calc.py` (True Commit Lead Time + Rollback CFR) နှင့် `vsm_budget.py` (Include Wait Time + `<60m` Fail-Closed) ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m18_inc1 && mkdir -p /var/tmp/lt_cicd_m18_inc1 && cd /var/tmp/lt_cicd_m18_inc1 && cat <<'JSONL' > deploys.jsonl\n{\"id\":\"b1\",\"commit_ts\":1741000000,\"deploy_start_ts\":1741021000,\"deploy_ts\":1741021720,\"outcome\":\"success\",\"recovery_min\":0}\n{\"id\":\"b2\",\"commit_ts\":1741086400,\"deploy_start_ts\":1741107400,\"deploy_ts\":1741108120,\"outcome\":\"rollback\",\"recovery_min\":35}\n{\"id\":\"b3\",\"commit_ts\":1741172800,\"deploy_start_ts\":1741193800,\"deploy_ts\":1741194520,\"outcome\":\"success\",\"recovery_min\":0}\n{\"id\":\"b4\",\"commit_ts\":1741259200,\"deploy_start_ts\":1741280200,\"deploy_ts\":1741280920,\"outcome\":\"hotfix_required\",\"recovery_min\":55}\n{\"id\":\"b5\",\"commit_ts\":1741345600,\"deploy_start_ts\":1741366600,\"deploy_ts\":1741367320,\"outcome\":\"success\",\"recovery_min\":0}\n{\"id\":\"b6\",\"commit_ts\":1741432000,\"deploy_start_ts\":1741453000,\"deploy_ts\":1741453720,\"outcome\":\"success\",\"recovery_min\":0}\nJSONL\ncat <<'JSON' > pipeline_stages.json\n[\n  {\"stage\":\"commit_stage\",\"work_min\":4,\"wait_min\":0,\"required\":true,\"parallel_group\":null},\n  {\"stage\":\"manual_cab_queue\",\"work_min\":5,\"wait_min\":210,\"required\":false,\"parallel_group\":null},\n  {\"stage\":\"acceptance_tests\",\"work_min\":20,\"wait_min\":3,\"required\":true,\"parallel_group\":null},\n  {\"stage\":\"security_dast\",\"work_min\":14,\"wait_min\":0,\"required\":true,\"parallel_group\":null},\n  {\"stage\":\"prod_deploy\",\"work_min\":3,\"wait_min\":0,\"required\":true,\"parallel_group\":null}\n]\nJSON\ncat <<'PY' > dora_calc.py\nimport json, statistics, sys\n# FAULT 1: measures from deploy_start_ts (ignores 350m queue/build wait) and ignores rollback/hotfix_required in CFR!\nrows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]\nlt = statistics.median((r['deploy_ts'] - r['deploy_start_ts']) / 60.0 for r in rows)\nprint(json.dumps({'median_lt_min': round(lt, 1), 'cfr_pct': 0.0, 'mttr_min': 0.0, 'tier': 'Elite'}))\nPY\ncat <<'PY' > vsm_budget.py\nimport json, sys\n# FAULT 2: ignores wait_min completely and always exits 0!\nstages = json.load(open(sys.argv[1]))\ntotal_work = sum(s['work_min'] for s in stages)\nprint(json.dumps({'wall_lt_min': total_work, 'flow_eff_pct': 100.0, 'budget_pass': True}))\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m18_inc1\ncat <<'PY' > dora_calc.py\nimport json, statistics, sys\n\nFAIL_OUTCOMES = {'failed', 'rollback', 'hotfix_required'}\nrows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]\nlead_mins = [(r['deploy_ts'] - r['commit_ts']) / 60.0 for r in rows]\nfailed = [r for r in rows if r.get('outcome') in FAIL_OUTCOMES]\nmed_lt = round(statistics.median(lead_mins), 1)\ncfr = round((len(failed) / len(rows)) * 100.0, 1)\nmttr = round(statistics.median(r['recovery_min'] for r in failed), 1) if failed else 0.0\ntier = 'Elite' if (med_lt <= 60.0 and cfr <= 10.0 and mttr <= 60.0) else 'Low'\nprint(json.dumps({'median_lt_min': med_lt, 'cfr_pct': cfr, 'mttr_min': mttr, 'tier': tier}))\nPY\ncat <<'PY' > vsm_budget.py\nimport json, sys\n\nstages = json.load(open(sys.argv[1]))\nwork = sum(s['work_min'] for s in stages)\nwait = sum(s['wait_min'] for s in stages)\nflow_eff = round((work / (work + wait)) * 100.0, 1)\ncommit_dur = next(s['work_min'] + s['wait_min'] for s in stages if s['stage'] == 'commit_stage')\n\nwall = 0\nseen = set()\nfor s in stages:\n    grp = s.get('parallel_group')\n    if grp is None:\n        wall += s['work_min'] + s['wait_min']\n    elif grp not in seen:\n        seen.add(grp)\n        wall += max(x['work_min'] + x['wait_min'] for x in stages if x.get('parallel_group') == grp)\n\nbudget_pass = (commit_dur <= 5 and wall <= 60)\nprint(json.dumps({'commit_min': commit_dur, 'wall_lt_min': wall, 'flow_eff_pct': flow_eff, 'budget_pass': budget_pass}))\nif not budget_pass:\n    sys.exit(2)\nPY\npython3 - <<'PY'\nimport json, subprocess\nd = json.loads(subprocess.check_output(['python3', 'dora_calc.py', 'deploys.jsonl']).decode())\nassert d['median_lt_min'] == 362.0, d\nassert d['cfr_pct'] == 33.3, d\nassert d['mttr_min'] == 45.0, d\nassert d['tier'] == 'Low', d\np = subprocess.run(['python3', 'vsm_budget.py', 'pipeline_stages.json'], capture_output=True, text=True)\nassert p.returncode != 0, p.stdout\nv = json.loads(p.stdout)\nassert v['wall_lt_min'] == 259 and v['flow_eff_pct'] == 17.8 and v['budget_pass'] is False, v\nprint('INC1_STEP1_TRUE_TELEMETRY_OK')\nPY",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m18_inc1\npython3 - <<'PY'\nimport json, subprocess\nd = json.loads(subprocess.check_output(['python3', 'dora_calc.py', 'deploys.jsonl']).decode())\nassert d['median_lt_min'] == 362.0, d\nassert d['cfr_pct'] == 33.3, d\nassert d['mttr_min'] == 45.0, d\nassert d['tier'] == 'Low', d\np = subprocess.run(['python3', 'vsm_budget.py', 'pipeline_stages.json'], capture_output=True, text=True)\nassert p.returncode != 0, p.stdout\nv = json.loads(p.stdout)\nassert v['wall_lt_min'] == 259 and v['flow_eff_pct'] == 17.8 and v['budget_pass'] is False, v\nprint('INC1_STEP1_TRUE_TELEMETRY_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`dora_calc.py` က `commit_ts` မှ Lead Time `362.0m`, rollback/hotfix ပါဝင်သော `cfr_pct=33.3%`, `mttr_min=45.0m`, `tier=Low` ကို ဖော်ထုတ်ပြီး `vsm_budget.py` က `wall_lt_min=259`, `flow_eff_pct=17.8%` ဖြင့် non-zero fail-closed ပြမှ `INC1_STEP1_TRUE_TELEMETRY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_STEP1_TRUE_TELEMETRY_OK",
+            "hintMy": "dora_calc.py နှင့် vsm_budget.py နှစ်ခုလုံး၏ metric bugs များကို ပြင်ဆင်ပြီး verifyCommand run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_STEP1_TRUE_TELEMETRY_OK",
+          "failHintMy": "Lead Time ကို commit_ts မှတွက်ပါ၊ rollback/hotfix_required ကို CFR ထဲထည့်ပါ၊ vsm_budget.py တွင် wait_min ထည့်တွက်၍ >60m ဖြစ်လျှင် non-zero exit ပြန်ပါ။",
+          "passTraceMy": "Gate pass — ဟန်ဆောင် 'Elite' dashboard bug ကို ပြင်ဆင်ပြီး တကယ့် 362m Lead Time, 33.3% CFR နှင့် 17.8% Flow Efficiency ကို မှန်ကန်စွာ ဖော်ထုတ်နိုင်ပြီ။"
+        },
+        "traceId": "trace.cicd.measure.inc1-dora-vsm-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m18_inc1` ရှိ ပြင်ဆင်ပြီး `vsm_budget.py` နှင့် `pipeline_stages.json` ကို Step 2 (Lean Pipeline Optimization without Dropping Required Security Gates) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 incident sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.18B.2",
+        "titleMy": "Incident #1 Step 2: `pipeline_stages.json` ကို Lean Optimization လုပ်၍ Required Security Gates မဖြုတ်ဘဲ `<60m` Lead Time & `>=75%` Flow Efficiency ပြည့်မီအောင် ပြင်ဆင်ပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m18_inc1\ncat <<'JSON' > pipeline_stages.json\n[\n  {\"stage\":\"commit_stage\",\"work_min\":4,\"wait_min\":0,\"required\":true,\"parallel_group\":null},\n  {\"stage\":\"auto_policy_gate\",\"work_min\":2,\"wait_min\":0,\"required\":true,\"parallel_group\":null},\n  {\"stage\":\"acceptance_tests\",\"work_min\":20,\"wait_min\":2,\"required\":true,\"parallel_group\":\"verify\"},\n  {\"stage\":\"security_dast\",\"work_min\":14,\"wait_min\":0,\"required\":true,\"parallel_group\":\"verify\"},\n  {\"stage\":\"prod_deploy\",\"work_min\":3,\"wait_min\":0,\"required\":true,\"parallel_group\":null}\n]\nJSON\npython3 - <<'PY'\nimport json, subprocess\nstages = json.load(open('pipeline_stages.json'))\nnames = {s['stage'] for s in stages}\nassert {'commit_stage', 'acceptance_tests', 'security_dast', 'prod_deploy'}.issubset(names)\nassert 'manual_cab_queue' not in names\nassert all(s.get('required') is True for s in stages if s['stage'] in {'commit_stage', 'acceptance_tests', 'security_dast', 'prod_deploy'})\nout = subprocess.check_output(['python3', 'vsm_budget.py', 'pipeline_stages.json']).decode()\nv = json.loads(out)\nassert v['commit_min'] <= 5 and v['wall_lt_min'] <= 60 and v['flow_eff_pct'] >= 75.0 and v['budget_pass'] is True, v\nprint(f\"INC1_STEP2_LEAN_OPTIMIZED_OK lt={v['wall_lt_min']}m flow_eff={v['flow_eff_pct']}%\")\nPY",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m18_inc1\npython3 - <<'PY'\nimport json, subprocess\nstages = json.load(open('pipeline_stages.json'))\nnames = {s['stage'] for s in stages}\nassert {'commit_stage', 'acceptance_tests', 'security_dast', 'prod_deploy'}.issubset(names)\nassert 'manual_cab_queue' not in names\nassert all(s.get('required') is True for s in stages if s['stage'] in {'commit_stage', 'acceptance_tests', 'security_dast', 'prod_deploy'})\nout = subprocess.check_output(['python3', 'vsm_budget.py', 'pipeline_stages.json']).decode()\nv = json.loads(out)\nassert v['commit_min'] <= 5 and v['wall_lt_min'] <= 60 and v['flow_eff_pct'] >= 75.0 and v['budget_pass'] is True, v\nprint(f\"INC1_STEP2_LEAN_OPTIMIZED_OK lt={v['wall_lt_min']}m flow_eff={v['flow_eff_pct']}%\")\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`manual_cab_queue` ကို `auto_policy_gate` ဖြင့် အစားထိုးပြီး `acceptance_tests` + `security_dast` ကို `parallel_group: \"verify\"` ဖြင့် ပြိုင်တူ run ကာ required security gates အားလုံး ထိန်းသိမ်းထားမှ `INC1_STEP2_LEAN_OPTIMIZED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_STEP2_LEAN_OPTIMIZED_OK",
+            "hintMy": "manual_cab_queue ကို ဖယ်၍ automated policy gate + parallel verify group ဖြင့် <=60m Lead Time နှင့် >=75% Flow Efficiency ရအောင် ပြင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_STEP2_LEAN_OPTIMIZED_OK",
+          "failHintMy": "security_dast နှင့် acceptance_tests ကို required: true ထိန်းသိမ်းထားပြီး parallel_group ဖြင့် run ကာ vsm_budget.py pass ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Security gates များကို မကျော်ဘဲ queue delay ဖယ်ရှားမှုနှင့် parallel execution ဖြင့် Lead Time 259m မှ 31m သို့ လျှော့ချနိုင်ပြီ။"
+        },
+        "traceId": "trace.cicd.measure.inc1-lean-opt",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m18_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 incident sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.18C",
+    "titleMy": "Part 2 (Incident Ticket #2 — Security Audit): Metric Gaming, Tampered Telemetry Ledger & Fail-Open Critical CVE MTTR Gate Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Security Audit): Metrics ingestion နှင့် vulnerability SLA sandbox `/var/tmp/lt_cicd_m18_inc2` တွင် critical findings ၃ ခု တွေ့ရှိထားသည် — (1) `telemetry_ingest.py` သည် `changed_files == 0` no-op commits နှင့် `security_gate_passed == false` deploys များကို လက်ခံ၍ Deployment Frequency ဖောင်းပွစေပြီး `author_email`/`api_token` PII/secrets များကို raw JSONL ထဲ unredacted သိမ်းနေခြင်း၊ (2) Ledger တွင် SHA-256 hash-chaining (`prev_hash`/`entry_hash`) မပါ၍ post-hoc metric tampering ကို မဖမ်းမိခြင်း၊ (3) `cve_sla_gate.py` သည် `CVE-2026-9001` (CRITICAL, `42h > 24h` SLA) နှင့် mutable `:latest` deploy receipt ကို fail-open exit `0` ဖြင့် လွှတ်ပေးနေခြင်း။ အဆင့် ၂ ဆင့်ဖြင့် လုံခြုံရေး ချို့ယွင်းချက်အားလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.18"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.18C.1",
+        "titleMy": "Incident #2 Step 1 (SECURITY): `telemetry_ingest.py` တွင် Anti-Gaming Filter, PII/Secret Redaction နှင့် SHA-256 Hash-Chain Verification ထည့်သွင်းပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m18_inc2 && mkdir -p /var/tmp/lt_cicd_m18_inc2 && cd /var/tmp/lt_cicd_m18_inc2 && cat <<'PY' > telemetry_ingest.py\nimport json, sys\n# FAULT 1 & 2: accepts no-op deploys & skipped security gates, leaks author_email/api_token, and writes mutable unchained JSONL!\nmode = sys.argv[1]\nif mode == 'append':\n    open(sys.argv[2], 'a').write(sys.argv[3] + '\\n')\n    print('APPENDED')\nelif mode == 'verify':\n    print('OK')\nPY\ncat <<'JSON' > alerts_breach.json\n[\n  {\"cve_id\":\"CVE-2026-9001\",\"severity\":\"CRITICAL\",\"detected_ts\":1742000000,\"patched_deploy_ts\":1742151200,\"artifact_digest\":\"app:latest\"}\n]\nJSON\ncat <<'JSON' > alerts_remediated.json\n[\n  {\"cve_id\":\"CVE-2026-9001\",\"severity\":\"CRITICAL\",\"detected_ts\":1742000000,\"patched_deploy_ts\":1742016200,\"artifact_digest\":\"sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"}\n]\nJSON\ncat <<'PY' > cve_sla_gate.py\nimport sys\n# FAULT 3: fail-open stub that ignores 42h CRITICAL SLA breach and mutable :latest tags!\nprint('CVE_GATE_OK')\nsys.exit(0)\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m18_inc2\ncat <<'PY' > telemetry_ingest.py\nimport hashlib, json, re, sys\n\nSECRET_RE = re.compile(r'(Bearer\\s+\\S+|ghp_[A-Za-z0-9]+|AKIA[0-9A-Z]{16}|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})')\nDROP_KEYS = {'author_email', 'api_token', 'authorization', 'password'}\n\ndef make_hash(prev_hash: str, payload: dict) -> str:\n    blob = json.dumps({'prev_hash': prev_hash, 'payload': payload}, sort_keys=True, separators=(',', ':')).encode()\n    return hashlib.sha256(blob).hexdigest()\n\ndef append_event(path: str, event: dict) -> None:\n    if int(event.get('changed_files', 0)) <= 0:\n        sys.exit('BLOCKED: no-op deploy gaming')\n    if event.get('security_gate_passed') is not True:\n        sys.exit('BLOCKED: skipped security gate')\n    if not str(event.get('artifact_digest', '')).startswith('sha256:'):\n        sys.exit('BLOCKED: mutable artifact digest')\n    clean = {}\n    for k, v in event.items():\n        if k.lower() in DROP_KEYS:\n            continue\n        if isinstance(v, str) and SECRET_RE.search(v):\n            sys.exit(f'BLOCKED: secret/PII in field {k}')\n        clean[k] = v\n    prev_hash = '0' * 64\n    try:\n        lines = [l for l in open(path).read().splitlines() if l.strip()]\n        if lines:\n            prev_hash = json.loads(lines[-1])['entry_hash']\n    except FileNotFoundError:\n        pass\n    rec = {'prev_hash': prev_hash, 'payload': clean, 'entry_hash': make_hash(prev_hash, clean)}\n    with open(path, 'a') as f:\n        f.write(json.dumps(rec, sort_keys=True) + '\\n')\n    print('APPEND_VERIFIED_OK')\n\ndef verify_ledger(path: str) -> None:\n    prev_hash = '0' * 64\n    for idx, line in enumerate(open(path), 1):\n        if not line.strip():\n            continue\n        rec = json.loads(line)\n        if rec.get('prev_hash') != prev_hash or rec.get('entry_hash') != make_hash(prev_hash, rec['payload']):\n            sys.exit(f'TAMPER_DETECTED line={idx}')\n        prev_hash = rec['entry_hash']\n    print('LEDGER_CHAIN_OK')\n\nif __name__ == '__main__':\n    if sys.argv[1] == 'append':\n        append_event(sys.argv[2], json.loads(sys.argv[3]))\n    elif sys.argv[1] == 'verify':\n        verify_ledger(sys.argv[2])\n    else:\n        sys.exit('unknown command')\nPY\nrm -f ledger.jsonl tampered.jsonl\npython3 telemetry_ingest.py append ledger.jsonl '{\"service\":\"api\",\"changed_files\":4,\"security_gate_passed\":true,\"artifact_digest\":\"sha256:abcd1234\",\"lead_time_min\":28,\"author_email\":\"bob@acme.test\",\"api_token\":\"ghp_leaked999\"}'\n! grep -qE 'bob@acme.test|ghp_leaked999' ledger.jsonl\npython3 telemetry_ingest.py verify ledger.jsonl | grep -q 'LEDGER_CHAIN_OK'\n! python3 telemetry_ingest.py append ledger.jsonl '{\"service\":\"api\",\"changed_files\":0,\"security_gate_passed\":true,\"artifact_digest\":\"sha256:abcd1234\"}' >/dev/null 2>&1\n! python3 telemetry_ingest.py append ledger.jsonl '{\"service\":\"api\",\"changed_files\":2,\"security_gate_passed\":false,\"artifact_digest\":\"sha256:abcd1234\"}' >/dev/null 2>&1\nsed 's/\"lead_time_min\": 28/\"lead_time_min\": 5/; s/\"lead_time_min\":28/\"lead_time_min\":5/' ledger.jsonl > tampered.jsonl\n! python3 telemetry_ingest.py verify tampered.jsonl >/dev/null 2>&1\necho 'INC2_STEP1_TELEMETRY_HARDENED_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m18_inc2\nrm -f ledger.jsonl tampered.jsonl\npython3 telemetry_ingest.py append ledger.jsonl '{\"service\":\"api\",\"changed_files\":4,\"security_gate_passed\":true,\"artifact_digest\":\"sha256:abcd1234\",\"lead_time_min\":28,\"author_email\":\"bob@acme.test\",\"api_token\":\"ghp_leaked999\"}'\n! grep -qE 'bob@acme.test|ghp_leaked999' ledger.jsonl\npython3 telemetry_ingest.py verify ledger.jsonl | grep -q 'LEDGER_CHAIN_OK'\n! python3 telemetry_ingest.py append ledger.jsonl '{\"service\":\"api\",\"changed_files\":0,\"security_gate_passed\":true,\"artifact_digest\":\"sha256:abcd1234\"}' >/dev/null 2>&1\n! python3 telemetry_ingest.py append ledger.jsonl '{\"service\":\"api\",\"changed_files\":2,\"security_gate_passed\":false,\"artifact_digest\":\"sha256:abcd1234\"}' >/dev/null 2>&1\nsed 's/\"lead_time_min\": 28/\"lead_time_min\": 5/; s/\"lead_time_min\":28/\"lead_time_min\":5/' ledger.jsonl > tampered.jsonl\n! python3 telemetry_ingest.py verify tampered.jsonl >/dev/null 2>&1\necho 'INC2_STEP1_TELEMETRY_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`telemetry_ingest.py` သည် PII/token strip ပြီး hash-chained record ရေးကာ no-op gaming, skipped security gate နှင့် tampered ledger ၃ ခုလုံးကို non-zero exit ဖြင့် block နိုင်မှ `INC2_STEP1_TELEMETRY_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_STEP1_TELEMETRY_HARDENED_OK",
+            "hintMy": "telemetry_ingest.py တွင် anti-gaming checks, PII/token drop နှင့် SHA-256 hash chain verification ပြင်ဆင်ပြီး verifyCommand run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_STEP1_TELEMETRY_HARDENED_OK",
+          "failHintMy": "changed_files<=0, security_gate_passed!=True, unredacted email/token နှင့် tampered entry_hash များကို non-zero ဖြင့် reject ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Incident #2 Step 1 ဖြေရှင်းပြီးပြီ။ Metric gaming, PII/token leak နှင့် ledger tampering လမ်းကြောင်းအားလုံး ပိတ်ဆို့ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.measure.inc2-telemetry-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m18_inc2` ရှိ `alerts_breach.json`, `alerts_remediated.json`, နှင့် `cve_sla_gate.py` ကို Step 2 (Fail-Closed Critical CVE MTTR Gate Fix) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 security incident sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.18C.2",
+        "titleMy": "Incident #2 Step 2 (SECURITY): Fail-Open `cve_sla_gate.py` ကို Critical CVE `<=24h` SLA နှင့် Immutable `sha256:` Verification ဖြင့် Fail-Closed ပြင်ဆင်ပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m18_inc2\ncat <<'PY' > cve_sla_gate.py\nimport json, sys\n\nSLA_HOURS = {'CRITICAL': 24.0, 'HIGH': 168.0}\nalerts = json.load(open(sys.argv[1]))\nfailures = []\nfor a in alerts:\n    mttr_h = (a['patched_deploy_ts'] - a['detected_ts']) / 3600.0\n    sla = SLA_HOURS[a['severity']]\n    digest = str(a.get('artifact_digest', ''))\n    if not digest.startswith('sha256:') or ':latest' in digest:\n        failures.append(f\"{a['cve_id']}:mutable_artifact\")\n    if mttr_h > sla:\n        failures.append(f\"{a['cve_id']}:mttr_{mttr_h:.1f}h_exceeds_{sla:.0f}h\")\nif failures:\n    sys.exit('CVE_SLA_BLOCKED: ' + ', '.join(failures))\nprint('CVE_SLA_GATE_PASS')\nPY\n! python3 cve_sla_gate.py alerts_breach.json >/dev/null 2>&1\npython3 cve_sla_gate.py alerts_remediated.json | grep -q 'CVE_SLA_GATE_PASS'\necho 'INC2_STEP2_CVE_SLA_HARDENED_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m18_inc2\n! python3 cve_sla_gate.py alerts_breach.json >/dev/null 2>&1\npython3 cve_sla_gate.py alerts_remediated.json | grep -q 'CVE_SLA_GATE_PASS'\necho 'INC2_STEP2_CVE_SLA_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`cve_sla_gate.py` က 42h SLA breach + `:latest` ပါသော `alerts_breach.json` ကို non-zero ဖြင့် fail-closed block ပြီး 4.5h + `sha256:` ပါသော `alerts_remediated.json` ကို `CVE_SLA_GATE_PASS` ပေးမှ `INC2_STEP2_CVE_SLA_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_STEP2_CVE_SLA_HARDENED_OK",
+            "hintMy": "cve_sla_gate.py တွင် CRITICAL <=24h SLA နှင့် sha256: digest check ကို fail-closed ပြင်ဆင်ပြီး verifyCommand run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_STEP2_CVE_SLA_HARDENED_OK",
+          "failHintMy": "alerts_breach.json တွင် non-zero exit နှင့် alerts_remediated.json တွင် CVE_SLA_GATE_PASS ထွက်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Incident #2 အပြီးသတ် ဖြေရှင်းပြီးပြီ။ Fail-closed Critical CVE MTTR gate နှင့် immutable sha256 receipt enforcement နှစ်ခုလုံး အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.measure.inc2-cve-sla-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m18_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 security incident sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,162 @@
+[
+  {
+    "id": "trace.cicd.measure.dora-engine",
+    "command": "Compute DORA Four Key Metrics (DF, Median/p90 Lead Time, CFR, MTTR) and Balanced Tier from 10-day deployment JSONL ledger",
+    "sectionRef": "CI.18",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`data/deployments.jsonl` (10 deploys including 1 `rollback` event with `recovery_min: 22`) နှင့် `scripts/dora_metrics.py` ကို `/var/tmp/lt_cicd_m18_build` တွင် ဖန်တီးသည်။",
+        "whyMy": "DORA တိုင်းတာမှုသည် manual spreadsheet မဟုတ်ဘဲ pipeline မှ အလိုအလျောက် ထွက်လာသော deployment နှင့် incident JSONL telemetry ပေါ် အခြေခံရမည်။",
+        "evidence": "data/deployments.jsonl + scripts/dora_metrics.py created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`commit_ts → deploy_ts` မှ Median Lead Time (`35.0m`), Deployment Frequency (`1.0/day`), rollback ပါဝင်သော CFR (`10.0%`), နှင့် MTTR (`22.0m`) ကို တွက်ချက်၍ ၄ ခုလုံး စံမီမှသာ `tier=Elite` သတ်မှတ်သည်။",
+        "whyMy": "Throughput နှင့် Stability ၄ ခုလုံးကို တစ်ပြိုင်နက် ဟန်ချက်ညီ တိုင်းတာမှသာ အမှန်တကယ် high-performing delivery ဖြစ်ကြောင်း သက်သေပြနိုင်သည်။",
+        "evidence": "DORA_CALC_OK df=1.0/day lt_med=35.0m cfr=10.0% mttr=22.0m tier=Elite",
+        "verifyWith": "cat /var/tmp/lt_cicd_m18_build/reports/dora-summary.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.measure.vsm-budget",
+    "command": "Analyze Value Stream Mapping active work vs wait queue delays and enforce Farley <5m commit / <60m total pipeline budgets",
+    "sectionRef": "CI.18",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`data/vsm_before.json` (`180m` manual CAB wait), `data/vsm_after.json` (automated policy gate + parallel `verify` group), နှင့် `scripts/vsm_analyzer.py` ကို ရေးသားသည်။",
+        "whyMy": "Pipeline အဆင့်တိုင်း၏ active work time နှင့် queue wait time ကို ခွဲခြားတိုင်းတာမှသာ အကြီးဆုံး bottleneck ကို ရှာတွေ့နိုင်မည်။",
+        "evidence": "vsm_before.json + vsm_after.json + vsm_analyzer.py created"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`vsm_before.json` တွင် `lt=235m`, `flow_eff=20.4%`, `bottleneck=manual_cab_queue` ဖြစ်၍ exit code `2` ဖြင့် budget fail-closed ရပ်တန့်သည်။",
+        "whyMy": "Farley ၏ `<60m` complete cycle budget ကို ကျော်လွန်နေကြောင်း automated gate က ချက်ချင်း ဖော်ပြပေးသည်။",
+        "evidence": "VSM_REPORT lt=235m flow_eff=20.4% bottleneck=manual_cab_queue budget_pass=False"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`vsm_after.json` တွင် automated policy gate နှင့် parallel `acceptance_stage` + `security_dast` ကြောင့် `lt=32m <= 60m`, `commit=4m <= 5m`, `flow_eff=93.8%` ဖြင့် pass ဖြစ်၍ `reports/vsm-summary.json` သိမ်းဆည်းသည်။",
+        "whyMy": "Manual queue ဖယ်ရှားခြင်းနှင့် parallel execution သည် security checks မလျှော့ဘဲ Lead Time ကို 86% ကျော် လျှော့ချနိုင်ကြောင်း သက်သေပြသည်။",
+        "evidence": "VSM_REPORT lt=32m flow_eff=93.8% bottleneck=acceptance_stage budget_pass=True"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.measure.cve-aarrr-scorecard",
+    "command": "Correlate SBOM CVE remediation MTTR (<=24h Critical SLA) with verified sha256 deploy receipts and production AARRR Purpose deltas",
+    "sectionRef": "CI.18",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`data/cve_alerts.json`, `data/aarrr_releases.json`, နှင့် `scripts/cve_aarrr_report.py` ကို ဖန်တီးပြီး Step 1/2 မှ `deployments.jsonl`, `dora-summary.json`, `vsm-summary.json` တို့ကို ဖတ်ယူသည်။",
+        "whyMy": "Purpose (AARRR), Efficiency/Quality (DORA + VSM) နှင့် Security CVE MTTR တို့ကို တစ်ခုတည်းသော evidence-based scorecard တွင် ချိတ်ဆက်ရန်ဖြစ်သည်။",
+        "evidence": "CVE alerts joined with immutable sha256 deploy receipts"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`CVE-2026-8801` (CRITICAL) သည် immutable `sha256:` deploy receipt ဖြင့် `5.08h <= 24h` အတွင်း patch ပြီးကြောင်းနှင့် `v1.8.0` တွင် AARRR Activation `+9.0pp`, Retention `+7.0pp` တက်လာကြောင်း `reports/delivery-scorecard.json` ထုတ်ပေးသည်။",
+        "whyMy": "Fast pipeline Lead Time က critical CVE exploit window ထက် မြန်အောင် patch တင်နိုင်ပြီး စီးပွားရေး Purpose (AARRR) တန်ဖိုးပါ တိုးတက်စေကြောင်း သက်သေပြသည်။",
+        "evidence": "SCORECARD_OK crit_cve_mttr=5.08h activation_delta=+9.0pp retention_delta=+7.0pp",
+        "verifyWith": "cat /var/tmp/lt_cicd_m18_build/reports/delivery-scorecard.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.measure.anti-gaming-guard",
+    "command": "Enforce Goodhart's Law anti-gaming rules, PII/secret redaction, and SHA-256 hash-chained ledger verification with 3 negative security tests",
+    "sectionRef": "CI.18",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`scripts/telemetry_guard.py` သည် valid deploy event မှ `author_email` နှင့် `api_token` ကို strip လုပ်ပြီး `prev_hash → entry_hash` SHA-256 chain ဖြင့် `reports/verified-ledger.jsonl` ထဲ သိမ်းဆည်းကာ `CHAIN_VERIFY_OK count=1` ပြန်ပေးသည်။",
+        "whyMy": "Team-level telemetry တွင် တစ်ဦးချင်း PII နှင့် secrets မပေါက်ကြားစေဘဲ tamper-evident integrity ထိန်းသိမ်းရန်ဖြစ်သည်။",
+        "evidence": "CHAIN_VERIFY_OK count=1 & zero PII/tokens in ledger"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Negative tests ၃ ခု — (1) `changed_files: 0` no-op commit inflation, (2) `security_gate_passed: false` bypass, နှင့် (3) `sed` ဖြင့် `lead_time_min` 32→9 ခိုးပြင်ထားသော `tampered.jsonl` — အားလုံး fail-closed block ဖြစ်၍ `=1` markers ၃ ခုလုံး ထွက်သည်။",
+        "whyMy": "Goodhart's Law metric gaming နှင့် post-hoc ledger tampering ကို guardrail က အမှန်တကယ် ပိတ်ဆို့နိုင်ကြောင်း negative verification tests ဖြင့် သက်သေပြသည်။",
+        "evidence": "STEP4_ANTI_GAMING_SECURITY_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.measure.inc1-dora-vsm-fix",
+    "command": "Fix dora_calc.py (commit_ts Lead Time + rollback/hotfix CFR) and vsm_budget.py (include wait_min + fail-closed >60m budget)",
+    "sectionRef": "CI.18",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`dora_calc.py` ကို `deploy_ts - commit_ts` နှင့် `rollback`/`hotfix_required` CFR တွက်ချက်အောင် ပြင်ဆင်ရာ တကယ့် Lead Time `362.0m`, CFR `33.3%`, MTTR `45.0m`, `tier=Low` ကို မှန်ကန်စွာ ဖော်ထုတ်သည်။",
+        "whyMy": "`deploy_start_ts` မှသာ တွက်ခြင်းနှင့် rollbacks ချန်လှပ်ခြင်းသည် ဟန်ဆောင် 'Elite' dashboard ဖြစ်စေသော အန္တရာယ်များသည့် metric bug ဖြစ်သည်။",
+        "evidence": "median_lt_min=362.0 cfr_pct=33.3 mttr_min=45.0 tier=Low"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`vsm_budget.py` တွင် `wait_min` queue delay ကို ထည့်တွက်၍ `wall_lt_min=259`, `flow_eff_pct=17.8%` ဖြင့် `<60m` budget ကျော်လွန်မှုအား non-zero exit code ဖြင့် fail-closed ဖမ်းမိသည်။",
+        "whyMy": "Queue wait time ကို ဖျောက်ထားပါက Flow Efficiency 100% ဟု မှားမြင်ပြီး တကယ့် bottleneck ကို ဘယ်တော့မှ ပြင်နိုင်မည်မဟုတ်ပါ။",
+        "evidence": "INC1_STEP1_TRUE_TELEMETRY_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.measure.inc1-lean-opt",
+    "command": "Optimize pipeline_stages.json via automated policy gate and parallel verify group while keeping all required security gates",
+    "sectionRef": "CI.18",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`pipeline_stages.json` မှ `210m` wait ရှိသော `manual_cab_queue` ကို `2m` `auto_policy_gate` ဖြင့် အစားထိုးပြီး `acceptance_tests` နှင့် `security_dast` (`required: true`) ကို `parallel_group: \"verify\"` အောက်တွင် တွဲချိတ်သည်။",
+        "whyMy": "Security gates ကို ဖြုတ်ချခြင်းမဟုတ်ဘဲ queue delay ဖယ်ရှားမှုနှင့် parallel execution ဖြင့်သာ Lead Time ကို လျှော့ချရမည်။",
+        "evidence": "manual_cab_queue removed & security_dast preserved as required"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`vsm_budget.py` ဖြင့် စစ်ဆေးရာ `commit_min=4 <= 5`, `wall_lt_min=31 <= 60`, နှင့် `flow_eff_pct >= 75.0%` ဖြင့် pass ဖြစ်ကာ `INC1_STEP2_LEAN_OPTIMIZED_OK` ထွက်သည်။",
+        "whyMy": "End-state verification ဖြင့် Farley ၏ 5m/1h စံနှုန်းနှင့် high Flow Efficiency နှစ်ခုလုံး တစ်ပြိုင်နက် ပြည့်မီကြောင်း အတည်ပြုသည်။",
+        "evidence": "INC1_STEP2_LEAN_OPTIMIZED_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.measure.inc2-telemetry-fix",
+    "command": "Harden telemetry_ingest.py with anti-gaming validation, PII/token stripping, and SHA-256 hash-chain tamper detection",
+    "sectionRef": "CI.18",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`telemetry_ingest.py` တွင် `changed_files > 0`, `security_gate_passed is True`, `sha256:` artifact digest, PII/token key stripping နှင့် `prev_hash → entry_hash` SHA-256 chain ကို ပြင်ဆင်ရေးသားသည်။",
+        "whyMy": "No-op commit gaming, skipped security gates, PII leaks နှင့် post-hoc tampering ၄ မျိုးလုံးကို ingestion layer တွင် fail-closed ပိတ်ဆို့ရန်ဖြစ်သည်။",
+        "evidence": "telemetry_ingest.py hardened & LEDGER_CHAIN_OK"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Negative verification tests ၃ ခု (`changed_files: 0`, `security_gate_passed: false`, နှင့် `tampered.jsonl`) အားလုံး non-zero exit ဖြင့် reject ဖြစ်၍ `INC2_STEP1_TELEMETRY_HARDENED_OK` ထွက်သည်။",
+        "whyMy": "Hardened telemetry ingestion pipeline သည် attack နှင့် gaming vector အားလုံးကို အမှန်တကယ် ပိတ်ဆို့နိုင်ကြောင်း end-state verification သက်သေပြသည်။",
+        "evidence": "INC2_STEP1_TELEMETRY_HARDENED_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.measure.inc2-cve-sla-fix",
+    "command": "Fix fail-open cve_sla_gate.py to reject CRITICAL >24h SLA breaches and mutable :latest receipts while passing verified sha256 patches",
+    "sectionRef": "CI.18",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`cve_sla_gate.py` တွင် `CRITICAL <= 24h`, `HIGH <= 168h` SLA threshold နှင့် immutable `sha256:` artifact digest စစ်ဆေးမှုကို fail-closed ပြင်ဆင်သည်။",
+        "whyMy": "Fail-open security SLA gate သည် 42h ကြာ unpatched CRITICAL CVE နှင့် mutable `:latest` deploy ကို မသိလိုက်ဘဲ လွှတ်ပေးမည့် အန္တရာယ်ရှိသည်။",
+        "evidence": "alerts_breach.json rejected non-zero"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`alerts_breach.json` (42h CRITICAL + `:latest`) ကို non-zero exit ဖြင့် ပယ်ချပြီး `alerts_remediated.json` (4.5h CRITICAL + `sha256:`) ကို `CVE_SLA_GATE_PASS` ပြန်ပေးကာ `INC2_STEP2_CVE_SLA_HARDENED_OK` ထွက်သည်။",
+        "whyMy": "True end-state စစ်ဆေးမှုဖြင့် vulnerability SLA breach ကို block ပြီး verified immutable patch ကိုသာ pass ပေးကြောင်း သက်သေပြသည်။",
+        "evidence": "INC2_STEP2_CVE_SLA_HARDENED_OK"
+      }
+    ]
+  }
+]
