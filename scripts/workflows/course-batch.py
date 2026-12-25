@@ -119,12 +119,20 @@ def make_worker_prompt(ch):
         if is_linux
         else "content.mdx, meta.json, labs.json, traces.json, quiz.json"
     )
-    book_read_hint = (
-        f"4. The matching book chapter pages (bookChapter={ch.get('bookChapter')}, sections={sections}) in {book['localPath']} "
-        f"— use `python3 -c \"import fitz; ...\"` to extract ONLY this chapter's pages from the PDF."
-        if book.get("kind") == "pdf"
-        else f"4. The matching book chapter slice (bookChapter={ch.get('bookChapter')}, sections={sections}) in {book['localPath']}"
-    )
+    if book.get("kind") == "pdf":
+        book_read_hint = (
+            f"4. The matching book chapter pages (bookChapter={ch.get('bookChapter')}, sections={sections}) in {book['localPath']} "
+            f"— use `python3 -c \"import fitz; ...\"` to extract ONLY this chapter's pages from the PDF."
+        )
+    elif book.get("kind") == "epub":
+        ch_num = ch.get("bookChapter")
+        epub_slug = f"ch{int(ch_num):02d}.xhtml" if isinstance(ch_num, int) else str(ch_num)
+        book_read_hint = (
+            f"4. The matching book chapter `{epub_slug}` (bookChapter={ch_num}, sections={sections}) inside EPUB `{book['localPath']}` "
+            f"— extract ONLY `{epub_slug}` text via `python3 -c \"import zipfile, re; ...\"` (never load the whole EPUB)."
+        )
+    else:
+        book_read_hint = f"4. The matching book chapter slice (bookChapter={ch.get('bookChapter')}, sections={sections}) in {book['localPath']}"
     linux_specific = (
         f"\nLINUX-SPECIFIC PRESERVATION & QUALITY RULES:\n"
         f"- NEVER remove or rename existing MDX imports/components (`Chapter*HeroScenes`, 2D/3D scene components, `SectionRef`, `BeyondBook`, `Warning`, `TermTooltip`) or edit `scenes*.tsx` / `Chapter*View.tsx`.\n"
@@ -147,21 +155,22 @@ def make_worker_prompt(ch):
         f"2. The row for {code} in {blueprint_rel}\n"
         f"3. Existing files inside {ch_dir}/ ({chapter_files})\n"
         f"{book_read_hint}\n\n"
-        f"Mandatory quality standards:\n"
-        f"- Beginner-first Burmese mental models with inline runnable commands + flag explanations + expected outputs directly inside reading sections.\n"
+        f"Mandatory quality & token-efficiency standards:\n"
+        f"- Crisp, high-signal Burmese prose targeting 1.05x-1.25x of the word floor (no filler padding; escape `<digit` as `&lt;digit` or backticks in MDX).\n"
+        f"- Command clarity (CRITICAL): For every non-trivial inline command, explain (1) WHEN to run it in real work (Daily vs Incident), (2) what each flag/argument does, and (3) Before->After state / expected output. Populate `meta.json` `commands[]` with 3-5 concrete `cmd` + `noteMy` recipes.\n"
         f"- Security-by-Default: dedicated security pitfalls & hardening subsection + >=1 security hardening lab step + >=1 security quiz question.\n"
         f"- 2-Part Practical Labs (REQUIRED in labs.json):\n"
-        f"  * Part 1 (`kind: \"guided-build\"`, `scenarioMy`): >=1 connected multi-step hands-on build lab (3-4 steps with `stateCarryOverMy` chaining state + clean teardown at the end) where the learner builds and tests a real working workflow from scratch.\n"
-        f"  * Part 2 (`kind: \"problem-solving\"`, `scenarioMy`): >=1-2 unguided multi-fault incident troubleshooting labs with `setup` (injecting 2-3 realistic faults in an isolated `/tmp/lt_*` or `/var/tmp/lt_*` or `netns` sandbox), reference fix in `command` (hidden by default in Challenge Mode), and a visible read-only `verifyCommand` checking true end-state.\n"
-        f"  * Trace/Scene schema: `traces.json` `layer` MUST be one of `shell|user|syscall|vfs|kernel|driver|hardware|network`; reuse valid registered `animation.scene` + `phases` from `src/engine/registry/` or existing sibling chapters.\n"
+        f"  * Part 1 (`kind: \"guided-build\"`, `scenarioMy`): 1 connected multi-step hands-on build lab (3-4 steps with `stateCarryOverMy` chaining state + clean teardown at the end; omit `setup` rather than empty string `\"\"`).\n"
+        f"  * Part 2 (`kind: \"problem-solving\"`, `scenarioMy`): 2 unguided multi-fault incident labs with `setup` (isolated `/var/tmp/lt_*` sandbox), hidden reference `command`, and visible read-only `verifyCommand`.\n"
+        f"  * Strict schemas: `traces.json` MUST be a JSON array `CommandTrace[]` (`id`, `command`, `sectionRef`, `steps`) with `layer` in `shell|user|syscall|vfs|kernel|driver|hardware|network`; reuse valid registered `animation.scene` + `phases` from sibling chapters; `meta.json` MUST include `id`, `code`, `level`, `titleEn`, `titleMy`, `summaryMy`, `deepDiveMy`, `commands`, `keyPointsMy`.\n"
         f"- Preserve valid existing content; deepen/fix rather than deleting.\n"
         f"{linux_specific}\n"
-        f"STRICT PARALLEL ISOLATION RULES (DO NOT VIOLATE):\n"
+        f"STRICT PARALLEL ISOLATION & TOKEN RULES (DO NOT VIOLATE):\n"
         f"- Edit ONLY files inside {ch_dir}/.\n"
         f"- DO NOT edit src/courses/concepts.ts, docs/current-status.md, src/curriculum/*.json, or any other chapter.\n"
-        f"- DO NOT run git add or git commit (Phase 3 will commit safely after all parallel workers finish).\n"
+        f"- DO NOT run git add/commit or redundant `npm test`/`npm run build` inside workers (Phase 3 runs full gates once per batch).\n"
         f"{concept_isolation_rule}\n"
-        f"- Run `npm run content:audit -- --chapter {code}` to check word/H3/tooltip/lab/quiz floors before calling `finish`."
+        f"- Verify ONLY with `npm run content:audit -- --chapter {code}` (must show 0 errors, 0 warnings) before calling `finish`."
     )
 
 

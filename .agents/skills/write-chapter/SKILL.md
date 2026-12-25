@@ -22,7 +22,8 @@ For Advanced chapters (2,500+ words), split into **2 fresh sessions** (**Task A*
 
 1. **Beginner-First Teaching Order (Every Section):**
    - Start from a plain Burmese everyday analogy / "Why does this exist?" mental model before introducing jargon or flags.
-   - **Inline Commands While Reading:** Whenever a concept relates to a CLI command, config, or check, embed the runnable command block **directly inside that reading subsection** with flag explanations and expected output.
+   - **Inline Commands While Reading (High Clarity, Zero Flag Soup):** Whenever a concept relates to a CLI command, policy, or check, embed the runnable command block **directly inside that reading subsection** and explicitly explain in Burmese: (a) **When to run it** (real-world trigger + Daily vs Incident/Reference), (b) **what each flag/argument does**, and (c) **Before → After state / expected output**. Also populate `meta.json` `commands[]` with 3–5 concrete `"When to run → exact command"` recipes for the Read-tab Command Cheat Sheet.
+   - **Crisp, Token-Efficient Depth:** Target **1.05×–1.25×** of the prose word floor with dense practical insight — never pad walls of filler text.
    - **Fix Outdated Book Content:** Follow the blueprint's modern corrections (Rocky Linux 9/10 commands, modern CLI defaults, production security pitfalls). Clearly note when a legacy book tool is superseded.
    - **Security-by-Default (Mandatory in Every Chapter):** Include a dedicated security subsection (`### ... Security & Pitfalls`) with `<Warning>` explaining (1) the real breach/misconfiguration pattern, (2) the exact secure default/hardening command or config inline, and (3) how to verify the defense works (negative test). Never show insecure shortcuts (`0.0.0.0/0`, `:latest`, static keys, `--privileged`, unquoted `$VAR`) as recommended examples.
 2. **Contract Floors (`AGENTS.md` §4):**
