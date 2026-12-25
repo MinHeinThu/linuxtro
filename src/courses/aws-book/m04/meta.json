@@ -1,17 +1,43 @@
 {
   "id": "aws-m4",
   "code": "A.4",
-  "level": "Intermediate",
-  "titleEn": "Track 4: S3 & Storage (Block Public Access, Encryption, Lifecycle, EBS & EFS)",
-  "titleMy": "S3 Storage Classes, Lifecycle, Versioning, Account-Level Block Public Access, TLS-Only Policy, MFA Delete, EBS vs EFS",
-  "summaryMy": "**S3** misconfiguration သည် cloud data breaches များ၏ နံပါတ် ၁ အကြောင်းရင်းဖြစ်သည်။ Account-level Block Public Access, **KMS** encryption, နှင့် workload အလိုက် S3/EBS/EFS ရွေးချယ်နည်း။",
+  "level": "Beginner",
+  "titleEn": "Designing Secure Workloads and Applications",
+  "titleMy": "လုံခြုံသော AWS Workloads နှင့် Applications များ ဒီဇိုင်းဆွဲခြင်း (VPC, SG/NACL, IMDSv2, SSM, WAF, GuardDuty)",
+  "summaryMy": "AWS workload များကို Edge (WAF/Shield) မှ VPC Subnets, Stateful Security Groups, Stateless NACLs, Zero-Bastion SSM Session Manager, IMDSv2 SSRF ကာကွယ်ရေး၊ Amazon Cognito နှင့် GuardDuty/Macie threat detection တို့ဖြင့် အလွှာလိုက် (Defense-in-Depth) လုံခြုံအောင် တည်ဆောက်နည်း။",
   "deepDiveMy": [
-    "**S3 Security, Presigned URLs & Object Lock (SAA-C03 Ch 5):** (1) Account-level **Block Public Access** ON, (2) Restrictive Bucket Policy + Explicit Deny on `aws:SecureTransport: false` (TLS-only), (3) Default **SSE-KMS + S3 Bucket Key** (KMS API cost ~99% သက်သာ), (4) **Versioning** + **MFA Delete** / **S3 Object Lock (WORM Compliance/Governance)** (ransomware ကာကွယ်ရန်)။ Private object ကို temporary share လိုလျှင် bucket public မဖွင့်ဘဲ **Presigned URL** သုံးပါ။",
-    "**S3 Classes & Lifecycle FinOps:** `Standard` (frequent) → 30d `Standard-IA` / `Intelligent-Tiering` → 90d `Glacier Instant/Flexible` → 365d Expiration rules ဖြင့် storage cost 70%+ လျှော့ချနိုင်သည်။",
-    "**EBS (Default Encryption) vs EFS vs S3 (SAA-C03 Ch 5 & 8):** **EBS** (`gp3` default, `io2` high-IOPS) = Single-AZ block disk (Region-level EBS Encryption by Default ဖွင့်ထားပါ — unencrypted volume ကို encrypt ပြောင်းလိုလျှင် snapshot → encrypted copy → new volume); **EFS** = Multi-AZ managed Linux NFS; **S3** = Regional object storage (11-nines durability)။"
+    "**Network Segmentation & Stateful SG vs Stateless NACL (SAA-C03 Ch 4):** Edge တွင် **AWS WAF** (L7) နှင့် **AWS Shield** (L3/L4 DDoS) ဖြင့် စစ်ထုတ်ပြီး VPC အတွင်း Public (ALB/NAT Gateway) နှင့် Private (App/DB) subnets ခွဲထားပါ။ **Security Group** သည် ENI-level, Allow-only, **stateful** (return traffic auto-allowed) ဖြစ်ပြီး **NACL** သည် Subnet-level, Allow+Deny, lowest-rule-first, **stateless** ဖြစ်၍ return **ephemeral ports (`1024-65535`)** မဖြစ်မနေ ဖွင့်ပေးရသည်။",
+    "**Zero-Bastion SSM & IMDSv2 SSRF Defense:** EC2 တွင် TCP port `22` / public IP / Bastion host များ လုံးဝမဖွင့်ဘဲ **SSM Session Manager** (outbound HTTPS `443` + IAM audit) သုံးပါ။ SSRF ဖြင့် instance role credentials ခိုးယူမှုကို ကာကွယ်ရန် **IMDSv2** (`HttpTokens=required`, `HttpPutResponseHopLimit=1`) ကို Launch Template တိုင်းတွင် enforce လုပ်ပါ။",
+    "**Cognito Auth & Hybrid Connections:** Web/Mobile app အတွက် **Cognito User Pools** (authentication → JWT) နှင့် **Identity Pools** (authorization → temporary AWS STS credentials) ကို ခွဲခြားသုံးပါ။ On-premises ချိတ်ဆက်မှုတွင် **Site-to-Site VPN** (IPsec encrypted over Internet, VGW + CGW, 2 tunnels) နှင့် **Direct Connect** (dedicated private fiber, unencrypted by default — MACsec သို့ VPN over DX ထပ်အုပ်ပါ) ကို workload လိုအပ်ချက်အလိုက် ရွေးချယ်ပါ။",
+    "**Continuous Threat Detection & Security Services:** **GuardDuty** (CloudTrail, VPC Flow Logs, DNS logs, EKS/RDS ML threat detection → EventBridge + Lambda auto-remediation), **Macie** (S3 PII discovery), **Inspector** (EC2/ECR/Lambda CVE scan), **Secrets Manager** (automated DB credential rotation), **CloudTrail** (API audit), နှင့် **AWS Config** (continuous compliance tracking) တို့ကို တွဲဖက်အသုံးပြုပါ။"
+  ],
+  "commands": [
+    {
+      "cmd": "aws ec2 modify-instance-metadata-options --instance-id i-0a1b2c3d4e5f67890 --http-tokens required --http-put-response-hop-limit 1 --http-endpoint enabled",
+      "noteMy": "EC2 instance တွင် IMDSv2 (`HttpTokens=required`) နှင့် hop-limit 1 ကို အတင်းအကျပ်ဖွင့်၍ GET-based SSRF IAM credential ခိုးယူမှုကို ပိတ်ဆို့ရန် (Incident/Hardening)။"
+    },
+    {
+      "cmd": "aws ssm start-session --target i-0a1b2c3d4e5f67890",
+      "noteMy": "Public IP, Bastion host နှင့် inbound port 22 လုံးဝမလိုဘဲ Private Subnet EC2 ထဲသို့ IAM-authenticated audited shell ဝင်ရောက်ရန် (Daily Ops)။"
+    },
+    {
+      "cmd": "aws ec2 describe-security-groups --filters \"Name=ip-permission.cidr,Values=0.0.0.0/0\" --query \"SecurityGroups[*].{GroupId:GroupId,Name:GroupName,Ports:IpPermissions[*].FromPort}\" --output table",
+      "noteMy": "Account အတွင်း `0.0.0.0/0` သို့ မတော်တဆ ဖွင့်မိထားသော Security Groups နှင့် ports (အထူးသဖြင့် 22, 3389, 5432) ကို စစ်ဆေးရှာဖွေရန် (Daily Audit)။"
+    },
+    {
+      "cmd": "aws ec2 describe-network-acls --network-acl-ids acl-0123456789abcdef0 --query \"NetworkAcls[0].Entries[*].{Rule:RuleNumber,Egress:Egress,Action:RuleAction,PortRange:PortRange,Cidr:CidrBlock}\" --output table",
+      "noteMy": "Custom NACL ၏ rule နံပါတ်အစီအစဉ် (Explicit Deny ဦးစားပေးမှု) နှင့် stateless outbound ephemeral ports (`1024-65535`) ပါ/မပါ စစ်ဆေးရန် (Incident/Audit)။"
+    },
+    {
+      "cmd": "aws guardduty list-findings --detector-id 12abc34d567e8fa901bc2d34e56789f0 --finding-criteria '{\"Criterion\":{\"severity\":{\"Gte\":7}}}'",
+      "noteMy": "GuardDuty မှ ဖမ်းမိထားသော High/Critical (`severity >= 7`) threat findings IDs များကို SOC incident triage အတွက် ထုတ်ကြည့်ရန် (Daily/Incident)။"
+    }
   ],
   "keyPointsMy": [
-    "Enable Account-Level S3 Block Public Access, SSE-KMS, Versioning, and TLS-only Explicit Deny.",
-    "EBS = Single-AZ block volume; EFS = Multi-AZ NFS; S3 = Regional object storage."
+    "Defense-in-Depth: Edge (AWS WAF + Shield) → VPC Subnet Route Tables (Public vs Private) → Stateless NACL → Stateful Security Group (SG-to-SG chaining) အလွှာလိုက် ကာကွယ်ပါ။",
+    "Security Group သည် ENI-level, Allow-only, stateful ဖြစ်ပြီး NACL သည် Subnet-level, Allow+Deny, lowest-rule-first, stateless ဖြစ်၍ return ephemeral ports (`1024-65535`) ဖွင့်ပေးရသည်။",
+    "Zero Bastion / Zero Port 22: Private EC2 admin access အတွက် SSM Session Manager ကိုသုံးပြီး SSRF credential theft ကာကွယ်ရန် IMDSv2 (`--http-tokens required`) ကို အမြဲ enforce လုပ်ပါ။",
+    "Cognito User Pools သည် user authentication (JWT) အတွက်ဖြစ်ပြီး Identity Pools သည် AWS STS temporary credentials ထုတ်ပေးသော authorization အတွက်ဖြစ်သည်။",
+    "Continuous Security: GuardDuty (threat detection + EventBridge/Lambda auto-remediation), Macie (S3 PII), Inspector (CVEs), Secrets Manager (rotation), CloudTrail (API audit), နှင့် AWS Config (compliance) တို့ကို တာဝန်ခွဲသုံးပါ။"
   ]
 }

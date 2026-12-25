@@ -1,63 +1,192 @@
-### Stage 1 — Beginner (Mental Model)
+### 1. Layered Network Boundaries: Edge Defense, VPC Subnets & Route Tables <SectionRef section="A.4" />
 
-S3 ဆိုတာ "အလုံခြုံဆုံး သိုလှောင်ရုံ" လိုပါပဲ — ဒါပေမယ့် တံခါးကို ဖွင့်ထားမိရင် တစ်ကမ္ဘာလုံး ဝင်ကြည့်နိုင်ပါတယ်။ Cloud breach အများစုက ဒီတံခါးဖွင့်ထားမိလို့ ဖြစ်ပါတယ်။
+Cloud workload တစ်ခုကို လုံခြုံအောင် တည်ဆောက်ခြင်းသည် ဘဏ်တိုက်ကြီးတစ်ခုကို လုံခြုံရေးချထားခြင်းနှင့် တူပါသည်။ အပြင်လမ်းမကြီးဘက်တွင် အဓိကဂိတ်စောင့် (Edge Security)၊ ဧည့်ခန်းနှင့် ဝန်ထမ်းခန်းခွဲထားသော တံခါးများ (Public vs Private Subnets)၊ အခန်းတိုင်း၏ သီးသန့်သော့ (Security Groups) နှင့် CCTV/အချက်ပေးစနစ် (Flow Logs, GuardDuty) တို့ အလွှာလိုက် ရှိမှသာ တစ်လွှာကျိုးပေါက်လျှင်ပင် အတွင်းဆုံး data မပေါက်ကြားနိုင်ပါ။ ဤမူဝါဒကို <TermTooltip term="Defense in Depth" meaningMy="လုံခြုံရေးအလွှာတစ်ခုတည်းကို မမှီခိုဘဲ Edge, Network, Host, Identity နှင့် Monitoring အလွှာများစွာ ထပ်ဆင့်ကာကွယ်သော ဗိသုကာမူဝါဒ">Defense in Depth</TermTooltip> ဟု ခေါ်သည်။
 
-#### A.4.1 S3 Security Non-Negotiables, Presigned URLs & Object Lock (*SAA-C03* Ch 5) <SectionRef section="A.4" />
+#### 1.1 Edge Protection: AWS Shield နှင့် AWS WAF
 
-**Amazon S3** သည် regional object storage ဖြစ်ပြီး **99.999999999% (11 nines)** durability ပေးသော်လည်း misconfigured S3 buckets များသည် cloud data leaks များ၏ #1 အကြောင်းရင်းဖြစ်သည်။ Production S3 bucket တိုင်းတွင် အောက်ပါ 5 controls ကို enforce လုပ်ပါ-
+Internet မှ ဝင်လာသော traffic သည် သင့် VPC ထဲသို့ မရောက်မီ AWS Edge Locations (CloudFront, Route 53, Global Accelerator, ALB, API Gateway) တွင် ဦးစွာ ဖြတ်သန်းသည်။
 
-1. **Account-Level Block Public Access ON:** Developer တစ်ဦးက bucket policy/ACL မှားဖွင့်မိလျှင်ပင် public access မဖြစ်အောင် account level မှ ပိတ်ထားပါ။
-2. **TLS-Only Explicit Deny Bucket Policy:** `aws:SecureTransport == false` ဖြစ်သော plaintext HTTP requests အားလုံးကို Explicit Deny ဖြင့် ပိတ်ဆို့ပါ။
-3. **Default Encryption (`SSE-KMS` + S3 Bucket Key):** Server-side KMS encryption ဖွင့်ပြီး **S3 Bucket Key** enable လုပ်ခြင်းဖြင့် KMS API request costs ကို **~99%** လျှော့ချနိုင်သည်။
-4. **Versioning + MFA Delete / S3 Object Lock (WORM):** Accidental delete နှင့် ransomware encryption attacks များမှ ကာကွယ်ရန် Versioning ဖွင့်ပြီး compliance/backup buckets များတွင် **S3 Object Lock** (Write-Once-Read-Many — `Governance` vs un-deletable `Compliance` mode) သုံးပါ။
-5. **Presigned URLs (Zero Public Buckets):** Private S3 object တစ်ခုကို user ထံ ခေတ္တ download/upload ခွင့်ပေးလိုလျှင် bucket public မဖွင့်ဘဲ 5–15 မိနစ် သက်တမ်းရှိ **Presigned URL** ထုတ်ပေးပါ။
+- **AWS Shield Standard (အခမဲ့ Default):** AWS customer တိုင်းအတွက် အလိုအလျောက် ဖွင့်ထားပြီး **Layer 3 နှင့် Layer 4 DDoS attacks** (SYN flood, UDP reflection) များကို Edge တွင် ချက်ချင်း ပိတ်ဆို့ပေးသည်။
+- **AWS Shield Advanced (Paid Enterprise):** Layer 3/4/7 DDoS ကာကွယ်မှု၊ 24/7 **AWS Shield Response Team (SRT)** အကူအညီ၊ AWS WAF rule စရိတ်ပါဝင်မှုနှင့် DDoS ကြောင့် scaling bill မြင့်တက်သွားလျှင် **Cost Protection** ပေးသည်။
+- **AWS Web Application Firewall (WAF):** **Layer 7 (HTTP/HTTPS)** application exploits များဖြစ်သော **SQL Injection (SQLi)**, **Cross-Site Scripting (XSS)**, malicious bots, geo-blocking နှင့် IP **rate-based limiting** (ဥပမာ — 5 မိနစ်အတွင်း request 1,000 ကျော်သော IP ကို အလိုအလျောက် block ခြင်း) ကို CloudFront, ALB, API Gateway သို့ AppSync ပေါ်တွင် စစ်ထုတ်ပေးသည်။
 
-```json
-{
-  "Sid": "DenyInsecureTransport",
-  "Effect": "Deny",
-  "Principal": "*",
-  "Action": "s3:*",
-  "Resource": ["arn:aws:s3:::acme-prod-data", "arn:aws:s3:::acme-prod-data/*"],
-  "Condition": { "Bool": { "aws:SecureTransport": "false" } }
-}
+#### 1.2 VPC Subnets, Main vs Custom Route Tables, NAT Gateway & VPC Flow Logs
+
+VPC တစ်ခုဖန်တီးလိုက်သည်နှင့် AWS သည် **Main Route Table** တစ်ခုကို အလိုအလျောက် ဖန်တီးပေးပြီး VPC CIDR အတွင်း အချင်းချင်း ချိတ်ဆက်နိုင်သော `local` route (ဖျက်၍မရ) ပါဝင်သည်။ Subnet အသစ်တိုင်းသည် Custom Route Table မချိတ်မချင်း Main Route Table နှင့် အလိုအလျောက် (implicitly) ချိတ်ဆက်ထားသည်။
+
+Production 2-tier သို့ 3-tier workload တစ်ခုတွင် subnet များကို **Public** နှင့် **Private** အတိအကျ ခွဲထုတ်ပြီး Custom Route Table များ ချိတ်ဆက်ရသည်-
+
+- **Public Subnets (ALB နှင့် NAT Gateway သာ ထားရန်):** Custom Route Table တွင် `0.0.0.0/0 -> igw-xxxx` (**Internet Gateway**) route ထည့်ထားသည်။ Application servers နှင့် Database များကို Public Subnet ထဲ ဘယ်တော့မှ မထားပါနှင့်။
+- **Private Subnets (EC2 App Servers နှင့် RDS Databases):** Inbound Internet လမ်းကြောင်း လုံးဝမရှိပါ။ Private EC2 များ OS security patches သို့ external API များသို့ outbound ထွက်လိုပါက Public Subnet ထဲရှိ managed <TermTooltip term="NAT Gateway" meaningMy="Private Subnet ရှိ instances များ Internet သို့ outbound ထွက်နိုင်ရန် private IP ကို public Elastic IP အဖြစ် ဘာသာပြန်ပေးပြီး inbound connection ကိုမူ လုံးဝပိတ်ထားသော AWS managed service">NAT Gateway</TermTooltip> (Elastic IP တွဲထား) သို့ `0.0.0.0/0 -> nat-xxxx` route ညွှန်ပေးရသည်။ High Availability အတွက် **AZ တစ်ခုစီတွင် သီးခြား NAT Gateway တစ်ခုစီ** ထားရသည် (Legacy self-managed **NAT Instance** ကို modern AWS production တွင် မသုံးတော့ပါ — patching, bandwidth bottleneck နှင့် single-point-of-failure ပြဿနာကြောင့် Managed NAT Gateway ကိုသာ သုံးပါ)။
+- **VPC Flow Logs:** VPC, Subnet သို့ Elastic Network Interface (ENI) အဆင့်တွင် ဝင်ထွက်သော IP traffic metadata (source/dest IP, port, protocol, `ACCEPT`/`REJECT`) ကို CloudWatch Logs သို့ S3 ထဲ မှတ်တမ်းတင်ပေးသည်။ Packet payload မဖတ်သော်လည်း dropped traffic နှင့် reconnaissance scan များကို ရှာဖွေရန် မရှိမဖြစ်လိုအပ်သည်။
+
+**Inline Command — Route Table များတွင် Private Subnet က IGW မဟုတ်ဘဲ NAT Gateway သို့သာ ညွှန်ထားကြောင်း စစ်ဆေးခြင်း**
+
+- **When to run:** Daily/Pre-deploy architecture verification သို့ Private EC2 outbound timeout ဖြစ်ချိန် (Incident)။
+- **Flags ရှင်းလင်းချက်:** `--filters "Name=vpc-id,Values=..."` သည် သတ်မှတ် VPC တစ်ခုတည်း၏ route tables ကိုသာ စစ်ထုတ်သည်။ `--query` (JMESPath) သည် Subnet associations နှင့် `Destination -> Target` (`GatewayId` သို့ `NatGatewayId`) ကို ရှင်းလင်းစွာ ဆွဲထုတ်ပြီး `--output table` က ဖတ်ရလွယ်သော ဇယားအဖြစ် ပြသည်။
+
+```bash
+aws ec2 describe-route-tables \
+  --filters "Name=vpc-id,Values=vpc-0a1b2c3d4e5f67890" \
+  --query "RouteTables[*].{RT:RouteTableId,Subnets:Associations[*].SubnetId,Routes:Routes[*].[DestinationCidrBlock,GatewayId,NatGatewayId]}" \
+  --output json
 ```
 
----
-
-### Stage 2 — Intermediate (Core Mechanics)
-
-Data အဟောင်းတွေကို ဘယ် storage class ကို ဘယ်အချိန်မှာ ရွှေ့မလဲဆိုတာ lifecycle rule နဲ့ သတ်မှတ်ခြင်းက ကုန်ကျစရိတ်ကို အများကြီး လျှော့ချပေးပါတယ်။
-
-#### A.4.2 S3 Storage Classes & Lifecycle FinOps (*SAA-C03* Ch 12)
-
-| Storage Class | Access Pattern | Min Duration / Retrieval | Cost Profile |
-|---|---|---|---|
-| **S3 Standard** | Frequently accessed active data | None / Instant | Baseline |
-| **S3 Intelligent-Tiering** | Unknown or unpredictable access patterns | Auto-moves tiers (small monitoring fee) | Best automatic FinOps default |
-| **S3 Standard-IA / One Zone-IA** | Infrequent access (< 1/mo) | 30 days min + retrieval fee | ~45% cheaper than Standard |
-| **Glacier Instant Retrieval** | Archives needing millisecond reads | 90 days min | ~68% cheaper |
-| **Glacier Flexible / Deep Archive** | Compliance/cold backups (mins–12h restore) | 90–180 days min | Up to 95% cheaper |
+- **Expected Output / Before → After:** Private subnet route table တွင် `0.0.0.0/0` သည် `igw-...` ဖြစ်နေပါက Private subnet သည် Public ဖြစ်နေပြီဖြစ်၍ ချက်ချင်း ပြင်ရမည်။ မှန်ကန်သော output တွင် Public RT ၌ `["0.0.0.0/0", "igw-0123", null]` နှင့် Private RT ၌ `["0.0.0.0/0", null, "nat-0456"]` ဟု ပေါ်ရမည်။
 
 ---
 
-### Stage 3 — Advanced (Production Internals)
+### 2. Stateful Security Groups vs Stateless NACLs (and Ephemeral Ports) <SectionRef section="A.4" />
 
-Workload တစ်ခုအတွက် block (EBS), shared NFS (EFS), သို့ object (S3) ကို မှန်ကန်စွာ ရွေးချယ်တာက performance နဲ့ cost နှစ်ခုလုံးကို ဆုံးဖြတ်ပါတယ်။
+AWS VPC firewall စနစ်တွင် **Security Groups (SG)** နှင့် **Network ACLs (NACL)** နှစ်မျိုးလုံးရှိပြီး ၎င်းတို့၏ ကွာခြားချက်ကို နားလည်မှုလွဲခြင်းသည် production outage နှင့် exam အမှားအများဆုံး အကြောင်းရင်းဖြစ်သည်။
 
-#### A.4.3 EBS vs EFS vs S3 — Choosing the Right Storage (*SAA-C03* Ch 5 & Ch 8)
+နေ့စဉ်ဥပမာဖြင့် ကြည့်လျှင် **Security Group** သည် ဧည့်စာရင်းမှတ်ထားသော ရုံးခန်းတံခါးစောင့်နှင့် တူသည် — ဝင်ခွင့်ပြုလိုက်သော ဧည့်သည်တစ်ဦး ပြန်ထွက်ချိန်တွင် စာရင်းထပ်မစစ်ဘဲ အလိုအလျောက် ပြန်ထွက်ခွင့်ပြုသည် (<TermTooltip term="Stateful Firewall" meaningMy="ဝင်ခွင့်ပြုလိုက်သော connection ၏ state ကို မှတ်သားထားပြီး ၎င်း connection ၏ return traffic ကို outbound rule သီးသန့်မရှိသော်လည်း အလိုအလျောက် ခွင့်ပြုပေးသော firewall">Stateful</TermTooltip>)။ **Network ACL** သည် ခြံဝင်းဂိတ်စောင့်နှင့် တူသည် — ဝင်လာချိန်တွင် နံပါတ်စဉ် ၁ မှစ၍ စစ်ဆေးသကဲ့သို့ ပြန်ထွက်ချိန်တွင်လည်း ဝင်ခဲ့ဖူးသူမှန်း မမှတ်မိဘဲ outbound စည်းကမ်းစာရင်းကို အစမှ ပြန်စစ်သည် (**Stateless**)။
 
-| Feature | **Amazon EBS** | **Amazon EFS** | **Amazon S3** |
-|---|---|---|---|
-| **Type** | Block Storage (like `/dev/nvme1n1` disk) | Managed Linux **NFSv4** Filesystem | Regional **Object Storage** (HTTP API) |
-| **Scope** | **Single AZ** (attach to 1 EC2 at a time — except Multi-Attach io2) | **Multi-AZ** (hundreds of EC2s/EKS pods mount concurrently) | **Regional** (unlimited scale, 11-nines durability) |
-| **Best For** | OS root disk, self-hosted DBs (`gp3` default, `io2` high IOPS) | Shared POSIX files across web/worker nodes (RWX) | Static assets, backups, data lakes, Terraform state, logs |
+| ဂုဏ်သတ္တိ | Security Group (SG) | Network ACL (NACL) |
+|---|---|---|
+| **ကာကွယ်သည့်အဆင့်** | Instance / ENI level (EC2, ALB, RDS ENI) | Subnet level (Subnet တစ်ခုလုံးရှိ ENI အားလုံး) |
+| **Rule အမျိုးအစား** | **Allow rules သာ** (Explicit Deny မရ; implicit deny all) | **Allow နှင့် Explicit Deny နှစ်မျိုးလုံး** (Attacker IP တိတိကျကျ block နိုင်) |
+| **Rule စစ်ဆေးပုံ** | Rules အားလုံးကို ပေါင်းစပ်စစ်ဆေးပြီးမှ ဆုံးဖြတ် | Rule နံပါတ် **အငယ်ဆုံးမှ အကြီးဆုံး** (`1–32766`) အစဉ်လိုက်စစ်၊ ပထမဆုံး match ဖြစ်သော rule အနိုင်ရ (နောက်ဆုံး `*` သည် implicit Deny) |
+| **State မှတ်သားမှု** | **Stateful** (Return traffic အလိုအလျောက် ခွင့်ပြု) | **Stateless** (Inbound ရော Outbound ပါ return traffic rule သီးသန့်ရေးရ) |
+| **Source/Target Reference** | IP CIDR သို့ **အခြား Security Group ID** (`sg-alb` → `sg-app` → `sg-db`) | IP CIDR blocks သာ (SG ID reference မရ) |
 
-- **EBS Default Encryption & Snapshot Rule (SAA-C03 Ch 5):** AWS Region တိုင်းတွင် **EBS Encryption by Default** ဖွင့်ထားပါ — volume အသစ်နှင့် snapshot အသစ်တိုင်း အလိုအလျောက် KMS encrypt ဖြစ်သွားမည်။ Unencrypted EBS volume အဟောင်းတစ်ခုကို encrypt ပြောင်းလိုလျှင် direct toggle မရပါ → **`Create Snapshot → Copy Snapshot (with Encryption ON) → Create New Encrypted Volume from Copy`** ဟူသော 3-step workflow ဖြင့် ပြောင်းရသည်။
+#### 2.1 Ephemeral Ports နှင့် SG-to-SG Tier Chaining
+
+Client browser တစ်ခုက သင့် ALB ၏ port `443` သို့ ချိတ်ဆက်သောအခါ client ဘက်မှ ယာယီ source port (<TermTooltip term="Ephemeral Ports" meaningMy="Client က server သို့ TCP/UDP ချိတ်ဆက်ချိန်တွင် OS က ယာယီထုတ်ပေးသော high-numbered return ports (များသောအားဖြင့် 1024–65535)">Ephemeral Ports</TermTooltip> — Linux/Windows/AWS NAT များတွင် `1024–65535`) တစ်ခုကို သုံးသည်။ Server က response ပြန်ပို့ချိန်တွင် destination port သည် ထို client ၏ ephemeral port (`1024–65535`) ဖြစ်သည်။ Security Group သည် stateful ဖြစ်၍ ပြဿနာမရှိသော်လည်း **Custom NACL တွင် Outbound rule ၌ TCP `1024–65535` ခွင့်မပြုထားပါက response packet များ drop ဖြစ်ပြီး HTTPS outage ချက်ချင်း ဖြစ်ပွားမည်**။
+
+Multi-tier architecture တွင် IP address များ Auto Scaling ကြောင့် ပြောင်းလဲနေသဖြင့် CIDR အစား **Security Group Chaining** ကိုသာ သုံးပါ-
+1. `sg-alb` (Public): Inbound TCP `443` from `0.0.0.0/0` (သို့ CloudFront prefix list)။
+2. `sg-app` (Private): Inbound TCP `8080` from **`sg-alb` သာ** (Internet မှ တိုက်ရိုက်မဝင်နိုင်)။
+3. `sg-db` (Private): Inbound TCP `5432` from **`sg-app` သာ** (App servers မှလွဲ၍ မည်သူမျှ DB မချိတ်နိုင်)။
+
+**Inline Commands — Exposed SG Audit နှင့် Stateless NACL Rule Order စစ်ဆေးခြင်း**
+
+- **When to run:** Daily security posture audit သို့ custom NACL ပြင်ပြီးနောက် connection timeout ဖြစ်ချိန် (Incident)။
+- **Flags ရှင်းလင်းချက်:** `describe-security-groups` တွင် `--filters "Name=ip-permission.cidr,Values=0.0.0.0/0"` သည် public internet တစ်ခုလုံးသို့ ဖွင့်ထားသော SG rules များကိုသာ ရှာပေးသည်။ `describe-network-acls` တွင် `--network-acl-ids` ဖြင့် target NACL ကို ရွေးပြီး `RuleNumber`, `Egress` (`false`=Inbound, `true`=Outbound), `RuleAction`, `PortRange` ကို စစ်သည်။
+
+```bash
+# 1) 0.0.0.0/0 သို့ ဖွင့်ထားသော Security Groups များကို စစ်ဆေးခြင်း (Daily Audit)
+aws ec2 describe-security-groups \
+  --filters "Name=ip-permission.cidr,Values=0.0.0.0/0" \
+  --query "SecurityGroups[*].{GroupId:GroupId,Name:GroupName,Ports:IpPermissions[*].FromPort}" \
+  --output table
+
+# 2) Custom NACL rule order နှင့် ephemeral ports (1024-65535) ကို စစ်ဆေးခြင်း (Incident/Audit)
+aws ec2 describe-network-acls \
+  --network-acl-ids acl-0123456789abcdef0 \
+  --query "NetworkAcls[0].Entries[*].{Rule:RuleNumber,Egress:Egress,Action:RuleAction,From:PortRange.From,To:PortRange.To,Cidr:CidrBlock}" \
+  --output table
+```
+
+- **Expected Output / Before → After:** SG audit တွင် `sg-alb` (`443`) မှလွဲ၍ `22`, `3389`, `5432`, `8080` တို့ `0.0.0.0/0` ပေါ် မရှိစေရ။ NACL table တွင် Attacker IP `deny` rule (ဥပမာ Rule `50`) သည် general `allow` rule (Rule `100`) ထက် **နံပါတ်ငယ်ရမည်** ဖြစ်ပြီး `Egress: True` တွင် `From: 1024, To: 65535, Action: allow` ပါဝင်ရမည်။
 
 ---
 
-## Module A.4 Summary (What to Keep)
+### 3. Application Auth (Amazon Cognito) & Hybrid External Connections <SectionRef section="A.4" />
 
-- S3 hardening: Account-level Block Public Access + TLS-only Explicit Deny (`aws:SecureTransport: false`) + SSE-KMS with S3 Bucket Key + Versioning/Object Lock + Presigned URLs for temporary sharing။
-- **EBS** (`gp3`, Single-AZ block), **EFS** (Multi-AZ shared NFS), **S3** (Regional object + Lifecycle tiering) ကို workload access pattern အလိုက် ရွေးချယ်ပါ။
+Workload လုံခြုံရေးတွင် network boundary တစ်ခုတည်းမကဘဲ (1) end-user web/mobile application authentication နှင့် (2) corporate on-premises data center မှ AWS VPC သို့ လုံခြုံသော hybrid connection တည်ဆောက်ခြင်းတို့ ပါဝင်သည်။
+
+#### 3.1 Amazon Cognito: User Pools vs Identity Pools
+
+Customer-facing web/mobile apps များအတွက် IAM users သန်းချီ မဖန်တီးရပါ — **Amazon Cognito** ကို သုံးရသည်။ SAA-C03 နှင့် လက်တွေ့ architecture တွင် component နှစ်ခု၏ တာဝန်ကို အမြဲခွဲခြားသိရမည်-
+
+- **Cognito <TermTooltip term="User Pool" meaningMy="Web/Mobile end users များ၏ sign-up, sign-in, MFA နှင့် social/SAML federation ကို စီမံပြီး authentication အောင်မြင်လျှင် JWT token ထုတ်ပေးသော managed user directory">User Pool</TermTooltip> (Authentication — "မင်းဘယ်သူလဲ"):** Fully managed user directory ဖြစ်ပြီး username/email/phone login, password policy, TOTP/SMS **MFA**, နှင့် Google/Apple/SAML 2.0/OIDC federation ကို ပံ့ပိုးသည်။ Sign-in အောင်မြင်ပါက **JSON Web Token (JWT)** ထုတ်ပေးပြီး API Gateway သို့ ALB မှ တိုက်ရိုက် verify လုပ်နိုင်သည်။
+- **Cognito Identity Pool / Federated Identities (Authorization — "AWS မှာ ဘာလုပ်ခွင့်ရှိလဲ"):** User Pool မှ JWT (သို့ social login token) ကို လက်ခံပြီး **AWS STS** မှတစ်ဆင့် temporary least-privilege **IAM Role credentials** အဖြစ် လဲလှယ်ပေးသည်။ ထို temporary credentials ဖြင့် mobile app သည် backend proxy မဖြတ်ဘဲ user ၏ သီးသန့် S3 prefix သို့ DynamoDB item ကို လုံခြုံစွာ တိုက်ရိုက်သုံးနိုင်သည်။
+
+#### 3.2 Hybrid Connectivity: Site-to-Site VPN vs AWS Direct Connect
+
+On-premises data center မှ AWS VPC သို့ private network ချိတ်ဆက်ရန် နည်းလမ်းနှစ်ခုရှိသည်-
+
+- **AWS Site-to-Site VPN:** AWS VPC ဘက်တွင် **Virtual Private Gateway (VGW)** (သို့ Transit Gateway) ချိတ်ဆက်ပြီး on-premises ဘက်တွင် **Customer Gateway (CGW)** သတ်မှတ်ကာ public internet ပေါ်မှ **IPsec encrypted tunnels 2 ခု** (AZ 2 ခုခွဲ၍ HA) ဖန်တီးသည်။ Static routing သို့ **BGP dynamic routing** (Route Propagation ဖွင့်ထားလျှင် VPC route table ထဲ routes အလိုအလျောက် ထည့်ပေး) သုံးနိုင်ပြီး မိနစ်ပိုင်းအတွင်း စတင်နိုင်သည်။
+- **AWS Direct Connect (DX):** On-premises router မှ AWS Direct Connect location သို့ **dedicated private fiber** (`1–100 Gbps` Dedicated connection သို့ AWS Partner မှတစ်ဆင့် `50 Mbps–25 Gbps` Hosted private connection — စာအုပ်အချို့တွင် Hosted connection ကို public internet ဟု မှားဖော်ပြတတ်သော်လည်း တကယ်တမ်း partner private interconnect ဖြစ်သည်) ဖြင့် ချိတ်ဆက်သည်။ Bandwidth တည်ငြိမ်ပြီး latency နည်းကာ **Direct Connect Gateway** ဖြင့် Multi-Region VPC များစွာသို့ ချိတ်နိုင်သည်။
+- **Transit Encryption Warning:** Direct Connect သည် private physical circuit ဖြစ်သော်လည်း **default တွင် encryption မပါပါ**။ Strict compliance (PCI-DSS/HIPAA) လိုအပ်ပါက Direct Connect ပေါ်တွင် **Site-to-Site IPsec VPN** ထပ်အုပ်ခြင်း သို့ 10G/100G port တွင် **MACsec** ဖွင့်ခြင်းဖြင့် end-to-end encrypt လုပ်ရမည်။
+
+---
+
+### 4. Continuous Threat Detection & Workload Security Services <SectionRef section="A.4" />
+
+Network နှင့် IAM ကို မည်မျှပိတ်ဆို့ထားစေကာမူ zero-day app bug သို့ misconfiguration ဖြစ်ပွားချိန်တွင် မိနစ်ပိုင်းအတွင်း သိရှိတုံ့ပြန်နိုင်ရန် continuous security monitoring services များ လိုအပ်သည်။
+
+| AWS Service | အဓိကတာဝန် (What it protects / inspects) | Data Sources & Automation Pattern |
+|---|---|---|
+| **Amazon GuardDuty** | Managed ML & threat-intel **continuous threat detection** (reconnaissance, crypto-mining, IAM exfiltration, malware) | CloudTrail events, VPC Flow Logs, Route 53 DNS logs, EKS audit logs, S3/RDS/EBS → **EventBridge → Lambda** auto-remediation |
+| **Amazon Macie** | S3 buckets ထဲရှိ **PII, credit cards, credentials** နှင့် public bucket posture ကို ML + regex discovery jobs ဖြင့် ရှာဖွေခြင်း | Amazon S3 buckets (scheduled သို့ one-time jobs) → Security Hub / EventBridge alert |
+| **AWS CloudTrail** | Account အတွင်း ခေါ်ဆိုသမျှ **AWS API calls** မှတ်တမ်း (Who, What, When, Source IP) | Console, CLI, SDK, Service APIs (90-day Event History free; multi-region S3 Trail ဖွင့်ထားပါ) |
+| **AWS Secrets Manager** | Database credentials, API keys သိမ်းဆည်းခြင်းနှင့် **automated rotation** (RDS/Aurora/Lambda) | Application code မှ hardcoded passwords ဖယ်ရှားပြီး KMS encrypted runtime fetch |
+| **Amazon Inspector** | **Continuous vulnerability management** (OS/package CVEs နှင့် unintended network reachability) | EC2 instances (SSM Agent), ECR container images, Lambda functions |
+| **AWS Config** | Resource configuration history မှတ်တမ်းတင်ပြီး **compliance rules** (ဥပမာ SSH open စစ်ခြင်း) စဉ်ဆက်မပြတ် စစ်ဆေးခြင်း | Resource config snapshots + AWS Config Rules → Systems Manager Automation auto-fix |
+| **AWS Trusted Advisor** | Account-wide best-practice recommendations (Cost, Performance, Security, Fault Tolerance, Service Quotas) | Core security checks free (root MFA, public S3, open SG); full checks on Business/Enterprise Support |
+
+**Inline Command — GuardDuty High/Critical Findings များကို SOC Triage လုပ်ခြင်း**
+
+- **When to run:** Daily SOC security check သို့ GuardDuty/EventBridge alert ဝင်ချိန် (Incident)။
+- **Flags ရှင်းလင်းချက်:** `--detector-id` သည် region ရှိ GuardDuty detector ID ဖြစ်သည်။ `--finding-criteria` JSON တွင် `"severity":{"Gte":7}` ဖြင့် High နှင့် Critical findings (`7.0–8.9+`) ကိုသာ စစ်ထုတ်သည်။
+
+```bash
+aws guardduty list-findings \
+  --detector-id 12abc34d567e8fa901bc2d34e56789f0 \
+  --finding-criteria '{"Criterion":{"severity":{"Gte":7},"service.archived":{"Eq":["false"]}}}' \
+  --output json
+```
+
+- **Expected Output / Before → After:** Active incident မရှိလျှင် `{"FindingIds": []}` ပြမည်။ Compromised EC2 role exfiltration ရှိပါက finding ID list ပြန်လာပြီး `aws guardduty get-findings` ဖြင့် detail စစ်ကာ EventBridge + Lambda automation ဖြင့် quarantine SG ပြောင်းခြင်းနှင့် session revoke လုပ်ခြင်း ဆောင်ရွက်ရသည်။
+
+---
+
+### 5. Workload Security & Pitfalls: IMDSv2 SSRF Defense & Zero-Bastion SSM <SectionRef section="A.4" />
+
+<Warning>
+Production AWS breaches အများစုသည် AWS infrastructure bug ကြောင့်မဟုတ်ဘဲ **IMDSv1 SSRF credential theft**, **0.0.0.0/0 ပွင့်နေသော port 22 SSH / Bastion host sprawl**, နှင့် **stateless NACL ephemeral port lockout** တို့ကြောင့် ဖြစ်ပွားသည်။ အောက်ပါ hardening controls များကို default baseline အဖြစ် အမြဲ enforce လုပ်ပါ။
+</Warning>
+
+#### 5.1 Threat #1: SSRF ဖြင့် EC2 IAM Role Credentials ခိုးယူမှု → Control: IMDSv2
+
+EC2 instance တိုင်းတွင် `http://169.254.169.254/latest/meta-data/` မှတစ်ဆင့် instance metadata နှင့် attached IAM role ၏ temporary credentials ကို ရယူနိုင်သည်။ Legacy **IMDSv1** သည် ရိုးရိုး HTTP `GET` request တစ်ကြောင်းတည်းဖြင့် credentials ပြန်ပေးသဖြင့် web app တွင် **Server-Side Request Forgery (SSRF)** vulnerability တစ်ခုရှိရုံဖြင့် attacker သည် IAM role credentials ကို ချက်ချင်း ခိုးထုတ်နိုင်သည် (2019 Capital One breach ပုံစံ)။
+
+Modern defense မှာ <TermTooltip term="IMDSv2" meaningMy="EC2 metadata ရယူရန် HTTP PUT ဖြင့် session token အရင်တောင်းပြီး X-aws-ec2-metadata-token header ဖြင့်သာ GET ခွင့်ပြုသော session-oriented metadata service">IMDSv2</TermTooltip> ကို enforce လုပ်ခြင်းဖြစ်သည်။ IMDSv2 သည် `PUT` request ဖြင့် session token အရင်တောင်းရပြီး `HttpPutResponseHopLimit=1` သတ်မှတ်ထား၍ reverse proxy သို့ container network hop ကို ဖြတ်ကျော်ခိုးယူ၍ မရတော့ပါ။
+
+**Inline Command — IMDSv2 Enforcement & Negative Verification Test**
+
+- **When to run:** EC2 Launch Template / IaC baseline (Daily) နှင့် IMDSv1 ဖွင့်မိထားသော running instance ကို ချက်ချင်းပိတ်ဆို့ချိန် (Incident)။
+- **Flags ရှင်းလင်းချက်:** `--http-tokens required` သည် IMDSv1 `GET` ကို အပြီးပိတ်ပြီး IMDSv2 token မဖြစ်မနေ တောင်းစေသည်။ `--http-put-response-hop-limit 1` သည် metadata token packet ၏ IP TTL ကို 1 hop သာ ကန့်သတ်၍ SSRF proxy/container forwarding ကို တားဆီးသည်။
+
+```bash
+# Hardening: Enforce IMDSv2 on existing EC2 instance
+aws ec2 modify-instance-metadata-options \
+  --instance-id i-0a1b2c3d4e5f67890 \
+  --http-tokens required \
+  --http-put-response-hop-limit 1 \
+  --http-endpoint enabled
+
+# Negative test (run inside EC2): IMDSv1 GET MUST fail with 401 Unauthorized
+curl -s -o /dev/null -w "%{http_code}\n" http://169.254.169.254/latest/meta-data/
+```
+
+- **Before → After:** မပြင်မီ `HttpTokens: "optional"` ဖြစ်နေ၍ `curl` က `200` ပြန်ပြီး credentials ပေါက်ကြားနိုင်သည်။ ပြင်ပြီးနောက် `HttpTokens: "required"` ဖြစ်သွားပြီး plain `GET` negative test သည် **`401`** (Unauthorized) ပြန်ရမည် — ထိုအခါမှ SSRF defense အလုပ်လုပ်ကြောင်း သက်သေပြနိုင်မည်။
+
+#### 5.2 Threat #2: Exposed Port 22 SSH & Bastion Sprawl → Control: Zero-Bastion SSM Session Manager
+
+စာအုပ်အဟောင်းများတွင် Private EC2 ဝင်ရန် Public Subnet ၌ Bastion Host ထားပြီး port `22` ဖွင့်ခိုင်းလေ့ရှိသော်လည်း modern AWS security တွင် **Zero Bastion / Zero Port 22** သည် standard ဖြစ်သည်။ Static `.pem` SSH keys များသည် rotate လုပ်ရခက်ပြီး ဘယ် admin က ဘယ် command run သွားသလဲ audit trail မကျန်ပါ။
+
+အစားထိုးအနေဖြင့် <TermTooltip term="SSM Session Manager" meaningMy="Public IP, Bastion host နှင့် inbound port 22 မလိုဘဲ outbound HTTPS 443 နှင့် IAM permissions ဖြင့် Private EC2 သို့ audited shell access ပေးသော AWS Systems Manager feature">SSM Session Manager</TermTooltip> ကို သုံးပါ။ Private EC2 တွင် SSM Agent + `AmazonSSMManagedInstanceCore` IAM role နှင့် outbound HTTPS `443` (NAT Gateway သို့ VPC Interface Endpoints `ssm`, `ssmmessages`, `ec2messages`) သာ လိုအပ်ပြီး inbound firewall port လုံးဝဖွင့်စရာမလိုပါ။ Session logs အားလုံးကို CloudWatch Logs နှင့် S3 သို့ အလိုအလျောက် သိမ်းဆည်းနိုင်သည်။
+
+**Inline Command — Zero-Bastion Private Shell via SSM Session Manager**
+
+- **When to run:** Daily operational troubleshooting နှင့် Incident response (SSH `port 22` အစား အမြဲသုံးရန်)။
+- **Flags ရှင်းလင်းချက်:** `--target` သည် Private Subnet အတွင်းရှိ EC2 instance ID ဖြစ်ပြီး IAM caller identity ကို CloudTrail တွင် အလိုအလျောက် မှတ်တမ်းတင်သည်။
+
+```bash
+aws ssm start-session --target i-0a1b2c3d4e5f67890
+```
+
+- **Expected Output / Before → After:** Public IP မရှိ၊ SG inbound rules empty ဖြစ်နေသည့်တိုင် `Starting session with SessionId: admin-08a1b2c3d4e5f6` ဟု ပေါ်ပြီး interactive encrypted shell ရရှိမည်။ Negative test အနေဖြင့် `nc -zv <ec2-ip> 22` သည် timeout/blocked ဖြစ်နေရမည်။
+
+---
+
+### 6. Chapter A.4 Summary (What to Keep)
+
+- **Layered VPC Network:** Edge တွင် **AWS Shield** (L3/L4) + **AWS WAF** (L7) ထားပြီး VPC အတွင်း Public Subnet (ALB + Multi-AZ NAT Gateway) နှင့် Private Subnet (App + DB) ကို Custom Route Tables ဖြင့် တိကျစွာ ခွဲထုတ်ပါ။
+- **SG vs NACL Mental Model:** **Security Group** = ENI-level, Allow-only, **Stateful**, SG-to-SG chaining (`sg-alb` → `sg-app` → `sg-db`)။ **NACL** = Subnet-level, Allow + Explicit Deny, lowest-rule-first, **Stateless** (return **ephemeral ports `1024–65535`** မမေ့ပါနှင့်)။
+- **Zero-Bastion & IMDSv2 Default:** Inbound port `22` / Bastion hosts ကို ဖယ်ရှားပြီး **SSM Session Manager** သုံးပါ။ EC2 တိုင်းတွင် **IMDSv2** (`--http-tokens required`, `--http-put-response-hop-limit 1`) ဖွင့်၍ SSRF credential theft ကို ပိတ်ဆို့ပါ (`401` negative test ဖြင့် စစ်ပါ)။
+- **Cognito & Hybrid Connectivity:** **User Pools** = Authentication (JWT), **Identity Pools** = Authorization (STS AWS creds)။ **Site-to-Site VPN** သည် IPsec encrypted (2 tunnels) ဖြစ်ပြီး **Direct Connect** သည် dedicated private fiber ဖြစ်၍ transit encryption လိုလျှင် VPN/MACsec ထပ်အုပ်ပါ။
+- **Continuous Security Automation:** **GuardDuty** (ML threat detection → EventBridge + Lambda auto-remediation), **Macie** (S3 PII), **Inspector** (CVEs), **Secrets Manager** (rotation), **CloudTrail** (API audit), နှင့် **AWS Config** (compliance drift) တို့ကို တွဲဖက်အသုံးပြုပါ။

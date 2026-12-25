@@ -1,1 +1,134 @@
-[]
+[
+  {
+    "id": "trace.aws.a4-vpc-sg-chain",
+    "command": "python3 validate vpc-sg-spec.json",
+    "sectionRef": "A.4",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Here-doc ဖြင့် `/var/tmp/lt_aws_a4_build/vpc-sg-spec.json` ကို ရေးသားပြီး Python validator ကို ခေါ်ဆိုသည်။",
+        "whyMy": "Multi-AZ NAT routing နှင့် SG-to-SG chaining ကို deploy မလုပ်မီ declarative JSON policy အဖြစ် စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Public route table (`igw-`) နှင့် Private route tables (`nat-prod-az1`/`az2`) ခွဲခြားမှုနှင့် `sg-alb -> sg-app:8080 -> sg-db:5432` chaining ကို စစ်ဆေးသည်။",
+        "whyMy": "App နှင့် DB subnets များကို Internet မှ တိုက်ရိုက်မဝင်နိုင်စေဘဲ stateful SG chaining ဖြင့် blast radius ကန့်သတ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Port 22 SSH နှင့် App/DB `0.0.0.0/0` rules လုံးဝမပါကြောင်း အတည်ပြုပြီး `VPC_SG_CHAIN_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Zero-SSH နှင့် least-privilege tier isolation ကို automated policy gate အဖြစ် သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a4-nacl-ephemeral",
+    "command": "python3 simulate custom-nacl.json",
+    "sectionRef": "A.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a4_build/custom-nacl.json` ဖိုင်ကို sandbox directory ထဲ ဖန်တီးဖတ်ရှုသည်။",
+        "whyMy": "Step 1 ၏ VPC spec နှင့်အတူ subnet-level NACL policy ကို တစ်စုတည်း သိမ်းဆည်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Inbound rules ကို rule နံပါတ်အငယ်ဆုံးမှ စီ၍စစ်ရာ attacker IP `203.0.113.50` သည် Rule 50 (`deny`) တွင် ချက်ချင်း ပိတ်ဆို့ခံရပြီး ပုံမှန် HTTPS client သည် Rule 100 (`allow`) ဖြတ်သန်းသည်။",
+        "whyMy": "NACL သည် lowest-rule-first ဖြစ်၍ Explicit Deny rule သည် broader Allow rule ထက် နံပါတ်ငယ်မှသာ အကျိုးသက်ရောက်သောကြောင့်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Return HTTPS response packet (destination port `49152`) ကို Outbound Rule 100 (`1024-65535`) က ခွင့်ပြုကြောင်း စစ်ဆေးပြီး `NACL_EPHEMERAL_SIM_OK` ထုတ်သည်။",
+        "whyMy": "NACL သည် stateless ဖြစ်၍ return ephemeral ports ဖွင့်မထားပါက client connection timeout ဖြစ်မည်ကို သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a4-imdsv2-ssm",
+    "command": "python3 verify launch-template.json (IMDSv2 + SSM)",
+    "sectionRef": "A.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`launch-template.json` တွင် `HttpTokens=required`, `HttpPutResponseHopLimit=1`, `AssociatePublicIpAddress=false`, `KeyName=null` နှင့် SSM role တို့ကို သိမ်းဆည်းသည်။",
+        "whyMy": "EC2 instance အသစ်တိုင်း launch ဖြစ်ကတည်းက secure-by-default ဖြစ်စေရန် Launch Template တွင် တစ်ခါတည်း ပိတ်ဆို့ထားရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Negative test အဖြစ် token မပါသော SSRF `GET` နှင့် 2-hop forwarded metadata request နှစ်ခုလုံး `401 Unauthorized` ပြန်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "IMDSv2 နှင့် hop-limit=1 သည် SSRF နှင့် container/proxy credential theft လမ်းကြောင်းနှစ်ခုလုံးကို ပိတ်ဆို့ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Local 1-hop token request သာ `200 OK` ရပြီး Zero-Bastion SSM profile မှန်ကန်၍ `IMDSV2_SSM_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "တရားဝင် app SDK များ ပုံမှန်အလုပ်လုပ်နေစဉ် attacker path ကိုသာ တိကျစွာ ပိတ်နိုင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a4-guardduty-eb",
+    "command": "python3 audit guardduty-eb-rule.json && rm -rf /var/tmp/lt_aws_a4_build",
+    "sectionRef": "A.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Sandbox ထဲရှိ artifacts ၄ ဖိုင်လုံး (`vpc-sg-spec`, `custom-nacl`, `launch-template`, `guardduty-eb-rule`) ရှိနေကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Defense-in-Depth အလွှာ ၄ ခုလုံး ချိတ်ဆက်ပြည့်စုံကြောင်း end-to-end အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "EventBridge rule သည် `ENABLED` ဖြစ်ပြီး `aws.guardduty` မှ `severity >= 7` findings များကို isolation Lambda function သို့ ပို့ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "High/Critical threat တွေ့သည်နှင့် လူစောင့်မနေဘဲ စက္ကန့်ပိုင်းအတွင်း automated remediation စတင်နိုင်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`A4_WORKLOAD_BUILD_VERIFIED_OK` ထုတ်ပြီးနောက် `/var/tmp/lt_aws_a4_build` ကို သန့်ရှင်းစွာ ဖျက်သိမ်းသည်။",
+        "whyMy": "Lab ပြီးဆုံးချိန်တွင် host filesystem ပေါ် ယာယီဖိုင်များ မကျန်ခဲ့စေရန် hygiene ထိန်းသိမ်းခြင်းဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a4-inc1-ssrf-ssh",
+    "command": "python3 verify /var/tmp/lt_aws_a4_inc1",
+    "sectionRef": "A.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Incident sandbox ရှိ `instance-metadata.json`, `app-sg.json`, နှင့် `access-config.json` ဖိုင် ၃ ခု၏ ပြင်ဆင်ပြီး state ကို ဖတ်ရှုသည်။",
+        "whyMy": "SEV-1 incident remediation တွင် fault တစ်ခုချင်းစီ တကယ်ပျောက်သွားကြောင်း end-state verification လုပ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`app-sg.json` တွင် port `22` မရှိတော့ဘဲ port `8080` သည် `sg-alb-prod` တစ်ခုတည်းကိုသာ ခွင့်ပြုကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Internet မှ တိုက်ရိုက်ဝင်ပေါက်ကို ပိတ်ပြီး legitimate ALB traffic ကိုမူ မထိခိုက်စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`HttpTokens=required`, `HopLimit=1`, `public_ip=false`, `ssm_session_manager=true`, `ssh_key_name=null` အားလုံးကိုက်ညီ၍ `INC401_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "SSRF credential theft vector နှင့် exposed SSH/Bastion attack surface နှစ်ခုလုံးကို အပြီးပိတ်နိုင်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a4-inc2-nacl-outage",
+    "command": "python3 verify /var/tmp/lt_aws_a4_inc2",
+    "sectionRef": "A.4",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a4_inc2/` ရှိ `custom-nacl.json` နှင့် `eventbridge-guardduty.json` ကို ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "Outage နှင့် silent alerting ဖြစ်စေသော root causes ၃ ခုလုံး ပြင်ပြီးကြောင်း verify လုပ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Inbound Rule 50 သည် botnet `198.51.100.77` ကို Allow Rule 100 မတိုင်မီ `deny` လုပ်ပြီး Outbound Rule 100 သည် ephemeral port `51234` (`1024-65535`) ကို `allow` လုပ်ကြောင်း စမ်းသပ်သည်။",
+        "whyMy": "NACL rule ordering အမှားနှင့် stateless return-traffic blockage နှစ်ခုလုံး ပြေလည်သွားကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "GuardDuty EventBridge rule သည် `ENABLED` ဖြစ်ပြီး `severity >= 7` filter မှန်ကန်၍ `INC402_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "High/Critical threat findings များ automated Lambda remediation သို့ ပြန်လည်စီးဆင်းနေပြီဖြစ်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]

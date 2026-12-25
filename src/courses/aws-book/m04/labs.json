@@ -1,38 +1,140 @@
 [
   {
-    "id": "LA.5",
-    "titleMy": "S3 TLS-Only Explicit Deny Policy & Private RDS Multi-AZ Hardening Audit Lab",
+    "id": "LA.4.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: Multi-Tier VPC Hardening (SG Chain, Custom NACL, IMDSv2/SSM & GuardDuty Automation)",
+    "scenarioMy": "FinTech production web workload အသစ်အတွက် isolated sandbox (`/var/tmp/lt_aws_a4_build`) ထဲတွင် 3-tier VPC security architecture ကို အစမှအဆုံး တည်ဆောက်မည် — (1) Public/Private Route Tables နှင့် SG-to-SG chaining, (2) Attacker IP block + return ephemeral ports ပါသော Custom NACL simulator, (3) IMDSv2 (`HttpTokens=required`) နှင့် Zero-Bastion SSM Launch Template hardening + negative test, နှင့် (4) GuardDuty High-severity EventBridge auto-remediation rule တည်ဆောက်ပြီး teardown လုပ်မည်။",
     "sectionRefs": [
-      "A.4",
-      "A.5",
-      "A.7"
+      "A.4"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LA.5.1",
-        "titleMy": "S3 Bucket Policy တွင် `aws:SecureTransport: false` Explicit Deny နှင့် Private RDS Multi-AZ (`PubliclyAccessible=false`, `StorageEncrypted=true`, `ECR TagImmutability=IMMUTABLE`) config ကို စစ်ဆေးပြင်ဆင်ပါ",
-        "setup": "rm -rf /var/tmp/lt_aws_5 && mkdir -p /var/tmp/lt_aws_5 && printf '{\"rds_public\":true,\"rds_multi_az\":false,\"rds_encrypted\":false,\"ecr_immutable\":false}\\n' > /var/tmp/lt_aws_5/infra.json",
-        "command": "cat <<'EOF' > /var/tmp/lt_aws_5/s3-tls-policy.json\n{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"DenyHTTP\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::prod-bucket\",\"arn:aws:s3:::prod-bucket/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}\nEOF\npython3 - <<'PY'\nimport json\np = json.load(open('/var/tmp/lt_aws_5/s3-tls-policy.json'))\nst = p['Statement'][0]\nassert st['Effect'] == 'Deny' and st['Condition']['Bool']['aws:SecureTransport'] == 'false'\ninf = {'rds_public': False, 'rds_multi_az': True, 'rds_encrypted': True, 'ecr_immutable': True}\nassert not inf['rds_public'] and inf['rds_multi_az'] and inf['rds_encrypted'] and inf['ecr_immutable']\nprint('AWS_S3_RDS_ECR_HARDENED_OK')\nPY",
+        "id": "LA.4.1.1",
+        "titleMy": "Step 1 — Public/Private Route Tables နှင့် SG-to-SG Chaining (`sg-alb` → `sg-app:8080` → `sg-db:5432`, zero port 22) တည်ဆောက်စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a4_build && mkdir -p /var/tmp/lt_aws_a4_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a4_build/vpc-sg-spec.json\n{\n  \"routeTables\": {\n    \"rt-public\": {\"0.0.0.0/0\": \"igw-prod-01\"},\n    \"rt-private-az1\": {\"0.0.0.0/0\": \"nat-prod-az1\"},\n    \"rt-private-az2\": {\"0.0.0.0/0\": \"nat-prod-az2\"}\n  },\n  \"securityGroups\": {\n    \"sg-alb\": [{\"port\": 443, \"source\": \"0.0.0.0/0\"}],\n    \"sg-app\": [{\"port\": 8080, \"source\": \"sg-alb\"}],\n    \"sg-db\": [{\"port\": 5432, \"source\": \"sg-app\"}]\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nspec = json.load(open('/var/tmp/lt_aws_a4_build/vpc-sg-spec.json'))\nassert spec['routeTables']['rt-public']['0.0.0.0/0'].startswith('igw-')\nassert spec['routeTables']['rt-private-az1']['0.0.0.0/0'].startswith('nat-')\nassert spec['routeTables']['rt-private-az2']['0.0.0.0/0'].startswith('nat-')\nfor sg_name, rules in spec['securityGroups'].items():\n    for r in rules:\n        assert r['port'] != 22, f'SSH port 22 forbidden in {sg_name}'\n        if sg_name in ('sg-app', 'sg-db'):\n            assert r['source'] != '0.0.0.0/0', f'Public CIDR forbidden in {sg_name}'\nassert spec['securityGroups']['sg-app'][0]['source'] == 'sg-alb'\nassert spec['securityGroups']['sg-db'][0]['source'] == 'sg-app'\nprint('VPC_SG_CHAIN_OK')\nPY",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "S3 HTTP Explicit Deny policy နှင့် Private Multi-AZ encrypted RDS + immutable ECR config များ အတည်ပြုပြီး `AWS_S3_RDS_ECR_HARDENED_OK` ထွက်မည်လား။",
+        "predictPromptMy": "Public RT တွင် IGW, Private RTs (AZ1/AZ2) တွင် NAT Gateway နှင့် SG chaining (`sg-alb` → `sg-app` → `sg-db`, zero port 22) မှန်ကန်လျှင် `VPC_SG_CHAIN_OK` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "AWS_S3_RDS_ECR_HARDENED_OK",
-            "hintMy": "TLS-only S3 policy, Private Multi-AZ RDS နှင့် immutable ECR စစ်ဆေးချက် အောင်မြင်ရမည်။"
+            "value": "VPC_SG_CHAIN_OK",
+            "hintMy": "Route table targets (`igw-` vs `nat-`) နှင့် SG-to-SG chaining (zero port 22) မှန်ကန်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:AWS_S3_RDS_ECR_HARDENED_OK",
-          "failHintMy": "TLS-only S3 policy, Private Multi-AZ RDS နှင့် immutable ECR စစ်ဆေးချက် အောင်မြင်ရမည်။",
-          "passTraceMy": "Gate pass — IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:VPC_SG_CHAIN_OK",
+          "failHintMy": "Private route tables များ NAT Gateway ညွှန်ပြီး App/DB SG များ SG-to-SG chaining သာ ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Multi-AZ NAT routing နှင့် least-privilege SG-to-SG chaining (zero SSH port 22) အတည်ပြုပြီး။"
         },
-        "traceId": "trace.aws.iam-validate",
+        "traceId": "trace.aws.a4-vpc-sg-chain",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.4.1.2",
+        "titleMy": "Step 2 — Custom Stateless NACL (Attacker IP Explicit Deny #50, HTTPS #100, Outbound Ephemeral `1024-65535`) တည်ဆောက်ပြီး Packet Flow စမ်းသပ်ပါ",
+        "stateCarryOverMy": "Step 1 မှ ဖန်တီးခဲ့သော `/var/tmp/lt_aws_a4_build/` sandbox ထဲတွင် `vpc-sg-spec.json` ရှိနေပြီး ယခု subnet-level stateless NACL (`custom-nacl.json`) ကို ထပ်ဆင့်ပေါင်းထည့်မည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a4_build/custom-nacl.json\n{\n  \"inbound\": [\n    {\"rule\": 50, \"action\": \"deny\", \"cidr\": \"203.0.113.50/32\", \"fromPort\": 0, \"toPort\": 65535},\n    {\"rule\": 100, \"action\": \"allow\", \"cidr\": \"0.0.0.0/0\", \"fromPort\": 443, \"toPort\": 443}\n  ],\n  \"outbound\": [\n    {\"rule\": 100, \"action\": \"allow\", \"cidr\": \"0.0.0.0/0\", \"fromPort\": 1024, \"toPort\": 65535}\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json, ipaddress\nnacl = json.load(open('/var/tmp/lt_aws_a4_build/custom-nacl.json'))\ndef eval_nacl(rules, ip, port):\n    for r in sorted(rules, key=lambda x: x['rule']):\n        if ipaddress.ip_address(ip) in ipaddress.ip_network(r['cidr']) and r['fromPort'] <= port <= r['toPort']:\n            return r['action']\n    return 'deny'\nassert eval_nacl(nacl['inbound'], '203.0.113.50', 443) == 'deny'\nassert eval_nacl(nacl['inbound'], '198.51.100.10', 443) == 'allow'\nassert eval_nacl(nacl['inbound'], '198.51.100.10', 22) == 'deny'\nassert eval_nacl(nacl['outbound'], '198.51.100.10', 49152) == 'allow'\nprint('NACL_EPHEMERAL_SIM_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Lowest-rule-first NACL evaluation တွင် attacker IP `203.0.113.50` ကို rule 50 က deny လုပ်ပြီး legitimate client HTTPS inbound + outbound ephemeral port `49152` ခွင့်ပြု၍ `NACL_EPHEMERAL_SIM_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NACL_EPHEMERAL_SIM_OK",
+            "hintMy": "Inbound rule 50 Explicit Deny သည် rule 100 Allow ထက် ရှေ့ရောက်ရမည်ဖြစ်ပြီး outbound ephemeral `1024-65535` ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NACL_EPHEMERAL_SIM_OK",
+          "failHintMy": "Stateless NACL evaluation order နှင့် outbound ephemeral port range (`1024-65535`) စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Stateless NACL lowest-rule-first processing နှင့် ephemeral return port traffic မှန်ကန်စွာ အလုပ်လုပ်သည်။"
+        },
+        "traceId": "trace.aws.a4-nacl-ephemeral",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.4.1.3",
+        "titleMy": "Step 3 (Security Hardening) — EC2 Launch Template တွင် IMDSv2 (`HttpTokens=required`, hop=1) နှင့် Zero-Bastion SSM သတ်မှတ်ပြီး IMDSv1 `401` Negative Test စစ်ဆေးပါ",
+        "stateCarryOverMy": "Step 1–2 မှ VPC/SG နှင့် Custom NACL spec များ ရှိနေသော `/var/tmp/lt_aws_a4_build/` sandbox ထဲတွင် EC2 Launch Template hardening (`launch-template.json`) ကို ထပ်ဆင့်တည်ဆောက်မည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a4_build/launch-template.json\n{\n  \"MetadataOptions\": {\n    \"HttpEndpoint\": \"enabled\",\n    \"HttpTokens\": \"required\",\n    \"HttpPutResponseHopLimit\": 1\n  },\n  \"NetworkInterfaces\": [\n    {\"AssociatePublicIpAddress\": false, \"Groups\": [\"sg-app\"]}\n  ],\n  \"IamInstanceProfile\": \"ec2-ssm-managed-role\",\n  \"KeyName\": null\n}\nEOF\npython3 - <<'PY'\nimport json\nlt = json.load(open('/var/tmp/lt_aws_a4_build/launch-template.json'))\nmo = lt['MetadataOptions']\ndef imds_request(method, has_token, hops):\n    if mo['HttpTokens'] == 'required' and (not has_token or hops > mo['HttpPutResponseHopLimit']):\n        return 401\n    return 200\n# Negative test: SSRF plain GET without PUT session token MUST return 401\nassert imds_request('GET', has_token=False, hops=1) == 401\n# Negative test: Container/proxy 2-hop request MUST return 401\nassert imds_request('GET', has_token=True, hops=2) == 401\n# Positive test: Local IMDSv2 token request returns 200\nassert imds_request('GET', has_token=True, hops=1) == 200\nassert lt['NetworkInterfaces'][0]['AssociatePublicIpAddress'] is False\nassert lt['KeyName'] is None and 'ssm' in lt['IamInstanceProfile']\nprint('IMDSV2_SSM_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "IMDSv2 enforce လုပ်ပြီးနောက် SSRF plain GET နှင့် 2-hop request တို့ `401` ဖြင့် ပိတ်ဆို့ခံရပြီး public IP/SSH key မပါသော SSM profile ဖြင့် `IMDSV2_SSM_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "IMDSV2_SSM_HARDENED_OK",
+            "hintMy": "`HttpTokens=required`, `HttpPutResponseHopLimit=1`, `AssociatePublicIpAddress=false`, နှင့် `KeyName=null` (SSM role) ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:IMDSV2_SSM_HARDENED_OK",
+          "failHintMy": "IMDSv2 negative test (`401` on tokenless GET / 2-hop) နှင့် Zero-Bastion SSM config စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — IMDSv1 SSRF vector (`401` blocked) နှင့် Zero-Bastion SSM Launch Template hardening အောင်မြင်သည်။"
+        },
+        "traceId": "trace.aws.a4-imdsv2-ssm",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.4.1.4",
+        "titleMy": "Step 4 — GuardDuty High-Severity EventBridge Auto-Remediation Rule ချိတ်ဆက်ပြီး End-to-End Audit နှင့် Clean Teardown ပြုလုပ်ပါ",
+        "stateCarryOverMy": "Step 1–3 မှ `vpc-sg-spec.json`, `custom-nacl.json`, `launch-template.json` အားလုံးကို GuardDuty EventBridge rule (`guardduty-eb-rule.json`) နှင့် ပေါင်းစည်းစစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းမည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a4_build/guardduty-eb-rule.json\n{\n  \"Name\": \"guardduty-high-severity-auto-isolate\",\n  \"State\": \"ENABLED\",\n  \"EventPattern\": {\n    \"source\": [\"aws.guardduty\"],\n    \"detail-type\": [\"GuardDuty Finding\"],\n    \"detail\": {\"severity\": [{\"numeric\": [\">=\", 7]}]}\n  },\n  \"TargetArn\": \"arn:aws:lambda:ap-southeast-1:111122223333:function:isolate-compromised-ec2\"\n}\nEOF\npython3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a4_build'\nfor fn in ('vpc-sg-spec.json', 'custom-nacl.json', 'launch-template.json', 'guardduty-eb-rule.json'):\n    assert os.path.exists(os.path.join(base, fn)), f'Missing {fn}'\nrule = json.load(open(os.path.join(base, 'guardduty-eb-rule.json')))\nassert rule['State'] == 'ENABLED'\nassert rule['EventPattern']['source'] == ['aws.guardduty']\nassert rule['EventPattern']['detail']['severity'] == [{'numeric': ['>=', 7]}]\nassert ':function:' in rule['TargetArn']\nprint('A4_WORKLOAD_BUILD_VERIFIED_OK')\nPY\nrm -rf /var/tmp/lt_aws_a4_build",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Layer 4 ခုလုံး (VPC/SG, Custom NACL, IMDSv2/SSM, GuardDuty EventBridge rule) အပြည့်အစုံ အတည်ပြုပြီး `A4_WORKLOAD_BUILD_VERIFIED_OK` ထွက်ကာ sandbox teardown အောင်မြင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A4_WORKLOAD_BUILD_VERIFIED_OK",
+            "hintMy": "JSON artifacts ၄ ဖိုင်လုံး ရှိနေပြီး GuardDuty EventBridge rule သည် severity >= 7 နှင့် Lambda target ချိတ်ထားရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A4_WORKLOAD_BUILD_VERIFIED_OK",
+          "failHintMy": "GuardDuty EventBridge rule state (`ENABLED`), severity `>= 7` filter နှင့် artifacts အစုံအလင် စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — 4-layer AWS workload security architecture build & clean teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a4-guardduty-eb",
         "animation": {
           "scene": "AwsVpcIam2D",
           "phases": [
@@ -42,9 +144,111 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_aws_5"
+          "rm -rf /var/tmp/lt_aws_a4_build"
         ],
-        "capturedOn": "Rocky Linux 9/10 (offline S3/RDS/ECR audit)",
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.4.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident #INC-401: SSRF IAM Credential Leak & Exposed SSH Port 22 on Payment App Tier",
+    "scenarioMy": "**Incident Ticket #INC-401 (SEV-1):** GuardDuty မှ `UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS` alert တက်လာပြီး external vulnerability scan တွင် `payment-app` EC2 tier ပေါ် TCP port `22` နှင့် `8080` တို့ `0.0.0.0/0` ပွင့်နေကြောင်း တွေ့ရသည်။ `/var/tmp/lt_aws_a4_inc1/` အတွင်းရှိ `instance-metadata.json`, `app-sg.json`, နှင့် `access-config.json` ဖိုင် ၃ ခုမှ security faults အားလုံးကို စစ်ဆေးပြင်ဆင်ပါ (ALB မှ `sg-alb-prod` → port `8080` traffic ကို မပြတ်တောက်စေဘဲ port `22`, IMDSv1, public IP နှင့် shared SSH key တို့ကို ဖယ်ရှားပြီး SSM Session Manager ဖွင့်ပါ)။",
+    "sectionRefs": [
+      "A.4"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.4.2.1",
+        "titleMy": "IMDSv1 SSRF fault, SG `0.0.0.0/0` port 22/8080 exposure, နှင့် Bastion public IP config တို့ကို ရှာဖွေပြင်ဆင်ပြီး Read-Only Verify ဖြင့် အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a4_inc1 && mkdir -p /var/tmp/lt_aws_a4_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a4_inc1/instance-metadata.json\n{\"HttpEndpoint\":\"enabled\",\"HttpTokens\":\"optional\",\"HttpPutResponseHopLimit\":2}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a4_inc1/app-sg.json\n{\"GroupId\":\"sg-app-prod\",\"Inbound\":[{\"Port\":22,\"Source\":\"0.0.0.0/0\"},{\"Port\":8080,\"Source\":\"0.0.0.0/0\"}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a4_inc1/access-config.json\n{\"public_ip\":true,\"ssm_session_manager\":false,\"ssh_key_name\":\"prod-shared.pem\"}\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a4_inc1/instance-metadata.json\n{\"HttpEndpoint\":\"enabled\",\"HttpTokens\":\"required\",\"HttpPutResponseHopLimit\":1}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a4_inc1/app-sg.json\n{\"GroupId\":\"sg-app-prod\",\"Inbound\":[{\"Port\":8080,\"Source\":\"sg-alb-prod\"}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a4_inc1/access-config.json\n{\"public_ip\":false,\"ssm_session_manager\":true,\"ssh_key_name\":null}\nEOF\npython3 - <<'PY'\nimport json\nbase = '/var/tmp/lt_aws_a4_inc1'\nmo = json.load(open(f'{base}/instance-metadata.json'))\nsg = json.load(open(f'{base}/app-sg.json'))\nac = json.load(open(f'{base}/access-config.json'))\nassert mo['HttpTokens'] == 'required' and mo['HttpPutResponseHopLimit'] == 1\nassert sg['Inbound'] == [{'Port': 8080, 'Source': 'sg-alb-prod'}]\nassert ac['public_ip'] is False and ac['ssm_session_manager'] is True and ac['ssh_key_name'] is None\nprint('INC401_REMEDIATED_OK')\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nbase = '/var/tmp/lt_aws_a4_inc1'\nmo = json.load(open(f'{base}/instance-metadata.json'))\nsg = json.load(open(f'{base}/app-sg.json'))\nac = json.load(open(f'{base}/access-config.json'))\nassert mo['HttpTokens'] == 'required', 'IMDSv2 HttpTokens must be required'\nassert mo['HttpPutResponseHopLimit'] == 1, 'Hop limit must be 1'\nassert all(r['Port'] != 22 for r in sg['Inbound']), 'Port 22 must be removed'\nassert sg['Inbound'] == [{'Port': 8080, 'Source': 'sg-alb-prod'}], 'Port 8080 must allow only sg-alb-prod'\nassert ac['public_ip'] is False and ac['ssm_session_manager'] is True and ac['ssh_key_name'] is None, 'Zero-Bastion SSM required'\nprint('INC401_REMEDIATED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fault ၃ ခုလုံး (IMDSv2 required + hop=1, SG port 22 ဖယ်ရှားပြီး 8080 ကို `sg-alb-prod` သို့ ကန့်သတ်ခြင်း, Zero-Bastion SSM ဖွင့်ခြင်း) ပြင်ပြီးလျှင် verifyCommand မှ `INC401_REMEDIATED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC401_REMEDIATED_OK",
+            "hintMy": "instance-metadata.json, app-sg.json, နှင့် access-config.json ၃ ဖိုင်လုံးရှိ security faults များကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC401_REMEDIATED_OK",
+          "failHintMy": "IMDSv2 (`required`, hop=1), SG (`sg-alb-prod` on 8080 only, no port 22), နှင့် SSM (`public_ip=false`, `ssh_key_name=null`) စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-401 SSRF, exposed SSH, နှင့် public app-tier faults အားလုံး remediate ဖြစ်ပြီး။"
+        },
+        "traceId": "trace.aws.a4-inc1-ssrf-ssh",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a4_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.4.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident #INC-402: HTTPS Outage After Custom NACL Rollout & Silent GuardDuty Auto-Remediation",
+    "scenarioMy": "**Incident Ticket #INC-402 (SEV-1):** Botnet IP `198.51.100.77/32` ကို ပိတ်ရန် Custom NACL rollout လုပ်ပြီး မိနစ်ပိုင်းအတွင်း customer HTTPS traffic အားလုံး timeout ဖြစ်ကုန်ပြီး botnet IP ကိုယ်တိုင်ကမူ ဝင်နေဆဲဖြစ်သည်။ တစ်ပြိုင်နက်တည်း GuardDuty High-severity findings များအတွက် Lambda auto-isolation rule လည်း အလုပ်မလုပ်တော့ပါ။ `/var/tmp/lt_aws_a4_inc2/` ထဲရှိ `custom-nacl.json` နှင့် `eventbridge-guardduty.json` ဖိုင် ၂ ခုမှ faults ၃ ခုလုံးကို ရှာဖွေပြင်ဆင်ပါ။",
+    "sectionRefs": [
+      "A.4"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.4.3.1",
+        "titleMy": "Custom NACL inbound rule order, missing outbound ephemeral ports (`1024-65535`), နှင့် disabled GuardDuty EventBridge rule တို့ကို ပြင်ဆင်အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a4_inc2 && mkdir -p /var/tmp/lt_aws_a4_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a4_inc2/custom-nacl.json\n{\"inbound\":[{\"rule\":100,\"action\":\"allow\",\"cidr\":\"0.0.0.0/0\",\"fromPort\":443,\"toPort\":443},{\"rule\":200,\"action\":\"deny\",\"cidr\":\"198.51.100.77/32\",\"fromPort\":0,\"toPort\":65535}],\"outbound\":[{\"rule\":100,\"action\":\"allow\",\"cidr\":\"0.0.0.0/0\",\"fromPort\":443,\"toPort\":443}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a4_inc2/eventbridge-guardduty.json\n{\"State\":\"DISABLED\",\"EventPattern\":{\"source\":[\"aws.guardduty\"],\"detail\":{\"severity\":[1]}},\"TargetArn\":\"arn:aws:lambda:ap-southeast-1:111122223333:function:isolate-ec2\"}\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a4_inc2/custom-nacl.json\n{\"inbound\":[{\"rule\":50,\"action\":\"deny\",\"cidr\":\"198.51.100.77/32\",\"fromPort\":0,\"toPort\":65535},{\"rule\":100,\"action\":\"allow\",\"cidr\":\"0.0.0.0/0\",\"fromPort\":443,\"toPort\":443}],\"outbound\":[{\"rule\":100,\"action\":\"allow\",\"cidr\":\"0.0.0.0/0\",\"fromPort\":1024,\"toPort\":65535}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a4_inc2/eventbridge-guardduty.json\n{\"State\":\"ENABLED\",\"EventPattern\":{\"source\":[\"aws.guardduty\"],\"detail\":{\"severity\":[{\"numeric\":[\">=\",7]}]}},\"TargetArn\":\"arn:aws:lambda:ap-southeast-1:111122223333:function:isolate-ec2\"}\nEOF\npython3 - <<'PY'\nimport json, ipaddress\nbase = '/var/tmp/lt_aws_a4_inc2'\nnacl = json.load(open(f'{base}/custom-nacl.json'))\neb = json.load(open(f'{base}/eventbridge-guardduty.json'))\ndef eval_nacl(rules, ip, port):\n    for r in sorted(rules, key=lambda x: x['rule']):\n        if ipaddress.ip_address(ip) in ipaddress.ip_network(r['cidr']) and r['fromPort'] <= port <= r['toPort']:\n            return r['action']\n    return 'deny'\nassert eval_nacl(nacl['inbound'], '198.51.100.77', 443) == 'deny'\nassert eval_nacl(nacl['inbound'], '203.0.113.20', 443) == 'allow'\nassert eval_nacl(nacl['outbound'], '203.0.113.20', 51234) == 'allow'\nassert eb['State'] == 'ENABLED' and eb['EventPattern']['detail']['severity'] == [{'numeric': ['>=', 7]}]\nprint('INC402_REMEDIATED_OK')\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json, ipaddress\nbase = '/var/tmp/lt_aws_a4_inc2'\nnacl = json.load(open(f'{base}/custom-nacl.json'))\neb = json.load(open(f'{base}/eventbridge-guardduty.json'))\ndef eval_nacl(rules, ip, port):\n    for r in sorted(rules, key=lambda x: x['rule']):\n        if ipaddress.ip_address(ip) in ipaddress.ip_network(r['cidr']) and r['fromPort'] <= port <= r['toPort']:\n            return r['action']\n    return 'deny'\nassert eval_nacl(nacl['inbound'], '198.51.100.77', 443) == 'deny', 'Botnet IP must be denied BEFORE allow 443'\nassert eval_nacl(nacl['inbound'], '203.0.113.20', 443) == 'allow', 'Normal HTTPS client must be allowed'\nassert eval_nacl(nacl['outbound'], '203.0.113.20', 51234) == 'allow', 'Stateless outbound ephemeral ports 1024-65535 required'\nassert eb['State'] == 'ENABLED', 'EventBridge rule must be ENABLED'\nassert eb['EventPattern']['detail']['severity'] == [{'numeric': ['>=', 7]}], 'Must match GuardDuty severity >= 7'\nprint('INC402_REMEDIATED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Botnet Explicit Deny rule နံပါတ်ကို `100` ထက်ငယ်အောင်ပြောင်း၊ Outbound ephemeral `1024-65535` ထည့်၊ GuardDuty EventBridge rule ကို `ENABLED` (`severity >= 7`) ပြင်လိုက်လျှင် `INC402_REMEDIATED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC402_REMEDIATED_OK",
+            "hintMy": "NACL inbound rule ordering (deny < allow), outbound ephemeral `1024-65535`, နှင့် EventBridge `ENABLED` + `severity >= 7` ကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC402_REMEDIATED_OK",
+          "failHintMy": "NACL rule ordering, stateless outbound ephemeral return ports, နှင့် GuardDuty EventBridge severity rule စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-402 NACL outage နှင့် GuardDuty auto-remediation pipeline ပြန်လည်ကောင်းမွန်ပြီး။"
+        },
+        "traceId": "trace.aws.a4-inc2-nacl-outage",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a4_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
         "beyondBook": false
       }
     ]
