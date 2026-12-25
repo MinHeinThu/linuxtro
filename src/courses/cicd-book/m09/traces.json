@@ -1,0 +1,118 @@
+[
+  {
+    "id": "trace.cicd.artifact.build-repo",
+    "command": "Build content-addressable 0444 blobs and monotonic sequence index.json for rc-1 and rc-2",
+    "sectionRef": "CI.9",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`scripts/publish_rc.py` သည် environment-agnostic `src/app.py` ကို tarball ထုပ်ပြီး SHA-256 digest တွက်ကာ `blobs/sha256_<digest>.tar` အဖြစ် `chmod 0444` (read-only) သိမ်းဆည်းသည်။",
+        "whyMy": "Content-addressable naming နှင့် read-only file mode သည် stored Release Candidate ကို မတော်တဆ overwrite မဖြစ်အောင် ကာကွယ်ပြီး exact bytes ကို Version of Truth အဖြစ် ထိန်းသိမ်းသည်။",
+        "evidence": "blobs/sha256_<digest>.tar mode 0444"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`metadata/index.json` ထဲတွင် monotonic sequence ID (`rc_id: 1, 2`), display SemVer (`1.0.0`), Git SHA, နှင့် full 64-hex `sha256:` digest တို့ကို မှတ်တမ်းတင်၍ validator က အတည်ပြုသည်။",
+        "whyMy": "Sequence number သည် အသစ်ဆုံး RC နှင့် change count ကို စက်က တိကျစွာ တွက်ချက်နိုင်သော primary key ဖြစ်ပြီး semantic version သည် လူသားများအတွက် display metadata သာဖြစ်သည်။",
+        "evidence": "STEP1_IMMUTABLE_REPO_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m09_build/metadata/index.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.artifact.sbom-slsa",
+    "command": "Generate CycloneDX 1.5 SBOM, SLSA 1.2 provenance attestation & @sha256: production promotion ledger",
+    "sectionRef": "CI.9",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`scripts/attest_and_promote.py` သည် `rc-2` blob ၏ SHA-256 digest ကို ပြန်စစ်ပြီး CycloneDX 1.5 SBOM (`rc-2.sbom.cdx.json`) နှင့် SLSA 1.2 in-toto provenance (`predicateType: https://slsa.dev/provenance/v1`) ကို ဖန်တီးကာ hosted-builder key ဖြင့် sign လုပ်သည်။",
+        "whyMy": "SBOM သည် အရေးပေါ် CVE ထွက်ချိန်တွင် ပါဝင်သော libraries ကို စက္ကန့်ပိုင်းအတွင်း ရှာနိုင်စေပြီး SLSA 1.2 signed provenance သည် post-build tampering ကို cryptographically ကာကွယ်သည်။",
+        "evidence": "metadata/rc-2.sbom.cdx.json + metadata/rc-2.slsa.json"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`metadata/production-promotion.json` တွင် mutable `:latest` tag မပါဘဲ `ghcr.io/my-org/orders-api@sha256:<digest>` ကိုသာ မှတ်တမ်းတင်၍ `rc-2` status ကို `production` သို့ update လုပ်သည်။",
+        "whyMy": "Build-once, promote-by-digest pattern ကြောင့် Commit Stage မှ စစ်ဆေးပြီးသား exact bytes ကိုသာ Production သို့ တင်နိုင်မည်။",
+        "evidence": "STEP2_SBOM_SLSA_PROMOTE_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m09_build/metadata/production-promotion.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.artifact.retention-purge",
+    "command": "Publish rc-3..rc-5 and execute safe retention purge preserving production RCs and all metadata",
+    "sectionRef": "CI.9",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`scripts/purge_repo.py` သည် `metadata/index.json` မှ `max_rc` (`5`) နှင့် `status == 'production'` (`rc-2`, `rc-4`) များကို ခွဲခြားရွေးထုတ်သည်။",
+        "whyMy": "Dave Farley ၏ Storage Management မူအရ Production ရောက်ဖူးသော RC အားလုံးကို rollback/audit အတွက် ထာဝရထိန်းသိမ်းပြီး အသစ်ဆုံး candidate ကိုသာ ဆက် promote လုပ်ရသည်။",
+        "evidence": "KEPT=[2, 4, 5] PURGED=[1, 3]"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Non-production superseded/failed blobs (`rc-1`, `rc-3`) ကိုသာ disk မှ ဖျက်ထုတ်ပြီး `metadata/index.json` ထဲရှိ record ၅ ခုလုံးကို `blob_retained: false` flag ဖြင့် အပြည့်အစုံ ဆက်လက်ထိန်းသိမ်းသည်။",
+        "whyMy": "Disk space ချွေတာနိုင်သည့်တိုင် build history, failure audit trail နှင့် change counts များ မပျောက်ပျက်စေရန် metadata ကို အမြဲထိန်းသိမ်းရသည်။",
+        "evidence": "STEP3_RETENTION_PURGE_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.artifact.security-gate",
+    "command": "Run fail-closed admission_gate.py with positive check and 4 negative supply-chain tests",
+    "sectionRef": "CI.9",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`scripts/admission_gate.py` သည် valid `@sha256:` ref, matching blob SHA-256, valid SLSA v1 HMAC signature + trusted `builder.id`, clean SBOM, နှင့် isolated `pip.conf` (`index-url`) တို့ကို အတည်ပြု၍ `POSITIVE_ADMISSION_PASS=1` ပြသည်။",
+        "whyMy": "Deploy-time admission gate သည် စံနှုန်းပြည့်မီသော artifact ကိုသာ ချောမွေ့စွာ ခွင့်ပြုကြောင်း ပထမဆုံး အတည်ပြုသည်။",
+        "evidence": "POSITIVE_ADMISSION_PASS=1"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Negative test ၄ ခု (`:latest` mutable tag, 1-byte tampered blob, CRITICAL CVE ပါ SBOM, နှင့် `extra-index-url` dependency confusion config) ကို ထည့်စမ်းရာ ၄ ခုလုံး `ValueError` ဖြင့် fail-closed block သည်။",
+        "whyMy": "Security gate တစ်ခုသည် unsafe inputs များကို တကယ်ငြင်းပယ်နိုင်ကြောင်း negative verification tests ဖြင့် သက်သေပြမှသာ ယုံကြည်စိတ်ချနိုင်မည်။",
+        "evidence": "STEP4_SECURITY_GATE_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.artifact.inc1-integrity",
+    "command": "Verify @sha256: manifest, env-agnostic build.sh, 0444 blobs & production-safe purge.py",
+    "sectionRef": "CI.9",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Retained blobs (`rc-1`, `rc-3`) သည် `0444` read-only ဖြစ်ပြီး `scripts/purge.py` run ပြီးနောက် Production RC (`rc-1`) နှင့် metadata ၃ ခုလုံး မပျောက်ပျက်ဘဲ failed `rc-2` blob သာ ပျက်သွားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "World-writable `0666` blobs သည် silent overwrite အန္တရာယ်ရှိပြီး careless purge script သည် production rollback artifact ကို ဖျက်ဆီးပစ်နိုင်သည်။",
+        "evidence": "blobs 0444 & rc-1/rc-3 retained"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`deploy/manifest.json` သည် `:latest` အစား `rc-3` ၏ exact `@sha256:` digest ဖြစ်ပြီး `scripts/build.sh` တွင် `APP_ENV=prod` hard-code မပါဘဲ `set -euo pipefail` ပါဝင်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Environment config ကို binary မှ ခွဲထုတ်ပြီး digest ဖြင့်သာ promote လုပ်မှ Build-Once, Deploy-Same-Artifact မူ ပြည့်မီမည်။",
+        "evidence": "INC1_REPO_INTEGRITY_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.artifact.inc2-supplychain",
+    "command": "Verify dependency-confusion hardening, fail-closed Trivy workflow & SLSA v1 verifier with negative tests",
+    "sectionRef": "CI.9",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`pip.conf` တွင် `extra-index-url` မပါဘဲ `index-url` + `require-hashes = true` ပါကြောင်း၊ `.npmrc` တွင် scoped `@corp:registry` + `ignore-scripts=true` ပါကြောင်း နှင့် `.github/workflows/release.yml` တွင် `|| true` မပါဘဲ `--exit-code 1` + `@sha256:` ပါကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "ဤ ၃ ချက်က dependency confusion attack, mutable tag TOCTOU, နှင့် fail-open CVE scanner bypass များကို တစ်ပြိုင်နက် ပိတ်ဆို့ပေးသည်။",
+        "evidence": "pip.conf/.npmrc/release.yml hardened"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`verify_release.verify()` သည် valid signed SLSA v1 provenance (`github-hosted`) ကို လက်ခံပြီး tampered artifact blob နှင့် untrusted `dev-laptop.local` builder provenance ၂ ခုလုံးကို `ValueError` ဖြင့် fail-closed ငြင်းပယ်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "SLSA provenance ကို ထုတ်ထားရုံဖြင့် မလုံလောက်ဘဲ deploy-time verifier က signature, subject digest နှင့် trusted builder identity ကို တကယ်စစ်ဆေးမှသာ attack ကို တားဆီးနိုင်မည်။",
+        "evidence": "INC2_SUPPLYCHAIN_HARDENED_OK"
+      }
+    ]
+  }
+]

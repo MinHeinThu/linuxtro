@@ -1,0 +1,575 @@
+### CI.9.1 The Heart of the Deployment Pipeline: Scope, Purpose & The 4 Core Elements <SectionRef section="CI.9" />
+
+ဆေးဝါးထုတ်လုပ်သည့် စက်ရုံကြီးတစ်ခု၏ **ဗဟိုဆေးသိုလှောင်ခန်း (Central Pharmaceutical Vault)** ကို မြင်ယောင်ကြည့်ပါ။ ထုတ်လုပ်ရေးလိုင်းမှ ဆေးတစ်သုတ် (Batch) ထွက်လာသည်နှင့် ဓာတ်ခွဲခန်းတွင် စစ်ဆေးပြီး ပုလင်းတိုင်းကို ချိပ်ပိတ် (seal) ကာ ထူးခြားသော batch serial number ကပ်ပြီး ဗဟိုသိုလှောင်ခန်းထဲ ထည့်သိမ်းလိုက်သည်။ ထို့နောက် အရည်အသွေးထပ်မံစစ်ဆေးရေးအဖွဲ့ (QA)၊ ဆေးရုံစမ်းသပ်ခန်း (Staging) နှင့် လူနာများထံ ဖြန့်ဝေသည့်အဆင့် (Production) အားလုံးသည် **ထိုဗဟိုသိုလှောင်ခန်းထဲမှ ချိပ်ပိတ်ပြီးသား ဆေးပုလင်းတစ်မျိုးတည်းကိုသာ** ထုတ်ယူအသုံးပြုကြသည်။ "ဆေးရုံပို့ခါနီးမှ ဆေးမှုန့်အသစ်ထပ်ဖျော်လိုက်မယ်" ဟု ဘယ်ဆေးဝါးစက်ရုံကမျှ မလုပ်ပါ — အဘယ်ကြောင့်ဆိုသော် ထပ်ဖျော်လိုက်သည့်အသုတ်တွင် ပါဝင်ပစ္စည်းအနည်းငယ် ပြောင်းသွားပါက ရှေ့တွင်စစ်ဆေးခဲ့သည့် ဓာတ်ခွဲခန်းအောင်လက်မှတ်အားလုံး အချည်းနှီးဖြစ်သွားမည်ဖြစ်သောကြောင့်ပင်။
+
+Dave Farley ၏ *Continuous Delivery Pipelines* (Chapter 9 — *The Artifact Repository*) တွင် <TermTooltip term="Artifact Repository" meaningMy="Commit Stage မှ အောင်မြင်စွာ တည်ဆောက်ပြီးသား deployable Release Candidate binaries/images များကို immutable version control လုပ်၍ သိမ်းဆည်းထားသော ဗဟိုသိုလှောင်ရုံ (Version of Truth)" sectionRef="CI.9" /> ကို **"The Heart of the Deployment Pipeline"** (Deployment Pipeline ၏ နှလုံးသား) ဟု ခေါ်ဝေါ်ထားသည်။ ရှေ့အခန်း `CI.8` (The Commit Cycle) တွင် unit tests နှင့် fast static checks များ အောင်မြင်ပြီးနောက် ထွက်လာသော <TermTooltip term="Release Candidate (RC)" meaningMy="Commit Stage အောင်မြင်ပြီးနောက် production သို့ တိုက်ရိုက် deploy လုပ်နိုင်သည့် ပုံစံအတိုင်း ထုပ်ပိုးပြီးသား တိကျသည့် deployable software unit (binary, tarball, သို့မဟုတ် OCI container image)" sectionRef="CI.9" /> များအားလုံး၏ ယုတ္တိဗေဒဆိုင်ရာ အိမ် (logical home) ဖြစ်ပြီး Production သို့ ရောက်ရှိသွားသည့် Release Candidate တိုင်းကို ထာဝရ (permanently) သိမ်းဆည်းထားရာ နေရာလည်းဖြစ်သည်။
+
+#### ဘာကြောင့် Git Source Code မှ Stage တိုင်း ပြန်မ-Build ရသနည်း။
+
+"ကျွန်တော်တို့မှာ Git commit hash ရှိနေပြီးသားပဲ — Staging မှာတစ်ခါ `npm run build` / `docker build` လုပ်၊ Production ရောက်မှ Git ကနေ နောက်တစ်ခါ ပြန် build လိုက်ရင် မရဘူးလား" ဟု စတင်လေ့လာသူများ မေးလေ့ရှိသည်။ စာအုပ်တွင် ဤအယူအဆကို ပြတ်ပြတ်သားသား ငြင်းပယ်ထားသည် —
+
+1. **Software Configuration Management သည် လက်တွေ့တွင် 100% Perfect Reproducible မဖြစ်နိုင်ပါ:** ယနေ့မနက် ၁၀ နာရီတွင် Git commit `a1b2c3d` မှ build လုပ်လိုက်သော binary နှင့် ညနေ ၃ နာရီတွင် တူညီသော commit မှ ပြန် build လိုက်သော binary သည် အတွင်းပိုင်း bytes မတူညီတတ်ပါ။ Upstream OS security patch အသစ်ဝင်လာခြင်း၊ transitive dependency minor version တက်သွားခြင်း၊ compiler timestamps နှင့် build environment ပြောင်းလဲခြင်းတို့ကြောင့် Staging တွင် စမ်းသပ်အောင်မြင်ခဲ့သော bytes နှင့် Production တွင် တကယ် run မည့် bytes မတူညီတော့သည့် **Build Drift** ဖြစ်ပွားသည်။
+2. **Version of Truth နှင့် စွမ်းအင်ခြွေတာမှု:** Artifact Repository သည် ကျွန်ုပ်တို့ Production ထဲ တကယ်တင်မည့် **exact bits and bytes** ကို သိမ်းဆည်းထားသော **Version of Truth** ဖြစ်သည်။ Commit Stage တွင် တစ်ကြိမ်တည်း build ပြီး Artifact Repository ထဲ ထည့်လိုက်ခြင်းဖြင့် နောက်ဆက်တွဲ Acceptance, Performance, Security နှင့် Production အဆင့်အားလုံးသည် **တူညီသော binary ကိုသာ** စစ်ဆေးအတည်ပြုနေကြောင်း 100% အာမခံနိုင်သည်။
+3. **Target-Specific Build မလုပ်ရပါ (Decouple Environment Config):** "staging build" (`make build-staging`) နှင့် "production build" (`make build-prod`) ဟူ၍ သီးခြား Release Candidate နှစ်ခု မထုတ်ရပါ။ Environment-specific configuration (DB host, API endpoint, feature flags, secrets) ကို Release Candidate binary အတွင်း မမြှုပ်နှံဘဲ ပြင်ပမှ runtime config (environment variables, ConfigMaps, mounted secret files) အဖြစ်သာ ထိုးသွင်းရမည်။ ထို့အပြင် Test environment နှင့် Production နှစ်ခုလုံးတွင် **တူညီသော deployment mechanism** ကိုသာ သုံးရမည်။
+
+#### စာအုပ်ပါ အခြေခံအစိတ်အပိုင်း ၄ ခု vs 2026 Modern Registries
+
+Dave Farley က Artifactory ကဲ့သို့ commercial/open-source tool များ မရှိသေးလျှင်တောင် အရိုးရှင်းဆုံး Artifact Repository တစ်ခုတွင် အခြေခံအစိတ်အပိုင်း ၄ ခုသာ လိုအပ်သည်ဟု ရှင်းပြထားသည် —
+
+| စာအုပ်ပါ အခြေခံအစိတ်အပိုင်း ၄ ခု (Book Ch 9) | တာဝန်နှင့် ရည်ရွယ်ချက် | 2026 Modern Production Equivalents |
+|---|---|---|
+| **1. An Allocated Folder** | Release Candidate binary/package ဖိုင်များကို စနစ်တကျ သိမ်းဆည်းမည့် dedicated storage | OCI Registries (**GHCR**, **AWS ECR**, **Artifact Registry**, **Harbor**), **JFrog Artifactory**, **Sonatype Nexus**, S3/R2 bucket with Object Lock |
+| **2. Shell Scripts** | Artifact upload, promote, verify, နှင့် retention purge အပြုအမူများကို ထိန်းချုပ်ပေးသော automation | GitHub Actions reusable workflows, `oras`, `crane`, `skopeo`, `cosign`, registry lifecycle policies |
+| **3. Directory Protocol (Names & Timestamps)** | Version တစ်ခုနှင့်တစ်ခု မရောထွေးဘဲ အချိန်နှင့် အစဉ်လိုက် ခွဲခြားသိမ်းဆည်းသည့် စည်းမျဉ်း | Content-addressable blob storage (`blobs/sha256/<digest>`) + monotonic RC ID paths + OCI v1.1 **Referrers API** |
+| **4. An Index File** | မည်သည့် version သည် မည်သည့် artifact/digest ဖြစ်ပြီး ဘယ် stage ရောက်နေကြောင်း ညွှန်ပြသော မြေပုံ | OCI Image Manifest / Image Index JSON, provenance ledger, immutable promotion catalog |
+
+*(မှတ်ချက် — Build-time third-party dependencies များကို proxy/cache လုပ်သိမ်းခြင်းသည် အခြေခံ Release Candidate repo အတွက် မဖြစ်မနေမဟုတ်ဟု စာအုပ်က ဆိုသော်လည်း 2026 enterprise security တွင် Dependency Confusion ကာကွယ်ရန် private virtual/proxy repository များကိုပါ တွဲဖက်အသုံးပြုကြသည် — Section `CI.9.6` တွင် အသေးစိတ်ကြည့်ပါမည်။)*
+
+#### လက်တွေ့ Inline Walkthrough — အခြေခံ Immutable Artifact Repository ကို Local တွင် တည်ဆောက်ခြင်း
+
+Cloud registry မလိုဘဲ Dave Farley ၏ အစိတ်အပိုင်း ၄ ခုကို Linux/macOS terminal ပေါ်တွင် ကိုယ်တိုင်တည်ဆောက်၍ immutable storage အလုပ်လုပ်ပုံကို မျက်မြင်စမ်းသပ်ကြည့်ပါ —
+
+```bash
+rm -rf /var/tmp/lt_art_demo && mkdir -p /var/tmp/lt_art_demo/{blobs,metadata,scripts}
+cd /var/tmp/lt_art_demo
+
+# 1. Release Candidate artifact (environment-agnostic tarball) ဖန်တီးခြင်း
+mkdir -p build_src
+cat <<'PY' > build_src/app.py
+import os
+print(f"orders-api running with env={os.environ.get('APP_ENV', 'unset')}")
+PY
+tar -cf rc-payload.tar -C build_src app.py
+
+# 2. Content-addressable SHA-256 digest တွက်ချက်ပြီး read-only (0444) blob အဖြစ် သိမ်းခြင်း
+DIGEST=$(python3 -c "import hashlib; print(hashlib.sha256(open('rc-payload.tar','rb').read()).hexdigest())")
+cp rc-payload.tar "blobs/sha256_${DIGEST}.tar"
+chmod 0444 "blobs/sha256_${DIGEST}.tar"
+
+# 3. Index File (index.json) တွင် Sequence ID, Display SemVer, Digest, Timestamp မှတ်တမ်းတင်ခြင်း
+python3 - "$DIGEST" <<'PY'
+import json, sys, datetime
+digest = sys.argv[1]
+index = {
+    "latest_rc": 1,
+    "records": [
+        {
+            "rc_id": 1,
+            "display_version": "1.0.0",
+            "git_sha": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b",
+            "digest": f"sha256:{digest}",
+            "blob_path": f"blobs/sha256_{digest}.tar",
+            "stage": "commit-passed",
+            "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        }
+    ],
+}
+with open("metadata/index.json", "w") as f:
+    json.dump(index, f, indent=2)
+print(f"STORED rc_id=1 digest=sha256:{digest[:16]}... mode=0444")
+PY
+ls -l blobs/ metadata/index.json
+```
+
+Flag နှင့် command ရှင်းလင်းချက် —
+- `tar -cf rc-payload.tar -C build_src app.py`: `-C build_src` သည် archive ထဲတွင် host directory path မပါဝင်စေဘဲ `app.py` ကိုသာ သန့်ရှင်းစွာ ထုပ်ပိုးပြီး config ကို `os.environ` မှ runtime တွင်သာ ဖတ်စေသည်။
+- `hashlib.sha256(...).hexdigest()` (Linux တွင် `sha256sum rc-payload.tar | awk '{print $1}'`): Artifact ၏ bytes အားလုံးမှ cryptographic 64-character hex fingerprint ကို တွက်ထုတ်သည်။
+- `chmod 0444`: သိမ်းဆည်းပြီးသား blob ကို write permission ဖြုတ်ထားခြင်းဖြင့် accidental overwrite မဖြစ်အောင် OS file-permission အဆင့်တွင် immutability စတင်ကာကွယ်သည်။
+
+မျှော်မှန်း output (digest hash သည် tarball metadata ပေါ်မူတည်၍ ပြောင်းနိုင်သော်လည်း ပုံစံတူညီမည်) —
+
+```text
+STORED rc_id=1 digest=sha256:4a9c7d... mode=0444
+-r--r--r-- 1 user staff 10240 ... blobs/sha256_4a9c7d....tar
+-rw-r--r-- 1 user staff   342 ... metadata/index.json
+```
+
+---
+
+### CI.9.2 Immutable Promotion by SHA-256 Digest: Build Once, Promote Everywhere <SectionRef section="CI.9" />
+
+စာအုပ်တစ်အုပ်၏ အဖုံးပေါ်တွင် ကပ်ထားသော **အဝါရောင် Sticky Note (`:latest` သို့မဟုတ် `:v1.4`)** နှင့် စာအုပ်တစ်အုပ်လုံး၏ စာလုံးတိုင်းမှ တွက်ထုတ်ထားသော **DNA Fingerprint (`@sha256:...`)** ကို နှိုင်းယှဉ်ကြည့်ပါ။ Sticky note ကို မည်သူမဆို ခွာပြီး အတွင်းစာသားမတူသော နောက်စာအုပ်တစ်အုပ်ပေါ် ပြောင်းကပ်လိုက်နိုင်သည်။ သို့သော် DNA fingerprint သည် စာအုပ်ထဲမှ စာလုံးတစ်လုံး (သို့မဟုတ် byte တစ်ခု) ပြောင်းလိုက်သည်နှင့် လုံးဝမတူညီသော hash အသစ်တစ်ခု ချက်ချင်းပြောင်းသွားမည်ဖြစ်သည်။
+
+Container registries (GHCR, ECR, Harbor, Docker Hub) နှင့် Artifact Repositories များတွင် **Tag (`orders-api:1.4.0`, `orders-api:latest`, `orders-api:main`)** သည် mutable pointer (sticky note) သာဖြစ်သည်။ <TermTooltip term="Content-Addressable Digest" meaningMy="Artifact ၏ bytes အားလုံးကို SHA-256 cryptographic hash ဖြတ်၍ ရရှိသော တစ်ခုတည်းသာရှိသည့် immutable identifier (@sha256:64-hex-digest); 1 byte ပြောင်းရုံဖြင့် digest လုံးဝပြောင်းသွားသည်" sectionRef="CI.9" /> (`orders-api@sha256:e3b0c44...`) သည်သာ ထို artifact ၏ တကယ့် bytes ကို ကိုယ်စားပြုသော immutable address ဖြစ်သည်။
+
+#### Stage-to-Stage Promotion Architecture (GitHub Actions + OCI Registry)
+
+Modern Deployment Pipeline တစ်ခုတွင် Commit Stage မှ ထုတ်ပေးလိုက်သော `@sha256:` digest ကို နောက်ဆက်တွဲ stage များ (Acceptance → Security/NFR → Production) အားလုံးထံ **job output / promotion ledger** မှတစ်ဆင့် လက်ဆင့်ကမ်းပေးရမည် —
+
+```yaml
+# .github/workflows/release-pipeline.yml (Hardened Build-Once Digest Promotion)
+permissions:
+  contents: read
+
+jobs:
+  commit-build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image_digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - id: build
+        name: Build & Push OCI Image Once
+        # Real CI uses docker/build-push-action@<40-char-sha> returning steps.build.outputs.digest
+        run: echo "digest=sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" >> "$GITHUB_OUTPUT"
+
+  acceptance-stage:
+    needs: commit-build
+    runs-on: ubuntu-24.04
+    env:
+      IMAGE_REF: ghcr.io/org/orders-api@${{ needs.commit-build.outputs.image_digest }}
+    steps:
+      - name: Deploy & Test Exact Digest (Never :latest, Never Rebuild)
+        run: |
+          set -euo pipefail
+          echo "Deploying immutable artifact: ${IMAGE_REF}"
+
+  production-release:
+    needs: acceptance-stage
+    environment: production
+    runs-on: ubuntu-24.04
+    env:
+      IMAGE_REF: ghcr.io/org/orders-api@${{ needs.commit-build.outputs.image_digest }}
+    steps:
+      - name: Promote Exact Verified Digest to Production
+        run: |
+          set -euo pipefail
+          echo "Promoting verified artifact: ${IMAGE_REF}"
+```
+
+ဤ workflow တွင် အဓိကအချက် ၃ ခုကို သတိပြုပါ —
+- `commit-build` တွင်သာ `packages: write` ပေးထားပြီး `acceptance-stage` နှင့် `production-release` သည် `contents: read` သာ ရှိသဖြင့် downstream stages များက registry ထဲ artifact အသစ် push/overwrite မလုပ်နိုင်ပါ (Least Privilege)။
+- `IMAGE_REF` တွင် `:latest` သို့မဟုတ် `:main` လုံးဝမပါဘဲ `ghcr.io/org/orders-api@${{ needs.commit-build.outputs.image_digest }}` ဖြင့် exact `@sha256:` digest ကိုသာ ဆွဲသုံးသည်။
+- Stage တစ်ခုမှ နောက်တစ်ခုသို့ ကူးပြောင်းချိန်တွင် rebuild လုံးဝမလုပ်ဘဲ **Promotion = metadata/environment pointer update** သာ ဖြစ်သည်။
+
+#### လက်တွေ့ Inline Walkthrough — 1-Byte Tampering ကို Digest Verification ဖြင့် ဖမ်းခြင်း
+
+Artifact Repository မှ deploy မလုပ်မီ digest verification သည် 1 byte မျှ ပြောင်းလဲမှုကိုပင် ချက်ချင်း fail-closed တားဆီးနိုင်ကြောင်း အောက်ပါ command ဖြင့် စမ်းသပ်ကြည့်ပါ —
+
+```bash
+cd /var/tmp/lt_art_demo
+
+# 1. Index ထဲက expected digest နှင့် stored blob ၏ actual SHA-256 ကို တိုက်ဆိုင်စစ်ဆေးခြင်း (PASS)
+python3 - <<'PY'
+import hashlib, json, sys
+
+idx = json.load(open("metadata/index.json"))
+rec = idx["records"][0]
+expected = rec["digest"].split(":", 1)[1]
+actual = hashlib.sha256(open(rec["blob_path"], "rb").read()).hexdigest()
+if actual != expected:
+    print(f"DIGEST_MISMATCH expected={expected} actual={actual}", file=sys.stderr)
+    sys.exit(1)
+print(f"DIGEST_VERIFIED rc_id={rec['rc_id']} sha256={actual[:16]}...")
+PY
+
+# 2. Tampered copy တစ်ခုတွင် 1 byte (space) ထည့်၍ verifier က fail-closed ဖမ်းကြောင်း စမ်းသပ်ခြင်း
+cp blobs/sha256_*.tar tampered.tar
+printf " " >> tampered.tar
+python3 - <<'PY'
+import hashlib, json, sys
+expected = json.load(open("metadata/index.json"))["records"][0]["digest"].split(":", 1)[1]
+actual = hashlib.sha256(open("tampered.tar", "rb").read()).hexdigest()
+assert actual != expected
+print("TAMPER_DETECTED_FAIL_CLOSED=1")
+PY
+rm -f tampered.tar
+```
+
+Flag နှင့် mechanism ရှင်းလင်းချက် —
+- `sha256sum -c checksums.txt` (Linux standard CLI) သို့မဟုတ် `hashlib.sha256` သည် ဖိုင်တစ်ခုလုံး၏ byte stream ကို ပြန်တွက်၍ expected digest နှင့် နှိုင်းယှဉ်သည်။
+- Linux server များပေါ်တွင် binary tarball promote လုပ်တိုင်း `sha256sum -c release.sha256` ကို fail-closed (`set -euo pipefail`) ဖြင့် run ခြင်းဖြင့် မကိုက်ညီပါက exit code `1` ဖြင့် deploy ကို ချက်ချင်းရပ်တန့်စေသည်။
+
+မျှော်မှန်း output —
+
+```text
+DIGEST_VERIFIED rc_id=1 sha256=4a9c7d...
+TAMPER_DETECTED_FAIL_CLOSED=1
+```
+
+---
+
+### CI.9.3 Storage Management: Monotonic Sequence IDs, Semantic Display Names & Retention Purges <SectionRef section="CI.9" />
+
+အလုပ်များသော ဘဏ်ခွဲတစ်ခုကို စဉ်းစားကြည့်ပါ။ တစ်နေ့လျှင် ငွေလွှဲ voucher ပေါင်း ရာချီထွက်ပေါ်လာသည့်အခါ ဘဏ်သည် voucher တိုင်းကို `1001, 1002, 1003, ...` ဟူ၍ တစ်ခုချင်းတိုးသွားသော sequence number ပေးထားသည်။ ဖောက်သည်အတွက် ပိုနားလည်လွယ်စေရန် "October Salary Payment" ကဲ့သို့ display label တွဲပေးထားသော်လည်း စာရင်းစစ်ရာတွင် sequence number ကိုသာ primary key အဖြစ် သုံးသည်။ ထို့အပြင် ပယ်ဖျက်လိုက်သော draft voucher များ၏ စက္ကူဖိုင်တွဲကြီးများကို လကုန်တွင် ရှင်းထုတ်ပစ်နိုင်သော်လည်း **တကယ်ငွေလွှဲပြီးသွားသော voucher များနှင့် စာရင်းမှတ်တမ်း (metadata)** ကိုမူ နှစ်ပေါင်းများစွာ အမြဲတမ်း ထိန်းသိမ်းထားရသည်။
+
+Dave Farley ၏ Chapter 9 (*Storage Management*) တွင်လည်း Artifact Repository အတွက် ဤစည်းကမ်းကို တိကျစွာ ချမှတ်ထားသည် —
+
+1. **Binary Volume Explosion ပြဿနာ:** Commit Stage သည် `&lt;5 minutes` အတွင်း ပြီးပြီး Deployment Pipeline တစ်ခုလုံး၏ Lead Time သည် `&lt;1 hour` ဖြစ်နေသည့် ကောင်းမွန်သော CD အဖွဲ့တွင် Release Candidate အသစ်များသည် **၁၀–၁၅ မိနစ်တိုင်း** ထွက်ပေါ်နေမည်။ ဆိုလိုသည်မှာ Acceptance Cycle တစ်ခုအတွင်း Release Candidate `10+` ခုအထိ ထွက်နိုင်ပြီး Docker images/binaries များစွာ စုပုံလာ၍ storage ကုန်ကျစရိတ်နှင့် disk quota မြန်ဆန်စွာ တက်လာမည်။
+2. **Progress Only the Newest RC:** Acceptance Stage အားသွားချိန်တွင် စောင့်နေသော RC အဟောင်းများကို တစ်ခုချင်း လိုက်စမ်းနေစရာမလိုဘဲ **အသစ်ဆုံး Release Candidate** ကိုသာ ရှေ့ဆက် promote လုပ်ရမည်။ Superseded (အသစ်က ကျော်တက်သွားသော) သို့မဟုတ် failed ဖြစ်သွားသော RC များ၏ binary ကြီးများကို discard လုပ်နိုင်သည်။
+3. **Unique Monotonic Sequence Number vs Semantic Versioning:**
+   - **Sequence Number (`1038`, `1039`, `1040`, `1041`, `1042`):** Release Candidate တိုင်း၏ **Primary Unique ID** ဖြစ်ရမည်။ Sequence number သုံးခြင်းဖြင့် မည်သည့် RC သည် အသစ်ဆုံးဖြစ်ကြောင်း (`1042 > 1041`) ချက်ချင်းသိနိုင်သလို "`rc-1038` နှင့် `rc-1042` ကြားတွင် change ဘယ်နှစ်ခု ဝင်ခဲ့သလဲ" ဟု ရိုးရှင်းစွာ တွက်ချက်နိုင်သည်။
+   - **Semantic Version (`v2.4.0`):** External users, API clients နှင့် release notes များအတွက် **Display Name (Metadata)** အဖြစ်သာ တွဲဖက်သုံးရမည် — RC unique primary key အဖြစ် မသုံးရပါ (အဘယ်ကြောင့်ဆိုသော် `v2.4.0` မထွက်မီ RC ၁၅ ခုလောက် ကြိုးစားတည်ဆောက်ရနိုင်သောကြောင့်ဖြစ်သည်)။
+4. **Retention & Periodic Purge Golden Rules:**
+   - **Rule A (Periodic Purge of Non-Prod Binaries):** Production သို့ မရောက်ခဲ့သော (superseded သို့မဟုတ် test failed) RC များ၏ binary blobs များကို အချိန်မှန် (ဥပမာ 7–14 ရက်ကြာလျှင် သို့မဟုတ် နောက်ဆုံး 5 ခုသာချန်၍) purge လုပ်ပါ။
+   - **Rule B (Preserve Metadata & History):** Binary blob ကို ဖျက်လိုက်သည့်တိုင် ထို RC ၏ metadata record (RC ID, Git SHA, test failure reason, build timestamp, SBOM/CVE report) ကို **ဘယ်တော့မှ မဖျက်ဘဲ** history အဖြစ် ထိန်းသိမ်းပါ — DORA metrics နှင့် incident trend analysis အတွက် အလွန်အဖိုးတန်သည်။
+   - **Rule C (Permanent Retention of Production RCs):** **Production သို့ ရောက်ရှိဖူးသော Release Candidate အားလုံး၏ binary နှင့် digest ကို Artifact Repository တွင် ထာဝရ (permanently) သိမ်းဆည်းပါ။** Production outage ဖြစ်၍ ချက်ချင်း rollback လုပ်ရချိန်၊ audit စစ်ချိန်၊ သို့မဟုတ် ၆ လအကြာမှ ထွက်လာသော CVE ကို ပြန်စစ်ချိန်တွင် ထို exact bytes ကို ပြန်ထုတ်နိုင်ရမည်။
+
+#### လက်တွေ့ Inline Walkthrough — Safe Retention Purge Script (Production RCs ကို ကာကွယ်ခြင်း)
+
+အောက်ပါ script သည် RC ၅ ခုအနက် `production` ရောက်ဖူးသော RC များနှင့် အသစ်ဆုံး RC ကို အမြဲထိန်းသိမ်းပြီး၊ superseded/failed non-prod binaries များကိုသာ purge လုပ်ကာ metadata ကို မပျက်စီးစေဘဲ မှတ်တမ်းတင်ပြသည် —
+
+```bash
+mkdir -p /var/tmp/lt_art_demo/purge_test/blobs && cd /var/tmp/lt_art_demo/purge_test
+
+python3 - <<'PY'
+import json, os
+
+# RC 1..5 ဖန်တီးခြင်း (rc-1 နှင့် rc-3 သည် production ရောက်ဖူးသည်၊ rc-2 failed၊ rc-4 superseded၊ rc-5 latest)
+records = [
+    {"rc_id": 1, "display_version": "1.0.0", "status": "production", "blob": "blobs/rc-1.tar"},
+    {"rc_id": 2, "display_version": "1.1.0-rc", "status": "failed", "blob": "blobs/rc-2.tar"},
+    {"rc_id": 3, "display_version": "1.1.0", "status": "production", "blob": "blobs/rc-3.tar"},
+    {"rc_id": 4, "display_version": "1.2.0-rc", "status": "superseded", "blob": "blobs/rc-4.tar"},
+    {"rc_id": 5, "display_version": "1.2.0-rc", "status": "candidate", "blob": "blobs/rc-5.tar"},
+]
+for r in records:
+    with open(r["blob"], "wb") as f:
+        f.write(f"payload-{r['rc_id']}".encode())
+
+# Retention Policy: Production RCs အားလုံး + အသစ်ဆုံး 1 ခုကို ထိန်းသိမ်း၊ ကျန် non-prod binaries ကို purge (metadata မဖျက်)
+max_rc = max(r["rc_id"] for r in records)
+purged, kept = [], []
+for r in records:
+    if r["status"] == "production" or r["rc_id"] == max_rc:
+        r["blob_retained"] = True
+        kept.append(r["rc_id"])
+    else:
+        os.remove(r["blob"])
+        r["blob_retained"] = False
+        purged.append(r["rc_id"])
+
+with open("index.json", "w") as f:
+    json.dump({"records": records}, f, indent=2)
+
+print(f"KEPT_BLOBS={kept} PURGED_BLOBS={purged} METADATA_COUNT={len(records)}")
+PY
+```
+
+မျှော်မှန်း output —
+
+```text
+KEPT_BLOBS=[1, 3, 5] PURGED_BLOBS=[2, 4] METADATA_COUNT=5
+```
+
+`rc-2` (failed) နှင့် `rc-4` (superseded) ၏ binary blobs များ ရှင်းလင်းသွားသော်လည်း Production RCs (`1`, `3`), အသစ်ဆုံး candidate (`5`), နှင့် metadata record ၅ ခုလုံး (`METADATA_COUNT=5`) အပြည့်အစုံ ကျန်ရှိနေကြောင်း တွေ့ရမည်။ AWS ECR Lifecycle Policies သို့မဟုတ် Harbor Retention Rules များ ရေးသားရာတွင်လည်း ဤယုတ္တိအတိုင်း `"prod-*"` / protected tag များကို immutable exclusion rule ထည့်ပြီး untagged/unpromoted digests များကိုသာ expire လုပ်ရသည်။
+
+---
+
+### CI.9.4 Software Bill of Materials (SBOM) & Fail-Closed Vulnerability Gates (Syft + Trivy) <SectionRef section="CI.9" />
+
+အစားအသောက်ဘူးတစ်ဘူး ဝယ်လိုက်သည့်အခါ ဘူးနောက်ကျောတွင် **ပါဝင်ပစ္စည်းစာရင်း (Ingredient Label)** အပြည့်အစုံ ရေးထားသည်ကို သတိထားမိမည်။ အကယ်၍ ကျန်းမာရေးဝန်ကြီးဌာနက "Red Dye #3 ပါတဲ့ အစားအစာအားလုံး ချက်ချင်းပြန်သိမ်းပါ" ဟု အရေးပေါ်ကြေညာလိုက်လျှင် ပါဝင်ပစ္စည်းစာရင်း ရှိထားသော စူပါမားကတ်သည် မိနစ်ပိုင်းအတွင်း သက်ဆိုင်ရာဘူးအားလုံးကို စင်ပေါ်မှ ဖယ်ရှားနိုင်သည်။ စာရင်းမရှိသော ဆိုင်ကမူ ဘူးတိုင်းကို ဖောက်ပြီး ဓာတ်ခွဲခန်းပို့စစ်နေရမည်။
+
+Software Supply Chain တွင် ထိုပါဝင်ပစ္စည်းစာရင်းမှာ <TermTooltip term="SBOM (Software Bill of Materials)" meaningMy="Release Candidate binary သို့မဟုတ် container image တစ်ခုအတွင်း ပါဝင်နေသော OS packages, language libraries နှင့် transitive dependencies အားလုံး၏ version နှင့် package URL (purl) စာရင်း (CycloneDX သို့မဟုတ် SPDX JSON format)" sectionRef="CI.9" /> ဖြစ်သည်။ 2021 Log4Shell (`CVE-2021-44228`) သို့မဟုတ် 2024 XZ Utils backdoor (`CVE-2024-3094`) ကဲ့သို့ zero-day အရေးပေါ်ဖြစ်ရပ်များ ပေါ်ပေါက်ချိန်တွင် Artifact Repository ထဲရှိ Production Release Candidate တိုင်း၌ **CycloneDX** သို့မဟုတ် **SPDX** SBOM တွဲသိမ်းထားပါက service ၂၀၀ ထဲမှ မည်သည့် service တွင် ထို vulnerable library ပါဝင်နေကြောင်း **စက္ကန့်ပိုင်းအတွင်း query ထုတ်၍** သိရှိနိုင်သည်။
+
+#### 2026 Standard Pipeline Commands: Syft SBOM + Trivy Fail-Closed Gate
+
+Production CI/CD pipeline တွင် Release Candidate image ကို push ပြီးသည်နှင့် immutable `@sha256:` digest ပေါ်၌ အောက်ပါ command ၃ ခုကို တွဲဖက် run ရသည် —
+
+```bash
+# 1. Syft ဖြင့် immutable digest မှ CycloneDX JSON SBOM ထုတ်ခြင်း
+syft "ghcr.io/org/orders-api@${IMAGE_DIGEST}" -o cyclonedx-json=sbom.cdx.json
+
+# 2. Trivy ဖြင့် HIGH/CRITICAL fixed CVEs တွေ့ပါက exit code 1 (fail-closed) ဖြင့် gate ပိတ်ခြင်း
+trivy image \
+  --severity HIGH,CRITICAL \
+  --ignore-unfixed \
+  --exit-code 1 \
+  --format table \
+  "ghcr.io/org/orders-api@${IMAGE_DIGEST}"
+
+# 3. နေ့စဉ် (24h cron) တွင် stored SBOM ကို ပြန် scan လုပ်၍ အသစ်ပေါ်လာသော CVEs များကို ထောက်လှမ်းခြင်း
+trivy sbom --severity HIGH,CRITICAL --exit-code 1 sbom.cdx.json
+```
+
+Flag ရှင်းလင်းချက် —
+- `-o cyclonedx-json=sbom.cdx.json`: Machine-readable CycloneDX v1.5/1.6 JSON format ဖြင့် SBOM ဖိုင်ထုတ်ပေးပြီး `purl` (Package URL, ဥပမာ `pkg:pypi/requests@2.32.3`) နှင့် component hashes များ ပါဝင်သည်။
+- `--severity HIGH,CRITICAL`: Low/Medium noise ကြောင့် developer များ alert fatigue မဖြစ်စေဘဲ အန္တရာယ်ကြီးမားသော CVEs များကို အဓိက ပိတ်ဆို့သည်။
+- `--exit-code 1`: Vulnerability တွေ့လျှင် non-zero exit code `1` ပြန်ပေးစေသော **fail-closed** flag ဖြစ်သည်။ Trivy ၏ default `--exit-code` သည် `0` ဖြစ်သဖြင့် `--exit-code 1` မထည့်မိပါက CRITICAL CVE ၁၀ ခုတွေ့လျှင်တောင် CI job က အစိမ်းရောင် (Green) ပြသွားမည့် အန္တရာယ်ရှိသည်။
+- `--ignore-unfixed`: Vendor patch မထွက်သေးသော CVE များကြောင့် pipeline လုံးဝပိတ်ဆို့မသွားစေရန် သုံးနိုင်သော်လည်း unfixed CRITICAL CVEs များအတွက် compensating controls (WAF, network policy, runtime seccomp) နှင့် alert report သီးခြားထားရှိရမည်။
+- `trivy sbom`: Artifact ကို ပြန် rebuild မလုပ်ဘဲ Artifact Repository တွင် ထာဝရသိမ်းထားသော Production RC ၏ SBOM ကို နေ့စဉ် rescan လုပ်ခြင်းဖြင့် ယမန်နေ့က clean ဖြစ်ခဲ့သော artifact တွင် ယနေ့ထွက်လာသည့် CVE အသစ်ကို ချက်ချင်းဖမ်းမိစေသည်။
+
+#### လက်တွေ့ Inline Walkthrough — Local CycloneDX SBOM & Fail-Closed CVE Gate Simulator
+
+Offline sandbox ထဲတွင် CycloneDX SBOM တစ်ခု ဖန်တီးပြီး fail-closed CVE scanner gate (CRITICAL ပါလျှင် exit 1, clean ဖြစ်လျှင် exit 0) အလုပ်လုပ်ပုံကို ကိုယ်တိုင်စမ်းကြည့်ပါ —
+
+```bash
+mkdir -p /var/tmp/lt_art_demo/sbom_gate && cd /var/tmp/lt_art_demo/sbom_gate
+
+# 1. CycloneDX 1.5 SBOM ဖန်တီးခြင်း (vulnerable package ၁ ခုပါဝင်)
+cat <<'JSON' > sbom.cdx.json
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "components": [
+    { "name": "urllib3", "version": "2.2.3", "purl": "pkg:pypi/urllib3@2.2.3" },
+    { "name": "openssl", "version": "3.0.7", "purl": "pkg:apk/alpine/openssl@3.0.7" }
+  ]
+}
+JSON
+
+# 2. Local CVE Advisory DB နှင့် Fail-Closed Gate Script
+cat <<'PY' > cve_gate.py
+import json, sys
+
+ADVISORIES = {
+    "pkg:apk/alpine/openssl@3.0.7": {"cve": "CVE-2023-0286", "severity": "HIGH", "fixed": "3.0.8"}
+}
+BLOCK_SEVERITIES = {"HIGH", "CRITICAL"}
+
+sbom = json.load(open(sys.argv[1]))
+findings = []
+for comp in sbom.get("components", []):
+    adv = ADVISORIES.get(comp.get("purl"))
+    if adv and adv["severity"] in BLOCK_SEVERITIES:
+        findings.append((comp["purl"], adv))
+
+if findings:
+    for purl, adv in findings:
+        print(f"BLOCKED: {purl} -> {adv['cve']} ({adv['severity']}, fix={adv['fixed']})", file=sys.stderr)
+    sys.exit(1)
+print("CVE_GATE_PASS components_checked=" + str(len(sbom.get("components", []))))
+PY
+
+# 3. Vulnerable SBOM ကို fail-closed block ကြောင်း စမ်းသပ်ခြင်း
+python3 cve_gate.py sbom.cdx.json 2>&1 || echo "EXIT_CODE_BLOCKED=$?"
+```
+
+မျှော်မှန်း output —
+
+```text
+BLOCKED: pkg:apk/alpine/openssl@3.0.7 -> CVE-2023-0286 (HIGH, fix=3.0.8)
+EXIT_CODE_BLOCKED=1
+```
+
+`|| true` သို့မဟုတ် `continue-on-error: true` ကို ဤ gate နောက်တွင် ထည့်လိုက်ပါက exit code `1` ကို မျိုချပစ်ပြီး vulnerable artifact သည် Production သို့ လွတ်ထွက်သွားမည်ဖြစ်ကြောင်း ရှင်းလင်းစွာ မြင်နိုင်သည်။
+
+---
+
+### CI.9.5 SLSA 1.2 Provenance & Cryptographic Attestations (Cosign / GitHub Attestations) <SectionRef section="CI.9" />
+
+ရွှေချောင်းတစ်ချောင်း ဝယ်ယူသည့်အခါ ရွှေချောင်း၏ အလေးချိန်ကို ချိန်တွယ်ရုံ (`SHA-256` digest) သို့မဟုတ် ပါဝင်သတ္တုစာရင်း ဖတ်ရုံ (`SBOM`) ဖြင့် အပြည့်အဝ မလုံလောက်ပါ။ "ဤရွှေချောင်းကို တရားဝင်စက်ရုံက ဘယ်နေ့၊ ဘယ်ကုန်ကြမ်းနဲ့ ထုတ်လုပ်ထားကြောင်း" သက်သေခံသည့် **တရားဝင် ချိပ်တံဆိပ်ခတ် အာမခံလက်မှတ် (Assay Certificate)** လိုအပ်သည်။
+
+Software Supply Chain တွင် ထိုအာမခံလက်မှတ်မှာ <TermTooltip term="SLSA 1.2 Provenance" meaningMy="Artifact တစ်ခုကို မည်သည့် trusted build platform (builder.id) က၊ မည်သည့် source commit နှင့် build workflow (buildDefinition) မှ ထုတ်လုပ်ခဲ့ကြောင်း ဖော်ပြသည့် cryptographically signed in-toto attestation (predicateType: https://slsa.dev/provenance/v1)" sectionRef="CI.9" /> ဖြစ်သည်။
+
+#### 2026 Modern Update — SLSA 1.2 Multi-Track Model (Legacy SLSA 0.1/1.0 နှင့် ကွာခြားချက်)
+
+အင်တာနက်ပေါ်ရှိ blog post အဟောင်းများတွင် SLSA 0.1 ၏ "SLSA Level 1–4" ဟု တစ်ကြောင်းတည်းသာ ရေးထားတတ်သော်လည်း OpenSSF **SLSA v1.2** specification (`source/slsa/`) တွင် supply chain ၏ ကွဲပြားသော ခြိမ်းခြောက်မှုများကို ခွဲခြားကာကွယ်ရန် **Multi-Track Architecture** ကို သတ်မှတ်ထားသည် —
+
+| SLSA 1.2 Track | အဓိက ရည်ရွယ်ချက် | အဆင့်များနှင့် ကာကွယ်ပေးသော ခြိမ်းခြောက်မှု |
+|---|---|---|
+| **Build Track (L0–L4)** | Artifact တည်ဆောက်မှု (Build) နှင့် Provenance ၏ ယုံကြည်စိတ်ချရမှု | **L1:** Provenance ရှိခြင်း (mistakes/audit) · **L2:** Hosted build platform က provenance ကို ကိုယ်တိုင် generate + sign လုပ်ခြင်း (post-build tampering ကာကွယ်) · **L3:** Hardened isolated build platform (build လုပ်နေစဉ်အတွင်း tampering နှင့် secret theft ကာကွယ်) · **L4:** Complete dependency provenance enforced |
+| **Source Track (SLSA 1.2 အသစ်)** | Source code revision ဖန်တီးမှု၏ ယုံကြည်စိတ်ချရမှု (v1.0 တွင် ဖြုတ်ထားခဲ့ပြီး v1.2 တွင် ပြန်လည်ထည့်သွင်း) | Protected branches/rulesets, immutable history, two-person review နှင့် **Source Provenance Attestations** ဖြင့် malicious direct commit များကို ကာကွယ်ခြင်း |
+| **Build Environment & Dependency Tracks** | Build compute integrity နှင့် third-party dependency ingestion (S2C2F) | Build runner image attestation နှင့် ingested third-party packages များ၏ identity/admission provenance |
+
+#### SLSA Provenance v1 (`in-toto` Attestation) ၏ ဖွဲ့စည်းပုံ
+
+SLSA 1.2 Build Provenance သည် in-toto attestation framework ကို သုံးပြီး `"predicateType": "https://slsa.dev/provenance/v1"` ဖြင့် အောက်ပါ အဓိက field ၄ ခုကို ချိတ်ဆက်ထားသည် —
+1. **`subject`**: ထုတ်လုပ်လိုက်သော artifact ၏ အမည်နှင့် exact `digest.sha256` (မည်သည့် artifact အတွက် သက်သေခံနေသနည်း)။
+2. **`buildDefinition.buildType` & `externalParameters`**: မည်သည့် workflow file (`workflow.path`), မည်သည့် Git repository (`repository`), နှင့် မည်သည့် ref ဖြင့် run ခဲ့သနည်း (downstream verifier က ဤ untrusted inputs ကို policy နှင့် မဖြစ်မနေ တိုက်စစ်ရမည်)။
+3. **`buildDefinition.resolvedDependencies`**: Build လုပ်ချိန်တွင် တကယ်သုံးခဲ့သော source Git commit SHA နှင့် dependencies များ။
+4. **`runDetails.builder.id`**: ဤ build ကို run ပြီး provenance ကို sign လုပ်ပေးသည့် trusted build platform identity (ဥပမာ `https://github.com/actions/runner/github-hosted`)။
+
+#### Inline Production Commands — Cosign & GitHub Attestations (Keyless OIDC Signing)
+
+2026 တွင် long-lived private signing keys များကို CI secret ထဲ သိမ်းမည့်အစား **Sigstore Cosign (Fulcio short-lived OIDC cert + Rekor transparency log)** သို့မဟုတ် **GitHub Artifact Attestations** ဖြင့် keyless signing နှင့် verification လုပ်ကြသည် —
+
+```bash
+# 1. Cosign ဖြင့် SBOM ကို artifact digest ပေါ်တွင် cryptographically attest လုပ်ခြင်း
+cosign attest \
+  --predicate sbom.cdx.json \
+  --type cyclonedx \
+  "ghcr.io/org/orders-api@${IMAGE_DIGEST}"
+
+# 2. Deploy မလုပ်မီ Cosign ဖြင့် SLSA provenance attestation ကို issuer + workflow identity စစ်ဆေးခြင်း
+cosign verify-attestation \
+  --type slsaprovenance1 \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --certificate-identity-regexp "^https://github\\.com/my-org/orders-api/\\.github/workflows/release\\.yml@refs/heads/main$" \
+  "ghcr.io/org/orders-api@${IMAGE_DIGEST}"
+
+# 3. GitHub CLI ဖြင့် GitHub Artifact Attestation (SLSA v1) ကို တိုက်ရိုက် verify လုပ်ခြင်း
+gh attestation verify "oci://ghcr.io/org/orders-api@${IMAGE_DIGEST}" \
+  --owner my-org \
+  --predicate-type "https://slsa.dev/provenance/v1"
+```
+
+Flag ရှင်းလင်းချက် —
+- `--certificate-oidc-issuer`: Signature certificate ကို GitHub Actions OIDC issuer က ထုတ်ပေးထားကြောင်း အတည်ပြုသည်။
+- `--certificate-identity-regexp`: မည်သည့် repo ၏ မည်သည့် workflow file နှင့် branch (`refs/heads/main`) မှ တည်ဆောက်ခဲ့မှသာ လက်ခံမည်ဟု တိကျစွာ ကန့်သတ်သည် — အခြား fork repo သို့မဟုတ် developer laptop မှ sign လုပ်လာသော artifact ကို ချက်ချင်း ငြင်းပယ်သည်။
+- `--type slsaprovenance1` / `--predicate-type "https://slsa.dev/provenance/v1"`: SLSA v1 provenance predicate အမှန်ပါဝင်ကြောင်း စစ်ဆေးသည်။
+
+#### လက်တွေ့ Inline Walkthrough — Local SLSA v1 Provenance Attestation Generator & Verifier
+
+<TermTooltip term="Attestation" meaningMy="Artifact တစ်ခု၏ ဂုဏ်သတ္တိ (SBOM, build provenance, vulnerability scan result) ကို cryptographic signature ဖြင့် ချိတ်ဆက်အာမခံပေးသော verifiable metadata statement" sectionRef="CI.9" /> ကို deploy-time တွင် verifier က မည်သို့စစ်ဆေးကြောင်း Python sandbox ဖြင့် ကိုယ်တိုင် run ကြည့်ပါ —
+
+```bash
+cd /var/tmp/lt_art_demo
+
+python3 - <<'PY'
+import hashlib, hmac, json, sys
+
+# 1. Stored RC blob ၏ SHA-256 တွက်၍ SLSA v1 in-toto Statement ဖန်တီးခြင်း
+idx = json.load(open("metadata/index.json"))
+rec = idx["records"][0]
+blob_sha = hashlib.sha256(open(rec["blob_path"], "rb").read()).hexdigest()
+
+statement = {
+    "_type": "https://in-toto.io/Statement/v1",
+    "subject": [{"name": "orders-api.tar", "digest": {"sha256": blob_sha}}],
+    "predicateType": "https://slsa.dev/provenance/v1",
+    "predicate": {
+        "buildDefinition": {
+            "buildType": "https://actions.github.io/buildtypes/workflow/v1",
+            "externalParameters": {
+                "workflow": {
+                    "repository": "https://github.com/my-org/orders-api",
+                    "path": ".github/workflows/release.yml",
+                    "ref": "refs/heads/main"
+                }
+            },
+            "resolvedDependencies": [
+                {"uri": "git+https://github.com/my-org/orders-api@refs/heads/main", "digest": {"gitCommit": rec["git_sha"]}}
+            ]
+        },
+        "runDetails": {
+            "builder": {"id": "https://github.com/actions/runner/github-hosted"}
+        }
+    }
+}
+
+# 2. Simulated hosted-platform signature (production uses Sigstore/Fulcio ECDSA keyless certs)
+PLATFORM_KEY = b"demo-hosted-builder-signing-key"
+payload = json.dumps(statement, sort_keys=True).encode()
+sig = hmac.new(PLATFORM_KEY, payload, hashlib.sha256).hexdigest()
+envelope = {"payload": statement, "signature_hmac_sha256": sig}
+json.dump(envelope, open("metadata/rc-1.slsa.json", "w"), indent=2)
+
+# 3. Deploy-Time Verifier: Signature + Subject Digest + Trusted Builder + Allowed Workflow Repo/Branch
+env = json.load(open("metadata/rc-1.slsa.json"))
+re_payload = json.dumps(env["payload"], sort_keys=True).encode()
+expected_sig = hmac.new(PLATFORM_KEY, re_payload, hashlib.sha256).hexdigest()
+assert hmac.compare_digest(env["signature_hmac_sha256"], expected_sig), "Invalid signature"
+assert env["payload"]["predicateType"] == "https://slsa.dev/provenance/v1"
+assert env["payload"]["subject"][0]["digest"]["sha256"] == blob_sha
+assert env["payload"]["predicate"]["runDetails"]["builder"]["id"] == "https://github.com/actions/runner/github-hosted"
+ext = env["payload"]["predicate"]["buildDefinition"]["externalParameters"]["workflow"]
+assert ext["repository"] == "https://github.com/my-org/orders-api" and ext["ref"] == "refs/heads/main"
+print("SLSA_V1_PROVENANCE_VERIFIED=1")
+PY
+```
+
+မျှော်မှန်း output —
+
+```text
+SLSA_V1_PROVENANCE_VERIFIED=1
+```
+
+---
+
+### CI.9.6 Artifact Repository Security & Pitfalls: Tag Overwrite, Dependency Confusion & Registry Hardening <SectionRef section="CI.9" />
+
+Artifact Repository သည် Deployment Pipeline ၏ နှလုံးသားဖြစ်သကဲ့သို့ **attacker များအတွက် အမြင့်ဆုံးတန်ဖိုးရှိသော ပစ်မှတ် (Crown Jewel)** လည်း ဖြစ်သည်။ တိုက်ခိုက်သူတစ်ဦးသည် source code repository ကို ဝင်မပြင်နိုင်သည့်တိုင် Artifact Repository သို့မဟုတ် package resolution လမ်းကြောင်းကို ထိန်းချုပ်နိုင်လိုက်သည်နှင့် Production server အားလုံးထံ backdoor binary ကို တရားဝင် pipeline မှတစ်ဆင့် အလိုအလျောက် ဖြန့်ဝေခိုင်းနိုင်သည်။
+
+<Warning title="Real-World Artifact & Supply-Chain Breach Patterns (Threat → Control)" sectionRef="CI.9">
+Production တွင် အဖြစ်အများဆုံးနှင့် အန္တရာယ်အကြီးဆုံး Artifact Repository vulnerabilities ၄ ခုမှာ —
+1. **Mutable Tag Overwrite & TOCTOU (Time-of-Check to Time-of-Use) Bypass:** <TermTooltip term="Tag Overwrite (TOCTOU)" meaningMy="Security scan သို့မဟုတ် Acceptance test အောင်မြင်ချိန် (Time-of-Check) နှင့် Production deploy လုပ်ချိန် (Time-of-Use) ကြားတွင် :latest သို့မဟုတ် :v1.4 ကဲ့သို့ mutable tag ကို malicious image အသစ်ဖြင့် အစားထိုးတိုက်ခိုက်ခြင်း" sectionRef="CI.9" /> — Trivy scan နှင့် Acceptance test သည် `app:1.4.0` ကို စစ်ဆေးအောင်မြင်ပြီး ၃ မိနစ်အကြာတွင် compromised credential တစ်ခုက `app:1.4.0` tag ကို backdoor image အသစ်ဖြင့် overwrite လုပ်လိုက်ပါက Production cluster သည် unverified malicious code ကို ဆွဲတင်မိသွားမည်။ **Control:** Registry **Tag Immutability** ဖွင့်ပါ + Stage တိုင်းတွင် `@sha256:` digest ဖြင့်သာ promote လုပ်ပါ + Deploy admission controller (Kyverno/OPA/Cosign) ဖြင့် signature & SLSA provenance ကို ပြန်စစ်ပါ။
+2. **Dependency Confusion (Alex Birsan Attack Pattern):** <TermTooltip term="Dependency Confusion" meaningMy="အဖွဲ့အစည်းအတွင်းသုံး private package အမည် (ဥပမာ corp-auth-utils) ကို တိုက်ခိုက်သူက public npm/PyPI ပေါ်တွင် version နံပါတ်ပိုမြင့် (99.0.0) ဖြင့် တင်ထားပြီး misconfigured package manager က public package ကို မှားဆွဲတင်မိစေသော supply-chain attack" sectionRef="CI.9" /> — Python တွင် `pip install --extra-index-url https://pypi.corp.internal/simple corp-auth-utils` ဟု သုံးလိုက်ပါက `pip` သည် public PyPI နှင့် private registry နှစ်ခုလုံးကို ရှာပြီး **version နံပါတ်အမြင့်ဆုံး** ကို ယူသဖြင့် attacker ၏ public `99.0.0` package ကို ဆွဲတင်၍ `setup.py` RCE ဖြစ်ပွားသည်။ npm တွင်လည်း unscoped package name ကို public registry fallback ဖွင့်ထားပါက အလားတူ ထိခိုက်သည်။ **Control:** Python တွင် `--extra-index-url` ဘယ်တော့မှ မသုံးဘဲ private proxy mirror တစ်ခုတည်းဆီ ညွှန်သော `--index-url` + `--require-hashes` သုံးပါ၊ npm တွင် scoped `@corp:registry=https://npm.corp.internal/` + `npm ci` သုံးပါ၊ public registry တွင် internal scope/namespace ကို ကြိုတင် reserve လုပ်ထားပါ။
+3. **Fail-Open Vulnerability Scanners (`|| true` / `continue-on-error: true`):** Trivy/Grype ကို pipeline ထဲ ထည့်ထားသော်လည်း "build မနီအောင်လို့" ဟုဆိုကာ `trivy image ... || true` သို့မဟုတ် `--exit-code 0` (default) ထားခြင်းသည် တံခါးသော့ခတ်ထားသယောင် ဟန်ပြထားပြီး တကယ်တမ်း ဖွင့်ထားခြင်းနှင့် အတူတူဖြစ်သည်။ **Control:** `--exit-code 1` နှင့် `set -euo pipefail` ကို အမြဲသုံး၍ fail-closed enforce လုပ်ပါ။
+4. **Human Laptop Push Access to Production Registry:** Developer များ၏ laptop မှ `docker push ghcr.io/org/api:prod` တိုက်ရိုက်လုပ်ခွင့်ပေးထားပါက Commit Stage, SAST, SBOM, နှင့် SLSA provenance အားလုံးကို တစ်ချက်တည်း ကျော်သွားနိုင်သည်။ **Control:** Registry write permission ကို CI platform ၏ short-lived **OIDC workload identity** တစ်ခုတည်းကိုသာ ပေးပြီး Staging/Production clusters များကို **read-only pull** permission သာ ပေးထားပါ။
+</Warning>
+
+#### Secure Configuration Defaults (Inline Reference)
+
+Dependency Confusion နှင့် Mutable Tag Bypass ကို ပိတ်ဆို့သော hardened configurations များ —
+
+```ini
+# .npmrc — Scoped private registry (Unscoped fallback မပေးပါ)
+@corp:registry=https://npm.corp.internal/
+//npm.corp.internal/:_authToken=${NPM_CI_TOKEN}
+always-auth=true
+ignore-scripts=true
+```
+
+```ini
+# pip.conf — Private isolated mirror တစ်ခုတည်းသာ သုံးခြင်း (NEVER --extra-index-url)
+[global]
+index-url = https://pypi.corp.internal/simple
+require-hashes = true
+only-binary = :all:
+```
+
+#### Negative Verification Tests — Security Controls တကယ်အလုပ်လုပ်ကြောင်း သက်သေပြခြင်း
+
+Security policy များသည် စာရွက်ပေါ်တွင်သာ မဟုတ်ဘဲ **မလုံခြုံသော input များကို non-zero exit ဖြင့် ချက်ချင်းငြင်းပယ်နိုင်ကြောင်း** negative tests ၃ ခုဖြင့် အတည်ပြုပြီး sandbox ကို သန့်ရှင်းပါ —
+
+```bash
+cd /var/tmp/lt_art_demo
+
+cat <<'PY' > security_policy_check.py
+import re, sys
+
+mode = sys.argv[1]
+target = sys.argv[2]
+
+if mode == "image-ref":
+    if "@sha256:" not in target or not re.search(r"@sha256:[0-9a-f]{64}$", target):
+        print(f"REJECTED_MUTABLE_REF: {target}", file=sys.stderr)
+        sys.exit(1)
+    print("OK_IMMUTABLE_DIGEST_REF")
+elif mode == "pip-cmd":
+    if "--extra-index-url" in target or "--index-url" not in target:
+        print(f"REJECTED_DEP_CONFUSION_RISK: {target}", file=sys.stderr)
+        sys.exit(1)
+    print("OK_ISOLATED_INDEX_URL")
+elif mode == "ci-step":
+    if "|| true" in target or "--exit-code 0" in target or "--exit-code 1" not in target:
+        print(f"REJECTED_FAIL_OPEN_SCANNER: {target}", file=sys.stderr)
+        sys.exit(1)
+    print("OK_FAIL_CLOSED_SCANNER")
+PY
+
+# Negative Test 1: Mutable :latest tag ကို block ကြောင်း အတည်ပြုခြင်း
+python3 security_policy_check.py image-ref "ghcr.io/org/orders-api:latest" 2>&1 || echo "NEG_TAG_BLOCKED=1"
+
+# Negative Test 2: --extra-index-url (Dependency Confusion) ကို block ကြောင်း အတည်ပြုခြင်း
+python3 security_policy_check.py pip-cmd "pip install --extra-index-url https://pypi.corp.internal/simple corp-auth" 2>&1 || echo "NEG_DEP_CONFUSION_BLOCKED=1"
+
+# Negative Test 3: Fail-open Trivy step (|| true) ကို block ကြောင်း အတည်ပြုခြင်း
+python3 security_policy_check.py ci-step "trivy image --severity CRITICAL app@sha256:abc || true" 2>&1 || echo "NEG_FAIL_OPEN_BLOCKED=1"
+
+# Sandbox သန့်ရှင်းခြင်း
+rm -rf /var/tmp/lt_art_demo
+```
+
+မျှော်မှန်း output —
+
+```text
+REJECTED_MUTABLE_REF: ghcr.io/org/orders-api:latest
+NEG_TAG_BLOCKED=1
+REJECTED_DEP_CONFUSION_RISK: pip install --extra-index-url https://pypi.corp.internal/simple corp-auth
+NEG_DEP_CONFUSION_BLOCKED=1
+REJECTED_FAIL_OPEN_SCANNER: trivy image --severity CRITICAL app@sha256:abc || true
+NEG_FAIL_OPEN_BLOCKED=1
+```
+
+---
+
+### CI.9.7 What to Keep: Transitioning from Commit Cycle to Acceptance Cycle <SectionRef section="CI.9" />
+
+Dave Farley ၏ Chapter 9 (*Next Steps*) တွင် ဖော်ပြထားသည့်အတိုင်း Artifact Repository သည် Deployment Pipeline အတွင်း အရေးကြီးဆုံး အချိုးအကွေ့တစ်ခုဖြစ်သည်။ Commit Cycle သည် "developer များ ရည်ရွယ်ထားသည့်အတိုင်း code အလုပ်လုပ်သလား" ဟူသော technical focus ဖြင့် **ခန့်မှန်းခြေ 80% ယုံကြည်စိတ်ချမှု (confidence)** ကို ရယူပြီး deployable Release Candidate တစ်ခုကို Artifact Repository ထဲသို့ အပ်နှံပေးလိုက်သည်။ ထိုနေရာမှစ၍ နောက်ပိုင်း stage များအားလုံးသည် source code ကို မစစ်တော့ဘဲ **Artifact Repository ထဲမှ ထုတ်ယူ deploy လုပ်ထားသော Release Candidate ကို external user ၏ အမြင်မှ** စစ်ဆေးအတည်ပြုသည့် **Acceptance Cycle** သို့ ကူးပြောင်းသွားသည်။
+
+ဤအခန်းပြီးဆုံးချိန်တွင် စွဲမြဲစွာ မှတ်သားထားရမည့် အဓိကအချက် ၅ ချက်မှာ —
+
+1. **Artifact Repository သည် Pipeline ၏ Version of Truth ဖြစ်သည်:** Release Candidate ကို Commit Stage တွင် တစ်ကြိမ်တည်း တည်ဆောက်ပြီး environment-specific config ကို ခွဲထုတ်ထားပါ။ Staging နှင့် Production အတွက် target-specific rebuild ဘယ်တော့မှ မလုပ်ပါနှင့်။
+2. **Mutable Tags အစား Immutable `@sha256:` Digest ဖြင့်သာ Promote လုပ်ပါ:** `:latest` သို့မဟုတ် `:v1.4` သည် ပြောင်းလဲနိုင်သော sticky note သာဖြစ်၍ TOCTOU tag-overwrite attack ခံရနိုင်သည်။ Registry Tag Immutability ဖွင့်ပြီး stage တိုင်းတွင် exact `@sha256:` digest ကိုသာ လက်ဆင့်ကမ်းပါ။
+3. **Monotonic Sequence ID + Safe Retention Policy:** RC တိုင်းအတွက် monotonic sequence number (`rc-1042`) ကို primary key အဖြစ်သုံးပြီး semantic version (`v2.4.0`) ကို display label အဖြစ်သာ ထားပါ။ Failed/superseded non-prod binaries များကို အချိန်မှန် purge လုပ်နိုင်သော်လည်း **metadata/history နှင့် Production ရောက်ဖူးသော RC အားလုံးကို ထာဝရထိန်းသိမ်းပါ**။
+4. **SBOM + Fail-Closed CVE Gate + SLSA 1.2 Provenance:** Build တိုင်းတွင် Syft ဖြင့် CycloneDX/SPDX SBOM ထုတ်ပြီး `trivy image --exit-code 1` (fail-closed, zero `|| true`) ဖြင့် gate ပိတ်ကာ stored production SBOM များကို နေ့စဉ် rescan လုပ်ပါ။ SLSA 1.2 (Build Track + Source Track) အရ `https://slsa.dev/provenance/v1` attestation ကို hosted CI platform က keyless OIDC ဖြင့် sign လုပ်ပြီး deploy-time တွင် `cosign verify-attestation` / `gh attestation verify` ဖြင့် စစ်ဆေးပါ။
+5. **Supply-Chain Defense-in-Depth:** Dependency confusion ကာကွယ်ရန် `--extra-index-url` နှင့် unscoped public fallback ကို ပိတ်ပင်ပြီး isolated `--index-url` / scoped `@corp:registry` + lockfile hashes သုံးပါ။ Registry push access ကို CI OIDC identity တစ်ခုတည်းသို့သာ ကန့်သတ်ပါ။
+
+Release Candidate များကို လုံခြုံစွာ သိမ်းဆည်း၊ sign လုပ်ပြီး အတည်ပြုနိုင်ပြီဖြစ်သောကြောင့် နောက်တစ်ခန်းဖြစ်သည့် **CI.10 (The Acceptance Stage)** တွင် ဤ immutable Release Candidate ကို production-like ephemeral environment ထဲ deploy လုပ်၍ Executable Specifications များဖြင့် external user အမြင်မှ မည်သို့စစ်ဆေးမည်ကို ဆက်လက်လေ့လာသွားမည်ဖြစ်သည်။

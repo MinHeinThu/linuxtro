@@ -1,0 +1,281 @@
+[
+  {
+    "id": "LC.9A",
+    "titleMy": "Part 1 (Hands-On Build): Immutable Artifact Repository, SBOM, SLSA 1.2 Provenance & Fail-Closed Security Gate",
+    "kind": "guided-build",
+    "scenarioMy": "Dave Farley ၏ Chapter 9 အခြေခံအစိတ်အပိုင်း ၄ ခု (Allocated Folder, Scripts, Directory Protocol, Index File) နှင့် 2026 Supply-Chain Security စံနှုန်းများကို ပေါင်းစပ်၍ Production-grade Immutable Artifact Repository တစ်ခုကို `/var/tmp/lt_cicd_m09_build` တွင် အဆင့် ၄ ဆင့်ဖြင့် သုညမှစ၍ တည်ဆောက်ပါမည် — (1) Environment-agnostic RC blobs (`0444`) နှင့် monotonic Sequence ID index, (2) CycloneDX 1.5 SBOM + SLSA 1.2 (`https://slsa.dev/provenance/v1`) signed attestation + `@sha256:` promotion, (3) Safe retention purge (Production RCs နှင့် metadata အားလုံး ထိန်းသိမ်းခြင်း), နှင့် (4) Fail-closed security admission gate + negative verification tests ၄ ခု။",
+    "sectionRefs": [
+      "CI.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.9A.1",
+        "titleMy": "Step 1: Immutable Content-Addressable Artifact Repository နှင့် Environment-Agnostic Release Candidates (`rc-1`, `rc-2`) တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m09_build && mkdir -p /var/tmp/lt_cicd_m09_build/{blobs,metadata,scripts,src}",
+        "command": "cd /var/tmp/lt_cicd_m09_build && cat <<'PY' > src/app.py\nimport os\ndef handler():\n    return {'service': 'orders-api', 'env': os.environ.get('APP_ENV', 'unset')}\nPY\ncat <<'PY' > scripts/publish_rc.py\nimport datetime, hashlib, json, os, shutil, sys, tarfile\n\nrc_id = int(sys.argv[1])\ndisplay_ver = sys.argv[2]\ngit_sha = sys.argv[3]\nstatus = sys.argv[4]\nbuild_note = sys.argv[5]\n\ntmp_tar = f'metadata/tmp_rc_{rc_id}.tar'\nwith open('src/BUILD_ID', 'w') as f:\n    f.write(f'rc={rc_id} note={build_note}\\n')\nwith tarfile.open(tmp_tar, 'w') as tf:\n    tf.add('src/app.py', arcname='app.py')\n    tf.add('src/BUILD_ID', arcname='BUILD_ID')\n\ndigest = hashlib.sha256(open(tmp_tar, 'rb').read()).hexdigest()\nblob_path = f'blobs/sha256_{digest}.tar'\nif not os.path.exists(blob_path):\n    shutil.move(tmp_tar, blob_path)\n    os.chmod(blob_path, 0o444)\nelse:\n    os.remove(tmp_tar)\n\nidx_path = 'metadata/index.json'\nidx = json.load(open(idx_path)) if os.path.exists(idx_path) else {'records': []}\nidx['records'].append({\n    'rc_id': rc_id,\n    'display_version': display_ver,\n    'git_sha': git_sha,\n    'digest': f'sha256:{digest}',\n    'blob_path': blob_path,\n    'status': status,\n    'blob_retained': True,\n    'created_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),\n})\nwith open(idx_path, 'w') as f:\n    json.dump(idx, f, indent=2)\nprint(f'PUBLISHED rc_id={rc_id} digest=sha256:{digest[:16]} status={status}')\nPY\npython3 scripts/publish_rc.py 1 '1.0.0-rc' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'superseded' 'initial-build'\npython3 scripts/publish_rc.py 2 '1.0.0' 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'commit-passed' 'release-build'\npython3 - <<'PY'\nimport json, os, stat\nidx = json.load(open('metadata/index.json'))\nassert [r['rc_id'] for r in idx['records']] == [1, 2]\nfor r in idx['records']:\n    assert stat.S_IMODE(os.stat(r['blob_path']).st_mode) == 0o444\n    assert r['digest'].startswith('sha256:') and len(r['digest']) == 71\nassert 'APP_ENV=prod' not in open('src/app.py').read()\nprint('STEP1_IMMUTABLE_REPO_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Environment-agnostic RC tarballs နှစ်ခု (`rc-1`, `rc-2`) ကို SHA-256 digest အမည်ဖြင့် read-only (`0444`) သိမ်းပြီး monotonic sequence index ထဲ မှတ်တမ်းတင်နိုင်ပါက `STEP1_IMMUTABLE_REPO_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP1_IMMUTABLE_REPO_OK",
+            "hintMy": "rc-1 နှင့် rc-2 ကို 0444 read-only SHA-256 blobs အဖြစ် သိမ်းပြီး metadata/index.json တွင် မှတ်တမ်းတင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP1_IMMUTABLE_REPO_OK",
+          "failHintMy": "blobs/sha256_<digest>.tar ဖိုင်များ mode 0444 ဖြစ်ပြီး metadata/index.json ထဲ rc_id [1, 2] ပါဝင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Dave Farley ၏ 4-element Artifact Repository (allocated blobs folder, publish script, content-addressable naming protocol, monotonic index.json) အောင်မြင်စွာ တည်ဆောက်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.artifact.build-repo",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m09_build` ရှိ `blobs/`, `metadata/index.json`, နှင့် `scripts/publish_rc.py` ကို Step 2 (SBOM + SLSA 1.2 Provenance + `@sha256:` Promotion) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.9A.2",
+        "titleMy": "Step 2: CycloneDX 1.5 SBOM, SLSA 1.2 Provenance Attestation (`https://slsa.dev/provenance/v1`) နှင့် `@sha256:` Digest Promotion ပြုလုပ်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m09_build && cat <<'PY' > scripts/attest_and_promote.py\nimport hashlib, hmac, json, sys\n\nPLATFORM_KEY = b'ci-hosted-builder-signing-key-v1'\nidx = json.load(open('metadata/index.json'))\nrec = next(r for r in idx['records'] if r['rc_id'] == 2)\nblob_sha = hashlib.sha256(open(rec['blob_path'], 'rb').read()).hexdigest()\nassert rec['digest'] == f'sha256:{blob_sha}'\n\nsbom = {\n    'bomFormat': 'CycloneDX',\n    'specVersion': '1.5',\n    'metadata': {'component': {'name': 'orders-api', 'version': rec['display_version'], 'hashes': [{'alg': 'SHA-256', 'content': blob_sha}]}},\n    'components': [\n        {'name': 'urllib3', 'version': '2.2.3', 'purl': 'pkg:pypi/urllib3@2.2.3'},\n        {'name': 'openssl', 'version': '3.0.15', 'purl': 'pkg:apk/alpine/openssl@3.0.15'}\n    ]\n}\njson.dump(sbom, open('metadata/rc-2.sbom.cdx.json', 'w'), indent=2)\n\nstatement = {\n    '_type': 'https://in-toto.io/Statement/v1',\n    'subject': [{'name': 'orders-api.tar', 'digest': {'sha256': blob_sha}}],\n    'predicateType': 'https://slsa.dev/provenance/v1',\n    'predicate': {\n        'buildDefinition': {\n            'buildType': 'https://actions.github.io/buildtypes/workflow/v1',\n            'externalParameters': {\n                'workflow': {\n                    'repository': 'https://github.com/my-org/orders-api',\n                    'path': '.github/workflows/release.yml',\n                    'ref': 'refs/heads/main'\n                }\n            },\n            'resolvedDependencies': [\n                {'uri': 'git+https://github.com/my-org/orders-api@refs/heads/main', 'digest': {'gitCommit': rec['git_sha']}}\n            ]\n        },\n        'runDetails': {\n            'builder': {'id': 'https://github.com/actions/runner/github-hosted'}\n        }\n    }\n}\npayload = json.dumps(statement, sort_keys=True).encode()\nsig = hmac.new(PLATFORM_KEY, payload, hashlib.sha256).hexdigest()\njson.dump({'payload': statement, 'signature_hmac_sha256': sig}, open('metadata/rc-2.slsa.json', 'w'), indent=2)\n\nrec['status'] = 'production'\njson.dump(idx, open('metadata/index.json', 'w'), indent=2)\npromo = {\n    'environment': 'production',\n    'rc_id': 2,\n    'image_ref': f'ghcr.io/my-org/orders-api@sha256:{blob_sha}',\n    'sbom_path': 'metadata/rc-2.sbom.cdx.json',\n    'provenance_path': 'metadata/rc-2.slsa.json'\n}\njson.dump(promo, open('metadata/production-promotion.json', 'w'), indent=2)\nprint(f'PROMOTED_DIGEST={promo[\"image_ref\"]}')\nPY\npython3 scripts/attest_and_promote.py\npython3 - <<'PY'\nimport json\npromo = json.load(open('metadata/production-promotion.json'))\nslsa = json.load(open('metadata/rc-2.slsa.json'))\nsbom = json.load(open('metadata/rc-2.sbom.cdx.json'))\nassert '@sha256:' in promo['image_ref'] and not promo['image_ref'].endswith(':latest')\nassert sbom['bomFormat'] == 'CycloneDX' and len(sbom['components']) == 2\nassert slsa['payload']['predicateType'] == 'https://slsa.dev/provenance/v1'\nassert slsa['payload']['predicate']['runDetails']['builder']['id'] == 'https://github.com/actions/runner/github-hosted'\nprint('STEP2_SBOM_SLSA_PROMOTE_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`rc-2` အတွက် CycloneDX 1.5 SBOM နှင့် `https://slsa.dev/provenance/v1` signed attestation ထုတ်ပြီး `@sha256:` digest ဖြင့် production သို့ promote လုပ်ပါက `STEP2_SBOM_SLSA_PROMOTE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP2_SBOM_SLSA_PROMOTE_OK",
+            "hintMy": "rc-2 အတွက် CycloneDX SBOM, SLSA v1 provenance, နှင့် @sha256: production-promotion.json ကို ဖန်တီးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP2_SBOM_SLSA_PROMOTE_OK",
+          "failHintMy": "production-promotion.json တွင် @sha256: digest ပါပြီး rc-2.slsa.json တွင် https://slsa.dev/provenance/v1 ပါကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — `rc-2` ကို CycloneDX 1.5 SBOM, SLSA 1.2 Build Provenance attestation နှင့် exact `@sha256:` digest promotion ledger တို့ဖြင့် Production သို့ ချိတ်ဆက်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.artifact.sbom-slsa",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`rc-2` (`production`), SBOM, နှင့် SLSA provenance ဖိုင်များကို Step 3 (Storage Management & Safe Retention Purge) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.9A.3",
+        "titleMy": "Step 3: RC အသစ်များ (`rc-3`..`rc-5`) ထပ်ထည့်၍ Safe Retention Purge Run ပါ (Production RCs နှင့် Metadata အားလုံး ထိန်းသိမ်း)",
+        "command": "cd /var/tmp/lt_cicd_m09_build && python3 scripts/publish_rc.py 3 '1.1.0-rc' 'cccccccccccccccccccccccccccccccccccccccc' 'failed' 'unit-fail'\npython3 scripts/publish_rc.py 4 '1.1.0' 'dddddddddddddddddddddddddddddddddddddddd' 'production' 'hotfix-prod'\npython3 scripts/publish_rc.py 5 '1.2.0-rc' 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee' 'candidate' 'newest-rc'\ncat <<'PY' > scripts/purge_repo.py\nimport json, os\n\nidx = json.load(open('metadata/index.json'))\nrecords = idx['records']\nmax_rc = max(r['rc_id'] for r in records)\npurged, kept = [], []\nfor r in records:\n    if r['status'] == 'production' or r['rc_id'] == max_rc:\n        r['blob_retained'] = True\n        kept.append(r['rc_id'])\n    else:\n        if os.path.exists(r['blob_path']):\n            os.chmod(r['blob_path'], 0o644)\n            os.remove(r['blob_path'])\n        r['blob_retained'] = False\n        purged.append(r['rc_id'])\njson.dump(idx, open('metadata/index.json', 'w'), indent=2)\nprint(f'KEPT={kept} PURGED={purged} TOTAL_METADATA={len(records)}')\nPY\npython3 scripts/purge_repo.py\npython3 - <<'PY'\nimport json, os\nidx = json.load(open('metadata/index.json'))\nassert len(idx['records']) == 5, 'All metadata history must be preserved'\nby_id = {r['rc_id']: r for r in idx['records']}\nfor keep_id in (2, 4, 5):\n    assert by_id[keep_id]['blob_retained'] is True and os.path.exists(by_id[keep_id]['blob_path'])\nfor del_id in (1, 3):\n    assert by_id[del_id]['blob_retained'] is False and not os.path.exists(by_id[del_id]['blob_path'])\nprint('STEP3_RETENTION_PURGE_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Retention purge script သည် failed/superseded non-prod blobs (`rc-1`, `rc-3`) ကိုသာ ဖျက်ပြီး Production RCs (`rc-2`, `rc-4`), အသစ်ဆုံး candidate (`rc-5`), နှင့် metadata record ၅ ခုလုံးကို ထိန်းသိမ်းထားမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "KEPT=[2, 4, 5] PURGED=[1, 3] TOTAL_METADATA=5",
+            "hintMy": "Production RCs (2, 4) နှင့် latest candidate (5) ကို ထိန်းသိမ်းပြီး non-prod (1, 3) ကိုသာ purge လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP3_RETENTION_PURGE_OK",
+            "hintMy": "Metadata 5 ခုလုံး ကျန်ရှိပြီး retained blobs များ disk ပေါ် ရှိနေကြောင်း စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:KEPT=[2, 4, 5] PURGED=[1, 3] TOTAL_METADATA=5;contains:STEP3_RETENTION_PURGE_OK",
+          "failHintMy": "rc-2 နှင့် rc-4 (production) နှင့် rc-5 (latest) ၏ blobs မပျက်စီးဘဲ rc-1, rc-3 blobs သာ ပျက်သွားကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Dave Farley ၏ Storage Management မူအတိုင်း superseded/failed non-prod binaries များကို purge လုပ်ပြီး Production RCs နှင့် metadata history အားလုံးကို ဘေးကင်းစွာ ထိန်းသိမ်းပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.artifact.retention-purge",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Retained `rc-2` blob, `rc-2.sbom.cdx.json`, `rc-2.slsa.json`, နှင့် `production-promotion.json` ကို Step 4 (Security Hardening Admission Gate & Negative Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.9A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Fail-Closed Admission Gate (Digest + SLSA + CVE + Dependency Confusion) နှင့် Negative Verification Tests ၄ ခု စမ်းသပ်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m09_build && cat <<'PY' > scripts/admission_gate.py\nimport hashlib, hmac, json, re, sys\n\nPLATFORM_KEY = b'ci-hosted-builder-signing-key-v1'\nTRUSTED_BUILDER = 'https://github.com/actions/runner/github-hosted'\nADVISORIES = {'pkg:apk/alpine/openssl@3.0.7': {'cve': 'CVE-2023-0286', 'severity': 'CRITICAL'}}\n\ndef verify_release(image_ref, blob_path, sbom_path, slsa_path, pip_conf_text):\n    m = re.search(r'@sha256:([0-9a-f]{64})$', image_ref)\n    if not m:\n        raise ValueError(f'Mutable or invalid image ref: {image_ref}')\n    expected_sha = m.group(1)\n    actual_sha = hashlib.sha256(open(blob_path, 'rb').read()).hexdigest()\n    if actual_sha != expected_sha:\n        raise ValueError('Blob SHA-256 digest mismatch (tampered artifact)')\n    env = json.load(open(slsa_path))\n    payload = json.dumps(env['payload'], sort_keys=True).encode()\n    expected_sig = hmac.new(PLATFORM_KEY, payload, hashlib.sha256).hexdigest()\n    if not hmac.compare_digest(env.get('signature_hmac_sha256', ''), expected_sig):\n        raise ValueError('Invalid SLSA attestation signature')\n    st = env['payload']\n    if st.get('predicateType') != 'https://slsa.dev/provenance/v1':\n        raise ValueError('Invalid SLSA predicateType')\n    if st['subject'][0]['digest']['sha256'] != actual_sha:\n        raise ValueError('SLSA subject digest mismatch')\n    if st['predicate']['runDetails']['builder']['id'] != TRUSTED_BUILDER:\n        raise ValueError('Untrusted builder.id')\n    sbom = json.load(open(sbom_path))\n    for comp in sbom.get('components', []):\n        adv = ADVISORIES.get(comp.get('purl'))\n        if adv and adv['severity'] in ('HIGH', 'CRITICAL'):\n            raise ValueError(f'Fail-closed CVE block: {adv[\"cve\"]} ({adv[\"severity\"]})')\n    if 'extra-index-url' in pip_conf_text or 'index-url' not in pip_conf_text:\n        raise ValueError('Dependency confusion risk: must use isolated index-url without extra-index-url')\n    return True\n\nif __name__ == '__main__':\n    promo = json.load(open('metadata/production-promotion.json'))\n    idx = json.load(open('metadata/index.json'))\n    rec2 = next(r for r in idx['records'] if r['rc_id'] == 2)\n    safe_pip = '[global]\\nindex-url = https://pypi.corp.internal/simple\\nrequire-hashes = true\\n'\n    assert verify_release(promo['image_ref'], rec2['blob_path'], promo['sbom_path'], promo['provenance_path'], safe_pip)\n    print('POSITIVE_ADMISSION_PASS=1')\n    try:\n        verify_release('ghcr.io/my-org/orders-api:latest', rec2['blob_path'], promo['sbom_path'], promo['provenance_path'], safe_pip)\n    except ValueError:\n        print('NEG_MUTABLE_TAG_BLOCKED=1')\n    open('metadata/tampered.tar', 'wb').write(open(rec2['blob_path'], 'rb').read() + b'X')\n    try:\n        verify_release(promo['image_ref'], 'metadata/tampered.tar', promo['sbom_path'], promo['provenance_path'], safe_pip)\n    except ValueError:\n        print('NEG_TAMPERED_BLOB_BLOCKED=1')\n    bad_sbom = {'bomFormat': 'CycloneDX', 'specVersion': '1.5', 'components': [{'name': 'openssl', 'version': '3.0.7', 'purl': 'pkg:apk/alpine/openssl@3.0.7'}]}\n    json.dump(bad_sbom, open('metadata/bad.sbom.json', 'w'))\n    try:\n        verify_release(promo['image_ref'], rec2['blob_path'], 'metadata/bad.sbom.json', promo['provenance_path'], safe_pip)\n    except ValueError:\n        print('NEG_CRITICAL_CVE_BLOCKED=1')\n    try:\n        verify_release(promo['image_ref'], rec2['blob_path'], promo['sbom_path'], promo['provenance_path'], '[global]\\nextra-index-url = https://pypi.corp.internal/simple\\n')\n    except ValueError:\n        print('NEG_DEP_CONFUSION_BLOCKED=1')\n    print('STEP4_SECURITY_GATE_OK')\nPY\npython3 scripts/admission_gate.py",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Clean `@sha256:` release သည် pass ဖြစ်ပြီး mutable `:latest` tag, 1-byte tampered blob, CRITICAL CVE SBOM, နှင့် `--extra-index-url` dependency confusion ၄ ခုလုံး fail-closed block ဖြစ်၍ `STEP4_SECURITY_GATE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG_MUTABLE_TAG_BLOCKED=1",
+            "hintMy": "Mutable :latest tag ကို admission_gate.py က reject လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_TAMPERED_BLOB_BLOCKED=1",
+            "hintMy": "1-byte tampered blob ကို SHA-256 mismatch ဖြင့် reject လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_CRITICAL_CVE_BLOCKED=1",
+            "hintMy": "CRITICAL CVE ပါသော SBOM ကို fail-closed reject လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_DEP_CONFUSION_BLOCKED=1",
+            "hintMy": "extra-index-url config ကို dependency confusion policy က reject လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_SECURITY_GATE_OK",
+            "hintMy": "Positive check နှင့် negative checks ၄ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEG_MUTABLE_TAG_BLOCKED=1;contains:NEG_TAMPERED_BLOB_BLOCKED=1;contains:NEG_CRITICAL_CVE_BLOCKED=1;contains:NEG_DEP_CONFUSION_BLOCKED=1;contains:STEP4_SECURITY_GATE_OK",
+          "failHintMy": "admission_gate.py တွင် digest, SLSA provenance, CVE, နှင့် dependency confusion checks အားလုံး မှန်ကန်စွာ fail-closed ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Artifact admission gate သည် valid `@sha256:` + SLSA v1 release ကို ခွင့်ပြုပြီး supply-chain threat ၄ မျိုးလုံးကို fail-closed block ကြောင်း negative tests ဖြင့် သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.artifact.security-gate",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m09_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.9B",
+    "titleMy": "Part 2 (Incident Ticket #1): Mutable `:latest` Tag Drift, Broken Retention Purge & Target-Specific Rebuild Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Staging တွင် အောင်မြင်ခဲ့သော Release Candidate ကို Production သို့ တင်ရာတွင် config drift ဖြစ်ပြီး rollback လုပ်မည်ဆိုရာ Production RC အဟောင်းများပါ ပျောက်နေသည်။ `/var/tmp/lt_cicd_m09_inc1` တွင် ချို့ယွင်းချက် ၃ ခု ရှိနေသည် — (1) `deploy/manifest.json` သည် mutable `:latest` tag (`ghcr.io/org/orders-api:latest`) ကို ညွှန်ထားပြီး `scripts/build.sh` က `APP_ENV=prod` ကို binary artifact ထဲ hard-code လုပ်၍ target-specific build ထုတ်နေခြင်း၊ (2) Stored blob ဖိုင်များသည် mode `0666` (world-writable) ဖြစ်နေ၍ silent overwrite ခံရနိုင်ခြင်း၊ (3) `scripts/purge.py` သည် `rc_id < max_rc` ဖြစ်သမျှ RC အားလုံး (Production RCs `rc-1` နှင့် metadata records များပါ) ကို ဖျက်ပစ်မည့် ချို့ယွင်းချက် ရှိနေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်၍ `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.9B.1",
+        "titleMy": "Multi-Fault Incident Fix: `@sha256:` digest pin + env-agnostic build, `0444` immutable blobs, နှင့် safe retention purge ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m09_inc1 && mkdir -p /var/tmp/lt_cicd_m09_inc1/{blobs,deploy,metadata,scripts} && cd /var/tmp/lt_cicd_m09_inc1 && printf 'rc-1-prod-payload' > blobs/rc-1.tar && printf 'rc-2-failed-payload' > blobs/rc-2.tar && printf 'rc-3-candidate-payload' > blobs/rc-3.tar && chmod 666 blobs/rc-*.tar && python3 - <<'PY'\nimport hashlib, json\nrecs = []\nfor rid, ver, st in [(1, '1.0.0', 'production'), (2, '1.1.0-rc', 'failed'), (3, '1.1.0', 'candidate')]:\n    p = f'blobs/rc-{rid}.tar'\n    d = hashlib.sha256(open(p, 'rb').read()).hexdigest()\n    recs.append({'rc_id': rid, 'display_version': ver, 'status': st, 'digest': f'sha256:{d}', 'blob_path': p, 'blob_retained': True})\njson.dump({'records': recs}, open('metadata/index.json', 'w'), indent=2)\njson.dump({'environment': 'production', 'image': 'ghcr.io/org/orders-api:latest'}, open('deploy/manifest.json', 'w'), indent=2)\nPY\ncat <<'SH' > scripts/build.sh\n#!/usr/bin/env bash\n# FAULT 1b: target-specific rebuild with hardcoded prod config baked into artifact!\necho \"APP_ENV=prod\" > metadata/baked_config.env\nSH\nchmod +x scripts/build.sh\ncat <<'PY' > scripts/purge.py\nimport json, os\n# FAULT 3: deletes ALL older blobs including production RCs AND deletes metadata!\nidx = json.load(open('metadata/index.json'))\nmax_rc = max(r['rc_id'] for r in idx['records'])\nkept = []\nfor r in idx['records']:\n    if r['rc_id'] == max_rc:\n        kept.append(r)\n    else:\n        if os.path.exists(r['blob_path']):\n            os.remove(r['blob_path'])\njson.dump({'records': kept}, open('metadata/index.json', 'w'), indent=2)\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m09_inc1\nchmod 0444 blobs/rc-*.tar\ncat <<'SH' > scripts/build.sh\n#!/usr/bin/env bash\nset -euo pipefail\n# Environment-agnostic build: inject APP_ENV at runtime, never bake into artifact\necho 'ENV_AGNOSTIC_BUILD_READY'\nSH\nchmod +x scripts/build.sh\npython3 - <<'PY'\nimport json\nidx = json.load(open('metadata/index.json'))\nrc3 = next(r for r in idx['records'] if r['rc_id'] == 3)\njson.dump({'environment': 'production', 'rc_id': 3, 'image': f'ghcr.io/org/orders-api@{rc3[\"digest\"]}'}, open('deploy/manifest.json', 'w'), indent=2)\nPY\ncat <<'PY' > scripts/purge.py\nimport json, os\n\nidx = json.load(open('metadata/index.json'))\nrecords = idx['records']\nmax_rc = max(r['rc_id'] for r in records)\nfor r in records:\n    if r['status'] == 'production' or r['rc_id'] == max_rc:\n        r['blob_retained'] = True\n    else:\n        if os.path.exists(r['blob_path']):\n            os.chmod(r['blob_path'], 0o644)\n            os.remove(r['blob_path'])\n        r['blob_retained'] = False\njson.dump(idx, open('metadata/index.json', 'w'), indent=2)\nPY\npython3 scripts/purge.py\npython3 - <<'PY'\nimport hashlib, json, os, stat\nbase = '/var/tmp/lt_cicd_m09_inc1'\nidx = json.load(open(f'{base}/metadata/index.json'))\nassert len(idx['records']) == 3, 'All metadata records must be preserved'\nby_id = {r['rc_id']: r for r in idx['records']}\nassert by_id[1]['blob_retained'] is True and os.path.exists(f'{base}/' + by_id[1]['blob_path'])\nassert by_id[3]['blob_retained'] is True and os.path.exists(f'{base}/' + by_id[3]['blob_path'])\nassert by_id[2]['blob_retained'] is False and not os.path.exists(f'{base}/' + by_id[2]['blob_path'])\nfor keep_id in (1, 3):\n    p = f'{base}/' + by_id[keep_id]['blob_path']\n    assert stat.S_IMODE(os.stat(p).st_mode) == 0o444, 'Retained blobs must be immutable 0444'\nman = json.load(open(f'{base}/deploy/manifest.json'))\nassert man['image'] == 'ghcr.io/org/orders-api@' + by_id[3]['digest']\nassert ':latest' not in man['image']\nbsh = open(f'{base}/scripts/build.sh').read()\nassert 'APP_ENV=prod' not in bsh and 'set -euo pipefail' in bsh\nprint('INC1_REPO_INTEGRITY_OK')\nPY",
+        "verifyCommand": "set -euo pipefail\npython3 - <<'PY'\nimport json, os, shutil, stat, subprocess, tempfile\nbase = '/var/tmp/lt_cicd_m09_inc1'\nidx = json.load(open(f'{base}/metadata/index.json'))\nassert len(idx['records']) == 3, 'All metadata records must be preserved'\nby_id = {r['rc_id']: r for r in idx['records']}\nassert by_id[1]['blob_retained'] is True and os.path.exists(f'{base}/' + by_id[1]['blob_path'])\nassert by_id[3]['blob_retained'] is True and os.path.exists(f'{base}/' + by_id[3]['blob_path'])\nassert by_id[2]['blob_retained'] is False and not os.path.exists(f'{base}/' + by_id[2]['blob_path'])\nfor keep_id in (1, 3):\n    p = f'{base}/' + by_id[keep_id]['blob_path']\n    assert stat.S_IMODE(os.stat(p).st_mode) == 0o444, 'Retained blobs must be immutable 0444'\nman = json.load(open(f'{base}/deploy/manifest.json'))\nassert man['image'] == 'ghcr.io/org/orders-api@' + by_id[3]['digest']\nassert ':latest' not in man['image']\nbsh = open(f'{base}/scripts/build.sh').read()\nassert 'APP_ENV=prod' not in bsh and 'set -euo pipefail' in bsh\nwith tempfile.TemporaryDirectory() as td:\n    sim = os.path.join(td, 'repo')\n    shutil.copytree(base, sim)\n    open(f'{sim}/blobs/rc-2.tar', 'wb').write(b'rc-2-failed-payload')\n    sim_idx = json.load(open(f'{sim}/metadata/index.json'))\n    for r in sim_idx['records']:\n        r['blob_retained'] = True\n    json.dump(sim_idx, open(f'{sim}/metadata/index.json', 'w'))\n    subprocess.run(['python3', 'scripts/purge.py'], cwd=sim, check=True)\n    after = json.load(open(f'{sim}/metadata/index.json'))\n    assert len(after['records']) == 3\n    ab = {r['rc_id']: r for r in after['records']}\n    assert ab[1]['blob_retained'] and os.path.exists(f'{sim}/' + ab[1]['blob_path'])\n    assert ab[3]['blob_retained'] and os.path.exists(f'{sim}/' + ab[3]['blob_path'])\n    assert not ab[2]['blob_retained'] and not os.path.exists(f'{sim}/' + ab[2]['blob_path'])\nprint('INC1_REPO_INTEGRITY_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`deploy/manifest.json` ကို `rc-3` ၏ exact `@sha256:` digest ဖြင့် pin လုပ်ပြီး `build.sh` မှ hardcoded `APP_ENV=prod` ကိုဖယ်ကာ blobs ကို `0444` ပြောင်း၍ `purge.py` က `rc-1` (production) + `rc-3` (latest) + metadata ၃ ခုလုံး ထိန်းသိမ်းထားမှသာ `INC1_REPO_INTEGRITY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_REPO_INTEGRITY_OK",
+            "hintMy": "Fault ၃ ခုလုံး (@sha256: manifest + env-agnostic build.sh, 0444 blobs, safe purge.py retaining production RCs & metadata) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_REPO_INTEGRITY_OK",
+          "failHintMy": "manifest.json တွင် rc-3 ၏ @sha256: digest ပါကြောင်း၊ build.sh တွင် APP_ENV=prod မပါဘဲ set -euo pipefail ပါကြောင်း၊ retained blobs 0444 ဖြစ်ပြီး purge.py က rc-1/rc-3 နှင့် metadata 3 ခုလုံး မဖျက်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးပြီ။ Mutable `:latest` tag drift, target-specific config baking, writable `0666` blobs နှင့် production-destroying purge script အားလုံး ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.artifact.inc1-integrity",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m09_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.9C",
+    "titleMy": "Part 2 (Incident Ticket #2): Dependency Confusion, Fail-Open Trivy Gate & Tampered SLSA 1.2 Provenance Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Supply-Chain Audit): Security team က release pipeline sandbox `/var/tmp/lt_cicd_m09_inc2` တွင် critical vulnerabilities ၃ ခု တွေ့ရှိ၍ release ကို freeze လုပ်လိုက်သည် — (1) `pip.conf` တွင် `extra-index-url` သုံးထားပြီး `.npmrc` တွင် unscoped public fallback ဖြစ်နေခြင်း (Dependency Confusion vector)၊ (2) `.github/workflows/release.yml` တွင် `trivy image --severity HIGH,CRITICAL app:latest || true` ဖြင့် fail-open ဖြစ်နေပြီး `--exit-code 1` နှင့် `@sha256:` digest မပါဝင်ခြင်း၊ (3) `metadata/rc-10.slsa.json` သည် dev laptop builder (`https://dev-laptop.local/manual`) နှင့် tampered digest ဖြစ်နေပြီး `scripts/verify_release.py` က `return True` ဖြင့် signature/digest/builder စစ်ဆေးမှုကို ကျော်ထားခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်၍ `verifyCommand` ဖြင့် (negative tests အပါအဝင်) အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.9C.1",
+        "titleMy": "Multi-Fault Security Fix: Isolated `pip.conf`/scoped `.npmrc`, Fail-Closed Trivy workflow, နှင့် Signed SLSA 1.2 Verifier ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m09_inc2 && mkdir -p /var/tmp/lt_cicd_m09_inc2/{.github/workflows,blobs,metadata,scripts} && cd /var/tmp/lt_cicd_m09_inc2 && printf 'verified-rc-10-binary' > blobs/rc-10.tar && chmod 0444 blobs/rc-10.tar && cat <<'INI' > pip.conf\n[global]\n# FAULT 1a: extra-index-url falls back to public PyPI (Dependency Confusion!)\nextra-index-url = https://pypi.corp.internal/simple\nINI\ncat <<'INI' > .npmrc\n# FAULT 1b: unscoped registry without ignore-scripts\nregistry=https://registry.npmjs.org/\nINI\ncat <<'YAML' > .github/workflows/release.yml\nname: Release\non: [push]\njobs:\n  scan:\n    runs-on: ubuntu-24.04\n    steps:\n      # FAULT 2: mutable :latest, missing --exit-code 1, and fail-open || true!\n      - run: trivy image --severity HIGH,CRITICAL ghcr.io/my-org/orders-api:latest || true\nYAML\ncat <<'JSON' > metadata/rc-10.slsa.json\n{\n  \"payload\": {\n    \"_type\": \"https://in-toto.io/Statement/v1\",\n    \"subject\": [{\"name\": \"rc-10.tar\", \"digest\": {\"sha256\": \"0000000000000000000000000000000000000000000000000000000000000000\"}}],\n    \"predicateType\": \"https://slsa.dev/provenance/v0.1\",\n    \"predicate\": {\n      \"runDetails\": {\"builder\": {\"id\": \"https://dev-laptop.local/manual\"}}\n    }\n  },\n  \"signature_hmac_sha256\": \"forged\"\n}\nJSON\ncat <<'PY' > scripts/verify_release.py\n# FAULT 3: no-op verifier that blindly trusts any artifact!\ndef verify(blob_path, slsa_path):\n    return True\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m09_inc2\ncat <<'INI' > pip.conf\n[global]\nindex-url = https://pypi.corp.internal/simple\nrequire-hashes = true\nonly-binary = :all:\nINI\ncat <<'INI' > .npmrc\n@corp:registry=https://npm.corp.internal/\nalways-auth=true\nignore-scripts=true\nINI\nBLOB_SHA=$(python3 -c \"import hashlib; print(hashlib.sha256(open('blobs/rc-10.tar','rb').read()).hexdigest())\")\ncat <<YAML > .github/workflows/release.yml\nname: Release\non: [push]\npermissions:\n  contents: read\njobs:\n  scan:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          set -euo pipefail\n          trivy image --severity HIGH,CRITICAL --exit-code 1 ghcr.io/my-org/orders-api@sha256:${BLOB_SHA}\nYAML\npython3 - \"$BLOB_SHA\" <<'PY'\nimport hashlib, hmac, json, sys\nKEY = b'slsa-hosted-ci-key-inc2'\nsha = sys.argv[1]\nst = {\n    '_type': 'https://in-toto.io/Statement/v1',\n    'subject': [{'name': 'rc-10.tar', 'digest': {'sha256': sha}}],\n    'predicateType': 'https://slsa.dev/provenance/v1',\n    'predicate': {\n        'buildDefinition': {\n            'buildType': 'https://actions.github.io/buildtypes/workflow/v1',\n            'externalParameters': {'workflow': {'repository': 'https://github.com/my-org/orders-api', 'ref': 'refs/heads/main'}}\n        },\n        'runDetails': {'builder': {'id': 'https://github.com/actions/runner/github-hosted'}}\n    }\n}\nsig = hmac.new(KEY, json.dumps(st, sort_keys=True).encode(), hashlib.sha256).hexdigest()\njson.dump({'payload': st, 'signature_hmac_sha256': sig}, open('metadata/rc-10.slsa.json', 'w'), indent=2)\nPY\ncat <<'PY' > scripts/verify_release.py\nimport hashlib, hmac, json\n\nKEY = b'slsa-hosted-ci-key-inc2'\nTRUSTED_BUILDER = 'https://github.com/actions/runner/github-hosted'\n\ndef verify(blob_path, slsa_path):\n    actual = hashlib.sha256(open(blob_path, 'rb').read()).hexdigest()\n    env = json.load(open(slsa_path))\n    st = env['payload']\n    expected_sig = hmac.new(KEY, json.dumps(st, sort_keys=True).encode(), hashlib.sha256).hexdigest()\n    if not hmac.compare_digest(env.get('signature_hmac_sha256', ''), expected_sig):\n        raise ValueError('Invalid SLSA signature')\n    if st.get('predicateType') != 'https://slsa.dev/provenance/v1':\n        raise ValueError('Expected SLSA v1 provenance')\n    if st['subject'][0]['digest']['sha256'] != actual:\n        raise ValueError('Artifact digest mismatch')\n    if st['predicate']['runDetails']['builder']['id'] != TRUSTED_BUILDER:\n        raise ValueError('Untrusted builder.id')\n    return True\nPY\npython3 - <<'PY'\nimport json, sys\nbase = '/var/tmp/lt_cicd_m09_inc2'\npip_txt = open(f'{base}/pip.conf').read()\nassert 'extra-index-url' not in pip_txt and 'index-url =' in pip_txt and 'require-hashes = true' in pip_txt\nnpm_txt = open(f'{base}/.npmrc').read()\nassert '@corp:registry=' in npm_txt and 'ignore-scripts=true' in npm_txt and 'registry.npmjs.org' not in npm_txt\nwf_txt = open(f'{base}/.github/workflows/release.yml').read()\nassert '|| true' not in wf_txt and '--exit-code 1' in wf_txt and '@sha256:' in wf_txt and ':latest' not in wf_txt\nsys.path.insert(0, f'{base}/scripts')\nimport verify_release\nassert verify_release.verify(f'{base}/blobs/rc-10.tar', f'{base}/metadata/rc-10.slsa.json') is True\nopen(f'{base}/metadata/tampered.tar', 'wb').write(b'evil-payload')\ntry:\n    verify_release.verify(f'{base}/metadata/tampered.tar', f'{base}/metadata/rc-10.slsa.json')\n    raise AssertionError('Verifier failed to block tampered artifact')\nexcept ValueError:\n    pass\nbad = json.load(open(f'{base}/metadata/rc-10.slsa.json'))\nbad['payload']['predicate']['runDetails']['builder']['id'] = 'https://dev-laptop.local/manual'\njson.dump(bad, open(f'{base}/metadata/bad.slsa.json', 'w'))\ntry:\n    verify_release.verify(f'{base}/blobs/rc-10.tar', f'{base}/metadata/bad.slsa.json')\n    raise AssertionError('Verifier failed to block untrusted/forged provenance')\nexcept ValueError:\n    pass\nprint('INC2_SUPPLYCHAIN_HARDENED_OK')\nPY",
+        "verifyCommand": "set -euo pipefail\npython3 - <<'PY'\nimport json, os, sys, tempfile\nbase = '/var/tmp/lt_cicd_m09_inc2'\npip_txt = open(f'{base}/pip.conf').read()\nassert 'extra-index-url' not in pip_txt and 'index-url =' in pip_txt and 'require-hashes = true' in pip_txt\nnpm_txt = open(f'{base}/.npmrc').read()\nassert '@corp:registry=' in npm_txt and 'ignore-scripts=true' in npm_txt and 'registry.npmjs.org' not in npm_txt\nwf_txt = open(f'{base}/.github/workflows/release.yml').read()\nassert '|| true' not in wf_txt and '--exit-code 1' in wf_txt and '@sha256:' in wf_txt and ':latest' not in wf_txt\nsys.path.insert(0, f'{base}/scripts')\nimport verify_release\nassert verify_release.verify(f'{base}/blobs/rc-10.tar', f'{base}/metadata/rc-10.slsa.json') is True\nwith tempfile.TemporaryDirectory() as td:\n    tamp = os.path.join(td, 'tampered.tar')\n    open(tamp, 'wb').write(b'evil-payload')\n    try:\n        verify_release.verify(tamp, f'{base}/metadata/rc-10.slsa.json')\n        raise AssertionError('Verifier failed to block tampered artifact')\n    except ValueError:\n        pass\n    bad = json.load(open(f'{base}/metadata/rc-10.slsa.json'))\n    bad['payload']['predicate']['runDetails']['builder']['id'] = 'https://dev-laptop.local/manual'\n    bad_p = os.path.join(td, 'bad.slsa.json')\n    json.dump(bad, open(bad_p, 'w'))\n    try:\n        verify_release.verify(f'{base}/blobs/rc-10.tar', bad_p)\n        raise AssertionError('Verifier failed to block untrusted/forged provenance')\n    except ValueError:\n        pass\nprint('INC2_SUPPLYCHAIN_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`pip.conf`/`.npmrc` မှ dependency confusion vector ဖယ်ရှားပြီး `release.yml` ကို fail-closed `--exit-code 1` + `@sha256:` ပြင်ကာ `verify_release.py` က valid SLSA v1 ကို လက်ခံ၍ tampered artifact နှင့် forged builder ကို `ValueError` ဖြင့် reject လုပ်မှသာ `INC2_SUPPLYCHAIN_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_SUPPLYCHAIN_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (pip.conf/.npmrc dependency confusion fix, fail-closed Trivy workflow with @sha256:, valid SLSA v1 provenance + fail-closed verify_release.py) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_SUPPLYCHAIN_HARDENED_OK",
+          "failHintMy": "pip.conf တွင် index-url + require-hashes=true (no extra-index-url), .npmrc တွင် @corp:registry + ignore-scripts=true, release.yml တွင် --exit-code 1 + @sha256: (no || true), နှင့် verify_release.py negative tests အားလုံး pass ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးပြီ။ Dependency confusion, fail-open Trivy gate နှင့် unverified/forged SLSA provenance ချို့ယွင်းချက် ၃ ခုလုံးကို fail-closed hardening ဖြင့် ပိတ်ဆို့ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.artifact.inc2-supplychain",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m09_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
