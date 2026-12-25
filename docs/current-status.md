@@ -9,7 +9,7 @@
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
 | Docker | **migrated** | 17/17 (D.0–D.16) | 3 × 3 milestones, 100 pts each (100% English, 17/17 chapters) |
-| CI/CD | **legacy, in progress** | 4/20 (CI.1–CI.4) | 2-milestone exams (pending rebuild) |
+| CI/CD | **legacy, in progress** | 7/20 (CI.1–CI.7) | 2-milestone exams (pending rebuild) |
 | AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -67,10 +67,13 @@
 - CI.2 What is a Deployment Pipeline? — ✅ commit `5310e7a` (2,282 words, 6 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes)
 - CI.3 How to Build a Deployment Pipeline — ✅ commit `ec2e88b` (2,760 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 8 quizzes)
 - CI.4 Test Driven Development — ✅ commit `a9bf036` (2,253 words, 6 H3, 6 tooltips, 3 labs / 6 steps, 6 quizzes)
+- CI.5 Automate Nearly Everything — ✅ commit `1f0fde6` (2,018 words, 7 H3, 6 tooltips, 3 labs / 6 steps, 6 quizzes; 13 concepts for CI.5–CI.7 registered in `concepts.ts`)
+- CI.6 Version Control — ✅ commit `45a31f1` (2,002 words, 6 H3, 8 tooltips, 2 labs / 6 steps, 6 quizzes)
+- CI.7 The Development Environment — ✅ commit `48866ba` (1,996 words, 6 H3, 7 tooltips, 3 labs / 6 steps, 6 quizzes; `m07` wired into `cicdCourse.tsx`)
 
 ## Next step
 
-**04. CI/CD** — continue next parallel batch (`CI.5`–`CI.7` / `CI.8`) via `scripts/workflows/course-batch.py` (2-Part Practical Labs & Security-by-Default).
+**04. CI/CD** — continue next parallel batch (`CI.8`–`CI.10` / `CI.11`, Intermediate) via `scripts/workflows/course-batch.py` (2-Part Practical Labs & Security-by-Default).
 
 ## Open issues
 
