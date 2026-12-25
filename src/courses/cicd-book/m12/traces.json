@@ -1,0 +1,118 @@
+[
+  {
+    "id": "trace.cicd.perf.component-precision",
+    "command": "Build pricing_engine.py & run component_bench.py (perf_counter_ns + tracemalloc)",
+    "sectionRef": "CI.12",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`pricing_engine.py` (bounded `deque(maxlen=64)`) နှင့် `scripts/component_bench.py` ကို `/var/tmp/lt_cicd_m12_build` sandbox ထဲတွင် ရေးသားသည်။",
+        "whyMy": "Performance-critical component ကို external I/O မပါဘဲ သီးခြားခွဲထုတ်စမ်းသပ်ခြင်းဖြင့် variables ကို ထိန်းချုပ်ပြီး repeatable baseline ရရှိစေသည်။",
+        "evidence": "pricing_engine.py + scripts/component_bench.py created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Warmup 200 ကြိမ်ပြီးနောက် 2,000 ကြိမ် တိုင်းတာ၍ `p50`/`p95`/`p99` microseconds နှင့် `tracemalloc` retained memory growth (KB) ကို `component-report.json` သို့ ရေးထုတ်စစ်ဆေးသည်။",
+        "whyMy": "ရက်ရှည် Soak Test အစား High-Precision `tracemalloc` delta ဖြင့် memory leak ကို စက္ကန့်ပိုင်းအတွင်း ဖမ်းဆီးနိုင်ပြီး `p95`/`p99` pass/fail threshold ကို enforce လုပ်သည်။",
+        "evidence": "COMPONENT_BENCH_PASS & STEP1_COMPONENT_PRECISION_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m12_build/component-report.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.perf.system-load-gate",
+    "command": "Start loopback sut_server.py (127.0.0.1:18122) & run concurrent load_gate.py",
+    "sectionRef": "CI.12",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`sut_server.py` ကို `127.0.0.1:18122` loopback socket ပေါ်တွင် boot တင်ပြီး `load_gate.py` က concurrent worker 8 ခုဖြင့် `/api/checkout/quote` သို့ request 120 ပို့လွှတ်သည်။",
+        "whyMy": "System-level load testing ကို isolated loopback/dedicated network တွင် run ခြင်းဖြင့် network noise နှင့် production impact နှစ်မျိုးလုံးကို ကာကွယ်သည်။",
+        "evidence": "120 concurrent requests completed on 127.0.0.1:18122"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`load_gate.py` က `rps`, `mean_ms`, `p50_ms`, `p95_ms`, `p99_ms`, နှင့် `error_rate` ကို `perf-report.json` သို့ ရေးပြီး pass/fail thresholds (`p95<=200ms`, `p99<=450ms`, `error_rate<0.01`, `rps>=20`) စစ်ဆေးကာ `trap` ဖြင့် SUT process ကို ပိတ်သိမ်းသည်။",
+        "whyMy": "Average တစ်ခုတည်းမဟုတ်ဘဲ tail latency (`p95`/`p99`), throughput, နှင့် error rate ကို တွဲဖက်စစ်မှသာ fail-fast 500 error နှင့် tail spikes များကို ဖမ်းမိမည်။",
+        "evidence": "SYSTEM_PERF_GATE_PASS & STEP2_SYSTEM_LOAD_GATE_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m12_build/perf-report.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.perf.ci-workflow",
+    "command": "Create perf/k6-checkout.js & hardened .github/workflows/perf-gate.yml and validate policy",
+    "sectionRef": "CI.12",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Open-model `ramping-arrival-rate` + `p(95)`/`p(99)`/`http_req_failed` thresholds ပါသော `perf/k6-checkout.js` နှင့် `.github/workflows/perf-gate.yml` ကို ဖန်တီးသည်။",
+        "whyMy": "Progressive ramp-up stress tests နှင့် fail-closed thresholds များကို version-controlled pipeline-as-code အဖြစ် သတ်မှတ်ရမည်။",
+        "evidence": "perf/k6-checkout.js + .github/workflows/perf-gate.yml created"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Python policy validator က `permissions: contents: read`, 40-char SHA-pinned `actions/checkout`, `timeout-minutes: 10`, `env:` safe input passing, နှင့် zero `|| true`/`continue-on-error: true` ဖြစ်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Fail-open perf jobs, runaway load runners, နှင့် workflow script injection / SSRF အန္တရာယ်များကို ပိတ်ဆို့သည်။",
+        "evidence": "STEP3_CI_PERF_WORKFLOW_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.perf.security-guard",
+    "command": "Run fail-closed perf_security_guard.py with 3 positive checks & 3 negative security tests",
+    "sectionRef": "CI.12",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`perf_security_guard.py` သည် loopback target `127.0.0.1:18122`, sanitized `perf/replay_sanitized.jsonl`, နှင့် healthy `perf-report.json` ၃ ခုလုံးကို pass ပေးသည်။",
+        "whyMy": "Authorized isolated perf path သည် friction မရှိဘဲ ချောမွေ့စွာ အလုပ်လုပ်ကြောင်း အတည်ပြုသည်။",
+        "evidence": "TARGET_ALLOWED & REPLAY_SANITIZED_OK & REPORT_TAIL_GATE_OK"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Negative tests ၃ ခု (`169.254.169.254` + `prod-bank.com`, raw `Authorization: Bearer` replay fixture, နှင့် `mean=18ms / p99=1420ms` ReDoS tail spike report) အားလုံး non-zero exit ဖြင့် fail-closed block ဖြစ်၍ `=1` markers ၃ ခုလုံး ထွက်သည်။",
+        "whyMy": "Performance security controls များသည် SSRF/prod DDoS, PII leak, နှင့် average-hiding tail regressions များကို အမှန်တကယ် တားဆီးနိုင်ကြောင်း သက်သေပြသည်။",
+        "evidence": "STEP4_PERF_SECURITY_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.perf.inc1-regression-fix",
+    "command": "Verify percentile perf_gate.py, bounded cache_service.py & linear-time regex_validator.py",
+    "sectionRef": "CI.12",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`perf_gate.py` သည် healthy metrics ကို pass ပေးပြီး `p99=1200ms` နှင့် `error_rate=0.04` ၂ ခုလုံးကို non-zero exit ဖြင့် reject လုပ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Mean-only blind spot ကို ဖယ်ရှားပြီး tail latency နှင့် error rate နှစ်မျိုးလုံးကို fail-closed စစ်ဆေးကြောင်း အတည်ပြုသည်။",
+        "evidence": "perf_gate.py rejects p99 spike & error_rate spike"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`cache_service.py` ကို 2,500 calls run ရာ `tracemalloc` growth `<= 64KB` နှင့် `len <= 64` ဖြစ်ကြောင်း၊ `regex_validator.py` က `'a'*30+'!'` ကို `< 5ms` အတွင်း `False` ပြန်ကြောင်း စစ်ဆေး၍ `INC1_PERF_REGRESSION_FIXED_OK` ထွက်သည်။",
+        "whyMy": "Unbounded memory leak နှင့် catastrophic backtracking ReDoS availability vulnerability နှစ်ခုလုံးကို high-precision measurements ဖြင့် အတည်ပြုဖြေရှင်းပြီးဖြစ်သည်။",
+        "evidence": "INC1_PERF_REGRESSION_FIXED_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.perf.inc2-security-fix",
+    "command": "Verify hardened perf.yml, sanitized replay_traffic.jsonl & fail-closed run_perf_gate.py",
+    "sectionRef": "CI.12",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.github/workflows/perf.yml` မှ `write-all`, `continue-on-error: true`, `|| true`, `@v4`, နှင့် inline `${{ inputs.target_url }}` injection ဖယ်ရှားပြီး `perf/replay_traffic.jsonl` မှ `Authorization`, `Cookie`, နှင့် `prod-bank.com` ရှင်းထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "CI perf pipeline ၏ supply-chain, fail-open, နှင့် customer credential/PII exposure လမ်းကြောင်းများကို ပိတ်ဆို့သည်။",
+        "evidence": "perf.yml & replay_traffic.jsonl hardened"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`run_perf_gate.py` သည် loopback + sanitized replay + healthy metrics ကို pass ပေးပြီး `prod-bank.com`, `169.254.169.254`, raw `Authorization` replay, နှင့် `p99=980ms` ၄ ခုလုံးကို non-zero exit ဖြင့် block ကာ `INC2_PERF_SECURITY_HARDENED_OK` ထွက်သည်။",
+        "whyMy": "Fail-open security bug ကို end-state negative verification ၄ ခုဖြင့် fail-closed ဖြစ်ကြောင်း သက်သေပြသည်။",
+        "evidence": "INC2_PERF_SECURITY_HARDENED_OK"
+      }
+    ]
+  }
+]

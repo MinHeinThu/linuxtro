@@ -1,0 +1,281 @@
+[
+  {
+    "id": "LC.12A",
+    "titleMy": "Part 1 (Hands-On Build): Component Precision Benchmark, System Load Gate, Hardened CI Perf Workflow & Security Guard",
+    "kind": "guided-build",
+    "scenarioMy": "Continuous Delivery Pipeline ၏ Performance Testing Stage ကို `/var/tmp/lt_cicd_m12_build` တွင် သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Isolated Component Microbenchmark (`time.perf_counter_ns` p50/p95/p99 + `tracemalloc` precision memory-leak gate), (2) Local loopback SUT (`127.0.0.1:18122`) + Concurrent System-Level Ramp-Up Load Harness (`p95`/`p99`/error-rate/RPS pass/fail gate), (3) Hardened `.github/workflows/perf-gate.yml` + `perf/k6-checkout.js` threshold spec, နှင့် (4) Fail-Closed Performance Security Guard (`perf_security_guard.py`) + Negative Verification Tests ၃ ခု (SSRF/Prod target block, Unsanitized replay block, Tail-Latency/ReDoS block)။",
+    "sectionRefs": [
+      "CI.12"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.12A.1",
+        "titleMy": "Step 1: Isolated Component Benchmark (`pricing_engine.py` + `component_bench.py`) နှင့် Precision Memory-Leak Gate တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m12_build && mkdir -p /var/tmp/lt_cicd_m12_build/scripts /var/tmp/lt_cicd_m12_build/perf /var/tmp/lt_cicd_m12_build/.github/workflows",
+        "command": "cd /var/tmp/lt_cicd_m12_build && cat <<'PY' > pricing_engine.py\nimport collections\n\n_RECENT_QUOTES = collections.deque(maxlen=64)\n\ndef calculate_quote(items: list[tuple[int, float]], discount_pct: float = 10.0) -> dict:\n    subtotal = sum(qty * price for qty, price in items)\n    total = round(subtotal * (1.0 - discount_pct / 100.0), 2)\n    record = {'items': len(items), 'total': total}\n    _RECENT_QUOTES.append(record)\n    return record\nPY\ncat <<'PY' > scripts/component_bench.py\nimport gc, json, math, sys, time, tracemalloc\nfrom pricing_engine import calculate_quote\n\nsample = [(2, 19.99), (1, 149.50), (5, 4.25), (3, 12.00)]\nfor _ in range(200):\n    calculate_quote(sample, 10.0)\n\ngc.collect()\ntracemalloc.start()\nsnap_before = tracemalloc.take_snapshot()\nlat_us = []\nfor _ in range(2000):\n    t0 = time.perf_counter_ns()\n    out = calculate_quote(sample, 10.0)\n    lat_us.append((time.perf_counter_ns() - t0) / 1000.0)\n    assert out['total'] == 222.06\ngc.collect()\nsnap_after = tracemalloc.take_snapshot()\ntracemalloc.stop()\n\nlat_us.sort()\np50 = lat_us[math.ceil(0.50 * len(lat_us)) - 1]\np95 = lat_us[math.ceil(0.95 * len(lat_us)) - 1]\np99 = lat_us[math.ceil(0.99 * len(lat_us)) - 1]\nmem_kb = max(0.0, sum(s.size_diff for s in snap_after.compare_to(snap_before, 'lineno')) / 1024.0)\n\nreport = {'p50_us': round(p50, 2), 'p95_us': round(p95, 2), 'p99_us': round(p99, 2), 'mem_growth_kb': round(mem_kb, 2)}\nopen('component-report.json', 'w').write(json.dumps(report, indent=2))\nprint('COMPONENT_REPORT', json.dumps(report))\nif p95 > 500.0 or p99 > 1500.0 or mem_kb > 64.0:\n    sys.exit(f'COMPONENT_BENCH_FAIL: {report}')\nprint('COMPONENT_BENCH_PASS')\nPY\nPYTHONPATH=. python3 scripts/component_bench.py && echo 'STEP1_COMPONENT_PRECISION_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`component_bench.py` သည် warmup 200 ကြိမ် run ပြီးနောက် `pricing_engine.py` ကို 2,000 ကြိမ် တိုင်းတာရာ `p95`, `p99` နှင့် bounded `deque` ကြောင့် `mem_growth_kb <= 64.0` အောင်မြင်၍ `COMPONENT_BENCH_PASS` နှင့် `STEP1_COMPONENT_PRECISION_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "COMPONENT_BENCH_PASS",
+            "hintMy": "pricing_engine.py နှင့် scripts/component_bench.py သည် p95/p99 နှင့် memory growth threshold ကို pass ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_COMPONENT_PRECISION_OK",
+            "hintMy": "component_bench.py ကို PYTHONPATH=. ဖြင့် run ပြီး STEP1_COMPONENT_PRECISION_OK ထွက်ကြောင်း စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:COMPONENT_BENCH_PASS;contains:STEP1_COMPONENT_PRECISION_OK",
+          "failHintMy": "pricing_engine.py တွင် bounded collections.deque(maxlen=64) သုံးပြီး scripts/component_bench.py ကို run ပါ။",
+          "passTraceMy": "Gate pass — Isolated Component Benchmark နှင့် 72-hour soak test အစား စက္ကန့်ပိုင်းအတွင်း memory leak စစ်နိုင်သော tracemalloc precision gate အောင်မြင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.perf.component-precision",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m12_build` ရှိ `pricing_engine.py`, `scripts/component_bench.py`, နှင့် `component-report.json` ကို Step 2 (System-Level Loopback SUT + Load Gate) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 tracemalloc/perf_counter_ns sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.12A.2",
+        "titleMy": "Step 2: Local Loopback SUT (`127.0.0.1:18122`) နှင့် System-Level Percentile/Error-Rate Load Harness တည်ဆောက်၍ Run ပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m12_build && cat <<'PY' > sut_server.py\nimport http.server, json, os, socketserver, sys\nfrom pricing_engine import calculate_quote\n\nHOST = os.environ.get('BIND_HOST', '127.0.0.1')\nPORT = int(os.environ.get('BIND_PORT', '18122'))\nif HOST not in ('127.0.0.1', 'localhost'):\n    sys.exit('Refusing non-loopback SUT bind')\n\nclass ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):\n    daemon_threads = True\n    allow_reuse_address = True\n    request_queue_size = 64\n\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        if self.path == '/api/checkout/quote':\n            body = json.dumps(calculate_quote([(2, 19.99), (1, 149.50)], 10.0)).encode()\n            self.send_response(200)\n            self.send_header('Content-Type', 'application/json')\n            self.send_header('Content-Length', str(len(body)))\n            self.end_headers()\n            self.wfile.write(body)\n        else:\n            self.send_response(404)\n            self.end_headers()\n    def log_message(self, *args):\n        pass\n\nThreadedHTTPServer((HOST, PORT), Handler).serve_forever()\nPY\ncat <<'PY' > scripts/load_gate.py\nimport concurrent.futures, json, math, statistics, sys, time, urllib.request\n\nURL = sys.argv[1]\nTOTAL_REQS = int(sys.argv[2])\nWORKERS = int(sys.argv[3])\n\ndef hit(_):\n    t0 = time.perf_counter_ns()\n    try:\n        with urllib.request.urlopen(URL, timeout=2.0) as resp:\n            _ = resp.read()\n            ok = (resp.status == 200)\n    except Exception:\n        ok = False\n    return ok, (time.perf_counter_ns() - t0) / 1_000_000.0\n\n# Warmup request to avoid cold-start socket/thread jitter\nhit(0)\nt_start = time.perf_counter()\nwith concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as ex:\n    results = list(ex.map(hit, range(TOTAL_REQS)))\nelapsed_s = max(time.perf_counter() - t_start, 0.001)\n\nlat_ms = sorted(ms for _, ms in results)\nerrors = sum(1 for ok, _ in results if not ok)\nerr_rate = errors / len(results)\nrps = len(results) / elapsed_s\np50 = lat_ms[math.ceil(0.50 * len(lat_ms)) - 1]\np95 = lat_ms[math.ceil(0.95 * len(lat_ms)) - 1]\np99 = lat_ms[math.ceil(0.99 * len(lat_ms)) - 1]\n\nreport = {\n    'target': URL, 'requests': len(results), 'workers': WORKERS,\n    'rps': round(rps, 1), 'mean_ms': round(statistics.mean(lat_ms), 2),\n    'p50_ms': round(p50, 2), 'p95_ms': round(p95, 2), 'p99_ms': round(p99, 2),\n    'error_rate': round(err_rate, 4),\n}\nopen('perf-report.json', 'w').write(json.dumps(report, indent=2))\nprint('LOAD_REPORT', json.dumps(report))\nif p95 > 200.0 or p99 > 450.0 or err_rate >= 0.01 or rps < 20.0:\n    sys.exit(f'SYSTEM_PERF_GATE_FAIL: {report}')\nprint('SYSTEM_PERF_GATE_PASS')\nPY\nPYTHONPATH=. python3 sut_server.py &\nSUT_PID=$!\ntrap 'kill \"$SUT_PID\" 2>/dev/null || true' EXIT\nfor _ in $(seq 1 20); do curl -sf http://127.0.0.1:18122/api/checkout/quote >/dev/null && break; sleep 0.1; done\npython3 scripts/load_gate.py http://127.0.0.1:18122/api/checkout/quote 120 8\nkill \"$SUT_PID\" 2>/dev/null || true\ntrap - EXIT\necho 'STEP2_SYSTEM_LOAD_GATE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`sut_server.py` ကို `127.0.0.1:18122` ပေါ် boot တင်ပြီး `load_gate.py` ဖြင့် concurrent worker 8 ခု request 120 ပို့စမ်းသပ်ရာ `p95 <= 200ms`, `p99 <= 450ms`, `error_rate < 0.01`, `rps >= 20` အောင်မြင်၍ `SYSTEM_PERF_GATE_PASS` နှင့် `STEP2_SYSTEM_LOAD_GATE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SYSTEM_PERF_GATE_PASS",
+            "hintMy": "load_gate.py သည် p95, p99, error_rate နှင့် rps thresholds အားလုံးကို pass ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP2_SYSTEM_LOAD_GATE_OK",
+            "hintMy": "sut_server.py ကို loopback 127.0.0.1:18122 တွင် run ပြီး load_gate.py စစ်ဆေးပြီးနောက် process ကို သန့်ရှင်းစွာ ပိတ်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SYSTEM_PERF_GATE_PASS;contains:STEP2_SYSTEM_LOAD_GATE_OK",
+          "failHintMy": "sut_server.py နှင့် scripts/load_gate.py ကို ဖန်တီးပြီး http://127.0.0.1:18122/api/checkout/quote သို့ run ပါ။",
+          "passTraceMy": "Gate pass — Loopback SUT ပေါ်တွင် concurrent system-level load harness run ပြီး p50/p95/p99, throughput (RPS), နှင့် error rate ကို perf-report.json အဖြစ် ထုတ်ယူအတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.perf.system-load-gate",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`perf-report.json`, `sut_server.py`, နှင့် `scripts/load_gate.py` ကို Step 3 (Hardened CI Perf Workflow & k6 Threshold Spec) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 loopback HTTP load sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.12A.3",
+        "titleMy": "Step 3: `perf/k6-checkout.js` Ramp-Up Threshold Spec နှင့် Hardened `.github/workflows/perf-gate.yml` တည်ဆောက်စစ်ဆေးပါ",
+        "command": "cd /var/tmp/lt_cicd_m12_build && cat <<'JS' > perf/k6-checkout.js\nimport http from 'k6/http';\nimport { check } from 'k6';\n\nexport const options = {\n  scenarios: {\n    ramp_stress: {\n      executor: 'ramping-arrival-rate',\n      startRate: 10,\n      timeUnit: '1s',\n      preAllocatedVUs: 10,\n      maxVUs: 50,\n      stages: [\n        { target: 30, duration: '15s' },\n        { target: 60, duration: '15s' },\n        { target: 10, duration: '10s' },\n      ],\n    },\n  },\n  thresholds: {\n    http_req_duration: ['p(95)<200', 'p(99)<450'],\n    http_req_failed: ['rate<0.01'],\n  },\n};\n\nexport default function () {\n  const res = http.get(__ENV.TARGET_URL || 'http://127.0.0.1:18122/api/checkout/quote');\n  check(res, { 'status 200': (r) => r.status === 200 });\n}\nJS\ncat <<'YAML' > .github/workflows/perf-gate.yml\nname: Performance & Availability Gate\non:\n  pull_request:\n  workflow_dispatch:\n    inputs:\n      target_url:\n        description: \"Isolated staging target URL\"\n        required: true\n        default: \"http://127.0.0.1:18122/api/checkout/quote\"\n        type: string\n\npermissions:\n  contents: read\n\njobs:\n  perf-gate:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Run fail-closed performance & leak gates\n        env:\n          TARGET_URL: ${{ inputs.target_url || 'http://127.0.0.1:18122/api/checkout/quote' }}\n        run: |\n          set -euo pipefail\n          python3 scripts/perf_security_guard.py target \"$TARGET_URL\"\n          python3 scripts/component_bench.py\n          python3 scripts/load_gate.py \"$TARGET_URL\" 120 8\nYAML\npython3 - <<'PY'\nimport re\nk6 = open('perf/k6-checkout.js').read()\nassert 'ramping-arrival-rate' in k6\nassert \"'p(95)<200'\" in k6 and \"'p(99)<450'\" in k6 and \"'rate<0.01'\" in k6\nwf = open('.github/workflows/perf-gate.yml').read()\nassert 'permissions:\\n  contents: read' in wf and 'write-all' not in wf\nassert 'continue-on-error: true' not in wf and '|| true' not in wf\nassert 'timeout-minutes: 10' in wf\nassert re.search(r'uses:\\s*actions/checkout@[0-9a-f]{40}', wf)\nassert 'TARGET_URL: ${{ inputs.target_url' in wf\nassert '\"$TARGET_URL\"' in wf and 'run: |\\n          set -euo pipefail' in wf\nprint('STEP3_CI_PERF_WORKFLOW_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`k6-checkout.js` တွင် `ramping-arrival-rate` + `p(95)`/`p(99)`/`http_req_failed` thresholds ပါဝင်ပြီး `perf-gate.yml` တွင် `permissions: contents: read`, 40-char SHA pin, `timeout-minutes`, `env:` indirection, နှင့် fail-closed (`|| true` / `continue-on-error` မပါ) စည်းမျဉ်းအားလုံး အတည်ပြု၍ `STEP3_CI_PERF_WORKFLOW_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP3_CI_PERF_WORKFLOW_OK",
+            "hintMy": "perf/k6-checkout.js နှင့် .github/workflows/perf-gate.yml ကို hardened rules များအတိုင်း ဖန်တီးစစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP3_CI_PERF_WORKFLOW_OK",
+          "failHintMy": "k6 thresholds (p95/p99/http_req_failed) နှင့် perf-gate.yml တွင် SHA pin, timeout-minutes, env: indirection, fail-closed checks ပါဝင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Open-model k6 ramp-up threshold spec နှင့် hardened fail-closed GitHub Actions performance workflow အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.perf.ci-workflow",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`perf-report.json`, `perf/k6-checkout.js`, နှင့် `.github/workflows/perf-gate.yml` ကို Step 4 (Fail-Closed Performance Security Guard & Negative Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 CI policy validator sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.12A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Fail-Closed `perf_security_guard.py` တည်ဆောက်ပြီး Negative Verification Tests ၃ ခုဖြင့် သက်သေပြပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m12_build && cat <<'PY' > scripts/perf_security_guard.py\nimport json, re, sys, urllib.parse\n\ndef check_target(url: str) -> None:\n    p = urllib.parse.urlparse(url)\n    host = (p.hostname or '').lower()\n    if p.scheme not in ('http', 'https'):\n        raise ValueError('invalid URL scheme')\n    if host in ('169.254.169.254', '0.0.0.0') or 'prod' in host:\n        raise ValueError(f'blocked forbidden target host: {host}')\n    if not (host in ('127.0.0.1', 'localhost') or host.endswith('.perf.internal')):\n        raise ValueError(f'target host outside allowlist: {host}')\n\ndef check_replay(path: str) -> None:\n    txt = open(path).read()\n    if re.search(r'(Authorization\\s*:|Cookie\\s*:|sk_live_|AKIA[0-9A-Z]{16}|@prod-)', txt, re.I):\n        raise ValueError('unsanitized secret or prod PII found in replay fixture')\n\ndef check_report(path: str) -> None:\n    rep = json.load(open(path))\n    if rep.get('p95_ms', 9999) > 200.0 or rep.get('p99_ms', 9999) > 450.0:\n        raise ValueError('tail latency threshold violated (p95/p99)')\n    if rep.get('error_rate', 1.0) >= 0.01:\n        raise ValueError('error_rate threshold violated')\n\nif __name__ == '__main__':\n    mode, arg = sys.argv[1], sys.argv[2]\n    if mode == 'target':\n        check_target(arg); print('TARGET_ALLOWED')\n    elif mode == 'replay':\n        check_replay(arg); print('REPLAY_SANITIZED_OK')\n    elif mode == 'report':\n        check_report(arg); print('REPORT_TAIL_GATE_OK')\n    else:\n        sys.exit('unknown mode')\nPY\ncat <<'JSONL' > perf/replay_sanitized.jsonl\n{\"method\":\"GET\",\"path\":\"/api/checkout/quote\",\"user\":\"synthetic-01@example.test\"}\nJSONL\npython3 scripts/perf_security_guard.py target http://127.0.0.1:18122/api/checkout/quote\npython3 scripts/perf_security_guard.py replay perf/replay_sanitized.jsonl\npython3 scripts/perf_security_guard.py report perf-report.json\n# Negative Test 1: Block cloud metadata SSRF & production domain\n(! python3 scripts/perf_security_guard.py target http://169.254.169.254/latest/meta-data/ 2>/dev/null) && (! python3 scripts/perf_security_guard.py target https://api.prod-bank.com/checkout 2>/dev/null) && echo 'NEG_PROD_SSRF_TARGET_BLOCKED=1'\n# Negative Test 2: Block unsanitized replay fixture containing Authorization Bearer & prod PII\nprintf '{\"path\":\"/pay\",\"headers\":{\"Authorization\":\"Bearer live_secret_99\"},\"email\":\"alice@prod-bank.com\"}\\n' > perf/bad_replay.jsonl\npython3 scripts/perf_security_guard.py replay perf/bad_replay.jsonl 2>/dev/null || echo 'NEG_UNSANITIZED_REPLAY_BLOCKED=1'\n# Negative Test 3: Block deceptive low-mean but high-p99 (ReDoS/tail spike) report\nprintf '{\"mean_ms\":18.0,\"p95_ms\":120.0,\"p99_ms\":1420.0,\"error_rate\":0.0}\\n' > perf/redos_report.json\npython3 scripts/perf_security_guard.py report perf/redos_report.json 2>/dev/null || echo 'NEG_TAIL_LATENCY_REDOS_BLOCKED=1'\nrm -f perf/bad_replay.jsonl perf/redos_report.json\necho 'STEP4_PERF_SECURITY_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Positive checks ၃ ခု pass ဖြစ်ပြီး SSRF/prod target, unsanitized replay token/PII, နှင့် deceptive low-mean/high-p99 report ၃ ခုလုံး fail-closed block ဖြစ်ကာ negative flags ၃ ခုလုံး `=1` နှင့် `STEP4_PERF_SECURITY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG_PROD_SSRF_TARGET_BLOCKED=1",
+            "hintMy": "169.254.169.254 နှင့် prod domain target များကို non-zero exit ဖြင့် block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_UNSANITIZED_REPLAY_BLOCKED=1",
+            "hintMy": "Authorization Bearer / prod PII ပါသော replay fixture ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_TAIL_LATENCY_REDOS_BLOCKED=1",
+            "hintMy": "mean=18ms ဖြစ်သော်လည်း p99=1420ms ဖြစ်နေသော tail-latency report ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_PERF_SECURITY_OK",
+            "hintMy": "Positive ၃ ခုနှင့် Negative security tests ၃ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEG_PROD_SSRF_TARGET_BLOCKED=1;contains:NEG_UNSANITIZED_REPLAY_BLOCKED=1;contains:NEG_TAIL_LATENCY_REDOS_BLOCKED=1;contains:STEP4_PERF_SECURITY_OK",
+          "failHintMy": "perf_security_guard.py ၏ positive/negative commands အားလုံး run ၍ negative flags ၃ ခုလုံး =1 ထွက်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Target allowlist (SSRF/Prod DDoS defense), Replay PII/secret hygiene, နှင့် Tail-Latency/ReDoS regression gate ၃ ခုလုံး fail-closed အမှန်တကယ် အလုပ်လုပ်ကြောင်း negative tests ဖြင့် သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.perf.security-guard",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m12_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 security guard sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.12B",
+    "titleMy": "Part 2 (Incident Ticket #1): Mean-Only Gate Blind Spot, Memory Leak & ReDoS Tail-Latency Regression Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Checkout service ၏ performance sandbox `/var/tmp/lt_cicd_m12_inc1` တွင် production latency spike နှင့် OOM crash ဖြစ်စေသော ချို့ယွင်းချက် ၃ ခု ပေါ်ပေါက်နေသည် — (1) `perf_gate.py` သည် `mean_ms <= 100` တစ်ခုတည်းသာ စစ်ဆေးနေ၍ `p99_ms=1200ms` (tail spike) နှင့် `error_rate=0.04` (4% HTTP 500s) ကို PASS ပေးနေခြင်း၊ (2) `cache_service.py` သည် request တိုင်းကို unbounded list `_AUDIT_CACHE` ထဲ ဆက်တိုက် append လုပ်နေသဖြင့် memory leak ဖြစ်ပွားနေခြင်း (bounded `collections.deque(maxlen=64)` သို့ ပြောင်းရမည်)၊ (3) `regex_validator.py` တွင် catastrophic backtracking regex `r'^(a+)+$'` (ReDoS vulnerability) သုံးထားသဖြင့် crafted input `'a'*30 + '!'` တွင် CPU freeze ဖြစ်နေခြင်း (linear-time validation သို့ ပြောင်းရမည်)။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.12"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.12B.1",
+        "titleMy": "Multi-Fault Incident Fix: Percentile/Error `perf_gate.py`, Bounded `cache_service.py` နှင့် Linear-Time `regex_validator.py` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m12_inc1 && mkdir -p /var/tmp/lt_cicd_m12_inc1 && cd /var/tmp/lt_cicd_m12_inc1 && cat <<'PY' > perf_gate.py\nimport json, sys\n# FAULT 1: checks mean_ms only — blind to p95/p99 tail latency and HTTP error_rate!\ndata = json.load(open(sys.argv[1]))\nif data.get('mean_ms', 9999) <= 100.0:\n    print('PERF_GATE_PASS')\n    sys.exit(0)\nsys.exit('PERF_GATE_FAIL')\nPY\ncat <<'PY' > cache_service.py\n# FAULT 2: unbounded list causes continuous memory leak!\n_AUDIT_CACHE = []\n\ndef record_event(payload: str) -> int:\n    _AUDIT_CACHE.append(payload * 20)\n    return len(_AUDIT_CACHE)\n\ndef get_cache():\n    return _AUDIT_CACHE\nPY\ncat <<'PY' > regex_validator.py\nimport re\n# FAULT 3: catastrophic backtracking ReDoS regex!\n_PATTERN = re.compile(r'^(a+)+$')\n\ndef is_valid_token(value: str) -> bool:\n    return bool(_PATTERN.match(value))\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m12_inc1 && cat <<'PY' > perf_gate.py\nimport json, sys\ndata = json.load(open(sys.argv[1]))\nif data.get('p95_ms', 9999) > 150.0:\n    sys.exit(f\"PERF_GATE_FAIL: p95 {data.get('p95_ms')}ms > 150ms\")\nif data.get('p99_ms', 9999) > 250.0:\n    sys.exit(f\"PERF_GATE_FAIL: p99 {data.get('p99_ms')}ms > 250ms\")\nif data.get('error_rate', 1.0) >= 0.01:\n    sys.exit(f\"PERF_GATE_FAIL: error_rate {data.get('error_rate')} >= 0.01\")\nprint('PERF_GATE_PASS')\nPY\ncat <<'PY' > cache_service.py\nimport collections\n_AUDIT_CACHE = collections.deque(maxlen=64)\n\ndef record_event(payload: str) -> int:\n    _AUDIT_CACHE.append(payload * 20)\n    return len(_AUDIT_CACHE)\n\ndef get_cache():\n    return _AUDIT_CACHE\nPY\ncat <<'PY' > regex_validator.py\nimport re\n_PATTERN = re.compile(r'^a+$')\n\ndef is_valid_token(value: str) -> bool:\n    return isinstance(value, str) and 1 <= len(value) <= 128 and bool(_PATTERN.match(value))\nPY\npython3 - <<'PY'\nimport gc, json, subprocess, sys, time, tracemalloc\nfrom cache_service import record_event, get_cache\nfrom regex_validator import is_valid_token\n\n# 1. Verify perf_gate.py passes healthy metrics and rejects p99 spike & error_rate spike\nopen('good.json', 'w').write(json.dumps({'mean_ms': 22, 'p95_ms': 85, 'p99_ms': 140, 'error_rate': 0.002}))\nopen('bad_p99.json', 'w').write(json.dumps({'mean_ms': 15, 'p95_ms': 90, 'p99_ms': 1200, 'error_rate': 0.0}))\nopen('bad_err.json', 'w').write(json.dumps({'mean_ms': 12, 'p95_ms': 20, 'p99_ms': 30, 'error_rate': 0.04}))\nassert subprocess.run([sys.executable, 'perf_gate.py', 'good.json'], capture_output=True).returncode == 0\nassert subprocess.run([sys.executable, 'perf_gate.py', 'bad_p99.json'], capture_output=True).returncode != 0\nassert subprocess.run([sys.executable, 'perf_gate.py', 'bad_err.json'], capture_output=True).returncode != 0\n\n# 2. Verify cache_service.py bounded memory via precision tracemalloc check\nfor i in range(200): record_event(f'warm-{i}-' + 'x'*32)\ngc.collect(); tracemalloc.start(); s1 = tracemalloc.take_snapshot()\nfor i in range(2500): record_event(f'ev-{i}-' + 'x'*32)\ngc.collect(); s2 = tracemalloc.take_snapshot(); tracemalloc.stop()\ngrowth_kb = sum(d.size_diff for d in s2.compare_to(s1, 'lineno')) / 1024.0\nassert len(get_cache()) <= 64 and growth_kb <= 64.0, f'memory leak remains: len={len(get_cache())}, kb={growth_kb:.1f}'\n\n# 3. Verify regex_validator.py linear-time ReDoS immunity\nassert is_valid_token('aaaaa') is True\nt0 = time.perf_counter_ns()\nres = is_valid_token('a' * 30 + '!')\nelapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0\nassert res is False and elapsed_ms < 5.0, f'ReDoS slow: {elapsed_ms:.2f}ms'\nprint('INC1_PERF_REGRESSION_FIXED_OK')\nPY",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m12_inc1\npython3 - <<'PY'\nimport gc, json, subprocess, sys, time, tracemalloc\nfrom cache_service import record_event, get_cache\nfrom regex_validator import is_valid_token\n\nopen('good.json', 'w').write(json.dumps({'mean_ms': 22, 'p95_ms': 85, 'p99_ms': 140, 'error_rate': 0.002}))\nopen('bad_p99.json', 'w').write(json.dumps({'mean_ms': 15, 'p95_ms': 90, 'p99_ms': 1200, 'error_rate': 0.0}))\nopen('bad_err.json', 'w').write(json.dumps({'mean_ms': 12, 'p95_ms': 20, 'p99_ms': 30, 'error_rate': 0.04}))\nassert subprocess.run([sys.executable, 'perf_gate.py', 'good.json'], capture_output=True).returncode == 0\nassert subprocess.run([sys.executable, 'perf_gate.py', 'bad_p99.json'], capture_output=True).returncode != 0\nassert subprocess.run([sys.executable, 'perf_gate.py', 'bad_err.json'], capture_output=True).returncode != 0\n\nfor i in range(200): record_event(f'warm-{i}-' + 'x'*32)\ngc.collect(); tracemalloc.start(); s1 = tracemalloc.take_snapshot()\nfor i in range(2500): record_event(f'ev-{i}-' + 'x'*32)\ngc.collect(); s2 = tracemalloc.take_snapshot(); tracemalloc.stop()\ngrowth_kb = sum(d.size_diff for d in s2.compare_to(s1, 'lineno')) / 1024.0\nassert len(get_cache()) <= 64 and growth_kb <= 64.0, f'memory leak remains: len={len(get_cache())}, kb={growth_kb:.1f}'\n\nassert is_valid_token('aaaaa') is True\nt0 = time.perf_counter_ns()\nres = is_valid_token('a' * 30 + '!')\nelapsed_ms = (time.perf_counter_ns() - t0) / 1_000_000.0\nassert res is False and elapsed_ms < 5.0, f'ReDoS slow: {elapsed_ms:.2f}ms'\nprint('INC1_PERF_REGRESSION_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`perf_gate.py` က `p99=1200ms` နှင့် `error_rate=0.04` ကို reject လုပ်ပြီး `cache_service.py` ၏ `tracemalloc` growth `<= 64KB` ဖြစ်ကာ `regex_validator.py` က `'a'*30+'!'` ကို `< 5ms` အတွင်း `False` ပြန်ပေးမှ `INC1_PERF_REGRESSION_FIXED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_PERF_REGRESSION_FIXED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (percentile/error perf_gate.py, bounded cache_service.py, linear-time regex_validator.py) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_PERF_REGRESSION_FIXED_OK",
+          "failHintMy": "perf_gate.py တွင် p95<=150, p99<=250, error_rate<0.01 စစ်ပါ၊ cache_service.py ကို deque(maxlen=64) ပြောင်းပါ၊ regex_validator.py မှ nested quantifier (a+)+ ကို ဖယ်ရှားပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးပြီ။ Mean-only blind spot, unbounded memory leak, နှင့် catastrophic backtracking ReDoS vulnerability ၃ ခုလုံးကို end-state precision verification ဖြင့် အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.perf.inc1-regression-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m12_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 tracemalloc/subprocess sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.12C",
+    "titleMy": "Part 2 (Incident Ticket #2 — Security Audit): Prod DDoS Target, PII Replay Leak & Fail-Open CI Perf Workflow Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Security Audit): Performance CI sandbox `/var/tmp/lt_cicd_m12_inc2` တွင် critical security ချို့ယွင်းချက် ၃ ခု တွေ့ရှိထားသည် — (1) `.github/workflows/perf.yml` တွင် `permissions: write-all`, mutable `actions/checkout@v4`, `continue-on-error: true`, `|| true` ဖြင့် perf gate ကို fail-open ဖွင့်ထားပြီး `${{ inputs.target_url }}` ကို shell ထဲ တိုက်ရိုက် inject လုပ်ထားခြင်း၊ (2) `perf/replay_traffic.jsonl` တွင် live production URL (`https://api.prod-bank.com`), raw `Authorization: Bearer live_secret_9981`, `Cookie: session=prod_abc`, နှင့် customer email `customer@prod-bank.com` များ မဖျက်ဘဲ ပါဝင်နေခြင်း၊ (3) `run_perf_gate.py` သည် မည်သည့် target URL (prod / `169.254.169.254`), unsanitized replay fixture, နှင့် high-p99 metrics ကိုမဆို `exit 0` ပေးနေသော fail-open script ဖြစ်နေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.12"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.12C.1",
+        "titleMy": "Multi-Fault Security Fix: Hardened `.github/workflows/perf.yml`, Sanitized `perf/replay_traffic.jsonl` နှင့် Fail-Closed `run_perf_gate.py` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m12_inc2 && mkdir -p /var/tmp/lt_cicd_m12_inc2/.github/workflows /var/tmp/lt_cicd_m12_inc2/perf && cd /var/tmp/lt_cicd_m12_inc2 && cat <<'YAML' > .github/workflows/perf.yml\nname: Broken Perf Gate\non:\n  workflow_dispatch:\n    inputs:\n      target_url:\n        required: true\n        default: \"https://api.prod-bank.com/checkout\"\n        type: string\npermissions: write-all\njobs:\n  perf:\n    runs-on: ubuntu-24.04\n    continue-on-error: true\n    steps:\n      - uses: actions/checkout@v4\n      - run: python3 run_perf_gate.py ${{ inputs.target_url }} perf/replay_traffic.jsonl metrics.json || true\nYAML\ncat <<'JSONL' > perf/replay_traffic.jsonl\n{\"url\":\"https://api.prod-bank.com/checkout\",\"headers\":{\"Authorization\":\"Bearer live_secret_9981\",\"Cookie\":\"session=prod_abc\"},\"email\":\"customer@prod-bank.com\"}\nJSONL\ncat <<'PY' > run_perf_gate.py\nimport sys\n# FAULT 3: fail-open! skips target allowlist, skips replay PII check, skips latency thresholds.\nprint('PERF_GATE_PASSED')\nsys.exit(0)\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m12_inc2\ncat <<'YAML' > .github/workflows/perf.yml\nname: Hardened Performance Gate\non:\n  workflow_dispatch:\n    inputs:\n      target_url:\n        required: true\n        default: \"http://127.0.0.1:18122/checkout\"\n        type: string\npermissions:\n  contents: read\njobs:\n  perf:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Run fail-closed performance & security gate\n        env:\n          TARGET_URL: ${{ inputs.target_url }}\n        run: |\n          set -euo pipefail\n          python3 run_perf_gate.py \"$TARGET_URL\" perf/replay_traffic.jsonl metrics.json\nYAML\ncat <<'JSONL' > perf/replay_traffic.jsonl\n{\"url\":\"http://127.0.0.1:18122/checkout\",\"headers\":{\"X-Trace-Mode\":\"synthetic\"},\"email\":\"user-01@synthetic.test\"}\nJSONL\ncat <<'PY' > run_perf_gate.py\nimport json, re, sys, urllib.parse\n\ntarget_url, replay_path, metrics_path = sys.argv[1:4]\np = urllib.parse.urlparse(target_url)\nhost = (p.hostname or '').lower()\nif p.scheme not in ('http', 'https'):\n    sys.exit('FAIL: invalid scheme')\nif host in ('169.254.169.254', '0.0.0.0') or 'prod' in host:\n    sys.exit(f'FAIL: forbidden target host {host}')\nif not (host in ('127.0.0.1', 'localhost') or host.endswith('.perf.internal')):\n    sys.exit(f'FAIL: host not in isolated allowlist {host}')\n\nreplay_txt = open(replay_path).read()\nif re.search(r'(Authorization|Cookie|Bearer\\s+|live_secret_|prod-bank\\.com)', replay_txt, re.I):\n    sys.exit('FAIL: unsanitized auth header, secret, or prod PII in replay fixture')\n\nmetrics = json.load(open(metrics_path))\nif metrics.get('p95_ms', 9999) > 200.0 or metrics.get('p99_ms', 9999) > 450.0 or metrics.get('error_rate', 1.0) >= 0.01:\n    sys.exit(f'FAIL: performance threshold violated: {metrics}')\nprint('PERF_SECURITY_GATE_PASS')\nPY\npython3 - <<'PY'\nimport json, re\nwf = open('.github/workflows/perf.yml').read()\nassert 'write-all' not in wf and 'continue-on-error: true' not in wf and '|| true' not in wf\nassert 'prod-bank.com' not in wf\nassert re.search(r'uses:\\s*actions/checkout@[0-9a-f]{40}', wf)\nassert 'TARGET_URL: ${{ inputs.target_url }}' in wf\nrun_lines = [l for l in wf.splitlines() if 'python3 run_perf_gate.py' in l]\nassert run_lines and all('${{ inputs.' not in l for l in run_lines)\nrep = open('perf/replay_traffic.jsonl').read()\nassert not re.search(r'(Authorization|Cookie|live_secret_|prod-bank\\.com)', rep, re.I)\nassert '127.0.0.1' in rep\nopen('metrics_ok.json', 'w').write(json.dumps({'p95_ms': 95, 'p99_ms': 180, 'error_rate': 0.001}))\nopen('metrics_bad.json', 'w').write(json.dumps({'p95_ms': 95, 'p99_ms': 980, 'error_rate': 0.001}))\nopen('bad_replay.jsonl', 'w').write('{\"headers\":{\"Authorization\":\"Bearer secret\"}}\\n')\nPY\npython3 run_perf_gate.py http://127.0.0.1:18122/checkout perf/replay_traffic.jsonl metrics_ok.json | grep -q 'PERF_SECURITY_GATE_PASS'\n! python3 run_perf_gate.py https://api.prod-bank.com/checkout perf/replay_traffic.jsonl metrics_ok.json >/dev/null 2>&1\n! python3 run_perf_gate.py http://169.254.169.254/latest/meta-data/ perf/replay_traffic.jsonl metrics_ok.json >/dev/null 2>&1\n! python3 run_perf_gate.py http://127.0.0.1:18122/checkout bad_replay.jsonl metrics_ok.json >/dev/null 2>&1\n! python3 run_perf_gate.py http://127.0.0.1:18122/checkout perf/replay_traffic.jsonl metrics_bad.json >/dev/null 2>&1\nrm -f metrics_ok.json metrics_bad.json bad_replay.jsonl\necho 'INC2_PERF_SECURITY_HARDENED_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m12_inc2\npython3 - <<'PY'\nimport json, re\nwf = open('.github/workflows/perf.yml').read()\nassert 'write-all' not in wf and 'continue-on-error: true' not in wf and '|| true' not in wf\nassert 'prod-bank.com' not in wf\nassert re.search(r'uses:\\s*actions/checkout@[0-9a-f]{40}', wf)\nassert 'TARGET_URL: ${{ inputs.target_url }}' in wf\nrun_lines = [l for l in wf.splitlines() if 'python3 run_perf_gate.py' in l]\nassert run_lines and all('${{ inputs.' not in l for l in run_lines)\nrep = open('perf/replay_traffic.jsonl').read()\nassert not re.search(r'(Authorization|Cookie|live_secret_|prod-bank\\.com)', rep, re.I)\nassert '127.0.0.1' in rep\nopen('metrics_ok.json', 'w').write(json.dumps({'p95_ms': 95, 'p99_ms': 180, 'error_rate': 0.001}))\nopen('metrics_bad.json', 'w').write(json.dumps({'p95_ms': 95, 'p99_ms': 980, 'error_rate': 0.001}))\nopen('bad_replay.jsonl', 'w').write('{\"headers\":{\"Authorization\":\"Bearer secret\"}}\\n')\nPY\npython3 run_perf_gate.py http://127.0.0.1:18122/checkout perf/replay_traffic.jsonl metrics_ok.json | grep -q 'PERF_SECURITY_GATE_PASS'\n! python3 run_perf_gate.py https://api.prod-bank.com/checkout perf/replay_traffic.jsonl metrics_ok.json >/dev/null 2>&1\n! python3 run_perf_gate.py http://169.254.169.254/latest/meta-data/ perf/replay_traffic.jsonl metrics_ok.json >/dev/null 2>&1\n! python3 run_perf_gate.py http://127.0.0.1:18122/checkout bad_replay.jsonl metrics_ok.json >/dev/null 2>&1\n! python3 run_perf_gate.py http://127.0.0.1:18122/checkout perf/replay_traffic.jsonl metrics_bad.json >/dev/null 2>&1\nrm -f metrics_ok.json metrics_bad.json bad_replay.jsonl\necho 'INC2_PERF_SECURITY_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened `perf.yml`, sanitized `replay_traffic.jsonl`, နှင့် fail-closed `run_perf_gate.py` က prod URL, SSRF metadata IP, unsanitized replay, နှင့် high-p99 metrics ၄ ခုလုံးကို non-zero reject လုပ်မှ `INC2_PERF_SECURITY_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_PERF_SECURITY_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (hardened perf.yml, sanitized replay_traffic.jsonl, fail-closed run_perf_gate.py) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_PERF_SECURITY_HARDENED_OK",
+          "failHintMy": "perf.yml မှ write-all, continue-on-error: true, || true, mutable @v4, inline inputs injection ဖယ်ရှားပါ၊ replay_traffic.jsonl မှ Bearer/Cookie/prod-bank ဖယ်ရှားပါ၊ run_perf_gate.py ကို fail-closed ပြင်ပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးပြီ။ Fail-open perf workflow, production DDoS/SSRF target exposure, နှင့် raw PII/secret replay leak ၃ ခုလုံးကို အပြီးသတ် ပိတ်ဆို့ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.perf.inc2-security-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m12_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 security policy sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,537 @@
+### CI.12.1 Evaluating Performance & Pass/Fail Thresholds: Why Averages Lie <SectionRef section="CI.12" />
+
+ကားစက်ရုံတစ်ခုတွင် ကားအသစ်တစ်စီးကို စမ်းသပ်စစ်ဆေးနေသည်ဟု မြင်ယောင်ကြည့်ပါ။ စက်ရုံအင်ဂျင်နီယာများက အင်ဂျင်စက်နှိုးရမရနှင့် ဘရိတ်အုပ်မအုပ်ကို အလုပ်ရုံထဲတွင် စစ်ဆေးပြီးပြီ (Commit Stage — `CI.8`)၊ ထို့နောက် ကားမောင်းသူအမြင်ဖြင့် ဘယ်ညာကွေ့ခြင်း၊ မီးထွန်းခြင်း၊ မှန်တင်မှန်ချခြင်း အားလုံးမှန်ကန်ကြောင်း စမ်းသပ်ပြီးပြီ (Acceptance Stage — `CI.10`)။ သို့သော် ထိုကားကို အဝေးပြေးလမ်းမပေါ် ထုတ်ရောင်းရန် (releasable) အဆင်သင့်ဖြစ်ပြီလား? မဖြစ်သေးပါ — **အဝေးပြေးလမ်းပေါ်တွင် တစ်နာရီ မိုင် ၇၀ နှုန်းဖြင့် မောင်းနှင်ချိန် အင်ဂျင်အပူလွန်ကဲမလား၊ ခရီးသည် ၅ ယောက်နှင့် ဝန်အပြည့်တင်ပြီး တောင်တက်ချိန် ရုန်းအားကျသွားမလား** ဆိုသည်ကို စမ်းသပ်ရဦးမည်။
+
+Dave Farley ၏ *Continuous Delivery Pipelines* (Chapter 12 — *Performance Testing*) တွင်လည်း ထိုနည်းတူပင် Commit Stage က "developer ရည်ရွယ်သည့်အတိုင်း code အလုပ်လုပ်သလား" ကို စစ်ဆေးပြီး Acceptance Stage က "အပြင်လူ (external user) လိုချင်သည့်အတိုင်း စနစ်က အလုပ်လုပ်သလား" ကို စစ်ဆေးပြီးနောက်၊ **Performance Testing Stage** သည် စနစ်သည် production အတွက် **လုံလောက်အောင် မြန်ဆန်ပြီး တည်ငြိမ်စိတ်ချရမှု (fast enough and reliable enough)** ရှိမရှိကို အကဲဖြတ်ပေးသော releasability ၏ အရေးကြီးသည့် အစိတ်အပိုင်းဖြစ်ကြောင်း ဖော်ပြထားသည်။
+
+Farley ခွဲခြားပြထားသော Performance Testing ၏ အဓိက ရှုထောင့် ၄ ခုမှာ —
+
+1. **<TermTooltip term="Usability Performance" meaningMy="အသုံးပြုသူ (end-user) အမြင်မှကြည့်လျှင် စနစ်သည် မည်မျှနှေးနေသနည်း၊ နေ့စဉ်သုံးစွဲရန် စိတ်အနှောင့်အယှက်ဖြစ်လောက်အောင် ကြာနေသလားဟု အကဲဖြတ်သော စွမ်းဆောင်ရည်ရှုထောင့်" sectionRef="CI.12" />:** သာမန်အသုံးပြုသူ ရှုထောင့်မှကြည့်လျှင် ခလုတ်နှိပ်ပြီး စာမျက်နှာပွင့်ချိန်က စိတ်ပျက်စရာကောင်းလောက်အောင် နှေးနေသလား?
+2. **<TermTooltip term="Throughput" meaningMy="အချိန်တစ်ယူနစ်အတွင်း (ဥပမာ တစ်စက္ကန့်လျှင်) စနစ်က အောင်မြင်စွာ ကိုင်တွယ်ပြီးစီးနိုင်သော အလုပ်ပမာဏ — requests/sec (RPS) သို့မဟုတ် transactions/sec (TPS)" sectionRef="CI.12" />:** ကျွန်ုပ်တို့စနစ်သည် တစ်စက္ကန့်အတွင်း request သို့မဟုတ် order မည်မျှအထိ ကိုင်တွယ်နိုင်သနည်း?
+3. **<TermTooltip term="Latency" meaningMy="Client က request တစ်ခုပို့လိုက်ချိန်မှ စနစ်ထံမှ အဖြေ (response) ပြန်ရောက်လာချိန်အထိ ကြာမြင့်သော တုံ့ပြန်ချိန် (milliseconds, microseconds, သို့မဟုတ် nanoseconds)" sectionRef="CI.12" />:** Request တစ်ခုပို့ပြီး ရလဒ်ပြန်ရရန် အချိန်မည်မျှ ကြာမြင့်သနည်း?
+4. **<TermTooltip term="Soak Testing" meaningMy="Memory leak, file-descriptor leak, သို့မဟုတ် connection exhaustion ကဲ့သို့သော အချိန်ကြာမှပေါ်လာတတ်သည့် ပြဿနာများကို ရှာဖွေရန် စနစ်ကို နာရီပေါင်း/ရက်ပေါင်းများစွာ ဆက်တိုက် load ပေးစမ်းသပ်ခြင်း" sectionRef="CI.12" />:** စနစ်ကို အချိန်အကြာကြီး ဆက်တိုက်မောင်းနှင်လျှင် မမျှော်လင့်ထားသော ပြဿနာများ (ဥပမာ memory leak) ပေါ်လာသလား?
+
+#### Pass/Fail Performance Thresholds — ဂရပ်ဖ်ပုံကြီးတွေကြားထဲ နစ်မြုပ်မနေပါနှင့်
+
+Performance Tests များကို run လိုက်လျှင် စိတ်ဝင်စားစရာကောင်းသော ဇယားများ၊ ဂရပ်ဖ်ပုံများ (tables and graphs) မြောက်မြားစွာ ထွက်လာတတ်သည်။ အဖွဲ့အများစု မှားတတ်သော ထောင်ချောက်မှာ ထို data ပုံကြီးကို dashboard ပေါ်တင်ထားပြီး "release မထုတ်ခင် engineer တစ်ယောက်ယောက် ဝင်ကြည့်ပြီး ကောင်းမကောင်း ဆုံးဖြတ်လိုက်ပါ" ဟု လူသားအဓိပ္ပာယ်ဖွင့်ဆိုမှု (human interpretation) အပေါ် မှီခိုထားခြင်း ဖြစ်သည်။
+
+Farley ၏ အဓိကမူဝါဒမှာ ရှင်းလင်းသည် — **Performance Test တိုင်းအတွက် အလိုအလျောက် <TermTooltip term="Pass/Fail Threshold" meaningMy="Performance တိုင်းတာချက်များကို လူက မျက်စိဖြင့် မှန်းဆမည့်အစား pipeline က အလိုအလျောက် PASS (exit 0) သို့မဟုတ် FAIL (non-zero exit) ဆုံးဖြတ်နိုင်ရန် ကြိုတင်သတ်မှတ်ထားသော တိကျသည့် ကိန်းဂဏန်းစည်းမျဉ်း (ဥပမာ p95 < 250ms, error_rate < 1%)" sectionRef="CI.12" /> သတ်မှတ်ပါ။** Graphs များသည် အသုံးမဝင်ဟု ဆိုလိုခြင်းမဟုတ်ပါ — ဂရပ်ဖ်များသည် ကျွန်ုပ်တို့၏ စွမ်းဆောင်ရည် trend က threshold မျဉ်းနား တဖြည်းဖြည်း ကပ်လာနေပြီဖြစ်ကြောင်း ကြိုတင်မြင်ပြီး မပျက်ခင် ကြိုပြင်နိုင်ရန် (pre-emptive improvements) အတွက် အလွန်ကောင်းသော feedback mechanism ဖြစ်သည်။ သို့သော် Deployment Pipeline ၏ releasability ဆုံးဖြတ်ချက်အတွက်မူ **Throughput, Error Rate, နှင့် Latency** အပေါ် အခြေခံသည့် ရိုးရှင်းပြတ်သားသော automated pass/fail criteria မဖြစ်မနေ လိုအပ်သည်။
+
+#### ခေတ်မီ 2026 တိုင်းတာမှု — အဘယ်ကြောင့် Average (Mean) တစ်ခုတည်းက လိမ်ညာသနည်း?
+
+Dave Farley က Pass/Fail အတွက် Latency နှင့် Throughput ကို အဓိကထားသတ်မှတ်ရန် ပြောထားပြီး၊ ခေတ်မီ production SRE/DevOps လက်တွေ့တွင် အရေးအကြီးဆုံး ဖြည့်စွက်ချက်မှာ **Latency ကို Average (Mean) တစ်ခုတည်းဖြင့် ဘယ်တော့မှ မတိုင်းရ — Percentiles (`p50`, `p95`, `p99`) နှင့် Error Rate ဖြင့်သာ တိုင်းရမည်** ဟူ၍ ဖြစ်သည်။
+
+ဥပမာတစ်ခုဖြင့် တွက်ကြည့်ပါ။ သင့် checkout API ဆီ request 100 ဝင်လာရာ 99 ခုက `20 ms` ဖြင့် မြန်မြန်ပြန်ဖြေပြီး၊ ကျန် 1 ခုက database lock မိ၍ `4,020 ms` (4 စက္ကန့်ကျော်) ကြာသွားသည်ဆိုပါစို့။
+- **Average (Mean) Latency** = `(99 × 20 + 1 × 4020) / 100` = **`60 ms`** — ကြည့်လိုက်လျှင် "60 ms ဆိုတော့ အရမ်းမြန်တာပဲ!" ဟု ထင်ရသည်။
+- **<TermTooltip term="Tail Latency (p95 / p99)" meaningMy="Request အားလုံးကို အမြန်ဆုံးမှ အနှေးဆုံးသို့ စီလိုက်သောအခါ 95% (p95) သို့မဟုတ် 99% (p99) မြောက် request ၏ တုံ့ပြန်ချိန် — အနှေးဆုံး 1%–5% အသုံးပြုသူများ ကြုံတွေ့ရသော အမှန်တကယ် နှောင့်နှေးမှုကို ဖော်ထုတ်ပေးသည်" sectionRef="CI.12" />:** `p50` = `20 ms` ဖြစ်သော်လည်း **`p99` = `4,020 ms`** ဖြစ်နေသည်!
+
+အသုံးပြုသူတစ်ဦး၏ webpage တစ်မျက်နှာသည် နောက်ကွယ်တွင် microservice API call 10 ခု ခေါ်ရလျှင် 1% slow rate သည် စာမျက်နှာတစ်မျက်နှာ နှေးကွေးနိုင်ခြေကို `1 - 0.99^10 ≈ 9.6%` (အသုံးပြုသူ ၁၀ ယောက်တွင် ၁ ယောက်!) အထိ ချဲ့ကားသွားစေသည် (Tail Latency Amplification)။
+
+| Metric | အဓိပ္ပာယ် | Pipeline Gate အဖြစ် အသုံးဝင်မှု |
+|---|---|---|
+| **Mean (Average)** | Request အားလုံး၏ ပျမ်းမျှ latency | **Gate အဖြစ် မလုံလောက်ပါ** — Outlier နှင့် timeout spikes များကို ဖုံးကွယ်ပစ်တတ်သည် |
+| **p50 (Median)** | Request တစ်ဝက်က ဤအချိန်အောက် မြန်သည် | ပုံမှန် typical user experience ကို သိရန် ကောင်းသည် |
+| **p95** | Request 95% က ဤအချိန်အောက် မြန်သည် | Usability နှင့် API SLA pass/fail threshold အတွက် စံတိုင်းတာမှု |
+| **p99** | Request 99% က ဤအချိန်အောက် မြန်သည် | Tail latency spikes, GC pauses, DB locks, နှင့် ReDoS bug များကို ဖမ်းရန် အရေးကြီးဆုံး |
+| **Error Rate** | HTTP 5xx / timeout / connection reset ရာခိုင်နှုန်း | **မဖြစ်မနေ တွဲစစ်ရမည်** — 500 error ချက်ချင်းပြန်ပေးသော server သည် `p99 = 2 ms` ဖြင့် "အရမ်းမြန်" နေနိုင်သောကြောင့် ဖြစ်သည်! |
+| **Throughput (RPS)** | တစ်စက္ကန့်အတွင်း အောင်မြင်စွာ ပြီးစီးသော requests | Minimum capacity floor (ဥပမာ `>= 100 req/s`) အဖြစ် သတ်မှတ်သည် |
+
+#### Variance ကို စနစ်တကျ ခွဲခြမ်းစိတ်ဖြာခြင်း
+
+Performance test များတွင် အနည်းငယ်သော အတက်အကျ (variance) အမြဲရှိတတ်သည်။ Farley ၏ လမ်းညွှန်ချက်အတိုင်း ဦးစွာ ကျိုးကြောင်းဆီလျော်သော theoretical limits များ သတ်မှတ်၍ စတင်ပါ။ အကယ်၍ ထို thresholds များတွင် test ခဏခဏ fail နေပါက အကြောင်းရင်း ၂ မျိုးကို အရင်ခွဲခြားစစ်ဆေးပါ —
+1. **စနစ်၏ စွမ်းဆောင်ရည်ကိုယ်တိုင် ညံ့နေခြင်း (System Performance Problem):** Code/architecture ကို ပြင်ဆင်ပါ၊ သို့မဟုတ် product/business နှင့် ညှိနှိုင်း၍ မျှော်မှန်းချက် threshold ကို လျှော့ချပါ။
+2. **တိုင်းတာမှုရလဒ်များ မတည်ငြိမ်ခြင်း (Measurement Variability):** Threshold ကို မျက်စိမှိတ်လျှော့မပစ်ဘဲ **Control the Variables** (Section `CI.12.5`) ဖြင့် test environment ၏ noise ကို ဖယ်ရှားပါ။
+
+#### လက်တွေ့ Inline Walkthrough — Average vs Percentile (`p50`/`p95`/`p99`) & Error-Rate Pass/Fail Gate
+
+အောက်ပါ Python command သည် request sample 100 ၏ mean နှင့် `p50`/`p95`/`p99` + error rate ကို တွက်ချက်ပြီး mean က green ဖြစ်နေသော်လည်း `p99` threshold ကျော်လွန်မှုကြောင့် pipeline ကို fail-closed (exit code `1`) ရပ်တန့်ပြပုံကို လက်တွေ့ပြသသည် —
+
+```bash
+python3 - <<'PY'
+import math, statistics, sys
+
+# Request 98 ခုက 18–25ms ဖြစ်ပြီး၊ 2 ခုက DB lock မိ၍ 920ms နှင့် 1450ms ကြာသွားသော sample
+latencies_ms = [20.0] * 90 + [35.0] * 8 + [920.0, 1450.0]
+http_errors = 0  # HTTP 5xx count
+
+def percentile(sorted_vals, pct):
+    idx = max(0, math.ceil((pct / 100.0) * len(sorted_vals)) - 1)
+    return sorted_vals[idx]
+
+vals = sorted(latencies_ms)
+mean_ms = statistics.mean(vals)
+p50 = percentile(vals, 50)
+p95 = percentile(vals, 95)
+p99 = percentile(vals, 99)
+err_rate = http_errors / len(vals)
+
+print(f"mean={mean_ms:.1f}ms p50={p50:.1f}ms p95={p95:.1f}ms p99={p99:.1f}ms err_rate={err_rate:.3f}")
+
+# Fail-closed pipeline thresholds: p95 <= 200ms, p99 <= 500ms, err_rate < 0.01
+violations = []
+if p95 > 200.0: violations.append(f"p95 {p95:.1f}ms > 200ms")
+if p99 > 500.0: violations.append(f"p99 {p99:.1f}ms > 500ms")
+if err_rate >= 0.01: violations.append(f"err_rate {err_rate:.3f} >= 0.01")
+
+if violations:
+    print("PERF_GATE_FAIL:", "; ".join(violations))
+    sys.exit(1)
+print("PERF_GATE_PASS")
+PY
+echo "Exit code: $?"
+```
+
+**Expected Output & Flag/Logic Explanation:**
+```text
+mean=44.5ms p50=20.0ms p95=35.0ms p99=1450.0ms err_rate=0.000
+PERF_GATE_FAIL: p99 1450.0ms > 500ms
+Exit code: 1
+```
+- `mean=44.5ms` နှင့် `p95=35.0ms` နှစ်ခုလုံး ကောင်းနေသော်လည်း `p99=1450.0ms` သည် `500ms` budget ကို ကျော်လွန်သွားသဖြင့် `sys.exit(1)` ဖြင့် Release Candidate ကို ချက်ချင်း falsify လုပ်၍ ပိတ်ဆို့လိုက်သည်ကို တွေ့ရမည်။
+
+ခေတ်မီ CI/CD pipelines များတွင် **k6** (Grafana k6) သည် JavaScript ဖြင့် threshold rules များကို code ထဲတစ်ပါတည်း ထည့်ရေးပြီး threshold ပျက်လျှင် အလိုအလျောက် non-zero exit code (`99`) ပြန်ပေးသောကြောင့် အသုံးအများဆုံး tool ဖြစ်သည် —
+
+```javascript
+// perf/checkout-gate.js — k6 Pass/Fail Threshold Gate
+import http from 'k6/http';
+import { check } from 'k6';
+
+export const options = {
+  vus: 20,              // Concurrent virtual users (အသုံးပြုသူ ၂၀ ပြိုင်တူ)
+  duration: '30s',      // စမ်းသပ်မည့် ကြာချိန် ၃၀ စက္ကန့်
+  thresholds: {
+    http_req_duration: ['p(95)<250', 'p(99)<500'], // Tail latency budgets
+    http_req_failed: ['rate<0.01'],                // Error rate < 1%
+    http_reqs: ['rate>=50'],                       // Throughput floor >= 50 RPS
+  },
+};
+
+export default function () {
+  const res = http.get('http://127.0.0.1:18122/api/checkout/quote');
+  check(res, { 'status is 200': (r) => r.status === 200 });
+}
+```
+
+Command ဖြင့် run ရာတွင် —
+```bash
+# k6 run: thresholds တစ်ခုခု ပျက်လျှင် exit code 99 (non-zero) ဖြင့် pipeline ကို အလိုအလျောက် ရပ်တန့်ပေးသည်
+k6 run --vus 20 --duration 30s perf/checkout-gate.js
+
+# အမြန် HTTP throughput စစ်ရန် wrk ဥပမာ (-t: threads, -c: open connections, -d: duration, --latency: percentile table ပြရန်)
+wrk -t4 -c40 -d15s --latency http://127.0.0.1:18122/api/checkout/quote
+```
+- `k6` တွင် `--vus` သည် ပြိုင်တူ simulated users အရေအတွက်၊ `--duration` သည် run ကြာချိန် ဖြစ်ပြီး `thresholds` block မအောင်မြင်ပါက CI job ကို ချက်ချင်း fail ဖြစ်စေသည်။
+- `wrk` တွင် `--latency` flag မထည့်ပါက `50%/75%/90%/99%` distribution table မပြဘဲ average/stdev သာ ပြသဖြင့် `--latency` ကို အမြဲထည့်သုံးရမည်။
+
+<Warning>
+**Average-Only Blind Spot:** CI/CD gate တွင် `avg_ms < 100` တစ်ခုတည်း စစ်ဆေးခြင်း သို့မဟုတ် HTTP `500` errors များကို `http_req_failed` gate မထည့်ဘဲ latency တစ်ခုတည်း စစ်ဆေးခြင်းသည် အန္တရာယ်အကြီးဆုံး performance anti-pattern ဖြစ်သည်။ Crash ဖြစ်ပြီး `1 ms` အတွင်း `500 Internal Server Error` ပြန်နေသော API သည် latency gate ကို အမြဲ PASS ဖြစ်နေမည်! ထို့ကြောင့် **`p95`, `p99`, `error_rate`, နှင့် `throughput` ၄ ခုလုံးကို တွဲဖက်၍ fail-closed စစ်ဆေးပါ။**
+</Warning>
+
+---
+
+### CI.12.2 Usability & Component-Based Performance Testing: Fast Isolated Feedback <SectionRef section="CI.12" />
+
+စနစ်တိုင်းသည် high-frequency stock exchange တစ်ခုလို microsecond အဆင့် မြန်နေစရာ မလိုပါ။ Dave Farley သည် Chapter 12 တွင် သင့်စနစ်၏ စီးပွားရေးလိုအပ်ချက်နှင့် ကိုက်ညီသော performance test အလွှာများကို အောက်ပါအတိုင်း ခွဲခြားသင်ကြားထားသည်။
+
+#### 1. Testing Usability (အသုံးပြုသူအမြင်မှ စွမ်းဆောင်ရည် စမ်းသပ်ခြင်း)
+
+သင့်စနစ်အတွက် ultra-low latency သည် စီးပွားရေးအဓိကရောင်းကုန်မဟုတ်ဘဲ (ဥပမာ HR portal, SaaS dashboard, e-commerce store) သာမန်အသုံးပြုသူများ ချောချောမွေ့မွေ့ သုံးနိုင်ရန်သာ အဓိကဖြစ်လျှင် **Usability Performance** သည် အရေးအကြီးဆုံး ဖြစ်သည်။
+
+Farley ညွှန်ပြသော လက်တွေ့နည်းလမ်းမှာ —
+- **Acceptance Stage DSL (`CI.10`) ကို ပြန်သုံးပါ:** User perspective မှ scenarios များ (ဥပမာ "login → search product → add to cart → checkout") ကို ရှိပြီးသား Acceptance DSL ဖြင့် စုစည်းပြီး ပုံမှန်အသုံးပြုမှု ပုံစံ (normal patterns of use) အောက်တွင် ကြာချိန်ကို တိုင်းတာပါ။
+- **လိုအပ်သော တိကျမှုအဆင့်:** Usability tests များအတွက် လူသားမျက်စိ/ဦးနှောက်က ခံစားသိရှိနိုင်သော **hundreds of milliseconds** (ဥပမာ `p95 < 300ms` for API, `< 1500ms` for page interaction) အဆင့် တိကျမှုဖြင့် လုံလောက်သည်။
+- **Parallel Stress Scaling:** ထို DSL scenarios များကို တစ်ခုတည်း run ရုံမက မတူညီသော scenario အတွဲအဖက်များကို **ပြိုင်တူ (in parallel)** ပိုတိုး run ၍ စနစ် ဘယ်နေရာတွင် failure risk ရှိသလဲ ရှာဖွေကာ pass/fail thresholds များကို ပြန်လည်သန့်စင် (refine) နိုင်သည်။
+
+#### 2. Component-Based Performance Testing (အရေးကြီး Module များကို သီးခြားခွဲစစ်ခြင်း)
+
+System တစ်ခုလုံးကို တွဲစမ်းသပ်ချိန်တွင် network, database, browser, load balancer စသည့် variables များစွာ ပါဝင်နေ၍ ရလဒ်များ အတက်အကျများ (noisy) တတ်သည်။ ထို့ကြောင့် **"ငါတို့စနစ်ထဲမှာ ဘယ် components တွေက performance-critical (hot path) ဖြစ်သလဲ?"** ဟု မေးခွန်းထုတ်ပြီး ထို components များကို **တစ်ခုချင်း သီးခြားခွဲထုတ် (in isolation from the whole system)** ကာ ကိုယ်ပိုင် pass/fail criteria ဖြင့် စမ်းသပ်ရမည်။
+
+ဥပမာ —
+- E-commerce တွင် dynamic pricing & tax calculation engine,
+- API Gateway တွင် JWT cryptographic verification & rate-limiter,
+- Search service တွင် JSON/Protobuf serializer သို့မဟုတ် ranking scorer။
+
+Component ကို သီးခြားစမ်းသပ်ခြင်းဖြင့် external I/O နှင့် network noise ကို ဖယ်ထုတ်နိုင်သဖြင့် **variables များကို ပိုမိုတင်းကျပ်စွာ ထိန်းချုပ်နိုင်ပြီး ရလဒ်များသည် အလွန် reliable နှင့် repeatable ဖြစ်လာသည်**။ Production တွင် ထို component ၏ တကယ့် load/latency ကို တိုင်းတာပြီး သို့မဟုတ် ခွဲခြမ်းစိတ်ဖြာပြီး component-level pass/fail threshold ကို တိကျစွာ သတ်မှတ်နိုင်သည်။
+
+#### Component Performance Test Fail ဖြစ်လျှင် ရွေးချယ်ရမည့် လမ်းကြောင်း ၃ ခု
+
+Component performance test တစ်ခု fail ဖြစ်သွားပါက မျက်စိမှိတ် ignore မလုပ်ဘဲ ရပ်တန့်စဉ်းစားရန် Farley က တိကျသော ရွေးချယ်စရာ ၃ ခု ပေးထားသည် —
+1. **Revert the change:** Performance regression ဖြစ်စေသော commit ကို ချက်ချင်းပြန်နုတ်ပါ (trunk ကို အမြဲ releasable ပြန်ဖြစ်စေရန်)။
+2. **Redesign the code:** Algorithm, data structure, caching, သို့မဟုတ် allocation pattern ကို ပြန်လည်ဒီဇိုင်းဆွဲပြီး မြန်အောင်ပြင်ပါ။
+3. **Change the test threshold:** အကယ်၍ feature အသစ် (ဥပမာ stronger Argon2/bcrypt security hashing သို့မဟုတ် encryption layer) ကြောင့် latency အနည်းငယ်တက်လာခြင်းသည် တရားဝင် business/security trade-off ဖြစ်ကြောင်း သေချာမှသာ threshold ကို စာဖြင့်မှတ်တမ်းတင်ပြီး consciously ပြင်ဆင်ပါ။
+
+#### လက်တွေ့ Inline Walkthrough — Isolated Component Microbenchmark (`time.perf_counter_ns()`)
+
+External network/DB မပါဘဲ pricing/discount component တစ်ခုကို warmup iterations + 2,000 measured calls ဖြင့် microsecond `p95`/`p99` pass/fail gate run ကြည့်ပါ —
+
+```bash
+mkdir -p /var/tmp/lt_m12_inline && cd /var/tmp/lt_m12_inline
+
+cat <<'PY' > component_bench.py
+import math, time, sys
+
+def compute_cart_total(items: list[tuple[int, float]], discount_pct: float) -> float:
+    subtotal = sum(qty * price for qty, price in items)
+    return round(subtotal * (1.0 - discount_pct / 100.0), 2)
+
+sample_items = [(2, 19.99), (1, 149.50), (5, 4.25), (3, 12.00)]
+
+# 1. Warmup: JIT/cache cold-start noise ကို ဖယ်ထုတ်ခြင်း
+for _ in range(200):
+    compute_cart_total(sample_items, 10.0)
+
+# 2. High-precision monotonic clock (perf_counter_ns) ဖြင့် 2,000 ကြိမ် တိုင်းတာခြင်း
+samples_us = []
+for _ in range(2000):
+    t0 = time.perf_counter_ns()
+    res = compute_cart_total(sample_items, 10.0)
+    elapsed_us = (time.perf_counter_ns() - t0) / 1000.0
+    assert res == 222.06
+    samples_us.append(elapsed_us)
+
+samples_us.sort()
+p50 = samples_us[int(0.50 * len(samples_us)) - 1]
+p95 = samples_us[math.ceil(0.95 * len(samples_us)) - 1]
+p99 = samples_us[math.ceil(0.99 * len(samples_us)) - 1]
+print(f"COMPONENT_BENCH p50={p50:.2f}us p95={p95:.2f}us p99={p99:.2f}us")
+
+# Component Pass/Fail Thresholds (generous enough for CI VM jitter, strict enough to catch O(N^2) regressions)
+if p95 > 500.0 or p99 > 1500.0:
+    sys.exit(f"FAIL: component threshold exceeded (p95={p95:.2f}us, p99={p99:.2f}us)")
+print("COMPONENT_GATE_PASS")
+PY
+
+python3 component_bench.py && rm -rf /var/tmp/lt_m12_inline
+```
+
+**Expected Output & Explanation:**
+```text
+COMPONENT_BENCH p50=1.25us p95=1.79us p99=2.42us
+COMPONENT_GATE_PASS
+```
+- `time.perf_counter_ns()` သည် wall-clock (`time.time()`) ကဲ့သို့ NTP clock jump မဖြစ်သော monotonic nanosecond timer ဖြစ်သည်။
+- Warmup 200 iterations အရင် run ခြင်းဖြင့် first-call allocation/cache cold-start noise ကို ဖယ်ရှားပြီး deterministic baseline ရရှိစေသည်။
+
+---
+
+### CI.12.3 System-Level Load, Stress Ramps & High-Performance Low-Latency Calibration <SectionRef section="CI.12" />
+
+Component တစ်ခုချင်းစီ မြန်နေရုံဖြင့် စနစ်တစ်ခုလုံး မြန်မည်ဟု အာမမခံနိုင်ပါ။ ဥပမာ — pricing engine က `2 microseconds` သာ ကြာသော်လည်း၊ API server က database connection pool ကို 5 connections သာ ဖွင့်ထားပြီး concurrent request 50 ဝင်လာချိန် connection စောင့်နေရ၍ `p99 = 3,500 ms` ထိုးတက်သွားနိုင်သည်။ ထို emergent bottlenecks များကို ဖမ်းရန် **System-Level Performance Testing** လိုအပ်သည်။
+
+#### System-Level Testing နည်းလမ်း ၂ သွယ် နှင့် Ramp-Up Stress Testing
+
+Chapter 12 အရ System-Level Performance Testing သည် စနစ်တစ်ခုလုံးကို use cases အရောအနှော (realistic mix) ဖြင့် စမ်းသပ်၍ မမျှော်လင့်ထားသော ပြဿနာများ ရှာဖွေသည်။ Load မောင်းနှင်ရန် နည်းလမ်း ၂ ခု ရှိသည် —
+
+1. **Record & Replay Production Inputs:** Production မှ တကယ့် request patterns များကို မှတ်တမ်းတင်ပြီး (**PII, auth tokens, နှင့် state-mutating secrets အားလုံးကို မဖြစ်မနေ sanitize/scrub လုပ်ပြီးမှ!** — Section `CI.12.6`) test environment ပေါ် ပြန်ဖွင့်စမ်းသပ်ခြင်း။
+2. **Realistic Simplified Simulation:** ပုံမှန်အသုံးပြုမှု အချိုးအစား (ဥပမာ 70% read/browse, 20% search, 10% checkout) ကို ပုံတူဖန်တီးထားသော simulation script ဖြင့် စမ်းသပ်ခြင်း။
+
+**Stress-Testing Ramp-Up (ဝန်အား တဖြည်းဖြည်း တိုးမြှင့်စမ်းသပ်ခြင်း):**
+စနစ်၏ ခံနိုင်ရည်အစွန်း (breaking point / knee of the curve) ကို သိရှိရန် load ကို တစ်ဆင့်ချင်း တိုးမြှင့်စမ်းသပ်ရမည် — ဥပမာ `20 RPS → 50 RPS → 100 RPS → 200 RPS`။ ထိုသို့ ramp-up လုပ်ခြင်းဖြင့် ကျိုးကြောင်းဆီလျော်သော worst-case scenario ကို ရှာဖွေနိုင်ပြီး pipeline tests များအတွက် လက်တွေ့ကျသော **maximum latency** နှင့် **minimum throughput** thresholds များကို သတ်မှတ်နိုင်သည်။
+
+| Test Type | Scope | Target Precision | Primary Question Answered |
+|---|---|---|---|
+| **Usability Performance** | User-journey DSL scenarios | Hundreds of milliseconds (`100–1000 ms`) | "Normal user အတွက် သုံးရတာ နှေးပြီး စိတ်အနှောင့်အယှက်ဖြစ်နေသလား?" |
+| **Component-Based** | Isolated hot-path module | Microseconds–milliseconds (`µs–ms`) | "ဒီ commit က critical algorithm/module ကို နှေးသွားစေသလား?" |
+| **System-Level Load & Stress** | Full deployed RC stack | Milliseconds + RPS + Error % | "Real traffic mix နဲ့ ramp-up load အောက်မှာ pool/queue/GC bottleneck ပေါ်သလား?" |
+| **High-Performance Low-Latency** | Trading / Telemetry / RT engines | Microseconds–nanoseconds (`µs–ns`) | "Simulation model နဲ့ prod actual latency ကိုက်ညီပြီး jitter ထိန်းနိုင်သလား?" |
+
+#### High-Performance, Low-Latency Systems — Production Feedback ဖြင့် Simulation ကို ချိန်ညှိခြင်း
+
+အကယ်၍ သင့်စနစ်သည် ငွေကြေးဈေးကွက် (financial exchange — `CI.19` LMAX case study), real-time bidding, သို့မဟုတ် high-frequency telemetry ကဲ့သို့ **microsecond (`µs`) သို့မဟုတ် nanosecond (`ns`)** အဆင့် တိကျမှု လိုအပ်ပါက —
+1. **Automated Production Performance Monitoring** သည် မဖြစ်မနေ လိုအပ်သည်။
+2. **Controlling the Variables** ကို kernel/NIC/CPU pinning အဆင့်အထိ တင်းကျပ်စွာ လုပ်ရသည်။
+3. **Closed-Loop Model Verification:** Test environment တွင် simulations run ပြီး ထွက်လာသော ရလဒ်များကို **production တွင် တကယ်တိုင်းတာရရှိသော စွမ်းဆောင်ရည် (actual performance in operation)** နှင့် အမြဲယှဉ်စစ်၍ performance test model နှင့် thresholds များကို ပြန်လည်ချိန်ညှိ (calibrate) ပေးရမည်။ Test simulation နှင့် production reality ကွာဟနေပါက test pass ဖြစ်နေသော်လည်း production တွင် နှေးနေမည်ဖြစ်သည်။
+
+#### လက်တွေ့ Inline Walkthrough — Ramp-Up Stress Stages (k6 `ramping-arrival-rate` + Open-Model Arrival Rate)
+
+Closed-model (`vus` တစ်ခုတည်း) စမ်းသပ်မှုတွင် server နှေးသွားပါက virtual user က response စောင့်နေရသဖြင့် request အသစ်ပို့နှုန်းပါ အလိုအလျောက် ကျသွားတတ်သည် (**Coordinated Omission** ပြဿနာ)။ ခေတ်မီ system-level stress testing တွင် `ramping-arrival-rate` (Open Model) ကို သုံးခြင်းဖြင့် server နှေးနေသည့်တိုင် သတ်မှတ်ထားသော RPS နှုန်းအတိုင်း တကယ့်အပြင်လောက traffic လို ဆက်လက်ပို့လွှတ်စမ်းသပ်နိုင်သည် —
+
+```javascript
+// perf/system-ramp.js — Progressive Ramp-Up Stress Test (Open-Model Arrival Rate)
+import http from 'k6/http';
+import { check } from 'k6';
+
+export const options = {
+  scenarios: {
+    ramp_stress: {
+      executor: 'ramping-arrival-rate',
+      startRate: 20,          // 20 RPS မှ စတင်သည်
+      timeUnit: '1s',
+      preAllocatedVUs: 20,    // ကြိုတင် allocate လုပ်ထားသော VUs
+      maxVUs: 100,            // Server နှေးလာလျှင် ချဲ့နိုင်မည့် အများဆုံး VUs
+      stages: [
+        { target: 50, duration: '20s' },   // Normal peak load
+        { target: 120, duration: '20s' },  // Worst-case stress ramp
+        { target: 20, duration: '10s' },   // Recovery cool-down check
+      ],
+    },
+  },
+  thresholds: {
+    http_req_duration: ['p(95)<200', 'p(99)<450'],
+    http_req_failed: ['rate<0.01'],
+  },
+};
+
+export default function () {
+  const res = http.get('http://127.0.0.1:18122/api/orders/summary');
+  check(res, { 'HTTP 200': (r) => r.status === 200 });
+}
+```
+- `stages` တွင် `20 → 50 → 120 → 20 RPS` ဟု တဖြည်းဖြည်း တိုးပြီး ပြန်လျှော့စမ်းသပ်ခြင်းဖြင့် စနစ်သည် peak stress ကို ခံနိုင်မခံနိုင်သာမက **stress ပြီးနောက် ပုံမှန် latency သို့ ပြန်ကျ (recovery) နိုင်မနိုင်** ကိုပါ တစ်ပါတည်း စစ်ဆေးနိုင်သည်။
+
+---
+
+### CI.12.4 Long-Running Soak Tests vs Precision Measurement: Catching Leaks in Seconds <SectionRef section="CI.12" />
+
+အဖွဲ့အစည်းများစွာတွင် "Release မထုတ်ခင် ၇၂ နာရီ (၃ ရက်) ဆက်တိုက် Soak Test မောင်းပြီး memory မပြည့်မှ production တင်မယ်" ဟူသော အလေ့အထ ရှိတတ်သည်။ Dave Farley က Chapter 12 တွင် ဤအလေ့အထကို ပြတ်ပြတ်သားသား စိန်ခေါ်ထားသည် —
+
+> **Long-running tests (Soak Tests) များကို Releasability ဆုံးဖြတ်ရန် ဘယ်တော့မှ မသုံးသင့်ပါ။**
+
+အဘယ်ကြောင့်နည်း?
+1. **Deployment Pipeline timescales နှင့် လုံးဝ မကိုက်ညီပါ:** ရက်ပေါင်း သို့မဟုတ် ပတ်ပေါင်းများစွာ ကြာသော test တစ်ခုကို release gate ထဲ ပိတ်ထားလိုက်လျှင် စနစ်ကို "always releasable" ဖြစ်အောင် မထိန်းနိုင်တော့ဘဲ emergency security CVE patch တစ်ခု ထုတ်ချိန်တွင်ပင် ၃ ရက်စောင့်ရမလား၊ gate ကို ကျော်ချရမလား ဟူသော အကျပ်အတည်း ဖြစ်စေသည်။
+2. **"Comfort Blanket" (စိတ်ဖြေဆေး) ဖြစ်နေတတ်သည်:** Soak tests များသည် Commit Stage နှင့် Acceptance Stage testing အားနည်းချက်ကို ဖုံးကွယ်ရန် သုံးထားသော ဘေးကင်းရေးပိုက်ကွန် (safety net) ဖြစ်နေတတ်သည်။ Farley က မေးခွန်း ၂ ခု မေးခိုင်းသည် —
+   - *"ဒီ soak test တွေက တကယ်အသုံးဝင်တဲ့ အချက်အလက် ပေးနေတာလား၊ ဒါမှမဟုတ် စိတ်ဖြေဆေး (comfort blanket) သက်သက်ပဲလား?"*
+   - *"တကယ်အသုံးဝင်တဲ့ အချက်အလက် (ဥပမာ memory leak ရှိမရှိ) ကို ပေးနေတယ်ဆိုရင် အဲဒီအဖြေကို ပိုမြန်မြန် ဘယ်လိုရအောင် လုပ်မလဲ?"*
+
+#### Farley ၏ အဓိက ထိုးထွင်းဉာဏ် — Duration (ကြာချိန်) အစား Precision (တိကျမှု) ကို မြှင့်ပါ!
+
+တိုင်းတာမှုတစ်ခုတွင် **Time (ကြာချိန်)** သည် ရှုထောင့်တစ်ခုသာ ဖြစ်ပြီး **Precision (တိုင်းတာမှု တိကျမှု)** သည် နောက်ထပ်ရှုထောင့်တစ်ခု ဖြစ်သည်။ ဥပမာ — သင့် server တွင် request တစ်ခုလျှင် `4 KB` memory leak ဖြစ်နေသည်ဆိုပါစို့။
+- **Low-Precision / Long-Duration (Soak Test နည်း):** Server RAM `4 GB` ပြည့်ပြီး OOM-kill ဖြစ်သွားသည်အထိ စောင့်ကြည့်မည်ဆိုလျှင် request 1,000,000 ခန့် ဝင်ရမည်ဖြစ်၍ **နာရီပေါင်း/ရက်ပေါင်းများစွာ** စောင့်ရမည်။
+- **High-Precision / Short-Duration (Pipeline Precision Gate နည်း):** Request 2,000 သာ (စက္ကန့်ပိုင်းအတွင်း) ပို့ပြီး `gc.collect()` လုပ်ပြီးနောက် retained heap memory growth (`tracemalloc` / RSS delta), open file descriptors (`/proc/<pid>/fd` count delta), နှင့် DB connection pool active count delta ကို **byte/KB အဆင့် တိကျစွာ တိုင်းတာလိုက်ပါ**။ Request 2,000 ပြီးချိန် retained heap က `8,000 KB` (8 MB) တက်နေသည်ကို **၂ စက္ကန့်အတွင်း** တိတိကျကျ ဖမ်းမိပြီး commit ကို ချက်ချင်း reject လုပ်နိုင်သည်!
+
+<Warning>
+**Blocking Soak Gate vs Asynchronous Observability:** အကယ်၍ compliance သို့မဟုတ် complex stateful workload ကြောင့် overnight soak/chaos test run လိုသေးလျှင်ပင် ၎င်းကို **Deployment Pipeline ၏ releasability gate အဖြစ် မပိတ်ဆို့ဘဲ** asynchronous nightly/scheduled job အဖြစ်သာ သီးခြား run ပါ။ Leak တစ်ခု တွေ့ရှိတိုင်း ထို leak ကို စက္ကန့်ပိုင်းအတွင်း ဖမ်းနိုင်မည့် **high-precision automated test** တစ်ခုအဖြစ် Commit/Performance stage ထဲ ပြောင်းလဲထည့်သွင်းပါ။
+</Warning>
+
+#### လက်တွေ့ Inline Walkthrough — 72-Hour Soak Test အစား 2-Second Precision Memory-Leak Gate (`tracemalloc`)
+
+Request တိုင်း cache list ထဲ unbounded သိမ်းမိနေသော leak bug ကို `tracemalloc` ဖြင့် စက္ကန့်ပိုင်းအတွင်း ဖမ်းပြပြီး၊ bounded `deque(maxlen=64)` ဖြင့် ပြင်လိုက်သောအခါ growth delta သုညနီးပါး ဖြစ်သွားပုံကို စမ်းသပ်ကြည့်ပါ —
+
+```bash
+python3 - <<'PY'
+import collections, gc, tracemalloc
+
+def measure_retained_growth_kb(handler, n=2000):
+    # Warmup 200 calls so steady-state buffers allocate first
+    for i in range(200):
+        handler(f"req-{i}")
+    gc.collect()
+    tracemalloc.start()
+    snap_before = tracemalloc.take_snapshot()
+    for i in range(n):
+        handler(f"payload-{i}-" + ("x" * 128))
+    gc.collect()
+    snap_after = tracemalloc.take_snapshot()
+    tracemalloc.stop()
+    diff = sum(stat.size_diff for stat in snap_after.compare_to(snap_before, 'lineno'))
+    return diff / 1024.0
+
+# 1. Leaky handler: unbounded list (would crash prod after hours)
+leaked_store = []
+leaky_kb = measure_retained_growth_kb(lambda p: leaked_store.append(p))
+
+# 2. Fixed handler: bounded ring buffer (constant memory)
+bounded_store = collections.deque(maxlen=64)
+fixed_kb = measure_retained_growth_kb(lambda p: bounded_store.append(p))
+
+print(f"leaky_growth_kb={leaky_kb:.1f}KB  (gate <= 64KB -> {'PASS' if leaky_kb <= 64 else 'FAIL'})")
+print(f"fixed_growth_kb={fixed_kb:.1f}KB  (gate <= 64KB -> {'PASS' if fixed_kb <= 64 else 'FAIL'})")
+PY
+```
+
+**Expected Output:**
+```text
+leaky_growth_kb=375.6KB  (gate <= 64KB -> FAIL)
+fixed_growth_kb=0.0KB  (gate <= 64KB -> PASS)
+```
+- ၃ ရက်စောင့်ရမည့် memory leak ကို `tracemalloc` snapshot diff ဖြင့် **၁ စက္ကန့်မပြည့်မီ** `375.6KB > 64KB -> FAIL` ဟု အတိအကျ ဖမ်းမိလိုက်သည်!
+
+---
+
+### CI.12.5 Control the Variables: Hardware Parity, Isolated Networks & Reproducible Benchmarks <SectionRef section="CI.12" />
+
+Performance test များသည် စနစ်ထဲတွင် အကြီးမားဆုံးနှင့် အရှုပ်ထွေးဆုံး tests များ ဖြစ်တတ်ပြီး၊ တစ်ခါတစ်ရံ test အမျိုးအစားများစွာ တစ်ပြိုင်နက် run နေတတ်သည်။ အကယ်၍ တစ်ရက်တွင် `p95 = 90 ms` ထွက်ပြီး နောက်တစ်နေ့ code မပြောင်းဘဲ `p95 = 420 ms` ထွက်နေပါက အဖွဲ့သားများသည် performance gate ကို အယုံအကြည်မဲ့သွားပြီး ကျော်ချ (bypass) လာကြလိမ့်မည်။
+
+ထို့ကြောင့် Chapter 12 ၏ နောက်ဆုံးနှင့် အရေးကြီးဆုံး စည်းကမ်းမှာ **<TermTooltip term="Control the Variables" meaningMy="Performance တိုင်းတာမှုရလဒ်များ တစ်ကြိမ်နှင့်တစ်ကြိမ် တည်ငြိမ်ထပ်တူညီစေရန် (reliable and repeatable) ပြင်ပ network noise, shared noisy neighbors, external APIs, နှင့် hardware/config ကွာခြားချက်များကို စနစ်တကျ ခွဲထုတ်ထိန်းချုပ်ခြင်း" sectionRef="CI.12" />** ဖြစ်သည်။ Farley က အဖွဲ့တိုင်း မိမိတို့ကိုယ်ကိုယ် မေးရမည့် မေးခွန်း ၄ ခု ချမှတ်ပေးထားသည် —
+
+1. **External Factors များကို Isolate သို့မဟုတ် Fake လုပ်နိုင်သလား?**
+   - သင့် app က ပြင်ပ third-party Stripe/SMS/Shipping API ကို ခေါ်နေလျှင် ထို external API ၏ internet jitter ကြောင့် သင့် performance test ခဏခဏ fail နေမည်။ `CI.10` တွင် တည်ဆောက်ခဲ့သော **contract-verified local stubs/fakes** (controlled latency injection ပါဝင်သော mock server) ကို သုံး၍ external variance ကို ဖယ်ထုတ်ပါ။
+2. **Component-Level Testing ကို ပိုတိုးလုပ်နိုင်သလား?**
+   - End-to-end system test ထဲတွင် အားလုံးစုပြုံစမ်းမည့်အစား deterministic ဖြစ်သော hot-path စစ်ဆေးမှုများကို isolated component benchmarks သို့ ရွှေ့ချခြင်းဖြင့် noise ကို အများကြီး လျှော့ချနိုင်သည်။
+3. **Separate, Dedicated Network ပေါ်တွင် Run နိုင်သလား?**
+   - Shared office Wi-Fi, shared build-agent bridge, သို့မဟုတ် Docker image pull ကြီးများ လုပ်နေသော network ပေါ်တွင် load test run ပါက bandwidth saturation နှင့် packet loss ကြောင့် false latency spikes ဖြစ်မည်။ Load generator နှင့် SUT ကို dedicated isolated network/VLAN (သို့မဟုတ် local sandbox တွင် loopback `127.0.0.1` / dedicated network namespace) တွင် run ပြီး load generator ကိုယ်တိုင် CPU bottleneck မဖြစ်စေရန် သီးခြား resources ခွဲပေးပါ။
+4. **Production နှင့် တူညီသော Hardware နှင့် Configuration ကို သုံးနေသလား?**
+   - Production တွင် 8 vCPU / 16 GB RAM / connection pool 50 ဖြင့် run နေသော်လည်း Performance environment တွင် 1 vCPU throttled shared container ဖြင့် run နေပါက scaling curve နှင့် lock contention behavior များ လုံးဝ မတူညီတော့ပါ။ Hardware topology, OS kernel/sysctl settings, cgroup CPU/RAM limits, နှင့် runtime flags (JVM GC, Node `--max-old-space-size`, Python workers) ကို production နှင့် တတ်နိုင်သမျှ တူညီအောင် IaC (`CI.16`) ဖြင့် သတ်မှတ်ထားရမည်။
+
+#### လက်တွေ့ Inline Walkthrough — Pre-Test Environment Parity & Variable-Control Audit
+
+Performance test မစတင်မီ runner/SUT ၏ CPU parity, loopback/stub isolation, နှင့် noisy-neighbor load average ကို အလိုအလျောက် စစ်ဆေးသော pre-flight script —
+
+```bash
+python3 - <<'PY'
+import os, json
+
+# Expected baseline declared in version control (perf-env-spec.json)
+spec = {
+    "min_cpus": 1,
+    "external_deps_mode": "local-contract-stub",
+    "target_network": "isolated-loopback",
+    "max_host_load_per_cpu": 4.0,
+}
+
+cpus = os.cpu_count() or 1
+load1, _, _ = os.getloadavg()
+load_per_cpu = load1 / cpus
+
+report = {
+    "detected_cpus": cpus,
+    "load_1m": round(load1, 2),
+    "load_per_cpu": round(load_per_cpu, 2),
+    "external_deps_mode": spec["external_deps_mode"],
+    "target_network": spec["target_network"],
+}
+print(json.dumps(report, indent=2))
+assert cpus >= spec["min_cpus"], "Insufficient CPU parity"
+print("ENV_VARIABLE_CONTROL_CHECK_OK")
+PY
+```
+
+**Expected Output:**
+```text
+{
+  "detected_cpus": 8,
+  "load_1m": 1.42,
+  "load_per_cpu": 0.18,
+  "external_deps_mode": "local-contract-stub",
+  "target_network": "isolated-loopback"
+}
+ENV_VARIABLE_CONTROL_CHECK_OK
+```
+- Pre-flight check သည် `os.cpu_count()` နှင့် `os.getloadavg()` ကို log ထဲ ထည့်မှတ်တမ်းတင်ထားသဖြင့် နောက်ပိုင်း latency spike ဖြစ်လာလျှင် "code regression လား၊ host noisy neighbor ကြောင့်လား" ကို ချက်ချင်း ခွဲခြားသိရှိနိုင်သည်။
+
+---
+
+### CI.12.6 Performance Testing Security & Pitfalls: DoS Regression Gates, Safe Replay & Fail-Closed Pipelines <SectionRef section="CI.12" />
+
+Performance Testing သည် "မြန်အောင်လုပ်ခြင်း" သက်သက်မဟုတ်ပါ — Information Security ၏ **CIA Triad (Confidentiality, Integrity, Availability)** ထဲမှ **Availability (စနစ်အမြဲအသုံးပြုနိုင်မှု)** ကို ကာကွယ်ပေးသော အဓိက security control တစ်ခုလည်း ဖြစ်သည်။
+
+#### 1. Real Breach & Outage Patterns (လက်တွေ့ ဖြစ်ပွားတတ်သော Security & Availability အန္တရာယ် ၄ မျိုး)
+
+1. **Unguarded Algorithmic Complexity / <TermTooltip term="ReDoS (Regular Expression Denial of Service)" meaningMy="Nested quantifiers (ဥပမာ ^(a+)+$) ပါဝင်သော regex ကို မကိုက်ညီသည့် crafted string တစ်ခုပို့လိုက်ရုံဖြင့် exponential backtracking ဖြစ်ကာ CPU 100% ပိတ်ဆို့သွားစေသော Denial-of-Service အားနည်းချက်" sectionRef="CI.12" /> & Memory-Leak Regressions (Self-Inflicted DoS):**
+   - Developer တစ်ဦးက input validation အတွက် catastrophic backtracking regex (`^(a+)+$`) သို့မဟုတ် O(N²) nested loop သို့မဟုတ် unbounded cache တစ်ခုကို merge လုပ်လိုက်ပါက၊ တိုက်ခိုက်သူသည် tiny HTTP request ၁၀ ခု ပို့လိုက်ရုံဖြင့် production CPU 100% သို့မဟုတ် RAM OOM-kill ဖြစ်ကာ စနစ်တစ်ခုလုံး ရပ်တန့်သွားနိုင်သည်။ Automated `p99` + precision memory gate မရှိလျှင် ဤအားနည်းချက်သည် production ထဲ အလွယ်တကူ ဝင်သွားမည်။
+2. **Fail-Open Performance Gates (`continue-on-error: true`, `|| true`, Average-Only):**
+   - Pipeline ခဏခဏ red ဖြစ်၍ စိတ်ရှုပ်လာသောအခါ engineer များက workflow ထဲတွင် `continue-on-error: true` သို့မဟုတ် `k6 run perf.js || true` ထည့်လိုက်တတ်သည်။ ထိုအခါ perf gate သည် **security theater** ဖြစ်သွားပြီး 10x latency regression နှင့် 50% HTTP 500 error များကိုပင် green ပြ၍ production သို့ တင်ပေးလိုက်မည်။
+3. **CI Load Generator ဖြင့် Live Production ကို DDoS/SSRF တိုက်မိခြင်း:**
+   - Workflow input `${{ inputs.target_url }}` ကို allowlist မစစ်ဘဲ load tool ထဲ တိုက်ရိုက်ထည့် run ပါက (a) မှားယွင်း၍ live production (`https://api.prod.example.com`) ကို load test ပစ်မိပြီး self-DDoS ဖြစ်ခြင်း၊ သို့မဟုတ် (b) attacker/PR input က cloud metadata endpoint `http://169.254.169.254/latest/meta-data/` သို့ SSRF + shell injection လုပ်သွားခြင်း ဖြစ်ပွားနိုင်သည်။
+4. **Unsanitized Production Traffic Replay (PII & Credential Leak):**
+   - System-level testing အတွက် production HTTP logs များကို record-and-replay လုပ်ရာတွင် `Authorization: Bearer ...`, `Cookie: session=...`, API keys, နှင့် customer emails/credit cards များကို မဖျက်ဘဲ Git repo သို့မဟုတ် CI artifact ထဲ ထည့်မိပါက ကြီးမားသော data breach ဖြစ်ပွားမည်။
+
+<Warning>
+**Never Point CI Load Generators at Production or Replay Raw Customer Secrets:**
+- Load generator targets များကို **ephemeral isolated staging** သို့မဟုတ် **loopback (`127.0.0.1`)** allowlist ဖြင့်သာ ကန့်သတ်ပါ — `prod.*` domains နှင့် `169.254.169.254` link-local metadata IP ကို fail-closed ပိတ်ဆို့ပါ။
+- Recorded production traffic ကို replay fixture အဖြစ် မသိမ်းမီ `Authorization`, `Cookie`, `X-API-Key`, နှင့် PII fields အားလုံးကို အလိုအလျောက် scrub/tokenize လုပ်ပြီး CI gate ဖြင့် ပြန်စစ်ပါ။
+- Performance workflow job များတွင် `continue-on-error: true`, `|| true`, `permissions: write-all`, နှင့် mutable action tags (`@v4`) ကို ဘယ်တော့မှ မသုံးပါနှင့်။
+</Warning>
+
+#### 2. Hardened Inline Config — Fail-Closed GitHub Actions Performance Gate
+
+```yaml
+# .github/workflows/perf-gate.yml — Security-by-Default Performance Gate
+name: Performance & Availability Gate
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: "Isolated ephemeral staging URL (must match allowlist)"
+        required: true
+        default: "http://127.0.0.1:18122"
+        type: string
+
+permissions:
+  contents: read          # Least-privilege token (no write-all)
+
+jobs:
+  perf-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10   # Runaway load-test blast-radius limit
+    steps:
+      - name: Checkout (immutable 40-char SHA pin)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Validate target allowlist & replay fixture hygiene (fail-closed)
+        env:
+          TARGET_URL: ${{ inputs.target_url || 'http://127.0.0.1:18122' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/perf_security_guard.py --target "$TARGET_URL" --replay perf/replay_sanitized.jsonl
+
+      - name: Run fail-closed percentile & leak gates (NO || true, NO continue-on-error)
+        env:
+          TARGET_URL: ${{ inputs.target_url || 'http://127.0.0.1:18122' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/component_bench.py
+          python3 scripts/load_gate.py --target "$TARGET_URL" --p95-ms 200 --p99-ms 450 --max-err-rate 0.01
+```
+
+#### 3. Negative Verification Tests — ကာကွယ်မှု တကယ်အလုပ်လုပ်ကြောင်း သက်သေပြခြင်း
+
+Security defense တစ်ခုကို positive run ကြည့်ရုံဖြင့် မလုံလောက်ပါ — **တိုက်ခိုက်မှု/အမှား ၃ မျိုးကို တမင်ထည့်စမ်းပြီး non-zero exit ဖြင့် တကယ်ပိတ်ဆို့ကြောင်း (negative test)** သက်သေပြရမည် —
+
+```bash
+python3 - <<'PY'
+import re, sys, urllib.parse
+
+def validate_target(url: str) -> None:
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("invalid scheme")
+    if host in ("169.254.169.254", "0.0.0.0") or "prod" in host:
+        raise ValueError(f"forbidden target host: {host}")
+    if not (host in ("127.0.0.1", "localhost") or host.endswith(".perf.internal")):
+        raise ValueError(f"host not in isolated perf allowlist: {host}")
+
+def validate_replay_line(line: str) -> None:
+    if re.search(r"(Authorization\s*:|Cookie\s*:|sk_live_|AKIA[0-9A-Z]{16}|@prod-)", line, re.I):
+        raise ValueError("unsanitized secret/PII detected in replay fixture")
+
+# Positive checks (must pass)
+validate_target("http://127.0.0.1:18122/api/quote")
+validate_replay_line('{"path":"/api/quote","user":"synthetic-01@example.test"}')
+
+# Negative Test 1: Cloud metadata SSRF & prod target must FAIL CLOSED
+for bad_url in ("http://169.254.169.254/latest/meta-data/", "https://api.prod-bank.com/pay"):
+    try:
+        validate_target(bad_url)
+        sys.exit(f"UNEXPECTED PASS for {bad_url}")
+    except ValueError:
+        pass
+print("NEG_TARGET_SSRF_PROD_BLOCKED=1")
+
+# Negative Test 2: Unsanitized Bearer token in replay fixture must FAIL CLOSED
+try:
+    validate_replay_line('{"path":"/pay","headers":{"Authorization":"Bearer live_secret_99"}}')
+    sys.exit("UNEXPECTED PASS for unsanitized replay")
+except ValueError:
+    print("NEG_UNSANITIZED_REPLAY_BLOCKED=1")
+PY
+```
+
+**Expected Output:**
+```text
+NEG_TARGET_SSRF_PROD_BLOCKED=1
+NEG_UNSANITIZED_REPLAY_BLOCKED=1
+```
+- Allowlist guard သည် loopback `127.0.0.1` ကိုသာ ခွင့်ပြုပြီး `169.254.169.254` (SSRF) နှင့် `prod` domains များကို ချက်ချင်း block ကြောင်းနှင့် replay sanitizer သည် raw `Authorization: Bearer` header ပါလာလျှင် fail-closed ပယ်ချကြောင်း လက်တွေ့သက်သေပြပြီးဖြစ်သည်။
+
+---
+
+### CI.12.7 What to Keep <SectionRef section="CI.12" />
+
+- **Automated Pass/Fail Gates Over Manual Graphs:** Graphs များသည် threshold နားကပ်လာသော trend ကို ကြိုမြင်ရန် အသုံးဝင်သော်လည်း Deployment Pipeline releasability အတွက် **Throughput, Error Rate, နှင့် Tail Latency (`p95`/`p99`)** အပေါ် အခြေခံသော fail-closed Pass/Fail Thresholds မဖြစ်မနေ သတ်မှတ်ပါ — **Average (mean) တစ်ခုတည်းကို ဘယ်တော့မှ မယုံပါနှင့်**။
+- **Right-Sized Testing Layers:** User-facing စနစ်များတွင် Acceptance DSL ကို ပြန်သုံး၍ **Usability Performance** (hundreds of ms) စစ်ဆေးပါ၊ hot-path modules များကို **Component-Based** သီးခြားစစ်ဆေးပါ (fail လျှင် *revert / redesign / consciously adjust threshold* ၃ ခုမှ ရွေးပါ)၊ စနစ်တစ်ခုလုံး၏ emergent bottlenecks များကို **System-Level ramp-up stress tests** ဖြင့် စစ်ဆေးပြီး low-latency စနစ်များတွင် production telemetry ဖြင့် simulation model ကို အမြဲ calibrate လုပ်ပါ။
+- **Precision Over Duration (No Blocking Soak Gates):** ရက်ရှည် Soak Tests များကို releasability gate အဖြစ် မသုံးပါနှင့် — `tracemalloc` / RSS / open FD / connection-pool growth delta ကဲ့သို့ **High-Precision** တိုင်းတာမှုများဖြင့် resource leaks များကို စက္ကန့်ပိုင်းအတွင်း ဖမ်းဆီးပါ။
+- **Control the Variables:** External APIs များကို contract-verified stubs ဖြင့် ခွဲထုတ်ပါ၊ dedicated/isolated network နှင့် production-like hardware/config parity ထိန်းသိမ်းပြီး noise ကြောင့် test flaky မဖြစ်အောင် ကာကွယ်ပါ။
+- **Security-by-Default Availability Defense:** Latency/ReDoS/memory-leak gates များကို `set -euo pipefail` ဖြင့် fail-closed ထားပါ (`|| true` / `continue-on-error: true` လုံးဝမသုံးပါနှင့်)၊ load-generator targets များကို isolated non-production allowlist (`127.0.0.1` / `*.perf.internal`) ဖြင့် ကန့်သတ်ပါ၊ recorded traffic replay မှ `Authorization`, `Cookie`, နှင့် PII အားလုံးကို scrub လုပ်ပြီး negative tests ဖြင့် အမြဲအတည်ပြုပါ။
