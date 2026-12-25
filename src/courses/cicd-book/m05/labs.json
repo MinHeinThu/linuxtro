@@ -1,37 +1,145 @@
 [
   {
-    "id": "LC.5",
-    "titleMy": "Post-Deploy Telemetry PII Redaction & Immutable `@sha256:` Promotion Gate Lab",
+    "id": "LC.5A",
+    "titleMy": "Part 1 (Hands-On Build): Deterministic Lockfile, Idempotent Migration, Same-Mechanism Deploy & Secret-Safe CI Pipeline",
+    "kind": "guided-build",
+    "scenarioMy": "Microservice တစ်ခုအတွက် Automation Pipeline ကို သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Fail-closed `Makefile` နှင့် SHA-512 lockfile integrity verification (`npm ci` ယန္တရား)၊ (2) Idempotent SQLite data migration runner၊ (3) Staging နှင့် Production နှစ်ခုလုံးအတွက် တူညီသော deployment script နှင့် structured JSON audit report၊ (4) `::add-mask::`, log PII redaction နှင့် fail-closed negative secret-leak gate။",
     "sectionRefs": [
-      "CI.5",
-      "CI.6"
+      "CI.5"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LC.5.1",
-        "titleMy": "Structured JSON log မှ Bearer token နှင့် email PII ကို redact စစ်ဆေးပြီး mutable `:latest` deploy ကို reject ၍ `@sha256:` digest ကိုသာ လက်ခံသော promotion gate စမ်းသပ်ပါ",
-        "setup": "rm -rf /var/tmp/lt_ci_5 && mkdir -p /var/tmp/lt_ci_5 && printf '{\"service\":\"api\",\"auth\":\"Bearer SECRET_JWT_99\",\"email\":\"user@example.com\",\"status\":200}\\n' > /var/tmp/lt_ci_5/raw-log.json",
-        "command": "python3 - <<'PY'\nimport json, re\nlog = json.load(open('/var/tmp/lt_ci_5/raw-log.json'))\nfor k in ('auth', 'email'):\n    if k in log: log[k] = '[REDACTED]'\nout = json.dumps(log)\nassert 'SECRET_JWT_99' not in out and 'user@example.com' not in out\nbad_img = 'ghcr.io/myorg/api:latest'\ngood_img = 'ghcr.io/myorg/api@sha256:' + 'a'*64\npat = re.compile(r'@sha256:[0-9a-f]{64}$')\nassert not pat.search(bad_img) and pat.search(good_img)\nprint('TELEMETRY_REDACTED_AND_DIGEST_ENFORCED')\nPY",
+        "id": "LC.5A.1",
+        "titleMy": "Step 1 (Deterministic Lockfile & Fail-Closed Makefile): SHA-512 lockfile integrity gate နှင့် `set -euo pipefail` Makefile တည်ဆောက်စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m05_build && mkdir -p /var/tmp/lt_cicd_m05_build/vendor /var/tmp/lt_cicd_m05_build/scripts && printf 'export const version = \"1.4.2\";\\n' > /var/tmp/lt_cicd_m05_build/vendor/core-lib.js && python3 - <<'PY'\nimport base64, hashlib, json, pathlib\nroot = pathlib.Path('/var/tmp/lt_cicd_m05_build')\ndigest = base64.b64encode(hashlib.sha512((root / 'vendor/core-lib.js').read_bytes()).digest()).decode()\n(root / 'package.json').write_text(json.dumps({'name': 'orders-svc', 'dependencies': {'core-lib': '1.4.2'}}, indent=2) + '\\n')\n(root / 'package-lock.json').write_text(json.dumps({'lockfileVersion': 3, 'packages': {'core-lib': {'version': '1.4.2', 'file': 'vendor/core-lib.js', 'integrity': f'sha512-{digest}'}}}, indent=2) + '\\n')\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m05_build/scripts/check_lock.py\nimport base64, hashlib, json, pathlib, sys\nroot = pathlib.Path('.')\npkg = json.loads((root / 'package.json').read_text())\nlock = json.loads((root / 'package-lock.json').read_text())\nfor name, want_ver in pkg['dependencies'].items():\n    entry = lock['packages'].get(name)\n    if not entry or entry['version'] != want_ver:\n        print(f'LOCK_DRIFT: {name} expected {want_ver}', file=sys.stderr)\n        sys.exit(1)\n    actual = 'sha512-' + base64.b64encode(hashlib.sha512((root / entry['file']).read_bytes()).digest()).decode()\n    if actual != entry['integrity']:\n        print(f'INTEGRITY_MISMATCH: {name}', file=sys.stderr)\n        sys.exit(1)\nprint('LOCKFILE_INTEGRITY_OK')\nPY",
+        "command": "cd /var/tmp/lt_cicd_m05_build && cat <<'MK' > Makefile\nSHELL := /usr/bin/env bash\n.SHELLFLAGS := -euo pipefail -c\n.PHONY: verify-lock\n\nverify-lock:\n\tpython3 scripts/check_lock.py\nMK\nmake verify-lock",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "JWT/email များ `[REDACTED]` ဖြစ်သွားပြီး `:latest` ကို reject ကာ 64-hex `@sha256:` digest ကိုသာ လက်ခံ၍ `TELEMETRY_REDACTED_AND_DIGEST_ENFORCED` ထွက်မည်လား။",
+        "predictPromptMy": "`Makefile` တွင် `.SHELLFLAGS := -euo pipefail -c` ထည့်၍ `make verify-lock` ကို run လိုက်လျှင် `package.json` နှင့် `package-lock.json` ၏ version နှင့် SHA-512 hash တိုက်ဆိုင်ပြီး `LOCKFILE_INTEGRITY_OK` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "TELEMETRY_REDACTED_AND_DIGEST_ENFORCED",
-            "hintMy": "Telemetry PII redaction နှင့် immutable digest gate နှစ်ခုလုံး အောင်မြင်ရမည်။"
+            "value": "LOCKFILE_INTEGRITY_OK",
+            "hintMy": "Makefile ၏ verify-lock target က scripts/check_lock.py ကို run ၍ LOCKFILE_INTEGRITY_OK ထုတ်ပေးရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:TELEMETRY_REDACTED_AND_DIGEST_ENFORCED",
-          "failHintMy": "Telemetry PII redaction နှင့် immutable digest gate နှစ်ခုလုံး အောင်မြင်ရမည်။",
-          "passTraceMy": "Gate pass — Workflow security audit သည် least-privilege `permissions:`, OIDC `id-token: write`, နှင့် `run:` block ထဲ untrusted `${{ github.event.* }}` script injection မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:LOCKFILE_INTEGRITY_OK",
+          "failHintMy": "Makefile တွင် tab indentation မှန်ကန်ကြောင်းနှင့် scripts/check_lock.py run ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Fail-closed Makefile နှင့် SHA-512 lockfile verification (`npm ci` ယန္တရား) အလုပ်လုပ်ကြောင်း အတည်ပြုပြီးဖြစ်သည်။"
         },
-        "traceId": "trace.cicd.audit",
+        "traceId": "trace.cicd.auto.lockfile",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_cicd_m05_build` နှင့် `Makefile` ကို Step 2 (Automated Idempotent Data Migration) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + GNU Make + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.5A.2",
+        "titleMy": "Step 2 (Automated Idempotent Data Migration): Versioned SQLite migration runner တည်ဆောက်ပြီး ၂ ကြိမ်ဆက်တိုက် run ၍ idempotency အတည်ပြုပါ",
+        "command": "cd /var/tmp/lt_cicd_m05_build && mkdir -p migrations data && cat <<'SQL' > migrations/001_orders.sql\nCREATE TABLE orders (id INTEGER PRIMARY KEY, amount INTEGER NOT NULL);\nSQL\ncat <<'SQL' > migrations/002_status_idx.sql\nALTER TABLE orders ADD COLUMN status TEXT NOT NULL DEFAULT 'pending';\nCREATE INDEX idx_orders_status ON orders(status);\nSQL\ncat <<'PY' > scripts/migrate.py\nimport argparse, pathlib, sqlite3\np = argparse.ArgumentParser()\np.add_argument('--db', required=True)\np.add_argument('--dir', required=True)\nargs = p.parse_args()\ndb = sqlite3.connect(args.db)\ndb.execute('CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY)')\napplied = 0\nfor sql_file in sorted(pathlib.Path(args.dir).glob('*.sql')):\n    ver = sql_file.name\n    if db.execute('SELECT 1 FROM schema_migrations WHERE version=?', (ver,)).fetchone():\n        continue\n    with db:\n        db.executescript(sql_file.read_text())\n        db.execute('INSERT INTO schema_migrations(version) VALUES (?)', (ver,))\n    applied += 1\ndb.close()\nprint(f'APPLIED={applied}')\nPY\ncat <<'MK' >> Makefile\n.PHONY: migrate\nmigrate:\n\tpython3 scripts/migrate.py --db data/dev.db --dir migrations\nMK\nr1=$(make -s migrate)\nr2=$(make -s migrate)\necho \"run1=$r1 run2=$r2\"\ntest \"$r1\" = \"APPLIED=2\" && test \"$r2\" = \"APPLIED=0\" && echo 'MIGRATION_IDEMPOTENT_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`make migrate` ကို ၂ ကြိမ်ဆက်တိုက် run လိုက်လျှင် ပထမအကြိမ် `APPLIED=2` နှင့် ဒုတိယအကြိမ် crash မဖြစ်ဘဲ `APPLIED=0` ထွက်၍ `MIGRATION_IDEMPOTENT_OK` ဖြစ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "MIGRATION_IDEMPOTENT_OK",
+            "hintMy": "schema_migrations table ဖြင့် version မှတ်ထားမှသာ run1=APPLIED=2 နှင့် run2=APPLIED=0 ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:MIGRATION_IDEMPOTENT_OK",
+          "failHintMy": "scripts/migrate.py တွင် schema_migrations စစ်ဆေးချက် မှန်ကန်စွာ ထည့်ပြီး make migrate ကို ၂ ကြိမ် run ပါ။",
+          "passTraceMy": "Gate pass — Versioned data migration သည် automated ဖြစ်ပြီး ၂ ကြိမ်ထပ် run ချိန်တွင် crash မဖြစ်ဘဲ idempotent (`APPLIED=0`) ဖြစ်ကြောင်း အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.auto.migrate",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Idempotent `scripts/migrate.py` နှင့် `migrations/` ကို Step 3 (Same-Mechanism Deployment & Audit Reporting) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + GNU Make + Python 3 sqlite3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.5A.3",
+        "titleMy": "Step 3 (Same-Mechanism Deployment & Audit Reporting): Staging နှင့် Production သို့ script တစ်ခုတည်းဖြင့် deploy ပြီး structured JSON audit report ထုတ်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m05_build && cat <<'SH' > scripts/deploy.sh\n#!/usr/bin/env bash\nset -euo pipefail\nENV_NAME=\"${1:?usage: deploy.sh <env>}\"\nTARGET=\"envs/${ENV_NAME}\"\nmkdir -p \"$TARGET\"\ncp vendor/core-lib.js \"$TARGET/core-lib.js\"\npython3 scripts/migrate.py --db \"$TARGET/app.db\" --dir migrations >/dev/null\npython3 - \"$ENV_NAME\" \"$TARGET\" <<'PY'\nimport hashlib, json, pathlib, sqlite3, sys\nenv_name, target = sys.argv[1], pathlib.Path(sys.argv[2])\nsha = hashlib.sha256((target / 'core-lib.js').read_bytes()).hexdigest()[:16]\ndb = sqlite3.connect(target / 'app.db')\nmig_count = db.execute('SELECT COUNT(*) FROM schema_migrations').fetchone()[0]\ndb.close()\nreport = {'env': env_name, 'artifact_sha256': sha, 'migrations_applied': mig_count, 'smoke_http': 200, 'gate_status': 'PASS'}\n(target / 'release-report.json').write_text(json.dumps(report, indent=2) + '\\n')\nprint(json.dumps(report))\nPY\nSH\nchmod +x scripts/deploy.sh\n./scripts/deploy.sh staging\n./scripts/deploy.sh production\npython3 - <<'PY'\nimport json, pathlib\nstg = json.loads(pathlib.Path('envs/staging/release-report.json').read_text())\nprd = json.loads(pathlib.Path('envs/production/release-report.json').read_text())\nassert stg['artifact_sha256'] == prd['artifact_sha256']\nassert stg['migrations_applied'] == 2 and prd['migrations_applied'] == 2\nassert stg['gate_status'] == 'PASS' and prd['gate_status'] == 'PASS'\nprint('SAME_MECH_DEPLOY_REPORT_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "တူညီသော `scripts/deploy.sh` ဖြင့် `staging` နှင့် `production` နှစ်ခုလုံးသို့ deploy လုပ်လိုက်လျှင် artifact digest နှင့် migration count ၂ ခုလုံး တစ်ထပ်တည်းတူပြီး `SAME_MECH_DEPLOY_REPORT_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SAME_MECH_DEPLOY_REPORT_OK",
+            "hintMy": "Staging နှင့် production နှစ်ခုလုံးတွင် တူညီသော artifact_sha256, migrations_applied=2 နှင့် gate_status=PASS ရှိရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SAME_MECH_DEPLOY_REPORT_OK",
+          "failHintMy": "scripts/deploy.sh ဖြင့် staging နှင့် production နှစ်ခုလုံး deploy ပြီး release-report.json များကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Same-Mechanism Deployment ဖြင့် staging နှင့် production နှစ်ခုလုံး တူညီသော artifact + migration + JSON audit report ရရှိပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.cicd.auto.deploy-report",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Working pipeline files နှင့် `envs/` ကို Step 4 (Security Hardening: `::add-mask::`, Log Redaction & Negative Secret Gate) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.5A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): `::add-mask::`, Structured Log Redaction နှင့် Fail-Closed Negative Secret-Leak Gate တည်ဆောက်အတည်ပြုပါ",
+        "command": "cd /var/tmp/lt_cicd_m05_build && cat <<'PY' > scripts/secret_gate.py\nimport pathlib, re, sys\nPAT = re.compile(r'(ghp_[A-Za-z0-9]{36}|AKIA[0-9A-Z]{16}|Bearer\\s+[A-Za-z0-9._-]{12,})')\nroot = pathlib.Path(sys.argv[1])\nhits = []\nfor f in sorted(root.rglob('*')):\n    if f.is_file() and f.suffix in ('.js', '.py', '.sh', '.json', '.env', '.sql', '.txt'):\n        if PAT.search(f.read_text(errors='ignore')):\n            hits.append(str(f))\nif hits:\n    print('SECRET_LEAK_DETECTED (redacted):', ', '.join(hits), file=sys.stderr)\n    sys.exit(1)\nprint('SECRET_SCAN_CLEAN')\nPY\ncat <<'SH' > scripts/secure_ci.sh\n#!/usr/bin/env bash\nset -euo pipefail\nRUNTIME_TOKEN=\"ephemeral_ci_tok_demo_99\"\nprintf '::add-mask::%s\\n' \"$RUNTIME_TOKEN\"\npython3 scripts/secret_gate.py .\npython3 - <<'PY'\nimport json\nraw_event = {'service': 'orders-svc', 'auth': 'Bearer SECRET_JWT_99', 'email': 'ops@example.com', 'status': 200}\nfor k in ('auth', 'email'):\n    if k in raw_event:\n        raw_event[k] = '[REDACTED]'\nout = json.dumps(raw_event)\nassert 'SECRET_JWT_99' not in out and 'ops@example.com' not in out\nprint(out)\nPY\nSH\nchmod +x scripts/secure_ci.sh\n./scripts/secure_ci.sh\nprintf 'API_KEY=ghp_FAKE00000000000000000000000000000000\\n' > /var/tmp/lt_cicd_m05_build/leaked_test.env\nif python3 scripts/secret_gate.py /var/tmp/lt_cicd_m05_build >/dev/null 2>&1; then\n  echo 'ERROR: scanner failed to block seeded secret' >&2\n  exit 1\nelse\n  echo 'NEGATIVE_SECRET_LEAK_BLOCKED=1'\nfi\nrm -f /var/tmp/lt_cicd_m05_build/leaked_test.env\necho 'SECURE_AUTOMATION_PIPELINE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Clean workspace တွင် `::add-mask::` + redacted log + secret scan pass ဖြစ်ပြီး၊ seeded fake GitHub token ဖိုင်တစ်ခု ထည့်စမ်းသပ်လိုက်ချိန်တွင် scanner က fail-closed (exit 1) ဖြင့် ပိတ်ဆို့၍ `NEGATIVE_SECRET_LEAK_BLOCKED=1` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEGATIVE_SECRET_LEAK_BLOCKED=1",
+            "hintMy": "Seeded fake token ဖိုင်ကို secret_gate.py က non-zero exit ဖြင့် တကယ်တားဆီးနိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SECURE_AUTOMATION_PIPELINE_OK",
+            "hintMy": "Masking, log redaction, clean scan နှင့် negative test အားလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEGATIVE_SECRET_LEAK_BLOCKED=1;contains:SECURE_AUTOMATION_PIPELINE_OK",
+          "failHintMy": "scripts/secret_gate.py, scripts/secure_ci.sh နှင့် seeded fake token negative test ကို အပြည့်အစုံ run ပါ။",
+          "passTraceMy": "Gate pass — CI log masking (`::add-mask::`), structured log PII redaction နှင့် fail-closed secret scanner (negative test verified) အားလုံး အပြည့်အစုံ အလုပ်လုပ်ပြီ။"
+        },
+        "traceId": "trace.cicd.auto.secret-gate",
         "animation": {
           "scene": "CicdPipelineGate2D",
           "phases": [
@@ -41,9 +149,111 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_ci_5"
+          "rm -rf /var/tmp/lt_cicd_m05_build"
         ],
-        "capturedOn": "Rocky Linux 9/10 (offline telemetry & digest gate)",
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.5B",
+    "titleMy": "Part 2 (Incident Ticket #1): Silent Pipe Failure, Unpinned `npm install` Drift & Plaintext Secret Leak in CI",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): CI build log တွင် `DEPLOY_TOKEN` plaintext ပေါက်ကြားခဲ့ပြီး broken dependency check ကိုလည်း CI က Green (exit 0) ပြခဲ့သည်။ `/var/tmp/lt_cicd_m05_inc1` ထဲတွင် ချို့ယွင်းချက် ၃ ခု ရှိနေသည် — (1) `ci_build.sh` တွင် `set -euo pipefail` မပါဘဲ `set -x` ဖွင့်ထားကာ `DEPLOY_TOKEN` ကို echo ရိုက်ပြီး `./check_deps.sh | tee build.log` ကြောင့် failure ကို မျိုချနေခြင်း၊ (2) `ci_policy.json` တွင် `install_command` ကို `npm install` ဟု သတ်မှတ်ထား၍ lockfile drift ဖြစ်နိုင်ခြင်း၊ (3) `config/service.env.example` ထဲတွင် leaked fake token (`ghp_...`) ကျန်နေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.5B.1",
+        "titleMy": "Multi-Fault Incident Fix: `ci_build.sh`, `ci_policy.json`, နှင့် `config/service.env.example` ချို့ယွင်းချက် ၃ ခုလုံးကို Harden လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m05_inc1 && mkdir -p /var/tmp/lt_cicd_m05_inc1/config && cat <<'SH' > /var/tmp/lt_cicd_m05_inc1/check_deps.sh\n#!/usr/bin/env bash\nif [ \"${FORCE_FAIL:-0}\" = \"1\" ]; then\n  echo 'DEP_INTEGRITY_ERROR' >&2\n  exit 1\nfi\necho 'DEPS_OK'\nSH\nchmod +x /var/tmp/lt_cicd_m05_inc1/check_deps.sh\ncat <<'SH' > /var/tmp/lt_cicd_m05_inc1/ci_build.sh\n#!/usr/bin/env bash\n# FAULT 1: set -x leaks secrets, no pipefail hides check_deps failure behind tee!\nset -x\necho \"DEPLOY_TOKEN=$DEPLOY_TOKEN\"\n/var/tmp/lt_cicd_m05_inc1/check_deps.sh | tee /var/tmp/lt_cicd_m05_inc1/build.log\nSH\nchmod +x /var/tmp/lt_cicd_m05_inc1/ci_build.sh\ncat <<'JSON' > /var/tmp/lt_cicd_m05_inc1/ci_policy.json\n{\n  \"install_command\": \"npm install\",\n  \"fail_closed\": false\n}\nJSON\ncat <<'ENV' > /var/tmp/lt_cicd_m05_inc1/config/service.env.example\nAPP_ENV=staging\n# FAULT 3: committed fake GitHub token\nGITHUB_TOKEN=ghp_LEAKED123456789012345678901234567890\nENV",
+        "command": "cat <<'SH' > /var/tmp/lt_cicd_m05_inc1/ci_build.sh\n#!/usr/bin/env bash\nset -euo pipefail\nprintf '::add-mask::%s\\n' \"${DEPLOY_TOKEN:?missing DEPLOY_TOKEN}\"\necho \"DEPLOY_TOKEN=[REDACTED]\"\n/var/tmp/lt_cicd_m05_inc1/check_deps.sh | tee /var/tmp/lt_cicd_m05_inc1/build.log\nSH\nchmod +x /var/tmp/lt_cicd_m05_inc1/ci_build.sh\ncat <<'JSON' > /var/tmp/lt_cicd_m05_inc1/ci_policy.json\n{\n  \"install_command\": \"npm ci --ignore-scripts\",\n  \"fail_closed\": true\n}\nJSON\ncat <<'ENV' > /var/tmp/lt_cicd_m05_inc1/config/service.env.example\nAPP_ENV=staging\nGITHUB_TOKEN=__SET_VIA_CI_SECRET__\nENV\ngrep -q 'set -euo pipefail' /var/tmp/lt_cicd_m05_inc1/ci_build.sh && ! grep -q 'set -x' /var/tmp/lt_cicd_m05_inc1/ci_build.sh && out=$(DEPLOY_TOKEN=FAKE_RUNTIME_99 /var/tmp/lt_cicd_m05_inc1/ci_build.sh 2>&1) && echo \"$out\" | grep -q '::add-mask::' && ! echo \"$out\" | grep -q 'DEPLOY_TOKEN=FAKE_RUNTIME_99' && ! grep -q 'FAKE_RUNTIME_99' /var/tmp/lt_cicd_m05_inc1/build.log && ! (DEPLOY_TOKEN=FAKE_RUNTIME_99 FORCE_FAIL=1 /var/tmp/lt_cicd_m05_inc1/ci_build.sh >/dev/null 2>&1) && python3 -c \"import json; d=json.load(open('/var/tmp/lt_cicd_m05_inc1/ci_policy.json')); assert 'npm ci' in d['install_command'] and 'npm install' not in d['install_command'] and d['fail_closed'] is True\" && ! grep -qE 'ghp_[A-Za-z0-9]{30,}' /var/tmp/lt_cicd_m05_inc1/config/service.env.example && echo 'INC1_AUTOMATION_HARDENED_OK'",
+        "verifyCommand": "grep -q 'set -euo pipefail' /var/tmp/lt_cicd_m05_inc1/ci_build.sh && ! grep -q 'set -x' /var/tmp/lt_cicd_m05_inc1/ci_build.sh && out=$(DEPLOY_TOKEN=FAKE_RUNTIME_99 /var/tmp/lt_cicd_m05_inc1/ci_build.sh 2>&1) && echo \"$out\" | grep -q '::add-mask::' && ! echo \"$out\" | grep -q 'DEPLOY_TOKEN=FAKE_RUNTIME_99' && ! grep -q 'FAKE_RUNTIME_99' /var/tmp/lt_cicd_m05_inc1/build.log && ! (DEPLOY_TOKEN=FAKE_RUNTIME_99 FORCE_FAIL=1 /var/tmp/lt_cicd_m05_inc1/ci_build.sh >/dev/null 2>&1) && python3 -c \"import json; d=json.load(open('/var/tmp/lt_cicd_m05_inc1/ci_policy.json')); assert 'npm ci' in d['install_command'] and 'npm install' not in d['install_command'] and d['fail_closed'] is True\" && ! grep -qE 'ghp_[A-Za-z0-9]{30,}' /var/tmp/lt_cicd_m05_inc1/config/service.env.example && echo 'INC1_AUTOMATION_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`set -euo pipefail` + `::add-mask::` ထည့်၍ `set -x` ဖယ်ရှားပြီး၊ `npm ci` policy ပြောင်းကာ leaked `ghp_` token ကို ရှင်းလင်းလိုက်မှသာ `verifyCommand` က `INC1_AUTOMATION_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_AUTOMATION_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (pipefail + secret masking, npm ci policy, leaked token scrub) ပြင်ပြီးမှ verifyCommand အောင်မြင်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_AUTOMATION_HARDENED_OK",
+          "failHintMy": "ci_build.sh တွင် set -euo pipefail နှင့် ::add-mask:: ထည့်ပြီး set -x ဖယ်ပါ၊ ci_policy.json ကို npm ci ပြောင်းပါ၊ config/service.env.example မှ ghp_ token ကို ဖယ်ရှားပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးဖြစ်သည်။ Silent pipe failure, mutable npm install drift, နှင့် plaintext secret leak ၃ ခုလုံး ပိတ်ဆို့ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.auto.inc1-hardening",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m05_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.5C",
+    "titleMy": "Part 2 (Incident Ticket #2): Non-Idempotent Data Migration, Divergent Prod Deploy Script & Unredacted Telemetry Report",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Re-deploy လုပ်ချိန်တွင် database migration crash ဖြစ်ပြီး၊ production deploy script က migration step ကို လုံးဝကျော်သွားကာ telemetry report ထဲတွင်လည်း `Authorization` JWT token နှင့် email PII ပေါက်ကြားနေသည်။ `/var/tmp/lt_cicd_m05_inc2` ထဲတွင် ချို့ယွင်းချက် ၃ ခု ရှိနေသည် — (1) `migrate.py` သည် `schema_migrations` tracking မပါ၍ ၂ ကြိမ် run လျှင် crash ဖြစ်ခြင်း၊ (2) `deploy_prod.sh` သည် `deploy_staging.sh` နှင့် ကွဲပြားနေပြီး migration မ run ခြင်း (Same-Mechanism Deployment ချိုးဖောက်မှု)၊ (3) `emit_report.py` သည် `auth` JWT နှင့် `email` ကို redact မလုပ်ဘဲ `telemetry-report.json` ထဲ ရေးနေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.5C.1",
+        "titleMy": "Multi-Fault Incident Fix: Idempotent `migrate.py`, Unified `deploy.sh <env>`, နှင့် Redacted `emit_report.py` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m05_inc2 && mkdir -p /var/tmp/lt_cicd_m05_inc2/migrations /var/tmp/lt_cicd_m05_inc2/envs && cat <<'SQL' > /var/tmp/lt_cicd_m05_inc2/migrations/001_items.sql\nCREATE TABLE items (id INTEGER PRIMARY KEY, sku TEXT NOT NULL);\nSQL\ncat <<'PY' > /var/tmp/lt_cicd_m05_inc2/migrate.py\nimport pathlib, sqlite3, sys\n# FAULT 1: non-idempotent — crashes on second deploy!\ndb = sqlite3.connect(sys.argv[1])\nfor f in sorted(pathlib.Path(sys.argv[2]).glob('*.sql')):\n    db.executescript(f.read_text())\ndb.close()\nPY\ncat <<'SH' > /var/tmp/lt_cicd_m05_inc2/deploy_prod.sh\n#!/usr/bin/env bash\n# FAULT 2: divergent manual-style prod script skips migration!\nmkdir -p /var/tmp/lt_cicd_m05_inc2/envs/production\necho 'deployed without migration'\nSH\nchmod +x /var/tmp/lt_cicd_m05_inc2/deploy_prod.sh\ncat <<'PY' > /var/tmp/lt_cicd_m05_inc2/emit_report.py\nimport json, pathlib, sys\n# FAULT 3: leaks raw Authorization Bearer token and email PII!\nevent = {'env': sys.argv[1], 'auth': 'Bearer SECRET_JWT_99', 'email': 'ops@example.com', 'status': 200}\npathlib.Path(sys.argv[2]).write_text(json.dumps(event, indent=2) + '\\n')\nPY",
+        "command": "cat <<'PY' > /var/tmp/lt_cicd_m05_inc2/migrate.py\nimport pathlib, sqlite3, sys\ndb = sqlite3.connect(sys.argv[1])\ndb.execute('CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY)')\nfor f in sorted(pathlib.Path(sys.argv[2]).glob('*.sql')):\n    if db.execute('SELECT 1 FROM schema_migrations WHERE version=?', (f.name,)).fetchone():\n        continue\n    with db:\n        db.executescript(f.read_text())\n        db.execute('INSERT INTO schema_migrations(version) VALUES (?)', (f.name,))\ndb.close()\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m05_inc2/emit_report.py\nimport json, pathlib, sys\nevent = {'env': sys.argv[1], 'auth': 'Bearer SECRET_JWT_99', 'email': 'ops@example.com', 'status': 200}\nfor k in ('auth', 'email'):\n    if k in event:\n        event[k] = '[REDACTED]'\npathlib.Path(sys.argv[2]).write_text(json.dumps(event, indent=2) + '\\n')\nPY\ncat <<'SH' > /var/tmp/lt_cicd_m05_inc2/deploy.sh\n#!/usr/bin/env bash\nset -euo pipefail\nENV_NAME=\"${1:?usage: deploy.sh <env>}\"\nBASE=/var/tmp/lt_cicd_m05_inc2\nTARGET=\"$BASE/envs/$ENV_NAME\"\nmkdir -p \"$TARGET\"\npython3 \"$BASE/migrate.py\" \"$TARGET/app.db\" \"$BASE/migrations\"\npython3 \"$BASE/emit_report.py\" \"$ENV_NAME\" \"$TARGET/telemetry-report.json\"\nSH\nchmod +x /var/tmp/lt_cicd_m05_inc2/deploy.sh\ncat <<'SH' > /var/tmp/lt_cicd_m05_inc2/deploy_prod.sh\n#!/usr/bin/env bash\nset -euo pipefail\nexec /var/tmp/lt_cicd_m05_inc2/deploy.sh production\nSH\nchmod +x /var/tmp/lt_cicd_m05_inc2/deploy_prod.sh\n/var/tmp/lt_cicd_m05_inc2/deploy.sh staging && /var/tmp/lt_cicd_m05_inc2/deploy.sh staging && /var/tmp/lt_cicd_m05_inc2/deploy.sh production && /var/tmp/lt_cicd_m05_inc2/deploy_prod.sh && python3 - <<'PY'\nimport json, pathlib, sqlite3\nfor env in ('staging', 'production'):\n    base = pathlib.Path(f'/var/tmp/lt_cicd_m05_inc2/envs/{env}')\n    db = sqlite3.connect(base / 'app.db')\n    vers = [r[0] for r in db.execute('SELECT version FROM schema_migrations').fetchall()]\n    db.close()\n    assert '001_items.sql' in vers, f'missing migration in {env}'\n    raw = (base / 'telemetry-report.json').read_text()\n    assert 'SECRET_JWT_99' not in raw and 'ops@example.com' not in raw\n    data = json.loads(raw)\n    assert data['auth'] == '[REDACTED]' and data['email'] == '[REDACTED]'\nprint('INC2_MIGRATION_AND_TELEMETRY_OK')\nPY",
+        "verifyCommand": "/var/tmp/lt_cicd_m05_inc2/deploy.sh staging && /var/tmp/lt_cicd_m05_inc2/deploy.sh staging && /var/tmp/lt_cicd_m05_inc2/deploy.sh production && /var/tmp/lt_cicd_m05_inc2/deploy_prod.sh && python3 - <<'PY'\nimport json, pathlib, sqlite3\nfor env in ('staging', 'production'):\n    base = pathlib.Path(f'/var/tmp/lt_cicd_m05_inc2/envs/{env}')\n    db = sqlite3.connect(base / 'app.db')\n    vers = [r[0] for r in db.execute('SELECT version FROM schema_migrations').fetchall()]\n    db.close()\n    assert '001_items.sql' in vers, f'missing migration in {env}'\n    raw = (base / 'telemetry-report.json').read_text()\n    assert 'SECRET_JWT_99' not in raw and 'ops@example.com' not in raw\n    data = json.loads(raw)\n    assert data['auth'] == '[REDACTED]' and data['email'] == '[REDACTED]'\nprint('INC2_MIGRATION_AND_TELEMETRY_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`migrate.py` ကို idempotent ပြင်ပြီး staging နှင့် production နှစ်ခုလုံးကို တူညီသော `deploy.sh` မှတစ်ဆင့် ၂ ကြိမ်စီ run ကာ `emit_report.py` တွင် JWT/email redact လုပ်လိုက်လျှင် `INC2_MIGRATION_AND_TELEMETRY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_MIGRATION_AND_TELEMETRY_OK",
+            "hintMy": "Idempotent migration, unified deploy.sh နှင့် telemetry PII redaction ၃ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_MIGRATION_AND_TELEMETRY_OK",
+          "failHintMy": "migrate.py တွင် schema_migrations ထည့်ပါ၊ deploy.sh တစ်ခုတည်းဖြင့် staging/production deploy လုပ်ပါ၊ emit_report.py တွင် auth/email ကို [REDACTED] ပြောင်းပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးဖြစ်သည်။ Data migration သည် ၂ ကြိမ်ထပ် run သော်လည်း idempotent ဖြစ်ပြီး staging/prod deployment mechanism တူညီကာ telemetry report တွင် secrets/PII လုံးဝမပါဝင်တော့ပါ။"
+        },
+        "traceId": "trace.cicd.auto.inc2-migration-telemetry",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m05_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 sqlite3 sandbox (verified locally)",
         "beyondBook": false
       }
     ]

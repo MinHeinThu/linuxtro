@@ -1,1 +1,156 @@
-[]
+[
+  {
+    "id": "trace.cicd.auto.lockfile",
+    "command": "make verify-lock",
+    "sectionRef": "CI.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "GNU `make` သည် `.SHELLFLAGS := -euo pipefail -c` ဖြင့် fail-closed bash subshell ကို ဖွင့်ပြီး `python3 scripts/check_lock.py` ကို ခေါ်ဆိုသည်။",
+        "whyMy": "Unified `Makefile` နှင့် `set -euo pipefail` ကြောင့် local developer စက်နှင့် CI runner နှစ်နေရာလုံးတွင် တူညီသော fail-closed automation ကို run နိုင်သည်။",
+        "evidence": "SHELLFLAGS=-euo pipefail -c"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`check_lock.py` က `package.json`, `package-lock.json`, နှင့် `vendor/core-lib.js` ဖိုင်များကို ဖတ်၍ version parity နှင့် cryptographic SHA-512 digest ကို တွက်ချက်တိုက်ဆိုင်သည်။",
+        "whyMy": "`npm ci` ၏ lockfile-strict ယန္တရားအတိုင်း package ဖိုင်တစ် byte မျှ tampering သို့မဟုတ် drift ဖြစ်နေလျှင် build ကို ချက်ချင်း fail-closed ရပ်ပစ်ရန်ဖြစ်သည်။",
+        "evidence": "LOCKFILE_INTEGRITY_OK",
+        "verifyWith": "make verify-lock"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "Python process သည် exit code `0` ဖြင့် ပြီးဆုံးပြီး `make` target ကို GREEN အဖြစ် ပြန်ပေးသည်။",
+        "whyMy": "Deterministic dependency integrity အတည်ပြုပြီးမှသာ နောက်တစ်ဆင့် build/test သို့ ကူးခွင့်ပြုသည်။",
+        "evidence": "EXIT=0"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.auto.migrate",
+    "command": "make -s migrate (run twice for idempotency)",
+    "sectionRef": "CI.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`scripts/migrate.py` က `data/dev.db` SQLite ဖိုင်ကို ဖွင့်၍ `schema_migrations` table မရှိသေးပါက ဖန်တီးပြီး `migrations/*.sql` ဖိုင်များကို အစဉ်လိုက် စစ်ဆေးသည်။",
+        "whyMy": "Versioned migration files များကို version control ထဲ ထည့်ပြီး deploy ၏ အစိတ်အပိုင်းအဖြစ် အလိုအလျောက် run ခြင်းဖြင့် manual SQL error ကို ဖယ်ရှားသည်။",
+        "evidence": "run1=APPLIED=2"
+      },
+      {
+        "layer": "user",
+        "whatMy": "ဒုတိယအကြိမ် `make -s migrate` run ချိန်တွင် `001_orders.sql` နှင့် `002_status_idx.sql` နှစ်ခုလုံး `schema_migrations` ထဲ ရှိပြီးသားဖြစ်၍ skip လုပ်ကာ `APPLIED=0` ပြန်ပေးသည်။",
+        "whyMy": "Idempotent migration ဖြစ်မှသာ deployment retry သို့မဟုတ် re-deploy လုပ်တိုင်း database crash မဖြစ်ဘဲ လုံခြုံစွာ ဆက်သွားနိုင်မည်။",
+        "evidence": "run2=APPLIED=0 -> MIGRATION_IDEMPOTENT_OK",
+        "verifyWith": "make -s migrate"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`test` assertions နှစ်ခုလုံး အောင်မြင်သဖြင့် `&&` chain က `MIGRATION_IDEMPOTENT_OK` ကို ထုတ်ပေးသည်။",
+        "whyMy": "Automated migration validation သည် Dave Farley Ch 5 ၏ 'Automate Data Migration' စည်းမျဉ်းကို လက်တွေ့အတည်ပြုခြင်းဖြစ်သည်။",
+        "evidence": "EXIT=0"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.auto.deploy-report",
+    "command": "./scripts/deploy.sh staging && ./scripts/deploy.sh production",
+    "sectionRef": "CI.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "တူညီသော `scripts/deploy.sh` (`set -euo pipefail`) ကို `staging` နှင့် `production` target argument သာ ပြောင်း၍ ခေါ်ဆိုသည်။",
+        "whyMy": "Same-Mechanism Deployment ကြောင့် production deploy mechanism သည် staging တွင် အကြိမ်ကြိမ် စမ်းသပ်အောင်မြင်ပြီးသား ဖြစ်နေသည်။",
+        "evidence": "envs/staging + envs/production"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Target တစ်ခုစီတွင် တူညီသော `core-lib.js` artifact ကို ကူးယူပြီး `migrate.py` run ကာ `release-report.json` structured audit report ကို ရေးသားသည်။",
+        "whyMy": "Deployment တိုင်းတွင် artifact digest, migration count, နှင့် smoke-check status တို့ကို အလိုအလျောက် auditable record အဖြစ် မှတ်တမ်းတင်ရန်ဖြစ်သည်။",
+        "evidence": "artifact_sha256 match & migrations_applied=2"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Verification script က staging နှင့် production report နှစ်ခုလုံး၏ SHA-256 digest နှင့် `gate_status == PASS` တူညီကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Build-once artifact နှင့် unified deploy mechanism ကြောင့် environment variance မရှိကြောင်း သက်သေပြသည်။",
+        "evidence": "SAME_MECH_DEPLOY_REPORT_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m05_build/envs/production/release-report.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.auto.secret-gate",
+    "command": "./scripts/secure_ci.sh && negative secret-leak verification",
+    "sectionRef": "CI.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`secure_ci.sh` က `set -x` မဖွင့်ဘဲ `printf '::add-mask::%s\\n'` ဖြင့် runtime token ကို CI log masking register လုပ်သည်။",
+        "whyMy": "Dynamic/ephemeral secret တစ်ခု မတော်တဆ log ထဲ print ထွက်သွားလျှင်ပင် CI runner က `***` အဖြစ် အလိုအလျောက် ဖုံးအုပ်ပေးနိုင်ရန်ဖြစ်သည်။",
+        "evidence": "::add-mask:: registered"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Structured JSON telemetry event ထဲမှ `auth` (`Bearer SECRET_JWT_99`) နှင့် `email` PII များကို `[REDACTED]` ပြောင်းပြီး clean workspace ကို `secret_gate.py` ဖြင့် စစ်ဆေးအောင်မြင်သည်။",
+        "whyMy": "CI logs နှင့် centralized telemetry သည် database ထက် access control နိမ့်တတ်သဖြင့် source တွင် PII/secrets ကို အမြဲ scrub လုပ်ရသည်။",
+        "evidence": "SECRET_SCAN_CLEAN + [REDACTED]"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Negative test အဖြစ် fake GitHub token (`ghp_FAKE...`) ဖိုင်တစ်ခု ထည့်စမ်းရာ `secret_gate.py` က secret value ကို ပြန်မဖော်ဘဲ non-zero exit `1` ဖြင့် ချက်ချင်း ပိတ်ဆို့သည်။",
+        "whyMy": "Fail-closed security gate သည် real leak ဖြစ်လာချိန်တွင် pipeline ကို တကယ်ရပ်နိုင်ကြောင်း သက်သေပြခြင်းဖြစ်သည်။",
+        "evidence": "NEGATIVE_SECRET_LEAK_BLOCKED=1",
+        "verifyWith": "echo $?"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.auto.inc1-hardening",
+    "command": "Verify pipefail, ::add-mask::, npm ci policy & scrubbed env example",
+    "sectionRef": "CI.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`ci_build.sh` တွင် `set -euo pipefail` ပါဝင်ပြီး `set -x` မရှိကြောင်းနှင့် `FORCE_FAIL=1` ပေးချိန် `./check_deps.sh | tee build.log` က non-zero exit ဖြင့် fail ဖြစ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "`pipefail` မပါလျှင် `tee` ၏ exit `0` က ရှေ့ dependency failure ကို ဖုံးကွယ်ပစ်ပြီး `set -x` က secrets များကို log ထဲ ထုတ်ပြမိသည်။",
+        "evidence": "pipefail enforced, set -x absent"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`DEPLOY_TOKEN=FAKE_RUNTIME_99` ဖြင့် run ချိန် `::add-mask::` ထုတ်ပေးပြီး stdout နှင့် `build.log` ထဲတွင် raw `DEPLOY_TOKEN=FAKE_RUNTIME_99` မပါကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Runtime secrets များကို mask + redact လုပ်မှ CI log မှတစ်ဆင့် credential theft မဖြစ်နိုင်မည်။",
+        "evidence": "No raw secret in logs"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`ci_policy.json` တွင် `npm ci` (`fail_closed: true`) ဖြစ်ပြီး `config/service.env.example` ထဲတွင် `ghp_` token မရှိတော့ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Lockfile-strict `npm ci` သည် supply-chain drift ကို တားဆီးပြီး env template များတွင် placeholder သာ ထားရသည်။",
+        "evidence": "INC1_AUTOMATION_HARDENED_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.auto.inc2-migration-telemetry",
+    "command": "Verify idempotent migrations, unified deploy.sh & redacted telemetry-report.json",
+    "sectionRef": "CI.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Unified `deploy.sh` ဖြင့် `staging` ကို ၂ ကြိမ်၊ `production` ကို ၂ ကြိမ် (`deploy_prod.sh` delegation အပါအဝင်) ဆက်တိုက် run ရာ အကြိမ်တိုင်း exit `0` ဖြင့် အောင်မြင်သည်။",
+        "whyMy": "Same-Mechanism Deployment နှင့် idempotent `schema_migrations` tracking ကြောင့် re-deploy လုပ်တိုင်း crash မဖြစ်ဘဲ staging/prod တစ်ပုံစံတည်း ဖြစ်နေသည်။",
+        "evidence": "staging x2 + production x2 -> EXIT=0"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "SQLite database နှစ်ခုလုံး၏ `schema_migrations` table တွင် `001_items.sql` မှတ်တမ်းတင်ပြီးဖြစ်ကြောင်း စစ်ဆေးအတည်ပြုသည်။",
+        "whyMy": "Production deploy တွင် migration step ကျော်သွားခြင်းမျိုး မဖြစ်နိုင်တော့ကြောင်း အတည်ပြုခြင်းဖြစ်သည်။",
+        "evidence": "001_items.sql applied in staging & production"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`telemetry-report.json` နှစ်ဖိုင်လုံးတွင် `SECRET_JWT_99` နှင့် `ops@example.com` လုံးဝမပါဝင်ဘဲ `[REDACTED]` ဖြစ်နေကြောင်း စစ်ဆေးအတည်ပြုသည်။",
+        "whyMy": "Automated reporting နှင့် 12-Factor telemetry logs များတွင် sensitive tokens နှင့် PII များ မပေါက်ကြားစေရန် source redaction မဖြစ်မနေ လိုအပ်သည်။",
+        "evidence": "INC2_MIGRATION_AND_TELEMETRY_OK"
+      }
+    ]
+  }
+]
