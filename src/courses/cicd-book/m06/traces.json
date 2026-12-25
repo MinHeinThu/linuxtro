@@ -1,1 +1,156 @@
-[]
+[
+  {
+    "id": "trace.cicd.ci6.everything-vcs",
+    "command": "git init --bare && git add ... && git check-ignore -v .env",
+    "sectionRef": "6.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Protected bare repository (`origin.git`) ကို `receive.denyNonFastForwards=true` နှင့် `receive.denyDeletes=true` ဖွင့်၍ ဖန်တီးပြီး `app-repo` သို့ clone လုပ်သည်။",
+        "whyMy": "Server-side protection မပါလျှင် client ဘက်မှ `--force` သို့ branch delete ဖြင့် production trunk history ကို ဖျက်ဆီးနိုင်သောကြောင့် Day 1 မှစ၍ ကာကွယ်ထားခြင်း ဖြစ်သည်။",
+        "evidence": "origin.git/config -> [receive] denyNonFastForwards = true, denyDeletes = true",
+        "verifyWith": "git -C /var/tmp/lt_cicd_ci6_build/origin.git config --list | grep receive",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "App code, DB migration SQL, runtime pin, workflow YAML နှင့် CODEOWNERS ဖိုင် ၇ ခုကို Git staging index ထဲ ထည့်ပြီး commit snapshot ဖန်တီးသည်။",
+        "whyMy": "Dave Farley ၏ \"Control the Variables\" မူအရ environment နှင့် pipeline အပါအဝင် variable အားလုံး Git commit တစ်ခုတည်းအောက်တွင် versioned ဖြစ်နေမှ reproducible system ဖြစ်မည်။",
+        "evidence": "TRACKED_COUNT=7",
+        "verifyWith": "git ls-files",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`git check-ignore -v .env` သည် `.gitignore` ruleset ကို ဖတ်ရှုပြီး line 1 pattern (`.env`) ကြောင့် local secret file ကို indexing မှ ချန်လှပ်ထားကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Secret credentials များ Git object store (`.git/objects`) ထဲ မဝင်မီ rule match ဖြစ်ကြောင်း တိတိကျကျ စစ်ဆေးခြင်း ဖြစ်သည်။",
+        "evidence": ".gitignore:1:.env\t.env",
+        "verifyWith": "git check-ignore -v .env",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci6.trunk-short-branch",
+    "command": "git switch -c feat/healthz && git merge --ff-only && git tag -a rc-<sha>",
+    "sectionRef": "6.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`git switch -c feat/healthz` ဖြင့် `main` tip မှ သေးငယ်သော short-lived branch ခွဲပြီး atomic commit ၁ ခုသာ ထည့်သွင်းသည်။",
+        "whyMy": "Branch ကို သေးငယ်ပြီး တစ်ရက်အောက် အသက်တိုစွာ ထားခြင်းဖြင့် teammate များကြား information hiding နှင့် merge conflict ကို အနည်းဆုံး လျှော့ချနိုင်သည်။",
+        "evidence": "DIVERGENCE=0\t1",
+        "verifyWith": "git rev-list --left-right --count main...HEAD",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`main` ပေါ်တွင် `git merge --ff-only feat/healthz` ဖြင့် pointer ကို သန့်သန့်ရှင်းရှင်း ရှေ့တိုးကာ branch ကို `git branch -d` ဖြင့် ချက်ချင်း ဖျက်သည်။",
+        "whyMy": "Linear, clean trunk history ကို ထိန်းသိမ်းပြီး stale branches များ စုပုံမနေအောင် Trunk-Based discipline အတိုင်း လုပ်ဆောင်ခြင်း ဖြစ်သည်။",
+        "evidence": "Deleted branch feat/healthz",
+        "verifyWith": "git branch -a",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "Short commit SHA ကို အခြေခံ၍ annotated Release Candidate tag (`rc-<sha>`) ဖန်တီးပြီး `origin` သို့ push လုပ်သည်။",
+        "whyMy": "Commit Stage ထွက် Release Candidate တိုင်းတွင် unique, traceable version ID ရှိမှသာ pipeline တစ်လျှောက် တိကျသော provenance ခြေရာခံနိုင်မည်။",
+        "evidence": "RC_TAG=rc-<short-sha>",
+        "verifyWith": "git tag -n",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci6.signed-commit-protect",
+    "command": "git config gpg.format ssh && git commit -S && git verify-commit HEAD && git push --force (blocked)",
+    "sectionRef": "6.3",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "OpenSSH Ed25519 key ဖြင့် `gpg.format=ssh`, `commit.gpgsign=true` နှင့် `gpg.ssh.allowedSignersFile` ကို configure လုပ်ကာ signed commit ဖန်တီးသည်။",
+        "whyMy": "Unsigned commit များတွင် `user.name`/`user.email` ကို မည်သူမဆို လိမ်တပ်နိုင်သဖြင့် cryptographic signature ဖြင့် commit author identity ကို သက်သေပြခြင်း ဖြစ်သည်။",
+        "evidence": "Good \"git\" signature for learner@linuxtro.local with ED25519 key",
+        "verifyWith": "git verify-commit HEAD",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "`git push --force origin HEAD~1:main` ဖြင့် `main` history ကို နောက်ပြန်ဖျက်ရန် ကြိုးစားသောအခါ `git-receive-pack` remote server က ref update ကို ငြင်းပယ်သည်။",
+        "whyMy": "Protected trunk (`receive.denyNonFastForwards=true` / GitHub Repository Rulesets) သည် history tampering နှင့် review bypass ကို server ဘက်မှ တားဆီးပေးကြောင်း negative test ဖြင့် အတည်ပြုခြင်း ဖြစ်သည်။",
+        "evidence": "! [remote rejected] HEAD~1 -> main (non-fast-forward)",
+        "verifyWith": "git log --oneline -n 3",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci6.reproducible-archive",
+    "command": "git archive \"$DEPLOY_SHA\" | tar -x -C /var/tmp/lt_cicd_ci6_build/disposable-deploy",
+    "sectionRef": "6.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`git archive` သည် working tree မှ untracked/local ဖိုင်များကို လျစ်လျူရှုပြီး exact commit SHA (`DEPLOY_SHA`) ၏ tree object မှ ဖိုင်များကိုသာ stream ထုတ်ပေးသည်။",
+        "whyMy": "Local developer machine ပေါ်ရှိ `.env` secret သို့မဟုတ် drift ဖိုင်များ deployment package ထဲ ပါမသွားစေဘဲ deterministic artifact ရရှိစေရန် ဖြစ်သည်။",
+        "evidence": "test ! -e .../disposable-deploy/.env",
+        "verifyWith": "ls -la /var/tmp/lt_cicd_ci6_build/disposable-deploy",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`tar -x` က သန့်ရှင်းသော disposable directory အသစ်ထဲ ဖိုင်များကို ဖြည်ချပြီး Python test က `app.healthz() == 'healthy'` ဖြစ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "မည်သည့် commit SHA မှမဆို fresh environment အသစ်တွင် အတိအကျ ပြန်တည်ဆောက် run နိုင်ကြောင်း (Reproducible & Disposable System) သက်သေပြခြင်း ဖြစ်သည်။",
+        "evidence": "DISPOSABLE_REPRO_OK",
+        "verifyWith": "git rev-parse HEAD",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci6.incident-secret-ruleset",
+    "command": "git rm --cached .env && update .gitignore/.github/CODEOWNERS && harden bare remote",
+    "sectionRef": "6.3",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.env` ကို `.gitignore` ထဲ ထည့်သွင်းပြီး `git rm --cached .env` ဖြင့် Git staging index မှ ဖြုတ်ချသည်။",
+        "whyMy": "နောင် commit များတွင် secret file ထပ်မံ track မဖြစ်အောင် တားဆီးခြင်း ဖြစ်သည် (ယခင် history ထဲ ပါသွားသော credential ကိုမူ production တွင် အရင်ဆုံး revoke/rotate လုပ်ရမည်)။",
+        "evidence": "git ls-files .env -> empty; git check-ignore -q .env -> exit 0",
+        "verifyWith": "git check-ignore -v .env",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`.github/CODEOWNERS` ထဲသို့ `/.github/workflows/ @secops-team` ထည့်သွင်း commit/push လုပ်ပြီး bare remote တွင် `denyNonFastForwards=true` နှင့် `denyDeletes=true` ဖွင့်သည်။",
+        "whyMy": "PR တစ်ခုက `.github/workflows/` ကို တိတ်တဆိတ်ပြင်ပြီး CI security checks ကို bypass လုပ်ခြင်းနှင့် `main` force-push/deletion အန္တရာယ်နှစ်ခုလုံးကို ပိတ်ဆို့ရန် ဖြစ်သည်။",
+        "evidence": "CI6_INCIDENT1_REMEDIATED",
+        "verifyWith": "git show HEAD:.github/CODEOWNERS",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.ci6.incident-rebase-sign",
+    "command": "git config gpg.format ssh && git rebase main && git merge --ff-only && git branch -d feat/legacy-auth",
+    "sectionRef": "6.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Local repo တွင် SSH signing (`gpg.format=ssh`, `commit.gpgsign=true`, `allowedSignersFile`) ဖွင့်ပြီး stale branch `feat/legacy-auth` ကို `main` ၏ emergency security patch ပေါ် `git rebase main` လုပ်သည်။",
+        "whyMy": "Rebase လုပ်ချိန်တွင် feature commit ကို security patch အပေါ်၌ အသစ်ပြန်တင်ရင်း SSH signing key ဖြင့် အလိုအလျောက် လက်မှတ်ထိုးပေးသဖြင့် security fix မပျောက်ဘဲ signed history ရရှိသည်။",
+        "evidence": "HEAD contains both security_patch.txt and auth_feature.txt",
+        "verifyWith": "git log --show-signature -n 1",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "`main` ကို `feat/legacy-auth` သို့ fast-forward merge လုပ်ပြီး stale branch ကို `git branch -d` ဖြင့် ဖျက်ကာ `git verify-commit HEAD` ဖြင့် စစ်ဆေးသည်။",
+        "whyMy": "Trunk-Based Development အရ တစ်ခုတည်းသော releasable `main` နှင့် valid cryptographic provenance ရှိကြောင်း end-state verification ဖြင့် အတည်ပြုခြင်း ဖြစ်သည်။",
+        "evidence": "CI6_INCIDENT2_REMEDIATED",
+        "verifyWith": "git verify-commit HEAD",
+        "beyondBook": true
+      }
+    ]
+  }
+]

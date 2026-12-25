@@ -1,1 +1,262 @@
-[]
+[
+  {
+    "id": "LCI.6.1",
+    "titleMy": "Part 1 (Guided Build): Everything-in-VCS, Trunk-Based Branch, SSH Signed Commits & Reproducible Archive",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် startup တစ်ခု၏ ပထမဆုံး production service repository ကို zero မှစတင်တည်ဆောက်ရမည့် DevOps engineer ဖြစ်သည်။ Code, config templates, DB migrations, pipeline YAML နှင့် CODEOWNERS အားလုံးကို Git ထဲထည့်ပြီး `.env` secret ကို ပိတ်ဆို့ခြင်း၊ short-lived Trunk-Based branch ဖြင့် feature ပေါင်းစည်းခြင်း၊ SSH commit signing + force-push ကာကွယ်မှု စမ်းသပ်ခြင်းနှင့် commit SHA မှ disposable deploy copy ထုတ်ခြင်းအထိ အဆင့် ၄ ဆင့် ဆက်တိုက် တည်ဆောက်မည်။",
+    "sectionRefs": [
+      "6.1",
+      "6.2",
+      "6.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LCI.6.1.1",
+        "titleMy": "Protected bare remote ဖန်တီးပြီး Everything-in-VCS baseline (code, migrations, workflow, CODEOWNERS, .gitignore) တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_ci6_build && mkdir -p /var/tmp/lt_cicd_ci6_build",
+        "command": "set -euo pipefail\ngit init --bare --initial-branch=main /var/tmp/lt_cicd_ci6_build/origin.git >/dev/null\ngit -C /var/tmp/lt_cicd_ci6_build/origin.git config receive.denyNonFastForwards true\ngit -C /var/tmp/lt_cicd_ci6_build/origin.git config receive.denyDeletes true\ngit clone /var/tmp/lt_cicd_ci6_build/origin.git /var/tmp/lt_cicd_ci6_build/app-repo >/dev/null 2>&1\ncd /var/tmp/lt_cicd_ci6_build/app-repo\ngit config user.name \"CI Learner\"\ngit config user.email \"learner@linuxtro.local\"\nmkdir -p .github/workflows migrations\nprintf 'python-3.11\\n' > runtime.txt\nprintf 'PORT=8080\\nAPP_ENV=development\\n# API_KEY=replace-in-secret-manager\\n' > .env.example\nprintf 'API_KEY=LT_LOCAL_DUMMY_SECRET\\n' > .env\nprintf '.env\\n*.key\\n*.pem\\n__pycache__/\\n' > .gitignore\nprintf 'def app():\\n    return \"ok:v1\"\\n' > app.py\nprintf 'CREATE TABLE items (id INT PRIMARY KEY);\\n' > migrations/001_init.sql\nprintf 'name: ci\\non: [push, pull_request]\\npermissions:\\n  contents: read\\n' > .github/workflows/ci.yml\nprintf '/.github/workflows/ @secops-team\\n/migrations/ @dba-team\\n' > .github/CODEOWNERS\ngit add .gitignore .env.example runtime.txt app.py migrations/001_init.sql .github/workflows/ci.yml .github/CODEOWNERS\ngit commit -m \"chore: baseline everything-in-vcs repo\" >/dev/null\ngit push -u origin main >/dev/null 2>&1\ngit check-ignore -v .env\necho \"TRACKED_COUNT=$(git ls-files | wc -l | tr -d ' ')\"\ntest -z \"$(git ls-files .env)\" && echo \"STEP1_VCS_BASELINE_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`.gitignore` တွင် `.env` ကို ပိတ်ထားပြီး ကျန် Everything-in-VCS ဖိုင် ၇ ခုကို commit လုပ်သောအခါ `git check-ignore -v .env` က rule line ကို ပြပြီး `TRACKED_COUNT=7` နှင့် `STEP1_VCS_BASELINE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": ".gitignore:1:.env",
+            "hintMy": "`git check-ignore -v .env` သည် `.gitignore` line 1 pattern ကို ညွှန်ပြရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_VCS_BASELINE_OK",
+            "hintMy": "`.env` သည် Git index ထဲ မဝင်ဘဲ ကျန်ဖိုင် ၇ ခုသာ tracked ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:.gitignore:1:.env;contains:STEP1_VCS_BASELINE_OK",
+          "failHintMy": "`.env` ကို `.gitignore` ထဲ ထည့်ပြီး `git ls-files .env` အဖြေမထွက်ကြောင်း ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Application code, DB migration, runtime pin, workflow YAML, နှင့် CODEOWNERS အားလုံး Git ထဲရောက်ပြီး dummy `.env` ကို `.gitignore` က အောင်မြင်စွာ ချန်လှပ်ထားသည်။"
+        },
+        "traceId": "trace.cicd.ci6.everything-vcs",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_ci6_build` (protected bare `origin.git` + `app-repo`) ကို Step 2 တွင် Trunk-Based short-lived branch workflow စမ်းသပ်ရန် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "macOS / Rocky Linux 9/10 local Git sandbox (verified 2026)",
+        "beyondBook": false
+      },
+      {
+        "id": "LCI.6.1.2",
+        "titleMy": "Short-Lived Trunk-Based Branch (`git switch -c`) ဖြင့် `healthz` ထည့်ပြီး fast-forward merge + RC tag ထုတ်ပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_ci6_build/app-repo\ngit switch -c feat/healthz >/dev/null 2>&1\nprintf 'def healthz():\\n    return \"healthy\"\\n' >> app.py\ngit add app.py\ngit commit -m \"feat: add healthz check\" >/dev/null\nDIV=$(git rev-list --left-right --count main...HEAD)\necho \"DIVERGENCE=$DIV\"\ngit switch main >/dev/null 2>&1\ngit merge --ff-only feat/healthz >/dev/null\ngit branch -d feat/healthz >/dev/null\nRC_TAG=\"rc-$(git rev-parse --short HEAD)\"\ngit tag -a \"$RC_TAG\" -m \"Release Candidate $RC_TAG\"\ngit push origin main --tags >/dev/null 2>&1\necho \"RC_TAG=$RC_TAG\"\necho \"STEP2_TBD_MERGED_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Short-lived branch `feat/healthz` သည် `main` နှင့် `0 1` divergence သာရှိပြီး `--ff-only` merge ဖြင့် ပေါင်းပြီးနောက် branch ဖျက်ကာ annotated `rc-<sha>` tag ထုတ်၍ `STEP2_TBD_MERGED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "regex",
+            "value": "RC_TAG=rc-[0-9a-f]{7,}",
+            "hintMy": "Short commit SHA အခြေပြု annotated Release Candidate tag ထွက်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP2_TBD_MERGED_OK",
+            "hintMy": "Fast-forward merge နှင့် short-lived branch cleanup အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "regex:RC_TAG=rc-[0-9a-f]{7,};contains:STEP2_TBD_MERGED_OK",
+          "failHintMy": "`feat/healthz` ကို `main` ပေါ် fast-forward merge လုပ်ပြီး `git branch -d` + annotated tag push လုပ်ပါ။",
+          "passTraceMy": "Gate pass — Short-lived branch ကို တိုတောင်းသော divergence (`0 1`) ဖြင့် `main` သို့ ချက်ချင်း integrate လုပ်ပြီး immutable Release Candidate tag တပ်ဆင်ပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.cicd.ci6.trunk-short-branch",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_ci6_build/app-repo` ၏ updated `main` branch ကို Step 3 တွင် SSH commit signing နှင့် force-push negative test အတွက် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "macOS / Rocky Linux 9/10 local Git sandbox (verified 2026)",
+        "beyondBook": false
+      },
+      {
+        "id": "LCI.6.1.3",
+        "titleMy": "Security Hardening: SSH Commit Signing ဖွင့်ပြီး `git verify-commit` စစ်ကာ protected `main` ပေါ် force-push block ဖြစ်ကြောင်း negative test လုပ်ပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_ci6_build/app-repo\nmkdir -p /var/tmp/lt_cicd_ci6_build/keys\nssh-keygen -t ed25519 -N \"\" -C \"learner@linuxtro.local\" -f /var/tmp/lt_cicd_ci6_build/keys/ci6_sign >/dev/null\nprintf 'learner@linuxtro.local namespaces=\"git\" %s\\n' \"$(cat /var/tmp/lt_cicd_ci6_build/keys/ci6_sign.pub)\" > /var/tmp/lt_cicd_ci6_build/keys/allowed_signers\ngit config --local gpg.format ssh\ngit config --local user.signingkey /var/tmp/lt_cicd_ci6_build/keys/ci6_sign.pub\ngit config --local gpg.ssh.allowedSignersFile /var/tmp/lt_cicd_ci6_build/keys/allowed_signers\ngit config --local commit.gpgsign true\nprintf '# security policy enforced\\n' >> .github/CODEOWNERS\ngit add .github/CODEOWNERS\ngit commit -S -m \"sec: enforce signed commits on trunk\" >/dev/null\ngit verify-commit HEAD 2>&1\ngit push origin main >/dev/null 2>&1\nOUT=$(git push --force origin HEAD~1:main 2>&1 || true)\necho \"$OUT\" | grep -qiE \"non-fast-forward|rejected\" && echo \"FORCE_PUSH_BLOCKED_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "SSH signing key ဖြင့် လက်မှတ်ထိုးထားသော commit သည် `Good \"git\" signature` ပြပြီး၊ protected `origin.git` ပေါ် `git push --force origin HEAD~1:main` စမ်းသောအခါ non-fast-forward ဖြင့် ငြင်းပယ်ခံရ၍ `FORCE_PUSH_BLOCKED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "Good \"git\" signature",
+            "hintMy": "`git verify-commit HEAD` သည် `allowed_signers` နှင့် တိုက်ဆိုင်ပြီး valid SSH signature ကို အတည်ပြုရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "FORCE_PUSH_BLOCKED_OK",
+            "hintMy": "Protected bare remote သည် `receive.denyNonFastForwards=true` ကြောင့် force-push ကို ပိတ်ဆို့ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:Good \"git\" signature;contains:FORCE_PUSH_BLOCKED_OK",
+          "failHintMy": "`gpg.format=ssh`, `gpg.ssh.allowedSignersFile`, နှင့် bare remote `receive.denyNonFastForwards=true` တို့ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Cryptographic SSH commit signing အောင်မြင်ပြီး server-side non-fast-forward protection က force-push history tampering ကို တကယ်တမ်း ငြင်းပယ်နိုင်ကြောင်း negative test ဖြင့် သက်သေပြပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.cicd.ci6.signed-commit-protect",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Signed `HEAD` commit ကို Step 4 တွင် `git archive` ဖြင့် disposable deployment folder အသစ်ထဲ export ထုတ်စမ်းသပ်ရန် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "macOS / Rocky Linux 9/10 local Git + OpenSSH sandbox (verified 2026)",
+        "beyondBook": true
+      },
+      {
+        "id": "LCI.6.1.4",
+        "titleMy": "Commit SHA မှ Disposable Deploy Copy (`git archive`) ထုတ်ပြီး Reproducibility & Zero-Secret Leakage စစ်ဆေးကာ Teardown လုပ်ပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_ci6_build/app-repo\nmkdir -p /var/tmp/lt_cicd_ci6_build/disposable-deploy\nDEPLOY_SHA=$(git rev-parse HEAD)\ngit archive \"$DEPLOY_SHA\" | tar -x -C /var/tmp/lt_cicd_ci6_build/disposable-deploy\ntest ! -e /var/tmp/lt_cicd_ci6_build/disposable-deploy/.env\ntest -f /var/tmp/lt_cicd_ci6_build/disposable-deploy/.github/workflows/ci.yml\npython3 -c \"import sys; sys.path.insert(0, '/var/tmp/lt_cicd_ci6_build/disposable-deploy'); import app; assert app.healthz() == 'healthy'; print('DISPOSABLE_REPRO_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git archive` ဖြင့် ထုတ်လိုက်သော disposable deploy directory ထဲတွင် `.env` secret ဖိုင် လုံးဝမပါဝင်ဘဲ workflow YAML နှင့် `app.healthz()` အတိအကျ အလုပ်လုပ်၍ `DISPOSABLE_REPRO_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DISPOSABLE_REPRO_OK",
+            "hintMy": "Exported disposable copy တွင် `.env` မပါဘဲ `app.healthz()` က `healthy` ပြန်ပေးရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DISPOSABLE_REPRO_OK",
+          "failHintMy": "`git archive` export directory ထဲတွင် `app.py` နှင့် `.github/workflows/ci.yml` ပါဝင်ပြီး `.env` မပါကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — မည်သည့် commit SHA မှမဆို secret leakage မရှိဘဲ အတိအကျ ပြန်တည်ဆောက်နိုင်သော reproducible, disposable deployment package ကို အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.cicd.ci6.reproducible-archive",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_ci6_build"
+        ],
+        "capturedOn": "macOS / Rocky Linux 9/10 local Git + Python 3 sandbox (verified 2026)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LCI.6.2",
+    "titleMy": "Part 2 (Problem-Solving Incidents): Secret Leak, Unprotected Main, Diverged Branch & Unsigned Commit Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Queue တွင် production repository ၂ ခုမှ P1 VCS governance နှင့် supply-chain compliance alert များ တက်နေသည်။ Challenge Mode တွင် setup script က realistic faults ၃ ခုစီ ကြိုတင်ထည့်သွင်းပေးမည်ဖြစ်ပြီး၊ reference solution ကို မကြည့်ဘဲ သင်ကိုယ်တိုင် inspect, remediate လုပ်၍ read-only verify command ဖြင့် true end-state ကို အတည်ပြုရမည်။",
+    "sectionRefs": [
+      "6.1",
+      "6.2",
+      "6.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LCI.6.2.1",
+        "titleMy": "Incident #1: Tracked `.env` Secret, Unprotected `.github/workflows/` နှင့် Force-Push Enabled Remote ကို ပြုပြင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_ci6_inc1 && mkdir -p /var/tmp/lt_cicd_ci6_inc1 && git init --bare --initial-branch=main /var/tmp/lt_cicd_ci6_inc1/origin.git >/dev/null && git -C /var/tmp/lt_cicd_ci6_inc1/origin.git config receive.denyNonFastForwards false && git clone /var/tmp/lt_cicd_ci6_inc1/origin.git /var/tmp/lt_cicd_ci6_inc1/svc-repo >/dev/null 2>&1 && cd /var/tmp/lt_cicd_ci6_inc1/svc-repo && git config user.name 'Inc Dev' && git config user.email 'dev@linuxtro.local' && mkdir -p .github/workflows && printf 'name: ci\\non: [push]\\n' > .github/workflows/ci.yml && printf '/docs/ @docs-team\\n' > .github/CODEOWNERS && printf '__pycache__/\\n' > .gitignore && printf 'API_TOKEN=LT_DUMMY_TOKEN_001\\n' > .env && git add .gitignore .env .github/workflows/ci.yml .github/CODEOWNERS && git commit -m 'chore: initial broken repo with tracked env' >/dev/null && git push -u origin main >/dev/null 2>&1",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_ci6_inc1/svc-repo\nprintf '.env\\n*.pem\\n' >> .gitignore\ngit rm --cached .env >/dev/null\nprintf '/.github/workflows/ @secops-team\\n' >> .github/CODEOWNERS\ngit add .gitignore .github/CODEOWNERS\ngit commit -m \"sec: untrack .env, add ignore rules, protect workflows in CODEOWNERS\" >/dev/null\ngit push origin main >/dev/null 2>&1\ngit -C /var/tmp/lt_cicd_ci6_inc1/origin.git config receive.denyNonFastForwards true\ngit -C /var/tmp/lt_cicd_ci6_inc1/origin.git config receive.denyDeletes true\necho \"FIX_APPLIED\"",
+        "verifyCommand": "cd /var/tmp/lt_cicd_ci6_inc1/svc-repo && test -z \"$(git ls-files .env)\" && git check-ignore -q .env && git show HEAD:.github/CODEOWNERS | grep -q \"\\.github/workflows/\" && test \"$(git -C /var/tmp/lt_cicd_ci6_inc1/origin.git config --get receive.denyNonFastForwards)\" = \"true\" && test \"$(git -C /var/tmp/lt_cicd_ci6_inc1/origin.git config --get receive.denyDeletes)\" = \"true\" && test -z \"$(git status --porcelain)\" && echo \"CI6_INCIDENT1_REMEDIATED\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fault ၃ ခုလုံး (`.env` untracking + `.gitignore`, `.github/CODEOWNERS` workflow protection, bare remote `denyNonFastForwards`/`denyDeletes`) ပြင်ပြီးနောက် read-only `verifyCommand` သည် `CI6_INCIDENT1_REMEDIATED` ထုတ်ပေးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CI6_INCIDENT1_REMEDIATED",
+            "hintMy": "Fault ၃ ခုလုံး (secret ignore/untrack, CODEOWNERS workflow rule, bare remote protection + clean tree) ပြည့်စုံမှ pass ဖြစ်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CI6_INCIDENT1_REMEDIATED",
+          "failHintMy": "`git ls-files .env`, `git check-ignore -v .env`, `.github/CODEOWNERS`, နှင့် `origin.git` ၏ `receive.denyNonFastForwards` / `receive.denyDeletes` တို့ကို စစ်ဆေးပြင်ဆင်ပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ၏ fault ၃ ခုလုံး ပြေလည်ပြီးဖြစ်သည် (production တွင် ယခင် push မိခဲ့သော token ကိုလည်း ချက်ချင်း revoke/rotate လုပ်ရန် မမေ့ပါနှင့်)။"
+        },
+        "traceId": "trace.cicd.ci6.incident-secret-ruleset",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`.github/CODEOWNERS` ကိုသာ ပြင်ပြီး `git commit` မလုပ်ဘဲ `verifyCommand` run ကြည့်ပါ — `git show HEAD:.github/CODEOWNERS` နှင့် `git status --porcelain` check နှစ်ခုလုံး fail ဖြစ်ကြောင်း တွေ့ရမည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_ci6_inc1"
+        ],
+        "capturedOn": "macOS / Rocky Linux 9/10 local Git incident sandbox (verified 2026)",
+        "beyondBook": true
+      },
+      {
+        "id": "LCI.6.2.2",
+        "titleMy": "Incident #2: Stale Diverged Branch (`feat/legacy-auth`) ကို `main` Security Patch နှင့် ပြန်ပေါင်းပြီး SSH Signed Commit Policy ဖြင့် Clean Merge လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_ci6_inc2 && mkdir -p /var/tmp/lt_cicd_ci6_inc2/keys && ssh-keygen -t ed25519 -N '' -C 'dev@linuxtro.local' -f /var/tmp/lt_cicd_ci6_inc2/keys/dev_sign >/dev/null && printf 'dev@linuxtro.local namespaces=\"git\" %s\\n' \"$(cat /var/tmp/lt_cicd_ci6_inc2/keys/dev_sign.pub)\" > /var/tmp/lt_cicd_ci6_inc2/keys/allowed_signers && git init --initial-branch=main /var/tmp/lt_cicd_ci6_inc2/repo >/dev/null && cd /var/tmp/lt_cicd_ci6_inc2/repo && git config user.name 'Inc Dev' && git config user.email 'dev@linuxtro.local' && git config commit.gpgsign false && printf 'app=v1\\n' > app.conf && git add app.conf && git commit -m 'chore: base v1' >/dev/null && git switch -c feat/legacy-auth >/dev/null 2>&1 && printf 'auth_mode=oidc\\n' > auth_feature.txt && git add auth_feature.txt && git commit -m 'feat: add oidc auth config' >/dev/null && git switch main >/dev/null 2>&1 && printf 'CVE-2026-0001=patched\\n' > security_patch.txt && git add security_patch.txt && git commit -m 'sec: emergency patch on main' >/dev/null && git switch feat/legacy-auth >/dev/null 2>&1",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_ci6_inc2/repo\ngit config --local gpg.format ssh\ngit config --local user.signingkey /var/tmp/lt_cicd_ci6_inc2/keys/dev_sign.pub\ngit config --local gpg.ssh.allowedSignersFile /var/tmp/lt_cicd_ci6_inc2/keys/allowed_signers\ngit config --local commit.gpgsign true\ngit rebase main >/dev/null 2>&1\ngit switch main >/dev/null 2>&1\ngit merge --ff-only feat/legacy-auth >/dev/null\ngit branch -d feat/legacy-auth >/dev/null\necho \"REBASE_AND_SIGN_APPLIED\"",
+        "verifyCommand": "cd /var/tmp/lt_cicd_ci6_inc2/repo && test \"$(git branch --show-current)\" = \"main\" && ! git show-ref --verify --quiet refs/heads/feat/legacy-auth && git show HEAD:security_patch.txt | grep -q \"CVE-2026-0001=patched\" && git show HEAD:auth_feature.txt | grep -q \"auth_mode=oidc\" && git verify-commit HEAD >/dev/null 2>&1 && echo \"CI6_INCIDENT2_REMEDIATED\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "SSH signing ဖွင့်ပြီး `feat/legacy-auth` ကို `main` ပေါ် rebase → fast-forward merge → stale branch ဖျက်ပြီးနောက် `main` ၏ `HEAD` တွင် security patch နှင့် OIDC feature နှစ်ခုလုံး ပါဝင်ကာ valid SSH signature ရှိ၍ `CI6_INCIDENT2_REMEDIATED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CI6_INCIDENT2_REMEDIATED",
+            "hintMy": "`main` ပေါ်တွင် patch + feature နှစ်ခုလုံး ရှိပြီး `feat/legacy-auth` ဖျက်ပြီးကာ `git verify-commit HEAD` pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CI6_INCIDENT2_REMEDIATED",
+          "failHintMy": "Key သည် `/var/tmp/lt_cicd_ci6_inc2/keys/dev_sign.pub` နှင့် `allowed_signers` တွင် ရှိသည်။ `gpg.format=ssh`, `commit.gpgsign=true` ဖွင့်ပြီး `git rebase main` → `main` merge → `git branch -d feat/legacy-auth` လုပ်ပါ။",
+          "passTraceMy": "Gate pass — Diverged stale branch ကို `main` ၏ security patch ပေါ် clean rebase + cryptographic SSH signing ဖြင့် ပေါင်းစည်းပြီး stale branch ကို ရှင်းလင်းပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.cicd.ci6.incident-rebase-sign",
+        "animation": {
+          "scene": "GitCommitGraph2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_ci6_inc2"
+        ],
+        "capturedOn": "macOS / Rocky Linux 9/10 local Git + OpenSSH incident sandbox (verified 2026)",
+        "beyondBook": true
+      }
+    ]
+  }
+]
