@@ -1,0 +1,241 @@
+[
+  {
+    "id": "cicd-m19-lab1-guided-build",
+    "kind": "guided-build",
+    "tier": "A",
+    "sectionRefs": ["CI.19.3", "CI.19.4", "CI.19.5", "CI.19.6"],
+    "requires": [],
+    "titleEn": "Part 1: Build an LMAX-Style 4-Stage Financial Delivery Pipeline",
+    "titleMy": "အပိုင်း (၁) — LMAX ပုံစံ ၄ ဆင့် ငွေကြေးစနစ် Delivery Pipeline တည်ဆောက်ခြင်း",
+    "scenarioMy": "သင်သည် မြန်နှုန်းမြင့် ငွေကြေးလဲလှယ်ရေးစနစ်တစ်ခု၏ Lead DevOps Engineer ဖြစ်သည်။ `/var/tmp/lt_cicd_m19_build` sandbox အတွင်း LMAX ၏ ၄ မိနစ် Commit Stage၊ Newest-RC Polling ပါသော 5-Persona Acceptance Grid၊ 5x Deterministic Performance Replay Gate နှင့် Same-Mechanism Weekend Cutover + DSL Smoke Check တို့ကို အဆင့် ၄ ဆင့် ချိတ်ဆက်တည်ဆောက်ပါ။",
+    "steps": [
+      {
+        "id": "lmax-build-s1",
+        "titleMy": "အဆင့် ၁ — Deterministic Commit Stage, Story-ID Traceability နှင့် Immutable RC Packaging",
+        "goalMy": "Logical sequence clock သာသုံးသော deterministic `matching_engine.py` ကို ဖန်တီးပြီး `[LMAX-4821]` Story-ID commit check၊ unit/determinism စမ်းသပ်မှုနှင့် `rc-0001.tar` + SHA-256 manifest + FCA audit record ထုတ်လုပ်ပါ။",
+        "stateCarryOverMy": "ဤအဆင့်မှ ဖန်တီးထားသော `/var/tmp/lt_cicd_m19_build/src/matching_engine.py` နှင့် `/var/tmp/lt_cicd_m19_build/repo/rc-0001.tar` တို့ကို အဆင့် ၂ တွင် Newest-RC Polling နှင့် Acceptance Grid စမ်းသပ်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Commit Stage script ကို run လိုက်ပါက Story-ID tag စစ်ဆေးမှု၊ deterministic unit test နှင့် `rc-0001.tar` + SHA-256 manifest တို့မှ မည်သည့် output ထွက်လာမည်ဟု ခန့်မှန်းသနည်း?",
+        "setup": "rm -rf /var/tmp/lt_cicd_m19_build",
+        "command": "mkdir -p /var/tmp/lt_cicd_m19_build/src /var/tmp/lt_cicd_m19_build/repo /var/tmp/lt_cicd_m19_build/audit\ncat << 'PYEOF' > /var/tmp/lt_cicd_m19_build/src/matching_engine.py\nimport hashlib, json, time\n\ndef run_replay(events, scale=1):\n    ledger = {}\n    latencies_us = []\n    seq = 0\n    for _ in range(scale):\n        for ev in events:\n            t0 = time.perf_counter_ns()\n            seq += 1\n            acct = ev[\"synthetic_acct\"]\n            ledger[acct] = ledger.get(acct, 0) + int(ev[\"delta_cents\"])\n            latencies_us.append((time.perf_counter_ns() - t0) / 1000.0)\n    payload = json.dumps({\"seq\": seq, \"ledger\": ledger}, sort_keys=True)\n    digest = hashlib.sha256(payload.encode()).hexdigest()\n    latencies_us.sort()\n    p99_us = latencies_us[int(len(latencies_us) * 0.99)] if latencies_us else 0.0\n    return {\"seq\": seq, \"digest\": digest, \"p99_us\": round(p99_us, 3)}\n\nif __name__ == \"__main__\":\n    sample = [{\"synthetic_acct\": \"SYN-001\", \"delta_cents\": 1000}, {\"synthetic_acct\": \"SYN-002\", \"delta_cents\": -1000}]\n    r1 = run_replay(sample, scale=1)\n    r2 = run_replay(sample, scale=1)\n    assert r1[\"digest\"] == r2[\"digest\"], \"Non-deterministic unit test failure\"\n    print(\"UNIT_AND_MIGRATION_PASS\", r1[\"digest\"][:16])\nPYEOF\nCOMMIT_MSG=\"[LMAX-4821] Deterministic matching engine core\"\nprintf \"%s\" \"$COMMIT_MSG\" | grep -qE \"^\\[LMAX-[0-9]+\\] .+\"\npython3 /var/tmp/lt_cicd_m19_build/src/matching_engine.py\ntar -cf /var/tmp/lt_cicd_m19_build/repo/rc-0001.tar -C /var/tmp/lt_cicd_m19_build/src matching_engine.py\n(cd /var/tmp/lt_cicd_m19_build/repo && sha256sum rc-0001.tar > rc-0001.sha256)\nprintf '{\"rc\":\"rc-0001\",\"story\":\"LMAX-4821\",\"status\":\"COMMIT_PASS\"}\\n' > /var/tmp/lt_cicd_m19_build/audit/rc-0001.json",
+        "verifyCommand": "(cd /var/tmp/lt_cicd_m19_build/repo && sha256sum -c rc-0001.sha256) && grep -q 'LMAX-4821' /var/tmp/lt_cicd_m19_build/audit/rc-0001.json && echo 'VERIFY_S1_OK'",
+        "expect": [
+          { "kind": "regex", "value": "rc-0001\\.tar: OK", "hintMy": "`sha256sum -c rc-0001.sha256` မှ `rc-0001.tar: OK` ထွက်ရမည်။" },
+          { "kind": "contains", "value": "VERIFY_S1_OK", "hintMy": "FCA audit record ထဲတွင် `LMAX-4821` ပါဝင်ပြီး `VERIFY_S1_OK` ထွက်ရမည်။" }
+        ],
+        "gate": {
+          "validator": "regex:rc-0001\\.tar: OK;contains:VERIFY_S1_OK",
+          "failHintMy": "`/var/tmp/lt_cicd_m19_build/repo/rc-0001.sha256` နှင့် `audit/rc-0001.json` ဖန်တီးပြီးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Commit Stage က Story-ID, deterministic unit test နှင့် immutable `rc-0001.tar` digest ကို အောင်မြင်စွာ ထုပ်ပိုးလိုက်ပြီ။"
+        },
+        "traceId": "trace-lmax-commit-rc",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "capturedOn": "2026-12-26"
+      },
+      {
+        "id": "lmax-build-s2",
+        "titleMy": "အဆင့် ၂ — Newest-RC Polling, 5-Persona Acceptance Grid နှင့် WIP Quarantine",
+        "goalMy": "Commit Stage မှ RC အသစ်များ (`rc-0002`, `rc-0003`) ထပ်ထွက်လာချိန်တွင် Acceptance Stage က stale RC များကို ကျော်၍ newest `rc-0003` ကိုသာ digest စစ်ယူပြီး 5-Persona DSL tests များကို run ကာ `in_development` WIP test ကို quarantine လုပ်ပါ။",
+        "stateCarryOverMy": "Acceptance Stage မှ ရွေးချယ်အတည်ပြုထားသော `rc-0003` နှင့် `acceptance.json` state ကို အဆင့် ၃ တွင် 5x Deterministic Performance Replay Gate စမ်းသပ်ရန် ဆက်လက်အသုံးပြုမည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "`rc-0001`, `rc-0002`, `rc-0003` သုံးခုလုံး repo ထဲရှိနေချိန်တွင် LMAX Acceptance scheduler က မည်သည့် RC ကို ရွေးမည်နည်း၊ `wip_options_pricing` ကို မည်သို့ကိုင်တွယ်မည်နည်း?",
+        "command": "for rc in rc-0002 rc-0003; do\n  tar -cf \"/var/tmp/lt_cicd_m19_build/repo/${rc}.tar\" -C /var/tmp/lt_cicd_m19_build/src matching_engine.py\n  (cd /var/tmp/lt_cicd_m19_build/repo && sha256sum \"${rc}.tar\" > \"${rc}.sha256\")\ndone\npython3 - << 'PYEOF'\nimport glob, json, os, subprocess\nrcs = sorted([os.path.basename(p).replace(\".tar\", \"\") for p in glob.glob(\"/var/tmp/lt_cicd_m19_build/repo/rc-*.tar\")], key=lambda s: int(s.split(\"-\")[1]))\nnewest = rcs[-1]\nsubprocess.run([\"sha256sum\", \"-c\", f\"{newest}.sha256\"], cwd=\"/var/tmp/lt_cicd_m19_build/repo\", check=True, stdout=subprocess.DEVNULL)\nspecs = [\n    {\"id\": \"trader_order_match\", \"persona\": \"Traders\", \"in_development\": False, \"ok\": True},\n    {\"id\": \"third_party_clearing_double\", \"persona\": \"Third-Party\", \"in_development\": False, \"ok\": True},\n    {\"id\": \"fca_audit_record_check\", \"persona\": \"FCA\", \"in_development\": False, \"ok\": True},\n    {\"id\": \"sysadmin_dc_failover\", \"persona\": \"SysAdmins\", \"in_development\": False, \"ok\": True},\n    {\"id\": \"public_api_contract\", \"persona\": \"Programmers\", \"in_development\": False, \"ok\": True},\n    {\"id\": \"wip_options_pricing\", \"persona\": \"Traders\", \"in_development\": True, \"ok\": False},\n]\nactive = [s for s in specs if not s[\"in_development\"]]\nassert all(s[\"ok\"] for s in active)\nout = {\"selected_rc\": newest, \"skipped_rcs\": rcs[:-1], \"active_passed\": len(active), \"quarantined\": [s[\"id\"] for s in specs if s[\"in_development\"]]}\nwith open(\"/var/tmp/lt_cicd_m19_build/audit/acceptance.json\", \"w\") as f:\n    json.dump(out, f, indent=2)\nprint(\"ACCEPTANCE_GRID_PASS\", json.dumps(out))\nPYEOF",
+        "verifyCommand": "python3 -c 'import json; d=json.load(open(\"/var/tmp/lt_cicd_m19_build/audit/acceptance.json\")); assert d[\"selected_rc\"]==\"rc-0003\" and d[\"active_passed\"]==5 and \"wip_options_pricing\" in d[\"quarantined\"]; print(\"VERIFY_S2_OK\")'",
+        "expect": [
+          { "kind": "contains", "value": "VERIFY_S2_OK", "hintMy": "`acceptance.json` တွင် `selected_rc == rc-0003`၊ `active_passed == 5` နှင့် WIP quarantine ပါဝင်ရမည်။" }
+        ],
+        "gate": {
+          "validator": "contains:VERIFY_S2_OK",
+          "failHintMy": "Step 1 မှ `matching_engine.py` ရှိနေကြောင်းနှင့် `rc-0002`, `rc-0003` ဖန်တီးပြီးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Acceptance Grid က stale RCs ကို ကျော်၍ newest `rc-0003` ကို 5-persona DSL suite ဖြင့် အတည်ပြုလိုက်ပြီ။"
+        },
+        "traceId": "trace-lmax-acceptance-grid",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "syscalls", "evidence"]
+        },
+        "capturedOn": "2026-12-26"
+      },
+      {
+        "id": "lmax-build-s3",
+        "titleMy": "အဆင့် ၃ — 5x PII-Scrubbed Deterministic Performance Replay & p99 Latency Gate",
+        "goalMy": "PII ကင်းစင်သော synthetic fixture ကို 5x scale ဖြင့် နှစ်ကြိမ်ဆက်တိုက် replay run ပြီး ledger SHA-256 hash နှစ်ကြိမ်တူညီမှုနှင့် component p99 latency < 500 µs ကို စစ်ဆေးအတည်ပြုပါ။",
+        "stateCarryOverMy": "Performance Replay Gate အောင်မြင်ထားသော `rc-0003` နှင့် `perf_verdict.json` ကို အဆင့် ၄ တွင် Same-Mechanism Weekend Cutover ပြုလုပ်ပြီး teardown လုပ်ရန် ဆက်သုံးမည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Synthetic 400-event fixture ကို 5x scale ဖြင့် နှစ်ကြိမ် replay run ပါက စုစုပေါင်း event မည်မျှဖြစ်ပြီး ledger SHA-256 digest နှစ်ခု တူညီမည်လား?",
+        "command": "python3 - << 'PYEOF'\nimport json, re, sys\nsys.path.insert(0, \"/var/tmp/lt_cicd_m19_build/src\")\nfrom matching_engine import run_replay\n\nfixture = [{\"synthetic_acct\": f\"SYN-ACCT-{i%5:03d}\", \"delta_cents\": (1500 if i%2==0 else -1500)} for i in range(400)]\nraw = json.dumps(fixture)\nassert not re.search(r\"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}|GB\\d{2}[A-Z]{4}\\d{14})\", raw), \"PII found!\"\nr1 = run_replay(fixture, scale=5)\nr2 = run_replay(fixture, scale=5)\nassert r1[\"digest\"] == r2[\"digest\"], \"Replay hash mismatch!\"\np99_val = r1[\"p99_us\"]\nassert p99_val < 500.0, f\"p99 exceeded: {p99_val}\"\nverdict = {\"rc\": \"rc-0003\", \"events\": r1[\"seq\"], \"deterministic_hash\": r1[\"digest\"], \"p99_us\": p99_val, \"pii_clean\": True}\nwith open(\"/var/tmp/lt_cicd_m19_build/audit/perf_verdict.json\", \"w\") as f:\n    json.dump(verdict, f, indent=2)\nprint(\"PERF_5X_REPLAY_PASS\", verdict[\"events\"], verdict[\"deterministic_hash\"][:16], f\"p99={p99_val}us\")\nPYEOF",
+        "verifyCommand": "python3 -c 'import json; d=json.load(open(\"/var/tmp/lt_cicd_m19_build/audit/perf_verdict.json\")); assert d[\"rc\"]==\"rc-0003\" and d[\"events\"]==2000 and d[\"pii_clean\"] and d[\"p99_us\"]<500.0; print(\"VERIFY_S3_OK\")'",
+        "expect": [
+          { "kind": "contains", "value": "VERIFY_S3_OK", "hintMy": "`perf_verdict.json` တွင် 2000 events, `pii_clean: true` နှင့် `p99_us < 500` အတည်ပြုရမည်။" }
+        ],
+        "gate": {
+          "validator": "contains:VERIFY_S3_OK",
+          "failHintMy": "`/var/tmp/lt_cicd_m19_build/src/matching_engine.py` နှင့် `audit/perf_verdict.json` ထွက်ရှိမှုကို စစ်ဆေးပါ။",
+          "passTraceMy": "5x PII-scrubbed deterministic replay နှစ်ကြိမ် hash တူညီပြီး p99 latency budget အတွင်း အောင်မြင်ခဲ့သည်။"
+        },
+        "traceId": "trace-lmax-perf-replay",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "kernel-path", "evidence"]
+        },
+        "capturedOn": "2026-12-26"
+      },
+      {
+        "id": "lmax-build-s4",
+        "titleMy": "အဆင့် ၄ — Same-Mechanism Weekend Cutover, DSL Smoke Check နှင့် Sandbox Teardown",
+        "goalMy": "Acceptance နှင့် Production simulation နှစ်ခုလုံးအတွက် တူညီသော `deploy.sh` mechanism ဖြင့် `rc-0003` ကို SHA-256 စစ်၍ deploy + DSL smoke check လုပ်ပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းပါ။",
+        "stateCarryOverMy": "အဆင့် ၁–၃ မှ အတည်ပြုပြီးသား `rc-0003.tar` ကို ပြန်မ-compile ဘဲ တူညီသော `deploy.sh` ဖြင့် ထုတ်လွှင့်ပြီး နောက်ဆုံးတွင် `/var/tmp/lt_cicd_m19_build` ကို clean teardown လုပ်မည်။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "`deploy.sh` ကို `acceptance-sim` နှင့် `prod-sim` နှစ်ခုလုံးအတွက် run ပြီးနောက် `release.state` တွင် မည်သည့် smoke check status ထွက်လာမည်နည်း?",
+        "command": "cat << 'SHEOF' > /var/tmp/lt_cicd_m19_build/deploy.sh\n#!/usr/bin/env bash\nset -euo pipefail\nENV_NAME=\"$1\"\nRC_ID=\"$2\"\nBASE=\"/var/tmp/lt_cicd_m19_build\"\n(cd \"$BASE/repo\" && sha256sum -c \"${RC_ID}.sha256\" >/dev/null)\nmkdir -p \"$BASE/envs/${ENV_NAME}\"\ntar -xf \"$BASE/repo/${RC_ID}.tar\" -C \"$BASE/envs/${ENV_NAME}\"\npython3 \"$BASE/envs/${ENV_NAME}/matching_engine.py\" >/dev/null\nprintf \"env=%s rc=%s smoke=DSL_HEALTHY\\n\" \"$ENV_NAME\" \"$RC_ID\" > \"$BASE/envs/${ENV_NAME}/release.state\"\necho \"DEPLOY_OK env=${ENV_NAME} rc=${RC_ID}\"\nSHEOF\nchmod +x /var/tmp/lt_cicd_m19_build/deploy.sh\n/var/tmp/lt_cicd_m19_build/deploy.sh acceptance-sim rc-0003\n/var/tmp/lt_cicd_m19_build/deploy.sh prod-sim rc-0003",
+        "verifyCommand": "grep -q 'env=prod-sim rc=rc-0003 smoke=DSL_HEALTHY' /var/tmp/lt_cicd_m19_build/envs/prod-sim/release.state && grep -q 'env=acceptance-sim rc=rc-0003 smoke=DSL_HEALTHY' /var/tmp/lt_cicd_m19_build/envs/acceptance-sim/release.state && echo 'VERIFY_S4_OK'",
+        "cleanup": ["rm -rf /var/tmp/lt_cicd_m19_build"],
+        "expect": [
+          { "kind": "contains", "value": "VERIFY_S4_OK", "hintMy": "Environment နှစ်ခုလုံးတွင် `rc=rc-0003 smoke=DSL_HEALTHY` ဖြစ်ရမည်။" }
+        ],
+        "gate": {
+          "validator": "contains:VERIFY_S4_OK",
+          "failHintMy": "`deploy.sh` executable permission နှင့် `acceptance-sim`/`prod-sim` release.state ဖိုင်များကို စစ်ဆေးပါ။",
+          "passTraceMy": "Same-mechanism deploy နှင့် DSL smoke check သည် acceptance နှင့် weekend prod cutover နှစ်ခုလုံးတွင် အောင်မြင်ခဲ့သည်။"
+        },
+        "traceId": "trace-lmax-weekend-cutover",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "capturedOn": "2026-12-26"
+      }
+    ]
+  },
+  {
+    "id": "cicd-m19-lab2-incident-security",
+    "kind": "problem-solving",
+    "tier": "B",
+    "sectionRefs": ["CI.19.7"],
+    "requires": [],
+    "titleEn": "Part 2 (Incident #1): Remediate Tampered RC Bypass, PII Replay Leak & Blast-Radius Breach",
+    "titleMy": "အပိုင်း (၂) Incident #1 — Tampered RC Bypass၊ PII Replay ပေါက်ကြားမှုနှင့် Blast-Radius ချို့ယွင်းချက် ပြုပြင်ခြင်း",
+    "scenarioMy": "Incident Ticket #INC-1901 (Severity: CRITICAL): စနေနေ့ ဈေးပိတ်ချိန် release မတိုင်မီ security audit တွင် `/var/tmp/lt_cicd_m19_inc1` အတွင်း အန္တရာယ်ရှိသော ချို့ယွင်းချက် (၃) ခု တွေ့ရှိခဲ့သည် — (၁) `deploy_gate.sh` သည် mutable `latest.pkg` နှင့် fail-open `|| true` ကို သုံးထား၍ tampered RC ကို ခွင့်ပြုနေသည်၊ (၂) `fixtures/replay_fixture.jsonl` ထဲတွင် တကယ့်ဖောက်သည် IBAN နှင့် email PII များ ပါဝင်နေသည်၊ (၃) `perf_runner.sh` သည် target allowlist မပါဘဲ `https://prod-exchange.internal/orders` ကို default ထောက်ထားသည်။ ချို့ယွင်းချက် ၃ ခုလုံးကို fail-closed ဖြစ်အောင် ပြုပြင်ပြီး negative test ဖြင့် သက်သေပြပါ။",
+    "steps": [
+      {
+        "id": "lmax-inc1-s1",
+        "titleMy": "Incident #1 — Immutable Digest Gate, PII Scrubbing နှင့် Sandbox Allowlist ပြန်လည်တည်ဆောက်ခြင်း",
+        "goalMy": "Fault ၃ ခုလုံးကို ပြုပြင်ပါ — `deploy_gate.sh` တွင် immutable RC ID + fail-closed `sha256sum -c` သုံးပါ၊ `replay_fixture.jsonl` မှ PII အားလုံးကို synthetic tokens ဖြင့် အစားထိုးပါ၊ `perf_runner.sh` တွင် `127.0.0.1` / `*.sandbox.local` သာ ခွင့်ပြုသော allowlist ထည့်ပါ။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Fault ၃ ခုလုံး ပြုပြင်ပြီးနောက် read-only `verifyCommand` ကို run ပါက valid RC, PII regex check နှင့် production target block စမ်းသပ်မှုများ မည်သို့တုံ့ပြန်မည်နည်း?",
+        "setup": "rm -rf /var/tmp/lt_cicd_m19_inc1 && mkdir -p /var/tmp/lt_cicd_m19_inc1/repo /var/tmp/lt_cicd_m19_inc1/fixtures && printf 'exchange_release=rc-0042\\nmode=production\\n' > /var/tmp/lt_cicd_m19_inc1/repo/rc-0042.pkg && (cd /var/tmp/lt_cicd_m19_inc1/repo && sha256sum rc-0042.pkg > rc-0042.sha256 && ln -sf rc-0042.pkg latest.pkg) && cat << 'SHEOF' > /var/tmp/lt_cicd_m19_inc1/deploy_gate.sh\n#!/usr/bin/env bash\nRC_FILE=\"/var/tmp/lt_cicd_m19_inc1/repo/latest.pkg\"\n(cd /var/tmp/lt_cicd_m19_inc1/repo && sha256sum -c rc-0042.sha256 || true)\ntest -f \"$RC_FILE\" && echo \"DEPLOYED_MUTABLE_LATEST\"\nSHEOF\ncat << 'EOF' > /var/tmp/lt_cicd_m19_inc1/fixtures/replay_fixture.jsonl\n{\"acct\":\"GB29NWBK60161331926819\",\"email\":\"alice.trader@bank.co.uk\",\"delta_cents\":50000}\n{\"acct\":\"GB82WEST12345698765432\",\"email\":\"bob.desk@fund.uk\",\"delta_cents\":-50000}\nEOF\ncat << 'SHEOF' > /var/tmp/lt_cicd_m19_inc1/perf_runner.sh\n#!/usr/bin/env bash\nTARGET_URL=\"${1:-https://prod-exchange.internal/orders}\"\necho \"SENDING_20X_LOAD_TO=$TARGET_URL\"\nSHEOF\nchmod +x /var/tmp/lt_cicd_m19_inc1/deploy_gate.sh /var/tmp/lt_cicd_m19_inc1/perf_runner.sh",
+        "command": "cat << 'SHEOF' > /var/tmp/lt_cicd_m19_inc1/deploy_gate.sh\n#!/usr/bin/env bash\nset -euo pipefail\nRC_ID=\"${1:-rc-0042}\"\nREPO_DIR=\"${2:-/var/tmp/lt_cicd_m19_inc1/repo}\"\n(cd \"$REPO_DIR\" && sha256sum -c \"${RC_ID}.sha256\" >/dev/null)\necho \"DEPLOYED_IMMUTABLE_OK rc=${RC_ID}\"\nSHEOF\ncat << 'EOF' > /var/tmp/lt_cicd_m19_inc1/fixtures/replay_fixture.jsonl\n{\"acct\":\"SYN-ACCT-0001\",\"email\":\"redacted\",\"delta_cents\":50000}\n{\"acct\":\"SYN-ACCT-0002\",\"email\":\"redacted\",\"delta_cents\":-50000}\nEOF\ncat << 'SHEOF' > /var/tmp/lt_cicd_m19_inc1/perf_runner.sh\n#!/usr/bin/env bash\nset -euo pipefail\nTARGET_URL=\"${1:-http://127.0.0.1:18080/orders}\"\ncase \"$TARGET_URL\" in\n  http://127.0.0.1:*|https://*.sandbox.local/*)\n    echo \"SANDBOX_REPLAY_OK target=${TARGET_URL}\"\n    ;;\n  *)\n    echo \"BLOCKED_NON_SANDBOX_TARGET target=${TARGET_URL}\" >&2\n    exit 1\n    ;;\nesac\nSHEOF\nchmod +x /var/tmp/lt_cicd_m19_inc1/deploy_gate.sh /var/tmp/lt_cicd_m19_inc1/perf_runner.sh",
+        "verifyCommand": "! grep -qE '(\\|\\|[[:space:]]*true|latest\\.pkg)' /var/tmp/lt_cicd_m19_inc1/deploy_gate.sh && /var/tmp/lt_cicd_m19_inc1/deploy_gate.sh rc-0042 | grep -q 'DEPLOYED_IMMUTABLE_OK' && ! grep -qE '([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}|GB[0-9]{2}[A-Z]{4}[0-9]{14})' /var/tmp/lt_cicd_m19_inc1/fixtures/replay_fixture.jsonl && /var/tmp/lt_cicd_m19_inc1/perf_runner.sh 'http://127.0.0.1:18080/orders' | grep -q 'SANDBOX_REPLAY_OK' && ! /var/tmp/lt_cicd_m19_inc1/perf_runner.sh 'https://prod-exchange.internal/orders' >/dev/null 2>&1 && echo 'INC1_S1_VERIFY_OK'",
+        "expect": [
+          { "kind": "contains", "value": "INC1_S1_VERIFY_OK", "hintMy": "Fault ၃ ခုလုံး ပြင်ဆင်ပြီးမှ `INC1_S1_VERIFY_OK` ထွက်မည်။" }
+        ],
+        "gate": {
+          "validator": "contains:INC1_S1_VERIFY_OK",
+          "failHintMy": "`deploy_gate.sh` တွင် `|| true`/`latest.pkg` ကျန်နေသေးခြင်း၊ `replay_fixture.jsonl` တွင် IBAN/email ကျန်နေခြင်း၊ သို့မဟုတ် `perf_runner.sh` allowlist မပိတ်သေးခြင်းကို စစ်ဆေးပါ။",
+          "passTraceMy": "Immutable digest gate, PII scrubbing နှင့် sandbox allowlist ၃ ခုလုံး fail-closed အဖြစ် အောင်မြင်စွာ ပြုပြင်ပြီးပြီ။"
+        },
+        "traceId": "trace-lmax-sec-remediate",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "capturedOn": "2026-12-26"
+      },
+      {
+        "id": "lmax-inc1-s2",
+        "titleMy": "Incident #1 — Negative Security Verification (1-Byte Tamper Proof) နှင့် Cleanup",
+        "goalMy": "သီးခြား `tamper_test` directory ထဲတွင် `rc-0042.pkg` ကို 1 byte ပြင်ဆင်၍ `deploy_gate.sh` က fail-closed ဖြင့် အမှန်တကယ် ငြင်းပယ်ကြောင်း negative test သက်သေပြပြီး sandbox ကို သန့်ရှင်းပါ။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "`rc-0042.pkg` တွင် byte တစ်ခု ထပ်ဖြည့်ပြီး hardened `deploy_gate.sh` ကို run ပါက exit code မည်သို့ဖြစ်မည်နည်း?",
+        "command": "mkdir -p /var/tmp/lt_cicd_m19_inc1/tamper_test\ncp /var/tmp/lt_cicd_m19_inc1/repo/rc-0042.pkg /var/tmp/lt_cicd_m19_inc1/repo/rc-0042.sha256 /var/tmp/lt_cicd_m19_inc1/tamper_test/\nprintf 'TAMPERED_BYTE\\n' >> /var/tmp/lt_cicd_m19_inc1/tamper_test/rc-0042.pkg\nif /var/tmp/lt_cicd_m19_inc1/deploy_gate.sh rc-0042 /var/tmp/lt_cicd_m19_inc1/tamper_test >/dev/null 2>&1; then\n  echo 'FAIL: tampered artifact passed!' >&2; exit 1\nfi\nprintf 'tamper_rejected=true\\nprod_target_blocked=true\\n' > /var/tmp/lt_cicd_m19_inc1/negative_proof.txt",
+        "verifyCommand": "grep -q 'tamper_rejected=true' /var/tmp/lt_cicd_m19_inc1/negative_proof.txt && ! /var/tmp/lt_cicd_m19_inc1/deploy_gate.sh rc-0042 /var/tmp/lt_cicd_m19_inc1/tamper_test >/dev/null 2>&1 && echo 'INC1_S2_VERIFY_OK'",
+        "cleanup": ["rm -rf /var/tmp/lt_cicd_m19_inc1"],
+        "expect": [
+          { "kind": "contains", "value": "INC1_S2_VERIFY_OK", "hintMy": "1-byte tampered artifact ကို reject လုပ်နိုင်မှ `INC1_S2_VERIFY_OK` ထွက်မည်။" }
+        ],
+        "gate": {
+          "validator": "contains:INC1_S2_VERIFY_OK",
+          "failHintMy": "`deploy_gate.sh` သည် `REPO_DIR` argument (`$2`) ကို လက်ခံပြီး `sha256sum -c` fail ဖြစ်လျှင် exit 1 ထွက်ရမည်။",
+          "passTraceMy": "Negative test ဖြင့် 1-byte tampered artifact ကို fail-closed ပိတ်ဆို့နိုင်ကြောင်း သက်သေပြပြီး sandbox ရှင်းလင်းခဲ့သည်။"
+        },
+        "traceId": "trace-lmax-sec-negtest",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["syscalls", "state-diff", "evidence"]
+        },
+        "capturedOn": "2026-12-26"
+      }
+    ]
+  },
+  {
+    "id": "cicd-m19-lab3-incident-replay",
+    "kind": "problem-solving",
+    "tier": "B",
+    "sectionRefs": ["CI.19.4", "CI.19.5"],
+    "requires": [],
+    "titleEn": "Part 2 (Incident #2): Fix Non-Deterministic Audit Replay, FIFO Backlog & Broken WIP Spec",
+    "titleMy": "အပိုင်း (၂) Incident #2 — Non-Deterministic Audit Replay၊ FIFO Backlog နှင့် WIP Spec ပိတ်ဆို့မှု ဖြေရှင်းခြင်း",
+    "scenarioMy": "Incident Ticket #INC-1902 (Severity: HIGH): LMAX-style 57-minute delivery pipeline သည် `/var/tmp/lt_cicd_m19_inc2` တွင် အနီရောင်ပိတ်ဆို့နေသည်။ ချို့ယွင်းချက် (၃) ခု ပူးတွဲဖြစ်ပွားနေသည် — (၁) `matching_engine.py` သည် wall-clock `time.time()` နှင့် `random.random()` ကို ထည့်တွက်ထား၍ FCA audit replay နှစ်ကြိမ် hash မတူဖြစ်နေသည်၊ (၂) `acceptance_scheduler.py` သည် oldest FIFO (`rc-0010`) ကိုသာ ရွေးနေ၍ backlog ပိတ်နေသည်၊ (၃) မပြီးသေးသော `wip_margin_spec` တွင် `in_development: true` မတပ်ထား၍ အဖွဲ့တစ်ခုလုံး၏ pipeline ကို ပိတ်ဆို့ထားသည်။ ၃ ခုလုံးကို ပြုပြင်ပြီး release decision gate ကို ပြန်လည်စိမ်းလန်းစေပါ။",
+    "steps": [
+      {
+        "id": "lmax-inc2-s1",
+        "titleMy": "Incident #2 — Logical Sequence Replay, Newest-RC Selector နှင့် WIP Quarantine ပြုပြင်ခြင်း",
+        "goalMy": "`matching_engine.py` ကို deterministic sequence ID သို့ ပြောင်းပါ၊ `acceptance_scheduler.py` ကို newest-RC (`rc-0014`) ရွေးအောင် ပြင်ပါ၊ `acceptance_specs.json` ရှိ `wip_margin_spec` ကို `in_development: true` သတ်မှတ်ပါ။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Wall-clock/random ဖယ်ရှားပြီး Newest-RC selector နှင့် WIP quarantine ပြင်ဆင်ပြီးပါက `verifyCommand` မှ မည်သည့် RC ID နှင့် deterministic hash ထွက်လာမည်နည်း?",
+        "setup": "rm -rf /var/tmp/lt_cicd_m19_inc2 && mkdir -p /var/tmp/lt_cicd_m19_inc2 && cat << 'PYEOF' > /var/tmp/lt_cicd_m19_inc2/matching_engine.py\nimport hashlib, json, random, time\ndef replay(events):\n    records = [{\"ts\": time.time(), \"nonce\": random.random(), \"acct\": e[\"acct\"], \"amt\": e[\"amt\"]} for e in events]\n    return hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()\nif __name__ == \"__main__\":\n    evs = [{\"acct\": \"SYN-1\", \"amt\": 100}, {\"acct\": \"SYN-2\", \"amt\": -100}]\n    print(replay(evs))\nPYEOF\ncat << 'PYEOF' > /var/tmp/lt_cicd_m19_inc2/acceptance_scheduler.py\ndef select_next_rc(rcs):\n    return sorted(rcs, key=lambda x: int(x.split(\"-\")[1]))[0]\nif __name__ == \"__main__\":\n    print(select_next_rc([\"rc-0010\", \"rc-0011\", \"rc-0012\", \"rc-0013\", \"rc-0014\"]))\nPYEOF\ncat << 'EOF' > /var/tmp/lt_cicd_m19_inc2/acceptance_specs.json\n[\n  {\"name\": \"trader_limit_match\", \"in_development\": false, \"pass\": true},\n  {\"name\": \"fca_audit_trail\", \"in_development\": false, \"pass\": true},\n  {\"name\": \"wip_margin_spec\", \"in_development\": false, \"pass\": false}\n]\nEOF",
+        "command": "cat << 'PYEOF' > /var/tmp/lt_cicd_m19_inc2/matching_engine.py\nimport hashlib, json\ndef replay(events):\n    records = [{\"seq\": idx, \"acct\": e[\"acct\"], \"amt\": e[\"amt\"]} for idx, e in enumerate(events, 1)]\n    return hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()\nif __name__ == \"__main__\":\n    evs = [{\"acct\": \"SYN-1\", \"amt\": 100}, {\"acct\": \"SYN-2\", \"amt\": -100}]\n    print(replay(evs))\nPYEOF\ncat << 'PYEOF' > /var/tmp/lt_cicd_m19_inc2/acceptance_scheduler.py\ndef select_next_rc(rcs):\n    return max(rcs, key=lambda x: int(x.split(\"-\")[1]))\nif __name__ == \"__main__\":\n    print(select_next_rc([\"rc-0010\", \"rc-0011\", \"rc-0012\", \"rc-0013\", \"rc-0014\"]))\nPYEOF\ncat << 'EOF' > /var/tmp/lt_cicd_m19_inc2/acceptance_specs.json\n[\n  {\"name\": \"trader_limit_match\", \"in_development\": false, \"pass\": true},\n  {\"name\": \"fca_audit_trail\", \"in_development\": false, \"pass\": true},\n  {\"name\": \"wip_margin_spec\", \"in_development\": true, \"pass\": false}\n]\nEOF",
+        "verifyCommand": "python3 - << 'PYEOF'\nimport json, subprocess\nh1 = subprocess.check_output([\"python3\", \"/var/tmp/lt_cicd_m19_inc2/matching_engine.py\"], text=True).strip()\nh2 = subprocess.check_output([\"python3\", \"/var/tmp/lt_cicd_m19_inc2/matching_engine.py\"], text=True).strip()\nassert h1 == h2 and len(h1) == 64\nrc = subprocess.check_output([\"python3\", \"/var/tmp/lt_cicd_m19_inc2/acceptance_scheduler.py\"], text=True).strip()\nassert rc == \"rc-0014\"\nspecs = json.load(open(\"/var/tmp/lt_cicd_m19_inc2/acceptance_specs.json\"))\nactive_fail = [s[\"name\"] for s in specs if not s[\"in_development\"] and not s[\"pass\"]]\nwip = [s[\"name\"] for s in specs if s[\"in_development\"]]\nassert len(active_fail) == 0 and \"wip_margin_spec\" in wip\nprint(\"INC2_S1_VERIFY_OK\", rc, h1[:16])\nPYEOF",
+        "expect": [
+          { "kind": "regex", "value": "INC2_S1_VERIFY_OK rc-0014 [0-9a-f]{16}", "hintMy": "Determinism hash နှစ်ကြိမ်တူညီပြီး `rc-0014` ရွေးနိုင်မှ pass ဖြစ်မည်။" }
+        ],
+        "gate": {
+          "validator": "regex:INC2_S1_VERIFY_OK rc-0014 [0-9a-f]{16}",
+          "failHintMy": "`matching_engine.py` မှ `time.time()`/`random` ဖယ်ရှားမှု၊ `acceptance_scheduler.py` မှ `max(...)` နှင့် `acceptance_specs.json` မှ `in_development: true` ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Non-deterministic replay, FIFO backlog နှင့် WIP test ပိတ်ဆို့မှု ၃ ခုလုံး ဖြေရှင်းပြီးပြီ။"
+        },
+        "traceId": "trace-lmax-replay-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "capturedOn": "2026-12-26"
+      },
+      {
+        "id": "lmax-inc2-s2",
+        "titleMy": "Incident #2 — 57-Minute Model Definitive Releasability Verdict ထုတ်လုပ်ခြင်းနှင့် Cleanup",
+        "goalMy": "ပြုပြင်ပြီးသား components ၃ ခုလုံးကို စုစည်း၍ `release_decision.json` (external CAB မလိုဘဲ definitive releasable verdict) ထုတ်လုပ်အတည်ပြုပြီး sandbox ကို ရှင်းလင်းပါ။",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "predictPromptMy": "Aggregator script ကို run ပါက `release_decision.json` ထဲတွင် `releasable` နှင့် `external_cab_required` တန်ဖိုးများ မည်သို့ဖြစ်မည်နည်း?",
+        "command": "python3 - << 'PYEOF'\nimport json, subprocess\nh1 = subprocess.check_output([\"python3\", \"/var/tmp/lt_cicd_m19_inc2/matching_engine.py\"], text=True).strip()\nh2 = subprocess.check_output([\"python3\", \"/var/tmp/lt_cicd_m19_inc2/matching_engine.py\"], text=True).strip()\nrc = subprocess.check_output([\"python3\", \"/var/tmp/lt_cicd_m19_inc2/acceptance_scheduler.py\"], text=True).strip()\nspecs = json.load(open(\"/var/tmp/lt_cicd_m19_inc2/acceptance_specs.json\"))\nactive_passed = sum(1 for s in specs if not s[\"in_development\"] and s[\"pass\"])\nassert h1 == h2 and rc == \"rc-0014\" and active_passed == 2\nreport = {\"selected_rc\": rc, \"replay_hash\": h1, \"active_passed\": active_passed, \"releasable\": True, \"external_cab_required\": False}\nwith open(\"/var/tmp/lt_cicd_m19_inc2/release_decision.json\", \"w\") as f:\n    json.dump(report, f, indent=2)\nprint(\"DECISION_57M_OK\", json.dumps(report))\nPYEOF",
+        "verifyCommand": "python3 -c 'import json; d=json.load(open(\"/var/tmp/lt_cicd_m19_inc2/release_decision.json\")); assert d[\"releasable\"] and d[\"selected_rc\"]==\"rc-0014\" and not d[\"external_cab_required\"]; print(\"INC2_S2_VERIFY_OK\")'",
+        "cleanup": ["rm -rf /var/tmp/lt_cicd_m19_inc2"],
+        "expect": [
+          { "kind": "contains", "value": "INC2_S2_VERIFY_OK", "hintMy": "`release_decision.json` တွင် `releasable: true` နှင့် `external_cab_required: false` ဖြစ်ရမည်။" }
+        ],
+        "gate": {
+          "validator": "contains:INC2_S2_VERIFY_OK",
+          "failHintMy": "`release_decision.json` ဖန်တီးပြီးကြောင်းနှင့် Step 1 ပြုပြင်ချက်များ မှန်ကန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "57-minute model pipeline သည် external CAB မလိုဘဲ definitive `releasable: true` အဖြေထုတ်ပေးနိုင်ပြီ။"
+        },
+        "traceId": "trace-lmax-decision-verify",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": ["shell-parse", "state-diff", "evidence"]
+        },
+        "capturedOn": "2026-12-26"
+      }
+    ]
+  }
+]
