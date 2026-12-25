@@ -1,10 +1,11 @@
 [
   {
     "id": "LC.2",
-    "titleMy": "Build Automated CI Quality & Secret-Leak Gate Script (Exit Code Driven)",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Guided Build: Small-Batch CD Repo, Fail-Closed Falsification Gate & Secret/CVE Guard (4-Step Chain)",
+    "scenarioMy": "DevOps engineer အသစ်တစ်ဦးအနေဖြင့် သေးငယ်ပြီး အမြဲ releasable ဖြစ်သော Continuous Delivery workflow အခြေခံကို `/var/tmp/lt_cicd_m01_build` isolated sandbox ထဲတွင် အဆင့် ၄ ဆင့် ချိတ်ဆက်တည်ဆောက်ရမည်။ (1) Small-batch Git repo နှင့် baseline app/deps/tests တည်ဆောက်၍ batch size စစ်ဆေးခြင်း, (2) `set -euo pipefail` ပါဝင်သော fail-closed falsification gate script (`scripts/cd-gate.sh`) ရေးသား၍ clean baseline ကို အတည်ပြုခြင်း, (3) Security hardening negative test အဖြစ် fake AWS secret (`AKIA...`) နှင့် vulnerable `log4j-core=2.14.1` ထည့်သွင်း၍ gate က non-zero exit ဖြင့် ပိတ်ဆို့ကြောင်း သက်သေပြပြီး small emergency CVE patch commit လုပ်ခြင်း, နှင့် (4) batch-size/history audit + clean teardown လုပ်ခြင်းတို့ကို အစဉ်လိုက် ပြီးမြောက်အောင် လုပ်ဆောင်ပါ။",
     "sectionRefs": [
-      "CI.1",
-      "CI.4"
+      "CI.1"
     ],
     "tier": "A",
     "requires": [],
@@ -12,31 +13,217 @@
     "steps": [
       {
         "id": "LC.2.1",
-        "titleMy": "AWS Secret Pattern ပါနေလျှင် Pipeline ကို Fail (Exit 1) ဖြစ်စေသော CI Gate Script စမ်းသပ်ပါ",
-        "setup": "rm -rf /tmp/lt_ci_2 && mkdir -p /tmp/lt_ci_2 && printf 'AWS_KEY=AKIAIOSFODNN7EXAMPLE\\n' > /tmp/lt_ci_2/app.env",
-        "command": "if grep -qE 'AKIA[0-9A-Z]{16}' /tmp/lt_ci_2/app.env; then echo 'GATE_BLOCKED_SECRET'; fi && sed -i '/AKIA/d' /tmp/lt_ci_2/app.env && (! grep -qE 'AKIA[0-9A-Z]{16}' /tmp/lt_ci_2/app.env) && echo 'GATE_PASS'",
+        "titleMy": "Step 1/4: Isolated Small-Batch Git Repo တည်ဆောက်၍ Baseline Commit နှင့် Batch-Size Audit စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m01_build",
+        "command": "mkdir -p /var/tmp/lt_cicd_m01_build/repo/{scripts,config,tests} && cd /var/tmp/lt_cicd_m01_build/repo && git init -q -b main && git config user.name 'Linuxtro Learner' && git config user.email 'learner@linuxtro.local' && printf 'APP_ENV=staging\n' > config/app.env && printf 'log4j-core=2.17.1\n' > deps.txt && printf '#!/usr/bin/env bash\nset -euo pipefail\ngrep -q \"^APP_ENV=\" config/app.env\necho \"UNIT_TESTS_OK\"\n' > tests/unit.sh && chmod +x tests/unit.sh && git add . && git commit -q -m 'feat(core): initial releasable baseline' && git log --oneline -n 1 && git log -n 1 --shortstat --oneline",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Secret key ရှိနေချိန် `GATE_BLOCKED_SECRET` ထွက်ပြီး ဖယ်ရှားပြီးနောက် `GATE_PASS` ထွက်မည်လား။",
+        "predictPromptMy": "Small-batch baseline commit ဖန်တီးပြီးနောက် `git log --oneline` နှင့် `--shortstat` တွင် ဖိုင် ၃ ဖိုင်သာပါသော သေးငယ်သည့် atomic commit (`feat(core): initial releasable baseline`) ကို မြင်ရမည်လား။",
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m01_build/repo` Git repository နှင့် `config/app.env`, `deps.txt`, `tests/unit.sh` ဖိုင်များကို Step 2 တွင် fail-closed falsification gate တည်ဆောက်ရန် ဆက်လက်အသုံးပြုမည်။",
         "expect": [
           {
             "kind": "contains",
-            "value": "GATE_BLOCKED_SECRET",
-            "hintMy": "Secret scanner gate က AKIA pattern ကို ဖမ်းမိရမည်။"
+            "value": "feat(core): initial releasable baseline",
+            "hintMy": "Baseline commit message သည် git log --oneline တွင် ပေါ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "3 files changed",
+            "hintMy": "Small-batch commit တွင် 3 files changed ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:feat(core): initial releasable baseline;contains:3 files changed",
+          "failHintMy": "git init -b main နှင့် baseline commit ဖန်တီးပြီး git log --shortstat output ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Isolated small-batch Git repository နှင့် releasable baseline commit (`/var/tmp/lt_cicd_m01_build/repo`) အဆင်သင့်ဖြစ်ပါပြီ။"
+        },
+        "traceId": "trace.ci1.guided-pipeline",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (verified in POSIX bash sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.2.2",
+        "titleMy": "Step 2/4: `set -euo pipefail` ပါဝင်သော Fail-Closed Falsification Gate Script (`scripts/cd-gate.sh`) တည်ဆောက်၍ စမ်းသပ်ပါ",
+        "setup": "test -d /var/tmp/lt_cicd_m01_build/repo/.git",
+        "command": "cd /var/tmp/lt_cicd_m01_build/repo && cat <<'EOF' > scripts/cd-gate.sh\n#!/usr/bin/env bash\nset -euo pipefail\n./tests/unit.sh\nif grep -qE 'AKIA[0-9A-Z]{16}' config/app.env; then\n  echo 'GATE_BLOCKED_SECRET'\n  exit 1\nfi\nif grep -qE '^log4j-core=2\\.14\\.' deps.txt; then\n  echo 'GATE_BLOCKED_CVE'\n  exit 1\nfi\necho 'GATE_PASS'\nEOF\nchmod +x scripts/cd-gate.sh && git add scripts/cd-gate.sh && git commit -q -m 'ci(gate): add fail-closed unit, secret and CVE gate' && ./scripts/cd-gate.sh",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Clean baseline ပေါ်တွင် `./scripts/cd-gate.sh` ကို run ပါက unit tests အောင်ပြီး (`UNIT_TESTS_OK`) secret/CVE မတွေ့သဖြင့် `GATE_PASS` (exit 0) ထွက်မည်လား။",
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m01_build/repo/scripts/cd-gate.sh` ကို Step 3 တွင် negative security/falsification test အတွက် ဆက်လက်အသုံးပြုမည်။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "UNIT_TESTS_OK",
+            "hintMy": "Gate script က unit tests ကို အရင် run ၍ UNIT_TESTS_OK ထွက်ရမည်။"
           },
           {
             "kind": "contains",
             "value": "GATE_PASS",
-            "hintMy": "Secret ဖယ်ပြီးနောက် gate pass ဖြစ်ရမည်။"
+            "hintMy": "Clean baseline တွင် gate script က GATE_PASS ထုတ်ပေးရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:GATE_BLOCKED_SECRET;contains:GATE_PASS",
-          "failHintMy": "Secret scanner gate က AKIA pattern ကို ဖမ်းမိရမည်။",
-          "passTraceMy": "Gate pass — Workflow security audit သည် least-privilege `permissions:`, OIDC `id-token: write`, နှင့် `run:` block ထဲ untrusted `${{ github.event.* }}` script injection မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:UNIT_TESTS_OK;contains:GATE_PASS",
+          "failHintMy": "scripts/cd-gate.sh ကို executable ဖြစ်အောင် chmod +x လုပ်ပြီး run ပါ။",
+          "passTraceMy": "Gate pass — Fail-closed falsification gate script (`set -euo pipefail`) ကို Git ထဲ version-control လုပ်၍ clean baseline တွင် အတည်ပြုပြီးပါပြီ။"
         },
-        "traceId": "trace.cicd.audit",
+        "traceId": "trace.ci1.guided-pipeline",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (verified in POSIX bash sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.2.3",
+        "titleMy": "Step 3/4 (Security Hardening): Fake Secret နှင့် Vulnerable Log4j CVE ထည့်၍ Fail-Closed Block ကို သက်သေပြပြီး Small CVE Patch Commit လုပ်ပါ",
+        "setup": "test -x /var/tmp/lt_cicd_m01_build/repo/scripts/cd-gate.sh",
+        "command": "cd /var/tmp/lt_cicd_m01_build/repo && printf 'APP_ENV=staging\nAWS_KEY=AKIAIOSFODNN7EXAMPLE\n' > config/app.env && (./scripts/cd-gate.sh; echo \"SECRET_EXIT=$?\") && printf 'APP_ENV=staging\n' > config/app.env && printf 'log4j-core=2.14.1\n' > deps.txt && (./scripts/cd-gate.sh; echo \"CVE_EXIT=$?\") && printf 'log4j-core=2.17.2\n' > deps.txt && git add config/app.env deps.txt && git commit -q -m 'fix(security): bump log4j-core to 2.17.2' && ./scripts/cd-gate.sh",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fake `AKIA...` key ထည့်ချိန် `GATE_BLOCKED_SECRET` + `SECRET_EXIT=1`၊ vulnerable `log4j-core=2.14.1` ထည့်ချိန် `GATE_BLOCKED_CVE` + `CVE_EXIT=1` ဖြင့် fail-closed ပိတ်ဆို့ပြီး 1-line patch (`2.17.2`) တင်ပြီးမှ `GATE_PASS` ပြန်ဖြစ်မည်လား။",
+        "stateCarryOverMy": "Small 1-line CVE patch commit ပါဝင်သော repository history ကို Step 4 တွင် batch-size audit နှင့် clean teardown အတွက် ဆက်လက်အသုံးပြုမည်။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "GATE_BLOCKED_SECRET",
+            "hintMy": "Secret leak negative test တွင် GATE_BLOCKED_SECRET ထွက်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SECRET_EXIT=1",
+            "hintMy": "Secret leak တွေ့ချိန် exit code 1 (fail-closed) ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "GATE_BLOCKED_CVE",
+            "hintMy": "Vulnerable log4j-core=2.14.1 တွင် GATE_BLOCKED_CVE ထွက်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "CVE_EXIT=1",
+            "hintMy": "Vulnerable dependency တွေ့ချိန် exit code 1 ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "GATE_PASS",
+            "hintMy": "Remediation နှင့် 2.17.2 patch ပြီးနောက် GATE_PASS ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:GATE_BLOCKED_SECRET;contains:SECRET_EXIT=1;contains:GATE_BLOCKED_CVE;contains:CVE_EXIT=1;contains:GATE_PASS",
+          "failHintMy": "Secret negative test, CVE negative test နှစ်ခုလုံး exit 1 ဖြင့် block ဖြစ်ပြီး patch တင်ပြီးမှ GATE_PASS ထွက်ရမည်။",
+          "passTraceMy": "Gate pass — Falsification gate သည် leaked AWS key နှင့် vulnerable Log4j version နှစ်ခုလုံးကို exit 1 ဖြင့် ပိတ်ဆို့နိုင်ကြောင်း negative test ဖြင့် သက်သေပြပြီး 1-line emergency patch ကို commit လုပ်ပြီးပါပြီ။"
+        },
+        "traceId": "trace.ci1.guided-pipeline",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (verified in POSIX bash sandbox)",
+        "beyondBook": true
+      },
+      {
+        "id": "LC.2.4",
+        "titleMy": "Step 4/4: Small-Batch Emergency Patch Footprint ကို Audit လုပ်၍ Sandbox ကို Clean Teardown လုပ်ပါ",
+        "setup": "test -d /var/tmp/lt_cicd_m01_build/repo/.git",
+        "command": "cd /var/tmp/lt_cicd_m01_build/repo && git log --oneline -n 3 && git diff --shortstat HEAD~1..HEAD && test -z \"$(git status --porcelain)\" && cd / && rm -rf /var/tmp/lt_cicd_m01_build && test ! -e /var/tmp/lt_cicd_m01_build && echo 'BUILD_AND_TEARDOWN=PASS'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Emergency CVE patch commit သည် `1 file changed, 1 insertion(+), 1 deletion(-)` သာရှိသော clean small batch ဖြစ်ပြီး teardown နောက် `BUILD_AND_TEARDOWN=PASS` ထွက်မည်လား။",
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m01_build` sandbox ကို လုံးဝ သန့်ရှင်းဖျက်သိမ်းပြီးဖြစ်၍ host ပေါ်တွင် ကျန်ရစ်သော ဖိုင်မရှိပါ။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "1 file changed, 1 insertion(+), 1 deletion(-)",
+            "hintMy": "Emergency CVE patch သည် 1-line small batch ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "BUILD_AND_TEARDOWN=PASS",
+            "hintMy": "Clean git status နှင့် sandbox teardown အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:1 file changed, 1 insertion(+), 1 deletion(-);contains:BUILD_AND_TEARDOWN=PASS",
+          "failHintMy": "HEAD~1..HEAD diff သည် 1-line change ဖြစ်ပြီး /var/tmp/lt_cicd_m01_build ဖျက်ပြီးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Small-batch emergency CVE patch audit နှင့် 4-step Guided Build teardown အောင်မြင်စွာ ပြီးမြောက်ပါပြီ။"
+        },
+        "traceId": "trace.ci1.guided-pipeline",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m01_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (verified in POSIX bash sandbox)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LCI1.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident 1: Fail-Open CI Gate, Leaked Secret & Unpatched CVE (Multi-Fault Triage)",
+    "scenarioMy": "INCIDENT TICKET #CI1-01: Security Operations အဖွဲ့က `/var/tmp/lt_cicd_m01_inc1` အောက်ရှိ release candidate တစ်ခုသည် CI gate ကို exit code `0` ဖြင့် ကျော်ဖြတ်သွားသော်လည်း production staging တွင် critical faults ၃ ခု ပါနေကြောင်း သတိပေးထားသည်- (1) `scripts/gate.sh` တွင် `set -euo pipefail` မပါဘဲ failing checks များကို `|| true` ဖြင့် fail-open ဖုံးကွယ်ထားခြင်း, (2) `config/app.env` ထဲတွင် hardcoded `AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE` ကျန်နေခြင်း, (3) `deps.txt` ထဲတွင် vulnerable `log4j-core=2.14.1` ကို မပြင်ဘဲ ချန်ထားခြင်း။ Sandbox ဖိုင်များကို ကိုယ်တိုင်စစ်ဆေးပြီး faults ၃ ခုလုံးကို ပြင်ဆင်၍ read-only verify gate ကို အောင်မြင်အောင် ဖြေရှင်းပါ။",
+    "sectionRefs": [
+      "CI.1"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LCI1.2.1",
+        "titleMy": "Fail-Open `scripts/gate.sh`, Leaked `config/app.env`, နှင့် Vulnerable `deps.txt` ၃ ခုလုံးကို ပြင်ဆင်၍ Verify Gate အောင်အောင် ဖြေရှင်းပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m01_inc1 && mkdir -p /var/tmp/lt_cicd_m01_inc1/{scripts,config,tests} && printf 'APP_ENV=production\nAWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\n' > /var/tmp/lt_cicd_m01_inc1/config/app.env && printf 'log4j-core=2.14.1\n' > /var/tmp/lt_cicd_m01_inc1/deps.txt && printf '#!/usr/bin/env bash\nset -euo pipefail\ngrep -q \"^APP_ENV=production$\" /var/tmp/lt_cicd_m01_inc1/config/app.env\necho \"TESTS_OK\"\n' > /var/tmp/lt_cicd_m01_inc1/tests/check.sh && chmod +x /var/tmp/lt_cicd_m01_inc1/tests/check.sh && cat <<'EOF' > /var/tmp/lt_cicd_m01_inc1/scripts/gate.sh\n#!/usr/bin/env bash\n/var/tmp/lt_cicd_m01_inc1/tests/check.sh || true\ngrep -qE 'AKIA[0-9A-Z]{16}' /var/tmp/lt_cicd_m01_inc1/config/app.env && echo 'WARN: secret found (ignored)' || true\necho 'GATE_PASS'\nEOF\nchmod +x /var/tmp/lt_cicd_m01_inc1/scripts/gate.sh",
+        "command": "printf 'APP_ENV=production\n' > /var/tmp/lt_cicd_m01_inc1/config/app.env && printf 'log4j-core=2.17.1\n' > /var/tmp/lt_cicd_m01_inc1/deps.txt && cat <<'EOF' > /var/tmp/lt_cicd_m01_inc1/scripts/gate.sh\n#!/usr/bin/env bash\nset -euo pipefail\n/var/tmp/lt_cicd_m01_inc1/tests/check.sh\nif grep -qE 'AKIA[0-9A-Z]{16}' /var/tmp/lt_cicd_m01_inc1/config/app.env; then\n  echo 'GATE_BLOCKED_SECRET' >&2\n  exit 1\nfi\nif grep -qE '^log4j-core=2\\.14\\.' /var/tmp/lt_cicd_m01_inc1/deps.txt; then\n  echo 'GATE_BLOCKED_CVE' >&2\n  exit 1\nfi\necho 'GATE_PASS'\nEOF\nchmod +x /var/tmp/lt_cicd_m01_inc1/scripts/gate.sh",
+        "verifyCommand": "DIR=/var/tmp/lt_cicd_m01_inc1; G=\"$DIR/scripts/gate.sh\"; E=\"$DIR/config/app.env\"; D=\"$DIR/deps.txt\"; grep -q '^set -euo pipefail$' \"$G\" && (! grep -q '|| true' \"$G\") && grep -q 'AKIA' \"$G\" && grep -q 'log4j-core' \"$G\" && (! grep -qE 'AKIA[0-9A-Z]{16}' \"$E\") && grep -q '^APP_ENV=production$' \"$E\" && grep -qE '^log4j-core=2\\.17\\.[1-9]' \"$D\" && (! grep -q '2.14.' \"$D\") && \"$G\" | grep -q 'GATE_PASS' && echo 'INC1_GATE_HARDENED=PASS' || echo 'INC1_GATE_HARDENED=FAIL'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fail-open `|| true` ကို ဖယ်ရှား၍ `set -euo pipefail` + strict secret/CVE checks ထည့်ပြီး `app.env` နှင့် `deps.txt` ကို ပြင်ပြီးပါက read-only `verifyCommand` သည် `INC1_GATE_HARDENED=PASS` ထုတ်ပေးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_GATE_HARDENED=PASS",
+            "hintMy": "scripts/gate.sh တွင် set -euo pipefail ပါပြီး || true မပါရ၊ secret/CVE checks ပါရမည်ဖြစ်ကာ app.env နှင့် deps.txt နှစ်ခုလုံး သန့်ရှင်း patch ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_GATE_HARDENED=PASS",
+          "failHintMy": "verifyCommand က INC1_GATE_HARDENED=FAIL ပြနေလျှင် gate.sh ထဲတွင် || true ကျန်မကျန်၊ set -euo pipefail ပါမပါ၊ နှင့် app.env/deps.txt တို့ကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Fail-open CI gate, leaked AWS secret, နှင့် vulnerable Log4j dependency fault ၃ ခုလုံးကို အောင်မြင်စွာ ဖြေရှင်းပြီးပါပြီ။"
+        },
+        "traceId": "trace.ci1.incident-failopen-cve",
         "animation": {
           "scene": "CicdPipelineGate2D",
           "phases": [
@@ -46,10 +233,61 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_ci_2"
+          "rm -rf /var/tmp/lt_cicd_m01_inc1"
         ],
-        "capturedOn": "Rocky Linux 9/10",
-        "beyondBook": false
+        "capturedOn": "Rocky Linux 9/10 (verified in POSIX bash sandbox)",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "LCI1.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident 2: Pipeline-as-Code Trust Boundary & Workflow Hardening (Multi-Fault Triage)",
+    "scenarioMy": "INCIDENT TICKET #CI1-02: Platform Security Review တွင် `/var/tmp/lt_cicd_m01_inc2` အောက်ရှိ starter Pipeline-as-Code PR သည် trust-boundary faults ၃ ခုကြောင့် reject ခံရသည်- (1) `.github/workflows/ci.yml` တွင် top-level `permissions: write-all` ပေးထားပြီး least-privilege `permissions: {}` နှင့် job-level `contents: read` မပါခြင်း, (2) `actions/checkout@v4` mutable tag သုံးထားသည့်အပြင် manual SSH deploy bypass (`ssh -o StrictHostKeyChecking=no root@prod ...`) နှင့် fail-open script ပါနေခြင်း, (3) `.github/CODEOWNERS` ထဲတွင် `.github/workflows/` path ကို security/platform review ownership မသတ်မှတ်ထားခြင်း။ ဖိုင် ၂ ဖိုင်လုံးကို harden ပြင်ဆင်၍ read-only verify gate ကို အောင်မြင်အောင် ဖြေရှင်းပါ။",
+    "sectionRefs": [
+      "CI.1"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LCI1.3.1",
+        "titleMy": "Insecure `.github/workflows/ci.yml` နှင့် `.github/CODEOWNERS` ထဲရှိ Trust-Boundary Faults ၃ ခုလုံးကို ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m01_inc2 && mkdir -p /var/tmp/lt_cicd_m01_inc2/.github/workflows && cat <<'EOF' > /var/tmp/lt_cicd_m01_inc2/.github/workflows/ci.yml\nname: Broken Starter CI\non: [push, pull_request]\npermissions: write-all\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - name: Manual SSH deploy shortcut\n        run: |\n          echo 'skipping tests'\n          ssh -o StrictHostKeyChecking=no root@prod.example.com 'cd /srv/app && git pull'\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m01_inc2/.github/CODEOWNERS\n/docs/ @docs-team\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_cicd_m01_inc2/.github/workflows/ci.yml\nname: Hardened CI\non:\n  push:\n    branches: [main]\n  pull_request:\npermissions: {}\njobs:\n  verify:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2\n      - name: Run fail-closed checks\n        run: |\n          set -euo pipefail\n          echo 'Running automated verification checks...'\nEOF\ncat <<'EOF' > /var/tmp/lt_cicd_m01_inc2/.github/CODEOWNERS\n/docs/ @docs-team\n/.github/workflows/ @platform-sec-team\nEOF",
+        "verifyCommand": "DIR=/var/tmp/lt_cicd_m01_inc2; WF=\"$DIR/.github/workflows/ci.yml\"; CO=\"$DIR/.github/CODEOWNERS\"; grep -q '^permissions: {}$' \"$WF\" && (! grep -qi 'write-all' \"$WF\") && grep -q 'contents: read' \"$WF\" && grep -qE 'uses: actions/checkout@[0-9a-f]{40}' \"$WF\" && (! grep -q 'StrictHostKeyChecking=no' \"$WF\") && (! grep -q 'root@prod' \"$WF\") && grep -q 'set -euo pipefail' \"$WF\" && grep -qE '^/?\\.github/workflows/?[[:space:]]+@' \"$CO\" && echo 'INC2_TRUST_BOUNDARY=PASS' || echo 'INC2_TRUST_BOUNDARY=FAIL'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`permissions: {}`, job-level `contents: read`, 40-char SHA pinned checkout, `set -euo pipefail`, manual SSH ဖယ်ရှားမှု, နှင့် `CODEOWNERS` workflow protection အားလုံး ပြီးပြည့်စုံပါက `INC2_TRUST_BOUNDARY=PASS` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_TRUST_BOUNDARY=PASS",
+            "hintMy": "ci.yml တွင် permissions: {}, contents: read, 40-char SHA checkout, set -euo pipefail ပါပြီး write-all/StrictHostKeyChecking=no/root@prod မပါရ၊ CODEOWNERS တွင် .github/workflows/ ownership ပါရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_TRUST_BOUNDARY=PASS",
+          "failHintMy": "verifyCommand က FAIL ပြနေလျှင် ci.yml ၏ top-level permissions: {}, 40-char SHA, set -euo pipefail နှင့် CODEOWNERS ရှိ /.github/workflows/ @team လိုင်းကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Pipeline-as-Code trust boundary faults ၃ ခုလုံး (least-privilege permissions, SHA pinning + SSH removal, နှင့် CODEOWNERS review guard) ကို အောင်မြင်စွာ harden လုပ်ပြီးပါပြီ။"
+        },
+        "traceId": "trace.ci1.incident-trust-boundary",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m01_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (verified in POSIX bash sandbox)",
+        "beyondBook": true
       }
     ]
   }

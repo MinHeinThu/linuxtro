@@ -1,1 +1,72 @@
-[]
+[
+  {
+    "id": "trace.ci1.guided-pipeline",
+    "command": "git log --shortstat && ./scripts/cd-gate.sh",
+    "sectionRef": "CI.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Bash သည် `set -euo pipefail` options များကို ဖွင့်ထားသဖြင့် pipeline gate script အတွင်း မည်သည့် sub-command သို့မဟုတ် pipe stage မဆို non-zero exit code ပြန်သည်နှင့် ဆက်မလုပ်ဘဲ ချက်ချင်း abort လုပ်သည်။",
+        "whyMy": "Deployment pipeline ၏ falsification မူအရ failure တစ်ခုတွေ့သည်နှင့် release candidate ကို ချက်ချင်း fail-closed ပယ်ချနိုင်ရန်။",
+        "verifyWith": "bash -c 'set -euo pipefail; false | cat'; echo $?",
+        "beyondBook": false
+      },
+      {
+        "layer": "user",
+        "whatMy": "`git log --oneline --shortstat` နှင့် `git diff --shortstat` သည် `.git/objects/` commit graph မှ commit တစ်ခုစီ၏ ပြောင်းလဲမှုပမာဏ (batch size) ကို ဖတ်ရှု၍ small releasable steps ဖြစ်မဖြစ် သက်သေပြသည်။",
+        "whyMy": "Giant big-bang batches များကို စောစီးစွာ ဖော်ထုတ်ပြီး emergency CVE patch များကို 1-line atomic commit အဖြစ် အမြန်ဆုံး deploy နိုင်ရန်။",
+        "verifyWith": "git log -n 5 --shortstat --oneline",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`grep -qE` သည် workspace config (`app.env`) နှင့် dependency manifest (`deps.txt`) ဖိုင်များကို ဖတ်၍ leaked AWS key pattern (`AKIA...`) သို့မဟုတ် blocked CVE version (`log4j-core=2.14.*`) တွေ့လျှင် exit code `1` ပြန်ပေးသည်။",
+        "whyMy": "Negative test ဖြင့် security gate သည် ချို့ယွင်းသော release candidate ကို အမှန်တကယ် ပိတ်ဆို့နိုင်ကြောင်း အတည်ပြုရန်။",
+        "verifyWith": "grep -nE 'AKIA[0-9A-Z]{16}' config/app.env || echo 'CLEAN'",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ci1.incident-failopen-cve",
+    "command": "bash /var/tmp/lt_cicd_m01_inc1/scripts/gate.sh",
+    "sectionRef": "CI.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "မူလ broken script ရှိ `|| true` သည် `tests/check.sh` သို့မဟုတ် secret check ၏ non-zero exit status ကို `0` အဖြစ် အတင်းပြောင်းလဲပစ်သဖြင့် CI runner က failed build ကို PASS ဟု မှားယွင်းမှတ်ယူခဲ့သည်။",
+        "whyMy": "Fail-open shortcut (`|| true`) ကို ဖယ်ရှားပြီး `set -euo pipefail` + explicit `exit 1` ပြောင်းမှသာ gate သည် falsification ယန္တရားအဖြစ် အလုပ်လုပ်မည်ဖြစ်သည်။",
+        "verifyWith": "grep -nE 'set -euo pipefail|\\|\\| true' /var/tmp/lt_cicd_m01_inc1/scripts/gate.sh",
+        "beyondBook": true
+      },
+      {
+        "layer": "user",
+        "whatMy": "Remediated `gate.sh` သည် `tests/check.sh`၊ `config/app.env` secret pattern check နှင့် `deps.txt` CVE version check ၃ ခုလုံး exit `0` ဖြစ်မှသာ `GATE_PASS` ထုတ်ပေးသည်။",
+        "whyMy": "Leaked credentials နှင့် unpatched Log4Shell-class CVEs များ production သို့ မရောက်မီ commit stage မှာတင် ပိတ်ဆို့ရန်။",
+        "verifyWith": "bash /var/tmp/lt_cicd_m01_inc1/scripts/gate.sh",
+        "beyondBook": true
+      }
+    ]
+  },
+  {
+    "id": "trace.ci1.incident-trust-boundary",
+    "command": "grep -E 'permissions|actions/checkout|set -euo' .github/workflows/ci.yml && cat .github/CODEOWNERS",
+    "sectionRef": "CI.1",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "GitHub Actions control plane သည် workflow YAML ၏ top-level `permissions: {}` နှင့် job-level `permissions: contents: read` ကို ဖတ်၍ runner အတွက် least-privilege `GITHUB_TOKEN` scope ကိုသာ ထုတ်ပေးသည်။",
+        "whyMy": "`permissions: write-all` ကြောင့် compromised step တစ်ခုက repo code/releases ကို အလိုအလျောက် overwrite လုပ်နိုင်သည့် blast radius ကို ဖယ်ရှားရန်။",
+        "verifyWith": "grep -n 'permissions' /var/tmp/lt_cicd_m01_inc2/.github/workflows/ci.yml",
+        "beyondBook": true
+      },
+      {
+        "layer": "network",
+        "whatMy": "Mutable tag (`@v4`) အစား immutable 40-char commit SHA ဖြင့် action fetch လုပ်ခြင်းနှင့် `StrictHostKeyChecking=no` manual SSH bypass ကို ဖယ်ရှားခြင်းသည် supply-chain tampering နှင့် MITM deploy risk ကို ပိတ်ဆို့သည်။",
+        "whyMy": "Pipeline-as-Code သည် production သို့ တစ်ခုတည်းသော audited trust boundary ဖြစ်စေရန်နှင့် `.github/CODEOWNERS` ဖြင့် unreviewed workflow ပြင်ဆင်မှုကို တားဆီးရန်။",
+        "verifyWith": "grep -nE 'actions/checkout@|\\.github/workflows' /var/tmp/lt_cicd_m01_inc2/.github/workflows/ci.yml /var/tmp/lt_cicd_m01_inc2/.github/CODEOWNERS",
+        "beyondBook": true
+      }
+    ]
+  }
+]
