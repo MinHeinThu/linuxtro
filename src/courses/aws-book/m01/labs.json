@@ -1,7 +1,9 @@
 [
   {
     "id": "LA.1",
-    "titleMy": "IAM Policy Least-Privilege Hardening Lab (Offline JSON Audit on Rocky VM)",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Guided Build: AWS Day-1 Foundation Sandbox (Profile, Identity Hygiene, Least-Privilege IAM & Budget Guardrail)",
+    "scenarioMy": "Startup engineering အဖွဲ့သည် AWS account အသစ်တွင် workload တစ်ခုမျှ မတင်မီ Day-1 security နှင့် FinOps baseline ၄ ဆင့် (Isolated LocalStack CLI profile → Caller Identity & Root MFA/Zero-Key check → Least-Privilege IAM Policy build + wildcard negative test → Monthly AWS Budgets guardrail) ကို `/var/tmp/lt_aws_a1_build` sandbox အတွင်း အဆင့်ဆင့် တည်ဆောက်အတည်ပြုရမည်။",
     "sectionRefs": [
       "A.1"
     ],
@@ -11,24 +13,173 @@
     "steps": [
       {
         "id": "LA.1.1",
-        "titleMy": "Over-Privileged IAM Policy (s3:* on *) ကို Read-Only Specific Bucket ARN သို့ Least-Privilege ပြင်ဆင်ပါ",
-        "setup": "rm -rf /tmp/lt_aws_iam && mkdir -p /tmp/lt_aws_iam && cat <<'EOF' > /tmp/lt_aws_iam/policy.json\n{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}\nEOF",
-        "command": "cat <<'EOF' > /tmp/lt_aws_iam/policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"ReadReportsOnly\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"s3:GetObject\"],\n      \"Resource\": \"arn:aws:s3:::prod-reports-2026/*\"\n    }\n  ]\n}\nEOF\npython3 -m json.tool /tmp/lt_aws_iam/policy.json >/dev/null && grep -q 's3:GetObject' /tmp/lt_aws_iam/policy.json && ! grep -q '\"\\*\"' /tmp/lt_aws_iam/policy.json && echo 'IAM_LEAST_PRIV_OK'",
+        "titleMy": "Step 1 — Isolated LocalStack AWS CLI Profile (`ap-southeast-1`, `127.0.0.1:4566`) ဖန်တီးစစ်ဆေးပါ",
+        "command": "rm -rf /var/tmp/lt_aws_a1_build && mkdir -p /var/tmp/lt_aws_a1_build && cat <<'EOF' > /var/tmp/lt_aws_a1_build/config\n[profile sandbox]\nregion = ap-southeast-1\noutput = json\nendpoint_url = http://127.0.0.1:4566\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a1_build/credentials\n[sandbox]\naws_access_key_id = test\naws_secret_access_key = test\nEOF\nchmod 600 /var/tmp/lt_aws_a1_build/credentials && grep -q 'region = ap-southeast-1' /var/tmp/lt_aws_a1_build/config && grep -q 'http://127.0.0.1:4566' /var/tmp/lt_aws_a1_build/config && echo 'PROFILE_SANDBOX_OK'",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Valid JSON ဖြစ်ပြီး wildcard `\"*\"` မပါဘဲ `s3:GetObject` on `arn:aws:s3:::prod-reports-2026/*` ဖြစ်သွားမည်လား။",
+        "predictPromptMy": "Real `~/.aws` ကို မထိဘဲ `/var/tmp/lt_aws_a1_build` ထဲတွင် `ap-southeast-1` + LocalStack `127.0.0.1:4566` sandbox profile ဖန်တီးပြီး `PROFILE_SANDBOX_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PROFILE_SANDBOX_OK",
+            "hintMy": "Isolated sandbox config file တွင် `ap-southeast-1` နှင့် `http://127.0.0.1:4566` ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:PROFILE_SANDBOX_OK",
+          "failHintMy": "Isolated sandbox profile config ကို မှန်ကန်စွာ ဖန်တီးပြီး permission `600` သတ်မှတ်ပါ။",
+          "passTraceMy": "Gate pass — Isolated AWS CLI sandbox config နှင့် `0600` credentials ဖိုင်ကို LocalStack endpoint ဖြင့် ဖန်တီးပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.aws.cli-profile-sandbox",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a1_build sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.1.2",
+        "titleMy": "Step 2 — STS Caller Identity (Assumed Role) နှင့် Root Account Hygiene (`RootMFA=1`, `RootKeys=0`) မှတ်တမ်းတင်စစ်ဆေးပါ",
+        "stateCarryOverMy": "Step 1 မှ ဖန်တီးထားသော `/var/tmp/lt_aws_a1_build/` workspace အတွင်း simulated `sts get-caller-identity` နှင့် `iam get-account-summary` evidence JSON များကို ဆက်လက်တည်ဆောက်စစ်ဆေးသည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a1_build/identity.json\n{\n  \"Account\": \"123456789012\",\n  \"Arn\": \"arn:aws:sts::123456789012:assumed-role/PlatformEngineerRole/sandbox-session\",\n  \"SummaryMap\": {\n    \"AccountMFAEnabled\": 1,\n    \"AccountAccessKeysPresent\": 0\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a1_build/identity.json'))\nassert ':assumed-role/' in d['Arn'] and ':root' not in d['Arn']\nassert d['SummaryMap']['AccountMFAEnabled'] == 1\nassert d['SummaryMap']['AccountAccessKeysPresent'] == 0\nprint('IDENTITY_HYGIENE_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Caller ARN သည် `:root` မဟုတ်ဘဲ `:assumed-role/` ဖြစ်ပြီး `AccountMFAEnabled=1`, `AccountAccessKeysPresent=0` ဖြစ်ကြောင်း `IDENTITY_HYGIENE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "IDENTITY_HYGIENE_OK",
+            "hintMy": "Assumed-role ARN, Root MFA=1, နှင့် Root Access Keys=0 စစ်ဆေးချက် အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:IDENTITY_HYGIENE_OK",
+          "failHintMy": "Caller identity သည် IAM Role STS session ဖြစ်ပြီး Root MFA ဖွင့်ထားကာ Root Access Key 0 ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Assumed-role STS identity နှင့် Root MFA/Zero-Key baseline ကို အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.aws.sts-identity-check",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a1_build sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.1.3",
+        "titleMy": "Step 3 (Security Hardening) — Least-Privilege IAM Policy JSON တည်ဆောက်ပြီး Wildcard Negative Test ဖြင့် စစ်ဆေးပါ",
+        "stateCarryOverMy": "Step 1–2 မှ `/var/tmp/lt_aws_a1_build/` workspace အတွင်း အန္တရာယ်ရှိသော wildcard policy ကို negative test ဖြင့် ပယ်ချပြပြီး hardened least-privilege `policy.json` ကို ဆက်လက်ထည့်သွင်းသည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a1_build/policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"ReadReportsOnly\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"s3:GetObject\"],\n      \"Resource\": \"arn:aws:s3:::prod-reports-2026/*\"\n    }\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\ndef is_safe(pol):\n    for s in pol['Statement']:\n        if s.get('Effect') == 'Allow':\n            acts = s.get('Action', [])\n            res = s.get('Resource', [])\n            acts = [acts] if isinstance(acts, str) else acts\n            res = [res] if isinstance(res, str) else res\n            if '*' in acts or '*' in res:\n                return False\n    return True\nunsafe = {'Version':'2012-10-17','Statement':[{'Effect':'Allow','Action':'*','Resource':'*'}]}\nassert not is_safe(unsafe), 'Negative test failed'\np = json.load(open('/var/tmp/lt_aws_a1_build/policy.json'))\nassert is_safe(p)\nassert p['Statement'][0]['Action'] == ['s3:GetObject']\nassert p['Statement'][0]['Resource'] == 'arn:aws:s3:::prod-reports-2026/*'\nprint('IAM_LEAST_PRIV_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Wildcard `\"*\"` policy ကို negative test က ပယ်ချပြီး `s3:GetObject` on `arn:aws:s3:::prod-reports-2026/*` policy ကသာ `IAM_LEAST_PRIV_OK` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
             "value": "IAM_LEAST_PRIV_OK",
-            "hintMy": "Least-privilege IAM JSON validation အောင်မြင်ရမည်။"
+            "hintMy": "Least-privilege IAM JSON နှင့် wildcard negative test နှစ်ခုလုံး အောင်မြင်ရမည်။"
           }
         ],
         "gate": {
           "validator": "contains:IAM_LEAST_PRIV_OK",
-          "failHintMy": "Least-privilege IAM JSON validation အောင်မြင်ရမည်။",
-          "passTraceMy": "Gate pass — IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။"
+          "failHintMy": "Policy JSON တွင် `Action: \"*\"` / `Resource: \"*\"` မပါဘဲ exact bucket ARN ကိုသာ ခွင့်ပြုပါ။",
+          "passTraceMy": "Gate pass — Wildcard negative test နှင့် least-privilege IAM JSON validation နှစ်ခုလုံး အောင်မြင်သည်။"
+        },
+        "traceId": "trace.aws.iam-validate",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a1_build sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.1.4",
+        "titleMy": "Step 4 — Day-1 AWS Budgets Monthly Guardrail (`$20 USD`, 80% Actual + 100% Forecast) ချမှတ်ပြီး Full Bundle စစ်ဆေးပါ",
+        "stateCarryOverMy": "Step 1–3 မှ `config`, `identity.json`, `policy.json` တို့နှင့်အတူ `budget.json` ကို ပေါင်းစည်း၍ Day-1 Foundation bundle တစ်ခုလုံး ပြည့်စုံကြောင်း စစ်ဆေးပြီးနောက် sandbox ကို သန့်ရှင်းစွာ teardown လုပ်သည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a1_build/budget.json\n{\n  \"BudgetName\": \"monthly-sandbox-guardrail\",\n  \"BudgetType\": \"COST\",\n  \"TimeUnit\": \"MONTHLY\",\n  \"BudgetLimit\": {\"Amount\": \"20\", \"Unit\": \"USD\"},\n  \"Notifications\": [\n    {\"NotificationType\": \"ACTUAL\", \"Threshold\": 80, \"Subscribers\": [\"finops-alerts@example.internal\"]},\n    {\"NotificationType\": \"FORECASTED\", \"Threshold\": 100, \"Subscribers\": [\"finops-alerts@example.internal\"]}\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a1_build'\nfor f in ('config', 'credentials', 'identity.json', 'policy.json', 'budget.json'):\n    assert os.path.exists(os.path.join(base, f)), f'Missing {f}'\nb = json.load(open(os.path.join(base, 'budget.json')))\nassert float(b['BudgetLimit']['Amount']) == 20.0 and b['BudgetLimit']['Unit'] == 'USD'\ntypes = {n['NotificationType'] for n in b['Notifications'] if n.get('Subscribers')}\nassert {'ACTUAL', 'FORECASTED'}.issubset(types)\nprint('DAY1_FOUNDATION_READY')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Day-1 artifact ၅ ဖိုင်လုံး ရှိပြီး `$20 USD` budget တွင် `ACTUAL` နှင့် `FORECASTED` alert နှစ်ခုလုံး ပါဝင်ကြောင်း `DAY1_FOUNDATION_READY` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DAY1_FOUNDATION_READY",
+            "hintMy": "Day-1 bundle ဖိုင်အားလုံးနှင့် AWS Budgets threshold alerts ကို အတည်ပြုရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DAY1_FOUNDATION_READY",
+          "failHintMy": "`budget.json` တွင် `$20 USD` limit နှင့် `ACTUAL` + `FORECASTED` subscriber alerts ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Day-1 Foundation bundle (LocalStack config, STS/Root hygiene, least-privilege IAM, AWS Budgets) အားလုံး အပြည့်အစုံ အောင်မြင်သည်။"
+        },
+        "traceId": "trace.aws.budgets-and-arch-audit",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a1_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_a1_build sandbox)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident Triage #1: Root Account Takeover Risk, Wildcard IAM & Disabled Cost Guardrail",
+    "scenarioMy": "Incident Ticket INC-AWS-101: Security & FinOps pre-launch audit တွင် `/var/tmp/lt_aws_inc101/` အတွင်းရှိ account baseline ဖိုင် ၃ ခု၌ critical misconfiguration ၃ ခု တွေ့ရှိသည် — (1) `account_summary.json` တွင် Root MFA ပိတ်နေပြီး (`0`) Root Access Key ၁ ခု (`1`) ရှိနေခြင်း၊ (2) `app_policy.json` တွင် `Action: \"*\"` နှင့် `Resource: \"*\"` ပေးထားခြင်း၊ (3) `budget.json` တွင် monthly limit `0` ဖြစ်နေပြီး alert subscriber မပါခြင်း။ ဖိုင် ၃ ခုလုံးကို CIS/Well-Architected baseline အတိုင်း ပြင်ဆင်ပြီး read-only verify command ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": [
+      "A.1"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.2.1",
+        "titleMy": "INC-AWS-101 — Root Hygiene, Least-Privilege IAM Policy နှင့် AWS Budgets Guardrail ၃ ချက်လုံး ပြင်ဆင်အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_inc101 && mkdir -p /var/tmp/lt_aws_inc101 && printf '{\"AccountMFAEnabled\": 0, \"AccountAccessKeysPresent\": 1}\\n' > /var/tmp/lt_aws_inc101/account_summary.json && printf '{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"TooBroad\",\"Effect\":\"Allow\",\"Action\":\"*\",\"Resource\":\"*\"}]}\\n' > /var/tmp/lt_aws_inc101/app_policy.json && printf '{\"BudgetName\":\"dev-budget\",\"BudgetLimit\":{\"Amount\":\"0\",\"Unit\":\"USD\"},\"Notifications\":[]}\\n' > /var/tmp/lt_aws_inc101/budget.json",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_inc101/account_summary.json\n{\"AccountMFAEnabled\": 1, \"AccountAccessKeysPresent\": 0}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_inc101/app_policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"ScopedReadOnly\",\n      \"Effect\": \"Allow\",\n      \"Action\": [\"s3:GetObject\"],\n      \"Resource\": \"arn:aws:s3:::acme-prod-reports/*\"\n    }\n  ]\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_inc101/budget.json\n{\n  \"BudgetName\": \"dev-budget\",\n  \"BudgetLimit\": {\"Amount\": \"25\", \"Unit\": \"USD\"},\n  \"Notifications\": [\n    {\"NotificationType\": \"ACTUAL\", \"Threshold\": 80, \"Subscribers\": [\"ops@example.internal\"]}\n  ]\n}\nEOF",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nbase = '/var/tmp/lt_aws_inc101'\ns = json.load(open(base + '/account_summary.json'))\nassert s.get('AccountMFAEnabled') == 1 and s.get('AccountAccessKeysPresent') == 0, 'Root hygiene failed'\np = json.load(open(base + '/app_policy.json'))\nstmts = p.get('Statement', [])\nassert stmts, 'No statements'\nfor st in stmts:\n    acts = [st['Action']] if isinstance(st['Action'], str) else st['Action']\n    res = [st['Resource']] if isinstance(st['Resource'], str) else st['Resource']\n    assert '*' not in acts and '*' not in res, 'Wildcard detected'\n    assert 's3:GetObject' in acts and any(r.startswith('arn:aws:s3:::') for r in res), 'Scoped S3 ARN required'\nb = json.load(open(base + '/budget.json'))\namt = float(b['BudgetLimit']['Amount'])\nassert 0 < amt <= 100 and b['BudgetLimit']['Unit'] == 'USD', 'Invalid budget limit'\nassert any(n.get('Subscribers') for n in b.get('Notifications', [])), 'Missing subscriber'\nprint('INC101_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Root MFA=1 / Root Keys=0, wildcard မပါသော S3 scoped IAM policy, နှင့် subscriber ပါသော positive USD budget ပြင်ပြီးနောက် `INC101_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC101_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (account_summary.json, app_policy.json, budget.json) ပြင်ဆင်ပြီးမှ verifyCommand အောင်မြင်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC101_HARDENED_OK",
+          "failHintMy": "`/var/tmp/lt_aws_inc101/` ထဲရှိ JSON ၃ ဖိုင်လုံးကို ပြင်ဆင်ပြီး verifyCommand ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Root hygiene, least-privilege IAM policy, နှင့် AWS Budgets cost guardrail ၃ ချက်လုံး remediate လုပ်ပြီးဖြစ်သည်။"
         },
         "traceId": "trace.aws.iam-validate",
         "animation": {
@@ -40,20 +191,20 @@
           ]
         },
         "cleanup": [
-          "rm -rf /tmp/lt_aws_iam"
+          "rm -rf /var/tmp/lt_aws_inc101"
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_inc101 incident sandbox)",
         "beyondBook": false
       }
     ]
   },
   {
     "id": "LA.3",
-    "titleMy": "IAM Policy Evaluation Simulator (SCP + Boundary + Explicit Deny) & IMDSv2 Lab",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident Triage #2: Explicit Deny Evaluation, Single-AZ SLA Risk & Sandbox Endpoint Drift",
+    "scenarioMy": "Incident Ticket INC-AWS-102: Architecture review တွင် `/var/tmp/lt_aws_inc102/arch.json` ၌ fault ၃ ခု တွေ့ရှိသည် — (1) `deployment_azs` တွင် AZ 1 ခုတည်း (`[\"ap-southeast-1a\"]`) သာ ပါ၍ AWS EC2 SLA credit eligibility နှင့် fault tolerance ပျက်နေခြင်း၊ (2) IAM evaluation spec တွင် SCP `Deny` ပါနေသော်လည်း `expected_iam_decision` ကို `\"ALLOW\"` ဟု မှားသတ်မှတ်ထားခြင်း၊ (3) `sandbox_endpoint_url` သည် empty string ဖြစ်နေ၍ real AWS API ဆီ မတော်တဆ ပို့မိနိုင်ခြင်း။ Manifest ကို ပြင်ဆင်ပြီး read-only verify command ဖြင့် အတည်ပြုပါ။",
     "sectionRefs": [
-      "A.1",
-      "A.3",
-      "A.8"
+      "A.1"
     ],
     "tier": "A",
     "requires": [],
@@ -61,26 +212,27 @@
     "steps": [
       {
         "id": "LA.3.1",
-        "titleMy": "Identity Allow + SCP Explicit Deny evaluation simulator နှင့် EC2 Launch Template IMDSv2 (`HttpTokens=required`) hardening ကို စစ်ဆေးပါ",
-        "setup": "rm -rf /var/tmp/lt_aws_3 && mkdir -p /var/tmp/lt_aws_3 && printf '{\"identity\":\"Allow\",\"boundary\":\"Allow\",\"scp\":\"Deny\",\"HttpTokens\":\"optional\"}\\n' > /var/tmp/lt_aws_3/spec.json",
-        "command": "python3 - <<'PY'\nimport json\ns = json.load(open('/var/tmp/lt_aws_3/spec.json'))\ndecision = 'DENY' if 'Deny' in (s['identity'], s['boundary'], s['scp']) else ('ALLOW' if s['identity']=='Allow' and s['boundary']=='Allow' and s['scp']=='Allow' else 'IMPLICIT_DENY')\nassert decision == 'DENY'\ns['HttpTokens'] = 'required'\ns['HttpPutResponseHopLimit'] = 1\nassert s['HttpTokens'] == 'required' and s['HttpPutResponseHopLimit'] == 1\nprint('AWS_IAM_EVAL=' + decision + ' IMDSV2_OK')\nPY",
+        "titleMy": "INC-AWS-102 — Multi-AZ Redundancy, Deterministic Explicit Deny နှင့် LocalStack Endpoint Guardrail ကို ပြင်ဆင်စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_inc102 && mkdir -p /var/tmp/lt_aws_inc102 && cat <<'EOF' > /var/tmp/lt_aws_inc102/arch.json\n{\n  \"region\": \"ap-southeast-1\",\n  \"deployment_azs\": [\"ap-southeast-1a\"],\n  \"iam_layers\": {\"identity\": \"Allow\", \"boundary\": \"Allow\", \"scp\": \"Deny\"},\n  \"expected_iam_decision\": \"ALLOW\",\n  \"sandbox_endpoint_url\": \"\",\n  \"customer_controls\": [\"iam\", \"vpc-sg\", \"os-patching\", \"kms-encryption\"]\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_inc102/arch.json'\nd = json.load(open(p))\nd['deployment_azs'] = ['ap-southeast-1a', 'ap-southeast-1b']\nd['expected_iam_decision'] = 'DENY'\nd['sandbox_endpoint_url'] = 'http://127.0.0.1:4566'\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_inc102/arch.json'))\nazs = set(d.get('deployment_azs', []))\nassert len(azs) >= 2 and all(a.startswith(d['region']) for a in azs), 'Multi-AZ required'\nlayers = d['iam_layers']\nactual = 'DENY' if 'Deny' in layers.values() else ('ALLOW' if all(v == 'Allow' for v in layers.values()) else 'IMPLICIT_DENY')\nassert actual == 'DENY' and d.get('expected_iam_decision') == 'DENY', 'Explicit Deny must win'\nassert d.get('sandbox_endpoint_url') == 'http://127.0.0.1:4566', 'LocalStack endpoint required'\nassert len(d.get('customer_controls', [])) >= 3, 'Shared responsibility controls missing'\nprint('INC102_ARCH_VERIFIED_OK')\nPY",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "SCP Explicit Deny ကြောင့် `AWS_IAM_EVAL=DENY` ဖြစ်ပြီး `HttpTokens=required` (hop limit 1) ဖြစ်ကြောင်း `IMDSV2_OK` ထွက်မည်လား။",
+        "predictPromptMy": "Multi-AZ (2+ AZs), SCP Explicit Deny (`DENY`), နှင့် LocalStack endpoint (`http://127.0.0.1:4566`) ၃ ချက်လုံး မှန်ကန်ပြီး `INC102_ARCH_VERIFIED_OK` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "AWS_IAM_EVAL=DENY IMDSV2_OK",
-            "hintMy": "Explicit Deny evaluation နှင့် IMDSv2 hop limit 1 ကို အတည်ပြုရမည်။"
+            "value": "INC102_ARCH_VERIFIED_OK",
+            "hintMy": "Multi-AZ deployment, Explicit Deny evaluation, နှင့် LocalStack endpoint ၃ ခုလုံး ပြင်ဆင်ပြီးမှ အောင်မြင်မည်။"
           }
         ],
         "gate": {
-          "validator": "contains:AWS_IAM_EVAL=DENY IMDSV2_OK",
-          "failHintMy": "Explicit Deny evaluation နှင့် IMDSv2 hop limit 1 ကို အတည်ပြုရမည်။",
-          "passTraceMy": "Gate pass — IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:INC102_ARCH_VERIFIED_OK",
+          "failHintMy": "`/var/tmp/lt_aws_inc102/arch.json` တွင် Multi-AZ (2+ AZs), `expected_iam_decision: \"DENY\"`, နှင့် `http://127.0.0.1:4566` ကို ပြင်ဆင်ပါ။",
+          "passTraceMy": "Gate pass — Multi-AZ resilience, deterministic Explicit Deny evaluation, နှင့် LocalStack endpoint isolation ၃ ချက်လုံး အတည်ပြုပြီးဖြစ်သည်။"
         },
-        "traceId": "trace.aws.iam-validate",
+        "traceId": "trace.aws.budgets-and-arch-audit",
         "animation": {
           "scene": "AwsVpcIam2D",
           "phases": [
@@ -90,9 +242,9 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_aws_3"
+          "rm -rf /var/tmp/lt_aws_inc102"
         ],
-        "capturedOn": "Rocky Linux 9/10 (offline policy & IMDSv2 audit)",
+        "capturedOn": "Rocky Linux 9/10 (offline /var/tmp/lt_aws_inc102 incident sandbox)",
         "beyondBook": false
       }
     ]

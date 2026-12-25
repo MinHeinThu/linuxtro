@@ -1,14 +1,84 @@
 [
   {
+    "id": "trace.aws.cli-profile-sandbox",
+    "command": "aws configure list",
+    "sectionRef": "A.1",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Shell သည် `AWS_CONFIG_FILE` / `AWS_SHARED_CREDENTIALS_FILE` နှင့် `--profile` arguments များကို AWS CLI process ထံ ပေးပို့သည်။",
+        "whyMy": "User ၏ မူရင်း `~/.aws/` production credentials ကို မထိဘဲ isolated sandbox profile ဖြင့်သာ run စေရန်။",
+        "verifyWith": "grep -E 'region|endpoint_url' /var/tmp/lt_aws_a1_build/config",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "CLI process သည် `0600` permission ရှိသော sandbox `config` နှင့် `credentials` ဖိုင်များကို ဖတ်၍ `ap-southeast-1` နှင့် LocalStack `http://127.0.0.1:4566` endpoint ကို သတ်မှတ်သည်။",
+        "whyMy": "Real AWS account နှင့် billing ကို မတော်တဆ မထိမိစေဘဲ local sandbox တွင် စမ်းသပ်နိုင်ရန်။",
+        "verifyWith": "stat -c '%a %n' /var/tmp/lt_aws_a1_build/credentials",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.sts-identity-check",
+    "command": "aws sts get-caller-identity",
+    "sectionRef": "A.1",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "AWS CLI သည် လက်ရှိ session credentials ဖြင့် AWS STS `GetCallerIdentity` API request ကို SigV4 sign လုပ်သည်။",
+        "whyMy": "Mutation command မ run မီ မည်သည့် Account ID နှင့် IAM Role/User ARN ဖြင့် ဝင်နေကြောင်း သေချာစေရန်။",
+        "verifyWith": "aws --endpoint-url=http://127.0.0.1:4566 sts get-caller-identity",
+        "beyondBook": false
+      },
+      {
+        "layer": "network",
+        "whatMy": "Request ကို HTTPS endpoint (သို့ LocalStack loopback `127.0.0.1:4566`) သို့ ပို့ပြီး Account, UserId, နှင့် assumed-role ARN JSON ပြန်လက်ခံသည်။",
+        "whyMy": "`:root` ARN မဟုတ်ဘဲ temporary STS assumed-role နှင့် Root MFA=1 / Root Keys=0 ဖြစ်ကြောင်း အတည်ပြုနိုင်ရန်။",
+        "verifyWith": "cat /var/tmp/lt_aws_a1_build/identity.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
     "id": "trace.aws.iam-validate",
     "command": "python3 -m json.tool policy.json",
     "sectionRef": "A.1",
     "steps": [
       {
         "layer": "user",
-        "whatMy": "IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။",
-        "whyMy": "AWS သို့ apply မလုပ်မီ least-privilege policy compliance ကို local တွင် 100% စစ်ဆေးနိုင်ရန်။",
-        "verifyWith": "python3 -m json.tool /tmp/policy.json",
+        "whatMy": "IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Effect: \"Allow\"` အောက်တွင် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "AWS သို့ apply မလုပ်မီ over-privileged wildcard policy များကို fail-closed negative test ဖြင့် local တွင် ပိတ်ဆို့နိုင်ရန်။",
+        "verifyWith": "python3 -m json.tool /var/tmp/lt_aws_a1_build/policy.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Scoped S3 bucket ARN (`arn:aws:s3:::prod-reports-2026/*`) နှင့် read-only action (`s3:GetObject`) ကိုသာ ခွင့်ပြုထားကြောင်း ဖိုင်အတွင်း အတည်ပြုသည်။",
+        "whyMy": "Credential compromise ဖြစ်လျှင်ပင် blast radius ကို single bucket prefix အတွင်း ကန့်သတ်ထားနိုင်ရန်။",
+        "verifyWith": "grep -E 'Action|Resource' /var/tmp/lt_aws_a1_build/policy.json",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.budgets-and-arch-audit",
+    "command": "aws budgets describe-budgets --account-id 123456789012",
+    "sectionRef": "A.1",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Day-1 architecture နှင့် FinOps manifest တွင် `$20 USD` monthly budget threshold (`ACTUAL`/`FORECASTED` alerts), Multi-AZ (`>=2` AZs), နှင့် Explicit Deny evaluation ကို စစ်ဆေးသည်။",
+        "whyMy": "Runaway cloud bills, single-AZ SLA gaps, နှင့် IAM policy evaluation အထင်မှားမှုများကို deploy မလုပ်မီ ကာကွယ်နိုင်ရန်။",
+        "verifyWith": "python3 -m json.tool /var/tmp/lt_aws_inc102/arch.json",
+        "beyondBook": false
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Sandbox workspace အတွင်းရှိ configuration files အားလုံး schema ကိုက်ညီကြောင်း အတည်ပြုပြီး cleanup အဆင့်တွင် `/var/tmp/lt_aws_*` ကို သန့်ရှင်းစွာ ဖျက်သိမ်းသည်။",
+        "whyMy": "Isolated lab environment တွင် stale artifacts မကျန်စေဘဲ repeatable verification ရရှိစေရန်။",
+        "verifyWith": "ls -la /var/tmp/lt_aws_a1_build 2>/dev/null || echo CLEANED",
         "beyondBook": false
       }
     ]
