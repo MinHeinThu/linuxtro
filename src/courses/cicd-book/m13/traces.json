@@ -1,0 +1,124 @@
+[
+  {
+    "id": "trace.cicd.nfr.dast-headers",
+    "command": "Start loopback nfr_app.py (127.0.0.1:18131) & run scripts/dast-headers.sh with curl -sfI",
+    "sectionRef": "CI.13",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Hardened `nfr_app.py` (security headers ၅ ခု + sanitized `Server` banner) နှင့် fail-closed `scripts/dast-headers.sh` (`set -euo pipefail`) ကို sandbox ထဲတွင် ရေးသားသည်။",
+        "whyMy": "Staging HTTP service သည် runtime response တိုင်းတွင် security headers များ အပြည့်အစုံ ထည့်ပေးပြီး runtime fingerprint banner များကို ဖျောက်ထားရမည်။",
+        "evidence": "nfr_app.py + scripts/dast-headers.sh created"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`nfr_app.py` ကို `127.0.0.1:18131` ပေါ်တွင် boot တင်ပြီး `curl -sfI http://127.0.0.1:18131/health` ဖြင့် HEAD request ပို့ကာ HSTS, CSP, `nosniff`, `X-Frame-Options: DENY`, နှင့် `Referrer-Policy: no-referrer` headers များကို စစ်ဆေးသည်။",
+        "whyMy": "SAST သည် runtime HTTP headers ကို မမြင်နိုင်သဖြင့် running app ပေါ် DAST baseline check ဖြင့် browser-side security defenses များ အမှန်တကယ် ထွက်နေကြောင်း အတည်ပြုရသည်။",
+        "evidence": "DAST_HEADERS_OK target=http://127.0.0.1:18131/health"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`X-Powered-By` နှင့် `Python/` version string မပါဝင်ကြောင်း negative check အောင်မြင်ပြီး `trap`/kill ဖြင့် loopback process ကို သန့်ရှင်းစွာ ပိတ်သိမ်းကာ `STEP1_DAST_HEADERS_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Ephemeral DAST test harness သည် background process မကျန်ရစ်စေဘဲ deterministic exit code `0` ပြန်ပေးရမည်။",
+        "evidence": "STEP1_DAST_HEADERS_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m13_build/scripts/dast-headers.sh"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.nfr.resilience-fault",
+    "command": "Build resilience_service.py & run fault-injection unittest suite test_resilience.py",
+    "sectionRef": "CI.13",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`ResilientPricingService` (`resilience_service.py`) နှင့် fault-injection test suite (`test_resilience.py`) ကို ဖန်တီးသည်။",
+        "whyMy": "Fault tolerance နှင့် graceful degradation ကို စာရွက်ပေါ်က ရည်မှန်းချက်အဖြစ် မထားဘဲ executable pipeline tests အဖြစ် ရေးသားရမည်။",
+        "evidence": "resilience_service.py + test_resilience.py created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`test_resilience.py` သည် downstream 503 timeout ကို တမင်ထိုးသွင်းပြီး warm cache တွင် degraded HTTP `200` (`fallback_used: True`), downstream heal ဖြစ်ချိန် automatic recovery, နှင့် cold cache တွင် controlled `503` ပြန်ပေးကြောင်း assert လုပ်သည်။",
+        "whyMy": "Downstream dependency တစ်ခု ပျက်စီးရုံဖြင့် cascading HTTP `500` crash မဖြစ်စေဘဲ resilience requirement ကို commit/acceptance pipeline တွင် စဉ်ဆက်မပြတ် အတည်ပြုနိုင်သည်။",
+        "evidence": "Ran 2 tests -> OK (STEP2_RESILIENCE_FAULT_OK)"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.nfr.iac-audit",
+    "command": "Author hardened Dockerfile, infra/ingress.json, audit-record.json & run scripts/check-iac-audit.py",
+    "sectionRef": "CI.13",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`@sha256` pinned non-root `Dockerfile`, private CIDR + TLS 1.3 `infra/ingress.json`, နှင့် 6-field `audit-record.json` (`ticket_id`, `signed_commit`, `human_prod_ssh_write: false`) တို့ကို ရေးသားသည်။",
+        "whyMy": "IaC security defaults နှင့် end-to-end compliance traceability ကို deploy မလုပ်မီ version-controlled artifacts အဖြစ် စစ်ဆေးနိုင်စေသည်။",
+        "evidence": "Dockerfile + infra/ingress.json + audit-record.json created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`scripts/check-iac-audit.py` သည် IaC scan (`POLICY_PASS mode=iac`) နှင့် Compliance Audit ledger verification (`POLICY_PASS mode=audit`) နှစ်ခုလုံးကို pass ပေးပြီး `STEP3_IAC_AUDIT_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Automated policy checks သည် manual compliance checklists ကို အစားထိုးပြီး provenance နှင့် least-privilege infra စည်းမျဉ်းများကို commit တိုင်းတွင် enforce လုပ်ပေးသည်။",
+        "evidence": "STEP3_IAC_AUDIT_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m13_build/audit-record.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.nfr.fail-closed-gate",
+    "command": "Create hardened .github/workflows/nfr-gates.yml & run check-workflow.py positive + 3 negative security tests",
+    "sectionRef": "CI.13",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Minimal `permissions: contents: read`, 40-char SHA-pinned `actions/checkout`, `trivy config --exit-code 1`, နှင့် ephemeral loopback DAST target ပါ `.github/workflows/nfr-gates.yml` ကို ဖန်တီးသည်။",
+        "whyMy": "Security gate workflow ကိုယ်တိုင်သည် over-privileged token သို့မဟုတ် fail-open bypass မပါဘဲ hardened default ဖြစ်နေရမည်။",
+        "evidence": "WORKFLOW_HARDENED_OK"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Negative tests ၃ ခု — (1) `continue-on-error: true` + `|| true` workflow, (2) `:latest` + `USER root` Dockerfile, (3) unsigned + `human_prod_ssh_write: true` audit record — အားလုံး non-zero exit ဖြင့် block ဖြစ်ပြီး `=1` flags ၃ ခုလုံး ထွက်ကာ `STEP4_NFR_SECURITY_GATE_OK` ပြီးဆုံးသည်။",
+        "whyMy": "Negative security tests များဖြင့် စမ်းသပ်မှသာ NFR gates များသည် fail-open မဖြစ်ဘဲ တကယ်တားဆီးနိုင်ကြောင်း သက်သေပြနိုင်မည်။",
+        "evidence": "NEG_FAIL_OPEN_BLOCKED=1 & NEG_IAC_ROOT_BLOCKED=1 & NEG_AUDIT_MISSING_BLOCKED=1"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.nfr.inc1-dast-resilience",
+    "command": "Verify hardened app_headers.json, fail-closed dast_check.sh & passing test_checkout_resilience.py",
+    "sectionRef": "CI.13",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`dast_check.sh` တွင် `|| true` မပါတော့ကြောင်း စစ်ဆေးပြီး valid `app_headers.json` ကို `DAST_CHECK_PASS` ပေးကာ `X-Powered-By` ပါ bad JSON stdin ကို non-zero exit ဖြင့် ပယ်ချကြောင်း အတည်ပြုသည်။",
+        "whyMy": "DAST header gate သည် fail-open bypass ကင်းစင်ပြီး missing headers နှင့် banner leak များကို တကယ် block နိုင်ကြောင်း သက်သေပြသည်။",
+        "evidence": "dast_check.sh fail-closed verified"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`python3 -m unittest -v test_checkout_resilience.py` သည် downstream 503 fault တွင် cached fallback (`degraded: True`) နှင့် recovery mode ၂ ခုလုံး pass ဖြစ်၍ `INC1_DAST_RESILIENCE_OK` ထွက်သည်။",
+        "whyMy": "Downstream failure ကြောင့် cascading 500 crash မဖြစ်ဘဲ resilience requirement ပြန်လည်အလုပ်လုပ်ကြောင်း အတည်ပြုသည်။",
+        "evidence": "INC1_DAST_RESILIENCE_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.nfr.inc2-compliance-hardening",
+    "command": "Verify hardened .github/workflows/nfr-security.yml, Dockerfile, ingress.json & audit-trail.json",
+    "sectionRef": "CI.13",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.github/workflows/nfr-security.yml` တွင် minimal `permissions: contents: read`, 40-char SHA pin, `--exit-code 1`, zero `|| true`/`continue-on-error: true`, နှင့် non-production DAST target ဖြစ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Fail-open security scanner bypass နှင့် production ပေါ် active DAST run မိမည့် SEV-1 အန္တရာယ်ကို အပြီးသတ် ပိတ်ဆို့သည်။",
+        "evidence": "nfr-security.yml fail-closed verified"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`Dockerfile` (`@sha256` + non-root `USER`), `ingress.json` (private CIDR + TLS 1.3 + port 443), နှင့် `audit-trail.json` (`signed_commit: true`, `ticket_id`, `sha256:`, `human_prod_ssh_write: false`) အားလုံး compliance assertions pass ဖြစ်ပြီး `INC2_NFR_COMPLIANCE_OK` ထွက်သည်။",
+        "whyMy": "IaC misconfigurations နှင့် broken provenance/compliance audit trail များကို အပြည့်အစုံ ပြင်ဆင်ပြီးကြောင်း အတည်ပြုသည်။",
+        "evidence": "INC2_NFR_COMPLIANCE_OK"
+      }
+    ]
+  }
+]

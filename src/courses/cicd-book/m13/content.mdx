@@ -1,0 +1,541 @@
+### CI.13.1 What Are Non-Functional Requirements? Scalability & Resilience Testing <SectionRef section="CI.13" />
+
+မြို့ကြီးတစ်မြို့ကို ဆက်သွယ်ထားသော မြစ်ကူးတံတားကြီးတစ်စင်းကို မြင်ယောင်ကြည့်ပါ။ "တံတားပေါ်ကနေ ကားတစ်စီး တစ်ဖက်ကမ်းကို ချောချောမွေ့မွေ့ ဖြတ်မောင်းလို့ရခြင်း" သည် **Functional Requirement** ဖြစ်သည်။ သို့သော် ထိုတံတားကြီးကို ပြည်သူများ နေ့စဉ်ယုံကြည်စိတ်ချစွာ အသုံးပြုနိုင်ရန် ထိုမျှဖြင့် လုံးဝမလုံလောက်ပါ။ ရုံးတက်ချိန် ကားအစီး ၅၀၀ ပြိုင်တူတက်လာလျှင် တံတားခံနိုင်ရည်ရှိမရှိ (**Scalability**), မုန်တိုင်းတိုက်၍ သံမဏိကြိုးတစ်ချောင်း ပြတ်သွားလျှင်ပင် တံတားတစ်စင်းလုံး ချက်ချင်းပြိုမကျဘဲ ဘေးကင်းစွာ ထိန်းထားနိုင်မရှိ (**Fault Tolerance & Resilience**), ငလျင်ဒဏ်ခံရပြီးနောက် မည်မျှမြန်မြန် ပြန်လည်ဖွင့်လှစ်နိုင်မည်နည်း (**Disaster Recovery**), နှင့် ခွင့်ပြုချက်မရှိသူက တံတားထိန်းချုပ်ခန်းထဲ ဝင်ဖျက်ဆီး၍မရခြင်း (**Security**) တို့သည်လည်း တံတားဖွင့်လှစ်ခွင့်ပေးမပေး ဆုံးဖြတ်သော မရှိမဖြစ် စံနှုန်းများ ဖြစ်ကြသည်။
+
+Dave Farley ၏ *Continuous Delivery Pipelines* (Chapter 13 — *Testing Non-Functional Requirements*) တွင် ဤသဘောတရားကို တိကျစွာ ရှင်းပြထားသည်။ **<TermTooltip term="Non-Functional Requirements (NFRs)" meaningMy="Scalability, resilience, fault tolerance, security, disaster recovery, နှင့် compliance ကဲ့သို့သော feature logic ကိုယ်တိုင်မဟုတ်သော်လည်း users နှင့် production releasability အပေါ် တိုက်ရိုက်သက်ရောက်သည့် စနစ်၏ technical အရည်အသွေး စံနှုန်းများ" sectionRef="CI.13" />** ဟူသော အမည်သည် စကားလုံးအရ အနည်းငယ်ဆန့်ကျင်ဘက် (oxymoron) ဆန်သော်လည်း အမှန်တကယ်တော့ users အပေါ် တိုက်ရိုက်သက်ရောက်သော စနစ်၏ technical behaviors များဖြစ်သည်။ ၎င်းတို့သည် software ကို production သို့ release လုပ်သင့်မလုပ်သင့် (**releasability**) ဆုံးဖြတ်သည့် အစိတ်အပိုင်းဖြစ်ပါက Deployment Pipeline ထဲတွင် စာရွက်ပေါ်မှ ဆုတောင်းချက်အဖြစ် ထားမနေဘဲ **အလိုအလျောက် စစ်ဆေး (evaluate)** ရမည်။
+
+#### Scalability Testing — Performance Environment ကို 5×, 10×, 100× Load ဖြင့် ချဲ့ထွင်စမ်းသပ်ခြင်း
+
+`CI.12` တွင် ကျွန်ုပ်တို့သည် ပုံမှန် production traffic အောက်၌ p95/p99 latency နှင့် error rate မကျဆင်းစေရန် Performance Testing environment ကို တည်ဆောက်ခဲ့ပြီးဖြစ်သည်။ Farley (p. 63) က **Scalability Testing** အတွက် ထိုတူညီသော performance test environment ကိုပင် ပြန်လည်အသုံးပြုရန် အကြံပြုထားသည်။ Production operation မှတ်တမ်းများ (metrics/logs) မှတစ်ဆင့် စနစ်၏ **အမြင့်ဆုံး peak load ကာလများ** ကို ရှာဖွေသတ်မှတ်ပြီး၊ ထို peak load ၏ **5×, 10×, သို့မဟုတ် 100×** အထိ ဝန်အားတင်ကာ စနစ်မည်သည့်နေရာတွင် stress လက္ခဏာပြသနည်း (CPU saturation, DB connection pool exhaustion, memory leak, queue backlog) နှင့် **failure threshold (breaking point)** မည်မျှဖြစ်သနည်းကို တိုင်းတာရမည်။
+
+အရေးကြီးသော pipeline architecture ဆုံးဖြတ်ချက်တစ်ခုမှာ **Scalability test ကို Commit တိုင်းတွင် run ရန် မလိုအပ်ခြင်း** ဖြစ်သည်။ 100× load simulation သည် compute resource နှင့် အချိန်များစွာ ကုန်ကျနိုင်သောကြောင့် Commit Stage ၏ &lt;5 မိနစ် fast feedback ကို ပိတ်ဆို့မည့်အစား **scheduled periodic automated pipeline** (ဥပမာ — အပတ်စဉ် စနေ/တနင်္ဂနွေည သို့မဟုတ် nightly schedule) ဖြင့် run ပြီး breaking point ကျဆင်းလာပါက alert ထုတ်ပေးခြင်းသည် အသင့်တော်ဆုံးဖြစ်သည်။
+
+#### Testing Failure — Fault Tolerance, Disaster Recovery နှင့် Chaos Engineering
+
+အဖွဲ့အများစုသည် "happy path" (DB တက်နေသည်၊ network ကောင်းနေသည်၊ third-party API က 50ms အတွင်း 200 OK ပြန်သည်) ကိုသာ test ရေးလေ့ရှိကြသည်။ သို့သော် production တွင် downstream payment API နှေးသွားခြင်း၊ Redis cache ပြုတ်ကျခြင်း၊ သို့မဟုတ် database primary node reboot ဖြစ်သွားခြင်းတို့သည် ဖြစ်လာနိုင်ခြေမဟုတ်ဘဲ **မလွဲမသွေ ဖြစ်လာမည့် ဖြစ်ရပ်များ** ဖြစ်သည်။
+
+Farley (p. 63) က **fault tolerance, resilience, နှင့် disaster recovery** များကို feature တစ်ခုကဲ့သို့ပင် **User Stories** ရေးသားပြီး Deployment Pipeline ထဲတွင် run နိုင်သော **automated failure tests** များ တည်ဆောက်ရမည်ဟု ညွှန်ကြားထားသည်။ စမ်းသပ်မှုလုပ်နေစဉ်အတွင်း စနစ်၏ အစိတ်အပိုင်းအချို့ကို တမင်ရွေးချယ် ဖြုတ်ချ/နှောင့်ယှက် (**selective fault injection** — ဥပမာ downstream dependency မှ HTTP `503` သို့မဟုတ် timeout ပြန်ပေးစေခြင်း) လုပ်၍ စနစ်က HTTP `500` crash မတက်ဘဲ circuit breaker / cached fallback ဖြင့် ဘေးကင်းစွာ degrade ဖြစ်မဖြစ် နှင့် dependency ပြန်တက်လာချိန် အလိုအလျောက် recover ဖြစ်မဖြစ် စစ်ဆေးရမည်။
+
+ထို့အပြင် test environment ၌သာမက production တွင်ပါ ထိန်းချုပ်ထားသော blast radius ဖြင့် failures များကို တမင်ထိုးသွင်းစမ်းသပ်ခြင်းကို **<TermTooltip term="Chaos Engineering" meaningMy="Production သို့မဟုတ် production-like distributed system ထဲသို့ ထိန်းချုပ်ထားသော failure များ (instance terminate, latency injection, network partition) ကို တမင်ထိုးသွင်း၍ စနစ်၏ real-world resilience နှင့် automated recovery ကို သိပ္ပံနည်းကျ စမ်းသပ်အတည်ပြုခြင်း" sectionRef="CI.13" />** ဟု ခေါ်သည်။ Netflix ၏ Chaos Monkey ကဲ့သို့သော ချဉ်းကပ်မှုသည် "pipeline pre-production failure tests + controlled production chaos evaluation" နှစ်ခုကို ပေါင်းစပ်ထားသဖြင့် စနစ်၏ ခံနိုင်ရည်အပေါ် အမြင့်မားဆုံး ယုံကြည်စိတ်ချမှုကို ပေးစွမ်းနိုင်သည်။
+
+#### လက်တွေ့ Inline Walkthrough — Pipeline ထဲတွင် Fault-Injection Resilience Test Run ခြင်း
+
+အောက်ပါ runnable example သည် downstream inventory service ကို တမင် `503 Service Unavailable` ပျက်စီးစေ (fault injection) ပြီး checkout service က crashing HTTP `500` အစား graceful degraded fallback ပြန်ပေးနိုင်ကြောင်းနှင့် downstream ပြန်ကောင်းချိန် normal mode ပြန်ရောက်ကြောင်း automated assert လုပ်ပြသည် —
+
+```bash
+mkdir -p /var/tmp/lt_m13_demo && cd /var/tmp/lt_m13_demo
+
+cat <<'PY' > resilience_demo.py
+import unittest
+
+class DownstreamUnavailableError(Exception):
+    pass
+
+class ResilientCatalogService:
+    def __init__(self, inventory_client):
+        self.inventory_client = inventory_client
+        self.last_known_cache = {"sku-101": {"stock": 12, "status": "in_stock"}}
+
+    def get_item(self, sku: str) -> tuple[int, dict]:
+        try:
+            live = self.inventory_client(sku)
+            self.last_known_cache[sku] = live
+            return 200, {"sku": sku, "data": live, "degraded": False}
+        except DownstreamUnavailableError:
+            if sku in self.last_known_cache:
+                return 200, {
+                    "sku": sku,
+                    "data": self.last_known_cache[sku],
+                    "degraded": True,
+                    "fallback": "cached_snapshot",
+                }
+            return 503, {"error": "upstream_unavailable", "degraded": True}
+
+class TestFaultInjectionResilience(unittest.TestCase):
+    def test_survives_downstream_503_and_recovers(self):
+        downstream_healthy = {"ok": True}
+
+        def fake_inventory(sku):
+            if not downstream_healthy["ok"]:
+                raise DownstreamUnavailableError("Injected HTTP 503 timeout")
+            return {"stock": 15, "status": "in_stock"}
+
+        svc = ResilientCatalogService(fake_inventory)
+
+        # 1. Healthy baseline populates cache
+        code, body = svc.get_item("sku-101")
+        self.assertEqual(code, 200)
+        self.assertFalse(body["degraded"])
+
+        # 2. Fault Injection: selectively fail downstream inventory
+        downstream_healthy["ok"] = False
+        code, body = svc.get_item("sku-101")
+        self.assertEqual(code, 200)
+        self.assertTrue(body["degraded"])
+        self.assertEqual(body["fallback"], "cached_snapshot")
+
+        # 3. Recovery verification: downstream heals automatically
+        downstream_healthy["ok"] = True
+        code, body = svc.get_item("sku-101")
+        self.assertEqual(code, 200)
+        self.assertFalse(body["degraded"])
+        self.assertEqual(body["data"]["stock"], 15)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
+PY
+
+python3 resilience_demo.py
+```
+
+Flag နှင့် mechanism ရှင်းလင်းချက် —
+- `unittest.main(verbosity=2)` သည် test case တစ်ခုချင်းစီ၏ အမည်နှင့် `ok` / `FAIL` ရလဒ်ကို CI logs တွင် ရှင်းလင်းစွာ ပြသပြီး assertion တစ်ခုခု ပျက်ပါက non-zero exit code (`1`) ဖြင့် pipeline ကို ချက်ချင်းရပ်တန့်ပေးသည်။
+- `downstream_healthy["ok"] = False` သည် pipeline အတွင်း external infra မလိုဘဲ deterministic **fault injection** ပြုလုပ်ခြင်းဖြစ်ပြီး၊ cached fallback (`degraded: True`) နှင့် auto-recovery နှစ်မျိုးလုံးကို စက္ကန့်ပိုင်းအတွင်း အတည်ပြုပေးသည်။
+
+မျှော်မှန်း output —
+
+```text
+test_survives_downstream_503_and_recovers (__main__.TestFaultInjectionResilience) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+```
+
+---
+
+### CI.13.2 Compliance, Provenance & End-to-End Pipeline Audit Trails <SectionRef section="CI.13" />
+
+ဘဏ်လုပ်ငန်း (FinTech), ကျန်းမာရေးစနစ် (Healthcare), သို့မဟုတ် အစိုးရဝန်ဆောင်မှုများတွင် ဆေးဝါးထုတ်လုပ်ရေး စက်ရုံတစ်ခုကဲ့သို့ပင် တင်းကျပ်သော စည်းမျဉ်းစည်းကမ်းများ (PCI-DSS, SOC 2, ISO 27001, HIPAA) ရှိသည်။ ဆေးဗူးတစ်ဗူးပေါ်တွင် "ဘယ်ကုန်ကြမ်း lot ကို သုံးထားသလဲ၊ ဘယ်နေ့မှာ ဘယ်စက်က ထုတ်လုပ်ပြီး ဘယ်ဓာတ်ခွဲစစ်ဆေးချက်တွေ အောင်မြင်ခဲ့သလဲ" ဟူသော batch provenance နှင့် audit trail မရှိဘဲ ရောင်းချခွင့်မရသကဲ့သို့၊ regulated software တွင်လည်း compliance သည် လူသားက သုံးလတစ်ကြိမ် Word/Excel ဖြင့် လိုက်ဖြည့်နေရမည့် စာရွက်စာတမ်းအလုပ် မဟုတ်ဘဲ Deployment Pipeline ကိုယ်တိုင်က **အလိုအလျောက် စစ်ဆေးပြီး သက်သေထုတ်ပေးရမည့် NFR** ဖြစ်သည်။
+
+#### Automated Compliance & Provenance
+
+Farley (p. 64) သည် Compliance နှင့် Provenance အတွက် အခြေခံမူ ၃ ရပ်ကို ချမှတ်ထားသည် —
+
+1. **Compliance as Automated Tests:** စနစ်လိုက်နာရမည့် regulatory rules (ဥပမာ — encryption at rest/in transit TLS 1.3, PII masking in logs, mandatory code review, immutable backup retention) ကို သိရှိသည်နှင့်တစ်ပြိုင်နက် ထိုစည်းမျဉ်းများကို ချိုးဖောက်သော code/config change တိုင်းကို ချက်ချင်း ငြင်းပယ်မည့် automated pipeline tests များ ရေးသားထည့်သွင်းရမည်။
+2. **<TermTooltip term="Provenance" meaningMy="Software artifact တစ်ခုကို မည်သည့် verified source commit, မည်သည့် trusted dependencies, နှင့် မည်သည့် automated build pipeline မှ မပြုပြင်မခိုးယူခံရဘဲ တည်ဆောက်ထားကြောင်း သက်သေပြနိုင်သော cryptographic မူလဇာစ်မြစ် မှတ်တမ်း" sectionRef="CI.13" /> နှင့် Trusted Dependencies:** ကျွန်ုပ်တို့၏ software ကို compromised မဖြစ်သော components များဖြင့်သာ တည်ဆောက်ထားကြောင်း သေချာစေရန် known-source artifact repository (`CI.9` တွင် လေ့လာခဲ့သော immutable repository + SLSA 1.2 provenance + SBOM) နှင့် automated dependency integrity verification (lockfile hashes, Dependabot/Renovate, SCA scanning) ကို အသုံးပြုရမည်။
+3. **Eliminate Human Write Access to Production:** Production server များထံ developer သို့မဟုတ် admin တစ်ဦးဦးက SSH ဝင်၍ file တိုက်ရိုက်ပြင်ခြင်း (`kubectl edit`, `vim /etc/nginx/...`) ကို ခွင့်ပြုထားသရွေ့ မည်သည့် compliance audit trail မျှ ယုံကြည်စိတ်ချ၍မရပါ။ Production သို့ ပြောင်းလဲမှုတိုင်းသည် Deployment Pipeline တစ်ခုတည်းမှသာ ဖြတ်သန်းစေပြီး **human write access ကို အပြီးသတ် ဖယ်ရှားရန်** ရည်မှန်းရမည်။
+
+#### Audit and Traceability — Farley ၏ End-to-End မှတ်တမ်း ၆ ချက်
+
+Git commit message သို့မဟုတ် PR metadata ကို requirements/issue tracking system (ဥပမာ — `SEC-204`, `JIRA-881`, သို့မဟုတ် GitHub Issue `#512`) နှင့် ချိတ်ဆက်ထားလိုက်ပါက Deployment Pipeline သည် regulators နှင့် auditors များ တောင်းဆိုသည့် **end-to-end audit trail** တစ်ခုလုံးကို လူအားမစိုက်ရဘဲ အလိုအလျောက် ထုတ်ပေးနိုင်သည် (Farley p. 64) —
+
+| Audit Trail အချက်အလက် | ဖြေကြားပေးသော မေးခွန်း | Pipeline မှ အလိုအလျောက် ရယူသည့် ရင်းမြစ် |
+|---|---|---|
+| **1. Who made the Commit** | ဘယ်သူက ဘာအကြောင်းပြချက်နဲ့ ပြောင်းလဲခဲ့သလဲ | Signed Git Commit Author + Linked Requirement/Ticket ID |
+| **2. What tests were run** | ဘယ် functional, performance, security tests တွေ run ခဲ့သလဲ | CI Workflow Job Manifest (Unit, Acceptance, Perf, SAST/SCA/IaC/DAST) |
+| **3. Results of the tests** | Test တစ်ခုချင်းစီ pass/fail နှင့် threshold တန်ဖိုး ဘယ်လောက်လဲ | JUnit/SARIF Reports + SHA-256 Attestation Logs |
+| **4. Environments used** | ဘယ် immutable environment configs/containers ထဲ စမ်းခဲ့သလဲ | IaC Commit SHA + Ephemeral Runner/Container Image Digest |
+| **5. Which Commits reached Production** | Production မှာ လက်ရှိ run နေတဲ့ RC က ဘယ် commit တွေလဲ | Immutable Artifact Digest (`sha256:...`) + Deployment Ledger |
+| **6. Which did NOT reach Production & why** | ဘယ် commits တွေ အပယ်ခံရပြီး ဘာကြောင့် ငြင်းပယ်ခံရသလဲ | Failed Pipeline Gate Logs (ဥပမာ — `HIGH CVE blocked`, `DAST HSTS missing`) |
+
+#### လက်တွေ့ Inline Walkthrough — End-to-End Audit & Compliance Gate Validator
+
+Commit တစ်ခုသည် ticket ID, signed author, immutable `sha256:` artifact digest, test suites, နှင့် `human_prod_ssh_write: false` စည်းမျဉ်းအားလုံး ပြည့်စုံမှသာ compliance audit gate ကို ဖြတ်သန်းခွင့်ပြုသည့် validator ကို စမ်းသပ်ကြည့်ပါ —
+
+```bash
+cd /var/tmp/lt_m13_demo
+
+cat <<'JSON' > audit-record.json
+{
+  "commit_sha": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b",
+  "author": "alice@example.com",
+  "signed_commit": true,
+  "ticket_id": "SEC-1304",
+  "artifact_digest": "sha256:4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
+  "tests_executed": ["unit", "acceptance", "sast", "sca", "iac-scan", "dast-headers", "resilience"],
+  "all_tests_passed": true,
+  "environment": "ephemeral-staging-2026-05-13",
+  "human_prod_ssh_write": false,
+  "prod_decision": "PROMOTED",
+  "rejection_reason": null
+}
+JSON
+
+python3 - <<'PY'
+import json, re, sys
+
+rec = json.load(open("audit-record.json"))
+required_suites = {"unit", "acceptance", "sast", "iac-scan", "dast-headers"}
+errors = []
+
+if not re.fullmatch(r"[0-9a-f]{40}", rec.get("commit_sha", "")):
+    errors.append("commit_sha must be 40-char hex")
+if not rec.get("signed_commit"):
+    errors.append("commit must be cryptographically signed")
+if not re.fullmatch(r"[A-Z]+-\d+", rec.get("ticket_id", "")):
+    errors.append("ticket_id traceability link required (e.g. SEC-1304)")
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", rec.get("artifact_digest", "")):
+    errors.append("immutable sha256 artifact digest required")
+missing_suites = required_suites - set(rec.get("tests_executed", []))
+if missing_suites:
+    errors.append(f"missing required NFR/functional suites: {sorted(missing_suites)}")
+if rec.get("human_prod_ssh_write", True) is not False:
+    errors.append("human write access to production must be eliminated")
+if rec.get("prod_decision") == "PROMOTED" and not rec.get("all_tests_passed"):
+    errors.append("cannot promote commit with failing tests")
+
+if errors:
+    sys.exit("AUDIT_GATE_FAILED: " + "; ".join(errors))
+print(f"AUDIT_TRAIL_VERIFIED ticket={rec['ticket_id']} decision={rec['prod_decision']}")
+PY
+```
+
+Flag နှင့် logic ရှင်းလင်းချက် —
+- `re.fullmatch(r"[A-Z]+-\d+", ...)` သည် commit နှင့် requirement/change ticket အကြား မဖြစ်မနေ traceability link ရှိမရှိ စစ်ဆေးသည်။
+- `rec.get("human_prod_ssh_write", True) is not False` သည် default value ကို `True` (unsafe) ထား၍ key ပျောက်နေလျှင်ပင် **fail-closed** ငြင်းပယ်စေသော defensive Python pattern ဖြစ်သည်။
+
+မျှော်မှန်း output —
+
+```text
+AUDIT_TRAIL_VERIFIED ticket=SEC-1304 decision=PROMOTED
+```
+
+---
+
+### CI.13.3 Security Testing in the Pipeline: SAST, SCA, IaC Scanning & DAST <SectionRef section="CI.13" />
+
+အိမ်အသစ်တစ်လုံး လုံခြုံရေးကို စစ်ဆေးရာတွင် နည်းလမ်းတစ်ခုတည်းဖြင့် လုံးဝမလုံလောက်ပါ။ (၁) အိမ်ပုံစံစာရွက် (source blueprint) ကို ဖတ်၍ တံခါးသော့မတပ်မိသော အခန်းရှာခြင်း၊ (၂) ဝယ်သုံးထားသော သော့ခလောက်နှင့် တံခါးပတ္တာများတွင် စက်ရုံချို့ယွင်းချက် (recall/CVE) ရှိမရှိ စစ်ခြင်း၊ (၃) လျှပ်စစ်ဝါယာကြိုးနှင့် ခြံစည်းရိုးအကာအရံ စီမံချက် (infrastructure config) စစ်ခြင်း၊ နှင့် (၄) အိမ်ဆောက်ပြီး တကယ်ဖွင့်လှစ်ချိန်တွင် အပြင်ဘက်မှ တံခါးပြတင်းပေါက်များ တွန်းဖွင့်စမ်းသပ်၍ သော့ခတ်မေ့နေသော runtime အပေါက်ရှာခြင်း ဟူ၍ **အလွှာ ၄ လွှာလုံး ပေါင်းစပ်** မှသာ ဟာကွက်မကျန် လုံခြုံမည်ဖြစ်သည်။
+
+Farley (p. 64) က **Security သည် software releasability ၏ မဖြစ်မနေ စံနှုန်းဖြစ်သဖြင့် release ပြီးမှ လုပ်သော add-on သို့မဟုတ် သီးခြား gate-keeping exercise မဖြစ်စေဘဲ Deployment Pipeline ထဲတွင် တိုက်ရိုက်စမ်းသပ်ရမည်** ဟု အလေးပေးထားသည်။ ခေတ်မီ 2026 DevSecOps pipelines များတွင် ထို security testing ကို မြန်ဆန်သော Commit Stage နှင့် running-application Staging/Acceptance Stage နှစ်ခုကြား အောက်ပါ **Security Testing အလွှာ ၄ လွှာ** ဖြင့် ခွဲဝေချိတ်ဆက်ကြသည် —
+
+| Security Layer | ခေတ်မီ 2026 Tools | Pipeline Stage & Speed | ဘာကို ဖမ်းမိသနည်း | ဘာကို မဖမ်းမိနိုင်သနည်း (Blind Spot) |
+|---|---|---|---|---|
+| **<TermTooltip term="SAST (Static Application Security Testing)" meaningMy="Application ကို run စရာမလိုဘဲ source code ကိုယ်တိုင်ကို static analysis လုပ်၍ SQL injection, hardcoded secrets, XSS, unsafe deserialization စသည့် code-level vulnerabilities များကို Commit Stage တွင် စောစီးစွာ ရှာဖွေခြင်း" sectionRef="CI.13" />** | `semgrep`, CodeQL, `bandit`, `gosec`, `eslint-plugin-security` | **Commit Stage** (seconds–2 min) | SQLi, command injection, unsafe `eval`, hardcoded secrets, weak crypto | Runtime headers, TLS config, auth flow logic, live container misconfigs |
+| **SCA (Software Composition Analysis)** | `trivy fs`, `npm audit --audit-level=high`, `grype`, Dependabot | **Commit Stage** (seconds–1 min) | Third-party dependencies (`package-lock.json`, `go.sum`) ထဲမှ known CVEs နှင့် license risk | ကိုယ်တိုင်ရေးသော first-party business-logic bugs နှင့် zero-day misconfigs |
+| **<TermTooltip term="IaC Security Scanning" meaningMy="Terraform, Kubernetes YAML, Dockerfiles, နှင့် GitHub Actions workflows ကဲ့သို့ Infrastructure-as-Code ဖိုင်များကို deploy မလုပ်မီ static scan လုပ်၍ root containers, 0.0.0.0/0 open ports, unencrypted buckets များကို ကြိုတင်ပိတ်ဆို့ခြင်း" sectionRef="CI.13" />** | `trivy config`, `checkov`, `actionlint` | **Commit Stage** (seconds) | `USER root`, `:latest` tags, `0.0.0.0/0` wide-open ingress, unencrypted DB/S3, `permissions: write-all` | Live running HTTP response behavior, runtime auth bypasses |
+| **<TermTooltip term="DAST (Dynamic Application Security Testing)" meaningMy="Staging သို့မဟုတ် ephemeral acceptance environment တွင် တကယ် run နေသော application endpoint ကို အပြင်ဘက်မှ HTTP requests များ ပို့၍ missing security headers, CORS misconfig, TLS weakness, XSS/SQLi နှင့် common penetration flaws များကို စမ်းသပ်ခြင်း" sectionRef="CI.13" />** | OWASP ZAP Baseline (`zap-baseline.py`), Nuclei, `curl -sI` header/TLS assertions | **Acceptance / Staging Stage** (2–10 min) | Missing HSTS/CSP headers, cookie `HttpOnly`/`Secure` flags, verbose `Server`/`X-Powered-By` banners, open redirects, reflected XSS | Unreachable internal code paths, source-line root cause location |
+
+#### HTTP Security Headers — အခြေခံအကျဆုံး Automated DAST Baseline
+
+Web app သို့မဟုတ် API တစ်ခု staging တွင် boot တက်လာသည်နှင့်တစ်ပြိုင်နက် OWASP ZAP baseline run ခြင်းအပြင် အမြန်ဆုံးနှင့် false-positive အနည်းဆုံး DAST gate မှာ **HTTP Response Security Headers** ကို `curl -sfI` ဖြင့် စစ်ဆေးခြင်းဖြစ်သည်။ အထူးသဖြင့် **<TermTooltip term="Content-Security-Policy (CSP)" meaningMy="Browser ကို မည်သည့် trusted domains မှ scripts, styles, နှင့် resources များကိုသာ load/execute လုပ်ခွင့်ပြုမည်ဟု ကန့်သတ်ပေးပြီး Cross-Site Scripting (XSS) နှင့် data injection တိုက်ခိုက်မှုများကို ကာကွယ်ပေးသော HTTP response security header" sectionRef="CI.13" />** နှင့် `Strict-Transport-Security` (HSTS), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, နှင့် `Referrer-Policy` တို့ ပါဝင်ရမည်ဖြစ်ပြီး attacker ကို stack fingerprint ပေးနိုင်သော `X-Powered-By` header များကို ဖျောက်ထားရမည်။
+
+#### လက်တွေ့ Inline Walkthrough — `curl -sfI` ဖြင့် Automated HTTP Security Header DAST Gate စစ်ဆေးခြင်း
+
+Loopback (`127.0.0.1`) ပေါ်တွင် hardened HTTP service တစ်ခုကို ခေတ္တ boot တင်ပြီး `curl -sfI` ဖြင့် DAST security header check run ကြည့်ပါ —
+
+```bash
+cd /var/tmp/lt_m13_demo
+
+cat <<'PY' > secure_headers_app.py
+import http.server
+
+class HardenedHandler(http.server.BaseHTTPRequestHandler):
+    server_version = "AppGateway"
+    sys_version = ""
+
+    def _send_security_headers(self):
+        self.send_header("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self._send_security_headers()
+        self.end_headers()
+
+    def do_GET(self):
+        body = b'{"status":"ok"}\n'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self._send_security_headers()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+http.server.HTTPServer(("127.0.0.1", 18130), HardenedHandler).serve_forever()
+PY
+
+python3 secure_headers_app.py &
+APP_PID=$!
+trap 'kill "$APP_PID" 2>/dev/null || true' EXIT
+sleep 0.3
+
+HEADERS=$(curl -sfI http://127.0.0.1:18130/health)
+echo "$HEADERS"
+echo "$HEADERS" | grep -qi '^Strict-Transport-Security:.*max-age='
+echo "$HEADERS" | grep -qi '^Content-Security-Policy:.*default-src'
+echo "$HEADERS" | grep -qi '^X-Content-Type-Options:[[:space:]]*nosniff'
+echo "$HEADERS" | grep -qi '^X-Frame-Options:[[:space:]]*DENY'
+! echo "$HEADERS" | grep -qi '^X-Powered-By:'
+echo "DAST_HEADERS_GATE_PASS"
+kill "$APP_PID" 2>/dev/null || true
+trap - EXIT
+```
+
+Flag နှင့် command ရှင်းလင်းချက် —
+- `curl -sfI http://127.0.0.1:18130/health` တွင် `-s` (silent) က progress bar ဖျောက်သည်၊ `-f` (`--fail`) က HTTP `4xx`/`5xx` ဖြစ်လျှင် exit code `22` ဖြင့် fail-closed ရပ်သည်၊ `-I` (`--head`) က response headers များကိုသာ တောင်းယူစစ်ဆေးသည်။
+- `grep -qi` တွင် `-q` (quiet) က output မထုတ်ဘဲ exit status (`0` = match, `1` = missing) သာ ပြန်ပေးပြီး `-i` (case-insensitive) က HTTP/2 lowercase header names (`strict-transport-security`) ကိုပါ မှန်ကန်စွာ ဖမ်းမိစေသည်။
+- `! echo "$HEADERS" | grep -qi '^X-Powered-By:'` သည် negative assertion ဖြစ်ပြီး `X-Powered-By` banner ပါလာပါက non-zero exit ဖြင့် gate ကို fail စေသည်။
+
+မျှော်မှန်း output —
+
+```text
+HTTP/1.0 200 OK
+Server: AppGateway
+Date: ...
+Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
+Content-Security-Policy: default-src 'self'; frame-ancestors 'none'
+X-Content-Type-Options: nosniff
+X-Frame-Options: DENY
+Referrer-Policy: no-referrer
+
+DAST_HEADERS_GATE_PASS
+```
+
+---
+
+### CI.13.4 Modern NFR Gates in GitHub Actions: IaC (`trivy config`), OWASP ZAP DAST & Measurable Thresholds <SectionRef section="CI.13" />
+
+Non-Functional Requirements များသည် **"တိုင်းတာနိုင်သော ကိန်းဂဏန်း သို့မဟုတ် pass/fail စည်းမျဉ်း" (measurable thresholds)** မပါဝင်လျှင် automation လုပ်၍ မရပါ။ "စနစ်က လုံခြုံရမည်" ဟု ရေးထားရုံဖြင့် pipeline gate တစ်ခု မဖြစ်လာပါ။ "IaC scan တွင် `HIGH`/`CRITICAL` findings `0` ခုဖြစ်ရမည် (`trivy config --exit-code 1 --severity HIGH,CRITICAL`)၊ OWASP ZAP baseline တွင် fail-level alert `0` ခုဖြစ်ရမည်၊ နှင့် staging HTTP responses များတွင် HSTS + CSP + `nosniff` ပါဝင်ရမည်" ဟု တိကျစွာ သတ်မှတ်မှသာ pipeline က deterministic pass/fail ဆုံးဖြတ်နိုင်မည်။
+
+အောက်ပါသည် 2026 security-by-default စံနှုန်းများ (minimal top-level `permissions`, full 40-char SHA pinned actions, fail-closed `trivy config --exit-code 1`, နှင့် ephemeral preview target ပေါ် run သော OWASP ZAP baseline) ပါဝင်သည့် production-grade GitHub Actions NFR workflow ပုံစံ ဖြစ်သည် —
+
+```yaml
+name: NFR Security & Compliance Gates
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  iac-and-sca-gate:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout (pinned full SHA)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Run Trivy IaC Config Scan (fail-closed)
+        run: |
+          set -euo pipefail
+          trivy config --exit-code 1 --severity HIGH,CRITICAL --format table ./infra ./Dockerfile
+
+  dast-baseline-gate:
+    needs: iac-and-sca-gate
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (pinned full SHA)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Start Ephemeral Local Target & Run DAST Header + ZAP Baseline
+        run: |
+          set -euo pipefail
+          ./scripts/start-ephemeral-app.sh &
+          APP_PID=$!
+          trap 'kill "$APP_PID" 2>/dev/null || true' EXIT
+          ./scripts/wait-for-health.sh http://127.0.0.1:8080/health
+          ./scripts/dast-headers.sh http://127.0.0.1:8080/health
+          # In CI with container runtime: OWASP ZAP baseline (fail-closed on warnings/alerts)
+          # docker run --rm --network host ghcr.io/zaproxy/zaproxy:stable \
+          #   zap-baseline.py -t http://127.0.0.1:8080 -c .zap/rules.tsv
+```
+
+<Warning title="Trivy ၏ Default Exit Code ထောင်ချောက် — --exit-code 1 မပါလျှင် Fail-Open ဖြစ်သွားမည်">
+`trivy config ./infra` သို့မဟုတ် `trivy fs .` ကို `--exit-code 1` flag မပါဘဲ run လိုက်ပါက CRITICAL vulnerability ၁၀ ခု တွေ့ရှိပြီး table ကြီး ပြသနေသည့်တိုင် Trivy သည် exit code **`0`** ပြန်ပေးတတ်သည်။ ထို့ကြောင့် CI pipeline တွင် `--exit-code 1 --severity HIGH,CRITICAL` ကို အမြဲတမ်း အတိအလင်း ထည့်သွင်းပြီး၊ vulnerable config ဖိုင်တစ်ခုဖြင့် negative test run ၍ exit code `1` တကယ်ပြန်ကြောင်း စစ်ဆေးထားရမည်။
+</Warning>
+
+#### လက်တွေ့ Inline Walkthrough — Local IaC Config Security Gate (Root Container, `:latest`, နှင့် `0.0.0.0/0` ပိတ်ဆို့ခြင်း)
+
+CI runner မရှိသေးသော local dev laptop တွင်ပင် `trivy config` မူဝါဒများနှင့် တူညီသော static IaC security gate ကို စက္ကန့်ပိုင်းအတွင်း run စစ်ဆေးနိုင်သည် —
+
+```bash
+cd /var/tmp/lt_m13_demo
+
+cat <<'DOCKER' > Dockerfile.secure
+FROM python:3.12-slim@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+RUN useradd --create-home --uid 10001 appuser
+WORKDIR /app
+USER appuser
+CMD ["python3", "app.py"]
+DOCKER
+
+cat <<'JSON' > ingress.secure.json
+{
+  "cidr": "10.20.0.0/16",
+  "tls_min_version": "1.3",
+  "port": 443
+}
+JSON
+
+python3 - <<'PY'
+import json, re, sys
+
+df = open("Dockerfile.secure").read()
+ing = json.load(open("ingress.secure.json"))
+violations = []
+
+if re.search(r"(?m)^FROM\s+\S+:latest\b", df):
+    violations.append("HIGH: mutable :latest base image forbidden")
+if not re.search(r"(?m)^FROM\s+\S+@sha256:[0-9a-f]{64}\b", df):
+    violations.append("HIGH: base image must be pinned by @sha256 digest")
+if not re.search(r"(?m)^USER\s+(?!root\b|0\b)\S+", df):
+    violations.append("HIGH: container must run as non-root USER")
+if ing.get("cidr") == "0.0.0.0/0":
+    violations.append("CRITICAL: wide-open 0.0.0.0/0 ingress forbidden")
+if ing.get("tls_min_version") not in ("1.2", "1.3"):
+    violations.append("HIGH: TLS minimum version must be 1.2 or 1.3")
+
+if violations:
+    sys.exit("IAC_GATE_BLOCKED:\n- " + "\n- ".join(violations))
+print("IAC_CONFIG_GATE_PASS findings=0")
+PY
+```
+
+မျှော်မှန်း output —
+
+```text
+IAC_CONFIG_GATE_PASS findings=0
+```
+
+---
+
+### CI.13.5 Team Responsibility: Specialists as Coaches, Not Gate-Keepers <SectionRef section="CI.13" />
+
+နည်းပညာပိုင်းဆိုင်ရာ scanners များ တပ်ဆင်ပြီးသည့်တိုင် အဖွဲ့အစည်းတော်တော်များများတွင် NFR testing မအောင်မြင်ရခြင်း၏ အဓိကအကြောင်းရင်းမှာ **အဖွဲ့အစည်းပုံစံ (Organizational Anti-Pattern)** ကြောင့် ဖြစ်သည်။ Traditional enterprise များတွင် Security Team နှင့် Compliance Team များသည် developers များနှင့် သီးခြားခွဲထွက်နေပြီး၊ release မတိုင်မီ ၂ ပတ်အလိုမှ "Security Review Ticket" တင်ခိုင်းကာ manual pentest နှင့် checklist စစ်ဆေးသော **Gate-Keepers** အဖြစ် ရပ်တည်တတ်ကြသည်။
+
+Farley (Chapter 13.3 — *Team Responsibility*, p. 65) က ထို gate-keeper ပုံစံကို ရှင်းရှင်းလင်းလင်း ငြင်းပယ်ထားသည်။ Security, scalability, နှင့် regulatory requirements များသည် နည်းပညာအရ နက်နဲ၍ specialists များ၏ ကျွမ်းကျင်မှု လိုအပ်သော်လည်း **အဖွဲ့သားအားလုံး၏ တာဝန် (everyone's responsibility)** ဖြစ်သည်။ Specialists များ၏ အထိရောက်ဆုံး အခန်းကဏ္ဍမှာ gate-keeper လုပ်၍ release ကို ပိတ်ဆို့နေခြင်းမဟုတ်ဘဲ —
+
+1. **Co-authoring Stories & Executable Specifications:** Product နှင့် developers များနှင့်အတူ security/resilience user stories နှင့် automated executable NFR tests များ ရေးသားရာတွင် အကြံပေးကူညီခြင်း။
+2. **Coaching & Setting Thresholds:** Developers များအား ၎င်းတို့၏ code အတွက် သင့်တော်သော SAST/DAST/latency/compliance thresholds များ သတ်မှတ်တတ်စေရန် coach လုပ်ပေးခြင်း။
+3. **Building Paved-Road Reusable Pipeline Guardrails:** Team တိုင်း အလွယ်တကူ ခေါ်သုံးနိုင်မည့် hardened GitHub Actions reusable workflows (`workflow_call`), ZAP baseline profiles, နှင့် Trivy/OPA policy packs များ ဖန်တီးပေးခြင်း။
+
+| ရှုထောင့် | Gate-Keeper Security Model (Anti-Pattern) | Coach & Paved-Road DevSecOps Model (Farley Ch 13.3) |
+|---|---|---|
+| **Feedback ကြာချိန်** | Release မတိုင်မီ ရက်သတ္တပတ်ပေါင်းများစွာ ကြာမှ findings ရရှိသည် | PR ဖွင့်ပြီး မိနစ်ပိုင်းအတွင်း automated SAST/SCA/IaC/DAST feedback ရသည် |
+| **Batch Size နှင့် Risk** | Review queue စောင့်ရသဖြင့် commits ရာပေါင်းများစွာ စုပုံကာ risk ကြီးလာသည် | Small-batch commits တိုင်း အလိုအလျောက် စစ်ဆေးခံရ၍ emergency CVE fix မြန်သည် |
+| **Developer Ownership** | "Security က AppSec အဖွဲ့အလုပ်" ဟု တွေးကာ အချင်းချင်း ပဋိပက္ခဖြစ်သည် | Developers ကိုယ်တိုင် NFR stories နှင့် security tests ကို တာဝန်ယူပိုင်ဆိုင်သည် |
+| **Specialist Leverage** | Specialist ၁ ဦးသည် manual tickets အနည်းငယ်သာ နိုင်နင်းပြီး bottleneck ဖြစ်သည် | Specialist ၁ ဦးသည် automated pipeline guardrails ဖြင့် teams ၂၀ ကို scale လုပ်ကာကွယ်နိုင်သည် |
+
+---
+
+### CI.13.6 NFR Testing Security & Pitfalls: Eliminating Fail-Open Scanners & Silent Bypasses <SectionRef section="CI.13" />
+
+NFR နှင့် security testing ကို pipeline ထဲ ထည့်သွင်းရာတွင် အတွေ့ရအများဆုံးနှင့် အန္တရာယ်အကြီးဆုံး production breach ပုံစံမှာ **<TermTooltip term="Fail-Open Security Gate" meaningMy="Security scanner သို့မဟုတ် NFR check က vulnerability/failure တွေ့ရှိသော်လည်း `|| true`, `continue-on-error: true`, သို့မဟုတ် default exit code `0` ကြောင့် CI job ကို အောင်မြင် (green) ဟု လွှတ်ပေးလိုက်သော အန္တရာယ်ရှိ misconfiguration" sectionRef="CI.13" />** ဖြစ်သည်။ Scanner တပ်ဆင်ထားသည်ဟု management က ယုံကြည်နေသော်လည်း တကယ်တမ်း ဘာကိုမျှ မတားဆီးဘဲ **လုံခြုံရေးအယောင်ဆောင် (security theater)** ဖြစ်နေတတ်သည်။
+
+<Warning title="Fail-Open Pitfall ၄ မျိုး — NFR Gates များကို တိတ်တဆိတ် ကျိုးပေါက်စေသော အမှားများ">
+1. **`|| true` နှင့် `continue-on-error: true` ဖြင့် Failure ဖုံးကွယ်ခြင်း:** Alert noise များနေ၍ ယာယီ `trivy config . || true` သို့မဟုတ် `continue-on-error: true` ထည့်ထားရာမှ လနှင့်ချီ မဖြုတ်မိဘဲ CRITICAL CVE နှင့် root container များ production သို့ စိမ်းစိမ်းစိုစို တက်သွားခြင်း။
+2. **Default Exit Code `0` Scanner Misconfiguration:** `trivy config` တွင် `--exit-code 1` မထည့်မိခြင်း သို့မဟုတ် ZAP baseline တွင် fail rules မသတ်မှတ်မိခြင်းကြောင့် findings table ပြသရုံသာဖြစ်ပြီး pipeline မရပ်တန့်ခြင်း။
+3. **Unscoped Permanent Ignore Files:** `.trivyignore` သို့မဟုတ် ZAP `.conf` ထဲတွင် expiry date (`exp:YYYY-MM-DD`) နှင့် security justification မပါဘဲ rule IDs များကို ထာဝရ `IGNORE` လုပ်ထားခြင်းကြောင့် vulnerability အသစ်များ တိတ်တဆိတ် လွတ်ထွက်ခြင်း။
+4. **Production ပေါ် Active DAST Run မိခြင်းနှင့် Secret Leakage:** OWASP ZAP active scan ကို production URL ပေါ် တိုက်ရိုက် run မိ၍ real user records များ mutate/DoS ဖြစ်သွားခြင်း၊ သို့မဟုတ် DAST authenticated scan token ကို CLI argument (`-H "Authorization: Bearer $TOKEN"`) ဖြင့် `set -x` ဖွင့်ထားသော CI logs ထဲ ပေါက်ကြားစေခြင်း။
+</Warning>
+
+#### Secure Default vs Vulnerable Pattern နှိုင်းယှဉ်ချက်
+
+```yaml
+# ❌ VULNERABLE (Fail-Open + Over-Privileged + Mutable Action + Prod Target)
+permissions: write-all
+jobs:
+  security-nfr:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: IaC scan (FAIL-OPEN!)
+        continue-on-error: true
+        run: trivy config ./infra || true
+      - name: DAST against live production (DANGEROUS!)
+        run: zap-baseline.py -t https://prod.example.com || true
+```
+
+```yaml
+# ✅ HARDENED (Fail-Closed + Least Privilege + SHA Pin + Ephemeral Staging Target)
+permissions:
+  contents: read
+jobs:
+  security-nfr:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: IaC scan (fail-closed on HIGH/CRITICAL)
+        run: |
+          set -euo pipefail
+          trivy config --exit-code 1 --severity HIGH,CRITICAL ./infra
+      - name: DAST baseline against ephemeral staging only
+        env:
+          TARGET_URL: http://127.0.0.1:8080
+        run: |
+          set -euo pipefail
+          ./scripts/dast-headers.sh "$TARGET_URL/health"
+```
+
+#### လက်တွေ့ Negative Verification Test — Fail-Open Workflow ကို အမှန်တကယ် Block နိုင်ကြောင်း သက်သေပြခြင်း
+
+Security control တစ်ခုသည် "ကောင်းသော config ကို pass ပေးရုံ" ဖြင့် မလုံလောက်ပါ — **တမင်ဖျက်ထားသော fail-open workflow ကို non-zero exit code ဖြင့် တကယ်တားဆီးနိုင်ကြောင်း negative test** run ပြီး သက်သေပြရမည် —
+
+```bash
+cd /var/tmp/lt_m13_demo
+
+cat <<'YAML' > bad-nfr-workflow.yml
+name: Broken NFR Gate
+permissions: write-all
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy IaC
+        continue-on-error: true
+        run: trivy config ./infra || true
+YAML
+
+cat <<'PY' > check_workflow_fail_closed.py
+import re, sys
+
+wf = open(sys.argv[1]).read()
+errors = []
+
+if "write-all" in wf:
+    errors.append("over-privileged permissions: write-all")
+if re.search(r"continue-on-error:\s*true", wf):
+    errors.append("fail-open continue-on-error: true on security gate")
+if re.search(r"\|\|\s*true\b", wf):
+    errors.append("fail-open '|| true' masking scanner exit code")
+if "trivy config" in wf and "--exit-code 1" not in wf:
+    errors.append("trivy config missing '--exit-code 1'")
+if not re.search(r"uses:\s*actions/checkout@[0-9a-f]{40}\b", wf):
+    errors.append("actions/checkout must be pinned to 40-char commit SHA")
+
+if errors:
+    print("WORKFLOW_REJECTED: " + "; ".join(errors), file=sys.stderr)
+    sys.exit(1)
+print("WORKFLOW_FAIL_CLOSED_OK")
+PY
+
+# Negative test: broken workflow MUST exit non-zero (1)
+if python3 check_workflow_fail_closed.py bad-nfr-workflow.yml; then
+  echo "ERROR: bad workflow unexpectedly passed!" && exit 1
+else
+  echo "NEGATIVE_TEST_PASS: fail-open workflow blocked with exit code $?"
+fi
+
+rm -rf /var/tmp/lt_m13_demo
+```
+
+မျှော်မှန်း output —
+
+```text
+WORKFLOW_REJECTED: over-privileged permissions: write-all; fail-open continue-on-error: true on security gate; fail-open '|| true' masking scanner exit code; trivy config missing '--exit-code 1'; actions/checkout must be pinned to 40-char commit SHA
+NEGATIVE_TEST_PASS: fail-open workflow blocked with exit code 1
+```
+
+---
+
+### CI.13.7 What to Keep — CI.13 NFR Testing Checklist <SectionRef section="CI.13" />
+
+- **NFRs သည် Releasability စံနှုန်းများဖြစ်သည်:** Scalability, fault tolerance, resilience, disaster recovery, compliance, နှင့် security တို့သည် users အပေါ် တိုက်ရိုက်သက်ရောက်သဖြင့် Deployment Pipeline ထဲတွင် measurable automated gates များအဖြစ် ထည့်သွင်းစစ်ဆေးရမည်။
+- **Scalability & Failure Testing ကို အချိန်ကိုက်အလွှာခွဲပါ:** 5×/10×/100× scalability stress tests များကို performance environment တွင် periodic schedule (weekend/nightly) ဖြင့် run ပြီး၊ deterministic fault-injection resilience tests များကို pipeline ထဲထည့်ကာ production Chaos Engineering နှင့် တွဲဖက်အသုံးပြုပါ။
+- **Compliance, Provenance & 6-Field Audit Trail:** Commit တိုင်းကို ticket/requirement ID နှင့် ချိတ်ဆက်ပြီး immutable `sha256:` artifact provenance + human production write access ဖယ်ရှားခြင်းဖြင့် regulators အတွက် end-to-end audit trail ကို အလိုအလျောက် ထုတ်ပေးပါ။
+- **4-Layer Pipeline Security (SAST + SCA + IaC + DAST):** Commit Stage တွင် မြန်ဆန်သော SAST (`semgrep`), SCA (`npm audit`/`trivy fs`), နှင့် IaC config scan (`trivy config --exit-code 1`) တို့ကို run ပြီး၊ ephemeral staging တွင် HTTP security headers (`curl -sfI`: HSTS, CSP, `nosniff`, `DENY`, no `X-Powered-By`) နှင့် OWASP ZAP baseline DAST ကို run ပါ။
+- **Specialists as Coaches, Zero Fail-Open Gates:** Security/Compliance specialists များကို blocking manual gate-keepers မလုပ်စေဘဲ paved-road guardrails နှင့် executable NFR specs ရေးရာတွင် coach အဖြစ် ပါဝင်စေပြီး၊ `|| true`, `continue-on-error: true`, နှင့် `--exit-code 1` မေ့ကျန်သော fail-open scanner bypass များကို negative tests ဖြင့် အပြီးသတ် ပိတ်ဆို့ပါ။

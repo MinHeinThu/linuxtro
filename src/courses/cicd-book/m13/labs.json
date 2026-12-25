@@ -1,0 +1,296 @@
+[
+  {
+    "id": "LC.13A",
+    "titleMy": "Part 1 (Hands-On Build): Automated DAST Security Headers, Fault-Injection Resilience, Compliance Audit Trail & Fail-Closed NFR Gate",
+    "kind": "guided-build",
+    "scenarioMy": "Production-grade service တစ်ခုအတွက် Non-Functional Requirement (NFR) Pipeline Gate suite တစ်ခုလုံးကို `/var/tmp/lt_cicd_m13_build` တွင် သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Loopback staging app (`127.0.0.1:18131`) + `curl -sfI` automated DAST security-header gate, (2) Downstream 503 fault-injection resilience test (`unittest`) + auto-recovery verification, (3) Hardened Dockerfile/Ingress IaC static check + Farley 6-field Compliance Audit-Trail validator, နှင့် (4) Fail-closed GitHub Actions NFR workflow validator + negative security tests ၃ ခု (blocking `|| true`/`continue-on-error: true`, root/latest IaC, နှင့် incomplete audit trail)။",
+    "sectionRefs": [
+      "CI.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.13A.1",
+        "titleMy": "Step 1: Hardened Loopback Service (`127.0.0.1:18131`) နှင့် `curl -sfI` Automated DAST Security-Header Gate တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m13_build && mkdir -p /var/tmp/lt_cicd_m13_build/scripts /var/tmp/lt_cicd_m13_build/infra /var/tmp/lt_cicd_m13_build/.github/workflows",
+        "command": "cd /var/tmp/lt_cicd_m13_build && cat <<'PY' > nfr_app.py\nimport http.server, os\n\nPORT = int(os.environ.get('APP_PORT', '18131'))\n\nclass HardenedHandler(http.server.BaseHTTPRequestHandler):\n    server_version = 'AppGateway'\n    sys_version = ''\n\n    def _sec_headers(self):\n        self.send_header('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload')\n        self.send_header('Content-Security-Policy', \"default-src 'self'; frame-ancestors 'none'\")\n        self.send_header('X-Content-Type-Options', 'nosniff')\n        self.send_header('X-Frame-Options', 'DENY')\n        self.send_header('Referrer-Policy', 'no-referrer')\n\n    def do_HEAD(self):\n        self.send_response(200)\n        self._sec_headers()\n        self.end_headers()\n\n    def do_GET(self):\n        body = b'{\"status\":\"ok\",\"service\":\"checkout-api\"}\\n'\n        self.send_response(200)\n        self.send_header('Content-Type', 'application/json')\n        self.send_header('Content-Length', str(len(body)))\n        self._sec_headers()\n        self.end_headers()\n        self.wfile.write(body)\n\n    def log_message(self, *args):\n        pass\n\nhttp.server.HTTPServer(('127.0.0.1', PORT), HardenedHandler).serve_forever()\nPY\ncat <<'SH' > scripts/dast-headers.sh\n#!/usr/bin/env bash\nset -euo pipefail\nTARGET=\"${1:?Usage: dast-headers.sh <url>}\"\nHEADERS=$(curl -sfI \"$TARGET\")\necho \"$HEADERS\" | grep -qi '^Strict-Transport-Security:.*max-age='\necho \"$HEADERS\" | grep -qi '^Content-Security-Policy:.*default-src'\necho \"$HEADERS\" | grep -qi '^X-Content-Type-Options:[[:space:]]*nosniff'\necho \"$HEADERS\" | grep -qi '^X-Frame-Options:[[:space:]]*DENY'\necho \"$HEADERS\" | grep -qi '^Referrer-Policy:[[:space:]]*no-referrer'\nif echo \"$HEADERS\" | grep -qi '^X-Powered-By:'; then\n  echo 'FAIL: X-Powered-By header leaked' >&2\n  exit 1\nfi\nif echo \"$HEADERS\" | grep -qi 'Python/'; then\n  echo 'FAIL: runtime version banner leaked' >&2\n  exit 1\nfi\necho \"DAST_HEADERS_OK target=${TARGET}\"\nSH\nchmod +x scripts/dast-headers.sh\npython3 nfr_app.py &\nAPP_PID=$!\ntrap 'kill \"$APP_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\n./scripts/dast-headers.sh http://127.0.0.1:18131/health\nkill \"$APP_PID\" 2>/dev/null || true\ntrap - EXIT\necho 'STEP1_DAST_HEADERS_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`nfr_app.py` ကို `127.0.0.1:18131` ပေါ် boot တင်ပြီး `scripts/dast-headers.sh` က `curl -sfI` ဖြင့် security headers ၅ ခုလုံး ပါဝင်ကြောင်းနှင့် `X-Powered-By`/Python banner မပေါက်ကြားကြောင်း စစ်ဆေးအောင်မြင်၍ `STEP1_DAST_HEADERS_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DAST_HEADERS_OK target=http://127.0.0.1:18131/health",
+            "hintMy": "scripts/dast-headers.sh သည် HSTS, CSP, nosniff, X-Frame-Options, Referrer-Policy headers များကို စစ်ဆေးအောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_DAST_HEADERS_OK",
+            "hintMy": "nfr_app.py နှင့် scripts/dast-headers.sh ကို ဖန်တီး၍ loopback ပေါ် run စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DAST_HEADERS_OK;contains:STEP1_DAST_HEADERS_OK",
+          "failHintMy": "nfr_app.py တွင် security headers ၅ ခုလုံးထည့်ပြီး sys_version = '' ဖြင့် runtime version banner ဖျောက်ထားကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Loopback staging service ပေါ်တွင် automated DAST security-header baseline check (HSTS, CSP, nosniff, DENY, no-referrer, zero banner leak) အောင်မြင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.nfr.dast-headers",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m13_build` ရှိ `nfr_app.py` နှင့် `scripts/dast-headers.sh` ကို Step 2 (Fault-Injection Resilience Test) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 + curl loopback sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.13A.2",
+        "titleMy": "Step 2: Fault-Injection Resilience Service နှင့် Automated Recovery Test (`test_resilience.py`) တည်ဆောက် Run ပါ",
+        "command": "cd /var/tmp/lt_cicd_m13_build && cat <<'PY' > resilience_service.py\nclass DownstreamTimeoutError(Exception):\n    pass\n\nclass ResilientPricingService:\n    def __init__(self, pricing_client):\n        self.pricing_client = pricing_client\n        self.cache = {}\n\n    def quote(self, item_id: str) -> tuple[int, dict]:\n        try:\n            price = self.pricing_client(item_id)\n            self.cache[item_id] = price\n            return 200, {'item': item_id, 'price': price, 'degraded': False}\n        except DownstreamTimeoutError:\n            if item_id in self.cache:\n                return 200, {\n                    'item': item_id,\n                    'price': self.cache[item_id],\n                    'degraded': True,\n                    'fallback_used': True,\n                }\n            return 503, {'error': 'pricing_unavailable', 'degraded': True}\nPY\ncat <<'PY' > test_resilience.py\nimport unittest\nfrom resilience_service import DownstreamTimeoutError, ResilientPricingService\n\nclass TestResilienceFaultInjection(unittest.TestCase):\n    def test_graceful_fallback_on_injected_503_and_recovery(self):\n        fault = {'down': False}\n\n        def client(item_id):\n            if fault['down']:\n                raise DownstreamTimeoutError('503 upstream timeout')\n            return 4200\n\n        svc = ResilientPricingService(client)\n        code, body = svc.quote('plan-pro')\n        self.assertEqual(code, 200)\n        self.assertFalse(body['degraded'])\n\n        # Inject downstream failure\n        fault['down'] = True\n        code, body = svc.quote('plan-pro')\n        self.assertEqual(code, 200)\n        self.assertTrue(body['degraded'])\n        self.assertTrue(body['fallback_used'])\n        self.assertEqual(body['price'], 4200)\n\n        # Verify automatic recovery once downstream heals\n        fault['down'] = False\n        code, body = svc.quote('plan-pro')\n        self.assertEqual(code, 200)\n        self.assertFalse(body['degraded'])\n\n    def test_cold_cache_failure_returns_controlled_503_not_crash(self):\n        def always_down(_):\n            raise DownstreamTimeoutError('503')\n\n        svc = ResilientPricingService(always_down)\n        code, body = svc.quote('unknown-sku')\n        self.assertEqual(code, 503)\n        self.assertTrue(body['degraded'])\nPY\npython3 -m unittest -v test_resilience.py && echo 'STEP2_RESILIENCE_FAULT_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Downstream 503 timeout ကို တမင်ထိုးသွင်းစမ်းသပ်ရာ warm cache တွင် graceful degraded HTTP `200` (`fallback_used: True`) နှင့် cold cache တွင် controlled `503` ပြန်ပေးကာ unittest ၂ ခုလုံး pass ဖြစ်၍ `STEP2_RESILIENCE_FAULT_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "Ran 2 tests",
+            "hintMy": "test_resilience.py တွင် resilience test cases ၂ ခုလုံး run ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP2_RESILIENCE_FAULT_OK",
+            "hintMy": "resilience_service.py နှင့် test_resilience.py အောင်မြင်စွာ pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:Ran 2 tests;contains:STEP2_RESILIENCE_FAULT_OK",
+          "failHintMy": "ResilientPricingService တွင် DownstreamTimeoutError ကို ဖမ်း၍ cached fallback သို့မဟုတ် controlled 503 ပြန်ပေးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Dave Farley Ch 13.1 ၏ Testing Failure မူအတိုင်း selective fault injection, graceful degradation နှင့် auto-recovery ကို automated pipeline test ဖြင့် အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.nfr.resilience-fault",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`test_resilience.py` နှင့် `scripts/dast-headers.sh` ကို Step 3 (IaC Config Scan & Compliance Audit Trail) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.13A.3",
+        "titleMy": "Step 3: Hardened IaC (`Dockerfile`, `infra/ingress.json`), 6-Field Compliance `audit-record.json` နှင့် Static Policy Checker တည်ဆောက်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m13_build && cat <<'DOCKER' > Dockerfile\nFROM python:3.12-slim@sha256:1111111111111111111111111111111111111111111111111111111111111111\nRUN useradd --create-home --uid 10001 appuser\nWORKDIR /app\nCOPY nfr_app.py resilience_service.py ./\nUSER appuser\nEXPOSE 18131\nCMD [\"python3\", \"nfr_app.py\"]\nDOCKER\ncat <<'JSON' > infra/ingress.json\n{\n  \"cidr\": \"10.40.0.0/16\",\n  \"tls_min_version\": \"1.3\",\n  \"port\": 443\n}\nJSON\ncat <<'JSON' > audit-record.json\n{\n  \"commit_sha\": \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4\",\n  \"author\": \"dev-myo@example.com\",\n  \"signed_commit\": true,\n  \"ticket_id\": \"NFR-1301\",\n  \"artifact_digest\": \"sha256:2222222222222222222222222222222222222222222222222222222222222222\",\n  \"tests_executed\": [\"unit\", \"acceptance\", \"sast\", \"sca\", \"iac-scan\", \"dast-headers\", \"resilience\"],\n  \"all_tests_passed\": true,\n  \"environment\": \"ephemeral-staging-ci13\",\n  \"human_prod_ssh_write\": false,\n  \"prod_decision\": \"PROMOTED\"\n}\nJSON\ncat <<'PY' > scripts/check-iac-audit.py\nimport json, re, sys\n\ndef check_iac(dockerfile_path: str, ingress_path: str) -> list[str]:\n    errs = []\n    df = open(dockerfile_path).read()\n    ing = json.load(open(ingress_path))\n    if re.search(r'(?m)^FROM\\s+\\S+:latest\\b', df):\n        errs.append('HIGH: mutable :latest base image forbidden')\n    if not re.search(r'(?m)^FROM\\s+\\S+@sha256:[0-9a-f]{64}\\b', df):\n        errs.append('HIGH: FROM must pin immutable @sha256 digest')\n    if not re.search(r'(?m)^USER\\s+(?!root\\b|0\\b)\\S+', df):\n        errs.append('HIGH: container must run as non-root USER')\n    if ing.get('cidr') == '0.0.0.0/0':\n        errs.append('CRITICAL: wide-open 0.0.0.0/0 ingress forbidden')\n    if ing.get('tls_min_version') not in ('1.2', '1.3'):\n        errs.append('HIGH: tls_min_version must be 1.2 or 1.3')\n    return errs\n\ndef check_audit(audit_path: str) -> list[str]:\n    errs = []\n    rec = json.load(open(audit_path))\n    if not re.fullmatch(r'[0-9a-f]{40}', rec.get('commit_sha', '')):\n        errs.append('invalid 40-char commit_sha')\n    if not rec.get('signed_commit'):\n        errs.append('commit must be signed')\n    if not re.fullmatch(r'[A-Z]+-\\d+', rec.get('ticket_id', '')):\n        errs.append('missing ticket_id traceability link')\n    if not re.fullmatch(r'sha256:[0-9a-f]{64}', rec.get('artifact_digest', '')):\n        errs.append('missing immutable sha256 artifact_digest')\n    needed = {'unit', 'acceptance', 'sast', 'iac-scan', 'dast-headers', 'resilience'}\n    if not needed.issubset(set(rec.get('tests_executed', []))):\n        errs.append('missing required NFR/functional suites')\n    if rec.get('human_prod_ssh_write', True) is not False:\n        errs.append('human_prod_ssh_write must be false')\n    if rec.get('prod_decision') == 'PROMOTED' and not rec.get('all_tests_passed'):\n        errs.append('cannot promote with failing tests')\n    return errs\n\nif __name__ == '__main__':\n    mode = sys.argv[1]\n    errs = check_iac(sys.argv[2], sys.argv[3]) if mode == 'iac' else check_audit(sys.argv[2])\n    if errs:\n        sys.exit('POLICY_BLOCKED: ' + '; '.join(errs))\n    print(f'POLICY_PASS mode={mode}')\nPY\npython3 scripts/check-iac-audit.py iac Dockerfile infra/ingress.json\npython3 scripts/check-iac-audit.py audit audit-record.json\necho 'STEP3_IAC_AUDIT_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Digest-pinned non-root `Dockerfile`, TLS 1.3 private `infra/ingress.json`, နှင့် signed commit + ticket ID + `human_prod_ssh_write: false` ပါ `audit-record.json` နှစ်ခုလုံး `POLICY_PASS` ဖြစ်ပြီး `STEP3_IAC_AUDIT_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "POLICY_PASS mode=iac",
+            "hintMy": "Dockerfile နှင့် infra/ingress.json သည် IaC security policy အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "POLICY_PASS mode=audit",
+            "hintMy": "audit-record.json သည် Farley 6-field compliance audit policy အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP3_IAC_AUDIT_OK",
+            "hintMy": "IaC နှင့် Audit checks နှစ်ခုလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:POLICY_PASS mode=iac;contains:POLICY_PASS mode=audit;contains:STEP3_IAC_AUDIT_OK",
+          "failHintMy": "Dockerfile တွင် @sha256 pin နှင့် non-root USER, ingress.json တွင် private CIDR + TLS 1.3, audit-record.json တွင် ticket_id + signed_commit + human_prod_ssh_write: false ပါကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Static IaC scanning policy နှင့် Farley Ch 13.2 ၏ 6-field provenance/compliance audit ledger နှစ်ခုလုံး အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.nfr.iac-audit",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`Dockerfile`, `infra/ingress.json`, `audit-record.json`, နှင့် `scripts/check-iac-audit.py` ကို Step 4 (Fail-Closed Workflow Security Hardening & Negative Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 policy checker sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.13A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Fail-Closed `.github/workflows/nfr-gates.yml` တည်ဆောက်ပြီး Negative Verification Tests ၃ ခုဖြင့် သက်သေပြပါ",
+        "command": "cd /var/tmp/lt_cicd_m13_build && cat <<'YAML' > .github/workflows/nfr-gates.yml\nname: Fail-Closed NFR Security Gates\non:\n  pull_request:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  nfr-security:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Run IaC Trivy Config Gate (fail-closed)\n        run: |\n          set -euo pipefail\n          trivy config --exit-code 1 --severity HIGH,CRITICAL ./infra ./Dockerfile\n      - name: Run Ephemeral Staging DAST Header Gate\n        env:\n          STAGING_URL: http://127.0.0.1:18131/health\n        run: |\n          set -euo pipefail\n          ./scripts/dast-headers.sh \"$STAGING_URL\"\nYAML\ncat <<'PY' > scripts/check-workflow.py\nimport re, sys\n\nwf = open(sys.argv[1]).read()\nerrs = []\nif 'write-all' in wf:\n    errs.append('permissions: write-all forbidden')\nif not re.search(r'(?m)^permissions:\\s*\\n\\s+contents:\\s*read\\b', wf):\n    errs.append('minimal top-level permissions: contents: read required')\nif not re.search(r'uses:\\s*actions/checkout@[0-9a-f]{40}\\b', wf):\n    errs.append('actions/checkout must be 40-char SHA pinned')\nif re.search(r'continue-on-error:\\s*true', wf):\n    errs.append('fail-open continue-on-error: true forbidden')\nif re.search(r'\\|\\|\\s*true\\b', wf):\n    errs.append('fail-open || true bypass forbidden')\nif 'trivy config' not in wf or '--exit-code 1' not in wf:\n    errs.append('trivy config must set --exit-code 1')\nif re.search(r'https?://prod\\.', wf):\n    errs.append('DAST must never target production URL')\nif errs:\n    sys.exit('WORKFLOW_BLOCKED: ' + '; '.join(errs))\nprint('WORKFLOW_HARDENED_OK')\nPY\npython3 scripts/check-workflow.py .github/workflows/nfr-gates.yml\n# Negative Test 1: fail-open workflow with continue-on-error & || true\nprintf 'permissions: write-all\\nsteps:\\n  - uses: actions/checkout@v4\\n  - continue-on-error: true\\n    run: trivy config ./infra || true\\n' > bad_wf.yml\npython3 scripts/check-workflow.py bad_wf.yml 2>/dev/null || echo 'NEG_FAIL_OPEN_BLOCKED=1'\n# Negative Test 2: vulnerable Dockerfile with :latest and USER root\nprintf 'FROM python:latest\\nUSER root\\n' > bad_Dockerfile\npython3 scripts/check-iac-audit.py iac bad_Dockerfile infra/ingress.json 2>/dev/null || echo 'NEG_IAC_ROOT_BLOCKED=1'\n# Negative Test 3: audit record missing ticket_id and enabling human SSH write\nprintf '{\"commit_sha\":\"aaaa\",\"signed_commit\":false,\"human_prod_ssh_write\":true}' > bad_audit.json\npython3 scripts/check-iac-audit.py audit bad_audit.json 2>/dev/null || echo 'NEG_AUDIT_MISSING_BLOCKED=1'\nrm -f bad_wf.yml bad_Dockerfile bad_audit.json\necho 'STEP4_NFR_SECURITY_GATE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened `nfr-gates.yml` သည် `WORKFLOW_HARDENED_OK` ဖြစ်ပြီး Negative tests ၃ ခု (fail-open workflow, `USER root`/`:latest` Dockerfile, နှင့် unsigned/SSH-open audit record) အားလုံး non-zero ဖြင့် block ဖြစ်ကာ `=1` flags ၃ ခုလုံးနှင့် `STEP4_NFR_SECURITY_GATE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "WORKFLOW_HARDENED_OK",
+            "hintMy": ".github/workflows/nfr-gates.yml သည် fail-closed rules အားလုံး pass ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_FAIL_OPEN_BLOCKED=1",
+            "hintMy": "continue-on-error: true နှင့် || true ပါသော workflow ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_IAC_ROOT_BLOCKED=1",
+            "hintMy": ":latest နှင့် USER root ပါသော Dockerfile ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_AUDIT_MISSING_BLOCKED=1",
+            "hintMy": "ticket_id မပါဘဲ human_prod_ssh_write: true ဖြစ်နေသော audit record ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_NFR_SECURITY_GATE_OK",
+            "hintMy": "Positive check နှင့် Negative security tests ၃ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:WORKFLOW_HARDENED_OK;contains:NEG_FAIL_OPEN_BLOCKED=1;contains:NEG_IAC_ROOT_BLOCKED=1;contains:NEG_AUDIT_MISSING_BLOCKED=1;contains:STEP4_NFR_SECURITY_GATE_OK",
+          "failHintMy": "nfr-gates.yml နှင့် check-workflow.py ကို ဖန်တီးပြီး negative tests ၃ ခုလုံး =1 ထွက်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Fail-closed NFR workflow, IaC root/latest guard, နှင့် compliance audit gate ၃ ခုလုံး negative security tests များဖြင့် အမှန်တကယ် တားဆီးနိုင်ကြောင်း သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.nfr.fail-closed-gate",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m13_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 security policy sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.13B",
+    "titleMy": "Part 2 (Incident Ticket #1): Fail-Open DAST Header Gate, Banner Leak & Cascading 500 Resilience Fault Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Staging NFR pipeline sandbox `/var/tmp/lt_cicd_m13_inc1` တွင် ချို့ယွင်းချက် ၃ ခု ဖြစ်ပွားနေသည် — (1) `app_headers.json` တွင် `Strict-Transport-Security`, `Content-Security-Policy`, `X-Content-Type-Options`, နှင့် `X-Frame-Options` headers မပါဝင်ဘဲ `X-Powered-By: Express/4.17.1` version banner ပေါက်ကြားနေခြင်း၊ (2) `dast_check.sh` သည် `|| true` ပါဝင်နေသဖြင့် header ချို့ယွင်းချက်ရှိသော်လည်း exit `0` ပြန်နေသော fail-open bug ဖြစ်နေခြင်း (stdin `-` သို့မဟုတ် file path ကို fail-closed စစ်ဆေးရမည်)၊ (3) `checkout_service.py` သည် downstream inventory `503`/timeout ဖြစ်ချိန်တွင် fallback မသုံးဘဲ unhandled `RuntimeError` crash တက်၍ `test_checkout_resilience.py` fail နေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.13B.1",
+        "titleMy": "Multi-Fault Incident Fix: Hardened `app_headers.json`, Fail-Closed `dast_check.sh`, နှင့် Graceful-Fallback `checkout_service.py` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m13_inc1 && mkdir -p /var/tmp/lt_cicd_m13_inc1 && cd /var/tmp/lt_cicd_m13_inc1 && cat <<'JSON' > app_headers.json\n{\n  \"Content-Type\": \"application/json\",\n  \"X-Powered-By\": \"Express/4.17.1\"\n}\nJSON\ncat <<'SH' > dast_check.sh\n#!/usr/bin/env bash\n# FAULT 2: fail-open! ignores missing security headers with || true\npython3 -c 'import sys; sys.exit(1)' || true\necho 'DAST_CHECK_PASS'\nSH\nchmod +x dast_check.sh\ncat <<'PY' > checkout_service.py\nclass InventoryError(Exception):\n    pass\n\nclass CheckoutService:\n    def __init__(self, inv_fn):\n        self.inv_fn = inv_fn\n        self.cache = {'sku-1': 5}\n\n    def check_stock(self, sku: str) -> tuple[int, dict]:\n        # FAULT 3: crashes with unhandled exception on downstream fault!\n        qty = self.inv_fn(sku)\n        self.cache[sku] = qty\n        return 200, {'sku': sku, 'qty': qty, 'degraded': False}\nPY\ncat <<'PY' > test_checkout_resilience.py\nimport unittest\nfrom checkout_service import CheckoutService, InventoryError\n\nclass TestCheckoutResilience(unittest.TestCase):\n    def test_fallback_when_inventory_fails(self):\n        def broken(_):\n            raise InventoryError('downstream 503')\n        svc = CheckoutService(broken)\n        code, body = svc.check_stock('sku-1')\n        self.assertEqual(code, 200)\n        self.assertTrue(body['degraded'])\n        self.assertEqual(body['qty'], 5)\n\n    def test_normal_when_inventory_recovers(self):\n        svc = CheckoutService(lambda _: 9)\n        code, body = svc.check_stock('sku-1')\n        self.assertEqual(code, 200)\n        self.assertFalse(body['degraded'])\n        self.assertEqual(body['qty'], 9)\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m13_inc1\ncat <<'JSON' > app_headers.json\n{\n  \"Content-Type\": \"application/json\",\n  \"Strict-Transport-Security\": \"max-age=63072000; includeSubDomains; preload\",\n  \"Content-Security-Policy\": \"default-src 'self'; frame-ancestors 'none'\",\n  \"X-Content-Type-Options\": \"nosniff\",\n  \"X-Frame-Options\": \"DENY\",\n  \"Referrer-Policy\": \"no-referrer\"\n}\nJSON\ncat <<'SH' > dast_check.sh\n#!/usr/bin/env bash\nset -euo pipefail\nTARGET=\"${1:?Usage: dast_check.sh <json-file-or-->}\"\npython3 - \"$TARGET\" <<'PY'\nimport json, sys\ntarget = sys.argv[1]\ndata = json.load(sys.stdin if target == '-' else open(target))\nhdrs = {k.lower(): str(v) for k, v in data.items()}\nerrs = []\nif 'max-age=' not in hdrs.get('strict-transport-security', '').lower():\n    errs.append('missing HSTS')\nif 'default-src' not in hdrs.get('content-security-policy', '').lower():\n    errs.append('missing CSP')\nif hdrs.get('x-content-type-options', '').lower() != 'nosniff':\n    errs.append('missing X-Content-Type-Options: nosniff')\nif hdrs.get('x-frame-options', '').upper() not in ('DENY', 'SAMEORIGIN'):\n    errs.append('missing X-Frame-Options')\nif 'x-powered-by' in hdrs:\n    errs.append('forbidden X-Powered-By banner')\nif errs:\n    sys.exit('DAST_FAIL: ' + ', '.join(errs))\nprint('DAST_CHECK_PASS')\nPY\nSH\nchmod +x dast_check.sh\ncat <<'PY' > checkout_service.py\nclass InventoryError(Exception):\n    pass\n\nclass CheckoutService:\n    def __init__(self, inv_fn):\n        self.inv_fn = inv_fn\n        self.cache = {'sku-1': 5}\n\n    def check_stock(self, sku: str) -> tuple[int, dict]:\n        try:\n            qty = self.inv_fn(sku)\n            self.cache[sku] = qty\n            return 200, {'sku': sku, 'qty': qty, 'degraded': False}\n        except InventoryError:\n            if sku in self.cache:\n                return 200, {'sku': sku, 'qty': self.cache[sku], 'degraded': True}\n            return 503, {'error': 'inventory_unavailable', 'degraded': True}\nPY\n! grep -q '|| true' dast_check.sh\n./dast_check.sh app_headers.json | grep -q 'DAST_CHECK_PASS'\n! printf '{\"X-Powered-By\":\"Express\"}' | ./dast_check.sh - >/dev/null 2>&1\npython3 -m unittest -v test_checkout_resilience.py\necho 'INC1_DAST_RESILIENCE_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m13_inc1\n! grep -q '|| true' dast_check.sh\n./dast_check.sh app_headers.json | grep -q 'DAST_CHECK_PASS'\n! printf '{\"X-Powered-By\":\"Express\"}' | ./dast_check.sh - >/dev/null 2>&1\npython3 -m unittest -v test_checkout_resilience.py\necho 'INC1_DAST_RESILIENCE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`dast_check.sh` မှ `|| true` ဖယ်ပြီး `app_headers.json` pass + broken JSON reject ဖြစ်ကာ `test_checkout_resilience.py` unittest ၂ ခုလုံး pass ဖြစ်မှ `INC1_DAST_RESILIENCE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_DAST_RESILIENCE_OK",
+            "hintMy": "Fault ၃ ခုလုံး (hardened app_headers.json, fail-closed dast_check.sh, resilient checkout_service.py) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_DAST_RESILIENCE_OK",
+          "failHintMy": "dast_check.sh တွင် || true မပါဘဲ valid app_headers.json ကို pass ပေးပြီး bad JSON stdin ကို non-zero ဖြင့် ပယ်ချရမည်၊ checkout_service.py သည် InventoryError ကို cached fallback ဖြင့် handle လုပ်ရမည်။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးပြီ။ Missing security headers/banner leak, fail-open DAST gate နှင့် cascading 500 resilience bug ၃ ခုလုံး အောင်မြင်စွာ ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.nfr.inc1-dast-resilience",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m13_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.13C",
+    "titleMy": "Part 2 (Incident Ticket #2 — Security & Compliance Audit): Fail-Open Trivy/ZAP Workflow, Root/Open-CIDR IaC & Broken Audit Trail Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Security & Compliance Audit): Production NFR gate sandbox `/var/tmp/lt_cicd_m13_inc2` တွင် critical ချို့ယွင်းချက် ၃ ခု တွေ့ရှိထားသည် — (1) `.github/workflows/nfr-security.yml` တွင် `permissions: write-all`, mutable `actions/checkout@v4`, `continue-on-error: true`, `|| true`, `--exit-code 1` မပါသော `trivy config`, နှင့် production URL (`https://prod.example.com`) ကို တိုက်ရိုက် scan သော DAST step ပါဝင်နေခြင်း၊ (2) `Dockerfile` တွင် `FROM python:latest` နှင့် `USER root` ဖြစ်နေပြီး `ingress.json` တွင် `cidr: \"0.0.0.0/0\"` နှင့် `tls_min_version: \"1.0\"` ဖွင့်ထားခြင်း၊ (3) `audit-trail.json` တွင် `ticket_id` မပါဝင်ခြင်း၊ `signed_commit: false` ဖြစ်နေခြင်း၊ နှင့် `human_prod_ssh_write: true` ဖွင့်ထားခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.13C.1",
+        "titleMy": "Multi-Fault Security Fix: Fail-Closed `.github/workflows/nfr-security.yml`, Hardened `Dockerfile`/`ingress.json`, နှင့် Compliant `audit-trail.json` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m13_inc2 && mkdir -p /var/tmp/lt_cicd_m13_inc2/.github/workflows && cd /var/tmp/lt_cicd_m13_inc2 && cat <<'YAML' > .github/workflows/nfr-security.yml\nname: Broken NFR Security\non: [push]\npermissions: write-all\njobs:\n  nfr:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v4\n      - name: IaC scan\n        continue-on-error: true\n        run: trivy config . || true\n      - name: DAST scan\n        run: zap-baseline.py -t https://prod.example.com || true\nYAML\ncat <<'DOCKER' > Dockerfile\nFROM python:latest\nUSER root\nCMD [\"python3\", \"app.py\"]\nDOCKER\ncat <<'JSON' > ingress.json\n{\n  \"cidr\": \"0.0.0.0/0\",\n  \"tls_min_version\": \"1.0\",\n  \"port\": 80\n}\nJSON\ncat <<'JSON' > audit-trail.json\n{\n  \"commit_sha\": \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4\",\n  \"author\": \"dev-lin@example.com\",\n  \"signed_commit\": false,\n  \"ticket_id\": \"\",\n  \"artifact_digest\": \"app:latest\",\n  \"human_prod_ssh_write\": true\n}\nJSON",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m13_inc2\ncat <<'YAML' > .github/workflows/nfr-security.yml\nname: Hardened NFR Security Gates\non:\n  pull_request:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  nfr:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: IaC scan (fail-closed)\n        run: |\n          set -euo pipefail\n          trivy config --exit-code 1 --severity HIGH,CRITICAL .\n      - name: DAST baseline (ephemeral staging)\n        run: |\n          set -euo pipefail\n          zap-baseline.py -t http://127.0.0.1:8080\nYAML\ncat <<'DOCKER' > Dockerfile\nFROM python:3.12-slim@sha256:3333333333333333333333333333333333333333333333333333333333333333\nRUN useradd --create-home --uid 10001 appuser\nWORKDIR /app\nUSER appuser\nCMD [\"python3\", \"app.py\"]\nDOCKER\ncat <<'JSON' > ingress.json\n{\n  \"cidr\": \"10.50.0.0/16\",\n  \"tls_min_version\": \"1.3\",\n  \"port\": 443\n}\nJSON\ncat <<'JSON' > audit-trail.json\n{\n  \"commit_sha\": \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4\",\n  \"author\": \"dev-lin@example.com\",\n  \"signed_commit\": true,\n  \"ticket_id\": \"SEC-1399\",\n  \"artifact_digest\": \"sha256:4444444444444444444444444444444444444444444444444444444444444444\",\n  \"human_prod_ssh_write\": false\n}\nJSON\npython3 - <<'PY'\nimport json, re\nwf = open('.github/workflows/nfr-security.yml').read()\nassert 'write-all' not in wf\nassert re.search(r'(?m)^permissions:\\s*\\n\\s+contents:\\s*read\\b', wf)\nassert re.search(r'uses:\\s*actions/checkout@[0-9a-f]{40}\\b', wf)\nassert not re.search(r'continue-on-error:\\s*true', wf)\nassert not re.search(r'\\|\\|\\s*true\\b', wf)\nassert 'trivy config' in wf and '--exit-code 1' in wf\nassert 'prod.example.com' not in wf\ndf = open('Dockerfile').read()\nassert ':latest' not in df\nassert re.search(r'(?m)^FROM\\s+\\S+@sha256:[0-9a-f]{64}\\b', df)\nassert re.search(r'(?m)^USER\\s+(?!root\\b|0\\b)\\S+', df)\ning = json.load(open('ingress.json'))\nassert ing['cidr'] != '0.0.0.0/0' and ing['tls_min_version'] in ('1.2', '1.3') and ing['port'] == 443\naud = json.load(open('audit-trail.json'))\nassert aud['signed_commit'] is True\nassert re.fullmatch(r'[A-Z]+-\\d+', aud['ticket_id'])\nassert re.fullmatch(r'sha256:[0-9a-f]{64}', aud['artifact_digest'])\nassert aud['human_prod_ssh_write'] is False\nprint('INC2_NFR_COMPLIANCE_OK')\nPY",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m13_inc2\npython3 - <<'PY'\nimport json, re\nwf = open('.github/workflows/nfr-security.yml').read()\nassert 'write-all' not in wf\nassert re.search(r'(?m)^permissions:\\s*\\n\\s+contents:\\s*read\\b', wf)\nassert re.search(r'uses:\\s*actions/checkout@[0-9a-f]{40}\\b', wf)\nassert not re.search(r'continue-on-error:\\s*true', wf)\nassert not re.search(r'\\|\\|\\s*true\\b', wf)\nassert 'trivy config' in wf and '--exit-code 1' in wf\nassert 'prod.example.com' not in wf\ndf = open('Dockerfile').read()\nassert ':latest' not in df\nassert re.search(r'(?m)^FROM\\s+\\S+@sha256:[0-9a-f]{64}\\b', df)\nassert re.search(r'(?m)^USER\\s+(?!root\\b|0\\b)\\S+', df)\ning = json.load(open('ingress.json'))\nassert ing['cidr'] != '0.0.0.0/0' and ing['tls_min_version'] in ('1.2', '1.3') and ing['port'] == 443\naud = json.load(open('audit-trail.json'))\nassert aud['signed_commit'] is True\nassert re.fullmatch(r'[A-Z]+-\\d+', aud['ticket_id'])\nassert re.fullmatch(r'sha256:[0-9a-f]{64}', aud['artifact_digest'])\nassert aud['human_prod_ssh_write'] is False\nprint('INC2_NFR_COMPLIANCE_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`nfr-security.yml` မှ fail-open bypass/prod DAST များဖယ်ပြီး `Dockerfile`/`ingress.json` နှင့် `audit-trail.json` ၃ ခုလုံး compliance/security rules ကိုက်ညီမှ `INC2_NFR_COMPLIANCE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_NFR_COMPLIANCE_OK",
+            "hintMy": "Fault ၃ ခုလုံး (fail-closed nfr-security.yml, hardened Dockerfile/ingress.json, compliant audit-trail.json) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_NFR_COMPLIANCE_OK",
+          "failHintMy": "nfr-security.yml တွင် minimal permissions, 40-char SHA pin, --exit-code 1, zero || true/continue-on-error, non-prod DAST target ထားပါ၊ Dockerfile ကို @sha256 + non-root, ingress ကို private CIDR + TLS 1.3 + 443, audit-trail.json ကို signed + ticket_id + sha256 + human_prod_ssh_write: false ပြင်ပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးပြီ။ Fail-open scanner workflow, root/open-CIDR IaC misconfigs နှင့် broken compliance audit trail အားလုံး အပြီးသတ် ပိတ်ဆို့ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.nfr.inc2-compliance-hardening",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m13_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 security/compliance sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
