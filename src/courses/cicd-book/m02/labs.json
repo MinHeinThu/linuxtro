@@ -1,42 +1,48 @@
 [
   {
-    "id": "LC.1",
-    "titleMy": "Fix GitHub Actions Command Injection & Least-Privilege Permissions",
+    "id": "CI2.L1",
+    "titleMy": "Part 1 (Guided Build): Build-Once Deployment Pipeline နှင့် Immutable SHA-256 Artifact Handoff တည်ဆောက်ခြင်း",
+    "kind": "guided-build",
+    "scenarioMy": "သင်သည် `orders-web` ဟူသော independently deployable unit အတွက် 4-Stage Deployment Pipeline (Commit Stage → Artifact Repository → Acceptance Stage → Production Ready) ကို `/var/tmp/lt_cicd_m02_build` sandbox ထဲတွင် အစမှအဆုံး ကိုယ်တိုင် တည်ဆောက်စမ်းသပ်ရမည်။ Step 1 တွင် fast unit tests run ပြီး exact Release Candidate tarball နှင့် SHA-256 digest ကို တစ်ကြိမ်တည်း build သိမ်းမည်၊ Step 2 တွင် hardened GitHub Actions Build-Once workflow YAML ရေးသားစစ်ဆေးမည်၊ Step 3 တွင် exact artifact ကို staging သို့ promote လုပ်ကာ 1-byte tamper negative security test ဖြင့် fail-closed gate ကို သက်သေပြပြီး prod သို့ promote မည်၊ Step 4 တွင် sandbox ကို အပြီးသတ် သန့်ရှင်းဖျက်သိမ်းမည်။",
     "sectionRefs": [
-      "CI.2",
-      "CI.3"
+      "CI.2"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LC.1.1",
-        "titleMy": "Vulnerable Workflow YAML မှ Script Injection နှင့် Static AWS Keys ကို OIDC + env: ဖြင့် ပြင်ဆင်ပါ",
-        "setup": "rm -rf /tmp/lt_ci_1 && mkdir -p /tmp/lt_ci_1 && cat <<'EOF' > /tmp/lt_ci_1/ci.yml\nname: CI\non: [pull_request]\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.pull_request.title }}\"\nEOF",
-        "command": "cat <<'EOF' > /tmp/lt_ci_1/ci.yml\nname: CI\non: [pull_request]\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          PR_TITLE: ${{ github.event.pull_request.title }}\n        run: printf '%s\\n' \"$PR_TITLE\"\nEOF\ngrep -E 'contents: read|PR_TITLE:' /tmp/lt_ci_1/ci.yml",
+        "id": "CI2.L1.1",
+        "titleMy": "Step 1 — Commit Stage: Fast Unit Tests Run ပြီး Immutable Release Candidate + SHA-256 Digest တစ်ကြိမ်တည်း Build ထုတ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m02_build && mkdir -p /var/tmp/lt_cicd_m02_build/{repo/src,repo/tests,artifacts,staging,prod}",
+        "command": "BASE=/var/tmp/lt_cicd_m02_build\ncat <<'EOF' > \"$BASE/repo/src/app.py\"\ndef calculate_total(price, qty):\n    if price < 0 or qty < 0:\n        raise ValueError(\"negative input rejected\")\n    return price * qty\n\nif __name__ == \"__main__\":\n    print(f\"ORDERS_WEB_OK total={calculate_total(25, 4)}\")\nEOF\ncat <<'EOF' > \"$BASE/repo/tests/test_app.py\"\nimport sys\nsys.path.insert(0, \"/var/tmp/lt_cicd_m02_build/repo/src\")\nfrom app import calculate_total\nassert calculate_total(10, 3) == 30\ntry:\n    calculate_total(-5, 2)\n    raise AssertionError(\"negative price must fail\")\nexcept ValueError:\n    pass\nprint(\"UNIT_TEST=PASS\")\nEOF\npython3 \"$BASE/repo/tests/test_app.py\"\ntar -czf \"$BASE/artifacts/rc-001.tar.gz\" -C \"$BASE/repo/src\" app.py\n(cd \"$BASE/artifacts\" && sha256sum rc-001.tar.gz > rc-001.sha256)\nDIGEST=$(awk '{print $1}' \"$BASE/artifacts/rc-001.sha256\")\nprintf '{\"artifact\":\"rc-001.tar.gz\",\"sha256\":\"%s\",\"stage\":\"commit\"}\\n' \"$DIGEST\" > \"$BASE/artifacts/manifest.json\"\ncat \"$BASE/artifacts/rc-001.sha256\"\necho \"COMMIT_STAGE_BUILD_ONCE=PASS\"",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Workflow YAML တွင် `contents: read` နှင့် `env: PR_TITLE` မှတစ်ဆင့် safe quoting သုံးထားကြောင်း အတည်ပြုနိုင်မည်လား။",
+        "predictPromptMy": "Fast unit tests (positive + negative input rejection) အောင်မြင်ပြီး `artifacts/rc-001.tar.gz` နှင့် `rc-001.sha256` ဖန်တီးပြီးပါက `UNIT_TEST=PASS` နှင့် `COMMIT_STAGE_BUILD_ONCE=PASS` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "contents: read",
-            "hintMy": "Least-privilege permissions ပါဝင်ရမည်။"
+            "value": "UNIT_TEST=PASS",
+            "hintMy": "Commit Stage unit tests အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "regex",
+            "value": "[0-9a-f]{64}  rc-001\\.tar\\.gz",
+            "hintMy": "64-hex SHA-256 digest ကို `rc-001.sha256` ထဲ သိမ်းရမည်။"
           },
           {
             "kind": "contains",
-            "value": "PR_TITLE:",
-            "hintMy": "Untrusted input ကို env: မှတစ်ဆင့် ပို့ရမည်။"
+            "value": "COMMIT_STAGE_BUILD_ONCE=PASS",
+            "hintMy": "Release Candidate artifact နှင့် manifest ဖန်တီးပြီးကြောင်း အတည်ပြုရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:contents: read;contains:PR_TITLE:",
-          "failHintMy": "Least-privilege permissions ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — Workflow security audit သည် least-privilege `permissions:`, OIDC `id-token: write`, နှင့် `run:` block ထဲ untrusted `${{ github.event.* }}` script injection မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:UNIT_TEST=PASS;regex:[0-9a-f]{64}  rc-001\\.tar\\.gz;contains:COMMIT_STAGE_BUILD_ONCE=PASS",
+          "failHintMy": "Unit test အောင်မြင်ပြီး `rc-001.tar.gz` နှင့် `rc-001.sha256` ဖိုင်များ `/var/tmp/lt_cicd_m02_build/artifacts/` ထဲ ဖန်တီးထားကြောင်း စစ်ပါ။",
+          "passTraceMy": "Gate pass — Commit Stage သည် fast unit tests အောင်မြင်ပြီး exact Release Candidate ကို တစ်ကြိမ်တည်း build ထုတ်ကာ SHA-256 digest နှင့်တကွ Artifact Repository ထဲ သိမ်းဆည်းပြီးပါပြီ။"
         },
-        "traceId": "trace.cicd.audit",
+        "traceId": "trace.ci2.commit-build",
         "animation": {
           "scene": "CicdPipelineGate2D",
           "phases": [
@@ -45,53 +51,163 @@
             "evidence"
           ]
         },
-        "cleanup": [
-          "rm -rf /tmp/lt_ci_1"
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m02_build/repo` နှင့် `artifacts/{rc-001.tar.gz,rc-001.sha256,manifest.json}` ကို Step 2 ၏ workflow YAML validation နှင့် Step 3 ၏ Acceptance/Production promotion တွင် ဆက်လက်အသုံးပြုမည်။",
+        "cleanup": [],
+        "capturedOn": "Local POSIX shell verification (Rocky Linux 9/10 offline sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "CI2.L1.2",
+        "titleMy": "Step 2 — Hardened Build-Once GitHub Actions Workflow YAML ရေးသား၍ Policy စစ်ဆေးပါ",
+        "command": "BASE=/var/tmp/lt_cicd_m02_build\nmkdir -p \"$BASE/repo/.github/workflows\"\ncat <<'EOF' > \"$BASE/repo/.github/workflows/pipeline.yml\"\nname: Deployment Pipeline\non:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\npermissions:\n  contents: read\nconcurrency:\n  group: pipeline-${{ github.ref }}\n  cancel-in-progress: true\njobs:\n  commit-stage:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - run: python3 tests/test_app.py\n      - run: |\n          tar -czf rc-001.tar.gz -C src app.py\n          sha256sum rc-001.tar.gz > rc-001.sha256\n      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: rc-001\n          path: |\n            rc-001.tar.gz\n            rc-001.sha256\n  acceptance-stage:\n    needs: [commit-stage]\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n        with:\n          name: rc-001\n      - run: sha256sum -c rc-001.sha256\n  deploy-production:\n    needs: [acceptance-stage]\n    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n        with:\n          name: rc-001\n      - run: sha256sum -c rc-001.sha256\nEOF\npython3 -c '\nimport re\ntext = open(\"/var/tmp/lt_cicd_m02_build/repo/.github/workflows/pipeline.yml\").read()\nassert \"contents: read\" in text, \"missing least-privilege permissions\"\nassert \"needs: [commit-stage]\" in text, \"acceptance must depend on commit-stage\"\nassert \"needs: [acceptance-stage]\" in text, \"deploy must depend on acceptance-stage\"\nassert \"upload-artifact@\" in text and \"download-artifact@\" in text, \"missing artifact handoff\"\nassert text.count(\"sha256sum -c rc-001.sha256\") == 2, \"both downstream jobs must verify digest\"\nassert \"continue-on-error: true\" not in text, \"fail-open gate forbidden\"\nassert not re.search(r\"uses:.*@v[0-9]+\", text), \"mutable tag forbidden\"\nprint(\"WORKFLOW_POLICY_AUDIT=PASS\")\n'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Least-privilege `permissions: contents: read`, `needs:` job chain, 40-char SHA pinned actions နှင့် downstream `sha256sum -c` checks အားလုံး ပါဝင်ပါက `WORKFLOW_POLICY_AUDIT=PASS` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "WORKFLOW_POLICY_AUDIT=PASS",
+            "hintMy": "Workflow policy assertions အားလုံး အောင်မြင်ရမည်။"
+          }
         ],
-        "capturedOn": "Rocky Linux 9/10",
+        "gate": {
+          "validator": "contains:WORKFLOW_POLICY_AUDIT=PASS",
+          "failHintMy": "`pipeline.yml` ထဲတွင် `contents: read`, `needs:`, 40-char SHA pin, နှင့် `sha256sum -c` checks များ ပြည့်စုံစွာ ပါဝင်ကြောင်း စစ်ပါ။",
+          "passTraceMy": "Gate pass — Hardened 3-job GitHub Actions Build-Once workflow YAML သည် Single Path, least-privilege, SHA pinning နှင့် fail-closed digest verification စည်းမျဉ်းအားလုံး အောင်မြင်ပါပြီ။"
+        },
+        "traceId": "trace.ci2.yaml-handoff",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m02_build/repo/.github/workflows/pipeline.yml` နှင့် `artifacts/rc-001.*` ကို Step 3 တွင် လက်တွေ့ staging promotion နှင့် 1-byte tamper negative security test အတွက် ဆက်သုံးမည်။",
+        "cleanup": [],
+        "capturedOn": "Local POSIX shell verification (Rocky Linux 9/10 offline sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "CI2.L1.3",
+        "titleMy": "Step 3 — Acceptance Stage Promotion, 1-Byte Tamper Negative Security Test နှင့် Production Promotion",
+        "command": "BASE=/var/tmp/lt_cicd_m02_build\ncp \"$BASE/artifacts/rc-001.tar.gz\" \"$BASE/artifacts/rc-001.sha256\" \"$BASE/staging/\"\n(cd \"$BASE/staging\" && sha256sum -c rc-001.sha256)\ntar -xzf \"$BASE/staging/rc-001.tar.gz\" -C \"$BASE/staging\"\npython3 \"$BASE/staging/app.py\" | grep -q \"ORDERS_WEB_OK total=100\" && echo \"STAGING_ACCEPTANCE=PASS\"\n\nmkdir -p \"$BASE/tampered\"\ncp \"$BASE/artifacts/rc-001.tar.gz\" \"$BASE/artifacts/rc-001.sha256\" \"$BASE/tampered/\"\nprintf 'X' >> \"$BASE/tampered/rc-001.tar.gz\"\nif (cd \"$BASE/tampered\" && sha256sum -c rc-001.sha256 >/dev/null 2>&1); then\n  echo \"TAMPER_GATE_BLOCKED=FAIL\"\n  exit 1\nelse\n  echo \"TAMPER_GATE_BLOCKED=PASS\"\nfi\n\ncp \"$BASE/artifacts/rc-001.tar.gz\" \"$BASE/artifacts/rc-001.sha256\" \"$BASE/prod/\"\n(cd \"$BASE/prod\" && sha256sum -c rc-001.sha256)\ntar -xzf \"$BASE/prod/rc-001.tar.gz\" -C \"$BASE/prod\"\npython3 \"$BASE/prod/app.py\" | grep -q \"ORDERS_WEB_OK total=100\" && echo \"PROD_PROMOTED=PASS\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Clean Release Candidate သည် Staging နှင့် Prod တွင် `sha256sum -c` အောင်မြင်ပြီး 1-byte tampered copy ကိုမူ fail-closed gate က ပိတ်ဆို့ (`TAMPER_GATE_BLOCKED=PASS`) နိုင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STAGING_ACCEPTANCE=PASS",
+            "hintMy": "Staging acceptance smoke test နှင့် checksum check အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TAMPER_GATE_BLOCKED=PASS",
+            "hintMy": "1-byte tampered artifact ကို `sha256sum -c` က non-zero exit code ဖြင့် ပိတ်ဆို့ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "PROD_PROMOTED=PASS",
+            "hintMy": "Verified exact bytes ကို production သို့ promote ပြီး smoke test အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STAGING_ACCEPTANCE=PASS;contains:TAMPER_GATE_BLOCKED=PASS;contains:PROD_PROMOTED=PASS",
+          "failHintMy": "Step 1 မှ `artifacts/rc-001.*` ရှိနေကြောင်းနှင့် `sha256sum -c` သည် clean artifact ကို pass ပြီး tampered artifact ကို reject လုပ်ကြောင်း စစ်ပါ။",
+          "passTraceMy": "Gate pass — Build-Once exact bytes ကို Staging → Production promote လုပ်နိုင်ခဲ့ပြီး 1-byte tampering ကို fail-closed digest gate က အတိအကျ ပိတ်ဆို့ကြောင်း negative test ဖြင့် သက်သေပြပြီးပါပြီ။"
+        },
+        "traceId": "trace.ci2.promote-tamper",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "breakItMy": "`sha256sum -c rc-001.sha256 || true` ဟု မှားရေးမိပါက tampered copy သည် exit code `0` ပြန်ပြီး production ထဲ ဝင်သွားမည့် အန္တရာယ်ကို သတိပြုပါ။",
+        "stateCarryOverMy": "Commit → Artifact Repository → Acceptance → Tamper Negative Test → Production promotion chain တစ်ခုလုံး အောင်မြင်စွာ စစ်ဆေးပြီးဖြစ်၍ Step 4 တွင် sandbox ကို clean teardown လုပ်ပါမည်။",
+        "cleanup": [],
+        "capturedOn": "Local POSIX shell verification (Rocky Linux 9/10 offline sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "CI2.L1.4",
+        "titleMy": "Step 4 — Guided Build Sandbox Clean Teardown နှင့် Verification",
+        "command": "rm -rf /var/tmp/lt_cicd_m02_build && [ ! -e /var/tmp/lt_cicd_m02_build ] && echo \"SANDBOX_TEARDOWN_CLEAN=PASS\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`/var/tmp/lt_cicd_m02_build` sandbox ကို ဖျက်သိမ်းပြီးနောက် ကျန်ရစ်သော ဖိုင်မရှိကြောင်း `SANDBOX_TEARDOWN_CLEAN=PASS` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SANDBOX_TEARDOWN_CLEAN=PASS",
+            "hintMy": "Sandbox directory လုံးဝ မကျန်တော့ကြောင်း အတည်ပြုရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SANDBOX_TEARDOWN_CLEAN=PASS",
+          "failHintMy": "`/var/tmp/lt_cicd_m02_build` ကို `rm -rf` ဖြင့် ဖျက်ပြီး မရှိတော့ကြောင်း `[ ! -e ... ]` ဖြင့် စစ်ပါ။",
+          "passTraceMy": "Gate pass — Part 1 Guided Build ပြီးဆုံးပြီး isolated sandbox ကို အပြည့်အဝ သန့်ရှင်းဖျက်သိမ်းပြီးပါပြီ။"
+        },
+        "traceId": "trace.ci2.teardown",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m02_build` sandbox တစ်ခုလုံးကို clean teardown လုပ်ပြီးဖြစ်၍ host ပေါ်တွင် ကျန်ရစ်သော ဖိုင်မရှိပါ။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m02_build"
+        ],
+        "capturedOn": "Local POSIX shell verification (Rocky Linux 9/10 offline sandbox)",
         "beyondBook": false
       }
     ]
   },
   {
-    "id": "LC.3",
-    "titleMy": "SBOM Integrity, Trivy CRITICAL Gate & OIDC Least-Privilege Workflow Lab",
+    "id": "CI2.L2",
+    "titleMy": "Part 2 (Incident #1): Build-Once ချိုးဖောက်မှု၊ Manual SSH Hotfix Drift နှင့် Fail-Open Checksum Gate ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket [INC-CI2-101]: Staging တွင် အောင်မြင်ခဲ့သော release သည် Production ရောက်မှ ပျက်သွားပြီး audit တွင် မူလ Release Candidate နှင့် SHA-256 digest မကိုက်ညီတော့ကြောင်း တွေ့ရသည်။ `/var/tmp/lt_cicd_m02_inc1` sandbox ထဲတွင် fault ၃ ခု တစ်ပြိုင်နက် ဖြစ်ပွားနေသည်— (၁) `pipeline.yml` ၏ `deploy` job သည် `needs: [commit-stage]` မပါဘဲ artifact download မလုပ်ဘဲ `npm install && npm run build` ကို ပြန် rebuild လုပ်ထားပြီး `continue-on-error: true` ဖွင့်ထားသည်; (၂) `prod/release.txt` ကို engineer တစ်ဦးက manual SSH hotfix (`HOTFIX_BYPASS=true`) ဖြင့် တိုက်ရိုက်ပြင်လိုက်၍ `artifacts/rc.sha256` digest နှင့် drift ဖြစ်နေသည်; (၃) `scripts/promote.sh` သည် `sha256sum -c ... || true` ရေးထားသဖြင့် digest fail ကို မပိတ်ဆို့ဘဲ fail-open ဖြစ်နေသည်။ အဖြေမကြည့်ဘဲ fault ၃ ခုလုံးကို ကိုယ်တိုင်စစ်ဆေးပြင်ဆင်ပြီး read-only `verifyCommand` ဖြင့် အတည်ပြုပါ။",
     "sectionRefs": [
-      "CI.2",
-      "CI.3",
-      "CI.6"
+      "CI.2"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LC.3.1",
-        "titleMy": "SBOM artifact + Trivy CRITICAL fail-closed gate + OIDC `id-token: write` least-privilege workflow ကို ရေးသားစစ်ဆေးပါ",
-        "setup": "rm -rf /var/tmp/lt_ci_3 && mkdir -p /var/tmp/lt_ci_3 && printf '{\"critical\":1,\"high\":0}\\n' > /var/tmp/lt_ci_3/trivy-report.json",
-        "command": "cat <<'EOF' > /var/tmp/lt_ci_3/release.yml\npermissions: {}\njobs:\n  supply_chain:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Generate SBOM & Verify Digest\n        run: echo \"syft packages dir:. -o cyclonedx-json > sbom.json\"\n      - name: Trivy Gate\n        run: echo \"trivy image --exit-code 1 --severity CRITICAL $IMAGE_DIGEST\"\nEOF\npython3 -c \"import json; r=json.load(open('/var/tmp/lt_ci_3/trivy-report.json')); print('TRIVY_GATE_BLOCKED' if r['critical']>0 else 'TRIVY_PASS')\" && grep -q '^permissions: {}' /var/tmp/lt_ci_3/release.yml && grep -q 'id-token: write' /var/tmp/lt_ci_3/release.yml && grep -qE '@[0-9a-f]{40}' /var/tmp/lt_ci_3/release.yml && echo 'CICD_SUPPLY_CHAIN_OK'",
+        "id": "CI2.L2.1",
+        "titleMy": "Broken Build-Once Pipeline, Manual Hotfix Drift နှင့် Fail-Open `promote.sh` Fault ၃ ခုလုံးကို Recover လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m02_inc1 && mkdir -p /var/tmp/lt_cicd_m02_inc1/{artifacts,prod,scripts} && cat <<'EOF' > /var/tmp/lt_cicd_m02_inc1/pipeline.yml\nname: Broken Deploy\non: [push]\njobs:\n  commit-stage:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - name: Rebuild in prod job\n        run: npm install && npm run build\n      - name: Verify checksum\n        continue-on-error: true\n        run: sha256sum -c rc.sha256\nEOF\nprintf 'release=v2.4.0\\nmode=verified\\n' > /var/tmp/lt_cicd_m02_inc1/artifacts/rc.txt && (cd /var/tmp/lt_cicd_m02_inc1/artifacts && sha256sum rc.txt > rc.sha256) && printf 'release=v2.4.0\\nHOTFIX_BYPASS=true\\n' > /var/tmp/lt_cicd_m02_inc1/prod/release.txt && cat <<'EOF' > /var/tmp/lt_cicd_m02_inc1/scripts/promote.sh\n#!/usr/bin/env bash\ncp /var/tmp/lt_cicd_m02_inc1/artifacts/rc.txt /var/tmp/lt_cicd_m02_inc1/prod/release.txt\n(cd /var/tmp/lt_cicd_m02_inc1/artifacts && sha256sum -c rc.sha256) || true\necho \"PROMOTED\"\nEOF\nchmod +x /var/tmp/lt_cicd_m02_inc1/scripts/promote.sh",
+        "command": "BASE=/var/tmp/lt_cicd_m02_inc1\ncat <<'EOF' > \"$BASE/pipeline.yml\"\nname: Hardened Single-Path Deploy\non: [push]\npermissions:\n  contents: read\njobs:\n  commit-stage:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm ci && npm test && npm run build\n      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02\n        with:\n          name: rc-v2.4.0\n          path: |\n            rc.txt\n            rc.sha256\n  deploy:\n    needs: [commit-stage]\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093\n        with:\n          name: rc-v2.4.0\n      - name: Verify checksum (fail-closed)\n        run: sha256sum -c rc.sha256\nEOF\ncat <<'EOF' > \"$BASE/scripts/promote.sh\"\n#!/usr/bin/env bash\nset -euo pipefail\ncp /var/tmp/lt_cicd_m02_inc1/artifacts/rc.txt /var/tmp/lt_cicd_m02_inc1/prod/release.txt\nEXPECTED=$(awk '{print $1}' /var/tmp/lt_cicd_m02_inc1/artifacts/rc.sha256)\nACTUAL=$(sha256sum /var/tmp/lt_cicd_m02_inc1/prod/release.txt | awk '{print $1}')\n[ \"$EXPECTED\" = \"$ACTUAL\" ]\necho \"PROMOTED_VERIFIED\"\nEOF\nchmod +x \"$BASE/scripts/promote.sh\"\n\"$BASE/scripts/promote.sh\"\npython3 -c '\nimport pathlib, subprocess\nbase = pathlib.Path(\"/var/tmp/lt_cicd_m02_inc1\")\nyml = (base / \"pipeline.yml\").read_text()\ndeploy_part = yml.split(\"  deploy:\", 1)[1]\nassert \"needs: [commit-stage]\" in deploy_part\nassert \"download-artifact\" in deploy_part\nassert \"npm install\" not in deploy_part and \"npm run build\" not in deploy_part\nassert \"continue-on-error: true\" not in yml\nprod = (base / \"prod/release.txt\").read_text()\nassert \"HOTFIX_BYPASS\" not in prod\nexp = (base / \"artifacts/rc.sha256\").read_text().split()[0]\nact = subprocess.check_output([\"sha256sum\", str(base / \"prod/release.txt\")], text=True).split()[0]\nassert exp == act\npromote = (base / \"scripts/promote.sh\").read_text()\nassert \"|| true\" not in promote and \"set -euo pipefail\" in promote\nprint(\"INC1_PIPELINE_RECOVERED=PASS\")\n'",
+        "verifyCommand": "python3 -c '\nimport pathlib, subprocess, sys\nbase = pathlib.Path(\"/var/tmp/lt_cicd_m02_inc1\")\ntry:\n    yml = (base / \"pipeline.yml\").read_text()\n    assert \"  deploy:\" in yml, \"missing deploy job\"\n    deploy_part = yml.split(\"  deploy:\", 1)[1]\n    assert \"needs: [commit-stage]\" in deploy_part, \"deploy missing needs: [commit-stage]\"\n    assert \"download-artifact\" in deploy_part, \"deploy missing download-artifact\"\n    assert \"npm install\" not in deploy_part and \"npm run build\" not in deploy_part, \"deploy must not rebuild\"\n    assert \"continue-on-error: true\" not in yml, \"fail-open continue-on-error remains\"\n    prod_text = (base / \"prod/release.txt\").read_text()\n    assert \"HOTFIX_BYPASS\" not in prod_text, \"manual hotfix drift still in prod/release.txt\"\n    exp = (base / \"artifacts/rc.sha256\").read_text().split()[0]\n    act = subprocess.check_output([\"sha256sum\", str(base / \"prod/release.txt\")], text=True).split()[0]\n    assert exp == act, \"prod/release.txt digest does not match artifacts/rc.sha256\"\n    promote = (base / \"scripts/promote.sh\").read_text()\n    assert \"|| true\" not in promote, \"promote.sh still has fail-open || true\"\n    assert \"set -e\" in promote, \"promote.sh missing fail-fast set -e\"\n    subprocess.check_call([\"bash\", \"-n\", str(base / \"scripts/promote.sh\")])\n    print(\"INC1_PIPELINE_RECOVERED=PASS\")\nexcept Exception as err:\n    print(f\"INC1_PIPELINE_RECOVERED=FAIL ({err})\")\n    sys.exit(1)\n'",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Trivy CRITICAL=1 ကို gate က block (`TRIVY_GATE_BLOCKED`) ပြီး 40-char SHA pinned OIDC workflow ဖြစ်ကြောင်း `CICD_SUPPLY_CHAIN_OK` ထွက်မည်လား။",
+        "predictPromptMy": "Fault ၃ ခုလုံး (Build-Once `pipeline.yml`, `prod/release.txt` drift recovery, နှင့် fail-closed `scripts/promote.sh`) ကို ပြင်ဆင်ပြီးပါက read-only `verifyCommand` သည် `INC1_PIPELINE_RECOVERED=PASS` ထုတ်ပေးမည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "TRIVY_GATE_BLOCKED",
-            "hintMy": "CRITICAL CVE ရှိလျှင် fail-closed block ဖြစ်ရမည်။"
-          },
-          {
-            "kind": "contains",
-            "value": "CICD_SUPPLY_CHAIN_OK",
-            "hintMy": "OIDC permissions နှင့် 40-char SHA pin ပါဝင်ရမည်။"
+            "value": "INC1_PIPELINE_RECOVERED=PASS",
+            "hintMy": "Fault ၃ ခုလုံး ပြင်ဆင်ပြီး end-state verify အောင်မြင်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:TRIVY_GATE_BLOCKED;contains:CICD_SUPPLY_CHAIN_OK",
-          "failHintMy": "CRITICAL CVE ရှိလျှင် fail-closed block ဖြစ်ရမည်။",
-          "passTraceMy": "Gate pass — Workflow security audit သည် least-privilege `permissions:`, OIDC `id-token: write`, နှင့် `run:` block ထဲ untrusted `${{ github.event.* }}` script injection မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:INC1_PIPELINE_RECOVERED=PASS",
+          "failHintMy": "`verifyCommand` မှ ပြသော error message ကို ဖတ်၍ `pipeline.yml`, `prod/release.txt`, သို့မဟုတ် `scripts/promote.sh` ထဲ ကျန်နေသော fault ကို ပြင်ဆင်ပါ။",
+          "passTraceMy": "Gate pass — Build-Once artifact handoff (`needs:` + `download-artifact`), manual hotfix drift ဖယ်ရှားမှု (exact SHA-256 match), နှင့် fail-closed `promote.sh` အားလုံးကို end-state verifyCommand ဖြင့် အတည်ပြုပြီးပါပြီ။"
         },
-        "traceId": "trace.cicd.audit",
+        "traceId": "trace.ci2.inc1-build-once",
         "animation": {
           "scene": "CicdPipelineGate2D",
           "phases": [
@@ -101,9 +217,65 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_ci_3"
+          "rm -rf /var/tmp/lt_cicd_m02_inc1"
         ],
-        "capturedOn": "Rocky Linux 9/10 (offline workflow & gate test)",
+        "capturedOn": "Local POSIX shell verification (Rocky Linux 9/10 offline sandbox)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "CI2.L3",
+    "titleMy": "Part 2 (Incident #2): Security Hardening — Script Injection, Mutable Action Tag နှင့် Fail-Open Trivy Gate ပြင်ဆင်ခြင်း",
+    "kind": "problem-solving",
+    "scenarioMy": "Security Audit Ticket [SEC-CI2-202]: Release Candidate ကို production မတင်မီ security team က `/var/tmp/lt_cicd_m02_inc2` ရှိ workflow နှင့် vulnerability gate တွင် critical fault ၃ ခု တွေ့ရှိ၍ block လုပ်ထားသည်— (၁) `workflow.yml` တွင် top-level least-privilege `permissions: contents: read` မပါဝင်သည့်အပြင် untrusted `${{ github.event.pull_request.title }}` ကို `run:` ထဲ တိုက်ရိုက်ထည့်ထား၍ command injection ဖြစ်နိုင်သည်; (၂) `uses: actions/checkout@v4` ဟု mutable tag သုံးထားပြီး 40-char commit SHA pin မလုပ်ထားပါ; (၃) `gate-check.sh` သည် `trivy-report.json` တွင် `critical: 1` ရှိနေပါလျက် exit code `0` (`TRIVY_IGNORED`) ပြန်ပေးနေ၍ CRITICAL CVE ပါသော artifact ကို fail-open ဖြင့် ခွင့်ပြုနေသည်။ Fault ၃ ခုလုံးကို ကိုယ်တိုင်ပြင်ဆင်ပြီး read-only `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.2"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "CI2.L3.1",
+        "titleMy": "Vulnerable Workflow (`permissions`, `env:`, 40-char SHA Pin) နှင့် Fail-Closed Trivy Gate ကို Harden လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m02_inc2 && mkdir -p /var/tmp/lt_cicd_m02_inc2 && cat <<'EOF' > /var/tmp/lt_cicd_m02_inc2/workflow.yml\nname: PR Security Gate\non: [pull_request]\njobs:\n  audit:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: echo \"${{ github.event.pull_request.title }}\"\nEOF\nprintf '{\"critical\":1,\"high\":0}\\n' > /var/tmp/lt_cicd_m02_inc2/trivy-report.json && cat <<'EOF' > /var/tmp/lt_cicd_m02_inc2/gate-check.sh\n#!/usr/bin/env bash\necho \"TRIVY_IGNORED\"\nexit 0\nEOF\nchmod +x /var/tmp/lt_cicd_m02_inc2/gate-check.sh",
+        "command": "BASE=/var/tmp/lt_cicd_m02_inc2\ncat <<'EOF' > \"$BASE/workflow.yml\"\nname: PR Security Gate\non: [pull_request]\npermissions:\n  contents: read\njobs:\n  audit:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - env:\n          PR_TITLE: ${{ github.event.pull_request.title }}\n        run: printf '%s\\n' \"$PR_TITLE\"\nEOF\ncat <<'EOF' > \"$BASE/gate-check.sh\"\n#!/usr/bin/env bash\nset -euo pipefail\nREPORT=\"${1:-/var/tmp/lt_cicd_m02_inc2/trivy-report.json}\"\npython3 -c '\nimport json, sys\ndata = json.load(open(sys.argv[1]))\nif data.get(\"critical\", 0) > 0:\n    print(\"TRIVY_GATE_BLOCKED\")\n    sys.exit(1)\nprint(\"TRIVY_GATE_PASS\")\n' \"$REPORT\"\nEOF\nchmod +x \"$BASE/gate-check.sh\"\nOUT=$(bash \"$BASE/gate-check.sh\" \"$BASE/trivy-report.json\" 2>&1 || true)\nRC=0; bash \"$BASE/gate-check.sh\" \"$BASE/trivy-report.json\" >/dev/null 2>&1 || RC=$?\ngrep -q 'contents: read' \"$BASE/workflow.yml\" && grep -q 'PR_TITLE:' \"$BASE/workflow.yml\" && ! grep -q 'run:.*github.event.pull_request.title' \"$BASE/workflow.yml\" && grep -qE 'actions/checkout@[0-9a-f]{40}' \"$BASE/workflow.yml\" && printf '%s' \"$OUT\" | grep -q 'TRIVY_GATE_BLOCKED' && [ \"$RC\" -ne 0 ] && echo \"TRIVY_GATE_BLOCKED\" && echo \"INC2_SECURITY_HARDENED=PASS\"",
+        "verifyCommand": "BASE=/var/tmp/lt_cicd_m02_inc2; OUT=$(bash \"$BASE/gate-check.sh\" \"$BASE/trivy-report.json\" 2>&1 || true); RC=0; bash \"$BASE/gate-check.sh\" \"$BASE/trivy-report.json\" >/dev/null 2>&1 || RC=$?; if grep -q 'contents: read' \"$BASE/workflow.yml\" && grep -q 'PR_TITLE:' \"$BASE/workflow.yml\" && ! grep -q 'run:.*github\\.event\\.pull_request\\.title' \"$BASE/workflow.yml\" && grep -qE 'actions/checkout@[0-9a-f]{40}' \"$BASE/workflow.yml\" && ! grep -q 'actions/checkout@v' \"$BASE/workflow.yml\" && printf '%s' \"$OUT\" | grep -q 'TRIVY_GATE_BLOCKED' && [ \"$RC\" -ne 0 ]; then echo \"TRIVY_GATE_BLOCKED\"; echo \"INC2_SECURITY_HARDENED=PASS\"; else echo \"INC2_SECURITY_HARDENED=FAIL (rc=$RC out=$OUT)\"; exit 1; fi",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`permissions: contents: read`, `env: PR_TITLE:` safe indirection, 40-char SHA pinned checkout နှင့် `critical: 1` ကို non-zero exit ဖြင့် ပိတ်ဆို့သော `gate-check.sh` အားလုံး ပြင်ပြီးပါက `TRIVY_GATE_BLOCKED` နှင့် `INC2_SECURITY_HARDENED=PASS` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "TRIVY_GATE_BLOCKED",
+            "hintMy": "CRITICAL CVE ရှိလျှင် fail-closed gate က block လုပ်ပြီး `TRIVY_GATE_BLOCKED` ထုတ်ပေးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "INC2_SECURITY_HARDENED=PASS",
+            "hintMy": "Workflow hardening ၃ ချက်နှင့် non-zero Trivy gate exit code အားလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:TRIVY_GATE_BLOCKED;contains:INC2_SECURITY_HARDENED=PASS",
+          "failHintMy": "`workflow.yml` တွင် `contents: read`, `env: PR_TITLE:`, 40-char SHA pin ပါဝင်ကြောင်းနှင့် `gate-check.sh` သည် `critical > 0` တွင် non-zero exit code ဖြင့် `TRIVY_GATE_BLOCKED` ထုတ်ကြောင်း စစ်ပါ။",
+          "passTraceMy": "Gate pass — Workflow least-privilege permissions, script-injection remediation, 40-char SHA pinning နှင့် fail-closed Trivy CRITICAL gate အားလုံးကို negative test (rc!=0) ဖြင့် အတည်ပြုပြီးပါပြီ။"
+        },
+        "traceId": "trace.ci2.inc2-security-hardening",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m02_inc2"
+        ],
+        "capturedOn": "Local POSIX shell verification (Rocky Linux 9/10 offline sandbox)",
         "beyondBook": false
       }
     ]

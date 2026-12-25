@@ -1,1 +1,149 @@
-[]
+[
+  {
+    "id": "trace.ci2.commit-build",
+    "command": "python3 tests/test_app.py && tar -czf artifacts/rc-001.tar.gz -C repo/src app.py && sha256sum rc-001.tar.gz > rc-001.sha256",
+    "sectionRef": "CI.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Commit Stage shell သည် fast unit tests (`test_app.py`) ကို အရင် run ပြီး exit code `0` မှသာ နောက် build step ဆက်လုပ်သည်။",
+        "whyMy": "Deployment Pipeline ၏ falsification principle အရ test တစ်ခု fail သည်နှင့် Release Candidate မထုတ်ဘဲ မိနစ်ပိုင်းအတွင်း ပယ်ချရန်ဖြစ်သည်။",
+        "evidence": "UNIT_TEST=PASS (exit 0)",
+        "verifyWith": "python3 /var/tmp/lt_cicd_m02_build/repo/tests/test_app.py"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`tar -czf` ဖြင့် source artifact ကို `artifacts/rc-001.tar.gz` အဖြစ် တစ်ကြိမ်တည်း ထုပ်ပိုးပြီး Artifact Repository directory ထဲ သိမ်းဆည်းသည်။",
+        "whyMy": "Build Once, Promote Many မူဝါဒအရ staging နှင့် production တွင် ဤ exact bytes ကိုသာ ပြန်မ build ဘဲ သုံးနိုင်စေရန်ဖြစ်သည်။",
+        "evidence": "/var/tmp/lt_cicd_m02_build/artifacts/rc-001.tar.gz",
+        "verifyWith": "ls -lh /var/tmp/lt_cicd_m02_build/artifacts/"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`sha256sum` ဖြင့် tarball ၏ 64-hex cryptographic digest ကို တွက်ချက်၍ `rc-001.sha256` နှင့် `manifest.json` ထဲ မှတ်တမ်းတင်သည်။",
+        "whyMy": "Downstream Acceptance နှင့် Production stage များတွင် artifact ကို တစ် byte မျှ မပြောင်းလဲကြောင်း အတိအကျ စစ်ဆေးနိုင်ရန်ဖြစ်သည်။",
+        "evidence": "COMMIT_STAGE_BUILD_ONCE=PASS",
+        "verifyWith": "cat /var/tmp/lt_cicd_m02_build/artifacts/rc-001.sha256"
+      }
+    ]
+  },
+  {
+    "id": "trace.ci2.yaml-handoff",
+    "command": "Write hardened .github/workflows/pipeline.yml and validate Build-Once + security policy assertions",
+    "sectionRef": "CI.2",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Version-controlled `.github/workflows/pipeline.yml` ထဲတွင် `commit-stage` → `acceptance-stage` → `deploy-production` 3-job DAG ကို ရေးသားသိမ်းဆည်းသည်။",
+        "whyMy": "Version Control Everything အရ pipeline logic ကိုယ်တိုင် Git ထဲတွင် auditable code အဖြစ် ရှိနေရမည်။",
+        "evidence": ".github/workflows/pipeline.yml created",
+        "verifyWith": "grep -E 'needs:|upload-artifact|download-artifact' /var/tmp/lt_cicd_m02_build/repo/.github/workflows/pipeline.yml"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Python policy auditor က `permissions: contents: read`, `needs:` ordering, 40-char SHA action pinning နှင့် downstream `sha256sum -c` checks အားလုံးကို စစ်ဆေးသည်။",
+        "whyMy": "Single Path to Production နှင့် Build-Once security invariants များ workflow ထဲတွင် မပျက်ယွင်းကြောင်း အလိုအလျောက် အတည်ပြုရန်ဖြစ်သည်။",
+        "evidence": "WORKFLOW_POLICY_AUDIT=PASS",
+        "verifyWith": "grep -E 'contents: read|sha256sum -c' /var/tmp/lt_cicd_m02_build/repo/.github/workflows/pipeline.yml"
+      }
+    ]
+  },
+  {
+    "id": "trace.ci2.promote-tamper",
+    "command": "Promote rc-001 to staging, run 1-byte tamper negative test, then promote verified rc-001 to prod",
+    "sectionRef": "CI.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Artifact Repository မှ exact `rc-001.tar.gz` ကို `staging/` သို့ ကူးယူ၍ `sha256sum -c` စစ်ပြီး acceptance smoke test run သည်။",
+        "whyMy": "Acceptance Stage သည် Commit Stage မှ ထွက်လာသော exact Release Candidate bytes ကိုသာ production-like env တွင် စစ်ဆေးရမည်။",
+        "evidence": "rc-001.tar.gz: OK / STAGING_ACCEPTANCE=PASS",
+        "verifyWith": "(cd /var/tmp/lt_cicd_m02_build/staging && sha256sum -c rc-001.sha256)"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Negative Security Test အဖြစ် `tampered/rc-001.tar.gz` ထဲသို့ byte ၁ လုံး (`X`) ထည့်ပြောင်းကာ `sha256sum -c` ကို run ကြည့်ရာ non-zero exit code ဖြင့် ချက်ချင်း ပယ်ချသည်။",
+        "whyMy": "Fail-closed integrity gate သည် တကယ် အလုပ်လုပ်ပြီး tampered artifact ကို production မတက်အောင် ပိတ်ဆို့နိုင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။",
+        "evidence": "TAMPER_GATE_BLOCKED=PASS (exit 1 on tampered archive)",
+        "verifyWith": "ls -l /var/tmp/lt_cicd_m02_build/tampered/rc-001.tar.gz"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Clean verified candidate ကိုသာ `prod/` သို့ promote လုပ်ပြီး `sha256sum -c` နှင့် smoke test ဖြင့် production readiness ကို အတည်ပြုသည်။",
+        "whyMy": "Staging တွင် အောင်မြင်ခဲ့သော exact verified bytes သာ production သို့ ရောက်ရှိကြောင်း အာမခံရန်ဖြစ်သည်။",
+        "evidence": "PROD_PROMOTED=PASS",
+        "verifyWith": "(cd /var/tmp/lt_cicd_m02_build/prod && sha256sum -c rc-001.sha256)"
+      }
+    ]
+  },
+  {
+    "id": "trace.ci2.teardown",
+    "command": "rm -rf /var/tmp/lt_cicd_m02_build && [ ! -e /var/tmp/lt_cicd_m02_build ]",
+    "sectionRef": "CI.2",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Isolated `/var/tmp/lt_cicd_m02_build` sandbox directory တစ်ခုလုံးကို ဖျက်သိမ်းပြီး host filesystem တွင် leftover ဖိုင်မကျန်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Clean teardown သည် lab run တိုင်းကို repeatable ဖြစ်စေပြီး host `/var/tmp` သန့်ရှင်းမှုကို ထိန်းသိမ်းပေးသည်။",
+        "evidence": "SANDBOX_TEARDOWN_CLEAN=PASS",
+        "verifyWith": "ls -ld /var/tmp/lt_cicd_m02_build 2>&1 || true"
+      }
+    ]
+  },
+  {
+    "id": "trace.ci2.inc1-build-once",
+    "command": "Remediate broken deploy rebuild, manual SSH hotfix drift, and fail-open promote.sh",
+    "sectionRef": "CI.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`pipeline.yml` ၏ `deploy` job တွင် `needs: [commit-stage]` နှင့် `download-artifact` ထည့်၍ per-env `npm install && npm run build` နှင့် `continue-on-error: true` ကို ဖယ်ရှားသည်။",
+        "whyMy": "Environment အလိုက် ပြန် rebuild လုပ်ခြင်းနှင့် fail-open gate များသည် untested/drifted bytes များ production ရောက်စေသော အဓိက အကြောင်းရင်းဖြစ်သည်။",
+        "evidence": "deploy job enforces Build-Once + fail-closed sha256sum -c",
+        "verifyWith": "grep -E 'needs:|download-artifact|sha256sum' /var/tmp/lt_cicd_m02_inc1/pipeline.yml"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Manual SSH hotfix (`HOTFIX_BYPASS=true`) ကြောင့် drift ဖြစ်နေသော `prod/release.txt` ကို verified `artifacts/rc.txt` ဖြင့် ပြန်အစားထိုးပြီး `artifacts/rc.sha256` နှင့် တိုက်ဆိုင်စစ်ဆေးသည်။",
+        "whyMy": "Single Path to Production မူဝါဒအရ production state သည် Artifact Repository မှ approved Release Candidate နှင့် byte-for-byte ကိုက်ညီရမည်။",
+        "evidence": "prod/release.txt digest matches artifacts/rc.sha256",
+        "verifyWith": "sha256sum /var/tmp/lt_cicd_m02_inc1/prod/release.txt && cat /var/tmp/lt_cicd_m02_inc1/artifacts/rc.sha256"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`scripts/promote.sh` မှ `|| true` ကို ဖယ်ရှား၍ `set -euo pipefail` ဖြင့် fail-closed checksum gate အဖြစ် ပြင်ဆင်ပြီး read-only `verifyCommand` ဖြင့် end-state အားလုံးကို အတည်ပြုသည်။",
+        "whyMy": "Fail-closed promotion script သည် မကိုက်ညီသော digest ကို ချက်ချင်း non-zero exit code ဖြင့် ပိတ်ဆို့ရန် လိုအပ်သည်။",
+        "evidence": "INC1_PIPELINE_RECOVERED=PASS",
+        "verifyWith": "bash -n /var/tmp/lt_cicd_m02_inc1/scripts/promote.sh && grep -n 'set -euo pipefail' /var/tmp/lt_cicd_m02_inc1/scripts/promote.sh"
+      }
+    ]
+  },
+  {
+    "id": "trace.ci2.inc2-security-hardening",
+    "command": "Harden workflow.yml (permissions, env: indirection, 40-char SHA pin) and fail-closed gate-check.sh",
+    "sectionRef": "CI.2",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`workflow.yml` တွင် top-level `permissions: contents: read` သတ်မှတ်ပြီး `actions/checkout` ကို mutable `@v4` အစား 40-char commit SHA ဖြင့် pin လုပ်သည်။",
+        "whyMy": "Least-privilege token နှင့် immutable commit SHA pinning သည် third-party action tag hijack နှင့် repo compromise blast radius ကို လျှော့ချပေးသည်။",
+        "evidence": "contents: read & actions/checkout@<40-char-sha>",
+        "verifyWith": "grep -E 'contents: read|actions/checkout@' /var/tmp/lt_cicd_m02_inc2/workflow.yml"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Untrusted `${{ github.event.pull_request.title }}` ကို `run:` shell interpolation မှ ဖယ်ရှားပြီး `env: PR_TITLE:` + double-quoted `\"$PR_TITLE\"` ဖြင့် လုံခြုံစွာ ပို့သည်။",
+        "whyMy": "PR title ထဲ attacker က `$(...)` သို့မဟုတ် `;` command injection ထည့်လာသော်လည်း shell က command အဖြစ် execute မလုပ်ဘဲ plain string အဖြစ်သာ ကိုင်တွယ်စေရန်ဖြစ်သည်။",
+        "evidence": "PR_TITLE env indirection verified",
+        "verifyWith": "grep -n 'PR_TITLE' /var/tmp/lt_cicd_m02_inc2/workflow.yml"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`gate-check.sh` ကို `trivy-report.json` ရှိ `critical > 0` တွေ့သည်နှင့် `TRIVY_GATE_BLOCKED` ထုတ်ပြီး non-zero exit code (`exit 1`) ပြန်ပေးအောင် ပြင်ဆင်သည်။",
+        "whyMy": "Vulnerability gate သည် CRITICAL CVE ပါသော Release Candidate ကို production မတက်အောင် အလိုအလျောက် fail-closed ပိတ်ဆို့ရမည်။",
+        "evidence": "TRIVY_GATE_BLOCKED (rc=1) / INC2_SECURITY_HARDENED=PASS",
+        "verifyWith": "bash /var/tmp/lt_cicd_m02_inc2/gate-check.sh /var/tmp/lt_cicd_m02_inc2/trivy-report.json; echo rc=$?"
+      }
+    ]
+  }
+]
