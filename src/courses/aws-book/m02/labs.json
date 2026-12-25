@@ -1,10 +1,11 @@
 [
   {
-    "id": "LA.2",
-    "titleMy": "VPC CIDR Subnetting & S3 FinOps Lifecycle Policy Validation",
+    "id": "LA.2.build",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Well-Architected 6-Pillar Workload Spec, Multi-AZ SLA & Security Guardrail Build",
+    "scenarioMy": "သင်သည် Canada (`ca-central-1`) တွင် deploy လုပ်မည့် customer portal workload အသစ်တစ်ခုအတွက် AWS Well-Architected 6-Pillar blueprint, Multi-AZ availability/DR specification နှင့် Defense-in-Depth + Twelve-Factor security guardrail validator ကို `/var/tmp/lt_aws_a2_build` sandbox ထဲတွင် အဆင့် ၄ ဆင့် ချိတ်ဆက်တည်ဆောက်ပြီး HRI = 0 ဖြစ်ကြောင်း အတည်ပြုရမည်။",
     "sectionRefs": [
-      "A.2",
-      "A.4"
+      "A.2"
     ],
     "tier": "A",
     "requires": [],
@@ -12,26 +13,127 @@
     "steps": [
       {
         "id": "LA.2.1",
-        "titleMy": "Python ipaddress Module ဖြင့် VPC 10.0.0.0/16 မှ Non-Overlapping Public/Private /24 Subnets တွက်ထုတ်စစ်ဆေးပါ",
-        "setup": "true",
-        "command": "python3 -c \"import ipaddress; vpc=ipaddress.ip_network('10.0.0.0/16'); subs=list(vpc.subnets(new_prefix=24))[:4]; print('PUB_A=', subs[0], 'PUB_B=', subs[1], 'PRIV_A=', subs[2], 'PRIV_B=', subs[3]); assert not subs[0].overlaps(subs[2])\"",
+        "titleMy": "Step 1: Well-Architected 6-Pillar Workload Manifest (Sustainability အပါအဝင်) ဖန်တီးပါ",
+        "command": "rm -rf /var/tmp/lt_aws_a2_build && mkdir -p /var/tmp/lt_aws_a2_build && python3 - <<'PY'\nimport json\nworkload = {\n    'workload_name': 'terra-firma-portal',\n    'region': 'ca-central-1',\n    'data_residency_country': 'CA',\n    'pillars': [\n        'operational_excellence',\n        'security',\n        'reliability',\n        'performance_efficiency',\n        'cost_optimization',\n        'sustainability'\n    ],\n    'cloud_coe_reviewed': True\n}\nwith open('/var/tmp/lt_aws_a2_build/workload.json', 'w') as f:\n    json.dump(workload, f, indent=2)\nassert len(workload['pillars']) == 6 and 'sustainability' in workload['pillars']\nprint('WAF_6_PILLARS_READY')\nPY",
         "runAs": "user",
-        "risk": "safe",
+        "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "`10.0.0.0/16` မှ ပထမ `/24` subnets ၄ ခု (`10.0.0.0/24` .. `10.0.3.0/24`) non-overlapping ဖြစ်ကြောင်း တွက်ထုတ်ပေးမည်လား။",
+        "predictPromptMy": "Sustainability (6th Pillar) အပါအဝင် AWS Well-Architected Pillars ၆ ခုလုံးပါဝင်သော `workload.json` ဖိုင်ကို `/var/tmp/lt_aws_a2_build/` ထဲ ဖန်တီးပြီး `WAF_6_PILLARS_READY` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "PRIV_A= 10.0.2.0/24",
-            "hintMy": "Non-overlapping /24 subnets များ မှန်ကန်စွာ ထွက်ရမည်။"
+            "value": "WAF_6_PILLARS_READY",
+            "hintMy": "Pillars ၆ ခုလုံး (`sustainability` အပါအဝင်) ပါဝင်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:PRIV_A= 10.0.2.0/24",
-          "failHintMy": "Non-overlapping /24 subnets များ မှန်ကန်စွာ ထွက်ရမည်။",
-          "passTraceMy": "Gate pass — IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:WAF_6_PILLARS_READY",
+          "failHintMy": "workload.json ထဲတွင် Pillar ၆ ခုလုံးနှင့် sustainability ပါဝင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — 6-Pillar Well-Architected workload manifest ကို ca-central-1 data residency ဖြင့် အောင်မြင်စွာ ဖန်တီးပြီးဖြစ်သည်။"
         },
-        "traceId": "trace.aws.iam-validate",
+        "traceId": "trace.aws.a2.waf-init",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (offline Well-Architected JSON sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.2.2",
+        "titleMy": "Step 2: Multi-AZ Parallel Availability Math, SLO & RTO/RPO DR Spec တွက်ချက်ထည့်သွင်းပါ",
+        "stateCarryOverMy": "Step 1 တွင် ဖန်တီးထားသော `/var/tmp/lt_aws_a2_build/workload.json` ကို ဆက်လက်ဖတ်ယူ၍ Multi-AZ availability, CloudFront CDN နှင့် RTO/RPO DR targets ပါသော `sla_dr.json` ကို တွဲဖက်တည်ဆောက်သည်။",
+        "command": "python3 - <<'PY'\nimport json\nwl = json.load(open('/var/tmp/lt_aws_a2_build/workload.json'))\naz_avail = 0.9995\naz_count = 2\ncomposite_avail = 1 - ((1 - az_avail) ** az_count)\nsla_spec = {\n    'workload_name': wl['workload_name'],\n    'slo_target_percent': 99.99,\n    'az_count': az_count,\n    'composite_availability_percent': round(composite_avail * 100, 6),\n    'db_dependency_mode': 'soft-multi-az-sync',\n    'cdn_service': 'CloudFront',\n    'rto_minutes': 15,\n    'rpo_minutes': 5,\n    'dr_drill_tested': True\n}\nwith open('/var/tmp/lt_aws_a2_build/sla_dr.json', 'w') as f:\n    json.dump(sla_spec, f, indent=2)\nassert sla_spec['composite_availability_percent'] >= 99.9999\nassert sla_spec['cdn_service'] == 'CloudFront' and sla_spec['rto_minutes'] <= 15\nprint(f\"SLA_MULTI_AZ_VERIFIED avail={sla_spec['composite_availability_percent']}%\")\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Independent AZ ၂ ခု (`99.95%` စီ) ၏ parallel availability တွက်ချက်မှုက `99.999975%` ထွက်ပြီး `SLA_MULTI_AZ_VERIFIED` အတည်ပြုပေးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SLA_MULTI_AZ_VERIFIED",
+            "hintMy": "Multi-AZ composite availability >= 99.9999% နှင့် CloudFront CDN ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SLA_MULTI_AZ_VERIFIED",
+          "failHintMy": "Step 1 ၏ workload.json ရှိပြီး Multi-AZ math နှင့် RTO/RPO မှန်ကန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — 2-AZ parallel redundancy (99.999975%), CloudFront CDN, နှင့် RTO=15m/RPO=5m DR targets အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.aws.a2.sla-calc",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (offline Well-Architected JSON sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.2.3",
+        "titleMy": "Step 3 (Security Hardening): Defense-in-Depth & Twelve-Factor Factor-3 Guardrail တည်ဆောက်ပြီး Negative Test စစ်ဆေးပါ",
+        "stateCarryOverMy": "Step 1–2 ၏ workload နှင့် SLA spec အပေါ်တွင် Defense-in-Depth (Private Subnets, WAF, KMS/TLS, GuardDuty) နှင့် Factor 3 (zero hardcoded secrets) guardrail ကို ထည့်သွင်းပြီး insecure config ကို ငြင်းပယ်နိုင်ကြောင်း negative test ဖြင့် သက်သေပြသည်။",
+        "command": "python3 - <<'PY'\nimport json\n\ndef evaluate_guardrails(cfg):\n    hris = []\n    if cfg.get('web_subnet') != 'private' or cfg.get('db_subnet') != 'private':\n        hris.append('HRI-SEC-01: Workload tier exposed in public subnet')\n    if not cfg.get('waf_enabled') or not cfg.get('guardduty_enabled'):\n        hris.append('HRI-SEC-02: Missing WAF or GuardDuty threat detection')\n    if cfg.get('secrets_backend') not in ('secrets_manager', 'ssm_parameter_store'):\n        hris.append('HRI-12F-03: Hardcoded credentials violate Twelve-Factor Factor 3')\n    if not cfg.get('encryption_in_transit') or not cfg.get('encryption_at_rest'):\n        hris.append('HRI-SEC-03: Missing TLS or KMS encryption')\n    return hris\n\nbad_sample = {'web_subnet': 'public', 'db_subnet': 'public', 'waf_enabled': False, 'guardduty_enabled': False, 'secrets_backend': 'hardcoded_env_file', 'encryption_in_transit': True, 'encryption_at_rest': False}\nassert len(evaluate_guardrails(bad_sample)) == 4, 'Negative test must block insecure config'\n\nhardened = {'web_subnet': 'private', 'db_subnet': 'private', 'waf_enabled': True, 'guardduty_enabled': True, 'secrets_backend': 'secrets_manager', 'encryption_in_transit': True, 'encryption_at_rest': True, 'logs_streamed_to_cloudwatch': True}\nassert len(evaluate_guardrails(hardened)) == 0, 'Hardened config must have 0 HRIs'\nwith open('/var/tmp/lt_aws_a2_build/security_guardrails.json', 'w') as f:\n    json.dump({'policy': hardened, 'negative_test_blocked_hris': 4, 'hardened_hris': 0}, f, indent=2)\nprint('SECURITY_GUARDRAIL_ENFORCED blocked=4 hardened_hris=0')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Guardrail evaluator က insecure sample မှ HRIs ၄ ခုကို အတိအကျ ပိတ်ဆို့ (negative test pass) ပြီး hardened policy တွင် `hardened_hris=0` ဖြင့် `SECURITY_GUARDRAIL_ENFORCED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SECURITY_GUARDRAIL_ENFORCED",
+            "hintMy": "Negative test က 4 HRIs ကို ဖမ်းမိပြီး hardened policy တွင် 0 HRIs ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SECURITY_GUARDRAIL_ENFORCED",
+          "failHintMy": "Defense in Depth နှင့် Factor 3 guardrail negative test အောင်မြင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Defense-in-Depth & Twelve-Factor Factor-3 security guardrail သည် insecure config ကို ပိတ်ဆို့နိုင်ကြောင်း negative test ဖြင့် အတည်ပြုပြီးဖြစ်သည်။"
+        },
+        "traceId": "trace.aws.a2.security-guardrail",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Rocky Linux 9/10 (offline Well-Architected JSON sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.2.4",
+        "titleMy": "Step 4: Well-Architected Readiness Report ပေါင်းချုပ်ထုတ်၍ Clean Teardown ပြုလုပ်ပါ",
+        "stateCarryOverMy": "Step 1 (`workload.json`), Step 2 (`sla_dr.json`), နှင့် Step 3 (`security_guardrails.json`) ဖိုင် ၃ ခုလုံးကို ပေါင်းစည်း၍ final HRI=0 approval report ထုတ်ပြီး sandbox directory ကို သန့်ရှင်းစွာ teardown လုပ်သည်။",
+        "command": "python3 - <<'PY'\nimport json\nwl = json.load(open('/var/tmp/lt_aws_a2_build/workload.json'))\nsla = json.load(open('/var/tmp/lt_aws_a2_build/sla_dr.json'))\nsec = json.load(open('/var/tmp/lt_aws_a2_build/security_guardrails.json'))\nreport = {\n    'workload': wl['workload_name'],\n    'pillar_count': len(wl['pillars']),\n    'availability_percent': sla['composite_availability_percent'],\n    'high_risk_issues': sec['hardened_hris'],\n    'approved_for_prod': (len(wl['pillars']) == 6 and sla['dr_drill_tested'] and sec['hardened_hris'] == 0)\n}\nwith open('/var/tmp/lt_aws_a2_build/report.json', 'w') as f:\n    json.dump(report, f, indent=2)\nassert report['approved_for_prod'] is True\nprint(f\"WAF_WORKLOAD_APPROVED pillars={report['pillar_count']} hris={report['high_risk_issues']}\")\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Step 1–3 artifacts ၃ ခုလုံး ပေါင်းစစ်၍ `pillars=6`, `hris=0` ဖြင့် `WAF_WORKLOAD_APPROVED` ထွက်ပြီး teardown သန့်ရှင်းစွာ ပြီးဆုံးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "WAF_WORKLOAD_APPROVED",
+            "hintMy": "Artifacts ၃ ခုလုံး ရှိပြီး high_risk_issues=0 ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:WAF_WORKLOAD_APPROVED",
+          "failHintMy": "Step 1–3 ဖိုင်များအားလုံး ပြည့်စုံမှန်ကန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — 6-Pillar Well-Architected Readiness Report အောင်မြင်စွာ ထုတ်ပြန်ပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်နိုင်ပြီ။"
+        },
+        "traceId": "trace.aws.a2.hri-report",
         "animation": {
           "scene": "AwsVpcIam2D",
           "phases": [
@@ -39,46 +141,49 @@
             "evidence"
           ]
         },
-        "cleanup": [],
-        "capturedOn": "Rocky Linux 9/10",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a2_build"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline Well-Architected JSON sandbox)",
         "beyondBook": false
       }
     ]
   },
   {
-    "id": "LA.4",
-    "titleMy": "VPC NACL Ephemeral Return-Port Triage & KMS Envelope Encryption Spec Lab",
+    "id": "LA.2.inc1",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident 1) — Defense-in-Depth & Twelve-Factor Security HRI Remediation",
+    "scenarioMy": "Incident Ticket INC-2026-0412: Production checkout workload သည် Well-Architected Security Review တွင် High-Risk Issues ၃ ခုဖြင့် fail ဖြစ်နေသည်။ `/var/tmp/lt_aws_a2_inc1/app_arch.json` ကို စစ်ဆေးပြီး (1) Web/DB subnet tiers ကို `private` သို့ ပြောင်းခြင်း, (2) Factor 3 ချိုးဖောက်သော hardcoded credential ကို `secrets_manager` (သို့မဟုတ် `ssm_parameter_store`) သို့ ပြောင်းခြင်း, နှင့် (3) `guardduty_enabled` နှင့် `logs_streamed_to_cloudwatch` (Factor 11) ကို `true` ဖွင့်ခြင်းဖြင့် HRIs အားလုံးကို ပြင်ဆင်ပါ။",
     "sectionRefs": [
-      "A.2",
-      "A.6",
-      "A.9"
+      "A.2"
     ],
     "tier": "A",
     "requires": [],
     "simulatedFallback": false,
     "steps": [
       {
-        "id": "LA.4.1",
-        "titleMy": "Outbound HTTPS 443 return traffic ပိတ်နေသော stateless NACL ကို ephemeral ports `1024-65535` ဖွင့်ပြီး S3 KMS CMK encryption spec ကို စစ်ဆေးပါ",
-        "setup": "rm -rf /var/tmp/lt_aws_4 && mkdir -p /var/tmp/lt_aws_4 && printf '{\"nacl_inbound_ephemeral\":false,\"sse_algorithm\":\"AES256\",\"alb_multi_az\":false}\\n' > /var/tmp/lt_aws_4/net_kms.json",
-        "command": "python3 - <<'PY'\nimport json\nc = json.load(open('/var/tmp/lt_aws_4/net_kms.json'))\nc.update({'nacl_inbound_ephemeral': True, 'ephemeral_range': '1024-65535', 'sse_algorithm': 'aws:kms', 'bucket_key_enabled': True, 'alb_multi_az': True})\nassert c['nacl_inbound_ephemeral'] and c['ephemeral_range'] == '1024-65535'\nassert c['sse_algorithm'] == 'aws:kms' and c['bucket_key_enabled'] and c['alb_multi_az']\nprint('AWS_NACL_KMS_HA_OK')\nPY",
+        "id": "LA.2.5",
+        "titleMy": "Broken-State Security & Twelve-Factor HRIs ၃ ခုကို ရှာဖွေပြင်ဆင်ပြီး Read-Only Verify ဖြင့် အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a2_inc1 && mkdir -p /var/tmp/lt_aws_a2_inc1 && printf '{\"app_subnet_tier\":\"public\",\"db_subnet_tier\":\"public\",\"config_source\":\"hardcoded_in_git\",\"guardduty_enabled\":false,\"logs_streamed_to_cloudwatch\":false}\\n' > /var/tmp/lt_aws_a2_inc1/app_arch.json",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a2_inc1/app_arch.json'\nd = json.load(open(p))\nd.update({\n    'app_subnet_tier': 'private',\n    'db_subnet_tier': 'private',\n    'config_source': 'secrets_manager',\n    'guardduty_enabled': True,\n    'logs_streamed_to_cloudwatch': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nprint('PATCHED_APP_ARCH')\nPY",
+        "verifyCommand": "python3 -c \"import json; d=json.load(open('/var/tmp/lt_aws_a2_inc1/app_arch.json')); assert d['app_subnet_tier']=='private' and d['db_subnet_tier']=='private'; assert d['config_source'] in ('secrets_manager','ssm_parameter_store'); assert d['guardduty_enabled'] is True and d['logs_streamed_to_cloudwatch'] is True; print('INC1_HRI_REMEDIATED')\"",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Stateless NACL ephemeral return ports (`1024-65535`), `aws:kms` + Bucket Key (FinOps), နှင့် Multi-AZ ALB အားလုံး `AWS_NACL_KMS_HA_OK` ထွက်မည်လား။",
+        "predictPromptMy": "Public subnets, hardcoded git credentials, နှင့် GuardDuty/CloudWatch log streaming ပိတ်နေသော fault ၃ ခုလုံးကို ပြင်ဆင်ပြီးလျှင် verify command က `INC1_HRI_REMEDIATED` ပြမည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "AWS_NACL_KMS_HA_OK",
-            "hintMy": "NACL ephemeral range, KMS Bucket Key နှင့် Multi-AZ ALB ပါဝင်ရမည်။"
+            "value": "INC1_HRI_REMEDIATED",
+            "hintMy": "app_subnet_tier=private, db_subnet_tier=private, config_source=secrets_manager/ssm_parameter_store, guardduty_enabled=true, logs_streamed_to_cloudwatch=true ဖြစ်ရမည်။"
           }
         ],
         "gate": {
-          "validator": "contains:AWS_NACL_KMS_HA_OK",
-          "failHintMy": "NACL ephemeral range, KMS Bucket Key နှင့် Multi-AZ ALB ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:INC1_HRI_REMEDIATED",
+          "failHintMy": "`/var/tmp/lt_aws_a2_inc1/app_arch.json` ထဲရှိ Defense-in-Depth နှင့် Factor 3/11 fields ၅ ခုလုံးကို စစ်ဆေးပြင်ဆင်ပါ။",
+          "passTraceMy": "Gate pass — Security & Twelve-Factor HRIs ၃ ခုလုံး အောင်မြင်စွာ ပြင်ဆင်ပြီးဖြစ်ကြောင်း read-only verification ဖြင့် အတည်ပြုပြီး။"
         },
-        "traceId": "trace.aws.iam-validate",
+        "traceId": "trace.aws.a2.inc1-hri-fix",
         "animation": {
           "scene": "AwsVpcIam2D",
           "phases": [
@@ -88,9 +193,60 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_aws_4"
+          "rm -rf /var/tmp/lt_aws_a2_inc1"
         ],
-        "capturedOn": "Rocky Linux 9/10 (offline VPC/KMS audit)",
+        "capturedOn": "Rocky Linux 9/10 (offline Well-Architected JSON sandbox)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.2.inc2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident 2) — Multi-AZ Availability, CloudFront CDN & Sustainability Fault Triage",
+    "scenarioMy": "Incident Ticket INC-2026-0419: Winnipeg customer portal (`ca-central-1`) သည် 99.99% availability SLO မပြည့်မီဘဲ compute waste များနေသည်။ `/var/tmp/lt_aws_a2_inc2/resilience.json` ထဲတွင် (1) single-AZ (`az_count: 1`) နှင့် single-DB hard dependency (`db_multi_az: false`), (2) CDN ကို `CloudWatch` ဟု မှားသတ်မှတ်ထားမှု, နှင့် (3) Auto Scaling နှင့် Sustainability pillar review ပိတ်ထားမှု fault ၃ ခု ရှိနေသည်။ ၎င်းတို့ကို ပြင်ဆင်ပြီး Multi-AZ availability >= 99.999% ဖြစ်အောင် ညှိပါ။",
+    "sectionRefs": [
+      "A.2"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.2.6",
+        "titleMy": "Single-AZ, Wrong CDN Name နှင့် Sustainability/AutoScaling Fault ၃ ခုကို ပြင်ဆင်ပြီး Verify လုပ်ပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a2_inc2 && mkdir -p /var/tmp/lt_aws_a2_inc2 && printf '{\"az_count\":1,\"az_sla\":0.9995,\"db_multi_az\":false,\"cdn_service\":\"CloudWatch\",\"auto_scaling_enabled\":false,\"sustainability_pillar_reviewed\":false}\\n' > /var/tmp/lt_aws_a2_inc2/resilience.json",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a2_inc2/resilience.json'\nd = json.load(open(p))\nd.update({\n    'az_count': 2,\n    'db_multi_az': True,\n    'cdn_service': 'CloudFront',\n    'auto_scaling_enabled': True,\n    'sustainability_pillar_reviewed': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nprint('PATCHED_RESILIENCE_SPEC')\nPY",
+        "verifyCommand": "python3 -c \"import json; d=json.load(open('/var/tmp/lt_aws_a2_inc2/resilience.json')); avail=1-((1-d['az_sla'])**d['az_count']); assert d['az_count']>=2 and avail>=0.99999 and d['db_multi_az'] is True; assert d['cdn_service']=='CloudFront'; assert d['auto_scaling_enabled'] is True and d['sustainability_pillar_reviewed'] is True; print('INC2_RESILIENCE_SUSTAINABILITY_OK')\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Multi-AZ (`az_count >= 2`, `db_multi_az=true`), `CloudFront` CDN, နှင့် Auto Scaling + Sustainability review ဖွင့်ပြီးလျှင် verify command က `INC2_RESILIENCE_SUSTAINABILITY_OK` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_RESILIENCE_SUSTAINABILITY_OK",
+            "hintMy": "az_count>=2, db_multi_az=true, cdn_service=CloudFront, auto_scaling_enabled=true, sustainability_pillar_reviewed=true ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_RESILIENCE_SUSTAINABILITY_OK",
+          "failHintMy": "`/var/tmp/lt_aws_a2_inc2/resilience.json` ထဲရှိ Multi-AZ, CloudFront CDN, Auto Scaling နှင့် Sustainability fields များကို ပြန်စစ်ပါ။",
+          "passTraceMy": "Gate pass — Multi-AZ composite availability >= 99.999%, CloudFront CDN, နှင့် Sustainability/AutoScaling guardrails အားလုံး မှန်ကန်ပြီ။"
+        },
+        "traceId": "trace.aws.a2.inc2-resilience-fix",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a2_inc2"
+        ],
+        "capturedOn": "Rocky Linux 9/10 (offline Well-Architected JSON sandbox)",
         "beyondBook": false
       }
     ]
