@@ -1,0 +1,134 @@
+[
+  {
+    "id": "trace.cicd.accept.deploy-smoke",
+    "command": "Verify RC SHA-256 digest, deploy to ephemeral loopback staging & run curl -sfS /health smoke check",
+    "sectionRef": "CI.10",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`repo/orders_rc1042.py` နှင့် `repo/orders_rc1042.sha256` ကို ဖန်တီးပြီး `sha256sum -c` ဖြင့် bit-for-bit integrity စစ်ဆေးကာ `staging/sut_server.py` သို့ deploy လုပ်သည်။",
+        "whyMy": "Build-Once မူအရ Acceptance Stage တွင် Commit Stage က တည်ဆောက်ခဲ့သော exact immutable Release Candidate ကိုသာ deploy လုပ်ရမည်။",
+        "evidence": "orders_rc1042.py: OK"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`fake_payment.py` (port `18911`) နှင့် `sut_server.py` (port `18912`) နှစ်ခုလုံးကို `127.0.0.1` loopback interface ပေါ်တွင်သာ bind လုပ်ပြီး `curl -sfS --max-time 3 http://127.0.0.1:18912/health` ဖြင့် smoke test run သည်။",
+        "whyMy": "Acceptance Suite မစမီ SUT တကယ်တက်လာပြီး HTTP 200 ပြန်ပေးကြောင်း fail-closed `-f` flag ဖြင့် အမြန်စစ်ဆေးပြီး external network exposure မဖြစ်အောင် loopback ကန့်သတ်ထားသည်။",
+        "evidence": "{\"status\": \"ok\", \"rc\": \"rc-1042\", \"api\": \"v1\"}"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`trap 'kill ...' EXIT` က ephemeral processes များကို သန့်ရှင်းပိတ်သိမ်းပြီး `STEP1_DEPLOY_SMOKE_OK` ထွက်သည်။",
+        "whyMy": "Ephemeral staging processes များ နောက်ကွယ်တွင် zombie အဖြစ် မကျန်နေစေရန် အလိုအလျောက် teardown လုပ်သည်။",
+        "evidence": "STEP1_DEPLOY_SMOKE_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.accept.four-layer",
+    "command": "Build Four-Layer Architecture (spec_orders.py -> dsl.py -> driver.py -> SUT) & verify /v1 -> /v2 decoupling",
+    "sectionRef": "CI.10",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Layer 1 (`spec_orders.py`) သည် domain verb (`place_order`, `verify_order_confirmed_for`) များကိုသာ ခေါ်ပြီး Layer 2 (`dsl.py`) က unique `ord-<uuid>` ID ဖန်တီးကာ Layer 3 (`driver.py`) သို့ ပေးပို့သည်။",
+        "whyMy": "WHAT (Executable Specification) နှင့် HOW (HTTP URL/JSON/Auth Header) ကို ခွဲထုတ်ထားမှသာ API ပြောင်းလဲမှုကြောင့် specs များ မပြိုလဲမည်ဖြစ်ပြီး unique ID ဖြင့် atomic isolation ရရှိသည်။",
+        "evidence": "spec_orders.py contains zero /v1/, /v2/, or Bearer strings"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Protocol Driver (`OrdersHttpDriver`) က တူညီသော spec ကို `/v1/orders` SUT နှင့် `/v2/orders` SUT နှစ်ခုလုံးသို့ Bearer token ဖြင့် POST ပို့ပြီး fake payment stub မှတစ်ဆင့် `201 Created` receipt ပြန်ရယူသည်။",
+        "whyMy": "SUT ၏ API version ပြောင်းလဲသည့်တိုင် Protocol Driver parameter တစ်ခုတည်းသာ ပြောင်းရပြီး business specification တစ်ကြောင်းမျှ ပြင်ရန်မလိုကြောင်း လက်တွေ့သက်သေပြသည်။",
+        "evidence": "STEP2_FOURLAYER_DECPL_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.accept.contract-parallel",
+    "command": "Run contract verification + parallel fail-closed scripts/run-acceptance.sh & generate acceptance-report.json",
+    "sectionRef": "CI.10",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`test_payment_contract.py` သည် `contracts/payment.contract.json` ပါ `charge_id`, `approved`, `currency` fields များကို `fake_payment.py` က အတိအကျ ပြန်ပေးကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "External dependency ကို fake လုပ်ရာတွင် real provider API နှင့် မကွဲလွဲစေရန် (stub drift ကာကွယ်ရန်) contract verification မဖြစ်မနေ လိုအပ်သည်။",
+        "evidence": "test_should_honor_payment_provider_contract ... ok"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`scripts/run-acceptance.sh` သည် `set -euo pipefail` အောက်တွင် contract shard နှင့် orders-spec shard ၂ ခုကို background parallel run ပြီး `wait \"$P1\"` နှင့် `wait \"$P2\"` ဖြင့် exit codes နှစ်ခုလုံးကို fail-closed စစ်ဆေးသည်။",
+        "whyMy": "Parallel sharding ဖြင့် acceptance runtime လျှော့ချနိုင်ပြီး shard တစ်ခုခု fail လျှင် pipeline ချက်ချင်း non-zero exit ဖြင့် ရပ်တန့်စေသည်။",
+        "evidence": "ACCEPTANCE_REPORT: {\"rc\": \"rc-1042\", \"status\": \"PASS\"}"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "စုစည်းထားသော ရလဒ်ကို `acceptance-report.json` ဖိုင်အဖြစ် သိမ်းဆည်းပြီး `STEP3_CONTRACT_PARALLEL_OK` ထုတ်ပြသည်။",
+        "whyMy": "Developer များက 'RC `rc-1042` acceptance pass ဖြစ်ပြီလား' ကို တစ်ချက်တည်း အဖြေရစေရန် automated result collection လုပ်သည်။",
+        "evidence": "STEP3_CONTRACT_PARALLEL_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.accept.security-guard",
+    "command": "Verify 0600 staging.env, acceptance_guard.py prod/bind rejection & HTTP 401 on X-Test-Bypass-Auth",
+    "sectionRef": "CI.10",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`staging.env` ကို `chmod 600` (owner-only read/write) သတ်မှတ်ပြီး `stat.S_IMODE` ဖြင့် `0o600` ဖြစ်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Staging synthetic token နှင့် config ဖိုင်များကို host ပေါ်ရှိ အခြား unprivileged users များ ဖတ်ခွင့်မရစေရန် ကာကွယ်သည်။",
+        "evidence": "staging.env mode 0600"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`acceptance_guard.py` ကို `prod-db.internal`/`sk_live_` နှင့် `STAGING_BIND_HOST=0.0.0.0` တို့ဖြင့် negative test run ကြည့်ရာ နှစ်ခုလုံး `ValueError` (non-zero exit) ဖြင့် block သည်။",
+        "whyMy": "Production DB/secrets staging ထဲ မှားကူးမိခြင်းနှင့် `0.0.0.0` LAN exposure ကို deploy မတိုင်မီ fail-closed တားဆီးနိုင်ကြောင်း သက်သေပြသည်။",
+        "evidence": "NEG_PROD_SECRET_BLOCKED=1 & NEG_BIND_BLOCKED=1"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Deployed SUT `/v2/orders` သို့ auth header မပါဘဲ ပို့သော request နှင့် forged `X-Test-Bypass-Auth: true` header ပါသော request နှစ်ခုလုံး HTTP `401` ပြန်ပေးသည်။",
+        "whyMy": "Build-Once binary ထဲတွင် test back-door လုံးဝမပါဝင်ဘဲ public auth interface မှသာ ဝင်ခွင့်ပြုကြောင်း negative network test ဖြင့် အတည်ပြုသည်။",
+        "evidence": "STEP4_ACCEPTANCE_HARDENED_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.accept.inc1-pipeline",
+    "command": "Verify DSL-based atomic spec_checkout.py, contract-aligned fake_inventory.py & fail-closed scripts/acceptance.sh",
+    "sectionRef": "CI.10",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`fake_inventory.check_inventory()` သည် `contracts/inventory.contract.json` ပါ `sku` နှင့် `in_stock` fields နှစ်ခုလုံး ပြန်ပေးကြောင်းနှင့် `spec_checkout.py` သည် `CheckoutDSL` ကိုသာ သုံး၍ raw `/v1/`/`shared_cart.json` လုံးဝမပါကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Stub drift နှင့် shared-state flakiness ကို အရင်းအမြစ်မှ ဖယ်ရှားမှသာ Acceptance Stage ကို ယုံကြည်စိတ်ချနိုင်မည်။",
+        "evidence": "Contract matched & atomic DSL specs verified"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`scripts/acceptance.sh` တွင် `set -euo pipefail`, `sha256sum -c` (without `|| true`), နှင့် `curl -sfS` (`-f` fail-closed) ပါဝင်ကြောင်း စစ်ဆေးပြီး script တစ်ခုလုံး clean run ၍ `shared_cart.json` မကျန်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Broken digest သို့မဟုတ် HTTP 500 health check ကို silent pass မဖြစ်စေဘဲ ချက်ချင်း fail-closed ရပ်တန့်စေရန်ဖြစ်သည်။",
+        "evidence": "INC1_ACCEPTANCE_PIPELINE_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.accept.inc2-security",
+    "command": "Verify 0600 scrubbed staging.env, anonymized fixtures, back-door-free sut_app.py (401) & hardened acceptance.yml",
+    "sectionRef": "CI.10",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`staging.env` သည် `0o600` mode, `127.0.0.1` bind ဖြစ်ပြီး `prod-db`/`sk_live_` ကင်းစင်ကြောင်း၊ `fixtures/users.json` တွင် real PII မပါကြောင်းနှင့် `.github/workflows/acceptance.yml` တွင် `contents: read` ဖြစ်ပြီး `continue-on-error: true` မပါကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Staging data hygiene, least-privilege workflow token နှင့် fail-closed gate ၃ ခုလုံးကို disk ပေါ်ရှိ true end-state ဖြင့် အတည်ပြုသည်။",
+        "evidence": "staging.env 0600, anonymized fixtures, hardened workflow"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`sut_app.py` ကို `127.0.0.1` ephemeral port ပေါ်တွင် boot လုပ်ပြီး valid synthetic Bearer token ဖြင့် `200 OK` ရသော်လည်း unauthenticated နှင့် `X-Test-Bypass-Auth: true` နှစ်ခုလုံး `401 Unauthorized` ဖြင့် ငြင်းပယ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Release Candidate binary မှ test back-door အမှန်တကယ် ဖယ်ရှားပြီးဖြစ်ကြောင်း live positive + negative HTTP tests ဖြင့် သက်သေပြသည်။",
+        "evidence": "INC2_ACCEPTANCE_SECURITY_OK"
+      }
+    ]
+  }
+]

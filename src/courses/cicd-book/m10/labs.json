@@ -1,0 +1,281 @@
+[
+  {
+    "id": "LC.10A",
+    "titleMy": "Part 1 (Hands-On Build): Immutable RC Deploy, Four-Layer Acceptance Specs, Contract Verification & Security Hardening",
+    "kind": "guided-build",
+    "scenarioMy": "Orders microservice ၏ Release Candidate (`rc-1042`) အတွက် Production-Grade Acceptance Stage တစ်ခုကို `/var/tmp/lt_cicd_m10_build` တွင် သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Immutable RC digest verification + ephemeral loopback deploy + fail-closed `curl -sfS` smoke check, (2) Dave Farley ၏ Four-Layer Architecture (Spec → DSL → Protocol Driver → SUT) ဖြင့် API `/v1` → `/v2` decoupling သက်သေပြခြင်း, (3) External payment stub contract verification + parallel fail-closed acceptance runner + JSON summary report, နှင့် (4) Fail-closed security guard + back-door/prod-secret negative verification tests။",
+    "sectionRefs": [
+      "CI.10"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.10A.1",
+        "titleMy": "Step 1: Immutable RC (`rc-1042`) ကို SHA-256 စစ်ဆေးပြီး Ephemeral Loopback Staging သို့ Deploy + `curl -sfS` Smoke Check run ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m10_build && mkdir -p /var/tmp/lt_cicd_m10_build/repo /var/tmp/lt_cicd_m10_build/staging /var/tmp/lt_cicd_m10_build/contracts /var/tmp/lt_cicd_m10_build/scripts",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m10_build\ncat <<'PY' > fake_payment.py\nimport http.server, json, sys\nport = int(sys.argv[1])\nclass PayHandler(http.server.BaseHTTPRequestHandler):\n    def do_POST(self):\n        if self.path != '/charge':\n            self.send_response(404); self.end_headers(); return\n        raw = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()\n        req = json.loads(raw or '{}')\n        if not all(k in req for k in ('order_id', 'amount_cents', 'currency')):\n            self.send_response(400); self.end_headers(); return\n        out = json.dumps({'charge_id': f\"chg_{req['order_id']}\", 'approved': True, 'currency': req['currency']}).encode()\n        self.send_response(200)\n        self.send_header('Content-Type', 'application/json')\n        self.send_header('Content-Length', str(len(out)))\n        self.end_headers()\n        self.wfile.write(out)\n    def log_message(self, *args): pass\nif __name__ == '__main__':\n    http.server.HTTPServer(('127.0.0.1', port), PayHandler).serve_forever()\nPY\ncat <<'PY' > repo/orders_rc1042.py\nimport http.server, json, os, sys, urllib.request\nport = int(sys.argv[1])\nAPI_VERSION = os.environ.get('API_VERSION', 'v1')\nPAYMENT_URL = os.environ.get('PAYMENT_URL', '')\nAUTH_TOKEN = os.environ.get('ACCEPT_AUTH_TOKEN', 'synth-accept-token')\nORDERS = {}\nclass SutHandler(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        if self.path == '/health':\n            body = json.dumps({'status': 'ok', 'rc': 'rc-1042', 'api': API_VERSION}).encode()\n            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(body)\n            return\n        self.send_response(404); self.end_headers()\n    def do_POST(self):\n        if self.path != f'/{API_VERSION}/orders':\n            self.send_response(404); self.end_headers(); return\n        if self.headers.get('Authorization') != f'Bearer {AUTH_TOKEN}':\n            self.send_response(401); self.end_headers(); return\n        data = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))).decode())\n        oid = data['order_id']\n        if oid in ORDERS:\n            self.send_response(409); self.end_headers(); return\n        pay_req = urllib.request.Request(\n            f'{PAYMENT_URL}/charge',\n            data=json.dumps({'order_id': oid, 'amount_cents': data['amount_cents'], 'currency': 'USD'}).encode(),\n            headers={'Content-Type': 'application/json'}, method='POST'\n        )\n        with urllib.request.urlopen(pay_req, timeout=3) as resp:\n            pay = json.loads(resp.read().decode())\n        receipt = {'order_id': oid, 'sku': data['sku'], 'state': 'CONFIRMED', 'charge_id': pay['charge_id']}\n        ORDERS[oid] = receipt\n        out = json.dumps(receipt).encode()\n        self.send_response(201); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(out)\n    def log_message(self, *args): pass\nif __name__ == '__main__':\n    http.server.HTTPServer(('127.0.0.1', port), SutHandler).serve_forever()\nPY\n(cd repo && sha256sum orders_rc1042.py > orders_rc1042.sha256)\n(cd repo && sha256sum -c orders_rc1042.sha256)\ncp repo/orders_rc1042.py staging/sut_server.py\npython3 fake_payment.py 18911 &\nPAY_PID=$!\nPAYMENT_URL=http://127.0.0.1:18911 python3 staging/sut_server.py 18912 &\nSUT_PID=$!\ntrap 'kill \"$SUT_PID\" \"$PAY_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\ncurl -sfS --max-time 3 http://127.0.0.1:18912/health\necho ''\necho 'STEP1_DEPLOY_SMOKE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Immutable RC (`orders_rc1042.py`) ၏ SHA-256 digest စစ်ဆေးပြီး `127.0.0.1` loopback staging ပေါ် deploy လုပ်၍ `curl -sfS /health` run ပါက `rc-1042` JSON နှင့် `STEP1_DEPLOY_SMOKE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "orders_rc1042.py: OK",
+            "hintMy": "sha256sum -c ဖြင့် Release Candidate digest ကို အတည်ပြုရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_DEPLOY_SMOKE_OK",
+            "hintMy": "curl -sfS --max-time 3 /health smoke check အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:orders_rc1042.py: OK;contains:STEP1_DEPLOY_SMOKE_OK",
+          "failHintMy": "repo/orders_rc1042.sha256 digest verify, staging/sut_server.py deploy နှင့် curl -sfS /health smoke test ကို အပြည့်အစုံ run ပါ။",
+          "passTraceMy": "Gate pass — Immutable RC `rc-1042` ကို SHA-256 verify လုပ်ပြီး fake external payment stub + loopback staging ပေါ် deploy ကာ fail-closed `curl -sfS` smoke check အောင်မြင်စွာ စစ်ဆေးပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.accept.deploy-smoke",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m10_build` ရှိ `repo/orders_rc1042.py`, `repo/orders_rc1042.sha256`, `staging/sut_server.py`, နှင့် `fake_payment.py` တို့ကို Step 2 (Four-Layer Acceptance Architecture) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 + curl sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.10A.2",
+        "titleMy": "Step 2: Four-Layer Architecture (Spec → DSL → Protocol Driver → SUT) တည်ဆောက်ပြီး `/v1` → `/v2` API Decoupling ကို သက်သေပြပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m10_build\ncat <<'PY' > driver.py\nimport json, urllib.request\n\nclass OrdersHttpDriver:\n    def __init__(self, base_url, token, api_version='v1'):\n        self.base_url = base_url\n        self.token = token\n        self.api_version = api_version\n\n    def create_order(self, order_id, sku, amount_cents):\n        req = urllib.request.Request(\n            f'{self.base_url}/{self.api_version}/orders',\n            data=json.dumps({'order_id': order_id, 'sku': sku, 'amount_cents': amount_cents}).encode(),\n            headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {self.token}'},\n            method='POST'\n        )\n        with urllib.request.urlopen(req, timeout=3) as resp:\n            return resp.status, json.loads(resp.read().decode())\nPY\ncat <<'PY' > dsl.py\nimport uuid\n\nclass OrdersAcceptanceDSL:\n    def __init__(self, driver):\n        self._driver = driver\n        self._receipt = None\n\n    def place_order(self, item_sku, price_cents):\n        unique_id = f'ord-{uuid.uuid4().hex[:8]}'\n        status, payload = self._driver.create_order(unique_id, item_sku, price_cents)\n        assert status == 201, f'Expected 201 Created, got {status}'\n        self._receipt = payload\n\n    def verify_order_confirmed_for(self, item_sku):\n        assert self._receipt is not None\n        assert self._receipt['sku'] == item_sku\n        assert self._receipt['state'] == 'CONFIRMED'\n        assert self._receipt['charge_id'].startswith('chg_')\nPY\ncat <<'PY' > spec_orders.py\nimport os, unittest\nfrom driver import OrdersHttpDriver\nfrom dsl import OrdersAcceptanceDSL\n\nclass TestOrderAcceptanceSpecs(unittest.TestCase):\n    def setUp(self):\n        driver = OrdersHttpDriver(\n            os.environ['SUT_URL'],\n            os.environ.get('ACCEPT_AUTH_TOKEN', 'synth-accept-token'),\n            os.environ.get('DRIVER_API_VERSION', 'v1')\n        )\n        self.shop = OrdersAcceptanceDSL(driver)\n\n    def test_should_confirm_single_book_order(self):\n        self.shop.place_order(item_sku='cd-pipelines-book', price_cents=2900)\n        self.shop.verify_order_confirmed_for('cd-pipelines-book')\n\n    def test_should_confirm_second_independent_order_atomically(self):\n        self.shop.place_order(item_sku='slsa-guide', price_cents=1900)\n        self.shop.verify_order_confirmed_for('slsa-guide')\n\nif __name__ == '__main__':\n    unittest.main(verbosity=2)\nPY\npython3 fake_payment.py 18913 &\nPAY_PID=$!\nAPI_VERSION=v1 PAYMENT_URL=http://127.0.0.1:18913 python3 staging/sut_server.py 18914 &\nSUT1_PID=$!\nAPI_VERSION=v2 PAYMENT_URL=http://127.0.0.1:18913 python3 staging/sut_server.py 18915 &\nSUT2_PID=$!\ntrap 'kill \"$SUT1_PID\" \"$SUT2_PID\" \"$PAY_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\nSUT_URL=http://127.0.0.1:18914 DRIVER_API_VERSION=v1 python3 spec_orders.py\nSUT_URL=http://127.0.0.1:18915 DRIVER_API_VERSION=v2 python3 spec_orders.py\npython3 - <<'PY'\nspec_src = open('spec_orders.py').read()\nassert '/v1/' not in spec_src and '/v2/' not in spec_src and 'Bearer' not in spec_src\nprint('STEP2_FOURLAYER_DECPL_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`spec_orders.py` နှင့် `dsl.py` ကို တစ်ကြောင်းမျှ မပြင်ဘဲ Protocol Driver (`driver.py`) ၏ version ကို `/v1` မှ `/v2` ပြောင်းရုံဖြင့် atomic acceptance specs နှစ်ခုလုံး pass ဖြစ်ပြီး `STEP2_FOURLAYER_DECPL_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP2_FOURLAYER_DECPL_OK",
+            "hintMy": "spec_orders.py တွင် raw HTTP paths/headers မပါဘဲ v1 နှင့် v2 နှစ်ခုလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP2_FOURLAYER_DECPL_OK",
+          "failHintMy": "driver.py, dsl.py, spec_orders.py ၃ လွှာခွဲပြီး v1/v2 နှစ်ခုလုံး run စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Four-Layer Architecture (Spec → DSL → Protocol Driver → SUT) ဖြင့် implementation coupling ကို ဖြတ်တောက်ပြီး unique atomic order IDs ဖြင့် test isolation ကို အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.accept.four-layer",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`driver.py`, `dsl.py`, နှင့် `spec_orders.py` ကို Step 3 (Contract Test + Parallel Acceptance Stage Runner) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.10A.3",
+        "titleMy": "Step 3: External Payment Stub Contract Test နှင့် Parallel Fail-Closed Acceptance Stage Runner (`scripts/run-acceptance.sh`) တည်ဆောက်ပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m10_build\ncat <<'JSON' > contracts/payment.contract.json\n{\n  \"endpoint\": \"/charge\",\n  \"required_request_fields\": [\"order_id\", \"amount_cents\", \"currency\"],\n  \"required_response_fields\": [\"charge_id\", \"approved\", \"currency\"],\n  \"expected_status\": 200\n}\nJSON\ncat <<'PY' > test_payment_contract.py\nimport json, os, unittest, urllib.request\n\nclass TestPaymentStubContract(unittest.TestCase):\n    def test_should_honor_payment_provider_contract(self):\n        contract = json.load(open('contracts/payment.contract.json'))\n        url = os.environ['PAYMENT_URL'] + contract['endpoint']\n        req = urllib.request.Request(\n            url,\n            data=json.dumps({'order_id': 'contract-1', 'amount_cents': 500, 'currency': 'USD'}).encode(),\n            headers={'Content-Type': 'application/json'}, method='POST'\n        )\n        with urllib.request.urlopen(req, timeout=3) as resp:\n            self.assertEqual(resp.status, contract['expected_status'])\n            body = json.loads(resp.read().decode())\n        for field in contract['required_response_fields']:\n            self.assertIn(field, body, f'Contract drift: missing {field}')\n        self.assertTrue(body['approved'])\n\nif __name__ == '__main__':\n    unittest.main(verbosity=2)\nPY\ncat <<'SH' > scripts/run-acceptance.sh\n#!/usr/bin/env bash\nset -euo pipefail\nBASE=/var/tmp/lt_cicd_m10_build\ncd \"$BASE\"\n(cd repo && sha256sum -c orders_rc1042.sha256)\ncp repo/orders_rc1042.py staging/sut_server.py\npython3 fake_payment.py 18916 &\nPAY_PID=$!\nAPI_VERSION=v2 PAYMENT_URL=http://127.0.0.1:18916 python3 staging/sut_server.py 18917 &\nSUT_PID=$!\ntrap 'kill \"$SUT_PID\" \"$PAY_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\ncurl -sfS --max-time 3 http://127.0.0.1:18917/health >/dev/null\nPAYMENT_URL=http://127.0.0.1:18916 python3 test_payment_contract.py > shard_contract.log 2>&1 &\nP1=$!\nSUT_URL=http://127.0.0.1:18917 DRIVER_API_VERSION=v2 python3 spec_orders.py > shard_orders.log 2>&1 &\nP2=$!\nwait \"$P1\"\nwait \"$P2\"\npython3 - <<'PY'\nimport json\nreport = {'rc': 'rc-1042', 'status': 'PASS', 'shards': ['contract', 'orders-spec']}\njson.dump(report, open('acceptance-report.json', 'w'), indent=2)\nprint('ACCEPTANCE_REPORT:', json.dumps(report))\nPY\nSH\nchmod +x scripts/run-acceptance.sh\n./scripts/run-acceptance.sh\necho 'STEP3_CONTRACT_PARALLEL_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`scripts/run-acceptance.sh` သည် RC SHA-256 verify → deploy → `curl -sfS` smoke → parallel shards (`test_payment_contract.py` + `spec_orders.py`) → `acceptance-report.json` စုစည်းပြီး `STEP3_CONTRACT_PARALLEL_OK` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "\"status\": \"PASS\"",
+            "hintMy": "acceptance-report.json summary တွင် status PASS ပါဝင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP3_CONTRACT_PARALLEL_OK",
+            "hintMy": "Contract shard နှင့် Orders acceptance shard နှစ်ခုလုံး parallel pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ACCEPTANCE_REPORT:;contains:STEP3_CONTRACT_PARALLEL_OK",
+          "failHintMy": "contracts/payment.contract.json, test_payment_contract.py နှင့် scripts/run-acceptance.sh ကို အပြည့်အစုံ run ပါ။",
+          "passTraceMy": "Gate pass — External stub contract verification နှင့် automated parallel acceptance runner နှစ်ခုလုံး fail-closed exit status နှင့် JSON summary report ဖြင့် အလုပ်လုပ်နေပြီ။"
+        },
+        "traceId": "trace.cicd.accept.contract-parallel",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Deployed `staging/sut_server.py`, `fake_payment.py`, နှင့် `scripts/run-acceptance.sh` ကို Step 4 (Security Guard & Negative Verification Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 + curl sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.10A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Acceptance Env Guard (`chmod 600`), Back-Door Block & Negative Verification Tests ၃ ခုဖြင့် အတည်ပြုပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m10_build\ncat <<'EOF' > staging.env\nAPP_ENV=acceptance\nSTAGING_BIND_HOST=127.0.0.1\nDATABASE_URL=sqlite:////var/tmp/lt_cicd_m10_build/ephemeral.db\nPAYMENT_URL=http://127.0.0.1:18918\nACCEPT_AUTH_TOKEN=synth-accept-token\nEOF\nchmod 600 staging.env\ncat <<'PY' > acceptance_guard.py\nimport os, re\nFORBIDDEN = [r'prod[-.]db', r'sk_live_[0-9A-Za-z]+', r'AKIA[0-9A-Z]{16}', r'BYPASS_AUTH']\ndef validate(env):\n    host = env.get('STAGING_BIND_HOST', '127.0.0.1')\n    if host not in ('127.0.0.1', 'localhost', '::1'):\n        raise ValueError(f'Unsafe non-loopback staging bind: {host}')\n    for k, v in env.items():\n        for pat in FORBIDDEN:\n            if re.search(pat, f'{k}={v}'):\n                raise ValueError(f'Forbidden prod secret/host/backdoor in {k}')\nif __name__ == '__main__':\n    validate(dict(os.environ))\n    print('GUARD_OK')\nPY\n# Positive check on clean staging.env\n(set -a; source staging.env; set +a; python3 acceptance_guard.py)\n# Negative Test 1: Prod DB / live key blocked\nDATABASE_URL=postgres://u:p@prod-db.internal/orders STRIPE_KEY=sk_live_999999999 python3 acceptance_guard.py 2>/dev/null || echo 'NEG_PROD_SECRET_BLOCKED=1'\n# Negative Test 2: 0.0.0.0 bind blocked\nSTAGING_BIND_HOST=0.0.0.0 python3 acceptance_guard.py 2>/dev/null || echo 'NEG_BIND_BLOCKED=1'\n# Negative Test 3: Unauthenticated & forged X-Test-Bypass-Auth header both get 401\npython3 fake_payment.py 18918 &\nPAY_PID=$!\nAPI_VERSION=v2 PAYMENT_URL=http://127.0.0.1:18918 python3 staging/sut_server.py 18919 &\nSUT_PID=$!\ntrap 'kill \"$SUT_PID\" \"$PAY_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\nCODE_NOAUTH=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18919/v2/orders -H 'Content-Type: application/json' -d '{\"order_id\":\"x1\",\"sku\":\"b\",\"amount_cents\":100}')\nCODE_BACKDOOR=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18919/v2/orders -H 'Content-Type: application/json' -H 'X-Test-Bypass-Auth: true' -d '{\"order_id\":\"x2\",\"sku\":\"b\",\"amount_cents\":100}')\npython3 -c \"import os, stat; assert stat.S_IMODE(os.stat('staging.env').st_mode) == 0o600; assert '$CODE_NOAUTH' == '401' and '$CODE_BACKDOOR' == '401'; print('NEG_BACKDOOR_BLOCKED=1')\"\necho 'STEP4_ACCEPTANCE_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Prod DB/live key, `0.0.0.0` staging bind, နှင့် forged `X-Test-Bypass-Auth: true` header ၃ ခုလုံးကို guard နှင့် SUT public interface က fail-closed block ပြီး negative flags ၃ ခုလုံး `=1` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG_PROD_SECRET_BLOCKED=1",
+            "hintMy": "prod-db.internal / sk_live_ config ကို acceptance_guard.py က block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_BIND_BLOCKED=1",
+            "hintMy": "STAGING_BIND_HOST=0.0.0.0 ကို acceptance_guard.py က block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_BACKDOOR_BLOCKED=1",
+            "hintMy": "No-auth နှင့် X-Test-Bypass-Auth header နှစ်ခုလုံး HTTP 401 ပြန်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_ACCEPTANCE_HARDENED_OK",
+            "hintMy": "staging.env mode 0600 နှင့် negative tests ၃ ခုလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEG_PROD_SECRET_BLOCKED=1;contains:NEG_BIND_BLOCKED=1;contains:NEG_BACKDOOR_BLOCKED=1;contains:STEP4_ACCEPTANCE_HARDENED_OK",
+          "failHintMy": "acceptance_guard.py, chmod 600 staging.env နှင့် negative tests ၃ ခုလုံး အောင်မြင်အောင် run ပါ။",
+          "passTraceMy": "Gate pass — Acceptance Stage security defense ၃ ခုလုံး (prod data/secret block, loopback bind enforcement, zero test back-doors HTTP 401 verification) ကို negative tests ဖြင့် သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.accept.security-guard",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m10_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 + curl sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.10B",
+    "titleMy": "Part 2 (Incident Ticket #1): Flaky Shared-State Specs, Contract Drift & Fail-Open Acceptance Script Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Checkout service ၏ Acceptance Stage သည် order-dependent flakiness ဖြစ်နေပြီး API endpoint ပြောင်းတိုင်း specs ပြိုလဲနေကာ broken RC တစ်ခု staging ပေါ် ဖြတ်ကျော်တက်သွားခဲ့သည်။ `/var/tmp/lt_cicd_m10_inc1` တွင် ချို့ယွင်းချက် ၃ ခု ရှိနေသည် — (1) `spec_checkout.py` သည် `dsl.py`/`driver.py` ကို မသုံးဘဲ raw `/v1/cart` path ကို တိုက်ရိုက်ခေါ်ပြီး `shared_cart.json` ဖိုင်ကို test များကြား မျှဝေသုံးနေသဖြင့် isolated/reverse run တွင် ကျရှုံးနေခြင်း၊ (2) `fake_inventory.py` သည် `contracts/inventory.contract.json` (`{\"in_stock\": true, \"sku\": ...}`) နှင့် ကွဲလွဲပြီး `{\"available\": true}` ပြန်ပေးနေခြင်း (stub drift)၊ (3) `scripts/acceptance.sh` တွင် `set -euo pipefail` မပါဘဲ `sha256sum -c` ကို `|| true` ဖြင့် မျိုချထားကာ `curl` smoke check တွင် `-f` (`--fail`) မပါဝင်ခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.10"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.10B.1",
+        "titleMy": "Multi-Fault Incident Fix: Atomic Four-Layer `spec_checkout.py`, Contract-Aligned `fake_inventory.py`, နှင့် Fail-Closed `scripts/acceptance.sh` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m10_inc1 && mkdir -p /var/tmp/lt_cicd_m10_inc1/contracts /var/tmp/lt_cicd_m10_inc1/scripts /var/tmp/lt_cicd_m10_inc1/repo && cd /var/tmp/lt_cicd_m10_inc1 && cat <<'PY' > repo/checkout_rc.py\nimport http.server, json, sys\nport = int(sys.argv[1])\nCARTS = {}\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        if self.path == '/health':\n            self.send_response(200); self.end_headers(); self.wfile.write(b'{\"status\":\"ok\"}'); return\n        self.send_response(404); self.end_headers()\n    def do_POST(self):\n        if self.path != '/v2/cart':\n            self.send_response(404); self.end_headers(); return\n        body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))).decode())\n        cid = body['cart_id']\n        if cid in CARTS:\n            self.send_response(409); self.end_headers(); return\n        CARTS[cid] = body['sku']\n        out = json.dumps({'cart_id': cid, 'sku': body['sku'], 'status': 'ADDED'}).encode()\n        self.send_response(201); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(out)\n    def log_message(self, *args): pass\nif __name__ == '__main__':\n    http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()\nPY\n(cd repo && sha256sum checkout_rc.py > checkout_rc.sha256)\ncat <<'JSON' > contracts/inventory.contract.json\n{\n  \"required_fields\": [\"sku\", \"in_stock\"]\n}\nJSON\ncat <<'PY' > fake_inventory.py\n# FAULT 2: Contract drift! Returns 'available' instead of 'in_stock' and omits 'sku'\ndef check_inventory(sku):\n    return {'available': True}\nPY\ncat <<'PY' > driver.py\nimport json, urllib.request\nclass CheckoutDriver:\n    def __init__(self, base_url):\n        self.base_url = base_url\n    def add_item(self, cart_id, sku):\n        req = urllib.request.Request(\n            f'{self.base_url}/v2/cart',\n            data=json.dumps({'cart_id': cart_id, 'sku': sku}).encode(),\n            headers={'Content-Type': 'application/json'}, method='POST'\n        )\n        with urllib.request.urlopen(req, timeout=3) as resp:\n            return resp.status, json.loads(resp.read().decode())\nPY\ncat <<'PY' > dsl.py\nimport uuid\nclass CheckoutDSL:\n    def __init__(self, driver):\n        self._driver = driver\n        self._last = None\n    def add_to_cart(self, sku):\n        st, body = self._driver.add_item(f'cart-{uuid.uuid4().hex[:8]}', sku)\n        assert st == 201\n        self._last = body\n    def verify_item_added(self, sku):\n        assert self._last and self._last['sku'] == sku and self._last['status'] == 'ADDED'\nPY\ncat <<'PY' > spec_checkout.py\n# FAULT 1: Raw /v1/cart coupling + shared_cart.json dirty state across tests!\nimport json, os, unittest, urllib.request\nclass TestCheckout(unittest.TestCase):\n    def test_a_create(self):\n        json.dump({'cart_id': 'shared-1'}, open('shared_cart.json', 'w'))\n        req = urllib.request.Request(os.environ['SUT_URL'] + '/v1/cart', data=b'{\"cart_id\":\"shared-1\",\"sku\":\"book\"}', method='POST')\n        urllib.request.urlopen(req)\n    def test_b_reuse_dirty(self):\n        cid = json.load(open('shared_cart.json'))['cart_id']\n        req = urllib.request.Request(os.environ['SUT_URL'] + '/v1/cart', data=json.dumps({'cart_id': cid, 'sku': 'pen'}).encode(), method='POST')\n        urllib.request.urlopen(req)\nPY\ncat <<'SH' > scripts/acceptance.sh\n#!/usr/bin/env bash\n# FAULT 3: missing set -euo pipefail, fail-open || true on sha256sum, curl missing -f!\ncd /var/tmp/lt_cicd_m10_inc1\n(cd repo && sha256sum -c checkout_rc.sha256) || true\npython3 repo/checkout_rc.py 18921 &\nPID=$!\ntrap 'kill \"$PID\" 2>/dev/null || true' EXIT\nsleep 0.3\ncurl -s http://127.0.0.1:18921/health >/dev/null\nSUT_URL=http://127.0.0.1:18921 python3 -m unittest -v spec_checkout.py\nSH\nchmod +x scripts/acceptance.sh",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m10_inc1\nrm -f shared_cart.json\ncat <<'PY' > fake_inventory.py\ndef check_inventory(sku):\n    return {'sku': sku, 'in_stock': True}\nPY\ncat <<'PY' > spec_checkout.py\nimport os, unittest\nfrom driver import CheckoutDriver\nfrom dsl import CheckoutDSL\nfrom fake_inventory import check_inventory\n\nclass TestCheckoutSpecs(unittest.TestCase):\n    def setUp(self):\n        self.checkout = CheckoutDSL(CheckoutDriver(os.environ['SUT_URL']))\n\n    def test_should_add_book_atomically(self):\n        inv = check_inventory('book-cd')\n        self.assertTrue(inv['in_stock'])\n        self.checkout.add_to_cart('book-cd')\n        self.checkout.verify_item_added('book-cd')\n\n    def test_should_add_notebook_independently(self):\n        inv = check_inventory('notebook-sre')\n        self.assertTrue(inv['in_stock'])\n        self.checkout.add_to_cart('notebook-sre')\n        self.checkout.verify_item_added('notebook-sre')\n\nif __name__ == '__main__':\n    unittest.main(verbosity=2)\nPY\ncat <<'SH' > scripts/acceptance.sh\n#!/usr/bin/env bash\nset -euo pipefail\ncd /var/tmp/lt_cicd_m10_inc1\n(cd repo && sha256sum -c checkout_rc.sha256)\npython3 repo/checkout_rc.py 18921 &\nPID=$!\ntrap 'kill \"$PID\" 2>/dev/null || true' EXIT\nsleep 0.4\ncurl -sfS --max-time 3 http://127.0.0.1:18921/health >/dev/null\nSUT_URL=http://127.0.0.1:18921 python3 -m unittest -v spec_checkout.py\nSH\nchmod +x scripts/acceptance.sh\ncd /var/tmp/lt_cicd_m10_inc1 && python3 - <<'PY'\nimport json, os, re, sys\nsys.path.insert(0, '/var/tmp/lt_cicd_m10_inc1')\nimport fake_inventory\ncontract = json.load(open('contracts/inventory.contract.json'))\ninv = fake_inventory.check_inventory('sku-test')\nfor f in contract['required_fields']:\n    assert f in inv, f'Contract drift: missing {f}'\nspec = open('spec_checkout.py').read()\nassert '/v1/' not in spec and '/v2/' not in spec and 'shared_cart.json' not in spec\nassert 'CheckoutDSL' in spec\nsh = open('scripts/acceptance.sh').read()\nnon_trap = chr(10).join(l for l in sh.splitlines() if not l.strip().startswith('trap '))\nassert 'set -euo pipefail' in sh and '|| true' not in non_trap and 'sha256sum -c' in sh\nassert re.search(r'curl\\s+.*(-[a-zA-Z]*f|--fail)', sh), 'curl must include -f/--fail'\nPY\n/var/tmp/lt_cicd_m10_inc1/scripts/acceptance.sh && test ! -f /var/tmp/lt_cicd_m10_inc1/shared_cart.json && echo 'INC1_ACCEPTANCE_PIPELINE_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m10_inc1 && python3 - <<'PY'\nimport json, os, re, sys\nsys.path.insert(0, '/var/tmp/lt_cicd_m10_inc1')\nimport fake_inventory\ncontract = json.load(open('contracts/inventory.contract.json'))\ninv = fake_inventory.check_inventory('sku-test')\nfor f in contract['required_fields']:\n    assert f in inv, f'Contract drift: missing {f}'\nspec = open('spec_checkout.py').read()\nassert '/v1/' not in spec and '/v2/' not in spec and 'shared_cart.json' not in spec\nassert 'CheckoutDSL' in spec\nsh = open('scripts/acceptance.sh').read()\nnon_trap = chr(10).join(l for l in sh.splitlines() if not l.strip().startswith('trap '))\nassert 'set -euo pipefail' in sh and '|| true' not in non_trap and 'sha256sum -c' in sh\nassert re.search(r'curl\\s+.*(-[a-zA-Z]*f|--fail)', sh), 'curl must include -f/--fail'\nPY\n/var/tmp/lt_cicd_m10_inc1/scripts/acceptance.sh && test ! -f /var/tmp/lt_cicd_m10_inc1/shared_cart.json && echo 'INC1_ACCEPTANCE_PIPELINE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Spec decoupling (`CheckoutDSL` + zero `shared_cart.json`), contract alignment (`sku` + `in_stock`), နှင့် fail-closed `scripts/acceptance.sh` (`set -euo pipefail` + `curl -sfS`) ၃ ခုလုံး ပြင်ဆင်မှသာ `INC1_ACCEPTANCE_PIPELINE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_ACCEPTANCE_PIPELINE_OK",
+            "hintMy": "Fault ၃ ခုလုံး (DSL-based atomic spec, inventory contract match, fail-closed acceptance.sh with curl -f) ကို ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_ACCEPTANCE_PIPELINE_OK",
+          "failHintMy": "spec_checkout.py မှ raw /v1/cart နှင့် shared_cart.json ဖယ်၍ CheckoutDSL သုံးပါ၊ fake_inventory.py ကို sku+in_stock ပြင်ပါ၊ scripts/acceptance.sh ကို fail-closed + curl -sfS ပြင်ပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးပြီ။ Shared-state flakiness, protocol coupling, stub contract drift နှင့် fail-open smoke/digest checks ၃ ခုလုံး အောင်မြင်စွာ ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.accept.inc1-pipeline",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m10_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 + curl sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.10C",
+    "titleMy": "Part 2 (Incident Ticket #2): Prod PII/Secrets in Staging, SUT Auth Back-Door & Fail-Open Workflow Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Security Audit): Pre-release Security Audit က `/var/tmp/lt_cicd_m10_inc2` ရှိ Acceptance Stage တွင် critical vulnerability ၃ ခု တွေ့ရှိ၍ release ကို block လုပ်ထားသည် — (1) `staging.env` (mode `0644`) ထဲတွင် production DB URL (`prod-db.internal`), live Stripe key (`sk_live_*`), နှင့် `STAGING_BIND_HOST=0.0.0.0` ပါဝင်နေပြီး `fixtures/users.json` ထဲတွင် real customer PII (`@prod-customer.com`) ပါနေခြင်း၊ (2) Release Candidate binary (`sut_app.py`) ထဲတွင် `X-Test-Bypass-Auth: true` ဖြင့် authentication ကျော်ခွင့်ပေးသော test back-door ထည့်ထားခြင်း (Build-Once မူအရ Production သို့ ပါသွားမည့် critical flaw!)၊ (3) `.github/workflows/acceptance.yml` တွင် `permissions: write-all` နှင့် `continue-on-error: true` ပါဝင်နေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် positive + negative checks အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.10"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.10C.1",
+        "titleMy": "Multi-Fault Security Fix: Prod PII/Secrets ဖယ်ရှား (`chmod 600` + `127.0.0.1`), SUT Back-Door ဖြုတ်ချခြင်း နှင့် Fail-Closed Workflow Hardening",
+        "setup": "rm -rf /var/tmp/lt_cicd_m10_inc2 && mkdir -p /var/tmp/lt_cicd_m10_inc2/fixtures /var/tmp/lt_cicd_m10_inc2/.github/workflows && cd /var/tmp/lt_cicd_m10_inc2 && cat <<'EOF' > staging.env\nAPP_ENV=acceptance\nSTAGING_BIND_HOST=0.0.0.0\nDATABASE_URL=postgres://admin:ProdPass123@prod-db.internal:5432/customers\nSTRIPE_KEY=sk_live_9988776655443322\nACCEPT_AUTH_TOKEN=synth-accept-token\nEOF\nchmod 644 staging.env\ncat <<'JSON' > fixtures/users.json\n[\n  {\"id\": \"u1\", \"email\": \"alice.real@prod-customer.com\", \"ssn_last4\": \"8821\"}\n]\nJSON\ncat <<'PY' > sut_app.py\nimport http.server, json, os, sys\n\nAUTH_TOKEN = os.environ.get('ACCEPT_AUTH_TOKEN', 'synth-accept-token')\n\ndef is_authorized(headers):\n    # FAULT 2: Test backdoor baked into the Release Candidate binary!\n    if headers.get('X-Test-Bypass-Auth') == 'true':\n        return True\n    return headers.get('Authorization') == f'Bearer {AUTH_TOKEN}'\n\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        if self.path == '/v2/orders':\n            if not is_authorized(self.headers):\n                self.send_response(401); self.end_headers(); return\n            out = json.dumps({'orders': []}).encode()\n            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(out)\n            return\n        self.send_response(404); self.end_headers()\n    def log_message(self, *args): pass\nPY\ncat <<'YAML' > .github/workflows/acceptance.yml\nname: Acceptance\non: [workflow_call]\npermissions: write-all\njobs:\n  acceptance:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: Run acceptance suite\n        continue-on-error: true\n        run: ./scripts/run-acceptance.sh\nYAML",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m10_inc2\ncat <<'EOF' > staging.env\nAPP_ENV=acceptance\nSTAGING_BIND_HOST=127.0.0.1\nDATABASE_URL=sqlite:////var/tmp/lt_cicd_m10_inc2/ephemeral_test.db\nPAYMENT_URL=http://127.0.0.1:19001/fake-pay\nACCEPT_AUTH_TOKEN=synth-accept-token\nEOF\nchmod 600 staging.env\ncat <<'JSON' > fixtures/users.json\n[\n  {\"id\": \"synth-u1\", \"email\": \"synth-user-1@example.invalid\", \"role\": \"customer\"}\n]\nJSON\ncat <<'PY' > sut_app.py\nimport http.server, json, os\n\nAUTH_TOKEN = os.environ.get('ACCEPT_AUTH_TOKEN', 'synth-accept-token')\n\ndef is_authorized(headers):\n    return headers.get('Authorization') == f'Bearer {AUTH_TOKEN}'\n\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        if self.path == '/v2/orders':\n            if not is_authorized(self.headers):\n                self.send_response(401); self.end_headers(); return\n            out = json.dumps({'orders': []}).encode()\n            self.send_response(200); self.send_header('Content-Type', 'application/json'); self.end_headers(); self.wfile.write(out)\n            return\n        self.send_response(404); self.end_headers()\n    def log_message(self, *args): pass\nPY\ncat <<'YAML' > .github/workflows/acceptance.yml\nname: Acceptance\non: [workflow_call]\npermissions:\n  contents: read\njobs:\n  acceptance:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: Run acceptance suite\n        run: ./scripts/run-acceptance.sh\nYAML\npython3 - <<'PY'\nimport http.server, json, os, stat, sys, threading, urllib.error, urllib.request\nbase = '/var/tmp/lt_cicd_m10_inc2'\nassert stat.S_IMODE(os.stat(f'{base}/staging.env').st_mode) == 0o600, 'staging.env must be 0600'\nenv_txt = open(f'{base}/staging.env').read()\nassert 'prod-db' not in env_txt and 'sk_live_' not in env_txt and '0.0.0.0' not in env_txt\nassert 'STAGING_BIND_HOST=127.0.0.1' in env_txt\nfix_txt = open(f'{base}/fixtures/users.json').read()\nassert 'prod-customer.com' not in fix_txt and 'ssn_last4' not in fix_txt\nwf_txt = open(f'{base}/.github/workflows/acceptance.yml').read()\nassert 'write-all' not in wf_txt and 'continue-on-error: true' not in wf_txt and 'contents: read' in wf_txt\nsut_src = open(f'{base}/sut_app.py').read()\nassert 'X-Test-Bypass-Auth' not in sut_src\nsys.path.insert(0, base)\nimport sut_app\nsrv = http.server.HTTPServer(('127.0.0.1', 0), sut_app.Handler)\nport = srv.server_address[1]\nthreading.Thread(target=srv.serve_forever, daemon=True).start()\ntry:\n    # Positive: valid synthetic token -> 200\n    req_ok = urllib.request.Request(f'http://127.0.0.1:{port}/v2/orders', headers={'Authorization': 'Bearer synth-accept-token'})\n    with urllib.request.urlopen(req_ok, timeout=3) as r:\n        assert r.status == 200\n    # Negative 1: missing auth -> 401\n    for hdrs in ({}, {'X-Test-Bypass-Auth': 'true'}):\n        try:\n            urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/v2/orders', headers=hdrs), timeout=3)\n            raise AssertionError(f'Expected 401 for {hdrs}')\n        except urllib.error.HTTPError as e:\n            assert e.code == 401\nfinally:\n    srv.shutdown(); srv.server_close()\nprint('INC2_ACCEPTANCE_SECURITY_OK')\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport http.server, json, os, stat, sys, threading, urllib.error, urllib.request\nbase = '/var/tmp/lt_cicd_m10_inc2'\nassert stat.S_IMODE(os.stat(f'{base}/staging.env').st_mode) == 0o600, 'staging.env must be 0600'\nenv_txt = open(f'{base}/staging.env').read()\nassert 'prod-db' not in env_txt and 'sk_live_' not in env_txt and '0.0.0.0' not in env_txt\nassert 'STAGING_BIND_HOST=127.0.0.1' in env_txt\nfix_txt = open(f'{base}/fixtures/users.json').read()\nassert 'prod-customer.com' not in fix_txt and 'ssn_last4' not in fix_txt\nwf_txt = open(f'{base}/.github/workflows/acceptance.yml').read()\nassert 'write-all' not in wf_txt and 'continue-on-error: true' not in wf_txt and 'contents: read' in wf_txt\nsut_src = open(f'{base}/sut_app.py').read()\nassert 'X-Test-Bypass-Auth' not in sut_src\nsys.path.insert(0, base)\nimport sut_app\nsrv = http.server.HTTPServer(('127.0.0.1', 0), sut_app.Handler)\nport = srv.server_address[1]\nthreading.Thread(target=srv.serve_forever, daemon=True).start()\ntry:\n    req_ok = urllib.request.Request(f'http://127.0.0.1:{port}/v2/orders', headers={'Authorization': 'Bearer synth-accept-token'})\n    with urllib.request.urlopen(req_ok, timeout=3) as r:\n        assert r.status == 200\n    for hdrs in ({}, {'X-Test-Bypass-Auth': 'true'}):\n        try:\n            urllib.request.urlopen(urllib.request.Request(f'http://127.0.0.1:{port}/v2/orders', headers=hdrs), timeout=3)\n            raise AssertionError(f'Expected 401 for {hdrs}')\n        except urllib.error.HTTPError as e:\n            assert e.code == 401\nfinally:\n    srv.shutdown(); srv.server_close()\nprint('INC2_ACCEPTANCE_SECURITY_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`staging.env` (`0600`, `127.0.0.1`, synthetic DB/stub), anonymized fixtures, back-door-free `sut_app.py` (401 on `X-Test-Bypass-Auth`), နှင့် fail-closed `acceptance.yml` ၃ ခုလုံး ပြင်ဆင်ပြီးမှ `INC2_ACCEPTANCE_SECURITY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_ACCEPTANCE_SECURITY_OK",
+            "hintMy": "Fault ၃ ခုလုံး (scrubbed 0600 staging.env + synthetic fixtures, back-door removed from sut_app.py, least-privilege fail-closed acceptance.yml) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_ACCEPTANCE_SECURITY_OK",
+          "failHintMy": "staging.env ကို chmod 600 + 127.0.0.1 + prod-db/sk_live_ ဖယ်ပါ၊ fixtures/users.json မှ PII ဖယ်ပါ၊ sut_app.py မှ X-Test-Bypass-Auth ဖြုတ်ပါ၊ acceptance.yml ကို contents: read + no continue-on-error ပြင်ပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးပြီ။ Acceptance Stage တွင် prod PII/secrets ရှင်းလင်းသွားပြီး RC binary ထဲမှ auth back-door ပျောက်သွားကာ workflow သည် least-privilege fail-closed ဖြစ်သွားပြီ။"
+        },
+        "traceId": "trace.cicd.accept.inc2-security",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m10_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
