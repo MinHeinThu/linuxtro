@@ -104,6 +104,13 @@ export function ChapterSidebar({
           >
             Exams
           </NavLink>
+          <a
+            href="/labs/"
+            onClick={onSelectChapter}
+            className="sidebar-course-pill sidebar-course-pill-accent"
+          >
+            VM Labs ↗
+          </a>
         </div>
       </nav>
 

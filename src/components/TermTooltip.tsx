@@ -11,6 +11,7 @@ export interface TermTooltipProps {
 
 /**
  * Interactive English-term pill/underline with Burmese definition on hover, focus, or tap.
+ * Clicking/tapping pins the definition centered on screen so it is never clipped on small viewports.
  */
 export function TermTooltip({
   term,
@@ -18,7 +19,9 @@ export function TermTooltip({
   sectionRef,
   beyondBook = false,
 }: TermTooltipProps) {
-  const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = pinned || hovered;
   const tooltipId = useId();
   const wrapperRef = useRef<HTMLSpanElement>(null);
 
@@ -30,13 +33,15 @@ export function TermTooltip({
         wrapperRef.current &&
         !wrapperRef.current.contains(e.target as Node)
       ) {
-        setOpen(false);
+        setPinned(false);
+        setHovered(false);
       }
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setOpen(false);
+        setPinned(false);
+        setHovered(false);
       }
     };
 
@@ -52,26 +57,70 @@ export function TermTooltip({
     <span
       ref={wrapperRef}
       className="term-wrap"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
+      onMouseEnter={() => {
+        if (!pinned) setHovered(true);
+      }}
+      onMouseLeave={() => {
+        if (!pinned) setHovered(false);
+      }}
     >
       <button
         type="button"
         className="term-trigger"
         aria-expanded={open}
         aria-describedby={open ? tooltipId : undefined}
-        onClick={() => setOpen((prev) => !prev)}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
+        onClick={(e) => {
+          e.preventDefault();
+          setPinned((prev) => {
+            const next = !prev;
+            if (!next) setHovered(false);
+            return next;
+          });
+        }}
+        onFocus={() => {
+          if (!pinned) setHovered(true);
+        }}
+        onBlur={() => {
+          if (!pinned) setHovered(false);
+        }}
       >
         {term}
       </button>
+      {pinned ? (
+        <span
+          className="term-backdrop"
+          aria-hidden="true"
+          data-testid="term-tooltip-backdrop"
+          onClick={() => {
+            setPinned(false);
+            setHovered(false);
+          }}
+        />
+      ) : null}
       {open ? (
-        <span id={tooltipId} role="tooltip" className="term-popover">
+        <span
+          id={tooltipId}
+          role="tooltip"
+          className={`term-popover${pinned ? " term-popover-centered" : ""}`}
+        >
           <span className="term-popover-head">
             <strong>{term}</strong>
             {sectionRef ? <SectionRef section={sectionRef} /> : null}
             {beyondBook ? <BeyondBookBadge /> : null}
+            {pinned ? (
+              <button
+                type="button"
+                className="term-popover-close"
+                aria-label="Close definition"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPinned(false);
+                  setHovered(false);
+                }}
+              >
+                ×
+              </button>
+            ) : null}
           </span>
           <span className="term-popover-body">{meaningMy}</span>
         </span>

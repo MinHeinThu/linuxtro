@@ -1,6 +1,14 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
-import { BeyondBook, SectionRef, TermTooltip, Warning } from "../index";
+import {
+  BeyondBook,
+  ChapterSidebar,
+  CodeBlock,
+  SectionRef,
+  TermTooltip,
+  Warning,
+} from "../index";
 
 afterEach(() => {
   cleanup();
@@ -61,11 +69,56 @@ describe("Shared study UI components", () => {
 
     fireEvent.click(trigger);
     const tooltip = screen.getByRole("tooltip");
+    expect(tooltip).toHaveClass("term-popover-centered");
+    expect(screen.getByTestId("term-tooltip-backdrop")).toBeInTheDocument();
     expect(tooltip).toHaveTextContent("Filesystem ချိတ်ဆက်ရာ directory");
     expect(tooltip).toHaveTextContent("§4.2.3");
     expect(tooltip).toHaveTextContent("Beyond book");
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("closes pinned TermTooltip via its close button or backdrop click", () => {
+    render(
+      <TermTooltip
+        term="inode"
+        meaningMy="File metadata နှင့် block pointers သိမ်းသော kernel structure"
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "inode" }));
+    expect(screen.getByRole("tooltip")).toHaveClass("term-popover-centered");
+    fireEvent.click(screen.getByRole("button", { name: "Close definition" }));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "inode" }));
+    fireEvent.click(screen.getByTestId("term-tooltip-backdrop"));
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
+
+  it("exposes VM Labs (/labs/) link in ChapterSidebar mobile course switcher", () => {
+    render(
+      <MemoryRouter initialEntries={["/course/git/git-m1"]}>
+        <ChapterSidebar onHide={() => {}} onSelectChapter={() => {}} />
+      </MemoryRouter>
+    );
+
+    const vmLabsLink = screen.getByRole("link", { name: /VM Labs/i });
+    expect(vmLabsLink).toHaveAttribute("href", "/labs/");
+  });
+
+  it("labels runnable shell CodeBlocks and provides a Copy button", () => {
+    render(
+      <CodeBlock>
+        <code className="language-bash">git status -sb</code>
+      </CodeBlock>
+    );
+
+    const block = screen.getByTestId("mdx-code-block");
+    expect(block).toHaveTextContent("RUN IN TERMINAL (bash)");
+    const copyBtn = screen.getByRole("button", { name: "Copy code" });
+    fireEvent.click(copyBtn);
+    expect(copyBtn).toHaveTextContent("Copied");
   });
 });

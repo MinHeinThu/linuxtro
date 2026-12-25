@@ -108,7 +108,8 @@ export function CoursePage() {
           <strong>Target:</strong> {manifest.targetChapterCount} book chapters
         </span>
         <span>
-          <strong>Current:</strong> {safeModIdx + 1} / {course.modules.length} legacy modules
+          <strong>Current:</strong> {safeModIdx + 1} / {course.modules.length}{" "}
+          {manifest.status === "migrated" ? "chapters" : "legacy modules"}
         </span>
       </div>
 
@@ -183,32 +184,6 @@ export function CoursePage() {
                 ))}
               </ul>
 
-              {activeMod.commands && activeMod.commands.length > 0 ? (
-                <>
-                  <h2>Production Commands</h2>
-                  <div style={{ display: "grid", gap: 10 }}>
-                    {activeMod.commands.map((c) => (
-                      <div
-                        key={c.cmd}
-                        style={{
-                          border: "1px solid var(--line)",
-                          borderRadius: "var(--radius-sm)",
-                          padding: "10px 14px",
-                          background: "var(--bg-2)",
-                        }}
-                      >
-                        <pre style={{ margin: "0 0 6px" }}>
-                          <code>{c.cmd}</code>
-                        </pre>
-                        <div style={{ fontSize: "0.9rem", color: "var(--fg-2)" }}>
-                          <CourseRichText text={c.noteMy} />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : null}
-
               {activeMod.warningMy ? (
                 <Warning title="Production Pitfall & Safety">
                   <CourseRichText text={activeMod.warningMy} />
@@ -231,6 +206,95 @@ export function CoursePage() {
               </ul>
             </>
           )}
+
+          {activeMod.commands && activeMod.commands.length > 0 ? (
+            <section
+              className="card"
+              style={{ marginTop: 28 }}
+              aria-label={`${activeMod.code} command quick reference`}
+            >
+              <div className="section-index">
+                COMMAND CHEAT SHEET · {activeMod.code}
+              </div>
+              <h2 style={{ marginTop: 6, marginBottom: 8 }}>
+                When to Run Which Command ({activeMod.code})
+              </h2>
+              <p style={{ marginTop: 0, fontSize: "0.9rem", color: "var(--fg-2)" }}>
+                စာဖတ်ပြီးတာနဲ့ သင့် terminal / Rocky Linux VM ထဲမှာ ချက်ချင်း စမ်း run ကြည့်သင့်တဲ့ command များနှင့် ဘယ်အချိန်သုံးရမလဲ အကျဉ်းချုပ် —
+              </p>
+              <div style={{ display: "grid", gap: 10 }}>
+                {activeMod.commands.map((c) => (
+                  <div
+                    key={c.cmd}
+                    style={{
+                      border: "1px solid var(--line)",
+                      borderRadius: "var(--radius-sm)",
+                      padding: "10px 14px",
+                      background: "var(--bg-2)",
+                    }}
+                  >
+                    <div className="code-line" style={{ marginBottom: 6 }}>
+                      <code>$ {c.cmd}</code>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={() => {
+                          if (typeof navigator !== "undefined" && navigator.clipboard) {
+                            void navigator.clipboard.writeText(c.cmd);
+                          }
+                        }}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                    <div style={{ fontSize: "0.88rem", color: "var(--fg-2)" }}>
+                      <strong>When to run:</strong>{" "}
+                      <CourseRichText text={c.noteMy} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+
+          <section
+            className="callout good-to-know"
+            style={{ marginTop: 20, marginBottom: 0 }}
+            aria-label={`Practice ${activeMod.code}`}
+          >
+            <div className="callout-title">
+              Ready to Practice {activeMod.code}? (Hands-On + Problem Solving)
+            </div>
+            <p style={{ margin: "4px 0 10px", fontSize: "0.9rem" }}>
+              Concept ဖတ်ပြီးရုံနဲ့ မေ့သွားတတ်ပါတယ် — <strong>Part 1 (Hands-On Build)</strong> မှာ အစမှအဆုံး ကိုယ်တိုင်ဆောက်ပြီး{" "}
+              <strong>Part 2 (Problem Solving)</strong> မှာ ပျက်နေတဲ့ incident ကို ကိုယ်တိုင် ရှာပြင်ကြည့်ပါ။
+            </p>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setTab("labs");
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              >
+                Start {activeMod.code} Labs ({labsTabCount}) →
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setTab("quiz");
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              >
+                Take Quiz ({quizTabCount})
+              </button>
+              <a href="/labs/" className="btn btn-ghost">
+                Open VM Labs ↗
+              </a>
+            </div>
+          </section>
         </article>
       ) : null}
 
