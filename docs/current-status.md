@@ -10,7 +10,8 @@
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
 | Docker | **migrated** | 17/17 (D.0–D.16) | 3 × 3 milestones, 100 pts each (100% English, 17/17 chapters) |
 | CI/CD | **migrated** | 20/20 (CI.1–CI.20) | 3 × 3 milestones, 100 pts each (100% English, 20/20 chapters) |
-| AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
+| AWS | **legacy, in progress** | 4/16 (A.1–A.4 done) | 2-milestone exams |
+| IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
 
@@ -84,9 +85,17 @@
 - CI.19 The LMAX Case Study — ✅ commit `2c4dc8b` (3,068 words, 9 H3, 8 tooltips, 3 labs / 8 steps, 10 quizzes)
 - CI.20 The Role of the Deployment Pipeline — ✅ commit `0f35db8` (2,641 words, 9 H3, 7 tooltips, 3 labs / 8 steps, 10 quizzes; `m16`–`m20` wired into `cicdCourse.tsx`)
 
+## Recent AWS work
+
+- Blueprint & manifest (`A.1`–`A.16`, *AWS SAA-C03 Cert Guide* + Well-Architected Framework) — commit `1c4f253`
+- A.1 Understanding the Foundations of AWS Architecture — ✅ commit `751564f` (1,799 words, 6 H3, 5 tooltips, 3 labs / 6 steps, 6 quizzes; 14 concepts for A.1–A.4 registered in `concepts.ts`)
+- A.2 The AWS Well-Architected Framework — ✅ commit `90e996f` (2,070 words, 6 H3, 5 tooltips, 3 labs / 6 steps, 6 quizzes)
+- A.3 Designing Secure Access to AWS Resources — ✅ commit `2d68587` (1,682 words, 5 H3, 7 tooltips, 3 labs / 6 steps, 6 quizzes)
+- A.4 Designing Secure Workloads and Applications — ✅ commit `35c8c82` (2,195 words, 6 H3, 7 tooltips, 3 labs / 6 steps, 6 quizzes)
+
 ## Next step
 
-**05. AWS** — run `scripts/workflows/course-batch.py` (`docs/blueprints/aws.md` + 3–4 chapters per parallel batch with 2-Part Practical Labs & Security-by-Default).
+**05. AWS** — continue `scripts/workflows/course-batch.py` with the next batch (**A.5–A.8**), then **A.9–A.12**, **A.13–A.16**, and rebuild 3 practical exams to flip `aws` to `migrated`.
 
 ## Open issues
 
