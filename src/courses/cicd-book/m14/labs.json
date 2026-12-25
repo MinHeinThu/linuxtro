@@ -1,0 +1,291 @@
+[
+  {
+    "id": "LC.14A",
+    "titleMy": "Part 1 (Hands-On Build): Expand-and-Contract Migration Ledger, Commit-Stage Unit Tests, PII Scrubber & Data Security Gate",
+    "kind": "guided-build",
+    "scenarioMy": "Production database schema ပြောင်းလဲမှုများကို zero-downtime နှင့် safe rollback ရရှိစေရန် `/var/tmp/lt_cicd_m14_build` sandbox တွင် အဆင့် ၄ ဆင့်ဖြင့် သုညမှစ၍ တည်ဆောက်ပါမည် — (1) Monotonic delta scripts (`001_init.sql`, `002_expand_full_name.sql`) + SHA-256 checksum ledger ပါ idempotent `migrate.py` runner, (2) Idempotent `003_backfill_full_name.sql` + Commit-Stage synthetic edge-case unit tests (`test_migrations.py`), (3) Production boundary အတွင်း real emails/phones/API keys ကို `@example.invalid` synthetic fixtures အဖြစ် ပြောင်းသော deterministic `scrub_pii.py`, နှင့် (4) Destructive DDL, PII leakage, applied-migration checksum tamper, နှင့် DB role separation ကို fail-closed စစ်ဆေးသည့် `migration_security_gate.py` + negative tests ၃ ခု။",
+    "sectionRefs": [
+      "CI.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.14A.1",
+        "titleMy": "Step 1: Versioned Delta Scripts (`001_init.sql`, `002_expand_full_name.sql`) နှင့် SHA-256 Checksum Ledger ပါ Idempotent `migrate.py` တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m14_build && mkdir -p /var/tmp/lt_cicd_m14_build/migrations",
+        "command": "cd /var/tmp/lt_cicd_m14_build && cat <<'SQL' > migrations/001_init.sql\nCREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  first_name TEXT NOT NULL,\n  last_name TEXT,\n  email TEXT NOT NULL\n);\nINSERT INTO users (id, first_name, last_name, email) VALUES\n  (1, 'Aung', 'Kyaw', 'synth-1@example.invalid'),\n  (2, 'Min', NULL, 'synth-2@example.invalid');\nSQL\ncat <<'SQL' > migrations/002_expand_full_name.sql\n-- Phase 1 (Expand): additive nullable column, v1 columns untouched\nALTER TABLE users ADD COLUMN full_name TEXT;\nSQL\ncat <<'PY' > migrate.py\nimport glob, hashlib, os, sqlite3, sys\n\ndef run_migrations(db_path: str, mig_dir: str) -> list[str]:\n    conn = sqlite3.connect(db_path)\n    conn.execute(\"\"\"\n    CREATE TABLE IF NOT EXISTS schema_migrations (\n      version TEXT PRIMARY KEY,\n      checksum TEXT NOT NULL,\n      applied_at TEXT NOT NULL DEFAULT (datetime('now'))\n    )\n    \"\"\")\n    applied = dict(conn.execute(\"SELECT version, checksum FROM schema_migrations\").fetchall())\n    events = []\n    for path in sorted(glob.glob(os.path.join(mig_dir, \"[0-9][0-9][0-9]_*.sql\"))):\n        version = os.path.basename(path)\n        with open(path, \"r\", encoding=\"utf-8\") as f:\n            sql = f.read()\n        digest = hashlib.sha256(sql.encode(\"utf-8\")).hexdigest()\n        if version in applied:\n            if applied[version] != digest:\n                raise RuntimeError(f\"TAMPER_DETECTED: {version} checksum mismatch\")\n            events.append(f\"SKIP_ALREADY_APPLIED {version}\")\n            continue\n        with conn:\n            conn.executescript(sql)\n            conn.execute(\n                \"INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)\",\n                (version, digest),\n            )\n        events.append(f\"APPLIED {version} sha256={digest[:12]}\")\n    conn.close()\n    return events\n\nif __name__ == \"__main__\":\n    for line in run_migrations(sys.argv[1], sys.argv[2]):\n        print(line)\nPY\npython3 migrate.py app.db migrations\npython3 migrate.py app.db migrations\nsqlite3 -header -column app.db \"SELECT id, first_name, last_name FROM users ORDER BY id;\"\necho 'STEP1_EXPAND_LEDGER_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`migrate.py` ကို ၂ ကြိမ်ဆက်တိုက် run လိုက်ရာ ပထမအကြိမ်တွင် `001_init.sql` နှင့် `002_expand_full_name.sql` apply ဖြစ်ပြီး ဒုတိယအကြိမ်တွင် `SKIP_ALREADY_APPLIED` ဖြင့် idempotent pass ဖြစ်ကာ v1 query (`first_name, last_name`) ဆက်လက်အလုပ်လုပ်၍ `STEP1_EXPAND_LEDGER_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SKIP_ALREADY_APPLIED 002_expand_full_name.sql",
+            "hintMy": "migrate.py ကို ၂ ကြိမ် run ချိန်တွင် schema_migrations ledger မှတစ်ဆင့် already-applied version ကို skip လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_EXPAND_LEDGER_OK",
+            "hintMy": "001_init.sql, 002_expand_full_name.sql နှင့် migrate.py ကို ဖန်တီးပြီး run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SKIP_ALREADY_APPLIED 002_expand_full_name.sql;contains:STEP1_EXPAND_LEDGER_OK",
+          "failHintMy": "migrations/001_init.sql, migrations/002_expand_full_name.sql နှင့် SHA-256 ledger ပါ migrate.py ကို ဖန်တီး၍ ၂ ကြိမ် run စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Monotonic versioned delta scripts, SHA-256 schema_migrations ledger, idempotent double-run နှင့် backward-compatible Expand phase အားလုံး အောင်မြင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.data.expand-ledger",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m14_build` ရှိ `app.db`, `migrate.py`, နှင့် `migrations/` ကို Step 2 (Idempotent Backfill & Commit-Stage Unit Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + sqlite3 + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.14A.2",
+        "titleMy": "Step 2: Idempotent Backfill (`003_backfill_full_name.sql`) နှင့် Commit-Stage Synthetic Edge-Case Migration Unit Tests (`test_migrations.py`) တည်ဆောက်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m14_build && cat <<'SQL' > migrations/003_backfill_full_name.sql\n-- Phase 2 (Backfill): idempotent NULL-safe backfill preserving v1 columns\nUPDATE users\nSET full_name = TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, ''))\nWHERE full_name IS NULL;\nSQL\ncat <<'PY' > test_migrations.py\nimport os, sqlite3, tempfile, unittest\nfrom migrate import run_migrations\n\nclass TestCommitStageMigrations(unittest.TestCase):\n    def test_fresh_migrations_handle_null_and_idempotency(self):\n        with tempfile.TemporaryDirectory() as tmp:\n            db = os.path.join(tmp, \"unit.db\")\n            first = run_migrations(db, \"migrations\")\n            second = run_migrations(db, \"migrations\")\n            self.assertTrue(any(\"APPLIED 003_backfill_full_name.sql\" in e for e in first))\n            self.assertTrue(all(e.startswith(\"SKIP_ALREADY_APPLIED\") for e in second))\n            conn = sqlite3.connect(db)\n            rows = dict(conn.execute(\"SELECT id, full_name FROM users\").fetchall())\n            self.assertEqual(rows[1], \"Aung Kyaw\")\n            self.assertEqual(rows[2], \"Min\")\n            conn.close()\n\n    def test_v1_rollback_columns_preserved(self):\n        with tempfile.TemporaryDirectory() as tmp:\n            db = os.path.join(tmp, \"rollback.db\")\n            run_migrations(db, \"migrations\")\n            conn = sqlite3.connect(db)\n            cols = {r[1] for r in conn.execute(\"PRAGMA table_info(users)\")}\n            self.assertTrue({\"first_name\", \"last_name\", \"full_name\", \"email\"}.issubset(cols))\n            conn.close()\n\n    def test_dual_write_and_unicode_edge_case(self):\n        with tempfile.TemporaryDirectory() as tmp:\n            db = os.path.join(tmp, \"edge.db\")\n            run_migrations(db, \"migrations\")\n            conn = sqlite3.connect(db)\n            conn.execute(\n                \"INSERT INTO users (id, first_name, last_name, email, full_name) VALUES (3, 'မောင်', 'မောင်', 'synth-3@example.invalid', 'မောင် မောင်')\"\n            )\n            conn.commit()\n            nulls = conn.execute(\"SELECT COUNT(*) FROM users WHERE full_name IS NULL\").fetchone()[0]\n            self.assertEqual(nulls, 0)\n            conn.close()\n\n    def test_ledger_records_all_three_versions(self):\n        with tempfile.TemporaryDirectory() as tmp:\n            db = os.path.join(tmp, \"ledger.db\")\n            run_migrations(db, \"migrations\")\n            conn = sqlite3.connect(db)\n            versions = [r[0] for r in conn.execute(\"SELECT version FROM schema_migrations ORDER BY version\")]\n            self.assertEqual(versions, [\"001_init.sql\", \"002_expand_full_name.sql\", \"003_backfill_full_name.sql\"])\n            conn.close()\nPY\npython3 migrate.py app.db migrations\npython3 -m unittest -v test_migrations.py 2>&1 && echo 'STEP2_BACKFILL_UNITTEST_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`003_backfill_full_name.sql` apply ဖြစ်ပြီး Commit-Stage `test_migrations.py` ၏ unittest ၄ ခုလုံး (NULL safety, idempotency, v1 rollback columns preserved, Unicode dual-write) pass ဖြစ်ကာ `STEP2_BACKFILL_UNITTEST_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "Ran 4 tests",
+            "hintMy": "test_migrations.py တွင် Commit-Stage migration unit tests ၄ ခုလုံး run ၍ pass ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP2_BACKFILL_UNITTEST_OK",
+            "hintMy": "003_backfill_full_name.sql နှင့် test_migrations.py ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:Ran 4 tests;contains:STEP2_BACKFILL_UNITTEST_OK",
+          "failHintMy": "003_backfill_full_name.sql တွင် COALESCE + WHERE full_name IS NULL သုံးပြီး test_migrations.py ၄ ခုလုံး pass ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Commit-Stage migration unit tests ၄ ခုလုံး စက္ကန့်ပိုင်းအတွင်း pass ဖြစ်ပြီး Expand+Backfill phase တွင် v1 rollback safety ခိုင်မာကြောင်း သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.data.backfill-unittest",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`app.db`, `migrate.py`, `migrations/` (001–003), နှင့် passing `test_migrations.py` ကို Step 3 (PII Scrubber & Anonymization) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + sqlite3 + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.14A.3",
+        "titleMy": "Step 3: Production-Boundary PII Scrubber (`scrub_pii.py`) တည်ဆောက်ပြီး Synthetic `@example.invalid` Fixture ထုတ်ယူစစ်ဆေးပါ",
+        "command": "cd /var/tmp/lt_cicd_m14_build && cat <<'JSON' > raw_prod_sample.json\n[\n  {\"id\": 101, \"email\": \"aye.chan@realbank.mm\", \"phone\": \"09-555-0192\", \"ssn\": \"123-45-6789\", \"api_key\": \"sk_live_prodtoken9988\", \"tier\": \"gold\"},\n  {\"id\": 102, \"email\": \"ko.htet@gmail.com\", \"phone\": \"09-777-8811\", \"ssn\": \"987-65-4321\", \"api_key\": \"sk_live_secret4455\", \"tier\": \"standard\"}\n]\nJSON\ncat <<'PY' > scrub_pii.py\nimport hashlib, hmac, json, os, re, sys\n\ndef scrub_records(records: list[dict], salt: bytes) -> list[dict]:\n    out = []\n    for r in records:\n        tag = hmac.new(salt, str(r[\"id\"]).encode(), hashlib.sha256).hexdigest()[:10]\n        out.append({\n            \"id\": r[\"id\"],\n            \"email\": f\"anon-{tag}@example.invalid\",\n            \"phone\": \"000-000-0000\",\n            \"ssn\": \"REDACTED\",\n            \"api_key\": \"SYNTH_NON_SECRET_PLACEHOLDER\",\n            \"tier\": r[\"tier\"],\n            \"is_synthetic\": True,\n        })\n    return out\n\nif __name__ == \"__main__\":\n    raw = json.load(open(sys.argv[1], encoding=\"utf-8\"))\n    ephemeral_salt = os.urandom(32)\n    cleaned = scrub_records(raw, ephemeral_salt)\n    with open(sys.argv[2], \"w\", encoding=\"utf-8\") as f:\n        json.dump(cleaned, f, indent=2)\n    text = open(sys.argv[2], encoding=\"utf-8\").read()\n    assert not re.search(r\"@(?!example\\.invalid\\b)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\", text)\n    assert not re.search(r\"\\b\\d{3}-\\d{2}-\\d{4}\\b|sk_live_\", text)\n    print(f\"SCRUBBED_RECORDS count={len(cleaned)}\")\nPY\npython3 scrub_pii.py raw_prod_sample.json staging_anonymized.json\nrm -f raw_prod_sample.json\necho 'STEP3_PII_SCRUBBER_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`scrub_pii.py` သည် real emails, phones, SSNs နှင့် `sk_live_` keys အားလုံးကို ephemeral-salt HMAC `@example.invalid` synthetic fixtures အဖြစ် ပြောင်းလဲပြီး `raw_prod_sample.json` ကို ဖျက်သိမ်းကာ `STEP3_PII_SCRUBBER_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "SCRUBBED_RECORDS count=2",
+            "hintMy": "scrub_pii.py သည် records ၂ ခုလုံးကို anonymize လုပ်ပြီး staging_anonymized.json ရေးထုတ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP3_PII_SCRUBBER_OK",
+            "hintMy": "PII scrub ပြီးနောက် raw_prod_sample.json ကို ရှင်းလင်း၍ assertions အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SCRUBBED_RECORDS count=2;contains:STEP3_PII_SCRUBBER_OK",
+          "failHintMy": "scrub_pii.py က real email/SSN/sk_live_ အားလုံးကို @example.invalid နှင့် redacted placeholders ပြောင်းပြီး staging_anonymized.json ဖန်တီးကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Ephemeral-salt HMAC anonymization ဖြင့် real PII နှင့် secrets အားလုံးကို non-deliverable @example.invalid synthetic fixtures အဖြစ် ဘေးကင်းစွာ သန့်စင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.data.pii-scrubber",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`app.db`, `migrations/`, နှင့် `staging_anonymized.json` ကို Step 4 (Fail-Closed Data Migration & PII Security Gate + Negative Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 HMAC scrubber sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.14A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Fail-Closed `migration_security_gate.py` နှင့် Least-Privilege `db_roles.json` တည်ဆောက်ပြီး Negative Tests ၃ ခုဖြင့် သက်သေပြပါ",
+        "command": "cd /var/tmp/lt_cicd_m14_build && cat <<'JSON' > db_roles.json\n{\n  \"app_rw\": {\"grants\": [\"SELECT\", \"INSERT\", \"UPDATE\", \"DELETE\"], \"auth_mode\": \"oidc_short_lived\"},\n  \"migrator_ddl\": {\"grants\": [\"SELECT\", \"INSERT\", \"UPDATE\", \"ALTER\", \"CREATE\"], \"auth_mode\": \"oidc_short_lived\"}\n}\nJSON\ncat <<'PY' > migration_security_gate.py\nimport glob, hashlib, json, os, re, sqlite3, sys\n\nDESTRUCTIVE_RE = re.compile(r\"\\b(DROP\\s+COLUMN|DROP\\s+TABLE|TRUNCATE\\s+TABLE)\\b\", re.IGNORECASE)\nPII_RE = re.compile(\n    r\"([A-Za-z0-9._%+-]+@(?!example\\.invalid\\b)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\"\n    r\"|\\b\\d{3}-\\d{2}-\\d{4}\\b|sk_live_[A-Za-z0-9]+|AKIA[0-9A-Z]{16})\"\n)\nFORBIDDEN_APP_GRANTS = {\"DROP\", \"ALTER\", \"CREATE\", \"SUPERUSER\", \"ALL\"}\n\ndef check_ddl_file(path: str) -> None:\n    sql = open(path, encoding=\"utf-8\").read()\n    if DESTRUCTIVE_RE.search(sql) and \"-- contract-approved:\" not in sql:\n        raise ValueError(f\"DESTRUCTIVE_DDL_BLOCKED in {path}\")\n\ndef check_fixture_file(path: str) -> None:\n    txt = open(path, encoding=\"utf-8\").read()\n    if PII_RE.search(txt):\n        raise ValueError(f\"PII_OR_SECRET_BLOCKED in {path}\")\n\ndef check_checksums(db_path: str, mig_dir: str) -> None:\n    conn = sqlite3.connect(db_path)\n    applied = dict(conn.execute(\"SELECT version, checksum FROM schema_migrations\").fetchall())\n    conn.close()\n    for ver, recorded in applied.items():\n        actual = hashlib.sha256(open(os.path.join(mig_dir, ver), \"rb\").read()).hexdigest()\n        if actual != recorded:\n            raise ValueError(f\"CHECKSUM_TAMPER_BLOCKED for {ver}\")\n\ndef check_db_roles(path: str) -> None:\n    roles = json.load(open(path, encoding=\"utf-8\"))\n    app_grants = set(roles[\"app_rw\"][\"grants\"])\n    if app_grants & FORBIDDEN_APP_GRANTS:\n        raise ValueError(\"OVERPRIVILEGED_APP_ROLE_BLOCKED\")\n    if roles[\"migrator_ddl\"].get(\"auth_mode\") != \"oidc_short_lived\":\n        raise ValueError(\"STATIC_MIGRATOR_CRED_BLOCKED\")\n\nif __name__ == \"__main__\":\n    mode = sys.argv[1]\n    if mode == \"all\":\n        for p in sorted(glob.glob(\"migrations/[0-9][0-9][0-9]_*.sql\")):\n            check_ddl_file(p)\n        check_fixture_file(\"staging_anonymized.json\")\n        check_checksums(\"app.db\", \"migrations\")\n        check_db_roles(\"db_roles.json\")\n        print(\"POSITIVE_SECURITY_GATE_PASS\")\n    elif mode == \"ddl\":\n        check_ddl_file(sys.argv[2])\n    elif mode == \"fixture\":\n        check_fixture_file(sys.argv[2])\n    elif mode == \"checksum\":\n        check_checksums(sys.argv[2], sys.argv[3])\nPY\npython3 migration_security_gate.py all\nprintf 'ALTER TABLE users DROP COLUMN email;\\n' > bad_ddl.sql\npython3 migration_security_gate.py ddl bad_ddl.sql 2>/dev/null || echo 'NEG_DESTRUCTIVE_DDL_BLOCKED=1'\nprintf '{\"email\": \"real.user@gmail.com\", \"key\": \"sk_live_abc123\"}\\n' > bad_pii.json\npython3 migration_security_gate.py fixture bad_pii.json 2>/dev/null || echo 'NEG_PII_LEAK_BLOCKED=1'\nmkdir -p tampered_migs && cp migrations/*.sql tampered_migs/ && printf '\\n-- silent edit\\n' >> tampered_migs/001_init.sql\npython3 migration_security_gate.py checksum app.db tampered_migs 2>/dev/null || echo 'NEG_CHECKSUM_TAMPER_BLOCKED=1'\nrm -rf bad_ddl.sql bad_pii.json tampered_migs\necho 'STEP4_DATA_SECURITY_GATE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Positive security gate pass ဖြစ်ပြီး Destructive `DROP COLUMN`, Raw PII/API key fixture, နှင့် Applied-Migration Checksum Tamper ၃ ခုလုံး fail-closed block ဖြစ်ကာ negative flags ၃ ခုလုံး `=1` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG_DESTRUCTIVE_DDL_BLOCKED=1",
+            "hintMy": "Unapproved DROP COLUMN ပါ migration ကို non-zero exit ဖြင့် block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_PII_LEAK_BLOCKED=1",
+            "hintMy": "Real email/sk_live_ key ပါ fixture ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_CHECKSUM_TAMPER_BLOCKED=1",
+            "hintMy": "Apply ပြီးသား 001_init.sql ကို တိတ်တဆိတ်ပြင်ထားလျှင် checksum mismatch ဖြင့် block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_DATA_SECURITY_GATE_OK",
+            "hintMy": "Positive checks နှင့် Negative security tests ၃ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEG_DESTRUCTIVE_DDL_BLOCKED=1;contains:NEG_PII_LEAK_BLOCKED=1;contains:NEG_CHECKSUM_TAMPER_BLOCKED=1;contains:STEP4_DATA_SECURITY_GATE_OK",
+          "failHintMy": "migration_security_gate.py နှင့် db_roles.json ကို run ၍ positive pass နှင့် negative flags ၃ ခုလုံး =1 ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Destructive DDL block, PII leakage block, checksum tamper detection, နှင့် least-privilege DB role separation ၄ ခုလုံး fail-closed အလုပ်လုပ်ကြောင်း negative tests ဖြင့် သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.data.security-gate",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m14_build"
+        ],
+        "capturedOn": "POSIX shell + sqlite3 + Python 3 security policy sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.14B",
+    "titleMy": "Part 2 (Incident Ticket #1): Destructive DROP COLUMN, Non-Idempotent Runner & Broken v1 Rollback Compatibility Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Checkout service ၏ migration sandbox `/var/tmp/lt_cicd_m14_inc1` တွင် rolling deploy စမ်းသပ်စဉ် ချို့ယွင်းချက် ၃ ခု ဖြစ်ပွားနေသည် — (1) `migrations/002_contact_email.sql` သည် `contact_email` column အသစ်ထည့်ပြီးနောက် `ALTER TABLE users DROP COLUMN email;` ဟု တစ်ပြိုင်တည်း ဖျက်ပစ်နေသဖြင့် v1 app pods များ crash ဖြစ်ကာ rollback လုပ်၍မရခြင်း (legacy rows များကိုလည်း backfill မလုပ်ထားပါ)၊ (2) `migrate.py` တွင် `schema_migrations` version/checksum ledger မပါဘဲ SQL ဖိုင်အားလုံးကို အကြိမ်တိုင်း blindly replay လုပ်နေ၍ ဒုတိယအကြိမ် run လျှင် `duplicate column name` ဖြင့် crash တက်နေခြင်း၊ (3) `app_v1_smoke.py` သည် v1 query (`SELECT id, email`) နှင့် v2 query (`SELECT id, contact_email`) နှစ်ခုလုံး ကိုက်ညီနေမှ pass ပေးမည်ဖြစ်၍ ယခု fail နေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို Expand+Backfill + Idempotent Ledger ဖြင့် ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.14B.1",
+        "titleMy": "Multi-Fault Incident Fix: Expand+Backfill `002_contact_email.sql`, Idempotent SHA-256 Ledger `migrate.py`, နှင့် Clean DB Recovery ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m14_inc1 && mkdir -p /var/tmp/lt_cicd_m14_inc1/migrations && cd /var/tmp/lt_cicd_m14_inc1 && cat <<'SQL' > migrations/001_init.sql\nCREATE TABLE users (\n  id INTEGER PRIMARY KEY,\n  email TEXT NOT NULL\n);\nINSERT INTO users (id, email) VALUES\n  (1, 'synth-a@example.invalid'),\n  (2, 'synth-b@example.invalid');\nSQL\ncat <<'SQL' > migrations/002_contact_email.sql\n-- FAULT 1: Destructive DROP COLUMN breaks v1 rollback & skips backfill!\nALTER TABLE users ADD COLUMN contact_email TEXT;\nALTER TABLE users DROP COLUMN email;\nSQL\ncat <<'PY' > migrate.py\nimport glob, os, sqlite3, sys\n# FAULT 2: No schema_migrations tracking — crashes on second run!\nconn = sqlite3.connect(sys.argv[1])\nfor p in sorted(glob.glob(os.path.join(sys.argv[2], '*.sql'))):\n    conn.executescript(open(p).read())\nconn.close()\nPY\ncat <<'PY' > app_v1_smoke.py\nimport sqlite3, sys\nconn = sqlite3.connect('app.db')\n# v1 rollback compatibility check + v2 backfilled read check\nv1 = conn.execute('SELECT id, email FROM users ORDER BY id').fetchall()\nv2 = conn.execute('SELECT id, contact_email FROM users ORDER BY id').fetchall()\nassert v1 == v2 == [(1, 'synth-a@example.invalid'), (2, 'synth-b@example.invalid')], f'mismatch v1={v1} v2={v2}'\nprint('V1_AND_V2_COMPAT_OK')\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m14_inc1\ncat <<'SQL' > migrations/002_contact_email.sql\n-- Phase 1+2 (Expand + Idempotent Backfill): keep legacy email column intact for safe v1 rollback\nALTER TABLE users ADD COLUMN contact_email TEXT;\nUPDATE users SET contact_email = email WHERE contact_email IS NULL;\nSQL\ncat <<'PY' > migrate.py\nimport glob, hashlib, os, sqlite3, sys\n\ndb_path, mig_dir = sys.argv[1], sys.argv[2]\nconn = sqlite3.connect(db_path)\nconn.execute(\"\"\"\nCREATE TABLE IF NOT EXISTS schema_migrations (\n  version TEXT PRIMARY KEY,\n  checksum TEXT NOT NULL,\n  applied_at TEXT NOT NULL DEFAULT (datetime('now'))\n)\n\"\"\")\napplied = dict(conn.execute(\"SELECT version, checksum FROM schema_migrations\").fetchall())\nfor p in sorted(glob.glob(os.path.join(mig_dir, \"[0-9][0-9][0-9]_*.sql\"))):\n    ver = os.path.basename(p)\n    sql = open(p, encoding=\"utf-8\").read()\n    sha = hashlib.sha256(sql.encode(\"utf-8\")).hexdigest()\n    if ver in applied:\n        if applied[ver] != sha:\n            sys.exit(f\"TAMPER_DETECTED: {ver}\")\n        print(f\"SKIP {ver}\")\n        continue\n    with conn:\n        conn.executescript(sql)\n        conn.execute(\"INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)\", (ver, sha))\n    print(f\"APPLIED {ver}\")\nconn.close()\nPY\nrm -f app.db\npython3 migrate.py app.db migrations\npython3 migrate.py app.db migrations\npython3 app_v1_smoke.py\necho 'INC1_MIGRATION_RECOVERY_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m14_inc1\npython3 - <<'PY'\nimport hashlib, os, re, sqlite3\nsql2 = open('migrations/002_contact_email.sql', encoding='utf-8').read()\nassert not re.search(r'DROP\\s+COLUMN', sql2, re.IGNORECASE), '002_contact_email.sql must not DROP COLUMN'\nconn = sqlite3.connect('app.db')\nrows = dict(conn.execute('SELECT version, checksum FROM schema_migrations').fetchall())\nassert set(rows.keys()) == {'001_init.sql', '002_contact_email.sql'}, f'unexpected ledger: {rows}'\nfor ver, sha in rows.items():\n    actual = hashlib.sha256(open(os.path.join('migrations', ver), 'rb').read()).hexdigest()\n    assert actual == sha, f'checksum mismatch for {ver}'\nconn.close()\nPY\npython3 migrate.py app.db migrations\npython3 app_v1_smoke.py\necho 'INC1_MIGRATION_RECOVERY_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`002_contact_email.sql` မှ `DROP COLUMN` ကို ဖယ်၍ Expand+Backfill ပြင်ပြီး SHA-256 `schema_migrations` ledger ပါ `migrate.py` ကို ၂ ကြိမ် run ကာ `app_v1_smoke.py` အောင်မြင်မှ `INC1_MIGRATION_RECOVERY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "V1_AND_V2_COMPAT_OK",
+            "hintMy": "app_v1_smoke.py သည် email (v1) နှင့် contact_email (v2) နှစ်ခုလုံး ကိုက်ညီကြောင်း အတည်ပြုရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "INC1_MIGRATION_RECOVERY_OK",
+            "hintMy": "Fault ၃ ခုလုံး ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:V1_AND_V2_COMPAT_OK;contains:INC1_MIGRATION_RECOVERY_OK",
+          "failHintMy": "002_contact_email.sql တွင် DROP COLUMN မပါဘဲ ADD COLUMN + backfill လုပ်ပါ၊ migrate.py တွင် schema_migrations (version, checksum) ledger ထည့်၍ idempotent ဖြစ်အောင် ပြင်ပါ၊ app.db ကို clean rebuild လုပ်၍ run ပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးပြီ။ Destructive DROP COLUMN ဖယ်ရှားမှု၊ SHA-256 idempotent ledger နှင့် zero-downtime v1 rollback compatibility အားလုံး အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.data.inc1-migration-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m14_inc1"
+        ],
+        "capturedOn": "POSIX shell + sqlite3 + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.14C",
+    "titleMy": "Part 2 (Incident Ticket #2 — Security Audit): Leaked Prod PII Seed, Over-Privileged App DB Role & Fail-Open CI Data Gate Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Security Audit): Staging test pipeline sandbox `/var/tmp/lt_cicd_m14_inc2` တွင် critical data security ချို့ယွင်းချက် ၃ ခု တွေ့ရှိထားသည် — (1) `fixtures/staging_seed.sql` ထဲတွင် production မှ တိုက်ရိုက်ကူးလာသော real customer emails (`ceo@acme-bank.com`), SSN (`123-45-6789`), နှင့် `sk_live_` API key များ ပါဝင်နေခြင်း၊ (2) `db_roles.json` တွင် runtime `app_rw` user အား `DROP`, `ALTER`, `SUPERUSER` ခွင့်ပြုထားပြီး `migrator_ddl` အတွက် `auth_mode: \"static_password\"` သုံးထားခြင်း၊ (3) `ci_data_gate.py` သည် မည်သည့် input ကိုမဆို `PASS` + exit `0` ပြန်ပေးနေသော fail-open bug ဖြစ်နေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.14C.1",
+        "titleMy": "Multi-Fault Security Fix: Synthetic `staging_seed.sql`, Least-Privilege `db_roles.json`, နှင့် Fail-Closed `ci_data_gate.py` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m14_inc2 && mkdir -p /var/tmp/lt_cicd_m14_inc2/fixtures && cd /var/tmp/lt_cicd_m14_inc2 && cat <<'SQL' > fixtures/staging_seed.sql\n-- FAULT 1: Raw prod PII and live API key leaked into staging fixture!\nINSERT INTO accounts (id, email, ssn, api_key) VALUES\n  (1, 'ceo@acme-bank.com', '123-45-6789', 'sk_live_prod998877'),\n  (2, 'finance@acme-bank.com', '987-65-4321', 'sk_live_prod112233');\nSQL\ncat <<'JSON' > db_roles.json\n{\n  \"app_rw\": {\"grants\": [\"SELECT\", \"INSERT\", \"UPDATE\", \"DELETE\", \"ALTER\", \"DROP\", \"SUPERUSER\"], \"auth_mode\": \"static_password\"},\n  \"migrator_ddl\": {\"grants\": [\"ALL\"], \"auth_mode\": \"static_password\"}\n}\nJSON\ncat <<'PY' > ci_data_gate.py\nimport sys\n# FAULT 3: Fail-open gate approves everything unconditionally!\nprint('GATE_PASS')\nsys.exit(0)\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m14_inc2\ncat <<'SQL' > fixtures/staging_seed.sql\n-- Synthetic non-PII staging seed (RFC 2606 @example.invalid)\nINSERT INTO accounts (id, email, ssn, api_key) VALUES\n  (1, 'synth-acct-001@example.invalid', 'REDACTED', 'SYNTH_PLACEHOLDER_001'),\n  (2, 'synth-acct-002@example.invalid', 'REDACTED', 'SYNTH_PLACEHOLDER_002');\nSQL\ncat <<'JSON' > db_roles.json\n{\n  \"app_rw\": {\"grants\": [\"SELECT\", \"INSERT\", \"UPDATE\", \"DELETE\"], \"auth_mode\": \"oidc_short_lived\"},\n  \"migrator_ddl\": {\"grants\": [\"SELECT\", \"INSERT\", \"UPDATE\", \"ALTER\", \"CREATE\"], \"auth_mode\": \"oidc_short_lived\"}\n}\nJSON\ncat <<'PY' > ci_data_gate.py\nimport json, re, sys\n\nPII_RE = re.compile(\n    r\"([A-Za-z0-9._%+-]+@(?!example\\.invalid\\b)[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\"\n    r\"|\\b\\d{3}-\\d{2}-\\d{4}\\b|sk_live_[A-Za-z0-9]+|AKIA[0-9A-Z]{16})\"\n)\nDDL_RE = re.compile(r\"\\b(DROP\\s+COLUMN|DROP\\s+TABLE|TRUNCATE\\s+TABLE)\\b\", re.IGNORECASE)\nBAD_APP_GRANTS = {\"DROP\", \"ALTER\", \"CREATE\", \"SUPERUSER\", \"ALL\"}\n\nmode, target = sys.argv[1], sys.argv[2]\nif mode == \"fixture\":\n    txt = open(target, encoding=\"utf-8\").read()\n    if PII_RE.search(txt):\n        sys.exit(\"FAIL: raw PII or live secret detected in fixture\")\n    print(\"FIXTURE_OK\")\nelif mode == \"ddl\":\n    sql = open(target, encoding=\"utf-8\").read()\n    if DDL_RE.search(sql) and \"-- contract-approved:\" not in sql:\n        sys.exit(\"FAIL: destructive DDL blocked\")\n    print(\"DDL_OK\")\nelif mode == \"roles\":\n    roles = json.load(open(target, encoding=\"utf-8\"))\n    if set(roles[\"app_rw\"][\"grants\"]) & BAD_APP_GRANTS:\n        sys.exit(\"FAIL: app_rw must not hold DDL/SUPERUSER grants\")\n    if roles[\"migrator_ddl\"].get(\"auth_mode\") != \"oidc_short_lived\":\n        sys.exit(\"FAIL: migrator_ddl must use short-lived OIDC/Vault credentials\")\n    print(\"ROLES_OK\")\nelse:\n    sys.exit(f\"FAIL: unknown mode {mode}\")\nPY\npython3 ci_data_gate.py fixture fixtures/staging_seed.sql | grep -q 'FIXTURE_OK'\npython3 ci_data_gate.py roles db_roles.json | grep -q 'ROLES_OK'\nprintf 'INSERT INTO t VALUES (\"leak@corp.com\", \"sk_live_999\");\\n' > /var/tmp/lt_cicd_m14_inc2/_neg_pii.sql\n! python3 ci_data_gate.py fixture /var/tmp/lt_cicd_m14_inc2/_neg_pii.sql >/dev/null 2>&1\nprintf 'DROP TABLE accounts;\\n' > /var/tmp/lt_cicd_m14_inc2/_neg_ddl.sql\n! python3 ci_data_gate.py ddl /var/tmp/lt_cicd_m14_inc2/_neg_ddl.sql >/dev/null 2>&1\nprintf '{\"app_rw\":{\"grants\":[\"SELECT\",\"DROP\"]},\"migrator_ddl\":{\"grants\":[\"ALTER\"],\"auth_mode\":\"static_password\"}}' > /var/tmp/lt_cicd_m14_inc2/_neg_roles.json\n! python3 ci_data_gate.py roles /var/tmp/lt_cicd_m14_inc2/_neg_roles.json >/dev/null 2>&1\nrm -f /var/tmp/lt_cicd_m14_inc2/_neg_pii.sql /var/tmp/lt_cicd_m14_inc2/_neg_ddl.sql /var/tmp/lt_cicd_m14_inc2/_neg_roles.json\necho 'INC2_DATA_SECURITY_HARDENED_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m14_inc2\npython3 ci_data_gate.py fixture fixtures/staging_seed.sql | grep -q 'FIXTURE_OK'\npython3 ci_data_gate.py roles db_roles.json | grep -q 'ROLES_OK'\npython3 - <<'PY'\nimport json, re\nseed = open('fixtures/staging_seed.sql', encoding='utf-8').read()\nassert '@example.invalid' in seed\nassert not re.search(r'@(?!example\\.invalid\\b)|\\d{3}-\\d{2}-\\d{4}|sk_live_', seed)\nroles = json.load(open('db_roles.json', encoding='utf-8'))\nassert set(roles['app_rw']['grants']).issubset({'SELECT', 'INSERT', 'UPDATE', 'DELETE'})\nassert roles['migrator_ddl']['auth_mode'] == 'oidc_short_lived'\nPY\nprintf 'INSERT INTO t VALUES (\"leak@corp.com\", \"sk_live_999\");\\n' > /var/tmp/lt_cicd_m14_inc2/_neg_pii.sql\n! python3 ci_data_gate.py fixture /var/tmp/lt_cicd_m14_inc2/_neg_pii.sql >/dev/null 2>&1\nprintf 'DROP TABLE accounts;\\n' > /var/tmp/lt_cicd_m14_inc2/_neg_ddl.sql\n! python3 ci_data_gate.py ddl /var/tmp/lt_cicd_m14_inc2/_neg_ddl.sql >/dev/null 2>&1\nprintf '{\"app_rw\":{\"grants\":[\"SELECT\",\"DROP\"]},\"migrator_ddl\":{\"grants\":[\"ALTER\"],\"auth_mode\":\"static_password\"}}' > /var/tmp/lt_cicd_m14_inc2/_neg_roles.json\n! python3 ci_data_gate.py roles /var/tmp/lt_cicd_m14_inc2/_neg_roles.json >/dev/null 2>&1\nrm -f /var/tmp/lt_cicd_m14_inc2/_neg_pii.sql /var/tmp/lt_cicd_m14_inc2/_neg_ddl.sql /var/tmp/lt_cicd_m14_inc2/_neg_roles.json\necho 'INC2_DATA_SECURITY_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`fixtures/staging_seed.sql` ကို `@example.invalid` synthetic seed အဖြစ် သန့်စင်ပြီး `db_roles.json` ကို least-privilege (`app_rw` DML-only + `migrator_ddl` OIDC) ပြင်ကာ `ci_data_gate.py` က negative attacks ၃ ခုလုံးကို non-zero reject လုပ်မှ `INC2_DATA_SECURITY_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_DATA_SECURITY_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (synthetic staging_seed.sql, least-privilege db_roles.json, fail-closed ci_data_gate.py) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_DATA_SECURITY_HARDENED_OK",
+          "failHintMy": "staging_seed.sql မှ real emails/SSNs/sk_live_ keys ဖယ်ရှားပြီး @example.invalid သုံးပါ၊ db_roles.json တွင် app_rw ကို DML-only နှင့် migrator_ddl ကို oidc_short_lived ပြင်ပါ၊ ci_data_gate.py ကို fail-closed ပြင်ပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးပြီ။ Production PII leakage, over-privileged app DB role, နှင့် fail-open CI data gate ချို့ယွင်းချက် ၃ ခုလုံး ပိတ်ဆို့ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.data.inc2-security-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m14_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 security policy sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

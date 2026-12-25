@@ -1,0 +1,129 @@
+[
+  {
+    "id": "trace.cicd.data.expand-ledger",
+    "command": "Create 001_init.sql, 002_expand_full_name.sql, and SHA-256 ledger migrate.py; run twice",
+    "sectionRef": "CI.14",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`migrations/001_init.sql` (v1 schema + synthetic rows), `migrations/002_expand_full_name.sql` (additive nullable column), နှင့် SHA-256 checksum ledger ပါ `migrate.py` ကို sandbox ထဲတွင် ရေးသားသည်။",
+        "whyMy": "DDL နှင့် migration scripts အားလုံးကို monotonic sequence numbers ဖြင့် version control လုပ်ပြီး Phase 1 Expand တွင် legacy v1 columns များကို မထိခိုက်စေရန်ဖြစ်သည်။",
+        "evidence": "migrations/001_init.sql + 002_expand_full_name.sql + migrate.py created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "ပထမအကြိမ် `migrate.py` က `schema_migrations` table ဖန်တီး၍ `001` နှင့် `002` ကို SHA-256 checksum နှင့်အတူ မှတ်တမ်းတင် apply လုပ်ပြီး၊ ဒုတိယအကြိမ် run ချိန်တွင် `SKIP_ALREADY_APPLIED` ဖြင့် idempotent skip လုပ်သည်။",
+        "whyMy": "Deployment retry သို့မဟုတ် rolling restart ဖြစ်သည့်အခါ already-applied migration ထပ် run ၍ crash မတက်စေရန်နှင့် checksum drift ကို ထောက်လှမ်းနိုင်ရန်ဖြစ်သည်။",
+        "evidence": "SKIP_ALREADY_APPLIED 002_expand_full_name.sql"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`sqlite3` ဖြင့် v1 query (`SELECT id, first_name, last_name FROM users`) အောင်မြင်စွာ run ပြီး `STEP1_EXPAND_LEDGER_OK` ထွက်သည်။",
+        "whyMy": "Expand phase သည် backward-compatible ဖြစ်၍ existing App v1 instances များ downtime မရှိဘဲ ဆက်လက်အလုပ်လုပ်နိုင်ကြောင်း အတည်ပြုသည်။",
+        "evidence": "STEP1_EXPAND_LEDGER_OK",
+        "verifyWith": "sqlite3 -header -column /var/tmp/lt_cicd_m14_build/app.db 'SELECT version, substr(checksum,1,12) FROM schema_migrations;'"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.data.backfill-unittest",
+    "command": "Add 003_backfill_full_name.sql & run Commit-Stage test_migrations.py unittest suite",
+    "sectionRef": "CI.14",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`migrations/003_backfill_full_name.sql` (`COALESCE` + `WHERE full_name IS NULL`) နှင့် Commit-Stage `test_migrations.py` unit test ၄ ခုကို ရေးသားသည်။",
+        "whyMy": "Dave Farley Ch 14.1 အရ Migration script များကို fake/synthetic edge-case data ဖြင့် Commit Stage တွင် unit-test လုပ်ခြင်းသည် အမြန်ဆုံးနှင့် အရေးအကြီးဆုံး စမ်းသပ်မှုဖြစ်သည်။",
+        "evidence": "003_backfill_full_name.sql + test_migrations.py created"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`python3 -m unittest -v test_migrations.py` က ephemeral temp DBs ပေါ်တွင် NULL handling, idempotency, v1 rollback column preservation, Unicode dual-write, နှင့် ledger tracking tests ၄ ခုလုံး pass ဖြစ်၍ `STEP2_BACKFILL_UNITTEST_OK` ထွက်သည်။",
+        "whyMy": "Production deploy မတိုင်မီ စက္ကန့်ပိုင်းအတွင်း migration behaviour နှင့် rollback compatibility ကို deterministic သက်သေပြနိုင်သည်။",
+        "evidence": "STEP2_BACKFILL_UNITTEST_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.data.pii-scrubber",
+    "command": "Run ephemeral-salt HMAC scrub_pii.py to anonymize prod-shaped sample into @example.invalid fixtures",
+    "sectionRef": "CI.14",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`scrub_pii.py` သည် `os.urandom(32)` ephemeral salt ဖြင့် real emails ကို `anon-<hmac>@example.invalid` အဖြစ် ပြောင်းလဲပြီး phone, SSN, နှင့် `sk_live_` keys များကို redact/strip လုပ်သည်။",
+        "whyMy": "Production rehearsal data လိုအပ်ပါက production boundary အတွင်းမှာပင် irreversible anonymization လုပ်ပြီး RFC 2606 `@example.invalid` ဖြင့် accidental external email delivery ကို ကာကွယ်ရမည်။",
+        "evidence": "SCRUBBED_RECORDS count=2"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Regex assertion ဖြင့် `staging_anonymized.json` ထဲတွင် real email/SSN/API key လုံးဝမကျန်ကြောင်း စစ်ဆေးပြီး `raw_prod_sample.json` ကို ချက်ချင်းဖျက်သိမ်း၍ `STEP3_PII_SCRUBBER_OK` ထွက်သည်။",
+        "whyMy": "Raw production sample ဖိုင်များ workspace သို့မဟုတ် CI artifact ထဲ မကျန်ခဲ့စေရန် fail-closed verification နှင့် cleanup တွဲလုပ်ရမည်။",
+        "evidence": "STEP3_PII_SCRUBBER_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.data.security-gate",
+    "command": "Run fail-closed migration_security_gate.py with positive checks and 3 negative attack tests",
+    "sectionRef": "CI.14",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`migration_security_gate.py all` သည် `migrations/001..003` (zero unapproved destructive DDL), `staging_anonymized.json` (zero PII), `app.db` checksum ledger, နှင့် least-privilege `db_roles.json` ၄ ခုလုံးကို `POSITIVE_SECURITY_GATE_PASS` အတည်ပြုသည်။",
+        "whyMy": "Hardened Expand-Contract migrations, synthetic fixtures, နှင့် DML-only runtime DB roles များသည် CI policy gate ကို ချောမွေ့စွာ ဖြတ်သန်းနိုင်ကြောင်း အတည်ပြုသည်။",
+        "evidence": "POSITIVE_SECURITY_GATE_PASS"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Negative attack tests ၃ ခု (unapproved `DROP COLUMN`, real email/`sk_live_` fixture, နှင့် applied `001_init.sql` checksum tampering) အားလုံး non-zero exit ဖြင့် fail-closed block ဖြစ်ပြီး `=1` markers ၃ ခုလုံး ထွက်သည်။",
+        "whyMy": "CI security gates များသည် positive path သာမက real attack/misconfiguration patterns များကို အမှန်တကယ် ပိတ်ဆို့နိုင်ကြောင်း negative testing ဖြင့် သက်သေပြရမည်။",
+        "evidence": "STEP4_DATA_SECURITY_GATE_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.data.inc1-migration-fix",
+    "command": "Verify Expand+Backfill 002_contact_email.sql, SHA-256 ledger migrate.py idempotency & app_v1_smoke.py",
+    "sectionRef": "CI.14",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`migrations/002_contact_email.sql` တွင် destructive `DROP COLUMN` မပါဘဲ `ADD COLUMN contact_email` + `UPDATE ... WHERE contact_email IS NULL` သာ ပါဝင်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Legacy `email` column ကို ထိန်းသိမ်းထားမှ rolling deploy အတွင်း App v1 pods များနှင့် instant rollback မပျက်စီးမည်ဖြစ်သည်။",
+        "evidence": "002_contact_email.sql verified non-destructive"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`schema_migrations` ledger တွင် `001_init.sql` နှင့် `002_contact_email.sql` နှစ်ခုလုံး၏ SHA-256 checksum များ ကိုက်ညီပြီး `migrate.py` ကို ထပ်မံ run ချိန်တွင် crash မတက်ဘဲ skip လုပ်သည်။",
+        "whyMy": "Idempotent schema version ledger ဖြင့် duplicate-column deployment crash နှင့် silent checksum drift ကို ကာကွယ်ပြီးကြောင်း သက်သေပြသည်။",
+        "evidence": "schema_migrations SHA-256 ledger verified"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`app_v1_smoke.py` က `email` (v1) နှင့် `contact_email` (v2) နှစ်ခုလုံး `[(1, 'synth-a@example.invalid'), (2, 'synth-b@example.invalid')]` တူညီကြောင်း အတည်ပြု၍ `INC1_MIGRATION_RECOVERY_OK` ထွက်သည်။",
+        "whyMy": "Zero-downtime rolling deploy နှင့် v1 rollback compatibility အပြည့်အဝ ပြန်လည်ရရှိပြီးကြောင်း end-state smoke check ဖြင့် သက်သေပြသည်။",
+        "evidence": "INC1_MIGRATION_RECOVERY_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.data.inc2-security-fix",
+    "command": "Verify synthetic staging_seed.sql, least-privilege db_roles.json & fail-closed ci_data_gate.py",
+    "sectionRef": "CI.14",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`fixtures/staging_seed.sql` တွင် `@example.invalid` synthetic fixtures သာ ပါဝင်ပြီး real emails/SSNs/`sk_live_` keys လုံးဝမရှိကြောင်းနှင့် `db_roles.json` တွင် `app_rw` (DML only) နှင့် `migrator_ddl` (`oidc_short_lived`) ခွဲထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Staging PII leakage နှင့် SQL-injection-to-DROP-TABLE blast radius ကို အမြစ်ဖြတ်ပိတ်ဆို့သည်။",
+        "evidence": "staging_seed.sql & db_roles.json hardened"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`ci_data_gate.py` သည် clean fixture/roles ကို pass ပေးပြီး raw PII fixture, `DROP TABLE` DDL, နှင့် over-privileged `app_rw` role ၃ ခုလုံးကို non-zero exit ဖြင့် reject လုပ်ကာ `INC2_DATA_SECURITY_HARDENED_OK` ထွက်သည်။",
+        "whyMy": "Fail-open CI gate ကို fail-closed data security enforcement အဖြစ် ပြင်ဆင်ပြီးကြောင်း positive + negative tests ဖြင့် အတည်ပြုသည်။",
+        "evidence": "INC2_DATA_SECURITY_HARDENED_OK"
+      }
+    ]
+  }
+]
