@@ -1,0 +1,490 @@
+### CI.16.1 What is Infrastructure As Code? (Control the Variables & Single Pipeline) <SectionRef section="CI.16" />
+
+ဆေးဝါးစက်ရုံကြီးတစ်ရုံတွင် အသက်ကယ်ဆေးတစ်မျိုးကို ထုတ်လုပ်နေသည်ဟု မြင်ယောင်ကြည့်ပါ။ ဓာတုဗေဒပညာရှင်များက ဆေးဖော်မြူလာ (Application Code) ကို ဘယ်လောက်ပဲ တိကျအောင် ရေးသားထားပါစေ — ဆေးဖျော်သည့် စက်ခန်း၏ အပူချိန်၊ စိုထိုင်းဆ၊ ပိုးသတ်ထားသော ရေသန့်စင်မှုနှင့် စက်ပစ္စည်း ချိန်ညှိမှု (Infrastructure) ကို စက်ရုံဝန်ထမ်းတစ်ဦးစီက ခန့်မှန်းခြေဖြင့် လက်ဖြင့်လှည့်ညှိနေပါက ထွက်လာသော ဆေးဗူးတစ်ဗူးနှင့်တစ်ဗူး အာနိသင်ချင်း တူညီနိုင်မည်မဟုတ်ပါ။ ထို့အပြင် တစ်ခုခု မှားယွင်းသွားသည့်အခါ ဖော်မြူလာကြောင့် မှားတာလား၊ စက်ခန်းအပူချိန်ကြောင့် မှားတာလားကို မည်သူမျှ တိတိကျကျ ခြေရာခံနိုင်မည်မဟုတ်ပါ။
+
+Dave Farley ၏ *Continuous Delivery Pipelines* (Chapter 16 — *Infrastructure As Code*, Section 16.1) သည် ထိုအခြေခံသိပ္ပံနည်းကျမူဖြစ်သော **Control the Variables (ပြောင်းလဲနိုင်သော အချက်အလက်အားလုံးကို ထိန်းချုပ်ခြင်း)** ဖြင့် အစပြုထားသည်။ Continuous Delivery ၏ အဓိကပန်းတိုင်ဖြစ်သည့် **Repeatability (ထပ်တူပြန်လည်ဖန်တီးနိုင်မှု)** နှင့် **Reliability (ယုံကြည်စိတ်ချရမှု)** ကို ရရှိရန် application source code တစ်ခုတည်းကိုသာ version control လုပ်ထားရုံဖြင့် မလုံလောက်ပါ — ကျွန်ုပ်တို့၏ software ကို ထောက်ပံ့မောင်းနှင်ပေးနေသော **Infrastructure တစ်ခုလုံးသည်လည်း စနစ်၏ အဓိက Dependency တစ်ခု** ဖြစ်သည်။
+
+**<TermTooltip term="Infrastructure As Code (IaC)" meaningMy="Operating system, runtime, libraries, network rules, databases နှင့် deployment pipeline config များအပါအဝင် infrastructure တစ်ခုလုံးကို manual admin clicks ဖြင့်မဟုတ်ဘဲ version-controlled declarative code နှင့် automation ဖြင့် provision, update နှင့် test လုပ်သော software engineering နည်းစနစ်" sectionRef="CI.16" />** သည် အောက်ပါအစိတ်အပိုင်းအားလုံးကို software techniques ဖြင့် စီမံခန့်ခွဲခြင်းဖြစ်သည် (Farley Ch 16.1) —
+
+- **Operating Systems** (Linux distro version, kernel sysctl parameters, security patches)
+- **Programming Languages & Runtimes** (Node.js, Python, Go, JVM exact versions)
+- **System Libraries & Packages** (`openssl`, `glibc`, pinned OS packages)
+- **Scripts & Automation Tooling** (provisioning scripts, health-check wrappers, CI/CD workflows)
+- **Database Schemas & Data Migrations** (versioned SQL delta scripts နှင့် RDBMS settings)
+- **Messaging Infrastructure** (Kafka topics, RabbitMQ queues, NATS streams)
+- **Web Servers & Reverse Proxies** (Nginx/Envoy TLS configs, rate limits, upstream timeouts)
+- **Network Switch, Firewall & Cloud Routing Configuration** (VPC subnets, Security Groups, NACLs, DNS records)
+- **Relational Database Management Systems (RDBMS)** (PostgreSQL parameters, replication, backup retention)
+
+အချုပ်အားဖြင့် **စနစ်တစ်ခုလုံးကို အတိအကျ ပြန်လည်တည်ဆောက်နိုင်စေမည့် မည်သည့်အရာမဆို (everything and anything that allows us to accurately reproduce the system as a whole)** သည် IaC ၏ အကျုံးဝင်နယ်ပယ်ထဲတွင် ပါဝင်သည်။ Production ထဲရှိ **"every bit and byte"** သည် ကျွန်ုပ်တို့ ရည်ရွယ်သတ်မှတ်ထားသည့်အတိုင်း အတိအကျဖြစ်နေပြီး အချိန်မရွေး ပြန်တည်ဆောက်နိုင်စေရန် အကောင်းဆုံးနည်းလမ်းမှာ **Infrastructure ပြောင်းလဲမှုတိုင်းကိုလည်း Deployment Pipeline မှတစ်ဆင့်သာ ဖြတ်သန်းစေခြင်း (every change to our infrastructure flows through the Deployment Pipeline)** ဖြစ်သည်။
+
+#### လက်တွေ့ Inline Walkthrough — Declarative Infrastructure Spec ကို Version-Controlled Artifact အဖြစ် စစ်ဆေးခြင်း
+
+Infrastructure ကို "လူ့မှတ်ဉာဏ်ထဲက checklist" အဖြစ်မှ machine-verifiable code အဖြစ် ပြောင်းလဲသောအခါ desired state spec တစ်ခုကို schema နှင့် cryptographic digest ဖြင့် ထိန်းချုပ်နိုင်ပုံကို အောက်ပါ command ဖြင့် လက်တွေ့စမ်းကြည့်ပါ —
+
+```bash
+mkdir -p /var/tmp/lt_m16_demo/infra && cd /var/tmp/lt_m16_demo
+
+cat <<'JSON' > infra/env-spec.json
+{
+  "environment": "staging",
+  "os_image": "rockylinux-9.5-20260401",
+  "runtime": "python-3.12.9",
+  "web_server": "nginx-1.26.3",
+  "db_engine": "postgresql-16.6",
+  "ingress_ports": [443],
+  "ssh_exposed_cidrs": [],
+  "manual_ssh_write_access": false
+}
+JSON
+
+# Desired spec ၏ deterministic SHA-256 fingerprint ထုတ်၍ pipeline artifact အဖြစ် မှတ်တမ်းတင်ခြင်း
+sha256sum infra/env-spec.json
+python3 -c '
+import json
+s = json.load(open("infra/env-spec.json"))
+assert s["manual_ssh_write_access"] is False, "Manual SSH write must be disabled"
+assert "0.0.0.0/0" not in s["ssh_exposed_cidrs"], "Public SSH forbidden"
+print(f"SPEC_VALIDATED env={s[\"environment\"]} os={s[\"os_image\"]} ports={s[\"ingress_ports\"]}")
+'
+```
+
+- **Flag / Command ရှင်းလင်းချက် —** `sha256sum infra/env-spec.json` သည် infrastructure specification ဖိုင်၏ exact bit-for-bit fingerprint ကို ထုတ်ပေးသည်။ `python3 -c '...'` သည် spec ထဲတွင် manual SSH write access ပိတ်ထားမှုနှင့် public SSH exposure မရှိကြောင်း fail-closed assert စစ်ဆေးသည်။
+- **Expected Output —**
+  ```text
+  <64-hex-sha256>  infra/env-spec.json
+  SPEC_VALIDATED env=staging os=rockylinux-9.5-20260401 ports=[443]
+  ```
+
+---
+
+### CI.16.2 Three Configuration Management Strategies: Ad-Hoc Snowflakes vs Configuration Sync vs Immutable Infrastructure <SectionRef section="CI.16" />
+
+Infrastructure ကို စီမံခန့်ခွဲရာတွင် အဖွဲ့အစည်းများ ကျင့်သုံးလေ့ရှိသော ဗျူဟာကြီး **၃ မျိုး (Three Broad Strategies)** ကို Dave Farley က Chapter 16.2 (*Infrastructure Configuration Management*) တွင် ရှင်းလင်းစွာ နှိုင်းယှဉ်ပြထားသည်။ စားသောက်ဆိုင်ခွဲ ၅၀ ဖွင့်ထားသော လုပ်ငန်းတစ်ခု၏ မီးဖိုချောင်စီမံခန့်ခွဲမှု ဥပမာဖြင့် ဗျူဟာ ၃ မျိုးကို နားလည်ကြည့်ပါ —
+
+1. **Ad-Hoc, or Manual Admin ("ClickOps" / Snowflake Servers):** ဆိုင်ခွဲတိုင်းက စားဖိုမှူးတစ်ဦးချင်းစီ စိတ်ထင်သလို ဟင်းခတ်အမွှေးအကြိုင် ထည့်ချက်ခြင်းနှင့် တူသည်။ Admin console (AWS Console, vSphere UI) သို့မဟုတ် server ပေါ် SSH ဝင်၍ command များ လက်ဖြင့်ရိုက်ပြင်ခြင်းဖြစ်သည်။ Farley က ဤနည်းလမ်းကို **"is a terrible idea! Please don't do this!"** ဟု ပြတ်ပြတ်သားသား သတိပေးထားသည်။ ဤနည်းဖြင့် တည်ဆောက်ထားသော server တိုင်းသည် တစ်လုံးနှင့်တစ်လုံး အနည်းငယ်စီ ကွဲပြားနေပြီး ပြန်လည်ထပ်တူဖန်တီး၍မရသော **<TermTooltip term="Snowflake Server" meaningMy="Admin console clicks သို့မဟုတ် ad-hoc SSH tweaks များဖြင့် လက်ဖြင့်ပြင်ဆင်ထားသောကြောင့် တစ်လုံးနှင့်တစ်လုံး configuration မတူညီဘဲ အတိအကျ ပြန်လည်တည်ဆောက်၍ မရတော့သည့် server" sectionRef="CI.16" />** များ ဖြစ်လာသည်။ Production server တစ်လုံး ပျက်သွားလျှင် "အရင်လက ဘယ်သူ ဘာ library install လုပ်သွားမှန်းမသိ" ဖြစ်ကာ နာရီပေါင်းများစွာ downtime ဖြစ်စေသည်။
+2. **Configuration Synchronisation (Declarative Convergence):** ဆိုင်ခွဲတိုင်းသို့ ဗဟိုမီးဖိုချောင်စံချိန်စာအုပ် (Declarative Model in Version Control — ဥပမာ Ansible, Puppet, Chef, Salt, သို့မဟုတ် in-place Terraform convergence) ပို့ပေးပြီး၊ ဆိုင်ခွဲမီးဖိုချောင်များကို စာအုပ်အတိုင်း အလိုအလျောက် ညှိယူစေခြင်းဖြစ်သည်။
+   - **အားသာချက်များ —** Declarative definition ကို version control လုပ်နိုင်သည်၊ server ရာပေါင်းများစွာသို့ တစ်ပြိုင်နက် consistent ဖြစ်အောင် scale လုပ်နိုင်သည်၊ change step တိုင်းကို apply မလုပ်မီ evaluate/test လုပ်နိုင်သည်။
+   - **အားနည်းချက်နှင့် အရေးကြီးသတိပြုရန် —** Farley ထောက်ပြထားသည့်အတိုင်း Configuration Synchronisation သည် **Deletions (ဖျက်ထုတ်မှုများ) ကို ကောင်းစွာ မကိုင်တွယ်နိုင်ပါ**။ ဥပမာ — ယခင်လက install လုပ်ခဲ့သော package တစ်ခု သို့မဟုတ် cron job တစ်ခုကို config file ထဲမှ ဖျက်လိုက်ရုံဖြင့် server ပေါ်က အလိုအလျောက် ပျောက်မသွားဘဲ `state: absent` ဟု အတိအလင်း မရေးမချင်း အမှိုက် (orphaned state) အဖြစ် ကျန်နေတတ်သည်။ ထို့အပြင် **server များပေါ်သို့ လူသားများ manual write access (SSH tinkering) လုံးဝမပေးထားမှသာ** ဤနည်းလမ်းသည် ယုံကြည်စိတ်ချရမည် — မဟုတ်ပါက **<TermTooltip term="Configuration Drift" meaningMy="Version control ထဲတွင် သတ်မှတ်ထားသော desired infrastructure state နှင့် production server/cloud ပေါ်တွင် အမှန်တကယ် run နေသော live state ကြား out-of-band manual ပြင်ဆင်မှုများ သို့မဟုတ် မအောင်မြင်သော updates များကြောင့် တဖြည်းဖြည်း ကွဲလွဲသွားခြင်း" sectionRef="CI.16" />** ဖြစ်ပေါ်လာမည်။
+3. **Immutable Infrastructure:** ဟင်းချက်စက်ရုံမှ အဆင်သင့် ထုပ်ပိုးစမ်းသပ်ပြီးသား စံချိန်မီ module အသစ်ကို deploy လုပ်တိုင်း အဟောင်းနေရာတွင် အပြည့်အဝ အစားထိုးလိုက်ခြင်းနှင့် တူသည်။ **<TermTooltip term="Immutable Infrastructure" meaningMy="Deploy လုပ်ပြီးသား server/container/environment ကို live ပေါ်တွင် ပြင်ဆင် update မလုပ်ဘဲ ပြောင်းလဲမှုရှိတိုင်း version-controlled code/image မှ environment အသစ်တစ်ခုလုံးကို ပြန်လည်တည်ဆောက်၍ အဟောင်းကို ဖျက်ချအစားထိုးသော infrastructure ဗျူဟာ" sectionRef="CI.16" />** တွင် deploy လုပ်တိုင်း infrastructure ကို script/image မှ အစအဆုံး ပြန်လည်ဖန်တီး (recreate from scratch) သည်။
+   - **အားသာချက်များ —** ကျွန်ုပ်တို့ ရေးထားသည့်အတိုင်း အတိအကျ ရရှိသည်၊ change တိုင်းကို ကြိုတင် test လုပ်နိုင်သည်၊ လွယ်ကူစွာ scale လုပ်နိုင်သည်၊ **တစ်စုံတစ်ယောက်က server ပေါ် ခိုးဝင်၍ လက်ဖြင့်ပြင်သွားလျှင်ပင် နောက်တစ်ကြိမ် deploy လုပ်သည်နှင့် အလိုအလျောက် overwrite ဖြစ်ပြီး ပျောက်သွားသည် (self-healing against drift & persistence)**။ Deletion ပြဿနာလည်း လုံးဝမရှိတော့ပါ။
+   - **Trade-off —** Deploy တိုင်း environment အသစ် provision လုပ်ရသဖြင့် အချိန်ပိုကြာနိုင်သည် (provisioning overhead)။ ခေတ်မီ 2026 စနစ်များတွင် ဤကြာချိန်ကို **Packer Golden Images**, **OCI Container Images**, **Kubernetes Pods**, နှင့် **Blue/Green swap** တို့ဖြင့် စက္ကန့်ပိုင်းအထိ လျှော့ချထားကြသည်။
+
+| နှိုင်းယှဉ်ချက် | Ad-Hoc / Manual Admin | Configuration Synchronisation | Immutable Infrastructure |
+|---|---|---|---|
+| **Source of Truth** | Admin ၏ မှတ်ဉာဏ် / Console clicks | Version-controlled declarative model | Version-controlled code + immutable image |
+| **Deletion Handling** | လက်ဖြင့်လိုက်ဖျက်ရ (ကျန်ခဲ့တတ်) | ခက်ခဲ (`absent` အတိအလင်း ရေးရ) | **သန့်ရှင်းတိကျ** (rebuild တွင် အလိုအလျောက် ပါမလာ) |
+| **Manual Drift Risk** | အလွန်မြင့် (Snowflakes) | အလယ်အလတ် (manual SSH ပိတ်မှ လုံခြုံ) | **အနည်းဆုံး** (နောက် deploy တွင် overwrite ဖြစ်) |
+| **Deploy Provision Time** | နှေးကွေးပြီး မမှန်ကန် | မြန် (in-place delta patch) | ပိုကြာနိုင် (pre-baked image/container ဖြင့် လျှော့ချ) |
+| **Cloud Elasticity Suitability** | မသင့်တော် | အတိုင်းအတာတစ်ခုအထိ | **အကောင်းဆုံး (Farley Recommended)** |
+
+#### လက်တွေ့ Inline Walkthrough — Configuration Sync Deletion Trap vs Immutable Rebuild နှိုင်းယှဉ်စမ်းသပ်ခြင်း
+
+Manual admin တစ်ဦးက production server ပေါ် `debug-shell` package နှင့် port `2222` ကို လက်ဖြင့် ခိုးထည့်သွားချိန်တွင် naive Configuration Sync က orphan ကို မဖျက်နိုင်ပုံနှင့် Immutable Rebuild က clean desired state အတိအကျ ပြန်ရပုံကို လက်တွေ့ run ကြည့်ပါ —
+
+```bash
+cd /var/tmp/lt_m16_demo
+
+python3 - <<'PY'
+import copy, json
+
+desired = {
+    "packages": ["nginx-1.26.3", "openssl-3.2.2"],
+    "open_ports": [443],
+}
+# Manual admin tinkering introduced snowflake drift on live server
+live_drifted = {
+    "packages": ["nginx-1.26.3", "openssl-3.2.2", "legacy-telnetd", "debug-shell"],
+    "open_ports": [443, 2222],
+}
+
+# Naive Configuration Sync (ensures desired items exist, forgets deletions)
+sync_result = {
+    "packages": sorted(set(live_drifted["packages"]) | set(desired["packages"])),
+    "open_ports": sorted(set(live_drifted["open_ports"]) | set(desired["open_ports"])),
+}
+
+# Immutable Infrastructure (recreate cleanly from desired spec)
+immutable_result = copy.deepcopy(desired)
+
+print("NAIVE_SYNC_LEFTOVERS:", set(sync_result["packages"]) - set(desired["packages"]),
+      "EXTRA_PORTS:", set(sync_result["open_ports"]) - set(desired["open_ports"]))
+print("IMMUTABLE_MATCHES_DESIRED:", immutable_result == desired, json.dumps(immutable_result))
+PY
+```
+
+- **Flag / Command ရှင်းလင်းချက် —** `set(...) | set(...)` သည် additive configuration sync က လိုအပ်သော packages များ ရှိကြောင်းသာ သေချာစေပြီး မလိုအပ်သော orphaned packages/ports များကို ချန်ထားမိတတ်ပုံကို ပြသသည်။ `copy.deepcopy(desired)` သည် deploy တိုင်း clean image/spec မှ အစအဆုံး ပြန်တည်ဆောက်သော Immutable model ကို ကိုယ်စားပြုသည်။
+- **Expected Output —**
+  ```text
+  NAIVE_SYNC_LEFTOVERS: {'debug-shell', 'legacy-telnetd'} EXTRA_PORTS: {2222}
+  IMMUTABLE_MATCHES_DESIRED: True {"packages": ["nginx-1.26.3", "openssl-3.2.2"], "open_ports": [443]}
+  ```
+
+---
+
+### CI.16.3 Core Principles & Recommended Practices for Reliable IaC <SectionRef section="CI.16" />
+
+Configuration Synchronisation ကိုပဲ ရွေးသည်ဖြစ်စေ၊ Immutable Infrastructure ကိုပဲ ရွေးသည်ဖြစ်စေ infrastructure စနစ်တစ်ခုသည် အမှန်တကယ် ယုံကြည်စိတ်ချရပြီး agile ဖြစ်ရန် **Recommended Principles ၅ ချက်** နှင့် **Recommended Practices ၇ ချက်** ကို Dave Farley (Ch 16.2, pp. 78–79) က စုစည်းဖော်ပြထားသည် (Kief Morris ၏ *Infrastructure As Code* စာအုပ်ကိုပါ ထပ်ဆင့်ညွှန်းဆိုထားသည်)။
+
+#### Recommended Principles ၅ ချက် (မည်သည့် IaC စနစ်တွင်မဆို ရှိရမည့် ဂုဏ်သတ္တိများ)
+
+1. **Easily Reproducible (လွယ်ကူစွာ ထပ်တူပြန်တည်ဆောက်နိုင်ခြင်း):** Production environment သို့မဟုတ် staging cluster တစ်ခုလုံးကို command တစ်ကြောင်း (သို့မဟုတ် pipeline run တစ်ခု) ဖြင့် အချိန်မရွေး ပြန်ဖန်တီးနိုင်ရမည်။
+2. **Disposable (အချိန်မရွေး စွန့်ပစ်နိုင်ခြင်း — "Cattle, not Pets"):** Server သို့မဟုတ် environment တစ်ခု ချို့ယွင်းသွားလျှင် ညလုံးပေါက် ဝင်ကုသနေရမည့် "အိမ်မွေးတိရစ္ဆာန် (Pet)" မဖြစ်စေဘဲ ဖျက်ချ၍ အသစ်တစ်ခု အစားထိုးနိုင်ရမည်။
+3. **Consistent (တစ်သမတ်တည်း ဖြစ်ခြင်း):** Development, Acceptance, Performance နှင့် Production environments များသည် တူညီသော definition code မှ ဆင်းသက်လာ၍ environment-specific surprises မရှိစေရ။
+4. **Repeatable (အကြိမ်ကြိမ် ထပ်လုပ်တိုင်း ရလဒ်တူခြင်း):** တူညီသော Git commit SHA မှ provision script ကို ၁၀ ကြိမ် run လျှင် ၁၀ ကြိမ်လုံး တူညီသော ရလဒ် (**<TermTooltip term="Idempotency" meaningMy="Provisioning သို့မဟုတ် configuration script တစ်ခုကို တူညီသော input ဖြင့် တစ်ကြိမ် run သည်ဖြစ်စေ၊ အကြိမ်များစွာ ထပ်ခါတလဲလဲ run သည်ဖြစ်စေ duplicate resources သို့မဟုတ် side-effect errors မဖြစ်ဘဲ တူညီသော desired end-state တစ်ခုတည်းသို့သာ ရောက်ရှိစေသည့် ဂုဏ်သတ္တိ" sectionRef="CI.16" />**) ရရမည်။
+5. **Freedom to Change and Refine (လွတ်လပ်စွာ ပြောင်းလဲတိုးတက်စေနိုင်ခြင်း):** Infrastructure သည် ကြောက်လန့်တကြား မထိရဲသော အမာခံကျောက်တုံးကြီးမဟုတ်ဘဲ automated tests များဖြင့် ယုံကြည်စိတ်ချစွာ refactor လုပ်နိုင်ရမည်။
+
+#### Recommended Practices ၇ ချက် (နေ့စဉ်လက်တွေ့ ကျင့်သုံးရမည့် စည်းကမ်းများ)
+
+1. **Use Definition Files ("Make the Infrastructure Soft"):** Infrastructure ကို runbook wiki စာမျက်နှာပေါ်တွင် မထားဘဲ version-controlled definition files (Terraform `.tf`, OpenTofu, CloudFormation, Ansible, Helm, Podman Quadlet) အဖြစ် ရေးသားပါ။
+2. **Script Everything:** အရာအားလုံးကို script ရေးထားခြင်းဖြင့် စနစ်သည် **self-documenting (ကိုယ်တိုင်စာရွက်စာတမ်းဖြစ်နေခြင်း)**, **repeatable**, နှင့် **auditable** ဖြစ်လာသည်။
+3. **Version Control Everything:** Network rules, IAM policies, Terraform modules, `.terraform.lock.hcl` provider lockfiles နှင့် CI/CD workflows အားလုံးကို Git ထဲ ထည့်ပါ (secrets များမှလွဲ၍)။
+4. **Continuously Test Systems and Processes:** Infrastructure code ကိုလည်း application code ကဲ့သို့ `fmt`, `validate`, static policy scan (`trivy config`/`checkov`), plan diff, နှင့် ephemeral integration smoke tests များဖြင့် စဉ်ဆက်မပြတ် စမ်းသပ်ပါ။
+5. **Make Changes in Small Steps:** Firewall rule ၅၀ နှင့် VPC subnet ၁၀ ခုကို တစ်ပြိုင်နက် မပြောင်းဘဲ သေးငယ်သော PR များဖြင့် blast radius ကို ကန့်သတ်ပါ။
+6. **Keep Services Continuously Available:** Zero-downtime techniques (`create_before_destroy = true`, Blue/Green cutover, rolling node replacement) ဖြင့် infrastructure upgrade လုပ်စဉ် service မပြတ်တောက်စေရ။
+7. **Prefer Unattended Execution:** အလယ်အဆင့်များတွင် လူသားက SSH ဝင်၍ "Enter နှိပ်ပေးရန်" သို့မဟုတ် manual config ဖြည့်ပေးရန် မလိုဘဲ **push-button / automated pipeline trigger** ဖြင့် အစမှအဆုံး အလိုအလျောက် ပြီးစီးစေရမည်။
+
+#### လက်တွေ့ Inline Walkthrough — Idempotent & Unattended Infrastructure Provisioning Script စမ်းသပ်ခြင်း
+
+Non-idempotent script များသည် ဒုတိယအကြိမ် run လျှင် duplicate line ထည့်ခြင်း သို့မဟုတ် `File exists` ဖြင့် crash ဖြစ်တတ်သည်။ အောက်ပါ unattended script ကို နှစ်ကြိမ်ဆက်တိုက် run ကြည့်ပြီး checksum လုံးဝမပြောင်းလဲကြောင်း (Idempotency) သက်သေပြပါ —
+
+```bash
+cd /var/tmp/lt_m16_demo
+
+cat <<'SH' > provision_service_cfg.sh
+#!/usr/bin/env bash
+set -euo pipefail
+TARGET_DIR="${1:?Usage: provision_service_cfg.sh <dir>}"
+mkdir -p "$TARGET_DIR"
+# Atomic write guarantees idempotent, unattended convergence (no duplicate append!)
+cat <<'CONF' > "${TARGET_DIR}/nginx-app.conf.tmp"
+server {
+    listen 127.0.0.1:8443;
+    server_tokens off;
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+}
+CONF
+mv "${TARGET_DIR}/nginx-app.conf.tmp" "${TARGET_DIR}/nginx-app.conf"
+SH
+chmod +x provision_service_cfg.sh
+
+./provision_service_cfg.sh /var/tmp/lt_m16_demo/out
+H1=$(sha256sum /var/tmp/lt_m16_demo/out/nginx-app.conf | awk '{print $1}')
+./provision_service_cfg.sh /var/tmp/lt_m16_demo/out
+H2=$(sha256sum /var/tmp/lt_m16_demo/out/nginx-app.conf | awk '{print $1}')
+test "$H1" = "$H2" && echo "IDEMPOTENT_OK sha256=${H1:0:16}"
+```
+
+- **Flag / Command ရှင်းလင်းချက် —** `set -euo pipefail` သည် fail-closed script execution ကို အာမခံသည်။ `>` + `mv` (atomic rename) သည် `>>` append bug (ဒုတိယအကြိမ် run လျှင် config နှစ်ထပ်ဖြစ်ခြင်း) ကို ရှောင်ရှားပြီး `H1 = H2` idempotency ကို သေချာစေသည်။
+- **Expected Output —**
+  ```text
+  IDEMPOTENT_OK sha256=<16-hex-prefix>
+  ```
+
+---
+
+### CI.16.4 Infrastructure As Code and the Cloud: Ephemeral Environments & Elastic Provisioning <SectionRef section="CI.16" />
+
+အင်ဂျင်နီယာများစွာ နားလည်မှုလွဲတတ်သော အချက်တစ်ခုကို Dave Farley က Chapter 16.3 (*Infrastructure As Code and the Cloud*, p. 79) တွင် ပြတ်ပြတ်သားသား ရှင်းလင်းထားသည် —
+
+> **"Infrastructure As Code is NOT a Cloud technique. It pre-dates the emergence of the Cloud, which has made the management of the configuration of massive systems much easier."**
+
+IaC သည် AWS/GCP/Azure Cloud မပေါ်မီကတည်းက bare-metal data center server များ (PXE boot, Kickstart/Preseed, CFEngine, Puppet) နှင့် network switch config များကို repeatably တည်ဆောက်ရန် ပေါ်ပေါက်ခဲ့သော အင်ဂျင်နီယာနည်းစနစ်ဖြစ်သည်။ သို့သော် Cloud APIs (AWS EC2/VPC/IAM, GCP, Cloudflare Workers/Pages, Kubernetes API) များ ပေါ်ပေါက်လာသောအခါ physical rack တပ်ဆင်စရာမလိုဘဲ API call တစ်ခုဖြင့် data center တစ်ခုလုံးကို စက္ကန့်ပိုင်းအတွင်း ဖန်တီးဖျက်သိမ်းနိုင်လာသဖြင့် IaC ၏ စွမ်းအားသည် အဆမတန် မြင့်တက်သွားခဲ့သည်။
+
+Farley က **Cloud-based systems များအတွက် Immutable Infrastructure ကို အထူးအကြံပြု (recommended)** ထားပြီး အဓိက အကျိုးကျေးဇူး ၃ ရပ်ကို ထောက်ပြထားသည် —
+
+1. **Elastic Scalability:** Traffic ၁၀ ဆ ရုတ်တရက် တက်လာချိန်တွင် human admin က server အသစ် setup လုပ်ရန် မလိုဘဲ Immutable image/IaC template မှ auto-scaling group သို့မဟုတ် Kubernetes ReplicaSet က စက္ကန့်ပိုင်းအတွင်း တစ်ပုံစံတည်းသော nodes များ တိုးချဲ့ပေးနိုင်သည်။
+2. **Just-in-Time Provisioning (<TermTooltip term="Ephemeral Environment" meaningMy="Pull Request သို့မဟုတ် acceptance test run တစ်ခုအတွက် IaC ဖြင့် အလိုအလျောက် လတ်ဆတ်စွာ ဖန်တီးပေးပြီး စမ်းသပ်မှုပြီးဆုံးသည် သို့မဟုတ် PR ပိတ်သည်နှင့် ချက်ချင်း အပြီးအပိုင် ဖျက်သိမ်းပစ်သော ယာယီသီးခြား environment" sectionRef="CI.16" />):** "Shared Staging Server" တစ်လုံးတည်းကို developer ၂၀ က ဝိုင်းလုသုံးနေရ၍ state ညစ်ပတ်နေသည့် ပြဿနာကို ဖယ်ရှားပြီး၊ PR တစ်ခုဖွင့်တိုင်း သို့မဟုတ် Acceptance Stage run တိုင်း fresh isolated environment တစ်ခုကို IaC ဖြင့် spin up လုပ်၍ စမ်းသပ်ပြီးသည်နှင့် ချက်ချင်း `destroy` လုပ်နိုင်သည်။
+3. **Dynamic Configuration:** Cloud load balancers, service discovery နှင့် immutable container deployments များကို ကြိုတင် hardcoded IP များ မလိုဘဲ dynamic metadata ဖြင့် ချိတ်ဆက်မောင်းနှင်နိုင်သည်။
+
+#### လက်တွေ့ Inline Walkthrough — Ephemeral Environment Lifecycle (Provision → Smoke Test → Teardown)
+
+PR #42 အတွက် isolated ephemeral preview environment တစ်ခုကို unattended script ဖြင့် ဖန်တီး၍ health စစ်ဆေးပြီး PR close ချိန်တွင် clean teardown လုပ်သည့် lifecycle ကို စမ်းကြည့်ပါ —
+
+```bash
+cd /var/tmp/lt_m16_demo
+
+PR_ID="pr-42"
+ENV_DIR="/var/tmp/lt_m16_demo/ephemeral-${PR_ID}"
+mkdir -p "$ENV_DIR"
+cat <<JSON > "${ENV_DIR}/manifest.json"
+{"env_id": "ephemeral-${PR_ID}", "immutable": true, "ttl_minutes": 60, "owner": "ci-pipeline"}
+JSON
+
+# Verify provisioned state, then enforce clean disposal on PR close
+test -f "${ENV_DIR}/manifest.json" && echo "EPHEMERAL_UP env=${PR_ID}"
+rm -rf "$ENV_DIR"
+test ! -d "$ENV_DIR" && echo "EPHEMERAL_DESTROYED env=${PR_ID}"
+```
+
+- **Flag / Command ရှင်းလင်းချက် —** `ENV_DIR` ကို PR ID (`pr-42`) ဖြင့် သီးခြား namespace ခွဲထားသဖြင့် PR #42 နှင့် PR #43 တို့ အချင်းချင်း state မရောနှောပါ။ `rm -rf "$ENV_DIR"` နှင့် `test ! -d` သည် cloud တွင် `terraform destroy -auto-approve` (PR closed trigger) ဖြင့် zombie resources နှင့် cloud bill leakage မကျန်စေရန် အတည်ပြုခြင်းနှင့် တူညီသည်။
+- **Expected Output —**
+  ```text
+  EPHEMERAL_UP env=pr-42
+  EPHEMERAL_DESTROYED env=pr-42
+  ```
+
+---
+
+### CI.16.5 Pipeline-as-Code: Hardened Reusable Workflows (`workflow_call`) & Plan-Before-Apply <SectionRef section="CI.16" />
+
+အဖွဲ့အစည်းတစ်ခုတွင် microservice repository ၃၀ ရှိလာသောအခါ repo တိုင်းတွင် Terraform `plan`/`apply` + `trivy config` + OIDC deploy YAML ကို copy-paste ကူးထည့်ထားပါက **Pipeline Drift** ဖြစ်လာသည် — security policy အသစ်တစ်ခု ထည့်ချင်တိုင်း repo ၃၀ လုံးကို လိုက်ပြင်နေရပြီး တစ်ခုကျန်ခဲ့သည်နှင့် security hole ပွင့်သွားမည်။
+
+ခေတ်မီ 2026 CI/CD တွင် **Pipeline ကိုယ်တိုင်သည်လည်း Infrastructure As Code (Pipeline-as-Code)** ဖြစ်ပြီး၊ GitHub Actions ၏ **<TermTooltip term="Reusable Workflow (workflow_call)" meaningMy="ဗဟို platform repository တစ်ခုတွင် တစ်ကြိမ်သာ hardened စံနှုန်းဖြင့် ရေးသားထားပြီး အခြား repositories များက on: workflow_call မှတစ်ဆင့် full commit SHA pin ဖြင့် ခေါ်ယူပြန်သုံးနိုင်သော modular CI/CD workflow template" sectionRef="CI.16" />** ဖြင့် ဗဟိုမှ စံသတ်မှတ်ထိန်းချုပ်နိုင်သည်။
+
+#### Plan-Before-Apply Pattern နှင့် Hardened `workflow_call` စည်းကမ်း ၄ ချက်
+
+1. **PR တွင် `plan` နှင့် Security Scan သာ Run ပါ — `apply` ဘယ်တော့မှ မလုပ်ပါနှင့်:** Pull Request ပေါ်တွင် `terraform plan -out=tfplan.binary` နှင့် `trivy config` ကို read-only OIDC role ဖြင့်သာ run ပြီး human reviewer နှင့် policy scanner များ စစ်ဆေးနိုင်စေရမည်။
+2. **Saved Plan Artifact ကို Immutable Digest ဖြင့် Apply လုပ်ပါ:** `main` branch merge ပြီး production environment approval ရမှသာ ကြိုတင်စစ်ဆေးပြီးသား `tfplan.binary` (သို့မဟုတ် locked commit SHA) ကို `terraform apply` လုပ်ရမည် — `plan` နှင့် `apply` ကြား မမြင်လိုက်ရသော resource deletion ဝင်မလာစေရန်ဖြစ်သည်။
+3. **Reusable Workflow ကို `@main` ဖြင့် မခေါ်ဘဲ Full 40-Char Commit SHA ဖြင့် Pin လုပ်ပါ:** `uses: acme/platform-workflows/.github/workflows/iac-deploy.yml@<40-char-sha>` ဟု pin လုပ်ထားမှသာ upstream shared repo compromise ဖြစ်လျှင်ပင် silent malicious injection မဝင်နိုင်မည်။
+4. **Explicit `secrets:` သာ ပို့ပါ (`secrets: inherit` ရှောင်ပါ):** Caller workflow တွင် `secrets: inherit` သုံးလိုက်ပါက caller repo ရှိ မသက်ဆိုင်သော production secrets အားလုံး shared workflow ထဲသို့ အလိုအလျောက် ပေါက်ကြားသွားနိုင်သည်။ လိုအပ်သော inputs (ဥပမာ OIDC `role_arn` — secret ပင်မဟုတ်) ကိုသာ အတိအလင်း pass လုပ်ပါ။
+
+#### လက်တွေ့ Inline Walkthrough — Hardened Reusable IaC Workflow (`workflow_call`) နှင့် Caller
+
+```yaml
+# 1) Central Reusable Workflow: acme/platform-workflows/.github/workflows/reusable-iac.yml
+name: Reusable Hardened IaC Pipeline
+on:
+  workflow_call:
+    inputs:
+      working_directory:
+        required: true
+        type: string
+      environment_name:
+        required: true
+        type: string
+      mode:
+        required: true
+        type: string # "plan" on PR, "apply" on protected main only
+      aws_role_arn:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  iac-run:
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.environment_name }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+        with:
+          terraform_version: "1.10.5"
+      - name: IaC Format, Validate & Static Security Gate (Fail-Closed)
+        working-directory: ${{ inputs.working_directory }}
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
+          terraform init -backend=false
+          terraform validate
+          trivy config --severity HIGH,CRITICAL --exit-code 1 .
+      - name: OIDC Authenticate & Plan/Apply
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d4db1c3492c # v4.1.0
+        with:
+          role-to-assume: ${{ inputs.aws_role_arn }}
+          role-session-duration: 900
+          aws-region: ap-southeast-1
+```
+
+```yaml
+# 2) Application Repo Caller: .github/workflows/infra-prod.yml
+name: Production Infrastructure
+on:
+  push:
+    branches: [main]
+    paths: ["infra/**"]
+permissions:
+  contents: read
+jobs:
+  apply-prod:
+    uses: acme/platform-workflows/.github/workflows/reusable-iac.yml@9c2d4f8a1e7b6053c84a2f1d9b7e3a5c6d8f0123
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      working_directory: infra/prod
+      environment_name: production
+      mode: apply
+      aws_role_arn: arn:aws:iam::123456789012:role/github-iac-prod-apply
+```
+
+- **Key Security Controls —** Caller သည် `@main` အစား immutable 40-char SHA (`@9c2d4f...0123`) ဖြင့် pin လုပ်ထားသည်၊ `secrets: inherit` မသုံးပါ၊ top-level `permissions: contents: read` သတ်မှတ်၍ job-level တွင်သာ `id-token: write` နှင့် `environment: production` ချိတ်ဆက်ထားသည်၊ `terraform_version` ကို exact version (`1.10.5`) pin လုပ်ထားသည်။
+
+---
+
+### CI.16.6 Shift-Left IaC Verification: Automated Drift Detection & Policy Scanning (`trivy config` / `checkov`) <SectionRef section="CI.16" />
+
+Application code တွင် unit tests နှင့် SAST ရှိသကဲ့သို့ Infrastructure code တွင်လည်း production cloud APIs များဆီ မရောက်မီ **အလွှာ ၃ လွှာ စစ်ဆေးရေး (3-Layer IaC Verification)** ကို Deployment Pipeline ထဲ မဖြစ်မနေ ထည့်သွင်းရမည် —
+
+1. **Syntax & Determinism Layer:** `terraform fmt -check -recursive` နှင့် `terraform validate` (သို့မဟုတ် OpenTofu `tofu fmt -check && tofu validate`) ဖြင့် syntax နှင့် module contract မှန်ကန်ကြောင်း စစ်ဆေးခြင်း။
+2. **Static Misconfiguration & Policy-as-Code Layer:** **`trivy config`** သို့မဟုတ် **`checkov`** (နှင့် `terraform show -json tfplan.binary` ပေါ်တွင် **OPA / Conftest**) ဖြင့် cloud misconfigurations များကို PR merge မလုပ်မီ fail-closed ပိတ်ဆို့ခြင်း။
+   - ဥပမာ — `0.0.0.0/0` SSH (`port 22`) သို့မဟုတ် Database (`5432`/`3306`) ingress ဖွင့်မိခြင်း၊ S3 bucket public access block မပိတ်ထားခြင်း၊ EBS/RDS encryption (`encrypted = true`) ကျန်ခဲ့ခြင်း၊ IAM policy တွင် `Action: "*"` / `Resource: "*"` wildcard ပါနေခြင်း။
+3. **Scheduled Drift Detection Layer:** Nightly သို့မဟုတ် hourly scheduled workflow ဖြင့် `terraform plan -detailed-exitcode -lock=false` (read-only OIDC role ဖြင့်) run ခြင်း။
+   - **Exit Code 0:** No changes — live cloud state သည် Git desired state နှင့် 100% ကိုက်ညီသည်။
+   - **Exit Code 1:** Error — auth/syntax/backend ပြဿနာဖြစ်၍ alert ပို့ရမည်။
+   - **Exit Code 2:** **Drift Detected!** — တစ်စုံတစ်ယောက်က AWS Console/CLI မှတစ်ဆင့် out-of-band ပြင်ဆင်သွားသည် သို့မဟုတ် external controller က state ပြောင်းလဲသွားသည် — ချက်ချင်း security/SRE alert ဖွင့်၍ reconciliation လုပ်ရမည်။
+
+#### လက်တွေ့ Inline Walkthrough — Fail-Closed IaC Static Policy & Drift Exit-Code Gate
+
+`trivy config` / `checkov` ၏ fail-closed logic နှင့် `terraform plan -detailed-exitcode` (`0` = clean, `2` = drift) အလုပ်လုပ်ပုံကို local HCL/JSON fixtures များဖြင့် စမ်းသပ်ကြည့်ပါ —
+
+```bash
+cd /var/tmp/lt_m16_demo
+
+cat <<'TF' > infra/bad_sg.tf
+resource "aws_security_group" "web" {
+  name = "web-sg"
+  ingress {
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"] # HIGH/CRITICAL: public SSH!
+  }
+}
+TF
+
+# Real cluster/CI တွင် run ရမည့် 2026 CLI commands:
+#   trivy config --severity HIGH,CRITICAL --exit-code 1 infra/
+#   checkov -d infra/ --compact --quiet
+# Local sandbox တွင် တူညီသော fail-closed rule ကို Python policy check ဖြင့် စမ်းသပ်ခြင်း:
+python3 - <<'PY'
+import re, sys
+tf = open("infra/bad_sg.tf").read()
+violations = []
+if re.search(r'from_port\s*=\s*22\b', tf) and '0.0.0.0/0' in tf:
+    violations.append("AVD-AWS-0107: SSH port 22 exposed to 0.0.0.0/0")
+if violations:
+    for v in violations:
+        print("POLICY_FAIL:", v)
+    sys.exit(1)
+print("POLICY_PASS")
+PY
+echo "Exit code: $?"
+```
+
+- **Flag / Command ရှင်းလင်းချက် —** `trivy config --severity HIGH,CRITICAL --exit-code 1 infra/` တွင် `--exit-code 1` သည် HIGH/CRITICAL misconfiguration တွေ့သည်နှင့် non-zero exit code ပြန်ပေး၍ pipeline ကို fail-closed ရပ်တန့်စေသည်။ `checkov -d infra/ --compact --quiet` သည် failing checks များကိုသာ ကျစ်လစ်စွာပြပြီး failure ရှိလျှင် exit `1` ပြန်သည်။
+- **Expected Output —**
+  ```text
+  POLICY_FAIL: AVD-AWS-0107: SSH port 22 exposed to 0.0.0.0/0
+  Exit code: 1
+  ```
+
+---
+
+### CI.16.7 Security & Pitfalls: Self-Hosted Runner Compromise, Console Drift & IaC State Hardening <SectionRef section="CI.16" />
+
+Infrastructure As Code နှင့် CI/CD Runner များသည် organization တစ်ခုလုံး၏ cloud account များကို ဖန်တီးဖျက်သိမ်းနိုင်သော **Tier-0 Control Plane (အမြင့်ဆုံးအာဏာရှိသော ထိန်းချုပ်ရေးအလွှာ)** ဖြစ်သည်။ ထို့ကြောင့် ဤအလွှာတွင် အသေးငယ်ဆုံး misconfiguration တစ်ခုသည် production တစ်ခုလုံး takeover ခံရခြင်းသို့ ဦးတည်စေနိုင်သည်။
+
+<Warning title="SEV-1 Critical Threat: Public Repository တွင် Self-Hosted Runner ဘယ်တော့မှ မချိတ်ဆက်ပါနှင့်">
+**Real Breach Pattern:** GitHub ကိုယ်တိုင်က အထူးသတိပေးထားသည့် အပြင်းထန်ဆုံး CI/CD တိုက်ခိုက်မှုတစ်ခုမှာ **Public Repository (သို့မဟုတ် untrusted fork PRs လက်ခံသော repo) တွင် Persistent Self-Hosted Runner ချိတ်ဆက်ထားခြင်း** ဖြစ်သည်။ ပြင်ပတိုက်ခိုက်သူတစ်ဦးသည် repo ကို fork လုပ်ပြီး malicious workflow step ပါသော Pull Request တစ်ခု ဖွင့်လိုက်ရုံဖြင့် (သို့မဟုတ် workflow trigger ကို အသုံးချ၍) သင့်ကုမ္ပဏီ၏ internal VPC ထဲရှိ self-hosted runner machine ပေါ်တွင် arbitrary code execution (RCE) ရရှိသွားမည်။ ထို runner သည် **persistent (အမြဲတမ်းဖွင့်ထားသော VM)** ဖြစ်နေပါက — (1) host IAM instance profile / IMDS credentials များ ခိုးယူနိုင်သည်၊ (2) internal corporate network/databases များသို့ lateral movement လုပ်နိုင်သည်၊ (3) `/tmp` သို့မဟုတ် `~/.bashrc` သို့မဟုတ် cached Docker/Terraform binaries ထဲတွင် persistent backdoor စိုက်ထားပြီး နောက်တက်လာမည့် `main` branch production deploy များမှ production OIDC tokens နှင့် secrets များကိုပါ ဆက်လက်ခိုးယူသွားနိုင်သည်။
+</Warning>
+
+#### အဖြစ်များသော IaC & Runner Security Pitfalls ၄ ခုနှင့် Secure-by-Default Hardening
+
+1. **Persistent Self-Hosted Runners vs Ephemeral Isolated Runners:**
+   - **Pitfall:** Public repo တွင် `runs-on: self-hosted` သုံးခြင်း၊ သို့မဟုတ် private repo တွင်ပင် job များစွာကြား state/filesystem မျှဝေသုံးနေသော persistent VM runner ထားခြင်း။
+   - **Secure Control:**
+     - **Public repositories:** GitHub-hosted ephemeral runners (`ubuntu-24.04`) ကိုသာ အမြဲသုံးပါ။ Self-hosted runner group setting တွင် `"allows_public_repositories": false` ကို organization level မှ အတင်းအကျပ် ပိတ်ထားပါ။
+     - **Private VPC workloads:** Self-hosted runner မဖြစ်မနေ လိုအပ်ပါက **<TermTooltip term="Ephemeral Self-Hosted Runner" meaningMy="CI/CD job တစ်ခုတည်းကိုသာ လက်ခံ execute လုပ်ပြီး ထို job ပြီးဆုံးသည်နှင့် VM သို့မဟုတ် container ကို ချက်ချင်း အပြီးအပိုင် ဖျက်ချပစ်သဖြင့် job များကြား persistent malware သို့မဟုတ် credential leakage မကျန်နိုင်သော just-in-time runner" sectionRef="CI.16" />** (GitHub Actions `--ephemeral` / JIT config + Kubernetes ARC ephemeral runner scale sets သို့မဟုတ် Firecracker microVM) ကိုသာ သုံးပါ။ Runner VM ပေါ်တွင် broad cloud IAM instance profile မတပ်ဘဲ job-specific scoped OIDC ကိုသာ သုံးပါ။
+
+2. **Plaintext `terraform.tfstate` Secret Leakage:**
+   - **Pitfall:** `terraform.tfstate` ကို local disk မှ Git repository ထဲ မှား commit မိခြင်း သို့မဟုတ် unencrypted public/broadly-readable bucket တွင် သိမ်းခြင်း။ Terraform state ဖိုင်သည် database passwords, TLS private keys နှင့် API tokens များကို **plaintext JSON** အဖြစ် သိမ်းဆည်းထားတတ်သည်။
+   - **Secure Control:** `.gitignore` ထဲတွင် `*.tfstate`, `*.tfstate.*`, `.terraform/` ကို မဖြစ်မနေ ပိတ်ဆို့ပါ။ Production တွင် **encrypted remote state backend with state locking** (ဥပမာ S3 `encrypt = true` + KMS + S3 native lockfile `use_lockfile = true` သို့မဟုတ် DynamoDB locking) နှင့် least-privilege IAM ကိုသာ သုံးပါ။
+
+3. **Pull Request မှ `terraform apply` သို့မဟုတ် Broad Cloud Write Role ပေးမိခြင်း:**
+   - **Pitfall:** Feature branch / PR workflow တွင် write-capable IAM role သုံးခြင်း သို့မဟုတ် `terraform apply -auto-approve` run ခြင်း။ Malicious PR တစ်ခုက `external` data source သို့မဟုတ် `local-exec` provisioner ထည့်ပြီး write role credentials ကို exfiltrate လုပ်နိုင်သည်။
+   - **Secure Control:** PR `plan` job သည် **read-only role** (သို့မဟုတ် strict sandbox account) ကိုသာ သုံးရမည်။ Production `apply` job သည် `main` branch + protected GitHub `environment: production` (required reviewers + `prevent_self_review`) နှင့် exact OIDC `sub: repo:<org>/<repo>:environment:production` ကိုသာ ခွင့်ပြုရမည်။
+
+4. **Fail-Open IaC Scanners (`|| true` / `continue-on-error: true`):**
+   - **Pitfall:** Developers များ PR မြန်မြန် merge ချင်၍ `trivy config . || true` သို့မဟုတ် `continue-on-error: true` ထည့်ထားခြင်းကြောင့် `0.0.0.0/0` security group နှင့် unencrypted storage များ production သို့ တိတ်တဆိတ် တက်သွားခြင်း။
+   - **Secure Control:** IaC scanner step တွင် `set -euo pipefail`, `--exit-code 1`, နှင့် `continue-on-error: false` (omit) ကို အမြဲထားပြီး ခြွင်းချက်လိုအပ်ပါက ticket ID + expiry date ပါသော version-controlled policy waiver ဖြင့်သာ ခွင့်ပြုပါ။
+
+#### လက်တွေ့ Inline Walkthrough — Hardened Runner Policy & Fail-Closed Security Gate (Negative Verification Test အပါအဝင်)
+
+အောက်ပါ script သည် (1) hardened runner policy နှင့် encrypted Terraform backend config ကို PASS ပေးကြောင်း စစ်ဆေးပြီး၊ (2) **Negative Verification Test** အဖြစ် public repo self-hosted runner နှင့် unencrypted state config ကို fail-closed BLOCK လုပ်ကြောင်း လက်တွေ့သက်သေပြသည် —
+
+```bash
+cd /var/tmp/lt_m16_demo
+
+cat <<'JSON' > runner-policy-hardened.json
+{
+  "runner_group": "private-iac-ephemeral",
+  "allows_public_repositories": false,
+  "ephemeral_single_job": true,
+  "ambient_host_iam_role": false,
+  "allowed_repos": ["acme/infra-prod"]
+}
+JSON
+
+cat <<'JSON' > runner-policy-vulnerable.json
+{
+  "runner_group": "shared-legacy-vm",
+  "allows_public_repositories": true,
+  "ephemeral_single_job": false,
+  "ambient_host_iam_role": true,
+  "allowed_repos": ["*"]
+}
+JSON
+
+cat <<'PY' > check_runner_policy.py
+import json, sys
+
+p = json.load(open(sys.argv[1]))
+errs = []
+if p.get("allows_public_repositories") is not False:
+    errs.append("BLOCKED: self-hosted runners MUST NEVER allow public repositories")
+if p.get("ephemeral_single_job") is not True:
+    errs.append("BLOCKED: self-hosted runners must be ephemeral (single-job)")
+if p.get("ambient_host_iam_role") is not False:
+    errs.append("BLOCKED: disable ambient host IAM role; use scoped job OIDC")
+if "*" in p.get("allowed_repos", []):
+    errs.append("BLOCKED: wildcard repo access forbidden on runner group")
+
+if errs:
+    for e in errs:
+        print(e)
+    sys.exit(1)
+print(f"RUNNER_POLICY_PASS group={p['runner_group']}")
+PY
+
+# Positive test: hardened policy MUST pass (exit 0)
+python3 check_runner_policy.py runner-policy-hardened.json
+
+# Negative security test: vulnerable public persistent runner MUST be blocked (exit 1)
+! python3 check_runner_policy.py runner-policy-vulnerable.json && echo "NEGATIVE_TEST_BLOCKED_OK"
+
+# Clean up demo workspace
+rm -rf /var/tmp/lt_m16_demo
+```
+
+- **Flag / Command ရှင်းလင်းချက် —** `! python3 check_runner_policy.py runner-policy-vulnerable.json` သည် vulnerable policy ကို gate က non-zero exit code ဖြင့် တကယ်တမ်း ငြင်းပယ်ကြောင်း negative verification စစ်ဆေးခြင်းဖြစ်သည်။
+- **Expected Output —**
+  ```text
+  RUNNER_POLICY_PASS group=private-iac-ephemeral
+  BLOCKED: self-hosted runners MUST NEVER allow public repositories
+  BLOCKED: self-hosted runners must be ephemeral (single-job)
+  BLOCKED: disable ambient host IAM role; use scoped job OIDC
+  BLOCKED: wildcard repo access forbidden on runner group
+  NEGATIVE_TEST_BLOCKED_OK
+  ```
+
+---
+
+### CI.16.8 What to Keep: CI.16 အနှစ်ချုပ်နှင့် Production IaC Checklist <SectionRef section="CI.16" />
+
+| ခေါင်းစဉ် | မှတ်သားရမည့် အဓိကမူ (Core Takeaway) | Production Gate / Verification |
+|---|---|---|
+| **Control the Variables (Ch 16.1)** | OS, runtime, libraries, network, DB, scripts အားလုံးသည် system dependency ဖြစ်၍ Deployment Pipeline တစ်ခုတည်းမှသာ ပြောင်းလဲရမည်။ | Git commit SHA + pipeline run ID ဖြင့် infra state အားလုံး ခြေရာခံနိုင်ခြင်း |
+| **3 Config Strategies (Ch 16.2)** | Ad-Hoc Snowflakes လုံးဝရှောင်ပါ။ Config Sync တွင် deletions နှင့် manual SSH drift သတိထားပါ။ Immutable Infrastructure သည် drift/persistence ကို deploy တိုင်း overwrite လုပ်သည်။ | Production hosts တွင် manual SSH write access ပိတ်ထားပြီး immutable image/rebuild သုံးခြင်း |
+| **5 Principles & 7 Practices** | Reproducible, Disposable, Consistent, Repeatable, Freedom to Change — definition files, script everything, VCS everything, continuous testing, small steps, HA, unattended execution။ | Idempotent script နှစ်ကြိမ် run လျှင် checksum မပြောင်းခြင်း (`terraform plan` exit `0`) |
+| **IaC & Cloud (Ch 16.3)** | IaC သည် Cloud မတိုင်မီကတည်းက ရှိပြီး Cloud ပေါ်တွင် Immutable Infrastructure ဖြင့် elastic scaling နှင့် ephemeral environments တည်ဆောက်ရန် အကောင်းဆုံးဖြစ်သည်။ | PR open → ephemeral env spin-up, PR close → automatic `destroy` |
+| **Pipeline-as-Code (`workflow_call`)** | Reusable workflows ဖြင့် IaC pipelines ကို ဗဟိုမှ စံသတ်မှတ်ပြီး `@<40-char-sha>` pin လုပ်ပါ (`@main` နှင့် `secrets: inherit` ရှောင်ပါ)။ | `uses:` လိုင်းတိုင်း 40-char SHA pin + explicit `permissions: contents: read` |
+| **Shift-Left Scanning & Drift** | `terraform fmt -check`, `terraform validate`, `trivy config --exit-code 1` / `checkov`, နှင့် scheduled `terraform plan -detailed-exitcode` (exit `2` = drift alert)။ | Fail-closed scanner (no `|| true`) + automated drift alert |
+| **Self-Hosted Runner & State Security** | **Public repos တွင် self-hosted runners ဘယ်တော့မှ မချိတ်ပါနှင့်။** Private VPC အတွက် ephemeral single-job runners + encrypted remote state backend + scoped OIDC သုံးပါ။ | `allows_public_repositories: false`, `ephemeral_single_job: true`, `.gitignore` blocks `*.tfstate*` |
+
+**နောက်တစ်ဆင့် Labs တွင် လက်တွေ့လုပ်ဆောင်မည့်အရာများ —** Part 1 (`LC.16A`) တွင် Declarative Drift Detection vs Immutable Rebuild, Ephemeral Per-PR Preview Environment (loopback smoke check + automatic teardown), SHA-Pinned Reusable `workflow_call` IaC Pipeline, နှင့် Fail-Closed IaC + Ephemeral Runner Security Gate တို့ကို ၄ ဆင့်ဆက်တိုက် တည်ဆောက်မည်။ Part 2 (`LC.16B` & `LC.16C`) တွင် Snowflake Drift / Non-Idempotent Outage Incident နှင့် Public-Repo Persistent Self-Hosted Runner / Unhardened IaC Security Audit Incident နှစ်ခုကို unguided ဖြေရှင်း၍ true end-state verification ဖြင့် အတည်ပြုမည်။

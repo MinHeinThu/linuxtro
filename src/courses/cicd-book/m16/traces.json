@@ -1,0 +1,167 @@
+[
+  {
+    "id": "trace.cicd.iac.drift-immutable",
+    "command": "Detect manual snowflake drift with exit code 2, prove naive sync leaves orphans, then converge cleanly via immutable rebuild",
+    "sectionRef": "CI.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`infra/desired-infra.json` (version-controlled target state), `infra/live-state.json` (manual console drift `legacy-telnetd` + port `2222`), နှင့် `scripts/infra_reconcile.py` ကို `/var/tmp/lt_cicd_m16_build` ထဲတွင် ဖန်တီးသည်။",
+        "whyMy": "Desired infrastructure specification နှင့် manual tinkering ဝင်ထားသော live state ကွဲလွဲပုံကို လက်တွေ့စမ်းသပ်နိုင်ရန်ဖြစ်သည်။",
+        "evidence": "desired-infra.json + drifted live-state.json created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`drift-check` သည် `terraform plan -detailed-exitcode` အတိုင်း drift တွေ့ချိန်တွင် `DRIFT_DETECTED` နှင့် exit code `2` ပြန်ပြီး၊ `naive-sync` သည် additive union သာလုပ်၍ `legacy-telnetd` orphan ကျန်ခဲ့ကြောင်း ပြသသည်။",
+        "whyMy": "Dave Farley Ch 16.2 အရ Configuration Synchronisation သည် deletions ကို ကောင်းစွာ မကိုင်တွယ်နိုင်ဘဲ manual write access ရှိပါက drift အမှိုက်ကျန်တတ်သည်။",
+        "evidence": "DRIFT_DETECTED (exit 2) & NAIVE_SYNC_ORPHANS=['debug-shell', 'legacy-telnetd']"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`immutable-rebuild` သည် `os.replace` ဖြင့် `desired-infra.json` အတိုင်း `live-state.json` ကို အစအဆုံး အစားထိုးလိုက်ပြီးနောက် `drift-check` ပြန် run ရာ `DRIFT_CLEAN` (exit `0`) ဖြစ်သွားသည်။",
+        "whyMy": "Immutable Infrastructure တွင် deploy တိုင်း clean code မှ ပြန်တည်ဆောက်သဖြင့် manual out-of-band tampering အားလုံး အလိုအလျောက် ပျောက်ကွယ်သွားသည်။",
+        "evidence": "IMMUTABLE_REBUILD_OK -> DRIFT_CLEAN -> STEP1_IMMUTABLE_DRIFT_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m16_build/infra/live-state.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.iac.ephemeral-preview",
+    "command": "Provision idempotent ephemeral PR-160 preview env on 127.0.0.1:18161, run fail-closed smoke test, and execute clean teardown",
+    "sectionRef": "CI.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`scripts/provision_ephemeral.sh` ကို `pr-160` အတွက် ၂ ကြိမ်ဆက်တိုက် run ၍ `env-manifest.json` ၏ SHA-256 checksum (`H1 == H2`) လုံးဝမပြောင်းလဲကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "IaC principle ဖြစ်သော Repeatability/Idempotency ကြောင့် script ကို အကြိမ်ကြိမ် run လျှင်လည်း duplicate state မဖြစ်ဘဲ တူညီသော end-state ရရမည်။",
+        "evidence": "IDEMPOTENT_MANIFEST_OK"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Isolated `ephemeral-pr-160` server ကို `127.0.0.1:18161` ပေါ် boot တင်ပြီး `curl -sf --max-time 5 -i http://127.0.0.1:18161/health` ဖြင့် HTTP 200, `X-Ephemeral-Env: ephemeral-pr-160`, နှင့် `\"immutable\": true` ကို အတည်ပြုသည်။",
+        "whyMy": "Cloud just-in-time ephemeral preview environment သည် shared staging server မလိုဘဲ PR တစ်ခုချင်းစီကို သီးခြားစမ်းသပ်နိုင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။",
+        "evidence": "HTTP 200 + X-Ephemeral-Env: ephemeral-pr-160 verified"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Test server ကို ရပ်တန့်ပြီး `teardown_ephemeral.sh pr-160` ဖြင့် `ephemeral-pr-160` directory ကို အပြီးအပိုင် ဖျက်သိမ်း၍ zombie state မကျန်ကြောင်း `test ! -d` ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "Disposable infrastructure သည် PR ပိတ်သည်နှင့် အလိုအလျောက် destroy ဖြစ်မှသာ cloud cost leakage နှင့် orphaned attack surface ကို တားဆီးနိုင်သည်။",
+        "evidence": "TEARDOWN_COMPLETE -> STEP2_EPHEMERAL_ENV_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.iac.reusable-workflow-call",
+    "command": "Author SHA-pinned reusable workflow_call IaC template, caller workflow without secrets: inherit, and verify Plan-Before-Apply digest",
+    "sectionRef": "CI.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.github/workflows/reusable-iac.yml` (`on: workflow_call`, `permissions: contents: read`, job `id-token: write`, 40-char SHA-pinned actions) နှင့် `.github/workflows/infra-prod.yml` (SHA-pinned caller) ကို ဖန်တီးသည်။",
+        "whyMy": "Pipeline-as-Code ကို reusable workflow ဖြင့် ဗဟိုမှ စံသတ်မှတ်ထားခြင်းဖြင့် repository များကြား Pipeline Drift နှင့် unpinned supply-chain injection ကို ကာကွယ်သည်။",
+        "evidence": "reusable-iac.yml + infra-prod.yml created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`scripts/plan_apply_handoff.py` ဖြင့် `infra/tfplan.json` နှင့် `infra/tfplan.sha256` ကို ထုတ်ပြီး `apply` မလုပ်မီ digest မပြောင်းလဲကြောင်း စစ်ဆေးကာ workflow ၂ ခုလုံးတွင် `secrets: inherit`/`write-all` မပါဘဲ 40-char SHA pin ဖြစ်ကြောင်း audit လုပ်သည်။",
+        "whyMy": "Plan-Before-Apply digest verification သည် PR review နှင့် production apply ကြား မမြင်လိုက်ရသော resource destruction ဝင်မလာစေရန် အာမခံသည်။",
+        "evidence": "APPLY_VERIFIED_PLAN & REUSABLE_WORKFLOW_AUDIT_PASS -> STEP3_WORKFLOW_CALL_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.iac.security-gate-negative",
+    "command": "Validate hardened main.tf, .gitignore & ephemeral runner-policy.json, then block 3 vulnerable negative test fixtures fail-closed",
+    "sectionRef": "CI.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Hardened `infra/main.tf` (encrypted S3 backend + `use_lockfile = true`, private 443 ingress, `encrypted = true`), `.gitignore` (`*.tfstate*`, `.terraform/`), နှင့် `infra/runner-policy.json` (`allows_public_repositories: false`, `ephemeral_single_job: true`) ကို ရေးသားသည်။",
+        "whyMy": "IaC state secret leaks, public SSH exposure နှင့် persistent self-hosted runner compromise တို့ကို default အဖြစ် ပိတ်ဆို့ရန်ဖြစ်သည်။",
+        "evidence": "main.tf + .gitignore + runner-policy.json created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Positive checks ၃ ခုလုံး `GATE_PASS` ဖြစ်ကြောင်း စစ်ဆေးပြီးနောက် vulnerable `bad.tf` (`0.0.0.0/0` SSH + `encrypted = false`), `bad-runner.json` (public persistent runner), နှင့် `bad-wf.yml` (`@main` + `secrets: inherit`) ၃ ခုလုံးကို `iac_security_gate.py` က non-zero exit ဖြင့် block လုပ်သည်။",
+        "whyMy": "Security gates များသည် real misconfigurations များကို fail-closed တကယ်တမ်း ငြင်းပယ်ကြောင်း negative verification tests ဖြင့် သက်သေပြရမည်။",
+        "evidence": "NEG_TEST_1/2/3_BLOCKED=1 -> STEP4_IAC_SECURITY_GATE_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.iac.inc1-step1-drift",
+    "command": "Fix non-idempotent >> append in provision.sh and silent exit 0 in drift_check.py to return exit 2 on manual drift",
+    "sectionRef": "CI.16",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`provision.sh` ကို `set -euo pipefail` နှင့် atomic temp-file `mv` အဖြစ် ပြင်ဆင်ပြီး ၂ ကြိမ် run ၍ `app.conf` သည် ၁ ကြောင်းတည်းနှင့် SHA-256 checksum (`H1 == H2`) တူညီကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "`>>` append bug ကို ဖယ်ရှားမှသာ unattended provisioning ကို ထပ်ခါတလဲလဲ run ချိန်တွင် duplicate config crash မဖြစ်မည်။",
+        "evidence": "provision.sh idempotent (H1 == H2, 1 line)"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`drift_check.py` ကို `live != desired` ဖြစ်လျှင် exit code `2` ပြန်အောင် ပြင်ဆင်ပြီး drifted `live-state.json` (port `22`, `debug-tool`) တွင် exit `2` ပြန်ကြောင်း verify လုပ်သည်။",
+        "whyMy": "`terraform plan -detailed-exitcode` ကဲ့သို့ exit code `2` ဖြင့် drift ကို fail-closed အချက်ပေးနိုင်မှသာ out-of-band console edits များကို ဖမ်းမိမည်။",
+        "evidence": "INC1_STEP1_IDEMPOTENT_AND_DRIFT_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.iac.inc1-step2-immutable",
+    "command": "Replace naive additive sync in reconcile.py with atomic immutable rebuild and verify drift_check.py returns exit 0",
+    "sectionRef": "CI.16",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`reconcile.py` ကို naive set union (`|`) အစား `desired-state.json` ဖြင့် `live-state.json` ကို atomically `os.replace` လုပ်သော immutable rebuild အဖြစ် ပြောင်းလဲ run သည်။",
+        "whyMy": "Manual tinkering မှ ကျန်ခဲ့သော orphaned `debug-tool` နှင့် port `22` ကို လုံးဝရှင်းထုတ်ရန်ဖြစ်သည်။",
+        "evidence": "IMMUTABLE_RECONCILE_DONE"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`drift_check.py` ကို ပြန် run ရာ `DRIFT_CLEAN` (exit `0`) ရရှိပြီး `live-state.json == desired-state.json` ဖြစ်ကြောင်း end-state verification အောင်မြင်သည်။",
+        "whyMy": "Desired state နှင့် live state 100% ကိုက်ညီသွားကြောင်း true end-state စစ်ဆေးခြင်းဖြစ်သည်။",
+        "evidence": "INC1_ALL_FAULTS_RESOLVED_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.iac.inc2-step1-tf-scan",
+    "command": "Harden infra/main.tf (private 443, encrypted EBS & S3 backend, least-priv IAM), update .gitignore for tfstate, and make iac_scan.sh fail-closed",
+    "sectionRef": "CI.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`infra/main.tf` မှ `0.0.0.0/0` SSH, `encrypted = false` နှင့် IAM `*` wildcard ကို ဖယ်ရှား၍ encrypted S3 remote backend (`use_lockfile = true`) ထည့်ပြီး `.gitignore` တွင် `*.tfstate*` နှင့် `.terraform/` ပိတ်ဆို့သည်။",
+        "whyMy": "Cloud network exposure, unencrypted disk storage, overbroad IAM နှင့် plaintext state Git leak ၄ ခုလုံးကို တစ်ပြိုင်နက် ကာကွယ်ရန်ဖြစ်သည်။",
+        "evidence": "infra/main.tf + .gitignore hardened"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`scripts/iac_scan.sh` မှ `|| true` ဖယ်ရှားကာ hardened `infra/main.tf` ကို `IAC_SCAN_PASS` ပေးပြီး `0.0.0.0/0` SSH negative fixture ကို non-zero exit ဖြင့် ပယ်ချကြောင်း verify လုပ်သည်။",
+        "whyMy": "Fail-open `|| true` ကို ဖယ်ရှားပြီး scanner gate သည် vulnerable PR များကို အမှန်တကယ် block လုပ်ကြောင်း သက်သေပြရန်ဖြစ်သည်။",
+        "evidence": "INC2_STEP1_IAC_HARDENED_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.iac.inc2-step2-runner-wf",
+    "command": "Lock down runner-policy.json to private ephemeral single-job runners and harden infra-prod.yml with 40-char SHA-pinned workflow_call",
+    "sectionRef": "CI.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`runner-policy.json` ကို `allows_public_repositories: false`, `ephemeral_single_job: true`, `ambient_host_iam_role: false`, explicit `allowed_repos` သို့ ပြင်ဆင်ပြီး `.github/workflows/infra-prod.yml` ကို `push: branches: [main]`, 40-char SHA-pinned `workflow_call`, နှင့် `id-token: write` သို့ ပြောင်းလဲသည်။",
+        "whyMy": "Public repository fork PR မှ persistent self-hosted runner takeover, mutable `@main` injection နှင့် `secrets: inherit` leakage ကို အပြီးသတ် ပိတ်ဆို့ရန်ဖြစ်သည်။",
+        "evidence": "runner-policy.json + infra-prod.yml hardened"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`verifyCommand` ဖြင့် runner policy fields ၄ ခုလုံးနှင့် workflow SHA pinning, least-privilege permissions, NO `secrets: inherit`, NO `write-all`, NO `runs-on: self-hosted` ကို end-state စစ်ဆေးအတည်ပြုသည်။",
+        "whyMy": "SEV-1 security audit findings အားလုံး 100% ဖြေရှင်းပြီးကြောင်း အတည်ပြုရန်ဖြစ်သည်။",
+        "evidence": "INC2_ALL_SECURITY_FAULTS_FIXED_OK"
+      }
+    ]
+  }
+]

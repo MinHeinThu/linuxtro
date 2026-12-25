@@ -1,0 +1,381 @@
+[
+  {
+    "id": "LC.16A",
+    "titleMy": "Part 1 (Hands-On Build): Declarative Drift Detection vs Immutable Rebuild, Ephemeral PR Preview, SHA-Pinned Reusable `workflow_call` & IaC/Runner Security Gate",
+    "kind": "guided-build",
+    "scenarioMy": "Platform Engineering အဖွဲ့အတွက် End-to-End Infrastructure As Code & Pipeline-as-Code စနစ်တစ်ခုကို `/var/tmp/lt_cicd_m16_build` တွင် သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Declarative `desired-infra.json`, `terraform plan -detailed-exitcode` ပုံစံ Drift Detector (`exit 0` clean / `exit 2` drift) နှင့် Naive Config Sync vs Immutable Rebuild နှိုင်းယှဉ်စမ်းသပ်ခြင်း၊ (2) Loopback `127.0.0.1:18161` ပေါ်တွင် Ephemeral Per-PR Preview Environment provision → idempotent re-run → `curl -sf` smoke check → clean automatic teardown တည်ဆောက်ခြင်း၊ (3) SHA-Pinned Reusable GitHub Actions IaC Workflow (`on: workflow_call`), Caller Workflow နှင့် Plan-Before-Apply SHA-256 Artifact Handoff တည်ဆောက်ခြင်း၊ နှင့် (4) Fail-Closed IaC Static Security Scanner (`trivy config`/`checkov` rules) + Ephemeral Self-Hosted Runner Policy Gate ကို negative security tests ၃ ခုဖြင့် အတည်ပြုခြင်း။",
+    "sectionRefs": [
+      "CI.16"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.16A.1",
+        "titleMy": "Step 1: Declarative Infra Definition, Drift Detector (`exit 2`) နှင့် Immutable Rebuild Reconciler တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m16_build && mkdir -p /var/tmp/lt_cicd_m16_build/scripts /var/tmp/lt_cicd_m16_build/infra /var/tmp/lt_cicd_m16_build/.github/workflows",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_build\ncat <<'JSON' > infra/desired-infra.json\n{\n  \"os_image\": \"rockylinux-9.5-20260401\",\n  \"packages\": [\"nginx-1.26.3\", \"openssl-3.2.2\", \"python3-3.12.9\"],\n  \"open_ports\": [443],\n  \"manual_ssh_write\": false\n}\nJSON\ncat <<'JSON' > infra/live-state.json\n{\n  \"os_image\": \"rockylinux-9.5-20260401\",\n  \"packages\": [\"nginx-1.26.3\", \"openssl-3.2.2\", \"python3-3.12.9\", \"legacy-telnetd\", \"debug-shell\"],\n  \"open_ports\": [443, 2222],\n  \"manual_ssh_write\": true\n}\nJSON\ncat <<'PY' > scripts/infra_reconcile.py\nimport copy, json, os, sys\n\ndef load_json(path: str) -> dict:\n    with open(path) as f:\n        return json.load(f)\n\ndef atomic_write(path: str, data: dict) -> None:\n    tmp = f\"{path}.tmp\"\n    with open(tmp, \"w\") as f:\n        json.dump(data, f, indent=2, sort_keys=True)\n    os.replace(tmp, path)\n\nmode = sys.argv[1]\ndesired = load_json(\"infra/desired-infra.json\")\nlive = load_json(\"infra/live-state.json\")\n\nif mode == \"drift-check\":\n    if live != desired:\n        extra_pkgs = sorted(set(live.get(\"packages\", [])) - set(desired[\"packages\"]))\n        extra_ports = sorted(set(live.get(\"open_ports\", [])) - set(desired[\"open_ports\"]))\n        print(f\"DRIFT_DETECTED extra_pkgs={extra_pkgs} extra_ports={extra_ports} manual_ssh={live.get('manual_ssh_write')}\")\n        sys.exit(2)\n    print(\"DRIFT_CLEAN state=converged\")\n    sys.exit(0)\nelif mode == \"naive-sync\":\n    # Additive config sync misses deletions (orphans remain!)\n    merged = copy.deepcopy(live)\n    merged[\"packages\"] = sorted(set(live[\"packages\"]) | set(desired[\"packages\"]))\n    merged[\"open_ports\"] = sorted(set(live[\"open_ports\"]) | set(desired[\"open_ports\"]))\n    leftovers = sorted(set(merged[\"packages\"]) - set(desired[\"packages\"]))\n    print(f\"NAIVE_SYNC_ORPHANS={leftovers}\")\nelif mode == \"immutable-rebuild\":\n    atomic_write(\"infra/live-state.json\", copy.deepcopy(desired))\n    print(\"IMMUTABLE_REBUILD_OK converged=true\")\nelse:\n    sys.exit(f\"Unknown mode: {mode}\")\nPY\npython3 scripts/infra_reconcile.py drift-check || RC=$?\ntest \"${RC:-0}\" -eq 2\npython3 scripts/infra_reconcile.py naive-sync | grep -q \"legacy-telnetd\"\npython3 scripts/infra_reconcile.py immutable-rebuild\npython3 scripts/infra_reconcile.py drift-check\necho \"STEP1_IMMUTABLE_DRIFT_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`infra_reconcile.py drift-check` သည် manual console drift တွေ့သောအခါ exit code `2` ပြန်ပြီး၊ `naive-sync` က orphaned `legacy-telnetd` ချန်ထားကြောင်း ပြသကာ `immutable-rebuild` လုပ်ပြီးမှ `DRIFT_CLEAN` (exit `0`) နှင့် `STEP1_IMMUTABLE_DRIFT_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DRIFT_DETECTED",
+            "hintMy": "drift-check သည် live-state.json နှင့် desired-infra.json ကွဲလွဲချိန်တွင် DRIFT_DETECTED နှင့် exit 2 ပြန်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "IMMUTABLE_REBUILD_OK converged=true",
+            "hintMy": "immutable-rebuild သည် desired-infra.json အတိုင်း live-state.json ကို atomically overwrite လုပ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "DRIFT_CLEAN state=converged",
+            "hintMy": "Immutable rebuild ပြီးနောက် drift-check ပြန် run လျှင် DRIFT_CLEAN (exit 0) ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_IMMUTABLE_DRIFT_OK",
+            "hintMy": "Step 1 command အပြည့်အစုံကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DRIFT_DETECTED;contains:IMMUTABLE_REBUILD_OK converged=true;contains:DRIFT_CLEAN state=converged;contains:STEP1_IMMUTABLE_DRIFT_OK",
+          "failHintMy": "drift-check က drift တွေ့လျှင် exit 2 ပြန်ပြီး immutable-rebuild ပြီးမှ exit 0 (DRIFT_CLEAN) ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Manual snowflake drift ကို exit code 2 ဖြင့် ဖမ်းမိပြီး naive sync ၏ deletion ပြဿနာကို Immutable Rebuild ဖြင့် အပြည့်အဝ overwrite လုပ်နိုင်ကြောင်း သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.iac.drift-immutable",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m16_build` ရှိ `infra/desired-infra.json`, `infra/live-state.json`, နှင့် `scripts/infra_reconcile.py` ကို Step 2 (Ephemeral Per-PR Preview Environment & Automatic Teardown) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 IaC drift/immutable sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.16A.2",
+        "titleMy": "Step 2: Ephemeral Per-PR Preview Environment (`127.0.0.1:18161`) Idempotent Provisioner, Smoke Check & Teardown တည်ဆောက်ပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_build\ncat <<'PY' > scripts/ephemeral_server.py\nimport http.server, json, os\n\nENV_ID = os.environ[\"EPHEMERAL_ENV_ID\"]\nPORT = int(os.environ.get(\"BIND_PORT\", \"18161\"))\n\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        if self.path == \"/health\":\n            body = json.dumps({\"status\": \"ok\", \"env_id\": ENV_ID, \"immutable\": True}).encode()\n            self.send_response(200)\n            self.send_header(\"Content-Type\", \"application/json\")\n            self.send_header(\"X-Ephemeral-Env\", ENV_ID)\n            self.send_header(\"Content-Length\", str(len(body)))\n            self.end_headers()\n            self.wfile.write(body)\n        else:\n            self.send_response(404)\n            self.end_headers()\n    def log_message(self, *args):\n        pass\n\nhttp.server.HTTPServer((\"127.0.0.1\", PORT), Handler).serve_forever()\nPY\ncat <<'SH' > scripts/provision_ephemeral.sh\n#!/usr/bin/env bash\nset -euo pipefail\nPR_ID=\"${1:?Usage: provision_ephemeral.sh <pr-id> [port]}\"\nPORT=\"${2:-18161}\"\nENV_DIR=\"/var/tmp/lt_cicd_m16_build/envs/ephemeral-${PR_ID}\"\nmkdir -p \"$ENV_DIR\"\n# Idempotent atomic manifest write (never appends)\ncat <<JSON > \"${ENV_DIR}/env-manifest.json.tmp\"\n{\n  \"env_id\": \"ephemeral-${PR_ID}\",\n  \"immutable\": true,\n  \"bind_addr\": \"127.0.0.1:${PORT}\",\n  \"ttl_minutes\": 60\n}\nJSON\nmv \"${ENV_DIR}/env-manifest.json.tmp\" \"${ENV_DIR}/env-manifest.json\"\necho \"PROVISIONED env=ephemeral-${PR_ID} dir=${ENV_DIR}\"\nSH\ncat <<'SH' > scripts/teardown_ephemeral.sh\n#!/usr/bin/env bash\nset -euo pipefail\nPR_ID=\"${1:?Usage: teardown_ephemeral.sh <pr-id>}\"\nENV_DIR=\"/var/tmp/lt_cicd_m16_build/envs/ephemeral-${PR_ID}\"\nrm -rf \"$ENV_DIR\"\ntest ! -d \"$ENV_DIR\"\necho \"TEARDOWN_COMPLETE env=ephemeral-${PR_ID}\"\nSH\nchmod +x scripts/provision_ephemeral.sh scripts/teardown_ephemeral.sh\n./scripts/provision_ephemeral.sh pr-160 18161\nH1=$(sha256sum /var/tmp/lt_cicd_m16_build/envs/ephemeral-pr-160/env-manifest.json | awk '{print $1}')\n./scripts/provision_ephemeral.sh pr-160 18161\nH2=$(sha256sum /var/tmp/lt_cicd_m16_build/envs/ephemeral-pr-160/env-manifest.json | awk '{print $1}')\ntest \"$H1\" = \"$H2\" && echo \"IDEMPOTENT_MANIFEST_OK sha256=${H1:0:16}\"\nEPHEMERAL_ENV_ID=\"ephemeral-pr-160\" BIND_PORT=18161 python3 scripts/ephemeral_server.py &\nSRV_PID=$!\ntrap 'kill \"$SRV_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\nRESP=$(curl -sf --max-time 5 -i http://127.0.0.1:18161/health)\necho \"$RESP\" | grep -qi \"X-Ephemeral-Env: ephemeral-pr-160\"\necho \"$RESP\" | grep -q '\"immutable\": true'\nkill \"$SRV_PID\" 2>/dev/null || true\nwait \"$SRV_PID\" 2>/dev/null || true\n./scripts/teardown_ephemeral.sh pr-160\necho \"STEP2_EPHEMERAL_ENV_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`provision_ephemeral.sh pr-160` ကို ၂ ကြိမ် run လျှင် manifest checksum တူညီ (idempotent) ပြီး `127.0.0.1:18161/health` fail-closed `curl -sf` smoke check အောင်မြင်ကာ `teardown_ephemeral.sh` ဖြင့် clean dispose ဖြစ်ပြီး `STEP2_EPHEMERAL_ENV_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "IDEMPOTENT_MANIFEST_OK",
+            "hintMy": "provision_ephemeral.sh ကို ၂ ကြိမ် run လျှင် env-manifest.json ၏ SHA-256 checksum တူညီရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "TEARDOWN_COMPLETE env=ephemeral-pr-160",
+            "hintMy": "teardown_ephemeral.sh သည် ephemeral-pr-160 directory ကို အပြီးအပိုင် ဖျက်သိမ်းရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP2_EPHEMERAL_ENV_OK",
+            "hintMy": "Provision -> Idempotency -> Smoke Check -> Teardown အားလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:IDEMPOTENT_MANIFEST_OK;contains:TEARDOWN_COMPLETE env=ephemeral-pr-160;contains:STEP2_EPHEMERAL_ENV_OK",
+          "failHintMy": "Atomic manifest write (idempotent), loopback 127.0.0.1:18161 curl -sf smoke check, နှင့် clean teardown script ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Ephemeral per-PR environment ကို idempotent, unattended script ဖြင့် spin-up, smoke-test နှင့် clean disposal လုပ်နိုင်ကြောင်း အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.iac.ephemeral-preview",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m16_build` ရှိ scripts နှင့် `infra/` artifacts များကို Step 3 (SHA-Pinned Reusable `workflow_call` & Plan-Before-Apply Handoff) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 + curl loopback sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.16A.3",
+        "titleMy": "Step 3: SHA-Pinned Reusable IaC Workflow (`workflow_call`) နှင့် Plan-Before-Apply Digest Handoff တည်ဆောက်ပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_build\ncat <<'YAML' > .github/workflows/reusable-iac.yml\nname: Reusable Hardened IaC Pipeline\non:\n  workflow_call:\n    inputs:\n      working_directory:\n        required: true\n        type: string\n      environment_name:\n        required: true\n        type: string\n      mode:\n        required: true\n        type: string\n      aws_role_arn:\n        required: true\n        type: string\npermissions:\n  contents: read\njobs:\n  iac:\n    runs-on: ubuntu-24.04\n    environment: ${{ inputs.environment_name }}\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd\n        with:\n          terraform_version: \"1.10.5\"\n      - uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d4db1c3492c\n        with:\n          role-to-assume: ${{ inputs.aws_role_arn }}\n          role-session-duration: 900\n          aws-region: ap-southeast-1\n      - name: Format, Validate & Fail-Closed Trivy IaC Scan\n        working-directory: ${{ inputs.working_directory }}\n        run: |\n          set -euo pipefail\n          terraform fmt -check -recursive\n          terraform init -backend=false\n          terraform validate\n          trivy config --severity HIGH,CRITICAL --exit-code 1 .\nYAML\ncat <<'YAML' > .github/workflows/infra-prod.yml\nname: Production Infrastructure\non:\n  push:\n    branches: [main]\n    paths: [\"infra/**\"]\npermissions:\n  contents: read\njobs:\n  apply-prod:\n    uses: acme/platform-workflows/.github/workflows/reusable-iac.yml@9c2d4f8a1e7b6053c84a2f1d9b7e3a5c6d8f0123\n    permissions:\n      contents: read\n      id-token: write\n    with:\n      working_directory: infra/prod\n      environment_name: production\n      mode: apply\n      aws_role_arn: arn:aws:iam::123456789012:role/github-iac-prod-apply\nYAML\ncat <<'PY' > scripts/plan_apply_handoff.py\nimport hashlib, json, sys\n\naction = sys.argv[1]\nif action == \"plan\":\n    plan = {\n        \"commit_sha\": \"9c2d4f8a1e7b6053c84a2f1d9b7e3a5c6d8f0123\",\n        \"changes\": [{\"resource\": \"aws_s3_bucket.assets\", \"op\": \"create\", \"encrypted\": True}],\n    }\n    raw = json.dumps(plan, sort_keys=True).encode()\n    open(\"infra/tfplan.json\", \"wb\").write(raw)\n    digest = hashlib.sha256(raw).hexdigest()\n    open(\"infra/tfplan.sha256\", \"w\").write(digest + \"\\n\")\n    print(f\"PLAN_SAVED sha256={digest[:16]}\")\nelif action == \"apply\":\n    expected = open(\"infra/tfplan.sha256\").read().strip()\n    actual = hashlib.sha256(open(\"infra/tfplan.json\", \"rb\").read()).hexdigest()\n    if actual != expected:\n        print(\"BLOCKED: plan artifact tampered between review and apply!\")\n        sys.exit(1)\n    print(f\"APPLY_VERIFIED_PLAN sha256={actual[:16]}\")\nPY\npython3 scripts/plan_apply_handoff.py plan\npython3 scripts/plan_apply_handoff.py apply\npython3 - <<'PY'\nimport re\nfor path in [\".github/workflows/reusable-iac.yml\", \".github/workflows/infra-prod.yml\"]:\n    txt = open(path).read()\n    assert \"secrets: inherit\" not in txt, f\"secrets: inherit forbidden in {path}\"\n    assert \"write-all\" not in txt, f\"write-all forbidden in {path}\"\n    uses = [l.strip() for l in txt.splitlines() if \"uses:\" in l]\n    assert len(uses) >= 1 and all(re.search(r\"@[0-9a-f]{40}$\", l) for l in uses), f\"unpinned uses in {path}: {uses}\"\nprint(\"REUSABLE_WORKFLOW_AUDIT_PASS\")\nPY\necho \"STEP3_WORKFLOW_CALL_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Reusable `reusable-iac.yml` နှင့် caller `infra-prod.yml` နှစ်ခုလုံးတွင် `uses:` တိုင်း 40-char SHA pin ဖြစ်ပြီး `secrets: inherit` မပါဘဲ Plan-Before-Apply SHA-256 verification အောင်မြင်၍ `STEP3_WORKFLOW_CALL_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "APPLY_VERIFIED_PLAN sha256=",
+            "hintMy": "Saved plan artifact digest ကို apply မလုပ်မီ verify လုပ်နိုင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "REUSABLE_WORKFLOW_AUDIT_PASS",
+            "hintMy": "Workflow ၂ ခုလုံး 40-char SHA pinned ဖြစ်ပြီး secrets: inherit မပါရ။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP3_WORKFLOW_CALL_OK",
+            "hintMy": "Step 3 command အပြည့်အစုံ run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:APPLY_VERIFIED_PLAN sha256=;contains:REUSABLE_WORKFLOW_AUDIT_PASS;contains:STEP3_WORKFLOW_CALL_OK",
+          "failHintMy": "reusable-iac.yml နှင့် infra-prod.yml တွင် 40-char commit SHA pinning, least-privilege permissions, နှင့် plan digest verification ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — SHA-Pinned Reusable Workflow (workflow_call) နှင့် tamper-evident Plan-Before-Apply artifact handoff တည်ဆောက်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.iac.reusable-workflow-call",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m16_build` ရှိ reusable workflows နှင့် `infra/` files များကို Step 4 (Fail-Closed IaC Static Security Gate & Ephemeral Runner Isolation Negative Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 workflow_call & plan digest sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.16A.4",
+        "titleMy": "Step 4 (Security Hardening): Fail-Closed IaC Static Scanner + Ephemeral Self-Hosted Runner Policy နှင့် Negative Tests ၃ ခု အတည်ပြုပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_build\ncat <<'TF' > infra/main.tf\nterraform {\n  backend \"s3\" {\n    bucket       = \"acme-iac-prod-state\"\n    key          = \"prod/network.tfstate\"\n    region       = \"ap-southeast-1\"\n    encrypt      = true\n    use_lockfile = true\n  }\n}\n\nresource \"aws_security_group\" \"app\" {\n  name = \"app-sg\"\n  ingress {\n    from_port   = 443\n    to_port     = 443\n    protocol    = \"tcp\"\n    cidr_blocks = [\"10.20.0.0/16\"]\n  }\n}\n\nresource \"aws_ebs_volume\" \"data\" {\n  availability_zone = \"ap-southeast-1a\"\n  size              = 50\n  encrypted         = true\n}\nTF\ncat <<'IGN' > .gitignore\n*.tfstate\n*.tfstate.*\n.terraform/\n*.tfvars\nIGN\ncat <<'JSON' > infra/runner-policy.json\n{\n  \"runner_group\": \"private-vpc-iac-ephemeral\",\n  \"allows_public_repositories\": false,\n  \"ephemeral_single_job\": true,\n  \"ambient_host_iam_role\": false,\n  \"allowed_repos\": [\"acme/infra-prod\"]\n}\nJSON\ncat <<'PY' > scripts/iac_security_gate.py\nimport json, re, sys\n\nmode = sys.argv[1]\npath = sys.argv[2]\nerrs = []\n\nif mode == \"tf\":\n    txt = open(path).read()\n    if re.search(r\"from_port\\s*=\\s*22\\b\", txt) and \"0.0.0.0/0\" in txt:\n        errs.append(\"AVD-AWS-0107: SSH port 22 exposed to 0.0.0.0/0\")\n    if re.search(r\"encrypted\\s*=\\s*false\", txt):\n        errs.append(\"AVD-AWS-0026: unencrypted storage volume\")\n    if re.search(r'Action\\s*=\\s*\"\\*\"', txt):\n        errs.append(\"AVD-AWS-0057: wildcard IAM Action *\")\n    if 'backend \"s3\"' in txt and \"encrypt\" not in txt:\n        errs.append(\"STATE-001: remote state backend missing encrypt = true\")\nelif mode == \"runner\":\n    p = json.load(open(path))\n    if p.get(\"allows_public_repositories\") is not False:\n        errs.append(\"RUNNER-001: public repositories MUST NOT attach self-hosted runners\")\n    if p.get(\"ephemeral_single_job\") is not True:\n        errs.append(\"RUNNER-002: self-hosted runners must be ephemeral single-job\")\n    if p.get(\"ambient_host_iam_role\") is not False:\n        errs.append(\"RUNNER-003: ambient host IAM role forbidden on runner\")\n    if \"*\" in p.get(\"allowed_repos\", []):\n        errs.append(\"RUNNER-004: wildcard repo allowlist forbidden\")\nelif mode == \"workflow\":\n    txt = open(path).read()\n    if \"secrets: inherit\" in txt:\n        errs.append(\"WF-001: secrets: inherit over-shares repository secrets\")\n    if \"write-all\" in txt:\n        errs.append(\"WF-002: permissions: write-all forbidden\")\n    for line in txt.splitlines():\n        if \"uses:\" in line and not re.search(r\"@[0-9a-f]{40}\\s*$\", line.strip()):\n            errs.append(f\"WF-003: unpinned mutable ref -> {line.strip()}\")\n\nif errs:\n    for e in errs:\n        print(\"BLOCKED:\", e)\n    sys.exit(1)\nprint(f\"GATE_PASS mode={mode} target={path}\")\nPY\n# Positive security checks (must PASS)\npython3 scripts/iac_security_gate.py tf infra/main.tf\npython3 scripts/iac_security_gate.py runner infra/runner-policy.json\npython3 scripts/iac_security_gate.py workflow .github/workflows/infra-prod.yml\ngrep -q '\\*\\.tfstate' .gitignore\n# Negative test 1: vulnerable 0.0.0.0/0 SSH + unencrypted EBS\ncat <<'TF' > /var/tmp/lt_cicd_m16_build/bad.tf\nresource \"aws_security_group\" \"bad\" { ingress { from_port = 22 cidr_blocks = [\"0.0.0.0/0\"] } }\nresource \"aws_ebs_volume\" \"bad\" { encrypted = false }\nTF\n! python3 scripts/iac_security_gate.py tf /var/tmp/lt_cicd_m16_build/bad.tf >/dev/null && echo \"NEG_TEST_1_BAD_TF_BLOCKED=1\"\n# Negative test 2: public-repo persistent self-hosted runner\ncat <<'JSON' > /var/tmp/lt_cicd_m16_build/bad-runner.json\n{\"allows_public_repositories\": true, \"ephemeral_single_job\": false, \"ambient_host_iam_role\": true, \"allowed_repos\": [\"*\"]}\nJSON\n! python3 scripts/iac_security_gate.py runner /var/tmp/lt_cicd_m16_build/bad-runner.json >/dev/null && echo \"NEG_TEST_2_PUBLIC_RUNNER_BLOCKED=1\"\n# Negative test 3: unpinned @main workflow_call + secrets: inherit\ncat <<'YAML' > /var/tmp/lt_cicd_m16_build/bad-wf.yml\njobs:\n  call:\n    uses: acme/ci/.github/workflows/iac.yml@main\n    secrets: inherit\nYAML\n! python3 scripts/iac_security_gate.py workflow /var/tmp/lt_cicd_m16_build/bad-wf.yml >/dev/null && echo \"NEG_TEST_3_UNPINNED_WF_BLOCKED=1\"\necho \"STEP4_IAC_SECURITY_GATE_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Hardened `main.tf`, `runner-policy.json`, နှင့် `infra-prod.yml` အားလုံး `GATE_PASS` ဖြစ်ပြီး၊ vulnerable negative tests ၃ ခုလုံး (`NEG_TEST_1_BAD_TF_BLOCKED=1`, `NEG_TEST_2_PUBLIC_RUNNER_BLOCKED=1`, `NEG_TEST_3_UNPINNED_WF_BLOCKED=1`) fail-closed ပိတ်ဆို့ခံရကာ `STEP4_IAC_SECURITY_GATE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "GATE_PASS mode=tf target=infra/main.tf",
+            "hintMy": "Hardened infra/main.tf သည် static security gate ကို အောင်မြင်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_TEST_1_BAD_TF_BLOCKED=1",
+            "hintMy": "0.0.0.0/0 SSH နှင့် unencrypted EBS ပါသော bad.tf ကို fail-closed ပိတ်ဆို့ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_TEST_2_PUBLIC_RUNNER_BLOCKED=1",
+            "hintMy": "Public repo persistent self-hosted runner policy ကို fail-closed ပိတ်ဆို့ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_TEST_3_UNPINNED_WF_BLOCKED=1",
+            "hintMy": "Mutable @main + secrets: inherit workflow ကို fail-closed ပိတ်ဆို့ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_IAC_SECURITY_GATE_OK",
+            "hintMy": "Positive နှင့် negative tests အားလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:GATE_PASS mode=tf target=infra/main.tf;contains:NEG_TEST_1_BAD_TF_BLOCKED=1;contains:NEG_TEST_2_PUBLIC_RUNNER_BLOCKED=1;contains:NEG_TEST_3_UNPINNED_WF_BLOCKED=1;contains:STEP4_IAC_SECURITY_GATE_OK",
+          "failHintMy": "Positive checks ၃ ခု နှင့် negative fail-closed tests ၃ ခုလုံး အောင်မြင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Fail-Closed IaC Static Security Gate, State Hygiene (.gitignore) နှင့် Ephemeral Self-Hosted Runner Isolation Policy ကို negative tests ၃ ခုဖြင့် အပြီးသတ် အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.iac.security-gate-negative",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m16_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 IaC/runner security sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.16B",
+    "titleMy": "Part 2 (Incident Ticket #1 — Production Outage): Snowflake Drift, Non-Idempotent Provisioning & Naive Sync Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2 Production Drift Outage): Staging မှ Production သို့ automated infrastructure update run လိုက်ချိန်တွင် service crash ဖြစ်သွားခဲ့သည် — `/var/tmp/lt_cicd_m16_inc1` တွင် root cause ၃ ခု တွေ့ရှိထားသည် — (1) `provision.sh` သည် `set -euo pipefail` မပါဘဲ `>>` append သုံးထားသဖြင့် ၂ ကြိမ် run သည်နှင့် `app.conf` ထဲတွင် duplicate server directives ဖြစ်ပြီး Nginx crash ဖြစ်ခြင်း (non-idempotent)၊ (2) `drift_check.py` သည် `live-state.json` ထဲတွင် manual SSH ဖြင့် ခိုးဖွင့်သွားသော port `22` နှင့် `debug-tool` ရှိနေသော်လည်း အမြဲ exit `0` (`NO_DRIFT`) ပြန်နေခြင်း (`terraform plan -detailed-exitcode` ပုံစံ exit `2` ပြန်ရမည်)၊ (3) `reconcile.py` သည် naive additive sync လုပ်နေ၍ manual console drift နှင့် orphaned packages များကို မဖျက်နိုင်ခြင်း။ အဆင့် ၂ ဆင့်ဖြင့် ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်၍ true end-state ကို အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.16"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.16B.1",
+        "titleMy": "Incident #1 Step 1: Non-Idempotent `provision.sh` နှင့် Silent `drift_check.py` (Exit Code `2` on Drift) ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m16_inc1 && mkdir -p /var/tmp/lt_cicd_m16_inc1 && cd /var/tmp/lt_cicd_m16_inc1 && cat <<'JSON' > desired-state.json\n{\n  \"packages\": [\"nginx-1.26.3\", \"openssl-3.2.2\"],\n  \"open_ports\": [443],\n  \"manual_ssh_write\": false\n}\nJSON\ncat <<'JSON' > live-state.json\n{\n  \"packages\": [\"nginx-1.26.3\", \"openssl-3.2.2\", \"debug-tool\"],\n  \"open_ports\": [443, 22],\n  \"manual_ssh_write\": true\n}\nJSON\ncat <<'SH' > provision.sh\n#!/usr/bin/env bash\n# FAULT 1: missing set -euo pipefail and appends with >> (non-idempotent!)\necho \"server { listen 127.0.0.1:8443; server_tokens off; }\" >> app.conf\nSH\nchmod +x provision.sh\ncat <<'PY' > drift_check.py\nimport sys\n# FAULT 2: silently ignores live-state drift and always exits 0!\nprint(\"NO_DRIFT\")\nsys.exit(0)\nPY\ncat <<'PY' > reconcile.py\nimport json\n# FAULT 3: naive additive sync keeps manual drift orphans!\ndesired = json.load(open(\"desired-state.json\"))\nlive = json.load(open(\"live-state.json\"))\nlive[\"packages\"] = sorted(set(live[\"packages\"]) | set(desired[\"packages\"]))\nlive[\"open_ports\"] = sorted(set(live[\"open_ports\"]) | set(desired[\"open_ports\"]))\njson.dump(live, open(\"live-state.json\", \"w\"), indent=2)\nprint(\"NAIVE_SYNC_DONE\")\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_inc1\ncat <<'SH' > provision.sh\n#!/usr/bin/env bash\nset -euo pipefail\ncat <<'CONF' > app.conf.tmp\nserver { listen 127.0.0.1:8443; server_tokens off; }\nCONF\nmv app.conf.tmp app.conf\nSH\nchmod +x provision.sh\ncat <<'PY' > drift_check.py\nimport json, sys\n\ndesired = json.load(open(\"desired-state.json\"))\nlive = json.load(open(\"live-state.json\"))\nif live != desired:\n    print(\"DRIFT_DETECTED\")\n    sys.exit(2)\nprint(\"DRIFT_CLEAN\")\nsys.exit(0)\nPY\nrm -f app.conf\n./provision.sh\nH1=$(sha256sum app.conf | awk '{print $1}')\n./provision.sh\nH2=$(sha256sum app.conf | awk '{print $1}')\ntest \"$H1\" = \"$H2\"\ntest \"$(wc -l < app.conf | tr -d ' ')\" -eq 1\npython3 drift_check.py || RC=$?\ntest \"${RC:-0}\" -eq 2\necho \"INC1_STEP1_IDEMPOTENT_AND_DRIFT_OK\"",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_inc1\nrm -f app.conf\n./provision.sh\nH1=$(sha256sum app.conf | awk '{print $1}')\n./provision.sh\nH2=$(sha256sum app.conf | awk '{print $1}')\ntest \"$H1\" = \"$H2\"\ntest \"$(wc -l < app.conf | tr -d ' ')\" -eq 1\ngrep -q 'set -euo pipefail' provision.sh\npython3 drift_check.py || RC=$?\ntest \"${RC:-0}\" -eq 2\necho \"INC1_STEP1_IDEMPOTENT_AND_DRIFT_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`provision.sh` ကို ၂ ကြိမ် run လျှင် `app.conf` သည် ၁ ကြောင်းတည်းနှင့် checksum တူညီပြီး `drift_check.py` က drifted `live-state.json` တွင် exit code `2` ပြန်မှ `INC1_STEP1_IDEMPOTENT_AND_DRIFT_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_STEP1_IDEMPOTENT_AND_DRIFT_OK",
+            "hintMy": "provision.sh ကို idempotent atomic write ပြောင်းပြီး drift_check.py ကို drift တွေ့လျှင် exit 2 ပြန်အောင် ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_STEP1_IDEMPOTENT_AND_DRIFT_OK",
+          "failHintMy": "provision.sh တွင် set -euo pipefail နှင့် atomic temp-file mv သုံးပါ၊ drift_check.py တွင် live != desired ဖြစ်လျှင် sys.exit(2) ပြန်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Fault 1 (idempotent provisioning) နှင့် Fault 2 (exit code 2 drift detection) ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.iac.inc1-step1-drift",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m16_inc1` ရှိ fixed `provision.sh`, `drift_check.py`, နှင့် drifted `live-state.json` ကို Step 2 (Immutable Rebuild Reconciler Fix) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 drift/idempotency incident sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.16B.2",
+        "titleMy": "Incident #1 Step 2: Naive `reconcile.py` ကို Immutable Rebuild ပြောင်းလဲပြီး End-State Convergence အတည်ပြုပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_inc1\ncat <<'PY' > reconcile.py\nimport copy, json, os\n\ndesired = json.load(open(\"desired-state.json\"))\nwith open(\"live-state.json.tmp\", \"w\") as f:\n    json.dump(copy.deepcopy(desired), f, indent=2, sort_keys=True)\nos.replace(\"live-state.json.tmp\", \"live-state.json\")\nprint(\"IMMUTABLE_RECONCILE_DONE\")\nPY\npython3 reconcile.py\npython3 drift_check.py | grep -q \"DRIFT_CLEAN\"\npython3 -c 'import json; l=json.load(open(\"live-state.json\")); assert \"debug-tool\" not in l[\"packages\"] and 22 not in l[\"open_ports\"] and l[\"manual_ssh_write\"] is False'\necho \"INC1_ALL_FAULTS_RESOLVED_OK\"",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_inc1\npython3 reconcile.py\npython3 drift_check.py | grep -q \"DRIFT_CLEAN\"\npython3 -c 'import json; d=json.load(open(\"desired-state.json\")); l=json.load(open(\"live-state.json\")); assert l == d and \"debug-tool\" not in l[\"packages\"] and 22 not in l[\"open_ports\"] and l[\"manual_ssh_write\"] is False'\necho \"INC1_ALL_FAULTS_RESOLVED_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`reconcile.py` ကို immutable rebuild အဖြစ် ပြင်ပြီး run လိုက်သောအခါ `debug-tool`, port `22`, နှင့် `manual_ssh_write: true` အားလုံး ပျောက်သွားပြီး `drift_check.py` က `DRIFT_CLEAN` (exit `0`) ပြန်ကာ `INC1_ALL_FAULTS_RESOLVED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_ALL_FAULTS_RESOLVED_OK",
+            "hintMy": "reconcile.py သည် desired-state.json အတိုင်း live-state.json ကို atomically overwrite လုပ်ပြီး drift_check.py ကို exit 0 ဖြစ်စေရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_ALL_FAULTS_RESOLVED_OK",
+          "failHintMy": "reconcile.py တွင် naive union (|) အစား desired-state.json ကို atomic os.replace ဖြင့် overwrite လုပ်၍ drift_check.py ကို exit 0 ပြန်စေပါ။",
+          "passTraceMy": "Gate pass — Incident #1 အပြည့်အစုံ ဖြေရှင်းပြီးပြီ။ Idempotent provisioning, exit-2 drift detection နှင့် immutable rebuild ၃ ခုလုံး true end-state အောင်မြင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.iac.inc1-step2-immutable",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m16_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 immutable reconcile incident sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.16C",
+    "titleMy": "Part 2 (Incident Ticket #2 — SEV-1 Security Audit): Public-Repo Self-Hosted Runner, Vulnerable IaC (`0.0.0.0/0` SSH / Plaintext State) & Unpinned `workflow_call` Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Cloud & CI/CD Security Audit): Infrastructure repository sandbox `/var/tmp/lt_cicd_m16_inc2` တွင် critical findings ၃ ခု တွေ့ရှိ၍ production deploy ကို ချက်ချင်း ရပ်တန့်ထားသည် — (1) `infra/main.tf` သည် SSH port `22` ကို `0.0.0.0/0` ဖွင့်ထားခြင်း၊ `encrypted = false` ဖြစ်နေခြင်း၊ IAM `Action = \"*\"` သုံးထားခြင်း၊ `.gitignore` တွင် `*.tfstate*` မပိတ်ထားခြင်းနှင့် `scripts/iac_scan.sh` တွင် `|| true` ပါ၍ fail-open ဖြစ်နေခြင်း၊ (2) `runner-policy.json` သည် `allows_public_repositories: true`, `ephemeral_single_job: false`, `ambient_host_iam_role: true`, နှင့် `allowed_repos: [\"*\"]` ဖြစ်နေခြင်း၊ (3) `.github/workflows/infra-prod.yml` သည် public repo workflow တွင် `runs-on: self-hosted`, `permissions: write-all`, unpinned `@main` reusable workflow, နှင့် `secrets: inherit` သုံးနေခြင်း။ အဆင့် ၂ ဆင့်ဖြင့် security findings ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.16"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.16C.1",
+        "titleMy": "Incident #2 Step 1: Vulnerable `infra/main.tf`, `.gitignore` State Hygiene နှင့် Fail-Open `scripts/iac_scan.sh` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m16_inc2 && mkdir -p /var/tmp/lt_cicd_m16_inc2/infra /var/tmp/lt_cicd_m16_inc2/scripts /var/tmp/lt_cicd_m16_inc2/.github/workflows && cd /var/tmp/lt_cicd_m16_inc2 && cat <<'TF' > infra/main.tf\n# FAULT 1: public SSH 0.0.0.0/0, unencrypted EBS, wildcard IAM *, no encrypted backend\nresource \"aws_security_group\" \"web\" {\n  name = \"web-sg\"\n  ingress {\n    from_port   = 22\n    to_port     = 22\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\nresource \"aws_ebs_volume\" \"db\" {\n  availability_zone = \"ap-southeast-1a\"\n  size              = 100\n  encrypted         = false\n}\nresource \"aws_iam_policy\" \"deployer\" {\n  name   = \"overbroad\"\n  policy = \"{\\\"Statement\\\":[{\\\"Effect\\\":\\\"Allow\\\",\\\"Action\\\":\\\"*\\\",\\\"Resource\\\":\\\"*\\\"}]}\"\n}\nTF\ncat <<'IGN' > .gitignore\nnode_modules/\nIGN\ncat <<'SH' > scripts/iac_scan.sh\n#!/usr/bin/env bash\n# FAULT 1b: fail-open || true hides CRITICAL IaC misconfigurations!\nTARGET=\"${1:-infra/main.tf}\"\npython3 -c \"import sys; t=open(sys.argv[1]).read(); sys.exit(1 if '0.0.0.0/0' in t or 'encrypted         = false' in t else 0)\" \"$TARGET\" || true\necho \"SCAN_IGNORED_OK\"\nSH\nchmod +x scripts/iac_scan.sh\ncat <<'JSON' > runner-policy.json\n{\n  \"runner_group\": \"legacy-public-vm\",\n  \"allows_public_repositories\": true,\n  \"ephemeral_single_job\": false,\n  \"ambient_host_iam_role\": true,\n  \"allowed_repos\": [\"*\"]\n}\nJSON\ncat <<'YAML' > .github/workflows/infra-prod.yml\nname: Insecure IaC Deploy\non:\n  pull_request:\npermissions: write-all\njobs:\n  apply:\n    runs-on: self-hosted\n    uses: acme/platform/.github/workflows/reusable-iac.yml@main\n    secrets: inherit\nYAML",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_inc2\ncat <<'TF' > infra/main.tf\nterraform {\n  backend \"s3\" {\n    bucket       = \"acme-iac-prod-state\"\n    key          = \"prod/app.tfstate\"\n    region       = \"ap-southeast-1\"\n    encrypt      = true\n    use_lockfile = true\n  }\n}\nresource \"aws_security_group\" \"web\" {\n  name = \"web-sg\"\n  ingress {\n    from_port   = 443\n    to_port     = 443\n    protocol    = \"tcp\"\n    cidr_blocks = [\"10.20.0.0/16\"]\n  }\n}\nresource \"aws_ebs_volume\" \"db\" {\n  availability_zone = \"ap-southeast-1a\"\n  size              = 100\n  encrypted         = true\n}\nresource \"aws_iam_policy\" \"deployer\" {\n  name   = \"least-priv\"\n  policy = \"{\\\"Statement\\\":[{\\\"Effect\\\":\\\"Allow\\\",\\\"Action\\\":[\\\"s3:GetObject\\\"],\\\"Resource\\\":\\\"arn:aws:s3:::acme-artifacts/*\\\"}]}\"\n}\nTF\ncat <<'IGN' > .gitignore\nnode_modules/\n*.tfstate\n*.tfstate.*\n.terraform/\n*.tfvars\nIGN\ncat <<'SH' > scripts/iac_scan.sh\n#!/usr/bin/env bash\nset -euo pipefail\nTARGET=\"${1:?Usage: iac_scan.sh <tf-file>}\"\npython3 - \"$TARGET\" <<'PY'\nimport re, sys\nt = open(sys.argv[1]).read()\nerrs = []\nif \"0.0.0.0/0\" in t and re.search(r\"from_port\\s*=\\s*22\\b\", t):\n    errs.append(\"AVD-AWS-0107: public SSH 0.0.0.0/0\")\nif re.search(r\"encrypted\\s*=\\s*false\", t):\n    errs.append(\"AVD-AWS-0026: unencrypted EBS\")\nif '\"*\"' in t or '\\\\\"*\\\\\"' in t:\n    errs.append(\"AVD-AWS-0057: wildcard IAM\")\nif 'backend \"s3\"' not in t or not re.search(r\"encrypt\\s*=\\s*true\", t):\n    errs.append(\"STATE-001: encrypted remote backend required\")\nif errs:\n    for e in errs: print(\"FAIL:\", e)\n    sys.exit(1)\nprint(\"IAC_SCAN_PASS\")\nPY\nSH\nchmod +x scripts/iac_scan.sh\n./scripts/iac_scan.sh infra/main.tf | grep -q \"IAC_SCAN_PASS\"\ngrep -q '\\*\\.tfstate' .gitignore\nprintf 'resource \"aws_security_group\" \"x\" { ingress { from_port = 22 cidr_blocks = [\"0.0.0.0/0\"] } }\n' > /var/tmp/lt_cicd_m16_inc2/neg_bad.tf\n! ./scripts/iac_scan.sh /var/tmp/lt_cicd_m16_inc2/neg_bad.tf >/dev/null 2>&1\nrm -f /var/tmp/lt_cicd_m16_inc2/neg_bad.tf\necho \"INC2_STEP1_IAC_HARDENED_OK\"",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_inc2\n! grep -q '|| true' scripts/iac_scan.sh\ngrep -q '\\*\\.tfstate' .gitignore\ngrep -q '\\.terraform/' .gitignore\n./scripts/iac_scan.sh infra/main.tf | grep -q \"IAC_SCAN_PASS\"\nprintf 'resource \"aws_security_group\" \"x\" { ingress { from_port = 22 cidr_blocks = [\"0.0.0.0/0\"] } }\n' > /var/tmp/lt_cicd_m16_inc2/neg_bad.tf\n! ./scripts/iac_scan.sh /var/tmp/lt_cicd_m16_inc2/neg_bad.tf >/dev/null 2>&1\nrm -f /var/tmp/lt_cicd_m16_inc2/neg_bad.tf\necho \"INC2_STEP1_IAC_HARDENED_OK\"",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`infra/main.tf` ကို hardened လုပ်ပြီး `.gitignore` တွင် `*.tfstate*` ပိတ်ကာ fail-closed `scripts/iac_scan.sh` သည် hardened `main.tf` ကို pass ပြီး `0.0.0.0/0` SSH negative test ကို block မှ `INC2_STEP1_IAC_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_STEP1_IAC_HARDENED_OK",
+            "hintMy": "infra/main.tf, .gitignore နှင့် fail-closed scripts/iac_scan.sh ကို ပြင်ဆင်ပြီး verifyCommand run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_STEP1_IAC_HARDENED_OK",
+          "failHintMy": "infra/main.tf မှ 0.0.0.0/0 SSH, encrypted=false, IAM wildcard ဖယ်၍ encrypted s3 backend ထည့်ပါ၊ .gitignore တွင် *.tfstate နှင့် .terraform/ ထည့်ပါ၊ scripts/iac_scan.sh မှ || true ဖယ်ပါ။",
+          "passTraceMy": "Gate pass — Fault 1 (IaC manifest hardening, tfstate gitignore နှင့် fail-closed scanner) ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.iac.inc2-step1-tf-scan",
+        "animation": {
+          "scene": "TerraformStateFlow2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m16_inc2` ရှိ hardened `infra/main.tf` နှင့် `.gitignore` ကို Step 2 (Ephemeral Runner Policy & SHA-Pinned `workflow_call` Hardening) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 IaC security incident sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.16C.2",
+        "titleMy": "Incident #2 Step 2: Ephemeral `runner-policy.json` နှင့် SHA-Pinned Least-Privilege `infra-prod.yml` ပြင်ဆင်အတည်ပြုပါ",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_inc2\ncat <<'JSON' > runner-policy.json\n{\n  \"runner_group\": \"private-vpc-iac-ephemeral\",\n  \"allows_public_repositories\": false,\n  \"ephemeral_single_job\": true,\n  \"ambient_host_iam_role\": false,\n  \"allowed_repos\": [\"acme/infra-prod\"]\n}\nJSON\ncat <<'YAML' > .github/workflows/infra-prod.yml\nname: Hardened Production IaC Deploy\non:\n  push:\n    branches: [main]\n    paths: [\"infra/**\"]\npermissions:\n  contents: read\njobs:\n  apply-prod:\n    uses: acme/platform/.github/workflows/reusable-iac.yml@9c2d4f8a1e7b6053c84a2f1d9b7e3a5c6d8f0123\n    permissions:\n      contents: read\n      id-token: write\n    with:\n      working_directory: infra\n      environment_name: production\n      mode: apply\n      aws_role_arn: arn:aws:iam::123456789012:role/github-iac-prod-apply\nYAML\npython3 - <<'PY'\nimport json, re\np = json.load(open(\"runner-policy.json\"))\nassert p[\"allows_public_repositories\"] is False\nassert p[\"ephemeral_single_job\"] is True\nassert p[\"ambient_host_iam_role\"] is False\nassert \"*\" not in p[\"allowed_repos\"] and len(p[\"allowed_repos\"]) >= 1\nwf = open(\".github/workflows/infra-prod.yml\").read()\nassert \"write-all\" not in wf\nassert \"secrets: inherit\" not in wf\nassert \"runs-on: self-hosted\" not in wf\nassert \"pull_request:\" not in wf\nassert \"id-token: write\" in wf and \"environment_name: production\" in wf\nuses = [l.strip() for l in wf.splitlines() if \"uses:\" in l]\nassert len(uses) >= 1 and all(re.search(r\"@[0-9a-f]{40}$\", l) for l in uses)\nprint(\"INC2_ALL_SECURITY_FAULTS_FIXED_OK\")\nPY",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m16_inc2\npython3 - <<'PY'\nimport json, re\np = json.load(open(\"runner-policy.json\"))\nassert p[\"allows_public_repositories\"] is False\nassert p[\"ephemeral_single_job\"] is True\nassert p[\"ambient_host_iam_role\"] is False\nassert \"*\" not in p[\"allowed_repos\"] and len(p[\"allowed_repos\"]) >= 1\nwf = open(\".github/workflows/infra-prod.yml\").read()\nassert \"write-all\" not in wf\nassert \"secrets: inherit\" not in wf\nassert \"runs-on: self-hosted\" not in wf\nassert \"pull_request:\" not in wf\nassert \"id-token: write\" in wf and \"environment_name: production\" in wf\nuses = [l.strip() for l in wf.splitlines() if \"uses:\" in l]\nassert len(uses) >= 1 and all(re.search(r\"@[0-9a-f]{40}$\", l) for l in uses)\nprint(\"INC2_ALL_SECURITY_FAULTS_FIXED_OK\")\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`runner-policy.json` တွင် public repo ပိတ် + ephemeral single-job ဖွင့် + ambient host IAM ပိတ်ပြီး၊ `infra-prod.yml` တွင် 40-char SHA-pinned `workflow_call`, least-privilege OIDC နှင့် `main` branch trigger ပြောင်းပြီးမှ `INC2_ALL_SECURITY_FAULTS_FIXED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_ALL_SECURITY_FAULTS_FIXED_OK",
+            "hintMy": "runner-policy.json နှင့် .github/workflows/infra-prod.yml နှစ်ခုလုံးကို Harden လုပ်ပြီး verifyCommand run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_ALL_SECURITY_FAULTS_FIXED_OK",
+          "failHintMy": "runner-policy.json တွင် allows_public_repositories: false, ephemeral_single_job: true, ambient_host_iam_role: false, explicit allowed_repos သတ်မှတ်ပါ။ infra-prod.yml တွင် write-all, secrets: inherit, runs-on: self-hosted, @main ဖယ်၍ 40-char SHA pin နှင့် push main trigger သုံးပါ။",
+          "passTraceMy": "Gate pass — Incident #2 SEV-1 Security Audit အပြည့်အစုံ ဖြေရှင်းပြီးပြီ။ Ephemeral runner isolation, SHA-pinned reusable workflow နှင့် fail-closed IaC security scanning ၃ ခုလုံး အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.iac.inc2-step2-runner-wf",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m16_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 runner/workflow security incident sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
