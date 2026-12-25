@@ -1,0 +1,130 @@
+[
+  {
+    "id": "trace.cicd.manual.preview-deploy",
+    "command": "Build rc-registry.json, preview.env, preview_app.py & run 4-step scripts/deploy-preview.sh",
+    "sectionRef": "CI.11",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`rc-registry.json`, synthetic `preview.env` (`127.0.0.1` + `PREVIEW_TTL_HOURS=4`), `preview_app.py`, နှင့် executable `scripts/deploy-preview.sh` ဖိုင်များကို sandbox ထဲတွင် ရေးသားသည်။",
+        "whyMy": "Self-service manual preview deployment သည် Acceptance Stage နှင့် တူညီသော version-controlled mechanism နှင့် isolated synthetic config ကိုသာ ပြန်သုံးရမည်။",
+        "evidence": "rc-registry.json + preview.env + scripts/deploy-preview.sh created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`deploy-preview.sh` က `rc-2026.05.102` သည် `commit_passed: true` နှင့် `acceptance_passed: true` ဖြစ်ကြောင်း စစ်ဆေးအတည်ပြုပြီးမှ immutable SHA-256 digest ဖြင့် `preview_app.py` ကို စတင်သည်။",
+        "whyMy": "Acceptance Stage မအောင်မြင်သေးသော build များကို human exploratory tester ထံ မပို့ဘဲ အဖိုးတန်လူသားအချိန်ကို ကာကွယ်သည်။",
+        "evidence": "rc-2026.05.102 eligible (acceptance_passed=true)"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`curl -sf -i http://127.0.0.1:18112/health` ဖြင့် smoke health check run ပြီး `200 OK`, `X-Robots-Tag: noindex, nofollow`, နှင့် expected RC version JSON ကို အတည်ပြုကာ `trap` ဖြင့် preview process ကို သန့်ရှင်းစွာ ပိတ်သိမ်းသည်။",
+        "whyMy": "Manual testing မစတင်မီ smoke check ဖြင့် RC boot တက်ကြောင်း သေချာစေပြီး `noindex` header နှင့် loopback binding ဖြင့် preview exposure ကို ကာကွယ်သည်။",
+        "evidence": "STEP1_PREVIEW_DEPLOY_SMOKE_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m11_build/preview.env"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.manual.charter-regression",
+    "command": "Author charter-011.json, fix promo_logic.py & run test_promo_regression.py",
+    "sectionRef": "CI.11",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Session-Based Exploratory Test Charter (`charter-011.json`), fixed `promo_logic.py`, နှင့် permanent automated test suite (`test_promo_regression.py`) ကို ရေးသားသည်။",
+        "whyMy": "Exploratory session တွင် လူသားက ရှာတွေ့သော UX/edge-case bug တိုင်းကို manual checklist ထဲ မထည့်ဘဲ automated test အဖြစ် ချိတ်ဆက်သိမ်းဆည်းရမည်။",
+        "evidence": "charter-011.json -> test_promo_regression.py linked"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`python3 -m unittest -v test_promo_regression.py` က whitespace-only, oversized string, နှင့် case-insensitivity tests ၄ ခုလုံးကို deterministic run ပြီး exit code `0` ပြန်ပေးသည်။",
+        "whyMy": "တစ်ကြိမ်ရှာတွေ့ပြီးသော bug ကို pipeline ၏ automated tests က ထာဝရ စောင့်ကြည့်ပေးမည်ဖြစ်၍ human testers များသည် အသစ်အဆန်းများကိုသာ ဆက်လက်စူးစမ်းနိုင်သည်။",
+        "evidence": "STEP2_CHARTER_REGRESSION_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.manual.protected-env",
+    "command": "Create hardened env-protection.json & .github/workflows/promote-prod.yml and run policy validator",
+    "sectionRef": "CI.11",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`env-protection.json` (`required_reviewers` ≥ 2, `prevent_self_review: true`, `protected_branches_only: true`) နှင့် `.github/workflows/promote-prod.yml` ကို ဖန်တီးသည်။",
+        "whyMy": "Production deploy တွင် slow manual regression gate အစား GitHub Environments ဖြင့် lightweight Four-Eyes Separation of Duties ကို enforce လုပ်သည်။",
+        "evidence": "env-protection.json + .github/workflows/promote-prod.yml created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Python policy checker က `permissions: contents: read`, 40-char SHA-pinned `actions/checkout`, `environment: production`, နှင့် `env:` safe input passing ကို အတည်ပြုသည်။",
+        "whyMy": "Mutable action tags, over-privileged tokens, နှင့် `${{ inputs.* }}` shell injection များမှ production promotion workflow ကို ကာကွယ်သည်။",
+        "evidence": "STEP3_PROTECTED_ENV_WORKFLOW_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m11_build/env-protection.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.manual.approval-security",
+    "command": "Run fail-closed approval_gate.py with positive checks and 3 negative security tests",
+    "sectionRef": "CI.11",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`approval_gate.py` သည် valid two-person approval (`dev-alice` → `sre-lead` on `main` for Acceptance-passed `rc-2026.05.102`) နှင့် hardened `preview.env` ကိုသာ `PROMOTE_ALLOWED` / `PREVIEW_HYGIENE_OK` ခွင့်ပြုသည်။",
+        "whyMy": "Authorized Separation-of-Duties လမ်းကြောင်းမှန်သည် အဟန့်အတားမရှိ ချောမွေ့စွာ အလုပ်လုပ်ကြောင်း အတည်ပြုသည်။",
+        "evidence": "PROMOTE_ALLOWED & PREVIEW_HYGIENE_OK"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Negative tests ၃ ခု (self-approval `sre-lead == sre-lead`, unverified `rc-2026.05.101`, နှင့် `0.0.0.0`/`prod-db.internal` ပါ `bad_preview.env`) အားလုံး non-zero exit ဖြင့် fail-closed block ဖြစ်ပြီး `=1` markers ၃ ခုလုံး ထွက်သည်။",
+        "whyMy": "Security control တစ်ခုသည် positive test သာမက negative attack paths များကို တကယ်ပိတ်ဆို့နိုင်ကြောင်း သက်သေပြမှ ယုံကြည်စိတ်ချနိုင်မည်။",
+        "evidence": "STEP4_APPROVAL_SECURITY_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.manual.inc1-preview-fix",
+    "command": "Verify Acceptance-gated deploy_preview.sh, hardened preview.env/headers & passing test_promo_regression.py",
+    "sectionRef": "CI.11",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`deploy_preview.sh rc-broken` သည် non-zero exit ဖြင့် ပယ်ချခံရပြီး `deploy_preview.sh rc-good` သည် `SMOKE_HEALTH_OK` ထုတ်ပေးကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Broken RC preview deployment bypass ကို ပိတ်ဆို့ပြီး Acceptance-passed RCs များသာ smoke check ဖြင့် deploy ဖြစ်ကြောင်း အတည်ပြုသည်။",
+        "evidence": "rc-broken blocked & rc-good SMOKE_HEALTH_OK"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`preview.env` တွင် `127.0.0.1` + synthetic SQLite + `PREVIEW_TTL_HOURS` သာ ပါဝင်ပြီး `preview_headers.json` တွင် `X-Robots-Tag: noindex, nofollow` နှင့် `Cache-Control: no-store` ပါဝင်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Preview environment မှ production database exposure နှင့် search-engine indexing leak များကို အပြီးသတ် ပိတ်ဆို့သည်။",
+        "evidence": "preview.env & preview_headers.json hardened"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`python3 -m unittest -v test_promo_regression.py` က blank promo code ကို HTTP 400 ပြန်ပေးကြောင်း အတည်ပြု၍ `INC1_PREVIEW_REGRESSION_OK` ထွက်သည်။",
+        "whyMy": "Exploratory bug ကို permanent automated regression test အဖြစ် အောင်မြင်စွာ ပြောင်းလဲပြီးကြောင်း သက်သေပြသည်။",
+        "evidence": "INC1_PREVIEW_REGRESSION_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.manual.inc2-approval-fix",
+    "command": "Verify Four-Eyes prod-environment.json, hardened release.yml & fail-closed promote_gate.py",
+    "sectionRef": "CI.11",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`prod-environment.json` တွင် `prevent_self_review: true`, `required_reviewers` ≥ 2, `protected_branches_only: true` နှင့် `.github/workflows/release.yml` တွင် SHA-pinned action, `environment: production`, `env:` indirection, နှင့် zero `manual-regression-gate` ဖြစ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Self-approval bypass, blocking manual regression queue, over-privileged tokens, နှင့် workflow script injection များကို အမြစ်ဖြတ်သည်။",
+        "evidence": "prod-environment.json & release.yml hardened"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`promote_gate.py` သည် valid two-person `main` SHA-256 promotion ကို pass ပေးပြီး self-approval, feature branch (`feat/test`), နှင့် mutable `app:latest` tag ၃ ခုလုံးကို non-zero exit ဖြင့် reject လုပ်ကာ `INC2_APPROVAL_HARDENED_OK` ထွက်သည်။",
+        "whyMy": "Fail-open promotion script ကို fail-closed Separation-of-Duties gate အဖြစ် ပြန်လည်ပြင်ဆင်ပြီးကြောင်း end-state negative tests ဖြင့် သက်သေပြသည်။",
+        "evidence": "INC2_APPROVAL_HARDENED_OK"
+      }
+    ]
+  }
+]

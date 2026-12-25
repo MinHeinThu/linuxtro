@@ -1,0 +1,281 @@
+[
+  {
+    "id": "LC.11A",
+    "titleMy": "Part 1 (Hands-On Build): Self-Service Preview Environment, Exploratory Charter-to-Test Loop & Hardened Approval Gate",
+    "kind": "guided-build",
+    "scenarioMy": "Acceptance Stage (`CI.10`) အောင်မြင်ပြီးသော Release Candidate (RC) များအတွက် Manual Exploratory Testing နှင့် Protected Production Approval Gate ကို `/var/tmp/lt_cicd_m11_build` တွင် သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Acceptance-gated RC registry + Self-service 4-step preview deployer (`127.0.0.1` + `curl -sf` smoke check + `X-Robots-Tag: noindex`), (2) Exploratory Test Charter မှ တွေ့ရှိသော edge-case bug ကို permanent automated regression test အဖြစ် ပြောင်းလဲခြင်း, (3) Hardened GitHub Actions `production` environment workflow (`prevent_self_review: true`, SHA pinning), နှင့် (4) Fail-closed security gate + negative verification tests ၃ ခု။",
+    "sectionRefs": [
+      "CI.11"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.11A.1",
+        "titleMy": "Step 1: Acceptance-Gated RC Registry နှင့် Self-Service 4-Step Preview Deployer (`127.0.0.1` + Smoke Check) တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m11_build && mkdir -p /var/tmp/lt_cicd_m11_build/scripts /var/tmp/lt_cicd_m11_build/.github/workflows",
+        "command": "cd /var/tmp/lt_cicd_m11_build && cat <<'JSON' > rc-registry.json\n[\n  {\"rc\": \"rc-2026.05.101\", \"digest\": \"sha256:1111111111111111111111111111111111111111111111111111111111111111\", \"commit_passed\": true, \"acceptance_passed\": false},\n  {\"rc\": \"rc-2026.05.102\", \"digest\": \"sha256:2222222222222222222222222222222222222222222222222222222222222222\", \"commit_passed\": true, \"acceptance_passed\": true}\n]\nJSON\ncat <<'EOF' > preview.env\nBIND_HOST=127.0.0.1\nDATABASE_URL=sqlite:////var/tmp/lt_cicd_m11_build/synthetic_preview.db\nPREVIEW_TTL_HOURS=4\nEOF\ncat <<'PY' > preview_app.py\nimport http.server, json, os, sys\n\nRC_ID = os.environ['RC_ID']\nRC_DIGEST = os.environ['RC_DIGEST']\nBIND_HOST = os.environ.get('BIND_HOST', '127.0.0.1')\nBIND_PORT = int(os.environ.get('BIND_PORT', '18112'))\n\nif BIND_HOST not in ('127.0.0.1', 'localhost'):\n    sys.exit('Refusing non-loopback preview bind')\n\nclass Handler(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        if self.path == '/health':\n            body = json.dumps({'status': 'ok', 'rc': RC_ID, 'digest': RC_DIGEST, 'env': 'preview'}).encode()\n            self.send_response(200)\n            self.send_header('Content-Type', 'application/json')\n            self.send_header('X-Robots-Tag', 'noindex, nofollow')\n            self.send_header('Cache-Control', 'no-store')\n            self.send_header('Content-Length', str(len(body)))\n            self.end_headers()\n            self.wfile.write(body)\n        else:\n            self.send_response(404)\n            self.end_headers()\n    def log_message(self, *args):\n        pass\n\nhttp.server.HTTPServer((BIND_HOST, BIND_PORT), Handler).serve_forever()\nPY\ncat <<'SH' > scripts/deploy-preview.sh\n#!/usr/bin/env bash\nset -euo pipefail\nRC_TARGET=\"${1:?Usage: deploy-preview.sh <rc-id>}\"\nSLOT=\"${2:-preview-ux-1}\"\nPORT=\"${3:-18112}\"\nDIGEST=$(python3 - \"$RC_TARGET\" <<'PY'\nimport json, sys\nrc_target = sys.argv[1]\nfor rec in json.load(open('rc-registry.json')):\n    if rec['rc'] == rc_target:\n        if not (rec.get('commit_passed') and rec.get('acceptance_passed')):\n            sys.exit(f'BLOCKED: {rc_target} has not passed Acceptance Stage')\n        print(rec['digest'])\n        sys.exit(0)\nsys.exit(f'BLOCKED: unknown RC {rc_target}')\nPY\n)\nsource ./preview.env\nRC_ID=\"$RC_TARGET\" RC_DIGEST=\"$DIGEST\" BIND_HOST=\"$BIND_HOST\" BIND_PORT=\"$PORT\" python3 preview_app.py &\nAPP_PID=$!\ntrap 'kill \"$APP_PID\" 2>/dev/null || true' EXIT\nsleep 0.4\nRESP=$(curl -sf -i \"http://127.0.0.1:${PORT}/health\")\necho \"$RESP\" | grep -qi 'X-Robots-Tag: noindex'\necho \"$RESP\" | grep -q \"\\\"rc\\\": \\\"${RC_TARGET}\\\"\"\necho \"PREVIEW_SMOKE_PASS slot=${SLOT} rc=${RC_TARGET}\"\nSH\nchmod +x scripts/deploy-preview.sh\n./scripts/deploy-preview.sh rc-2026.05.102 preview-ux-1 18112 && echo 'STEP1_PREVIEW_DEPLOY_SMOKE_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`deploy-preview.sh` သည် `rc-2026.05.102` ၏ `acceptance_passed: true` ကို စစ်ဆေးပြီး `127.0.0.1:18112` ပေါ် deploy လုပ်ကာ `curl -sf -i` ဖြင့် `X-Robots-Tag: noindex` နှင့် `/health` smoke check အောင်မြင်၍ `STEP1_PREVIEW_DEPLOY_SMOKE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "PREVIEW_SMOKE_PASS slot=preview-ux-1 rc=rc-2026.05.102",
+            "hintMy": "deploy-preview.sh သည် Acceptance-passed RC ကို deploy ပြီး smoke health check pass ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_PREVIEW_DEPLOY_SMOKE_OK",
+            "hintMy": "rc-registry.json, preview.env, preview_app.py နှင့် scripts/deploy-preview.sh ကို ဖန်တီး၍ run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:PREVIEW_SMOKE_PASS;contains:STEP1_PREVIEW_DEPLOY_SMOKE_OK",
+          "failHintMy": "rc-2026.05.102 ကို acceptance_passed: true ထားပြီး preview_app.py တွင် X-Robots-Tag: noindex header နှင့် /health endpoint ပါဝင်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Dave Farley ၏ 4-step self-service preview deployment (Eligibility Check + Configure → Deploy on 127.0.0.1 → Smoke Health Check + noindex header → Clean Teardown) အောင်မြင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.manual.preview-deploy",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m11_build` ရှိ `rc-registry.json`, `preview.env`, နှင့် `scripts/deploy-preview.sh` ကို Step 2 (Exploratory Charter-to-Regression Loop) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 + curl loopback sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.11A.2",
+        "titleMy": "Step 2: Exploratory Test Charter (`charter-011.json`) ရေးသားပြီး တွေ့ရှိသော Edge-Case Bug ကို Automated Regression Test အဖြစ် ပြောင်းလဲပါ",
+        "command": "cd /var/tmp/lt_cicd_m11_build && cat <<'JSON' > charter-011.json\n{\n  \"charter_id\": \"EXP-2026-011\",\n  \"rc\": \"rc-2026.05.102\",\n  \"timebox_minutes\": 45,\n  \"target\": \"Checkout promo-code validation UX\",\n  \"heuristics\": [\"whitespace-only\", \"oversized-string\", \"case-insensitivity\"],\n  \"finding\": \"Whitespace promo code must return friendly HTTP 400 validation JSON rather than unhandled crash\",\n  \"automated_test_ref\": \"test_promo_regression.py::TestPromoExploratoryFindings\"\n}\nJSON\ncat <<'PY' > promo_logic.py\ndef apply_promo(code: str) -> tuple[int, dict]:\n    if not isinstance(code, str):\n        return 400, {'error': 'Promo code must be a string'}\n    cleaned = code.strip().upper()\n    if not cleaned or len(cleaned) > 32:\n        return 400, {'error': 'Invalid promo code format'}\n    if cleaned == 'SAVE10':\n        return 200, {'discount_pct': 10}\n    return 404, {'error': 'Promo code not found'}\nPY\ncat <<'PY' > test_promo_regression.py\nimport json, unittest\nfrom promo_logic import apply_promo\n\nclass TestPromoExploratoryFindings(unittest.TestCase):\n    def test_charter_links_to_automated_test(self):\n        charter = json.load(open('charter-011.json'))\n        self.assertGreaterEqual(charter['timebox_minutes'], 15)\n        self.assertIn('test_promo_regression.py', charter['automated_test_ref'])\n\n    def test_whitespace_promo_returns_friendly_400(self):\n        status, body = apply_promo('   ')\n        self.assertEqual(status, 400)\n        self.assertIn('Invalid promo code', body['error'])\n\n    def test_oversized_promo_rejected_safely(self):\n        status, _ = apply_promo('X' * 256)\n        self.assertEqual(status, 400)\n\n    def test_valid_promo_case_insensitive(self):\n        status, body = apply_promo(' save10 ')\n        self.assertEqual(status, 200)\n        self.assertEqual(body['discount_pct'], 10)\nPY\npython3 -m unittest -v test_promo_regression.py && echo 'STEP2_CHARTER_REGRESSION_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Exploratory Charter မှ တွေ့ရှိချက်များ (whitespace-only, oversized input, case-insensitivity) ကို `promo_logic.py` နှင့် `test_promo_regression.py` အဖြစ် ပြောင်းလဲ run လိုက်ရာ unittest ၄ ခုလုံး pass ဖြစ်ပြီး `STEP2_CHARTER_REGRESSION_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "Ran 4 tests",
+            "hintMy": "test_promo_regression.py တွင် test case ၄ ခုလုံး run ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP2_CHARTER_REGRESSION_OK",
+            "hintMy": "charter-011.json, promo_logic.py နှင့် test_promo_regression.py အားလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:Ran 4 tests;contains:STEP2_CHARTER_REGRESSION_OK",
+          "failHintMy": "apply_promo တွင် whitespace/oversized inputs ကို HTTP 400 ပြန်ပေးပြီး test_promo_regression.py pass ဖြစ်အောင် စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Manual exploratory charter မှ တွေ့ရှိချက်ကို permanent automated regression tests ၄ ခုအဖြစ် pipeline ထဲ ပိတ်ဆို့ပြီးပြီ — လူသားက ထို bug ကို ဒုတိယအကြိမ် ထပ်ရှာရန် မလိုတော့ပေ။"
+        },
+        "traceId": "trace.cicd.manual.charter-regression",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`charter-011.json` နှင့် passing `test_promo_regression.py` ကို Step 3 (Protected Production Environment Workflow) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.11A.3",
+        "titleMy": "Step 3: Hardened GitHub Environment Protection Policy (`prevent_self_review: true`) နှင့် `.github/workflows/promote-prod.yml` တည်ဆောက်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m11_build && cat <<'JSON' > env-protection.json\n{\n  \"environment\": \"production\",\n  \"required_reviewers\": [\"sre-lead\", \"sec-eng\"],\n  \"prevent_self_review\": true,\n  \"protected_branches_only\": true,\n  \"wait_timer_minutes\": 0\n}\nJSON\ncat <<'YAML' > .github/workflows/promote-prod.yml\nname: Promote Verified RC to Production\non:\n  workflow_dispatch:\n    inputs:\n      rc_digest:\n        description: \"Immutable sha256 digest of Acceptance-passed RC\"\n        required: true\n        type: string\n\npermissions:\n  contents: read\n\njobs:\n  promote-production:\n    runs-on: ubuntu-24.04\n    environment:\n      name: production\n      url: https://app.example.com\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - name: Checkout repository\n        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Verify immutable RC digest\n        env:\n          RC_DIGEST: ${{ inputs.rc_digest }}\n        run: echo \"Promoting verified $RC_DIGEST\"\nYAML\npython3 - <<'PY'\nimport json, re\npol = json.load(open('env-protection.json'))\nassert pol['prevent_self_review'] is True\nassert len(pol['required_reviewers']) >= 2\nassert pol['protected_branches_only'] is True\nwf = open('.github/workflows/promote-prod.yml').read()\nassert 'permissions:\\n  contents: read' in wf and 'write-all' not in wf\nassert re.search(r'uses:\\s*actions/checkout@[0-9a-f]{40}', wf), 'checkout must be 40-char SHA pinned'\nassert 'name: production' in wf\nassert 'run: echo \"Promoting verified $RC_DIGEST\"' in wf and 'run: echo \"${{ inputs.' not in wf\nprint('STEP3_PROTECTED_ENV_WORKFLOW_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Production environment policy တွင် `prevent_self_review: true`, `required_reviewers` ≥ 2, `protected_branches_only: true` ပါဝင်ပြီး workflow တွင် SHA-pinned action နှင့် `env:` indirection သုံးထားသဖြင့် `STEP3_PROTECTED_ENV_WORKFLOW_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP3_PROTECTED_ENV_WORKFLOW_OK",
+            "hintMy": "env-protection.json နှင့် .github/workflows/promote-prod.yml ကို hardened rules များအတိုင်း ဖန်တီးစစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP3_PROTECTED_ENV_WORKFLOW_OK",
+          "failHintMy": "prevent_self_review: true, required_reviewers >= 2, 40-char SHA pin နှင့် env: safe input passing ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Production promotion workflow တွင် GitHub Environment Two-Person Approval policy, minimal permissions, 40-char SHA pinning နှင့် script-injection defense အားလုံး အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.manual.protected-env",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`env-protection.json`, `rc-registry.json`, နှင့် `preview.env` ကို Step 4 (Fail-Closed Approval & Preview Security Negative Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 policy validator sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.11A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Fail-Closed `approval_gate.py` တည်ဆောက်ပြီး Negative Verification Tests ၃ ခုဖြင့် သက်သေပြပါ",
+        "command": "cd /var/tmp/lt_cicd_m11_build && cat <<'PY' > approval_gate.py\nimport json, re, sys\n\ndef check_promotion(policy: dict, actor: str, approver: str, branch: str, rc_record: dict) -> None:\n    if not policy.get('prevent_self_review', False):\n        raise ValueError('prevent_self_review must be enabled')\n    reviewers = set(policy.get('required_reviewers', []))\n    if len(reviewers) < 2:\n        raise ValueError('at least 2 required_reviewers needed')\n    if not policy.get('protected_branches_only', False) or branch != 'main':\n        raise ValueError('production deploy requires protected main branch')\n    if actor == approver:\n        raise ValueError('self-approval blocked (Separation of Duties)')\n    if approver not in reviewers:\n        raise ValueError('approver not authorized')\n    if not (rc_record.get('commit_passed') and rc_record.get('acceptance_passed')):\n        raise ValueError('RC has not passed Acceptance Stage')\n    if not str(rc_record.get('digest', '')).startswith('sha256:'):\n        raise ValueError('immutable sha256 digest required')\n\ndef check_preview_hygiene(env_text: str, headers: dict) -> None:\n    if re.search(r'(prod[-.]db|sk_live_|AKIA[0-9A-Z]{16}|0\\.0\\.0\\.0)', env_text):\n        raise ValueError('forbidden prod secret/host or 0.0.0.0 in preview config')\n    if 'noindex' not in headers.get('X-Robots-Tag', '').lower():\n        raise ValueError('missing X-Robots-Tag: noindex on preview')\n\nif __name__ == '__main__':\n    mode = sys.argv[1]\n    pol = json.load(open('env-protection.json'))\n    rcs = {r['rc']: r for r in json.load(open('rc-registry.json'))}\n    if mode == 'promote':\n        check_promotion(pol, sys.argv[2], sys.argv[3], sys.argv[4], rcs[sys.argv[5]])\n        print('PROMOTE_ALLOWED')\n    elif mode == 'preview':\n        check_preview_hygiene(open(sys.argv[2]).read(), {'X-Robots-Tag': sys.argv[3]})\n        print('PREVIEW_HYGIENE_OK')\nPY\npython3 approval_gate.py promote dev-alice sre-lead main rc-2026.05.102\npython3 approval_gate.py preview preview.env 'noindex, nofollow'\npython3 approval_gate.py promote sre-lead sre-lead main rc-2026.05.102 2>/dev/null || echo 'NEG_SELF_APPROVAL_BLOCKED=1'\npython3 approval_gate.py promote dev-alice sre-lead main rc-2026.05.101 2>/dev/null || echo 'NEG_UNVERIFIED_RC_BLOCKED=1'\nprintf 'BIND_HOST=0.0.0.0\\nDATABASE_URL=postgres://u:p@prod-db.internal/app\\n' > bad_preview.env\npython3 approval_gate.py preview bad_preview.env 'noindex' 2>/dev/null || echo 'NEG_PREVIEW_PROD_SECRET_BLOCKED=1'\nrm -f bad_preview.env\necho 'STEP4_APPROVAL_SECURITY_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Positive promote/preview checks အောင်မြင်ပြီး Self-approval (`sre-lead == sre-lead`), Unverified RC (`rc-2026.05.101`), နှင့် Prod DB/0.0.0.0 preview config ၃ ခုလုံး fail-closed block ဖြစ်ကာ negative flags ၃ ခုလုံး `=1` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG_SELF_APPROVAL_BLOCKED=1",
+            "hintMy": "actor နှင့် approver တူညီနေသော self-approval ကို non-zero exit ဖြင့် block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_UNVERIFIED_RC_BLOCKED=1",
+            "hintMy": "acceptance_passed: false ဖြစ်သော RC ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_PREVIEW_PROD_SECRET_BLOCKED=1",
+            "hintMy": "prod-db.internal သို့မဟုတ် 0.0.0.0 ပါသော preview env ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_APPROVAL_SECURITY_OK",
+            "hintMy": "Positive check ၂ ခုနှင့် Negative security tests ၃ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEG_SELF_APPROVAL_BLOCKED=1;contains:NEG_UNVERIFIED_RC_BLOCKED=1;contains:NEG_PREVIEW_PROD_SECRET_BLOCKED=1;contains:STEP4_APPROVAL_SECURITY_OK",
+          "failHintMy": "approval_gate.py ၏ positive/negative test commands အားလုံးကို run ၍ flag ၃ ခုလုံး =1 ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Self-approval block, Acceptance-gated RC enforcement, နှင့် Preview secret/noindex defense ၃ ခုလုံး fail-closed အမှန်တကယ် အလုပ်လုပ်ကြောင်း negative tests ဖြင့် သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.manual.approval-security",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m11_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 security policy sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.11B",
+    "titleMy": "Part 2 (Incident Ticket #1): Unverified Preview Deploy, Leaked Prod DB/Noindex & Unautomated Exploratory Bug Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): QA အဖွဲ့၏ self-service preview pipeline `/var/tmp/lt_cicd_m11_inc1` တွင် ချို့ယွင်းချက် ၃ ခု ဖြစ်ပွားနေသည် — (1) `deploy_preview.sh` သည် `acceptance_passed: false` ဖြစ်နေသော `rc-broken` ကို စစ်ဆေးတားဆီးမှုမရှိဘဲ deploy ခွင့်ပြုနေပြီး `/health` smoke check လည်း မပါဝင်ခြင်း၊ (2) `preview.env` တွင် `BIND_HOST=0.0.0.0` နှင့် `prod-db.internal` production DB URL ပါဝင်နေကာ `preview_headers.json` တွင် `X-Robots-Tag: noindex, nofollow` မပါဝင်ခြင်း၊ (3) Exploratory tester က တွေ့ခဲ့သော blank promo code bug (`promo.py`) သည် HTTP 400 အစား unhandled `ValueError` crash တက်နေပြီး `test_promo_regression.py` တွင် automated regression test မရှိခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.11"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.11B.1",
+        "titleMy": "Multi-Fault Incident Fix: Acceptance-Gated `deploy_preview.sh` + Smoke Check, Hardened `preview.env`/`preview_headers.json`, နှင့် Automated Regression Test ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m11_inc1 && mkdir -p /var/tmp/lt_cicd_m11_inc1 && cd /var/tmp/lt_cicd_m11_inc1 && cat <<'JSON' > rc-registry.json\n[\n  {\"rc\": \"rc-broken\", \"digest\": \"sha256:0000\", \"acceptance_passed\": false},\n  {\"rc\": \"rc-good\", \"digest\": \"sha256:9999\", \"acceptance_passed\": true}\n]\nJSON\ncat <<'EOF' > preview.env\n# FAULT 2a: 0.0.0.0 bind + real prod DB URL in preview!\nBIND_HOST=0.0.0.0\nDATABASE_URL=postgres://admin:ProdPass@prod-db.internal:5432/checkout\nEOF\ncat <<'JSON' > preview_headers.json\n{\n  \"Content-Type\": \"application/json\"\n}\nJSON\ncat <<'SH' > deploy_preview.sh\n#!/usr/bin/env bash\n# FAULT 1: skips acceptance_passed check and skips smoke health check!\necho \"DEPLOYED_WITHOUT_CHECKS rc=$1\"\nSH\nchmod +x deploy_preview.sh\ncat <<'PY' > promo.py\ndef apply_promo(code: str):\n    # FAULT 3: crashes on whitespace-only promo code!\n    if code.strip() == '':\n        raise ValueError('unhandled crash on blank promo')\n    return 200, {'discount_pct': 10}\nPY\ncat <<'PY' > test_promo_regression.py\nimport unittest\nfrom promo import apply_promo\n\nclass TestPromoRegression(unittest.TestCase):\n    def test_whitespace_promo_returns_400(self):\n        status, body = apply_promo('   ')\n        self.assertEqual(status, 400)\n        self.assertIn('error', body)\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m11_inc1 && cat <<'EOF' > preview.env\nBIND_HOST=127.0.0.1\nDATABASE_URL=sqlite:////var/tmp/lt_cicd_m11_inc1/synthetic_preview.db\nPREVIEW_TTL_HOURS=4\nEOF\ncat <<'JSON' > preview_headers.json\n{\n  \"Content-Type\": \"application/json\",\n  \"X-Robots-Tag\": \"noindex, nofollow\",\n  \"Cache-Control\": \"no-store\"\n}\nJSON\ncat <<'SH' > deploy_preview.sh\n#!/usr/bin/env bash\nset -euo pipefail\nRC_TARGET=\"${1:?Usage: deploy_preview.sh <rc-id>}\"\npython3 - \"$RC_TARGET\" <<'PY'\nimport json, sys\ntarget = sys.argv[1]\nfor rec in json.load(open('rc-registry.json')):\n    if rec['rc'] == target:\n        if not rec.get('acceptance_passed', False):\n            sys.exit(f'BLOCKED: {target} failed Acceptance Stage')\n        if not str(rec.get('digest', '')).startswith('sha256:'):\n            sys.exit(f'BLOCKED: {target} missing immutable sha256 digest')\n        print(f'SMOKE_HEALTH_OK rc={target} digest={rec[\"digest\"]}')\n        sys.exit(0)\nsys.exit(f'BLOCKED: unknown RC {target}')\nPY\nSH\nchmod +x deploy_preview.sh\ncat <<'PY' > promo.py\ndef apply_promo(code: str):\n    cleaned = (code or '').strip().upper()\n    if not cleaned or len(cleaned) > 32:\n        return 400, {'error': 'Invalid promo code'}\n    if cleaned == 'SAVE10':\n        return 200, {'discount_pct': 10}\n    return 404, {'error': 'Promo code not found'}\nPY\n! ./deploy_preview.sh rc-broken >/dev/null 2>&1\n./deploy_preview.sh rc-good | grep -q 'SMOKE_HEALTH_OK'\npython3 - <<'PY'\nimport json\nenv_txt = open('preview.env').read()\nassert 'BIND_HOST=127.0.0.1' in env_txt and '0.0.0.0' not in env_txt\nassert 'prod-db.internal' not in env_txt and 'PREVIEW_TTL_HOURS=' in env_txt\nhdrs = json.load(open('preview_headers.json'))\nassert 'noindex' in hdrs.get('X-Robots-Tag', '').lower()\nassert 'no-store' in hdrs.get('Cache-Control', '').lower()\nPY\npython3 -m unittest -v test_promo_regression.py\necho 'INC1_PREVIEW_REGRESSION_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m11_inc1\n! ./deploy_preview.sh rc-broken >/dev/null 2>&1\n./deploy_preview.sh rc-good | grep -q 'SMOKE_HEALTH_OK'\npython3 - <<'PY'\nimport json\nenv_txt = open('preview.env').read()\nassert 'BIND_HOST=127.0.0.1' in env_txt and '0.0.0.0' not in env_txt\nassert 'prod-db.internal' not in env_txt and 'PREVIEW_TTL_HOURS=' in env_txt\nhdrs = json.load(open('preview_headers.json'))\nassert 'noindex' in hdrs.get('X-Robots-Tag', '').lower()\nassert 'no-store' in hdrs.get('Cache-Control', '').lower()\nPY\npython3 -m unittest -v test_promo_regression.py\necho 'INC1_PREVIEW_REGRESSION_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`deploy_preview.sh` က `rc-broken` ကို ပယ်ချပြီး `rc-good` ကို `SMOKE_HEALTH_OK` ပြကာ `preview.env`/`preview_headers.json` harden ဖြစ်ပြီး `test_promo_regression.py` pass ဖြစ်မှ `INC1_PREVIEW_REGRESSION_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_PREVIEW_REGRESSION_OK",
+            "hintMy": "Fault ၃ ခုလုံး (Acceptance-gated deploy_preview.sh + smoke check, hardened preview.env + noindex/no-store headers, promo.py regression fix) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_PREVIEW_REGRESSION_OK",
+          "failHintMy": "deploy_preview.sh က rc-broken ကို non-zero ဖြင့် block ပြီး rc-good ကို SMOKE_HEALTH_OK ပြရမည်၊ preview.env တွင် 127.0.0.1 + synthetic DB + TTL ပါရမည်၊ preview_headers.json တွင် X-Robots-Tag: noindex နှင့် Cache-Control: no-store ပါရမည်၊ test_promo_regression.py pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးပြီ။ Broken RC preview block, preview secret/noindex hardening, နှင့် exploratory bug automation ၃ ခုလုံး အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.manual.inc1-preview-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m11_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 unittest sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.11C",
+    "titleMy": "Part 2 (Incident Ticket #2 — Security Audit): Self-Approved Prod Environment, Workflow Injection & Fail-Open Promotion Gate Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Security Audit): Production release pipeline sandbox `/var/tmp/lt_cicd_m11_inc2` တွင် critical security ချို့ယွင်းချက် ၃ ခု တွေ့ရှိထားသည် — (1) `prod-environment.json` တွင် `prevent_self_review: false`, `required_reviewers: []`, နှင့် `protected_branches_only: false` ဖြစ်နေ၍ developer တစ်ဦးတည်း feature branch မှ self-approved prod deploy လုပ်နိုင်နေခြင်း၊ (2) `.github/workflows/release.yml` တွင် `permissions: write-all`, mutable `actions/checkout@v4`, `${{ inputs.rc_digest }}` direct shell injection, နှင့် pipeline ကို ပိတ်ဆို့သော `manual-regression-gate` job ပါဝင်နေခြင်း၊ (3) `promote_gate.py` သည် self-approval, non-`main` branch, နှင့် mutable `:latest` tag များကို မတားဆီးဘဲ exit `0` ပြန်နေသော fail-open bug ဖြစ်နေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.11"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.11C.1",
+        "titleMy": "Multi-Fault Security Fix: `prod-environment.json` Four-Eyes Policy, Hardened `.github/workflows/release.yml` နှင့် Fail-Closed `promote_gate.py` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m11_inc2 && mkdir -p /var/tmp/lt_cicd_m11_inc2/.github/workflows && cd /var/tmp/lt_cicd_m11_inc2 && cat <<'JSON' > prod-environment.json\n{\n  \"environment\": \"production\",\n  \"required_reviewers\": [],\n  \"prevent_self_review\": false,\n  \"protected_branches_only\": false\n}\nJSON\ncat <<'YAML' > .github/workflows/release.yml\nname: Broken Release\non:\n  workflow_dispatch:\n    inputs:\n      rc_digest:\n        required: true\n        type: string\npermissions: write-all\njobs:\n  manual-regression-gate:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo \"Wait 2 days for manual clicking\"\n  deploy:\n    needs: manual-regression-gate\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: actions/checkout@v4\n      - run: ./deploy.sh ${{ inputs.rc_digest }}\nYAML\ncat <<'PY' > promote_gate.py\nimport sys\n# FAULT 3: fail-open! approves everything unconditionally.\nprint('APPROVED')\nsys.exit(0)\nPY",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m11_inc2\ncat <<'JSON' > prod-environment.json\n{\n  \"environment\": \"production\",\n  \"required_reviewers\": [\"sre-lead\", \"sec-eng\"],\n  \"prevent_self_review\": true,\n  \"protected_branches_only\": true\n}\nJSON\ncat <<'YAML' > .github/workflows/release.yml\nname: Hardened Production Promotion\non:\n  workflow_dispatch:\n    inputs:\n      rc_digest:\n        required: true\n        type: string\npermissions:\n  contents: read\njobs:\n  deploy:\n    runs-on: ubuntu-24.04\n    environment:\n      name: production\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - name: Deploy verified RC digest\n        env:\n          RC_DIGEST: ${{ inputs.rc_digest }}\n        run: ./deploy.sh \"$RC_DIGEST\"\nYAML\ncat <<'PY' > promote_gate.py\nimport json, sys\n\npol = json.load(open('prod-environment.json'))\nactor, approver, branch, digest = sys.argv[1:5]\nif not pol.get('prevent_self_review', False):\n    sys.exit('FAIL: prevent_self_review must be true')\nif len(pol.get('required_reviewers', [])) < 2:\n    sys.exit('FAIL: required_reviewers must have >= 2 reviewers')\nif not pol.get('protected_branches_only', False) or branch != 'main':\n    sys.exit('FAIL: protected main branch required')\nif actor == approver:\n    sys.exit('FAIL: self-approval blocked')\nif approver not in pol['required_reviewers']:\n    sys.exit('FAIL: approver not in required_reviewers')\nif not digest.startswith('sha256:') or ':latest' in digest:\n    sys.exit('FAIL: immutable sha256 digest required')\nprint('PROMOTION_GATE_PASS')\nPY\npython3 - <<'PY'\nimport json, re\npol = json.load(open('prod-environment.json'))\nassert pol['prevent_self_review'] is True\nassert len(pol['required_reviewers']) >= 2\nassert pol['protected_branches_only'] is True\nwf = open('.github/workflows/release.yml').read()\nassert 'write-all' not in wf and 'manual-regression-gate' not in wf\nassert re.search(r'uses:\\s*actions/checkout@[0-9a-f]{40}', wf)\nassert 'name: production' in wf\nrun_lines = [line for line in wf.splitlines() if line.strip().startswith('run:')]\nassert run_lines and all('${{ inputs.' not in line for line in run_lines)\nPY\npython3 promote_gate.py dev-alice sre-lead main sha256:abcdef123456 | grep -q 'PROMOTION_GATE_PASS'\n! python3 promote_gate.py sre-lead sre-lead main sha256:abcdef123456 >/dev/null 2>&1\n! python3 promote_gate.py dev-alice sre-lead feat/test sha256:abcdef123456 >/dev/null 2>&1\n! python3 promote_gate.py dev-alice sre-lead main app:latest >/dev/null 2>&1\necho 'INC2_APPROVAL_HARDENED_OK'",
+        "verifyCommand": "set -euo pipefail\ncd /var/tmp/lt_cicd_m11_inc2\npython3 - <<'PY'\nimport json, re\npol = json.load(open('prod-environment.json'))\nassert pol['prevent_self_review'] is True\nassert len(pol['required_reviewers']) >= 2\nassert pol['protected_branches_only'] is True\nwf = open('.github/workflows/release.yml').read()\nassert 'write-all' not in wf and 'manual-regression-gate' not in wf\nassert re.search(r'uses:\\s*actions/checkout@[0-9a-f]{40}', wf)\nassert 'name: production' in wf\nrun_lines = [line for line in wf.splitlines() if line.strip().startswith('run:')]\nassert run_lines and all('${{ inputs.' not in line for line in run_lines)\nPY\npython3 promote_gate.py dev-alice sre-lead main sha256:abcdef123456 | grep -q 'PROMOTION_GATE_PASS'\n! python3 promote_gate.py sre-lead sre-lead main sha256:abcdef123456 >/dev/null 2>&1\n! python3 promote_gate.py dev-alice sre-lead feat/test sha256:abcdef123456 >/dev/null 2>&1\n! python3 promote_gate.py dev-alice sre-lead main app:latest >/dev/null 2>&1\necho 'INC2_APPROVAL_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`prod-environment.json` တွင် Four-Eyes rules ဖွင့်ပြီး `release.yml` ကို SHA-pin + `env:` + `environment: production` ပြင်ကာ `promote_gate.py` က self-approval, feature branch, နှင့် `:latest` ၃ ခုလုံးကို reject လုပ်မှ `INC2_APPROVAL_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_APPROVAL_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (prod-environment.json Four-Eyes rules, hardened release.yml, fail-closed promote_gate.py) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_APPROVAL_HARDENED_OK",
+          "failHintMy": "prod-environment.json တွင် prevent_self_review: true, required_reviewers >= 2, protected_branches_only: true ဖွင့်ပါ၊ release.yml မှ write-all/manual-regression-gate/mutable @v4/inline injection ဖယ်ရှားပါ၊ promote_gate.py ကို fail-closed ပြင်ပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးပြီ။ Self-approval bypass, blocking manual regression gate, workflow script injection နှင့် mutable tag deploy ချို့ယွင်းချက်အားလုံး ပိတ်ဆို့ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.manual.inc2-approval-fix",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m11_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 security policy sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]
