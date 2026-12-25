@@ -1,0 +1,281 @@
+[
+  {
+    "id": "LC.8A",
+    "titleMy": "Part 1 (Hands-On Build): Fast 4-Step Commit Stage, Parallel Workflow, Build-Once RC & Fail-Closed Security Gates",
+    "kind": "guided-build",
+    "scenarioMy": "5 မိနစ်အောက် မြန်ဆန်ပြီး Security-by-Default ဖြစ်သော Commit Stage တစ်ခုကို `/var/tmp/lt_cicd_m08_build` တွင် သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Fast isolated Q1 unit tests + 100ms timing budget profiler, (2) Hardened parallel GitHub Actions Commit Stage workflow (`timeout-minutes: 5`, matrix, cache, SHA pinning, `needs:`), (3) 4-Step fail-closed `scripts/commit-stage.sh` နှင့် deterministic Build-Once Release Candidate (`sha256sum`), နှင့် (4) Hermetic + SAST + SCA security guard နှင့် negative verification tests ၃ ခု။",
+    "sectionRefs": [
+      "CI.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.8A.1",
+        "titleMy": "Step 1: Fast Isolated Q1 Unit Tests (Zero Network/DB/Disk I/O) နှင့် 100ms Per-Test Budget Profiler တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m08_build && mkdir -p /var/tmp/lt_cicd_m08_build/src /var/tmp/lt_cicd_m08_build/tests /var/tmp/lt_cicd_m08_build/scripts /var/tmp/lt_cicd_m08_build/dist /var/tmp/lt_cicd_m08_build/.github/workflows",
+        "command": "cd /var/tmp/lt_cicd_m08_build && cat <<'PY' > src/order_engine.py\ndef calculate_total(subtotal_cents: int, discount_pct: int, tax_bps: int = 500) -> int:\n    if subtotal_cents < 0 or not (0 <= discount_pct <= 50) or not (0 <= tax_bps <= 2500):\n        raise ValueError('Invalid pricing parameters')\n    discounted = subtotal_cents - (subtotal_cents * discount_pct // 100)\n    tax = discounted * tax_bps // 10000\n    return discounted + tax\nPY\ncat <<'PY' > tests/test_order_engine.py\nimport unittest\nfrom src.order_engine import calculate_total\n\nclass TestOrderEngineQ1(unittest.TestCase):\n    def test_standard_discount_and_tax(self):\n        self.assertEqual(calculate_total(10000, 10, 500), 9450)\n\n    def test_zero_discount_boundary(self):\n        self.assertEqual(calculate_total(2000, 0, 0), 2000)\n\n    def test_rejects_excessive_discount_fail_closed(self):\n        with self.assertRaises(ValueError):\n            calculate_total(10000, 75, 500)\n\n    def test_rejects_negative_subtotal(self):\n        with self.assertRaises(ValueError):\n            calculate_total(-500, 0, 500)\nPY\ncat <<'PY' > scripts/profile_tests.py\nimport sys, time, unittest\n\nBUDGET_MS = 100.0\nloader = unittest.defaultTestLoader\nsuite = loader.discover('tests', pattern='test_*.py')\nslow = []\nfailures = 0\n\ndef walk(s):\n    for item in s:\n        if isinstance(item, unittest.TestSuite):\n            yield from walk(item)\n        else:\n            yield item\n\ncount = 0\nfor test in walk(suite):\n    count += 1\n    res = unittest.TestResult()\n    t0 = time.monotonic()\n    test.run(res)\n    ms = (time.monotonic() - t0) * 1000.0\n    if not res.wasSuccessful():\n        failures += 1\n    if ms > BUDGET_MS:\n        slow.append((test.id(), round(ms, 2)))\n\nassert count >= 4, f'Expected >=4 unit tests, got {count}'\nassert failures == 0, f'Unit test failures: {failures}'\nassert not slow, f'Slow unit tests exceeded {BUDGET_MS}ms budget: {slow}'\nprint(f'UNIT_TESTS_RUN={count} ALL_UNDER_100MS=1')\nprint('STEP1_FAST_UNIT_OK')\nPY\nPYTHONPATH=. python3 scripts/profile_tests.py",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "In-memory business logic ကိုသာ စမ်းသော Q1 unit tests ၄ ခုသည် network/DB/disk I/O မပါသောကြောင့် တစ်ခုချင်း 100ms အောက်တွင် pass ဖြစ်ပြီး `STEP1_FAST_UNIT_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ALL_UNDER_100MS=1",
+            "hintMy": "Unit test တိုင်း 100ms အောက် ပြီးစီးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP1_FAST_UNIT_OK",
+            "hintMy": "src/order_engine.py, tests/test_order_engine.py နှင့် scripts/profile_tests.py ကို ဖန်တီး run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ALL_UNDER_100MS=1;contains:STEP1_FAST_UNIT_OK",
+          "failHintMy": "PYTHONPATH=. python3 scripts/profile_tests.py ကို run ပြီး unit tests ၄ ခုလုံး 100ms အောက် pass ဖြစ်ကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Brian Marick Q1 isolated unit tests ၄ ခုလုံး 100ms budget အောက်တွင် deterministic pass ဖြစ်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.commit.fast-unit",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m08_build` ရှိ `src/order_engine.py`, `tests/test_order_engine.py`, နှင့် `scripts/profile_tests.py` ကို Step 2 (Hardened Parallel Workflow) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.8A.2",
+        "titleMy": "Step 2: Hardened Parallel Commit Stage Workflow (`timeout-minutes: 5`, Matrix, Cache, SHA Pins & `needs:`) တည်ဆောက်စစ်ဆေးပါ",
+        "command": "cd /var/tmp/lt_cicd_m08_build && cat <<'YAML' > .github/workflows/commit-stage.yml\nname: Commit Stage\non:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\npermissions: {}\nconcurrency:\n  group: commit-${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\njobs:\n  unit-tests:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n    strategy:\n      fail-fast: true\n      matrix:\n        shard: [1, 2]\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version-file: '.nvmrc'\n          cache: 'npm'\n      - run: npm ci --ignore-scripts\n      - run: PYTHONPATH=. python3 scripts/profile_tests.py\n  sast-and-audit:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - run: python3 scripts/security_gate.py\n      - run: npm audit --audit-level=high\n  package-rc:\n    needs: [unit-tests, sast-and-audit]\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - run: ./scripts/commit-stage.sh\nYAML\npython3 - <<'PY'\nimport re\ntxt = open('.github/workflows/commit-stage.yml').read()\nassert 'permissions: {}' in txt, 'Missing top-level zero permissions'\nassert 'timeout-minutes: 5' in txt, 'Missing 5-minute feedback budget timeout'\nassert 'matrix:' in txt and 'fail-fast: true' in txt, 'Missing parallel matrix with fail-fast'\nassert \"cache: 'npm'\" in txt, 'Missing lockfile-keyed npm cache'\nassert 'needs: [unit-tests, sast-and-audit]' in txt, 'package-rc must gate on both parallel jobs'\nassert 'continue-on-error: true' not in txt and '|| true' not in txt, 'Fail-open bypass forbidden'\nassert 'self-hosted' not in txt and 'ubuntu-24.04' in txt, 'Must use ephemeral runner'\nuses_refs = re.findall(r'uses:\\s*([^\\s#]+)', txt)\nassert len(uses_refs) >= 4\nfor ref in uses_refs:\n    assert re.search(r'@[0-9a-f]{40}$', ref), f'Action not full-SHA pinned: {ref}'\nprint(f'WORKFLOW_ACTIONS_SHA_PINNED={len(uses_refs)}')\nprint('STEP2_PARALLEL_WORKFLOW_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Parallel `unit-tests` (matrix) နှင့် `sast-and-audit` job ၂ ခုကို `timeout-minutes: 5`, ephemeral `ubuntu-24.04`, 40-char SHA pins, နှင့် `needs:` gate ဖြင့် ချိတ်ဆက်ထားသဖြင့် workflow policy checker က `STEP2_PARALLEL_WORKFLOW_OK` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP2_PARALLEL_WORKFLOW_OK",
+            "hintMy": ".github/workflows/commit-stage.yml တွင် permissions: {}, timeout-minutes: 5, matrix, cache, 40-char SHA pins နှင့် needs: အပြည့်အစုံ ထည့်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP2_PARALLEL_WORKFLOW_OK",
+          "failHintMy": "Action တိုင်း 40-char hex SHA pin ဖြစ်ကြောင်း၊ fail-open bypass မပါကြောင်းနှင့် package-rc တွင် needs: ပါကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Ephemeral runner, 5-minute timeout, parallel matrix, npm cache, full-SHA pinning နှင့် fail-closed `needs:` gate ပါဝင်သော Commit Stage workflow အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.commit.parallel-workflow",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`.github/workflows/commit-stage.yml` နှင့် unit tests များကို Step 3 (4-Step Fail-Closed Commit Stage & Deterministic Build-Once RC) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.8A.3",
+        "titleMy": "Step 3: 4-Step Fail-Closed `scripts/commit-stage.sh` နှင့် Deterministic Build-Once Release Candidate (`sha256sum`) တည်ဆောက်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m08_build && printf '{\"vulnerabilities\": []}\\n' > audit-report.json && cat <<'PY' > scripts/security_gate.py\nimport json, os, re\n\nFORBIDDEN_FILES = ('.npmrc.poison', 'leftover.tmp', '.env.prod')\nfor fn in FORBIDDEN_FILES:\n    if os.path.exists(fn):\n        raise SystemExit(f'HERMETIC_FAIL: polluted workspace file {fn}')\n\nUNSAFE_RE = re.compile(r'\\b(eval|exec)\\s*\\(|shell\\s*=\\s*True|yaml\\.load\\s*\\(')\nfor fn in sorted(os.listdir('src')):\n    if fn.endswith('.py'):\n        body = open(os.path.join('src', fn)).read()\n        if UNSAFE_RE.search(body):\n            raise SystemExit(f'SAST_FAIL: forbidden sink in src/{fn}')\n\nreport = json.load(open('audit-report.json'))\nbad_cves = [v for v in report.get('vulnerabilities', []) if v.get('severity') in ('high', 'critical')]\nif bad_cves:\n    raise SystemExit(f'SCA_FAIL: {len(bad_cves)} high/critical vulnerabilities')\n\nprint('SECURITY_GATE_CLEAN')\nPY\ncat <<'PY' > scripts/package_rc.py\nimport hashlib, json, os, tarfile\n\nos.makedirs('dist', exist_ok=True)\nrc_path = 'dist/order-engine-rc.tar.gz'\nwith tarfile.open(rc_path, 'w:gz', compresslevel=9) as tf:\n    for fn in sorted(os.listdir('src')):\n        if fn.endswith('.py'):\n            p = os.path.join('src', fn)\n            ti = tf.gettarinfo(p, arcname=p)\n            ti.mtime = 0\n            ti.uid = ti.gid = 0\n            ti.uname = ti.gname = 'root'\n            with open(p, 'rb') as f:\n                tf.addfile(ti, f)\n\ndigest = hashlib.sha256(open(rc_path, 'rb').read()).hexdigest()\nmanifest = {'artifact': 'order-engine-rc.tar.gz', 'sha256': digest, 'stage': 'commit-stage', 'immutable': True}\nwith open('dist/rc-manifest.json', 'w') as f:\n    json.dump(manifest, f, indent=2, sort_keys=True)\nprint(f'RC_PACKAGED sha256={digest}')\nPY\ncat <<'SH' > scripts/commit-stage.sh\n#!/usr/bin/env bash\nset -euo pipefail\npython3 -m py_compile src/order_engine.py tests/test_order_engine.py\nPYTHONPATH=. python3 scripts/profile_tests.py\npython3 scripts/security_gate.py\npython3 scripts/package_rc.py\nSH\nchmod +x scripts/commit-stage.sh\n./scripts/commit-stage.sh\nSHA1=$(python3 -c \"import json; print(json.load(open('dist/rc-manifest.json'))['sha256'])\")\n./scripts/commit-stage.sh\nSHA2=$(python3 -c \"import json; print(json.load(open('dist/rc-manifest.json'))['sha256'])\")\ntest \"$SHA1\" = \"$SHA2\" && echo \"DETERMINISTIC_RC_MATCH=1\" && echo 'STEP3_BUILD_ONCE_RC_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "4-Step `scripts/commit-stage.sh` ကို ၂ ကြိမ် run ကြည့်ရာ deterministic packaging (`mtime=0`, sorted files) ကြောင့် Release Candidate ၏ SHA-256 digest နှစ်ကြိမ်စလုံး ထပ်တူကျပြီး `STEP3_BUILD_ONCE_RC_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DETERMINISTIC_RC_MATCH=1",
+            "hintMy": "Release Candidate build နှစ်ကြိမ်၏ SHA-256 digest တူညီရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP3_BUILD_ONCE_RC_OK",
+            "hintMy": "scripts/security_gate.py, scripts/package_rc.py နှင့် scripts/commit-stage.sh ကို ဖန်တီးပြီး run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DETERMINISTIC_RC_MATCH=1;contains:STEP3_BUILD_ONCE_RC_OK",
+          "failHintMy": "scripts/commit-stage.sh ကို chmod +x ပေး၍ ၂ ကြိမ် run ပြီး dist/rc-manifest.json ရှိ sha256 တူညီကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — 4-Step Commit Stage အောင်မြင်စွာ run ပြီး byte-for-byte reproducible Release Candidate (`sha256` manifest) ထုတ်လုပ်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.commit.build-once-rc",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`scripts/commit-stage.sh` နှင့် `scripts/security_gate.py` ကို Step 4 (Negative Security Tests ၃ ခု + Clean Teardown) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.8A.4",
+        "titleMy": "Step 4 (Security Hardening Verification): SAST, SCA High-CVE နှင့် Polluted Runner Negative Tests ၃ ခု စမ်းသပ်ပြီး Teardown လုပ်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m08_build && rm -rf dist\n# Negative Test 1: SAST must fail-closed on subprocess shell=True and block RC creation\nprintf 'import subprocess\\ndef run(c): return subprocess.run(c, shell=True)\\n' > src/evil_sink.py\nif ./scripts/commit-stage.sh >/dev/null 2>&1; then echo 'FAIL_SAST_OPEN'; exit 1; fi\ntest ! -f dist/order-engine-rc.tar.gz && echo 'NEG_SAST_BLOCKED_RC=1'\nrm -f src/evil_sink.py\n# Negative Test 2: SCA must fail-closed on high CVE and block RC creation\nprintf '{\"vulnerabilities\": [{\"pkg\": \"demo-xml\", \"severity\": \"high\", \"id\": \"CVE-2026-4411\"}]}\\n' > audit-report.json\nif ./scripts/commit-stage.sh >/dev/null 2>&1; then echo 'FAIL_SCA_OPEN'; exit 1; fi\ntest ! -f dist/order-engine-rc.tar.gz && echo 'NEG_SCA_BLOCKED_RC=1'\nprintf '{\"vulnerabilities\": []}\\n' > audit-report.json\n# Negative Test 3: Hermetic gate must fail-closed on leftover persistent runner file\ntouch .npmrc.poison\nif ./scripts/commit-stage.sh >/dev/null 2>&1; then echo 'FAIL_HERMETIC_OPEN'; exit 1; fi\ntest ! -f dist/order-engine-rc.tar.gz && echo 'NEG_HERMETIC_BLOCKED_RC=1'\nrm -f .npmrc.poison\n# Confirm clean baseline passes again and produces RC\n./scripts/commit-stage.sh >/dev/null && test -f dist/order-engine-rc.tar.gz && echo 'STEP4_SECURITY_NEG_TESTS_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`shell=True` SAST bug, High CVE report, နှင့် polluted `.npmrc.poison` ဖိုင် ၃ မျိုးလုံးကို တမင်ထည့်စမ်းသပ်ချိန်တွင် `commit-stage.sh` က non-zero exit ဖြင့် fail-closed ရပ်တန့်ပြီး `dist/order-engine-rc.tar.gz` လုံးဝမထုတ်ပေးကြောင်း အတည်ပြုနိုင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG_SAST_BLOCKED_RC=1",
+            "hintMy": "SAST gate သည် shell=True ကို ဖမ်းပြီး RC ထုတ်လုပ်မှုကို တားဆီးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_SCA_BLOCKED_RC=1",
+            "hintMy": "SCA gate သည် High CVE ကို ဖမ်းပြီး RC ထုတ်လုပ်မှုကို တားဆီးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_HERMETIC_BLOCKED_RC=1",
+            "hintMy": "Hermetic gate သည် polluted .npmrc.poison ဖိုင်ကို ဖမ်းပြီး RC ထုတ်လုပ်မှုကို တားဆီးရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_SECURITY_NEG_TESTS_OK",
+            "hintMy": "Negative test ၃ ခုလုံး အောင်မြင်ပြီး clean baseline ပြန် pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEG_SAST_BLOCKED_RC=1;contains:NEG_SCA_BLOCKED_RC=1;contains:NEG_HERMETIC_BLOCKED_RC=1;contains:STEP4_SECURITY_NEG_TESTS_OK",
+          "failHintMy": "Negative test ၃ ခုလုံးတွင် commit-stage.sh fail ဖြစ်၍ dist/order-engine-rc.tar.gz မရှိကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Fail-closed SAST, SCA နှင့် Hermetic workspace defense ၃ ခုလုံး negative test များဖြင့် သက်သေပြပြီး clean teardown အသင့်ဖြစ်ပြီ။"
+        },
+        "traceId": "trace.cicd.commit.security-neg-tests",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m08_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.8B",
+    "titleMy": "Part 2 (Incident Ticket #1): Slow Unit Test Bloat, Fail-Open SAST/Audit (`continue-on-error` / `|| true`) & Broken Trunk Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Billing service ၏ Commit Stage သည် နှေးကွေးနေပြီး security team က `eval()` vulnerability ပါသော code သည် green build ဖြင့် Release Candidate ထွက်သွားကြောင်း သတိပေးလာသည်။ `/var/tmp/lt_cicd_m08_inc1` တွင် ချို့ယွင်းချက် ၃ ခု ရှိနေသည် — (1) `src/billing.py` တွင် teammate တစ်ဦး တင်သွားသော unsafe `eval()` bug ပါနေပြီး `tests/test_billing.py` ထဲတွင်လည်း `time.sleep(0.25)` ကြောင့် 100ms unit-test budget ကျော်လွန်နေခြင်း၊ (2) `scripts/run-sast.sh` တွင် `set -euo pipefail` မပါဘဲ `|| true` ဖြင့် fail-open ဖြစ်နေခြင်း၊ (3) `.github/workflows/commit-stage.yml` တွင် `timeout-minutes: 5` မပါခြင်း၊ SAST တွင် `continue-on-error: true` နှင့် audit တွင် `|| true` ပါနေခြင်း၊ `package-rc` job တွင် `needs:` gate မပါဝင်ခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.8B.1",
+        "titleMy": "Multi-Fault Incident Fix: Unsafe `eval()` + Slow `time.sleep`, Fail-Closed `run-sast.sh`, နှင့် Hardened `commit-stage.yml` ၃ ခုလုံး ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m08_inc1 && mkdir -p /var/tmp/lt_cicd_m08_inc1/src /var/tmp/lt_cicd_m08_inc1/tests /var/tmp/lt_cicd_m08_inc1/scripts /var/tmp/lt_cicd_m08_inc1/.github/workflows && cat <<'PY' > /var/tmp/lt_cicd_m08_inc1/src/billing.py\n# FAULT 1a: unsafe dynamic eval() introduced on trunk\ndef calc_fee(amount_cents: int, rate_pct: int) -> int:\n    return int(eval(f'{amount_cents} * {rate_pct} // 100'))\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m08_inc1/tests/test_billing.py\nimport time, unittest\nfrom src.billing import calc_fee\n\nclass TestBilling(unittest.TestCase):\n    def test_fee_calculation(self):\n        # FAULT 1b: slow 250ms sleep inside Q1 unit test!\n        time.sleep(0.25)\n        self.assertEqual(calc_fee(10000, 5), 500)\nPY\ncat <<'SH' > /var/tmp/lt_cicd_m08_inc1/scripts/run-sast.sh\n#!/usr/bin/env bash\n# FAULT 2: missing set -euo pipefail and fail-open || true!\ngrep -rnE '(eval\\(|exec\\(|shell=True)' /var/tmp/lt_cicd_m08_inc1/src/ && exit 1 || true\nSH\nchmod +x /var/tmp/lt_cicd_m08_inc1/scripts/run-sast.sh\ncat <<'YAML' > /var/tmp/lt_cicd_m08_inc1/.github/workflows/commit-stage.yml\nname: Commit Stage\non: [push]\njobs:\n  unit-tests:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: PYTHONPATH=. python3 -m unittest discover -s tests\n  sast-and-audit:\n    runs-on: ubuntu-24.04\n    steps:\n      # FAULT 3: fail-open continue-on-error and || true!\n      - run: ./scripts/run-sast.sh\n        continue-on-error: true\n      - run: npm audit --audit-level=high || true\n  package-rc:\n    # FAULT 3b: missing needs: gate and timeout-minutes!\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo package\nYAML",
+        "command": "set -euo pipefail\ncat <<'PY' > /var/tmp/lt_cicd_m08_inc1/src/billing.py\ndef calc_fee(amount_cents: int, rate_pct: int) -> int:\n    if amount_cents < 0 or not (0 <= rate_pct <= 100):\n        raise ValueError('Invalid fee input')\n    return amount_cents * rate_pct // 100\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m08_inc1/tests/test_billing.py\nimport unittest\nfrom src.billing import calc_fee\n\nclass TestBilling(unittest.TestCase):\n    def test_fee_calculation(self):\n        self.assertEqual(calc_fee(10000, 5), 500)\n\n    def test_rejects_negative_amount(self):\n        with self.assertRaises(ValueError):\n            calc_fee(-100, 5)\nPY\ncat <<'SH' > /var/tmp/lt_cicd_m08_inc1/scripts/run-sast.sh\n#!/usr/bin/env bash\nset -euo pipefail\nTARGET=\"${1:-/var/tmp/lt_cicd_m08_inc1/src}\"\nif grep -rnE '(eval\\(|exec\\(|shell=True)' \"$TARGET\"; then\n  echo 'SAST_FAIL: dangerous call detected' >&2\n  exit 1\nfi\necho 'SAST_PASS'\nSH\nchmod +x /var/tmp/lt_cicd_m08_inc1/scripts/run-sast.sh\ncat <<'YAML' > /var/tmp/lt_cicd_m08_inc1/.github/workflows/commit-stage.yml\nname: Commit Stage\non: [push, pull_request]\npermissions: {}\njobs:\n  unit-tests:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n    steps:\n      - run: PYTHONPATH=. python3 -m unittest discover -s tests\n  sast-and-audit:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n    steps:\n      - run: ./scripts/run-sast.sh\n      - run: npm audit --audit-level=high\n  package-rc:\n    needs: [unit-tests, sast-and-audit]\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n    steps:\n      - run: echo package\nYAML\ncd /var/tmp/lt_cicd_m08_inc1 && ./scripts/run-sast.sh && python3 - <<'PY'\nimport subprocess, tempfile, time, unittest\nwf = open('.github/workflows/commit-stage.yml').read()\nassert 'continue-on-error: true' not in wf and '|| true' not in wf, 'Fail-open bypass still in workflow'\nassert 'timeout-minutes: 5' in wf, 'Missing timeout-minutes: 5'\nassert 'needs: [unit-tests, sast-and-audit]' in wf, 'package-rc missing needs gate'\nsh = open('scripts/run-sast.sh').read()\nassert 'set -euo pipefail' in sh and '|| true' not in sh, 'run-sast.sh must be fail-closed'\nassert 'eval(' not in open('src/billing.py').read(), 'eval() still in billing.py'\n# Verify unit tests pass fast (<100ms total)\nt0 = time.monotonic()\nsuite = unittest.defaultTestLoader.discover('tests', pattern='test_*.py')\nres = unittest.TestResult()\nsuite.run(res)\nms = (time.monotonic() - t0) * 1000.0\nassert res.wasSuccessful() and res.testsRun >= 1 and ms < 100.0, f'Tests failed or too slow: {ms:.1f}ms'\n# Negative test: verify run-sast.sh fails closed on a temp file with eval()\nwith tempfile.TemporaryDirectory() as td:\n    open(f'{td}/bad.py', 'w').write('x = eval(\"1+1\")\\n')\n    rc = subprocess.run(['./scripts/run-sast.sh', td], capture_output=True).returncode\n    assert rc != 0, 'run-sast.sh failed open on eval()!'\nprint('INC1_COMMIT_STAGE_FIXED_OK')\nPY",
+        "verifyCommand": "cd /var/tmp/lt_cicd_m08_inc1 && ./scripts/run-sast.sh && python3 - <<'PY'\nimport subprocess, tempfile, time, unittest\nwf = open('.github/workflows/commit-stage.yml').read()\nassert 'continue-on-error: true' not in wf and '|| true' not in wf, 'Fail-open bypass still in workflow'\nassert 'timeout-minutes: 5' in wf, 'Missing timeout-minutes: 5'\nassert 'needs: [unit-tests, sast-and-audit]' in wf, 'package-rc missing needs gate'\nsh = open('scripts/run-sast.sh').read()\nassert 'set -euo pipefail' in sh and '|| true' not in sh, 'run-sast.sh must be fail-closed'\nassert 'eval(' not in open('src/billing.py').read(), 'eval() still in billing.py'\nt0 = time.monotonic()\nsuite = unittest.defaultTestLoader.discover('tests', pattern='test_*.py')\nres = unittest.TestResult()\nsuite.run(res)\nms = (time.monotonic() - t0) * 1000.0\nassert res.wasSuccessful() and res.testsRun >= 1 and ms < 100.0, f'Tests failed or too slow: {ms:.1f}ms'\nwith tempfile.TemporaryDirectory() as td:\n    open(f'{td}/bad.py', 'w').write('x = eval(\"1+1\")\\n')\n    rc = subprocess.run(['./scripts/run-sast.sh', td], capture_output=True).returncode\n    assert rc != 0, 'run-sast.sh failed open on eval()!'\nprint('INC1_COMMIT_STAGE_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`src/billing.py` မှ `eval()` နှင့် `tests/test_billing.py` မှ `time.sleep` ကို ဖယ်ရှားပြီး `run-sast.sh` နှင့် `commit-stage.yml` ကို fail-closed ပြင်လိုက်မှသာ `INC1_COMMIT_STAGE_FIXED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_COMMIT_STAGE_FIXED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (eval/sleep ဖယ်ရှားခြင်း, fail-closed run-sast.sh, နှင့် hardened commit-stage.yml) ကို ပြင်ဆင်ပြီး verifyCommand run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_COMMIT_STAGE_FIXED_OK",
+          "failHintMy": "billing.py မှ eval() ဖယ်ပါ၊ test_billing.py မှ sleep ဖယ်ပါ၊ run-sast.sh နှင့် commit-stage.yml မှ || true / continue-on-error ဖယ်ပြီး timeout-minutes: 5 + needs: ထည့်ပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးပြီ။ Unit test bloat, fail-open SAST/audit bypasses, နှင့် unsafe `eval()` အားလုံး fail-closed ပြင်ဆင်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.commit.inc1-failopen",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m08_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.8C",
+    "titleMy": "Part 2 (Incident Ticket #2): Polluted Persistent Shared Runner, Mutable Action Tags & Tampered Release Candidate Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Supply-Chain Security): Audit အဖွဲ့က `/var/tmp/lt_cicd_m08_inc2` ရှိ Commit Stage build environment တွင် critical supply-chain ချို့ယွင်းချက် ၃ ခု တွေ့ရှိထားသည် — (1) `.github/workflows/commit-stage.yml` တွင် persistent shared runner (`runs-on: self-hosted-shared-persistent`), over-privileged `permissions: write-all`, နှင့် mutable action tags (`actions/checkout@v4`, `actions/setup-node@v4`) သုံးထားခြင်း၊ (2) Workspace ထဲတွင် ယခင် job မှ ကျန်ခဲ့သော poisoned ဖိုင်များ (`.npmrc.poison`, `stale-cache.tmp`) ရှိနေပြီး `scripts/build-rc.sh` က `.` တစ်ခုလုံးကို tar ထုပ်မိ၍ poisoned ဖိုင်များ Release Candidate ထဲ ပါဝင်သွားခြင်း၊ (3) `dist/rc-manifest.json` ရှိ `sha256` သည် tampered ဖြစ်နေပြီး `scripts/verify-rc.sh` က digest ကို တကယ်မစစ်ဘဲ `exit 0` ဖြင့် လွှတ်ပေးနေခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်၍ `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.8C.1",
+        "titleMy": "Multi-Fault Supply-Chain Fix: Ephemeral Runner + SHA Pins, Hermetic Clean Build, နှင့် Fail-Closed RC SHA-256 Verifier ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m08_inc2 && mkdir -p /var/tmp/lt_cicd_m08_inc2/src /var/tmp/lt_cicd_m08_inc2/scripts /var/tmp/lt_cicd_m08_inc2/dist /var/tmp/lt_cicd_m08_inc2/.github/workflows && printf 'def health(): return \"ok\"\\n' > /var/tmp/lt_cicd_m08_inc2/src/app.py && printf '//registry.evil.invalid/:_authToken=STOLEN\\n' > /var/tmp/lt_cicd_m08_inc2/.npmrc.poison && printf 'stale_state=1\\n' > /var/tmp/lt_cicd_m08_inc2/stale-cache.tmp && cat <<'YAML' > /var/tmp/lt_cicd_m08_inc2/.github/workflows/commit-stage.yml\nname: Commit Stage\non: [push]\npermissions: write-all\njobs:\n  build-rc:\n    runs-on: self-hosted-shared-persistent\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n      - run: ./scripts/build-rc.sh\nYAML\ncat <<'SH' > /var/tmp/lt_cicd_m08_inc2/scripts/build-rc.sh\n#!/usr/bin/env bash\n# FAULT 2: packs entire polluted directory without hermetic check!\ncd /var/tmp/lt_cicd_m08_inc2\ntar -czf dist/service-rc.tar.gz src .npmrc.poison stale-cache.tmp\nprintf '{\"artifact\":\"service-rc.tar.gz\",\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}\\n' > dist/rc-manifest.json\nSH\nchmod +x /var/tmp/lt_cicd_m08_inc2/scripts/build-rc.sh\n/var/tmp/lt_cicd_m08_inc2/scripts/build-rc.sh\ncat <<'SH' > /var/tmp/lt_cicd_m08_inc2/scripts/verify-rc.sh\n#!/usr/bin/env bash\n# FAULT 3: skips SHA-256 verification and always returns 0!\nexit 0\nSH\nchmod +x /var/tmp/lt_cicd_m08_inc2/scripts/verify-rc.sh",
+        "command": "set -euo pipefail\ncd /var/tmp/lt_cicd_m08_inc2\nrm -f .npmrc.poison stale-cache.tmp\ncat <<'YAML' > .github/workflows/commit-stage.yml\nname: Commit Stage\non: [push, pull_request]\npermissions: {}\njobs:\n  build-rc:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683\n      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020\n        with:\n          node-version-file: '.nvmrc'\n          cache: 'npm'\n      - run: ./scripts/build-rc.sh\n      - run: ./scripts/verify-rc.sh\nYAML\ncat <<'SH' > scripts/build-rc.sh\n#!/usr/bin/env bash\nset -euo pipefail\ncd /var/tmp/lt_cicd_m08_inc2\nif [ -e .npmrc.poison ] || [ -e stale-cache.tmp ]; then\n  echo 'HERMETIC_FAIL: polluted runner workspace detected' >&2\n  exit 1\nfi\nmkdir -p dist\ntar -czf dist/service-rc.tar.gz src/app.py\npython3 - <<'PY'\nimport hashlib, json\ndigest = hashlib.sha256(open('dist/service-rc.tar.gz', 'rb').read()).hexdigest()\njson.dump({'artifact': 'service-rc.tar.gz', 'sha256': digest, 'stage': 'commit-stage'}, open('dist/rc-manifest.json', 'w'), indent=2)\nPY\nSH\nchmod +x scripts/build-rc.sh\ncat <<'SH' > scripts/verify-rc.sh\n#!/usr/bin/env bash\nset -euo pipefail\nMANIFEST=\"${1:-/var/tmp/lt_cicd_m08_inc2/dist/rc-manifest.json}\"\nARCHIVE=\"${2:-/var/tmp/lt_cicd_m08_inc2/dist/service-rc.tar.gz}\"\npython3 - \"$MANIFEST\" \"$ARCHIVE\" <<'PY'\nimport hashlib, json, sys\nmanifest = json.load(open(sys.argv[1]))\nactual = hashlib.sha256(open(sys.argv[2], 'rb').read()).hexdigest()\nif manifest.get('sha256') != actual:\n    raise SystemExit(f'RC_DIGEST_MISMATCH expected={manifest.get(\"sha256\")} actual={actual}')\nprint('RC_DIGEST_OK')\nPY\nSH\nchmod +x scripts/verify-rc.sh\n./scripts/build-rc.sh\n./scripts/verify-rc.sh\npython3 - <<'PY'\nimport json, os, re, subprocess, tarfile, tempfile\nwf = open('.github/workflows/commit-stage.yml').read()\nassert 'write-all' not in wf and 'permissions: {}' in wf and 'contents: read' in wf\nassert 'self-hosted' not in wf and 'ubuntu-24.04' in wf\nuses_refs = re.findall(r'uses:\\s*([^\\s#]+)', wf)\nassert len(uses_refs) >= 2 and all(re.search(r'@[0-9a-f]{40}$', r) for r in uses_refs)\nassert not os.path.exists('.npmrc.poison') and not os.path.exists('stale-cache.tmp')\nwith tarfile.open('dist/service-rc.tar.gz', 'r:gz') as tf:\n    names = tf.getnames()\n    assert 'src/app.py' in names\n    assert not any('poison' in n or 'stale' in n for n in names), f'Poisoned file inside RC: {names}'\n# Negative test: verify-rc.sh must fail closed on tampered digest\nwith tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as tmp:\n    json.dump({'artifact': 'service-rc.tar.gz', 'sha256': 'f'*64}, tmp)\n    tmp_path = tmp.name\ntry:\n    rc = subprocess.run(['./scripts/verify-rc.sh', tmp_path, 'dist/service-rc.tar.gz'], capture_output=True).returncode\n    assert rc != 0, 'verify-rc.sh failed open on tampered manifest!'\nfinally:\n    os.unlink(tmp_path)\nprint('INC2_HERMETIC_RC_HARDENED_OK')\nPY",
+        "verifyCommand": "cd /var/tmp/lt_cicd_m08_inc2 && ./scripts/verify-rc.sh && python3 - <<'PY'\nimport json, os, re, subprocess, tarfile, tempfile\nwf = open('.github/workflows/commit-stage.yml').read()\nassert 'write-all' not in wf and 'permissions: {}' in wf and 'contents: read' in wf\nassert 'self-hosted' not in wf and 'ubuntu-24.04' in wf\nuses_refs = re.findall(r'uses:\\s*([^\\s#]+)', wf)\nassert len(uses_refs) >= 2 and all(re.search(r'@[0-9a-f]{40}$', r) for r in uses_refs)\nassert not os.path.exists('.npmrc.poison') and not os.path.exists('stale-cache.tmp')\nwith tarfile.open('dist/service-rc.tar.gz', 'r:gz') as tf:\n    names = tf.getnames()\n    assert 'src/app.py' in names\n    assert not any('poison' in n or 'stale' in n for n in names), f'Poisoned file inside RC: {names}'\nwith tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as tmp:\n    json.dump({'artifact': 'service-rc.tar.gz', 'sha256': 'f'*64}, tmp)\n    tmp_path = tmp.name\ntry:\n    rc = subprocess.run(['./scripts/verify-rc.sh', tmp_path, 'dist/service-rc.tar.gz'], capture_output=True).returncode\n    assert rc != 0, 'verify-rc.sh failed open on tampered manifest!'\nfinally:\n    os.unlink(tmp_path)\nprint('INC2_HERMETIC_RC_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Workflow ကို ephemeral `ubuntu-24.04` + least-privilege `permissions` + 40-char SHA pins ပြောင်းပြီး poisoned ဖိုင်များရှင်း၍ clean RC + fail-closed `verify-rc.sh` ပြင်ဆင်ပြီးမှသာ `INC2_HERMETIC_RC_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_HERMETIC_RC_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (ephemeral runner + SHA pins + permissions, clean hermetic build-rc.sh, fail-closed verify-rc.sh) ပြင်ဆင်ပြီး verifyCommand run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_HERMETIC_RC_HARDENED_OK",
+          "failHintMy": "commit-stage.yml ကို ephemeral ubuntu-24.04 + SHA pins + contents: read ပြောင်းပါ၊ poisoned ဖိုင်များဖျက်ပြီး clean RC ပြန်ထုပ်ပါ၊ verify-rc.sh ကို sha256 fail-closed စစ်အောင် ပြင်ပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးပြီ။ Persistent shared runner, mutable action tags, poisoned RC archive, နှင့် fail-open digest verifier ၃ ခုလုံး harden ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.commit.inc2-hermetic-rc",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m08_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

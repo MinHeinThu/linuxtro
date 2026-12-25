@@ -1,0 +1,137 @@
+[
+  {
+    "id": "trace.cicd.commit.fast-unit",
+    "command": "PYTHONPATH=. python3 scripts/profile_tests.py",
+    "sectionRef": "CI.8",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`src/order_engine.py`, `tests/test_order_engine.py`, နှင့် `scripts/profile_tests.py` ကို sandbox workspace ထဲတွင် ရေးသားဖတ်ရှုသည်။",
+        "whyMy": "Commit Stage ၏ 99% ဖြစ်သော Q1 unit tests များသည် pure business logic ကိုသာ စမ်းသပ်ရန် သီးခြား module အဖြစ် ခွဲထုတ်ထားသည်။",
+        "evidence": "4 unit tests discovered in tests/"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`profile_tests.py` က unit test ၄ ခုကို run ပြီး test တစ်ခုချင်းစီ၏ execution latency ကို `time.monotonic()` ဖြင့် တိုင်းတာ၍ `100.0ms` budget နှင့် စစ်ဆေးသည်။",
+        "whyMy": "Network, disk I/O, DB နှင့် full app startup မပါသော Q1 unit tests များသာ ၅ မိနစ်အောက် Commit Stage feedback budget ကို ထိန်းသိမ်းနိုင်သည်။",
+        "evidence": "UNIT_TESTS_RUN=4 ALL_UNDER_100MS=1",
+        "verifyWith": "PYTHONPATH=. python3 /var/tmp/lt_cicd_m08_build/scripts/profile_tests.py"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Tests အားလုံး pass ဖြစ်ပြီး 100ms အောက် ပြီးစီးသဖြင့် exit code `0` နှင့် `STEP1_FAST_UNIT_OK` ထွက်လာသည်။",
+        "whyMy": "Slow test သို့မဟုတ် assertion failure တစ်ခုခုရှိပါက fail-closed non-zero exit ဖြင့် ချက်ချင်းသတိပေးနိုင်စေရန်ဖြစ်သည်။",
+        "evidence": "STEP1_FAST_UNIT_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.commit.parallel-workflow",
+    "command": "Create and validate hardened parallel .github/workflows/commit-stage.yml",
+    "sectionRef": "CI.8",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.github/workflows/commit-stage.yml` ဖိုင်တွင် `permissions: {}`, `timeout-minutes: 5`, parallel `unit-tests` matrix, `sast-and-audit`, နှင့် `needs:` gated `package-rc` job တို့ကို ရေးသားသည်။",
+        "whyMy": "Parallel sharding နှင့် lockfile-keyed caching သည် wall-clock latency ကို ၅ မိနစ်အောက် လျှော့ချပေးပြီး `needs:` သည် checks အားလုံး green မှ RC ထုတ်ခွင့်ပေးသည်။",
+        "evidence": ".github/workflows/commit-stage.yml written"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Python workflow policy checker က ephemeral `ubuntu-24.04`, 40-char hex SHA action pins, fail-open bypass မပါခြင်းနှင့် `needs:` gate တို့ကို regex/assertion ဖြင့် အတည်ပြုသည်။",
+        "whyMy": "Mutable `@v4` tag hijacking, over-privileged `GITHUB_TOKEN`, နှင့် `continue-on-error: true` silent security bypasses များကို CI မ run မီ ပိတ်ဆို့ရန်ဖြစ်သည်။",
+        "evidence": "WORKFLOW_ACTIONS_SHA_PINNED=4 & STEP2_PARALLEL_WORKFLOW_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m08_build/.github/workflows/commit-stage.yml"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.commit.build-once-rc",
+    "command": "./scripts/commit-stage.sh (x2) and verify deterministic SHA-256 digest",
+    "sectionRef": "CI.8",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`scripts/commit-stage.sh` သည် `set -euo pipefail` ဖြင့် Step 1 (`py_compile`) → Step 2 (`profile_tests.py`) → Step 3 (`security_gate.py`) → Step 4 (`package_rc.py`) ကို အစဉ်လိုက် fail-closed run သည်။",
+        "whyMy": "အဆင့် ၁–၃ တစ်ခုခု fail ဖြစ်လျှင် Step 4 Release Candidate packaging ကို ချက်ချင်းရပ်တန့်စေရန်ဖြစ်သည်။",
+        "evidence": "SECURITY_GATE_CLEAN"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`package_rc.py` သည် sorted file order, `mtime=0`, `uid/gid=0` ဖြင့် `dist/order-engine-rc.tar.gz` ကို ထုပ်ပိုးပြီး SHA-256 digest ကို `dist/rc-manifest.json` တွင် သိမ်းဆည်းသည်။",
+        "whyMy": "Deterministic Build-Once Release Candidate သည် Acceptance နှင့် Production တွင် တူညီသော exact bytes ကို စမ်းသပ် deploy ကြောင်း သက်သေပြနိုင်သည်။",
+        "evidence": "DETERMINISTIC_RC_MATCH=1 & STEP3_BUILD_ONCE_RC_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m08_build/dist/rc-manifest.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.commit.security-neg-tests",
+    "command": "Run 3 negative security tests (SAST shell=True, High CVE, Polluted .npmrc.poison)",
+    "sectionRef": "CI.8",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "Negative Test 1 တွင် `src/evil_sink.py` (`shell=True`) နှင့် Negative Test 2 တွင် `audit-report.json` (`severity: high`) ကို ထည့်စမ်းရာ `security_gate.py` က `SystemExit` (non-zero) ဖြင့် fail-closed ရပ်တန့်သည်။",
+        "whyMy": "SAST နှင့် SCA gate များသည် vulnerable code သို့မဟုတ် High CVE တွေ့သည်နှင့် Release Candidate ထုတ်လုပ်ခွင့်ကို တကယ်ပိတ်ဆို့ကြောင်း negative test ဖြင့် သက်သေပြသည်။",
+        "evidence": "NEG_SAST_BLOCKED_RC=1 & NEG_SCA_BLOCKED_RC=1"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Negative Test 3 တွင် leftover `.npmrc.poison` ဖိုင်ကို ဖန်တီးစမ်းရာ hermetic workspace check က build ကို တားဆီးပြီး `dist/order-engine-rc.tar.gz` ဖိုင် မဖန်တီးကြောင်း `test ! -f` ဖြင့် စစ်ဆေးသည်။",
+        "whyMy": "Polluted persistent runner မှ ကျန်ခဲ့သော ဖိုင်များ Release Candidate ထဲသို့ ခိုးဝင်မသွားစေရန် hermetic isolation gate အလုပ်လုပ်ကြောင်း အတည်ပြုသည်။",
+        "evidence": "NEG_HERMETIC_BLOCKED_RC=1"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Injected faults အားလုံး ဖယ်ရှားပြီးနောက် `./scripts/commit-stage.sh` ပြန်လည် pass ဖြစ်ကာ `STEP4_SECURITY_NEG_TESTS_OK` ထွက်လာသည်။",
+        "whyMy": "Security gates များသည် false-positive မဖြစ်ဘဲ clean code ကို ချောမွေ့စွာ pass ပေးပြီး unsafe code ကိုသာ block ကြောင်း အတည်ပြုသည်။",
+        "evidence": "STEP4_SECURITY_NEG_TESTS_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.commit.inc1-failopen",
+    "command": "Verify eval/sleep removal, fail-closed run-sast.sh & hardened commit-stage.yml",
+    "sectionRef": "CI.8",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`src/billing.py` တွင် `eval()` မပါတော့ဘဲ `tests/test_billing.py` သည် `time.sleep` မရှိသဖြင့် `100ms` အောက်တွင် pass ဖြစ်ကြောင်း verifier က စစ်ဆေးသည်။",
+        "whyMy": "Slow I/O/sleep anti-pattern နှင့် unsafe dynamic evaluation နှစ်ခုလုံးကို Q1 Commit Stage မှ ဖယ်ရှားပြီးကြောင်း သက်သေပြသည်။",
+        "evidence": "tests passed in <100ms & no eval()"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`scripts/run-sast.sh` တွင် `set -euo pipefail` ပါပြီး `|| true` မပါကြောင်း၊ temporary `eval()` ဖိုင်ဖြင့် negative test run ရာ non-zero exit ပြန်ပေးကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "SAST script သည် fail-open မဟုတ်ဘဲ fail-closed တကယ်အလုပ်လုပ်ကြောင်း runtime proof ရယူသည်။",
+        "evidence": "negative eval() test returned non-zero"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`.github/workflows/commit-stage.yml` တွင် `continue-on-error: true` နှင့် `|| true` မရှိဘဲ `timeout-minutes: 5` နှင့် `needs: [unit-tests, sast-and-audit]` ပါဝင်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Checks အားလုံး pass ဖြစ်မှသာ `package-rc` run ခွင့်ရသည့် hardened Commit Stage gate အပြည့်အစုံ ဖြစ်သွားပြီ။",
+        "evidence": "INC1_COMMIT_STAGE_FIXED_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.commit.inc2-hermetic-rc",
+    "command": "Verify ephemeral runner workflow, clean RC tarball & fail-closed SHA-256 verify-rc.sh",
+    "sectionRef": "CI.8",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.github/workflows/commit-stage.yml` တွင် `ubuntu-24.04`, `permissions: {}` + `contents: read`, နှင့် 40-char SHA pins ပါဝင်ကြောင်း၊ `.npmrc.poison` နှင့် `stale-cache.tmp` workspace နှင့် `dist/service-rc.tar.gz` ထဲတွင် မရှိကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Ephemeral runner policy နှင့် hermetic archive packaging ဖြင့် cross-job build poisoning ကို အမြစ်ဖြတ်သည်။",
+        "evidence": "clean RC contains only src/app.py"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`scripts/verify-rc.sh` သည် clean `dist/rc-manifest.json` ကို `RC_DIGEST_OK` ဖြင့် pass ပေးပြီး၊ tampered SHA-256 manifest ဖြင့် negative test စမ်းရာ non-zero exit code ဖြင့် block သည်။",
+        "whyMy": "Build-Once Release Candidate ၏ cryptographic integrity ကို downstream stage များတွင် fail-closed စစ်ဆေးနိုင်ကြောင်း သက်သေပြသည်။",
+        "evidence": "INC2_HERMETIC_RC_HARDENED_OK"
+      }
+    ]
+  }
+]
