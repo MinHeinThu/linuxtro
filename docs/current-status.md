@@ -9,7 +9,7 @@
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
 | Docker | **migrated** | 17/17 (D.0–D.16) | 3 × 3 milestones, 100 pts each (100% English, 17/17 chapters) |
-| CI/CD | **legacy, in progress** | 11/20 (CI.1–CI.11) | 2-milestone exams (pending rebuild) |
+| CI/CD | **legacy, in progress** | 15/20 (CI.1–CI.15) | 2-milestone exams (pending rebuild) |
 | AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -74,10 +74,14 @@
 - CI.9 The Artifact Repository — ✅ commit `741a92a` (2,815 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 7 quizzes)
 - CI.10 The Acceptance Stage — ✅ commit `23a396f` (2,550 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes)
 - CI.11 Manual Testing — ✅ commit `41db71e` (2,548 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes; `m08`–`m11` wired into `cicdCourse.tsx`)
+- CI.12 Performance Testing — ✅ commit `12633b4` (2,636 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 7 quizzes; 16 concepts for CI.12–CI.15 registered in `concepts.ts`)
+- CI.13 Testing Non-Functional Requirements — ✅ commit `a6a0d01` (2,333 words, 7 H3, 8 tooltips, 3 labs / 6 steps, 7 quizzes)
+- CI.14 Testing Data and Data Migration — ✅ commit `c154c94` (2,947 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes)
+- CI.15 Release Into Production — ✅ commit `ac14cfc` (2,554 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes; `m12`–`m15` wired into `cicdCourse.tsx`)
 
 ## Next step
 
-**04. CI/CD** — continue next parallel batch (`CI.12`–`CI.15`, Intermediate) via `scripts/workflows/course-batch.py` (2-Part Practical Labs & Security-by-Default).
+**04. CI/CD** — continue next parallel batch (`CI.16`–`CI.20`, Advanced) via `scripts/workflows/course-batch.py` (2-Part Practical Labs & Security-by-Default), then rebuild the 3 CI/CD practical exams and flip `src/curriculum/cicd.json` to `migrated`.
 
 ## Open issues
 
