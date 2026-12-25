@@ -1,0 +1,276 @@
+[
+  {
+    "id": "LC.7A",
+    "titleMy": "Part 1 (Hands-On Build): Reproducible Dev Environment, Local-CI Parity & Fail-Closed Security Guard",
+    "kind": "guided-build",
+    "scenarioMy": "အဖွဲ့ဝင်အသစ်တစ်ဦး ၅ မိနစ်အတွင်း စတင်အလုပ်လုပ်နိုင်ပြီး CI နှင့် တစ်ထပ်တည်းတူညီမည့် Reproducible Development Environment တစ်ခုကို `/var/tmp/lt_cicd_m07_build` တွင် သုညမှစ၍ အဆင့် ၄ ဆင့်ဖြင့် တည်ဆောက်ပါမည် — (1) Pinned toolchains & hardened `devcontainer.json`, (2) Local whole-system deploy + config override + test double, (3) Shared `scripts/ci-local.sh` parity & `.githooks/pre-commit`, နှင့် (4) Fail-closed security guard + negative verification tests။",
+    "sectionRefs": [
+      "CI.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.7A.1",
+        "titleMy": "Step 1: Pinned Toolchains (`.tool-versions`, `.nvmrc`), Hardened `devcontainer.json` နှင့် `.gitignore`/`.env.example` တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m07_build && mkdir -p /var/tmp/lt_cicd_m07_build/.devcontainer /var/tmp/lt_cicd_m07_build/scripts",
+        "command": "cd /var/tmp/lt_cicd_m07_build && printf '20.18.0\\n' > .nvmrc && printf '3.12.4\\n' > .python-version && cat <<'EOF' > .tool-versions\nnodejs 20.18.0\npython 3.12.4\nEOF\ncat <<'EOF' > .gitignore\n.env*\n!.env.example\n__pycache__/\n*.pyc\nEOF\ncat <<'EOF' > .env.example\nAPP_ENV=development\nAPP_BIND_HOST=127.0.0.1\nAPP_PORT=8080\nPAYMENT_BACKEND=fake-local\nDATABASE_URL=sqlite:////var/tmp/lt_cicd_m07_build/dev.db\nEOF\ncat <<'JSON' > .devcontainer/devcontainer.json\n{\n  \"name\": \"orders-service-dev\",\n  \"image\": \"mcr.microsoft.com/devcontainers/python:3.12-bookworm@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\n  \"remoteUser\": \"vscode\",\n  \"runArgs\": [\"--cap-drop=ALL\", \"--security-opt=no-new-privileges:true\"],\n  \"postCreateCommand\": \"bash scripts/ci-local.sh\"\n}\nJSON\npython3 - <<'PY'\nimport json\ncfg = json.load(open('.devcontainer/devcontainer.json'))\nassert '@sha256:' in cfg['image'] and not cfg['image'].endswith(':latest')\nassert cfg.get('remoteUser') not in (None, '', 'root')\nassert '--privileged' not in cfg.get('runArgs', [])\nassert 'curl ' not in cfg.get('postCreateCommand', '')\nwith open('.gitignore') as f:\n    gi = f.read()\nassert '.env*' in gi and '!.env.example' in gi\nprint('STEP1_PINNED_DEVENV_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Digest-pinned base image (`@sha256:`), non-root `remoteUser`, `--cap-drop=ALL`, နှင့် `.env*`/`!.env.example` ignore rule များ အပြည့်အစုံ ပါဝင်သောကြောင့် policy validator က `STEP1_PINNED_DEVENV_OK` ပြမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP1_PINNED_DEVENV_OK",
+            "hintMy": ".tool-versions, .gitignore (.env* + !.env.example), နှင့် hardened devcontainer.json ကို အပြည့်အစုံ ဖန်တီးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP1_PINNED_DEVENV_OK",
+          "failHintMy": "devcontainer.json တွင် @sha256 digest, non-root remoteUser နှင့် --privileged မပါကြောင်း စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Toolchain manifest, `.env.example`, `.gitignore`, နှင့် hardened non-root `devcontainer.json` အခြေခံအုတ်မြစ် အောင်မြင်စွာ တည်ဆောက်ပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.devenv.pinning",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_cicd_m07_build` ရှိ `.tool-versions`, `.gitignore`, `.env.example`, နှင့် `.devcontainer/devcontainer.json` ကို Step 2 (Local Service + Test Double) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 + Git sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.7A.2",
+        "titleMy": "Step 2: Local Whole-System Service, Fake Test Double နှင့် Loopback (`127.0.0.1`) Config Override စမ်းသပ်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m07_build && cat <<'PY' > service.py\nimport json, os, socketserver\n\ndef load_config(env=None):\n    src = env if env is not None else os.environ\n    return {\n        'bind_host': src.get('APP_BIND_HOST', '127.0.0.1'),\n        'payment_backend': src.get('PAYMENT_BACKEND', 'fake-local'),\n        'feature_fast_checkout': src.get('FEATURE_FAST_CHECKOUT', 'false').lower() == 'true',\n    }\n\ndef process_order(amount_cents, cfg):\n    if cfg['payment_backend'] != 'fake-local':\n        raise RuntimeError('Only fake-local test double allowed in dev mode')\n    return {'ok': True, 'mode': 'fake-local', 'amount': amount_cents, 'fast': cfg['feature_fast_checkout']}\n\ndef make_handler(cfg):\n    class Handler(socketserver.StreamRequestHandler):\n        def handle(self):\n            self.rfile.readline()\n            body = json.dumps({'status': 'healthy', 'fast': cfg['feature_fast_checkout'], 'backend': cfg['payment_backend']}).encode()\n            hdr = f'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: {len(body)}\\r\\n\\r\\n'.encode()\n            self.wfile.write(hdr + body)\n    return Handler\nPY\ncat <<'PY' > test_service.py\nimport json, socket, socketserver, threading, unittest\nfrom service import load_config, process_order, make_handler\n\nclass TestLocalDevCapabilities(unittest.TestCase):\n    def test_defaults_use_loopback_and_fake_double(self):\n        cfg = load_config({})\n        self.assertEqual(cfg['bind_host'], '127.0.0.1')\n        self.assertEqual(cfg['payment_backend'], 'fake-local')\n        self.assertFalse(cfg['feature_fast_checkout'])\n\n    def test_local_config_experiment_override(self):\n        cfg = load_config({'FEATURE_FAST_CHECKOUT': 'true', 'PAYMENT_BACKEND': 'fake-local'})\n        res = process_order(1500, cfg)\n        self.assertTrue(res['ok'] and res['fast'])\n\n    def test_local_ephemeral_http_deploy_on_loopback(self):\n        cfg = load_config({'FEATURE_FAST_CHECKOUT': 'true'})\n        srv = socketserver.TCPServer((cfg['bind_host'], 0), make_handler(cfg))\n        port = srv.server_address[1]\n        t = threading.Thread(target=srv.handle_request, daemon=True)\n        t.start()\n        with socket.create_connection(('127.0.0.1', port), timeout=3) as s:\n            s.sendall(b'GET /health HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n')\n            raw = s.recv(4096).decode()\n        t.join(timeout=3)\n        srv.server_close()\n        data = json.loads(raw.split('\\r\\n\\r\\n', 1)[1])\n        self.assertEqual(data['status'], 'healthy')\n        self.assertTrue(data['fast'])\n        self.assertEqual(data['backend'], 'fake-local')\nPY\npython3 -m unittest -v test_service.py && echo 'STEP2_LOCAL_DEPLOY_TEST_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Real external payment API မလိုဘဲ `127.0.0.1` ephemeral port ပေါ်တွင် local HTTP service ကို boot လုပ်ပြီး `FEATURE_FAST_CHECKOUT=true` config override ဖြင့် test ၃ ခုလုံး pass ဖြစ်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP2_LOCAL_DEPLOY_TEST_OK",
+            "hintMy": "service.py နှင့် test_service.py ကို ဖန်တီးပြီး unittest ၃ ခုလုံး pass ဖြစ်အောင် run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP2_LOCAL_DEPLOY_TEST_OK",
+          "failHintMy": "test_service.py တွင် loopback bind, config override နှင့် local HTTP probe အားလုံး pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Dave Farley ၏ local capability ၃ ခုလုံး (Run Any Test, Deploy Locally on 127.0.0.1, Locally Modify Config with fake test double) ကို offline sandbox ထဲတွင် အောင်မြင်စွာ အတည်ပြုပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.devenv.local-deploy",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`service.py` နှင့် `test_service.py` ကို Step 3 (Shared `scripts/ci-local.sh` Parity & `.githooks/pre-commit`) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 + Git sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.7A.3",
+        "titleMy": "Step 3: Shared `scripts/ci-local.sh` Parity Gate နှင့် Version-Controlled `.githooks/pre-commit` ချိတ်ဆက်ပါ",
+        "command": "cd /var/tmp/lt_cicd_m07_build && cat <<'SH' > scripts/ci-local.sh\n#!/usr/bin/env bash\nset -euo pipefail\ntest -f .tool-versions\npython3 -m compileall -q .\npython3 -m unittest discover -s . -p 'test_*.py' -v\necho 'CI_LOCAL_PARITY_PASS'\nSH\nchmod +x scripts/ci-local.sh\nmkdir -p .githooks\ncat <<'SH' > .githooks/pre-commit\n#!/usr/bin/env bash\nset -euo pipefail\nif git diff --cached --diff-filter=ACM | grep -E 'AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{8,}|prod-db\\.internal' >/dev/null; then\n  echo 'PRECOMMIT_BLOCKED_SECRET' >&2\n  exit 1\nfi\n./scripts/ci-local.sh\nSH\nchmod +x .githooks/pre-commit\ngit init -q\ngit config user.name 'Dev Learner'\ngit config user.email 'dev@example.local'\ngit config core.hooksPath .githooks\ngit add .nvmrc .python-version .tool-versions .gitignore .env.example .devcontainer/devcontainer.json service.py test_service.py scripts/ci-local.sh .githooks/pre-commit\ngit commit -m 'feat: reproducible dev environment and local-ci parity' 2>&1\necho 'STEP3_PARITY_HOOK_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`git config core.hooksPath .githooks` ချိတ်ပြီး clean commit လုပ်လိုက်လျှင် pre-commit hook က secret scan နှင့် `./scripts/ci-local.sh` ကို အလိုအလျောက် run ၍ `STEP3_PARITY_HOOK_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CI_LOCAL_PARITY_PASS",
+            "hintMy": "pre-commit hook အတွင်းမှ ./scripts/ci-local.sh အောင်မြင်စွာ run ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP3_PARITY_HOOK_OK",
+            "hintMy": "git commit အောင်မြင်ပြီး STEP3_PARITY_HOOK_OK ထွက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CI_LOCAL_PARITY_PASS;contains:STEP3_PARITY_HOOK_OK",
+          "failHintMy": "scripts/ci-local.sh နှင့် .githooks/pre-commit ကို chmod +x ပေး၍ core.hooksPath ချိတ်ပြီး commit လုပ်ပါ။",
+          "passTraceMy": "Gate pass — Version-controlled `.githooks/pre-commit` သည် commit တိုင်းတွင် secret scan နှင့် identical `scripts/ci-local.sh` parity gate ကို အလိုအလျောက် run ပေးနေပြီ။"
+        },
+        "traceId": "trace.cicd.devenv.parity-hook",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Git repository နှင့် active `.githooks/pre-commit` ကို Step 4 (Security Hardening Guard & Negative Verification Tests) အတွက် ဆက်လက်ထားရှိသည်။",
+        "cleanup": [],
+        "capturedOn": "POSIX shell + Python 3 + Git sandbox (verified locally)",
+        "beyondBook": false
+      },
+      {
+        "id": "LC.7A.4",
+        "titleMy": "Step 4 (SECURITY HARDENING): Fail-Closed `env_guard.py`, `chmod 600 .env.local` နှင့် Negative Verification Tests ၃ ခုဖြင့် အတည်ပြုပါ",
+        "command": "cd /var/tmp/lt_cicd_m07_build && cat <<'PY' > env_guard.py\nimport os, re\n\nFORBIDDEN = [r'prod[-.]', r'AKIA[0-9A-Z]{16}', r'sk_live_[0-9a-zA-Z]+']\n\ndef validate_dev_env(env):\n    host = env.get('APP_BIND_HOST', '127.0.0.1')\n    if host not in ('127.0.0.1', 'localhost', '::1'):\n        raise ValueError(f'Unsafe non-loopback dev bind host: {host}')\n    for k, v in env.items():\n        for pat in FORBIDDEN:\n            if re.search(pat, str(v)):\n                raise ValueError(f'Forbidden prod credential/host in {k}')\n\nif __name__ == '__main__':\n    validate_dev_env(dict(os.environ))\n    print('ENV_GUARD_SAFE_PASS')\nPY\ncp .env.example .env.local && chmod 600 .env.local\nAPP_BIND_HOST=127.0.0.1 DATABASE_URL=sqlite:////var/tmp/lt_cicd_m07_build/dev.db python3 env_guard.py\nAPP_BIND_HOST=0.0.0.0 python3 env_guard.py 2>/dev/null || echo 'NEG_BIND_BLOCKED=1'\nDATABASE_URL=postgres://admin:pw@prod-db.internal:5432/orders python3 env_guard.py 2>/dev/null || echo 'NEG_PROD_DB_BLOCKED=1'\nprintf 'AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\\n' > staged_leak.txt\ngit add staged_leak.txt\ngit commit -m 'test: should fail' 2>/dev/null || echo 'NEG_HOOK_SECRET_BLOCKED=1'\ngit reset -q HEAD staged_leak.txt && rm -f staged_leak.txt\npython3 -c \"import os, stat; assert stat.S_IMODE(os.stat('.env.local').st_mode) == 0o600\"\necho 'STEP4_SECURITY_GUARD_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`0.0.0.0` bind, `prod-db.internal` URL, နှင့် staged dummy `AKIA` key ၃ ခုလုံးကို guard နှင့် pre-commit hook က fail-closed block လုပ်ပြီး negative flags ၃ ခုလုံး `=1` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NEG_BIND_BLOCKED=1",
+            "hintMy": "APP_BIND_HOST=0.0.0.0 ကို env_guard.py က non-zero exit ဖြင့် block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_PROD_DB_BLOCKED=1",
+            "hintMy": "prod-db.internal URL ကို env_guard.py က non-zero exit ဖြင့် block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "NEG_HOOK_SECRET_BLOCKED=1",
+            "hintMy": ".githooks/pre-commit က staged AKIA key ကို block ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "STEP4_SECURITY_GUARD_OK",
+            "hintMy": ".env.local permission 600 နှင့် negative tests ၃ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NEG_BIND_BLOCKED=1;contains:NEG_PROD_DB_BLOCKED=1;contains:NEG_HOOK_SECRET_BLOCKED=1;contains:STEP4_SECURITY_GUARD_OK",
+          "failHintMy": "env_guard.py, chmod 600 .env.local နှင့် negative tests ၃ ခုလုံးကို အပြည့်အစုံ run ပါ။",
+          "passTraceMy": "Gate pass — Development Environment security defense ၃ ခုလုံး (`0.0.0.0` block, prod DB block, staged secret hook block) ကို negative tests ဖြင့် အမှန်တကယ် အလုပ်လုပ်ကြောင်း သက်သေပြပြီးပြီ။"
+        },
+        "traceId": "trace.cicd.devenv.security-guard",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m07_build"
+        ],
+        "capturedOn": "POSIX shell + Python 3 + Git sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.7B",
+    "titleMy": "Part 2 (Incident Ticket #1): Local-CI Parity Drift, Fail-Open Script & Insecure Dev Container Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-2): Developer အသစ်တစ်ဦး၏ PR သည် local တွင် green ပြသော်လည်း CI တွင် ကျရှုံးနေပြီး Security review က Dev Container ကို block လုပ်လိုက်သည်။ `/var/tmp/lt_cicd_m07_inc1` တွင် ချို့ယွင်းချက် ၃ ခု ရှိနေသည် — (1) `.tool-versions` (`python 3.12.4`) နှင့် `.github/workflows/ci.yml` (`python-version: \"3.10\"`) version drift ဖြစ်နေပြီး `scripts/ci-local.sh` တွင် `set -euo pipefail` မပါဘဲ `|| true` ဖြင့် fail-open ဖြစ်နေခြင်း၊ (2) `.devcontainer/devcontainer.json` တွင် mutable `:latest` image, `remoteUser: \"root\"`, နှင့် `--privileged` ပါဝင်နေခြင်း၊ (3) `app_config.py` တွင် local fake double အစား real prod URL (`https://payments.prod.corp.internal`) ကို hard-code လုပ်ထားခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.7B.1",
+        "titleMy": "Multi-Fault Incident Fix: Toolchain/CI parity, Hardened `devcontainer.json`, နှင့် Local Fake Test Double ၃ ခုလုံး ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m07_inc1 && mkdir -p /var/tmp/lt_cicd_m07_inc1/.devcontainer /var/tmp/lt_cicd_m07_inc1/.github/workflows /var/tmp/lt_cicd_m07_inc1/scripts && cat <<'EOF' > /var/tmp/lt_cicd_m07_inc1/.tool-versions\npython 3.12.4\nEOF\ncat <<'YAML' > /var/tmp/lt_cicd_m07_inc1/.github/workflows/ci.yml\nname: CI\non: [push]\njobs:\n  test:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: Setup Python\n        with:\n          # FAULT 1a: outdated python version drifts from .tool-versions!\n          python-version: \"3.10\"\n      - run: ./scripts/ci-local.sh\nYAML\ncat <<'SH' > /var/tmp/lt_cicd_m07_inc1/scripts/ci-local.sh\n#!/usr/bin/env bash\n# FAULT 1b: missing set -euo pipefail and fail-open || true!\npython3 -m unittest discover -s /var/tmp/lt_cicd_m07_inc1 -p 'test_*.py' -v || true\nSH\nchmod +x /var/tmp/lt_cicd_m07_inc1/scripts/ci-local.sh\ncat <<'JSON' > /var/tmp/lt_cicd_m07_inc1/.devcontainer/devcontainer.json\n{\n  \"name\": \"broken-dev\",\n  \"image\": \"mcr.microsoft.com/devcontainers/python:latest\",\n  \"remoteUser\": \"root\",\n  \"runArgs\": [\"--privileged\"]\n}\nJSON\ncat <<'PY' > /var/tmp/lt_cicd_m07_inc1/app_config.py\nimport os\n\ndef get_payment_endpoint(env=None):\n    src = env if env is not None else os.environ\n    # FAULT 3: hardcoded real production endpoint as dev default!\n    return src.get('PAYMENT_ENDPOINT', 'https://payments.prod.corp.internal')\nPY\ncat <<'PY' > /var/tmp/lt_cicd_m07_inc1/test_app_config.py\nimport unittest\nfrom app_config import get_payment_endpoint\n\nclass TestAppConfig(unittest.TestCase):\n    def test_dev_uses_local_fake_endpoint_not_prod(self):\n        ep = get_payment_endpoint({})\n        self.assertNotIn('prod.', ep)\n        self.assertTrue(ep.startswith('http://127.0.0.1:') or ep == 'fake-local')\nPY",
+        "command": "set -euo pipefail\ncat <<'YAML' > /var/tmp/lt_cicd_m07_inc1/.github/workflows/ci.yml\nname: CI\non: [push]\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: Setup Python\n        with:\n          python-version: \"3.12.4\"\n      - run: ./scripts/ci-local.sh\nYAML\ncat <<'SH' > /var/tmp/lt_cicd_m07_inc1/scripts/ci-local.sh\n#!/usr/bin/env bash\nset -euo pipefail\ncd /var/tmp/lt_cicd_m07_inc1\npython3 -m unittest discover -s . -p 'test_*.py' -v\nSH\nchmod +x /var/tmp/lt_cicd_m07_inc1/scripts/ci-local.sh\ncat <<'JSON' > /var/tmp/lt_cicd_m07_inc1/.devcontainer/devcontainer.json\n{\n  \"name\": \"hardened-dev\",\n  \"image\": \"mcr.microsoft.com/devcontainers/python:3.12-bookworm@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\n  \"remoteUser\": \"vscode\",\n  \"runArgs\": [\"--cap-drop=ALL\", \"--security-opt=no-new-privileges:true\"]\n}\nJSON\ncat <<'PY' > /var/tmp/lt_cicd_m07_inc1/app_config.py\nimport os\n\ndef get_payment_endpoint(env=None):\n    src = env if env is not None else os.environ\n    return src.get('PAYMENT_ENDPOINT', 'http://127.0.0.1:9001/fake-payments')\nPY\npython3 - <<'PY'\nimport json, re\nbase = '/var/tmp/lt_cicd_m07_inc1'\nver = open(f'{base}/.tool-versions').read().split()[1]\nci = open(f'{base}/.github/workflows/ci.yml').read()\nassert re.search(r'python-version:\\s*[\"]?' + re.escape(ver), ci), 'CI workflow Python version must match .tool-versions'\nsh = open(f'{base}/scripts/ci-local.sh').read()\nassert 'set -euo pipefail' in sh and '|| true' not in sh, 'ci-local.sh must be fail-closed'\ndc = json.load(open(f'{base}/.devcontainer/devcontainer.json'))\nassert '@sha256:' in dc['image'] and not dc['image'].endswith(':latest')\nassert dc.get('remoteUser') not in (None, '', 'root')\nassert '--privileged' not in dc.get('runArgs', [])\nPY\n/var/tmp/lt_cicd_m07_inc1/scripts/ci-local.sh && echo 'INC1_PARITY_HARDENED_OK'",
+        "verifyCommand": "set -euo pipefail\npython3 - <<'PY'\nimport json, re\nbase = '/var/tmp/lt_cicd_m07_inc1'\nver = open(f'{base}/.tool-versions').read().split()[1]\nci = open(f'{base}/.github/workflows/ci.yml').read()\nassert re.search(r'python-version:\\s*[\"]?' + re.escape(ver), ci), 'CI workflow Python version must match .tool-versions'\nsh = open(f'{base}/scripts/ci-local.sh').read()\nassert 'set -euo pipefail' in sh and '|| true' not in sh, 'ci-local.sh must be fail-closed'\ndc = json.load(open(f'{base}/.devcontainer/devcontainer.json'))\nassert '@sha256:' in dc['image'] and not dc['image'].endswith(':latest')\nassert dc.get('remoteUser') not in (None, '', 'root')\nassert '--privileged' not in dc.get('runArgs', [])\nPY\n/var/tmp/lt_cicd_m07_inc1/scripts/ci-local.sh && echo 'INC1_PARITY_HARDENED_OK'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Workflow Python version ကို `.tool-versions` (`3.12.4`) နှင့် ညှိပြီး `ci-local.sh` ကို fail-closed ပြင်ကာ `devcontainer.json` နှင့် `app_config.py` ကို harden လုပ်လိုက်မှ `INC1_PARITY_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1_PARITY_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (CI version parity + fail-closed ci-local.sh, hardened devcontainer.json, local fake payment endpoint) ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1_PARITY_HARDENED_OK",
+          "failHintMy": "ci.yml တွင် 3.12.4 ညှိပါ၊ ci-local.sh မှ || true ဖယ်၍ set -euo pipefail ထည့်ပါ၊ devcontainer.json ကို digest-pinned non-root ပြောင်းပါ၊ app_config.py ကို 127.0.0.1 fake double ပြောင်းပါ။",
+          "passTraceMy": "Gate pass — Incident #1 ဖြေရှင်းပြီးပြီ။ Local-CI parity drift, fail-open wrapper, privileged root devcontainer နှင့် hardcoded prod URL ၃ ခုလုံး ရှင်းလင်းသွားပြီ။"
+        },
+        "traceId": "trace.cicd.devenv.inc1-parity",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m07_inc1"
+        ],
+        "capturedOn": "POSIX shell + Python 3 + Git sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LC.7C",
+    "titleMy": "Part 2 (Incident Ticket #2): Prod Credentials on Dev Laptop & Exposed `0.0.0.0` Local Debug Server Remediation",
+    "kind": "problem-solving",
+    "scenarioMy": "Incident Ticket (SEV-1 Security Audit): Developer workstation sandbox `/var/tmp/lt_cicd_m07_inc2` တွင် critical ချို့ယွင်းချက် ၃ ခု တွေ့ရှိထားသည် — (1) `.env.local` ထဲတွင် simulated production credentials (`AKIAIOSFODNN7EXAMPLE`, `prod-db.internal`) ပါဝင်နေပြီး mode `0644` ဖြစ်နေသည့်အပြင် Git မှ track လုပ်မိထားပြီး `.gitignore` ထဲလည်း မပါဝင်ခြင်း၊ (2) `dev_server.py` သည် `0.0.0.0` တွင် bind လုပ်ထားပြီး prod URL/key များကို fail-closed တားဆီးမှု မရှိခြင်း၊ (3) `.githooks/pre-commit` သည် executable မဟုတ်ဘဲ `core.hooksPath` လည်း မချိတ်ထားခြင်း။ ချို့ယွင်းချက် ၃ ခုလုံးကို ပြင်ဆင်၍ `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "CI.7"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LC.7C.1",
+        "titleMy": "Multi-Fault Security Fix: Prod creds ဖယ်ရှား + `.env.local` untrack/`chmod 600`, `127.0.0.1` guard, နှင့် executable `.githooks/pre-commit` ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_cicd_m07_inc2 && mkdir -p /var/tmp/lt_cicd_m07_inc2/.githooks && cd /var/tmp/lt_cicd_m07_inc2 && git init -q && git config user.name 'Dev Audit' && git config user.email 'audit@example.local' && cat <<'EOF' > .gitignore\n__pycache__/\nEOF\ncat <<'EOF' > .env.local\nAPP_ENV=development\nAWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\nDATABASE_URL=postgres://admin:RealProdPass@prod-db.internal:5432/orders\nEOF\nchmod 644 .env.local\ncat <<'PY' > dev_server.py\nimport os\n\n# FAULT 2: exposes debug server on 0.0.0.0 and allows prod DB/keys!\nDEFAULT_HOST = '0.0.0.0'\nDEBUG = True\n\ndef validate_startup(env=None):\n    return True\nPY\ncat <<'SH' > .githooks/pre-commit\n#!/usr/bin/env bash\n# FAULT 3: empty hook, not executable, not linked via core.hooksPath\nexit 0\nSH\nchmod 644 .githooks/pre-commit\ngit add .gitignore .env.local dev_server.py .githooks/pre-commit && git commit -q -m 'initial broken dev setup'",
+        "command": "cd /var/tmp/lt_cicd_m07_inc2 && git rm --cached -q .env.local && printf '.env.local\\n.env*.local\\n' >> .gitignore && cat <<'EOF' > .env.local\nAPP_ENV=development\nAPP_BIND_HOST=127.0.0.1\nPAYMENT_MODE=fake-local\nDATABASE_URL=sqlite:////var/tmp/lt_cicd_m07_inc2/local_dev.db\nEOF\nchmod 600 .env.local\ncat <<'PY' > dev_server.py\nimport os, re\n\nDEFAULT_HOST = '127.0.0.1'\nDEBUG = False\nFORBIDDEN = [r'prod-db', r'AKIA[0-9A-Z]{16}', r'sk_live_[0-9a-zA-Z]+']\n\ndef validate_startup(env=None):\n    src = env if env is not None else os.environ\n    host = src.get('APP_BIND_HOST', DEFAULT_HOST)\n    if host not in ('127.0.0.1', 'localhost', '::1'):\n        raise ValueError(f'Unsafe non-loopback bind host: {host}')\n    for k, v in src.items():\n        for pat in FORBIDDEN:\n            if re.search(pat, str(v)):\n                raise ValueError(f'Blocked prod credential/host in {k}')\n    return True\nPY\ncat <<'SH' > .githooks/pre-commit\n#!/usr/bin/env bash\nset -euo pipefail\nif git diff --cached --diff-filter=ACM | grep -E 'AKIA[0-9A-Z]{16}|prod-db' >/dev/null; then\n  echo 'BLOCKED: prod secret/host in staged diff' >&2\n  exit 1\nfi\nSH\nchmod +x .githooks/pre-commit\ngit config core.hooksPath .githooks\ngit add .gitignore dev_server.py .githooks/pre-commit && git commit -q -m 'fix: remove prod creds, enforce 127.0.0.1 guard and pre-commit hook'\ncd /var/tmp/lt_cicd_m07_inc2 && ! git ls-files --error-unmatch .env.local >/dev/null 2>&1 && test \"$(git config core.hooksPath)\" = '.githooks' && test -x .githooks/pre-commit && grep -q 'AKIA' .githooks/pre-commit && python3 - <<'PY'\nimport os, stat, sys\nbase = '/var/tmp/lt_cicd_m07_inc2'\nassert stat.S_IMODE(os.stat(f'{base}/.env.local').st_mode) == 0o600, '.env.local must be 0600'\nenv_txt = open(f'{base}/.env.local').read()\nassert 'AKIA' not in env_txt and 'prod-db' not in env_txt, 'prod creds still in .env.local'\nassert '.env.local' in open(f'{base}/.gitignore').read()\nsys.path.insert(0, base)\nimport dev_server\nassert dev_server.DEFAULT_HOST == '127.0.0.1'\nassert dev_server.validate_startup({'APP_BIND_HOST': '127.0.0.1', 'DATABASE_URL': 'sqlite:///dev.db'}) is True\nfor bad in ({'APP_BIND_HOST': '0.0.0.0'}, {'DATABASE_URL': 'postgres://u:p@prod-db.internal/x'}, {'AWS_ACCESS_KEY_ID': 'AKIAIOSFODNN7EXAMPLE'}):\n    try:\n        dev_server.validate_startup(bad)\n        raise AssertionError(f'Should have rejected {bad}')\n    except ValueError:\n        pass\nprint('INC2_WORKSTATION_HARDENED_OK')\nPY",
+        "verifyCommand": "cd /var/tmp/lt_cicd_m07_inc2 && ! git ls-files --error-unmatch .env.local >/dev/null 2>&1 && test \"$(git config core.hooksPath)\" = '.githooks' && test -x .githooks/pre-commit && grep -q 'AKIA' .githooks/pre-commit && python3 - <<'PY'\nimport os, stat, sys\nbase = '/var/tmp/lt_cicd_m07_inc2'\nassert stat.S_IMODE(os.stat(f'{base}/.env.local').st_mode) == 0o600, '.env.local must be 0600'\nenv_txt = open(f'{base}/.env.local').read()\nassert 'AKIA' not in env_txt and 'prod-db' not in env_txt, 'prod creds still in .env.local'\nassert '.env.local' in open(f'{base}/.gitignore').read()\nsys.path.insert(0, base)\nimport dev_server\nassert dev_server.DEFAULT_HOST == '127.0.0.1'\nassert dev_server.validate_startup({'APP_BIND_HOST': '127.0.0.1', 'DATABASE_URL': 'sqlite:///dev.db'}) is True\nfor bad in ({'APP_BIND_HOST': '0.0.0.0'}, {'DATABASE_URL': 'postgres://u:p@prod-db.internal/x'}, {'AWS_ACCESS_KEY_ID': 'AKIAIOSFODNN7EXAMPLE'}):\n    try:\n        dev_server.validate_startup(bad)\n        raise AssertionError(f'Should have rejected {bad}')\n    except ValueError:\n        pass\nprint('INC2_WORKSTATION_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "`.env.local` ကို untrack + scrub + `chmod 600` လုပ်ပြီး `dev_server.py` ကို `127.0.0.1` fail-closed guard ထည့်ကာ `.githooks/pre-commit` ကို enable လုပ်မှသာ `INC2_WORKSTATION_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC2_WORKSTATION_HARDENED_OK",
+            "hintMy": "Fault ၃ ခုလုံး (.env.local untrack+scrub+600, dev_server.py 127.0.0.1+fail-closed guard, executable .githooks/pre-commit+core.hooksPath) ကို ပြင်ဆင်ပြီး verifyCommand ကို run ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC2_WORKSTATION_HARDENED_OK",
+          "failHintMy": "git rm --cached .env.local, chmod 600 .env.local, .gitignore ဖြည့်ခြင်း, dev_server.py fail-closed guard နှင့် core.hooksPath .githooks ကို အပြည့်အစုံ စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Incident #2 ဖြေရှင်းပြီးပြီ။ Dev laptop ပေါ်က prod creds ပျောက်သွားပြီး `.env.local` 0600 + untracked ဖြစ်ကာ `dev_server.py` နှင့် `.githooks/pre-commit` နှစ်ခုလုံး fail-closed ကာကွယ်ပေးနေပြီ။"
+        },
+        "traceId": "trace.cicd.devenv.inc2-creds-loopback",
+        "animation": {
+          "scene": "CicdPipelineGate2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_cicd_m07_inc2"
+        ],
+        "capturedOn": "POSIX shell + Python 3 + Git sandbox (verified locally)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,142 @@
+[
+  {
+    "id": "trace.cicd.devenv.pinning",
+    "command": "Create pinned .tool-versions/.nvmrc, .gitignore, .env.example & hardened devcontainer.json",
+    "sectionRef": "CI.7",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.nvmrc`, `.python-version`, `.tool-versions`, `.gitignore`, `.env.example`, နှင့် `.devcontainer/devcontainer.json` ဖိုင်များကို repository root တွင် ရေးသားသည်။",
+        "whyMy": "Onboarding နှင့် runtime version များကို wiki စာသားအစား machine-readable version-controlled ဖိုင်များအဖြစ် သိမ်းဆည်းမှသာ local နှင့် CI နှစ်ဖက်လုံး drift မဖြစ်မည်။",
+        "evidence": ".tool-versions + .devcontainer/devcontainer.json created"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Python policy validator က `devcontainer.json` ထဲတွင် `@sha256:` immutable digest, non-root `remoteUser`, နှင့် `--privileged` မပါကြောင်း စစ်ဆေးအတည်ပြုသည်။",
+        "whyMy": "Floating `:latest` image နှင့် root/privileged devcontainer များသည် supply-chain tampering နှင့် host escape အန္တရာယ် ဖြစ်စေနိုင်သည်။",
+        "evidence": "STEP1_PINNED_DEVENV_OK",
+        "verifyWith": "cat /var/tmp/lt_cicd_m07_build/.devcontainer/devcontainer.json"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.devenv.local-deploy",
+    "command": "python3 -m unittest -v test_service.py && echo 'STEP2_LOCAL_DEPLOY_TEST_OK'",
+    "sectionRef": "CI.7",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "`service.py` သည် environment dictionary မှ `APP_BIND_HOST`, `PAYMENT_BACKEND`, နှင့် `FEATURE_FAST_CHECKOUT` ကို ဖတ်၍ real payment API အစား `fake-local` test double ဖြင့် အလုပ်လုပ်သည်။",
+        "whyMy": "Developer များသည် shared staging သို့မဟုတ် production gateway ကို မထိဘဲ config experiments များကို စက္ကန့်ပိုင်းအတွင်း စမ်းသပ်နိုင်စေရန်ဖြစ်သည်။",
+        "evidence": "PAYMENT_BACKEND=fake-local"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`socketserver.TCPServer(('127.0.0.1', 0), ...)` သည် loopback interface (`127.0.0.1`) ပေါ်ရှိ ephemeral port တစ်ခုကိုသာ bind လုပ်ပြီး local HTTP GET `/health` probe ကို `200 OK` JSON ပြန်ပေးသည်။",
+        "whyMy": "Whole-system local deployment ကို loopback တွင်သာ ကန့်သတ်ထားခြင်းဖြင့် café/office LAN မှ ပြင်ပတိုက်ခိုက်သူများ ဝင်ရောက်ခွင့်ကို ပိတ်ဆို့သည်။",
+        "evidence": "http://127.0.0.1:<port>/health -> 200 healthy"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`unittest` က exit code `0` ပြန်ပေးသဖြင့် `&&` က `STEP2_LOCAL_DEPLOY_TEST_OK` ကို ထုတ်ပြသည်။",
+        "whyMy": "Local tests အားလုံး deterministic pass ဖြစ်ကြောင်း fail-closed exit status ဖြင့် အတည်ပြုသည်။",
+        "evidence": "STEP2_LOCAL_DEPLOY_TEST_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.devenv.parity-hook",
+    "command": "Configure scripts/ci-local.sh + core.hooksPath .githooks & test clean commit",
+    "sectionRef": "CI.7",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`scripts/ci-local.sh` နှင့် `.githooks/pre-commit` ကို ဖန်တီးပြီး `chmod +x` ဖြင့် executable bit သတ်မှတ်သည်။",
+        "whyMy": "Developer laptop နှင့် CI runner နှစ်ဖက်လုံး တူညီသော parity script တစ်ခုတည်းကိုသာ ခေါ်သုံးမှ command drift ပပျောက်မည်။",
+        "evidence": "chmod +x scripts/ci-local.sh .githooks/pre-commit"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`git config core.hooksPath .githooks` ဖြင့် repo-tracked hooks directory ကို ချိတ်ဆက်ပြီး `git commit` ခေါ်ချိန်တွင် Git က `.githooks/pre-commit` ကို အလိုအလျောက် run သည်။",
+        "whyMy": "`.git/hooks` သည် Git မှ track မလုပ်သောကြောင့် `core.hooksPath` သုံးခြင်းဖြင့် အဖွဲ့တစ်ခုလုံး တူညီသော shift-left hook ကို မျှဝေသုံးစွဲနိုင်သည်။",
+        "evidence": "CI_LOCAL_PARITY_PASS"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Staged diff တွင် credential pattern မတွေ့ဘဲ `scripts/ci-local.sh` အောင်မြင်သဖြင့် commit object ကို လုံခြုံစွာ သိမ်းဆည်းပြီး `STEP3_PARITY_HOOK_OK` ထွက်သည်။",
+        "whyMy": "Clean code နှင့် zero leaked secrets ဖြစ်မှသာ local commit ကို ခွင့်ပြုသော shift-left feedback loop အလုပ်လုပ်ပြီ။",
+        "evidence": "STEP3_PARITY_HOOK_OK",
+        "verifyWith": "git config core.hooksPath"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.devenv.security-guard",
+    "command": "Run env_guard.py + chmod 600 .env.local + 3 negative security tests",
+    "sectionRef": "CI.7",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.env.local` ကို owner-only read/write permission (`chmod 600`) သတ်မှတ်ပြီး `stat.S_IMODE` ဖြင့် `0o600` ဖြစ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Shared workstation သို့မဟုတ် multi-user dev host တွင် အခြား local accounts များ `.env.local` ကို ဖတ်ခွင့်မရစေရန် ကာကွယ်သည်။",
+        "evidence": "mode 0600 verified"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`env_guard.py` ကို `APP_BIND_HOST=0.0.0.0` နှင့် `DATABASE_URL=...prod-db.internal...` ဖြင့် negative test run ကြည့်ရာ နှစ်ခုလုံး `ValueError` (non-zero exit) ဖြင့် fail-closed block သည်။",
+        "whyMy": "Startup guard သည် LAN exposure နှင့် dev laptop မှ production DB ချိတ်ဆက်မိခြင်းကို application မစမီ တားဆီးနိုင်ကြောင်း သက်သေပြသည်။",
+        "evidence": "NEG_BIND_BLOCKED=1 & NEG_PROD_DB_BLOCKED=1"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Staged dummy AWS key (`AKIAIOSFODNN7EXAMPLE`) ကို `git commit` စမ်းကြည့်ရာ `.githooks/pre-commit` က exit `1` ဖြင့် commit ကို တားဆီးပြီး `NEG_HOOK_SECRET_BLOCKED=1` ထွက်သည်။",
+        "whyMy": "Negative verification test ဖြင့် secret-scanning hook သည် real leak pattern ကို တကယ်ဖမ်းနိုင်ကြောင်း အတည်ပြုသည်။",
+        "evidence": "STEP4_SECURITY_GUARD_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.devenv.inc1-parity",
+    "command": "Verify .tool-versions/CI parity, fail-closed ci-local.sh, hardened devcontainer.json & local fake endpoint",
+    "sectionRef": "CI.7",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`.tool-versions` (`3.12.4`) နှင့် `.github/workflows/ci.yml` တူညီကြောင်း၊ `scripts/ci-local.sh` တွင် `set -euo pipefail` ပါပြီး `|| true` မပါကြောင်း ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "Version drift နှင့် fail-open `|| true` သည် 'works on my machine' နှင့် silent broken builds များ၏ အဓိကတရားခံဖြစ်သည်။",
+        "evidence": "python 3.12.4 matched & fail-closed script"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`.devcontainer/devcontainer.json` တွင် `@sha256:` digest, non-root `remoteUser`, နှင့် `--privileged` မပါကြောင်း စစ်ဆေးပြီး `app_config.py` ၏ local fake endpoint test ကို `scripts/ci-local.sh` ဖြင့် run သည်။",
+        "whyMy": "Hardened devcontainer နှင့် isolated local test double နှစ်ခုလုံး ပြင်ဆင်ပြီးကြောင်း end-state verification ဖြင့် သက်သေပြသည်။",
+        "evidence": "INC1_PARITY_HARDENED_OK"
+      }
+    ]
+  },
+  {
+    "id": "trace.cicd.devenv.inc2-creds-loopback",
+    "command": "Verify untracked 0600 .env.local, 127.0.0.1 fail-closed dev_server.py & active .githooks/pre-commit",
+    "sectionRef": "CI.7",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`! git ls-files --error-unmatch .env.local` က `.env.local` ကို Git tracking မှ ဖြုတ်ပြီးဖြစ်ကြောင်းနှင့် `git config core.hooksPath` သည် `.githooks` ဖြစ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "`.gitignore` ထဲ ထည့်ရုံဖြင့် already-tracked `.env.local` မပြုတ်ဘဲ `git rm --cached` လုပ်မှသာ Git index မှ ထွက်သွားမည်။",
+        "evidence": ".env.local untracked & core.hooksPath=.githooks"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`.env.local` ဖိုင်သည် `0o600` permission ဖြစ်ပြီး `AKIA` သို့မဟုတ် `prod-db` strings များ လုံးဝမပါတော့ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Developer laptop ပေါ်တွင် production credentials လုံးဝမရှိစေရန်နှင့် owner-only permission ထိန်းသိမ်းရန်ဖြစ်သည်။",
+        "evidence": ".env.local 0600 & scrubbed"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`dev_server.validate_startup()` သည် `127.0.0.1` local config ကို လက်ခံပြီး `0.0.0.0`, `prod-db.internal`, နှင့် `AKIA` inputs ၃ ခုလုံးကို `ValueError` ဖြင့် fail-closed ငြင်းပယ်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Positive နှင့် negative paths နှစ်ခုလုံးကို တိုက်ရိုက်စစ်ဆေးမှသာ remediation အမှန်တကယ် ပြီးပြည့်စုံကြောင်း အာမခံနိုင်သည်။",
+        "evidence": "INC2_WORKSTATION_HARDENED_OK"
+      }
+    ]
+  }
+]

@@ -11,6 +11,7 @@ const CicdCh03 = lazy(() => import("./cicd-book/m03/content.mdx"));
 const CicdCh04 = lazy(() => import("./cicd-book/m04/content.mdx"));
 const CicdCh05 = lazy(() => import("./cicd-book/m05/content.mdx"));
 const CicdCh06 = lazy(() => import("./cicd-book/m06/content.mdx"));
+const CicdCh07 = lazy(() => import("./cicd-book/m07/content.mdx"));
 
 import m01Meta from "./cicd-book/m01/meta.json";
 import m02Meta from "./cicd-book/m02/meta.json";
@@ -18,6 +19,7 @@ import m03Meta from "./cicd-book/m03/meta.json";
 import m04Meta from "./cicd-book/m04/meta.json";
 import m05Meta from "./cicd-book/m05/meta.json";
 import m06Meta from "./cicd-book/m06/meta.json";
+import m07Meta from "./cicd-book/m07/meta.json";
 
 import m01Labs from "./cicd-book/m01/labs.json";
 import m02Labs from "./cicd-book/m02/labs.json";
@@ -25,6 +27,7 @@ import m03Labs from "./cicd-book/m03/labs.json";
 import m04Labs from "./cicd-book/m04/labs.json";
 import m05Labs from "./cicd-book/m05/labs.json";
 import m06Labs from "./cicd-book/m06/labs.json";
+import m07Labs from "./cicd-book/m07/labs.json";
 
 import m01Quiz from "./cicd-book/m01/quiz.json";
 import m02Quiz from "./cicd-book/m02/quiz.json";
@@ -32,6 +35,7 @@ import m03Quiz from "./cicd-book/m03/quiz.json";
 import m04Quiz from "./cicd-book/m04/quiz.json";
 import m05Quiz from "./cicd-book/m05/quiz.json";
 import m06Quiz from "./cicd-book/m06/quiz.json";
+import m07Quiz from "./cicd-book/m07/quiz.json";
 
 import m01Traces from "./cicd-book/m01/traces.json";
 import m02Traces from "./cicd-book/m02/traces.json";
@@ -39,6 +43,7 @@ import m03Traces from "./cicd-book/m03/traces.json";
 import m04Traces from "./cicd-book/m04/traces.json";
 import m05Traces from "./cicd-book/m05/traces.json";
 import m06Traces from "./cicd-book/m06/traces.json";
+import m07Traces from "./cicd-book/m07/traces.json";
 
 import pipeSteps from "./cicd-book/m01/diagram-steps.json";
 import ghaSteps from "./cicd-book/m02/diagram-steps.json";
@@ -194,6 +199,7 @@ const modules: CourseModule[] = [
   { ...(m04Meta as unknown as ModuleMeta), contentMdx: CicdCh04, diagram: () => <DeployStrategyDiagram /> },
   { ...(m05Meta as unknown as ModuleMeta), contentMdx: CicdCh05 },
   { ...(m06Meta as unknown as ModuleMeta), contentMdx: CicdCh06, diagram: () => <CicdHardeningDiagram /> },
+  { ...(m07Meta as unknown as ModuleMeta), contentMdx: CicdCh07 },
 ];
 
 const labs: Lab[] = [
@@ -203,6 +209,7 @@ const labs: Lab[] = [
   ...(m04Labs as unknown as Lab[]),
   ...(m05Labs as unknown as Lab[]),
   ...(m06Labs as unknown as Lab[]),
+  ...(m07Labs as unknown as Lab[]),
 ];
 
 const quizzes: Question[] = [
@@ -212,6 +219,7 @@ const quizzes: Question[] = [
   ...(m04Quiz as unknown as Question[]),
   ...(m05Quiz as unknown as Question[]),
   ...(m06Quiz as unknown as Question[]),
+  ...(m07Quiz as unknown as Question[]),
 ];
 
 const traces: CommandTrace[] = [
@@ -221,6 +229,7 @@ const traces: CommandTrace[] = [
   ...(m04Traces as unknown as CommandTrace[]),
   ...(m05Traces as unknown as CommandTrace[]),
   ...(m06Traces as unknown as CommandTrace[]),
+  ...(m07Traces as unknown as CommandTrace[]),
 ];
 
 export const CICD_COURSE: CourseTrack = {
