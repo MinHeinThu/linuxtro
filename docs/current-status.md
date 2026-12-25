@@ -9,7 +9,8 @@
 | Linux | **migrated** | 18/18 | 3 × 6 milestones, 300 pts |
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
 | Docker | **migrated** | 17/17 (D.0–D.16) | 3 × 3 milestones, 100 pts each (100% English, 17/17 chapters) |
-| CI/CD, AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
+| CI/CD | **legacy, in progress** | 4/20 (CI.1–CI.4) | 2-milestone exams (pending rebuild) |
+| AWS, IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
 
@@ -59,9 +60,17 @@
 - D.15 Container Runtime Protection — ✅ commit `9538a80` (3,628 words, 9 H3, 5 tooltips, 3 labs / 8 steps, 12 quizzes; 9 concepts for D.15–D.16 registered in `concepts.ts`)
 - D.16 Containers and the OWASP Top 10 — ✅ commit `adfda19` (4,093 words, 8 H3, 6 tooltips, 3 labs / 8 steps, 10 quizzes; `m15`–`m16` wired into `dockerCourse.tsx`)
 
+## Recent CI/CD work
+
+- Blueprint & manifest (`CI.1`–`CI.20`, *Continuous Delivery Pipelines* 1st Ed. + SLSA 1.2) — commit `52cb160`
+- CI.1 Introduction to Continuous Delivery — ✅ commit `2e72e8a` (1,817 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes; 16 concepts for CI.1–CI.4 registered in `concepts.ts`)
+- CI.2 What is a Deployment Pipeline? — ✅ commit `5310e7a` (2,282 words, 6 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes)
+- CI.3 How to Build a Deployment Pipeline — ✅ commit `ec2e88b` (2,760 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 8 quizzes)
+- CI.4 Test Driven Development — ✅ commit `a9bf036` (2,253 words, 6 H3, 6 tooltips, 3 labs / 6 steps, 6 quizzes)
+
 ## Next step
 
-**04. CI/CD** — run `scripts/workflows/course-batch.py` (`docs/blueprints/cicd.md` + 3–4 chapters per parallel batch with 2-Part Practical Labs & Security-by-Default).
+**04. CI/CD** — continue next parallel batch (`CI.5`–`CI.7` / `CI.8`) via `scripts/workflows/course-batch.py` (2-Part Practical Labs & Security-by-Default).
 
 ## Open issues
 
