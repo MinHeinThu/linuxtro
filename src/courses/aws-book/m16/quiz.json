@@ -1,0 +1,188 @@
+[
+  {
+    "id": "QA.16.1",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.governance.cloudtrail",
+      "aws.workload.guardduty-macie"
+    ],
+    "sectionRef": "A.16",
+    "promptMy": "On-call SecOps engineer သည် Security Tooling account မှ အောက်ပါ GuardDuty နှင့် CloudTrail triage output ၂ ခုကို တစ်ပြိုင်တည်း ရရှိခဲ့သည်။ ဖြစ်ပွားနေသော attack chain နှင့် ချက်ချင်းလုပ်ဆောင်ရမည့် မှန်ကန်သော containment + root-cause fix မှာ အဘယ်နည်း—\n\n```text\n[GuardDuty | eu-north-1 | Severity: 8.5 HIGH]\nType: UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS\nResource: AccessKeyId ASIA... (Role: prod-web-ec2-role) | RemoteIP: 185.220.101.42 (Tor)\n\n[CloudTrail | ap-southeast-1]\nEventName: StopLogging | UserIdentity: assumed-role/prod-web-ec2-role/i-09a8b7c6\nErrorCode: null (SUCCEEDED!) | SourceIP: 185.220.101.42\n```",
+    "options": [
+      "GuardDuty finding သည် false positive ဖြစ်ပြီး `ErrorCode: null` ဆိုသည်မှာ CloudTrail logging ကို AWS က အလိုအလျောက် rotate လုပ်သွားခြင်းဖြစ်၍ ဘာမျှလုပ်ရန် မလိုပါ",
+      "EC2 instance ၏ Security Group တွင် outbound port 443 ကို ပိတ်လိုက်ရုံဖြင့် ခိုးခံရပြီးသော STS temporary credentials (`ASIA...`) သည် ချက်ချင်း သုံးမရတော့ဘဲ ပြဿနာပြီးဆုံးသွားမည်",
+      "Web EC2 မှ SSRF/IMDSv1 ဖြင့် ခိုးယူခံရသော Instance Role STS credentials ကို Tor IP မှ သုံးနေပြီး ထို role တွင် privilege များလွန်းသည့်အပြင် SCP မရှိ၍ `StopLogging` အောင်မြင်သွားခြင်းဖြစ်သည် — ချက်ချင်း `prod-web-ec2-role` sessions revoke + CloudTrail ပြန်ဖွင့် + EC2 quarantine လုပ်ပြီး၊ ရေရှည်အတွက် IMDSv2 (`HttpTokens=required`), least-privilege role, နှင့် `cloudtrail:StopLogging` Explicit Deny SCP ချမှတ်ရမည်",
+      "IAM Identity Center ကို ပိတ်ပြီး static IAM user `AKIA...` access keys သို့ ပြောင်းသုံးမှသာ instance credentials အပြင်သို့ မပေါက်ကြားနိုင်မည်"
+    ],
+    "answer": "Web EC2 မှ SSRF/IMDSv1 ဖြင့် ခိုးယူခံရသော Instance Role STS credentials ကို Tor IP မှ သုံးနေပြီး ထို role တွင် privilege များလွန်းသည့်အပြင် SCP မရှိ၍ `StopLogging` အောင်မြင်သွားခြင်းဖြစ်သည် — ချက်ချင်း `prod-web-ec2-role` sessions revoke + CloudTrail ပြန်ဖွင့် + EC2 quarantine လုပ်ပြီး၊ ရေရှည်အတွက် IMDSv2 (`HttpTokens=required`), least-privilege role, နှင့် `cloudtrail:StopLogging` Explicit Deny SCP ချမှတ်ရမည်",
+    "explainMy": "`InstanceCredentialExfiltration.OutsideAWS` finding သည် EC2 instance profile ၏ temporary STS credentials (`ASIA...`) ကို AWS network ပြင်ပ IP မှ သုံးနေကြောင်း ဖော်ပြသည် (IMDSv1 SSRF ခံရသည့် ထင်ရှားသော လက္ခဏာ)။ ထို့အပြင် `StopLogging` တွင် `ErrorCode: null` ဖြစ်နေသဖြင့် attacker က CloudTrail ကို အောင်မြင်စွာ ပိတ်ပစ်လိုက်ပြီဖြစ်သည်။ ချက်ချင်း active sessions revoke (`AWSRevokeOlderSessions`), CloudTrail restart, EC2 isolate လုပ်ပြီး root causes ဖြစ်သည့် IMDSv2, least-privilege IAM role, နှင့် Anti-Tamper Organizations SCP ကို ချမှတ်ရမည်။",
+    "distractorWhyMy": {
+      "GuardDuty finding သည် false positive ဖြစ်ပြီး `ErrorCode: null` ဆိုသည်မှာ CloudTrail logging ကို AWS က အလိုအလျောက် rotate လုပ်သွားခြင်းဖြစ်၍ ဘာမျှလုပ်ရန် မလိုပါ": "CloudTrail API တွင် `ErrorCode: null` သည် API call (`StopLogging`) အောင်မြင်သွားကြောင်း ဆိုလိုပြီး Tor IP မှ EC2 role credentials သုံးနေခြင်းသည် P1 active compromise ဖြစ်သည်။",
+      "EC2 instance ၏ Security Group တွင် outbound port 443 ကို ပိတ်လိုက်ရုံဖြင့် ခိုးခံရပြီးသော STS temporary credentials (`ASIA...`) သည် ချက်ချင်း သုံးမရတော့ဘဲ ပြဿနာပြီးဆုံးသွားမည်": "ခိုးယူခံရပြီးသော STS credentials များကို attacker က ကိုယ်ပိုင် Tor/external server မှ AWS API endpoint သို့ တိုက်ရိုက်သုံးနေ၍ EC2 Security Group ပြင်ရုံဖြင့် မရပ်ပါ—IAM session revoke လုပ်မှသာ ရပ်မည်။",
+      "IAM Identity Center ကို ပိတ်ပြီး static IAM user `AKIA...` access keys သို့ ပြောင်းသုံးမှသာ instance credentials အပြင်သို့ မပေါက်ကြားနိုင်မည်": "Static `AKIA...` keys များသည် သက်တမ်းမကုန်ဘဲ ပိုမိုအန္တရာယ်ကြီးပြီး IMDSv2 + least-privilege IAM roles သည်သာ မှန်ကန်သော defense ဖြစ်သည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.16.2",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "aws.orgs.scp-control-tower",
+      "aws.iam.explicit-deny"
+    ],
+    "sectionRef": "A.16",
+    "promptMy": "Platform engineering team သည် AWS Control Tower multi-account governance baseline ကို အောက်ပါအတိုင်း စီမံထားရာ Red Team security assessment တွင် Critical governance bypass ၂ ခု တွေ့ရှိခဲ့သည်။ ထိုချို့ယွင်းချက်များကို တိကျစွာ ဖော်ထုတ်ပါ—\n\n```json\n{\n  \"managementAccount\": { \"hostsProductionEcsCluster\": true, \"scpAttachedToOrgRoot\": \"DenyUnapprovedRegions\" },\n  \"logArchiveBucket\": { \"s3ObjectLock\": \"DISABLED\", \"cloudTrailLogValidation\": false },\n  \"memberProdOuScp\": { \"allowedActions\": \"*\", \"denyCloudTrailTampering\": false }\n}\n```",
+    "options": [
+      "AWS Organizations SCP သည် member accounts များအပေါ် မသက်ရောက်ဘဲ Management Account တစ်ခုတည်းပေါ်တွင်သာ အလုပ်လုပ်သဖြင့် `memberProdOuScp` ကို ဖျက်ပစ်ရမည်",
+      "Organizations **SCPs များသည် Management Account အပေါ် လုံးဝမသက်ရောက်သဖြင့်** production ECS cluster ကို Management Account ထဲ ထားခြင်းသည် region/security guardrails အားလုံးကို bypass ဖြစ်စေပြီး၊ `logArchiveBucket` တွင် **Log File Integrity Validation + S3 Object Lock (`COMPLIANCE`)** နှင့် `memberProdOuScp` တွင် **CloudTrail anti-tamper Explicit Deny** မပါရှိ၍ attacker က logs များကို ဖျက်/ပိတ်နိုင်သည်",
+      "CloudTrail Log File Validation သည် S3 Bucket Versioning နှင့် မကိုက်ညီသဖြင့် `logArchiveBucket` တွင် ပိတ်ထားရမည်ဖြစ်ပြီး ECS cluster ကို Log Archive account ထဲသို့ ရွှေ့ရမည်",
+      "AWS Control Tower သည် `DenyUnapprovedRegions` SCP ကို မထောက်ပံ့ဘဲ AWS Budgets ဖြင့်သာ region restriction လုပ်ရမည်"
+    ],
+    "answer": "Organizations **SCPs များသည် Management Account အပေါ် လုံးဝမသက်ရောက်သဖြင့်** production ECS cluster ကို Management Account ထဲ ထားခြင်းသည် region/security guardrails အားလုံးကို bypass ဖြစ်စေပြီး၊ `logArchiveBucket` တွင် **Log File Integrity Validation + S3 Object Lock (`COMPLIANCE`)** နှင့် `memberProdOuScp` တွင် **CloudTrail anti-tamper Explicit Deny** မပါရှိ၍ attacker က logs များကို ဖျက်/ပိတ်နိုင်သည်",
+    "explainMy": "AWS Organizations ၏ အရေးကြီးဆုံး rule တစ်ခုမှာ **SCPs များသည် Member accounts (member root user အပါအဝင်) ကိုသာ ကန့်သတ်နိုင်ပြီး Management Account အပေါ် လုံးဝမသက်ရောက်ပါ**။ ထို့ကြောင့် Management Account တွင် မည်သည့် application workload (`ECS`, `EC2`) မျှ မထားရပါ—သီးသန့် `Workloads/Prod` member account ထဲ ထားရမည်။ ထို့အပြင် audit evidence မပျက်စီးစေရန် CloudTrail Log File Integrity Validation + S3 Object Lock (`COMPLIANCE`) နှင့် member OU SCP တွင် `cloudtrail:StopLogging`/`DeleteTrail` Explicit Deny မဖြစ်မနေ ပါဝင်ရမည်။",
+    "distractorWhyMy": {
+      "AWS Organizations SCP သည် member accounts များအပေါ် မသက်ရောက်ဘဲ Management Account တစ်ခုတည်းပေါ်တွင်သာ အလုပ်လုပ်သဖြင့် `memberProdOuScp` ကို ဖျက်ပစ်ရမည်": "ပြောင်းပြန်ဖြစ်နေသည်—SCP သည် member accounts များကိုသာ ကန့်သတ်ပြီး Management Account အပေါ် မသက်ရောက်ပါ။",
+      "CloudTrail Log File Validation သည် S3 Bucket Versioning နှင့် မကိုက်ညီသဖြင့် `logArchiveBucket` တွင် ပိတ်ထားရမည်ဖြစ်ပြီး ECS cluster ကို Log Archive account ထဲသို့ ရွှေ့ရမည်": "Log Archive account သည် immutable audit sink သီးသန့်ဖြစ်ပြီး application ECS workloads မထားရသလို Log File Validation သည် S3 Versioning/Object Lock နှင့် အပြည့်အဝ တွဲဖက်အလုပ်လုပ်သည်။",
+      "AWS Control Tower သည် `DenyUnapprovedRegions` SCP ကို မထောက်ပံ့ဘဲ AWS Budgets ဖြင့်သာ region restriction လုပ်ရမည်": "Control Tower တွင် Region Deny preventive guardrail (SCP) built-in ပါဝင်ပြီး AWS Budgets သည် billing alert tool သာဖြစ်သည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.16.3",
+    "type": "command-fill",
+    "conceptIds": [
+      "aws.governance.cloudtrail"
+    ],
+    "sectionRef": "A.16",
+    "promptMy": "Security incident triage လုပ်စဉ် လွန်ခဲ့သော 90 ရက်အတွင်း `StopLogging` သို့မဟုတ် `CreateAccessKey` ကဲ့သို့သော CloudTrail management API event ကို ဘယ် IAM identity က ခေါ်ခဲ့သလဲ CLI မှ တိုက်ရိုက်ရှာဖွေရန် အောက်ပါ AWS CLI subcommand ကို ဖြည့်စွက်ပါ—\n\n```bash\naws cloudtrail ________ --lookup-attributes AttributeKey=EventName,AttributeValue=StopLogging --max-results 10\n```",
+    "answer": "lookup-events",
+    "acceptedPatterns": [
+      "^lookup-events$"
+    ],
+    "explainMy": "`aws cloudtrail lookup-events` သည် CloudTrail Event History (90 days) ထဲမှ Management events များကို `EventName`, `Username`, `ResourceName`, သို့ `AccessKeyId` စသော `--lookup-attributes` ဖြင့် ချက်ချင်း query လုပ်ပေးသည့် core incident-response command ဖြစ်သည်။",
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.16.4",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.data.governance-detective",
+      "aws.ec2.imdsv2",
+      "aws.db.security-iam-secrets"
+    ],
+    "sectionRef": "A.16",
+    "promptMy": "Security Tooling account မှ `aws securityhub get-findings` run လိုက်ရာ production account တစ်ခုအတွက် အောက်ပါ `CRITICAL` / `HIGH` ASFF findings ၃ ခု တက်နေသည်။ ဤ findings ၃ ခုလုံးကို manual console click မလုပ်ဘဲ scalable & compliant ဖြစ်အောင် ဖြေရှင်းမည့် မှန်ကန်သော remediation set မှာ အဘယ်နည်း—\n\n```text\nControlId | Severity | Title\n----------|----------|---------------------------------------------------------------\nS3.1      | HIGH     | S3 general purpose buckets should have block public access\nEC2.8     | HIGH     | EC2 instances should use Instance Metadata Service Version 2\nRDS.2     | CRITICAL | RDS DB instances should prohibit public access\n```",
+    "options": [
+      "Findings ၃ ခုလုံးကို Security Hub တွင် `SUPPRESSED` ပြောင်းလိုက်ပြီး GuardDuty detector ကို delete လုပ်ခြင်း",
+      "S3 bucket policy တွင် `Principal: *` ထည့်ခြင်း၊ EC2 Launch Template တွင် `HttpTokens=optional` ပြောင်းခြင်းနှင့် RDS Security Group တွင် `0.0.0.0/0` ဖွင့်ခြင်း",
+      "AWS CloudTrail Insights ဖွင့်လိုက်ရုံဖြင့် `S3.1`, `EC2.8`, နှင့် `RDS.2` configuration drift ၃ ခုလုံး အလိုအလျောက် ပြင်ဆင်ပြီးသား ဖြစ်သွားမည်",
+      "Account-level **S3 Block Public Access** (4 flags) ဖွင့်ခြင်း၊ EC2 instances/Launch Templates တွင် **`HttpTokens=required` (IMDSv2)** သတ်မှတ်ခြင်း၊ RDS ကို **private DB subnet (`PubliclyAccessible=false`)** သို့ ပြောင်းခြင်းနှင့် **AWS Config + SSM Automation / EventBridge** ဖြင့် drift ပြန်မဖြစ်အောင် auto-remediation ချိတ်ဆက်ခြင်း"
+    ],
+    "answer": "Account-level **S3 Block Public Access** (4 flags) ဖွင့်ခြင်း၊ EC2 instances/Launch Templates တွင် **`HttpTokens=required` (IMDSv2)** သတ်မှတ်ခြင်း၊ RDS ကို **private DB subnet (`PubliclyAccessible=false`)** သို့ ပြောင်းခြင်းနှင့် **AWS Config + SSM Automation / EventBridge** ဖြင့် drift ပြန်မဖြစ်အောင် auto-remediation ချိတ်ဆက်ခြင်း",
+    "explainMy": "`S3.1` သည် S3 Block Public Access ပိတ်နေခြင်း၊ `EC2.8` သည် IMDSv1 (`HttpTokens=optional`) ခွင့်ပြုနေခြင်း၊ `RDS.2` သည် `PubliclyAccessible=true` ဖြစ်နေခြင်းတို့ကို ညွှန်ပြသည်။ ဤ ၃ ခုလုံးကို တိုက်ရိုက် harden လုပ်ပြီး AWS Config Conformance Pack + SSM Automation (သို့ Security Hub → EventBridge → Lambda) ဖြင့် continuous drift enforcement ချိတ်ဆက်ရမည်။",
+    "distractorWhyMy": {
+      "Findings ၃ ခုလုံးကို Security Hub တွင် `SUPPRESSED` ပြောင်းလိုက်ပြီး GuardDuty detector ကို delete လုပ်ခြင်း": "Finding ကို suppress လုပ်ခြင်းသည် အမှန်တကယ် public RDS နှင့် IMDSv1 vulnerability ကို မဖြေရှင်းဘဲ compliance breach ဖြစ်စေသည်။",
+      "S3 bucket policy တွင် `Principal: *` ထည့်ခြင်း၊ EC2 Launch Template တွင် `HttpTokens=optional` ပြောင်းခြင်းနှင့် RDS Security Group တွင် `0.0.0.0/0` ဖွင့်ခြင်း": "ထို ၃ ခုလုံးသည် vulnerabilities များကို ပိုမိုဆိုးရွားသွားစေမည့် insecure anti-patterns များဖြစ်သည်။",
+      "AWS CloudTrail Insights ဖွင့်လိုက်ရုံဖြင့် `S3.1`, `EC2.8`, နှင့် `RDS.2` configuration drift ၃ ခုလုံး အလိုအလျောက် ပြင်ဆင်ပြီးသား ဖြစ်သွားမည်": "CloudTrail Insights သည် unusual API volume anomaly ကိုသာ detect လုပ်ပြီး resource configuration ကို auto-remediate မလုပ်ပါ။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.16.5",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.resilience.sqs-dlq-decoupling",
+      "aws.db.multiaz-vs-replica"
+    ],
+    "sectionRef": "A.16",
+    "promptMy": "SAA-C03 Production Trade-Off Scenario (Domain 2 — Resilience): E-commerce checkout platform သည် flash-sale အချိန်များတွင် traffic 10x ထိုးတက်တတ်ပြီး downstream fraud-check service နှေးသွားပါက checkout orders များ timeout ဖြစ်၍ ပျောက်ဆုံးနေသည်။ ထို့အပြင် PostgreSQL database သည် AZ outage ဖြစ်လျှင် `<60s` အတွင်း automatic write failover လိုအပ်သည်။ **Least operational overhead ဖြင့် zero order loss + Multi-AZ DB HA** ရရှိမည့် ဗိသုကာမှာ အဘယ်နည်း။",
+    "options": [
+      "Multi-AZ **ALB + Auto Scaling Group** ရှေ့ခံ၍ checkout နှင့် fraud-check ကြား **Amazon SQS (+ Dead-Letter Queue)** ဖြင့် decouple လုပ်ပြီး၊ database ကို **Amazon RDS Multi-AZ** ဖွင့်ထားခြင်း",
+      "EC2 instances များကို Single AZ Cluster Placement Group ထဲ စုထားပြီး synchronous HTTP timeout ကို 300 seconds တိုး၍ **RDS Read Replica** တစ်ခုတည်းဖြင့် write HA လုပ်ခြင်း",
+      "Checkout API မှ fraud-check worker သို့ **Amazon Route 53 Weighted Routing** ဖြင့် တိုက်ရိုက်ပို့ပြီး RDS ကို nightly snapshot တစ်ခုတည်းဖြင့် HA ယူခြင်း",
+      "Orders အားလုံးကို EC2 local EBS volume တွင် သိမ်းပြီး AZ outage ဖြစ်မှ manual restore လုပ်ခြင်း"
+    ],
+    "answer": "Multi-AZ **ALB + Auto Scaling Group** ရှေ့ခံ၍ checkout နှင့် fraud-check ကြား **Amazon SQS (+ Dead-Letter Queue)** ဖြင့် decouple လုပ်ပြီး၊ database ကို **Amazon RDS Multi-AZ** ဖွင့်ထားခြင်း",
+    "explainMy": "**Amazon SQS (+ DLQ)** သည် traffic 10x spike ကို buffer လုပ်ပေးပြီး downstream fraud-check နှေးနေချိန်တွင် order တစ်ခုမျှ မပျောက်ဘဲ auto-scaled workers များက ပြန်လည် process လုပ်နိုင်စေသည်။ Database automatic HA failover (`<60s`, RPO=0) အတွက် **RDS Multi-AZ** (synchronous standby replication) သည် မှန်ကန်သော ရွေးချယ်မှုဖြစ်သည်။",
+    "distractorWhyMy": {
+      "EC2 instances များကို Single AZ Cluster Placement Group ထဲ စုထားပြီး synchronous HTTP timeout ကို 300 seconds တိုး၍ **RDS Read Replica** တစ်ခုတည်းဖြင့် write HA လုပ်ခြင်း": "Cluster Placement Group သည် Single AZ ဖြစ်၍ SPOF ဖြစ်သလို RDS Read Replica သည် asynchronous read scaling အတွက်သာဖြစ်ပြီး automatic write failover မလုပ်ပါ။",
+      "Checkout API မှ fraud-check worker သို့ **Amazon Route 53 Weighted Routing** ဖြင့် တိုက်ရိုက်ပို့ပြီး RDS ကို nightly snapshot တစ်ခုတည်းဖြင့် HA ယူခြင်း": "Route 53 သည် message queue buffer မဟုတ်ဘဲ nightly snapshot သည် 24h RPO နှင့် manual restore ဖြစ်၍ `<60s` HA မရနိုင်ပါ။",
+      "Orders အားလုံးကို EC2 local EBS volume တွင် သိမ်းပြီး AZ outage ဖြစ်မှ manual restore လုပ်ခြင်း": "EBS သည် Single-AZ resource ဖြစ်၍ AZ outage တွင် orders ဆုံးရှုံးပြီး zero-loss requirement ချိုးဖောက်သည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.16.6",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.network.cloudfront-oac-ga",
+      "aws.vpc.gateway-endpoint",
+      "aws.finops.spot-instances"
+    ],
+    "sectionRef": "A.16",
+    "promptMy": "SAA-C03 Production Trade-Off Scenario (Domains 3 & 4 — Performance + Cost): Global media platform တစ်ခုသည် (1) SSE-KMS encrypted private S3 bucket မှ static assets များကို ကမ္ဘာအနှံ့ low-latency ဖြင့် ဖြန့်ဝေလိုသည်၊ (2) private subnet ရှိ analytics cluster က S3 မှ `80 TB/month` ဖတ်နေ၍ NAT Gateway bill (`$3,600/mo`) ကို `$0` ချလိုသည်၊ (3) 24/7 steady-state microservices နှင့် 2-minute interruption ခံနိုင်သော stateless video transcoding batch ၏ compute bill ကို အများဆုံး လျှော့ချလိုသည်။ အကောင်းဆုံး end-to-end ဗိသုကာမှာ အဘယ်နည်း။",
+    "options": [
+      "Public S3 bucket + **NAT Gateway** per AZ + 100% **On-Demand** EC2 instances",
+      "**CloudFront Legacy OAI** + **S3 Interface Endpoint (PrivateLink)** + **Dedicated Hosts**",
+      "**CloudFront + OAC (Origin Access Control)** + Free **S3 Gateway VPC Endpoint** + **Compute Savings Plans** (steady-state) + diversified **EC2 Spot Fleet** (stateless batch)",
+      "**AWS Global Accelerator** pointing directly to private S3 + **Standard Reserved Instances** for stateless batch"
+    ],
+    "answer": "**CloudFront + OAC (Origin Access Control)** + Free **S3 Gateway VPC Endpoint** + **Compute Savings Plans** (steady-state) + diversified **EC2 Spot Fleet** (stateless batch)",
+    "explainMy": "**CloudFront OAC** သည် private S3 + SSE-KMS ကို အပြည့်အဝ ထောက်ပံ့၍ global edge caching ဖြင့် latency နှင့် origin egress cost နှစ်ခုလုံး လျှော့ပေးသည်။ Private subnet → S3 `80 TB/mo` traffic အတွက် **S3 Gateway VPC Endpoint** သည် hourly/per-GB `$0` (လုံးဝအခမဲ့) ဖြစ်သည်။ Compute အတွက် 24/7 baseline ကို **Compute Savings Plans** (EC2/Fargate/Lambda cross-family flexibility) နှင့် interruption-tolerant stateless batch ကို diversified **Spot Fleet** (up to 90% discount) တွဲသုံးခြင်းသည် အကောင်းဆုံး FinOps mix ဖြစ်သည်။",
+    "distractorWhyMy": {
+      "Public S3 bucket + **NAT Gateway** per AZ + 100% **On-Demand** EC2 instances": "Public S3 သည် security breach ဖြစ်ပြီး NAT Gateway (`$0.045/GB`) နှင့် On-Demand သည် ကုန်ကျစရိတ်အများဆုံး anti-pattern ဖြစ်သည်။",
+      "**CloudFront Legacy OAI** + **S3 Interface Endpoint (PrivateLink)** + **Dedicated Hosts**": "Legacy OAI သည် SSE-KMS ကို မထောက်ပံ့ပါ၊ S3 Interface Endpoint သည် per-GB နှင့် hourly ကြေး ကျသင့်ပြီး Dedicated Hosts သည် BYOL/compliance အတွက်သာ ဈေးကြီးသည်။",
+      "**AWS Global Accelerator** pointing directly to private S3 + **Standard Reserved Instances** for stateless batch": "Global Accelerator သည် S3 bucket ကို direct origin အဖြစ် မချိတ်နိုင်သလို stateless batch အတွက် Spot Fleet က Standard RI ထက် ပိုသက်သာသည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.16.7",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "aws.ec2.ssm-session",
+      "aws.dr.quotas-failover-tiers",
+      "aws.waf.defense-in-depth"
+    ],
+    "sectionRef": "A.16",
+    "promptMy": "Architect တစ်ဦးသည် FinTech workload (`RTO <= 15 minutes`, `RPO <= 5 minutes`, zero public SSH, encrypted private S3 origin via CloudFront) အတွက် အောက်ပါ pre-launch architecture specification ကို တင်ပြလာရာ Well-Architected review တွင် reject လုပ်ခံရသည်။ Reject ဖြစ်ရသည့် ချို့ယွင်းချက် ၃ ခုလုံးကို တိကျစွာ ဖော်ထုတ်ပါ—\n\n```yaml\nadminAccess: Public Bastion EC2 with TCP 22 open to 0.0.0.0/0\ns3Origin: CloudFront with Legacy OAI + SSE-KMS CMK\ndisasterRecovery: Nightly S3 Backup & Restore (manual CloudFormation build in DR region)\n```",
+    "options": [
+      "Bastion EC2 ကို port 22 အစား port 23 (Telnet) ပြောင်းဖွင့်ရမည်ဖြစ်ပြီး DR အတွက် Single-AZ EBS snapshot သုံးရမည်",
+      "Legacy OAI သည် SSE-KMS ကို ထောက်ပံ့သော်လည်း CloudFormation ကို DR region တွင် မသုံးနိုင်၍ reject ဖြစ်ခြင်းဖြစ်သည်",
+      "DR requirement (`RTO <= 15m`, `RPO <= 5m`) အတွက် Backup & Restore သည် လုံလောက်သော်လည်း Bastion host ကို Multi-AZ မလုပ်ထား၍သာ reject ဖြစ်ခြင်းဖြစ်သည်",
+      "(1) Zero public SSH requirement အတွက် Bastion + `0.0.0.0/0` port 22 အစား **SSM Session Manager** သုံးရမည်၊ (2) CloudFront **Legacy OAI သည် SSE-KMS CMK ကို မထောက်ပံ့သဖြင့် CloudFront OAC** သို့ ပြောင်းရမည်၊ (3) Nightly Backup & Restore သည် RPO 24h / RTO hours ဖြစ်၍ `RTO <= 15m, RPO <= 5m` အတွက် **Warm Standby** (သို့ Aurora Global DB + Pilot Light/Warm Standby) လိုအပ်သည်"
+    ],
+    "answer": "(1) Zero public SSH requirement အတွက် Bastion + `0.0.0.0/0` port 22 အစား **SSM Session Manager** သုံးရမည်၊ (2) CloudFront **Legacy OAI သည် SSE-KMS CMK ကို မထောက်ပံ့သဖြင့် CloudFront OAC** သို့ ပြောင်းရမည်၊ (3) Nightly Backup & Restore သည် RPO 24h / RTO hours ဖြစ်၍ `RTO <= 15m, RPO <= 5m` အတွက် **Warm Standby** (သို့ Aurora Global DB + Pilot Light/Warm Standby) လိုအပ်သည်",
+    "explainMy": "ဤ specification တွင် classic production + SAA-C03 traps ၃ ခုလုံး ပါဝင်နေသည်—(1) Public Bastion port 22 `0.0.0.0/0` သည် zero-SSH security baseline ကို ချိုးဖောက်၍ **SSM Session Manager** သုံးရမည်၊ (2) CloudFront **Legacy OAI** သည် S3 **SSE-KMS** နှင့် အလုပ်မလုပ်ဘဲ **OAC** မှသာ SSE-KMS နှင့် SigV4 signing ကို ထောက်ပံ့သည်၊ (3) Nightly Backup & Restore သည် RPO 24 နာရီနှင့် RTO နာရီပေါင်းများစွာ ကြာ၍ `RTO <= 15m / RPO <= 5m` SLA အတွက် continuous DB replication + **Warm Standby** (scaled-down live stack in DR region) လိုအပ်သည်။",
+    "distractorWhyMy": {
+      "Bastion EC2 ကို port 22 အစား port 23 (Telnet) ပြောင်းဖွင့်ရမည်ဖြစ်ပြီး DR အတွက် Single-AZ EBS snapshot သုံးရမည်": "Telnet (port 23) သည် unencrypted cleartext ဖြစ်ပြီး Single-AZ snapshot သည် Cross-Region DR နှင့် RPO <= 5m ကို လုံးဝ မဖြည့်ဆည်းနိုင်ပါ။",
+      "Legacy OAI သည် SSE-KMS ကို ထောက်ပံ့သော်လည်း CloudFormation ကို DR region တွင် မသုံးနိုင်၍ reject ဖြစ်ခြင်းဖြစ်သည်": "Legacy OAI သည် SSE-KMS ကို မထောက်ပံ့ပါ—CloudFormation ကိုမူ မည်သည့် AWS region တွင်မဆို သုံးနိုင်သည်။",
+      "DR requirement (`RTO <= 15m`, `RPO <= 5m`) အတွက် Backup & Restore သည် လုံလောက်သော်လည်း Bastion host ကို Multi-AZ မလုပ်ထား၍သာ reject ဖြစ်ခြင်းဖြစ်သည်": "Nightly Backup & Restore သည် RPO up to 24 hours ဖြစ်၍ `RPO <= 5 minutes` SLA ကို ပြင်းထန်စွာ ချိုးဖောက်နေသည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.16.8",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.waf.six-pillars",
+      "aws.data.governance-detective"
+    ],
+    "sectionRef": "A.16",
+    "promptMy": "Enterprise audit တွင် auditor က မေးခွန်း ၄ ခု မေးမြန်းလာသည်—(1) မနေ့ည 11:00 PM တွင် Production Security Group ကို ဘယ် IAM user ပြင်သွားသလဲ၊ (2) ထို Security Group ၏ လွန်ခဲ့သော 30 ရက် configuration timeline နှင့် CIS compliance status ကို ပြပါ၊ (3) Account ထဲတွင် compromised EC2 က crypto-mining DNS queries ပို့နေသလား စစ်ပေးပါ၊ (4) Account 40 လုံး၏ security findings အားလုံးကို ASFF format ဖြင့် dashboard တစ်ခုတည်း၌ ပြပါ။ ဤမေးခွန်း ၄ ခုအတွက် AWS Services ၄ ခုကို အစဉ်လိုက် မှန်ကန်စွာ တွဲဖက်ပါ။",
+    "options": [
+      "(1) AWS Config → (2) CloudTrail → (3) AWS Security Hub → (4) Amazon GuardDuty",
+      "(1) **AWS CloudTrail** → (2) **AWS Config** → (3) **Amazon GuardDuty** → (4) **AWS Security Hub**",
+      "(1) Amazon CloudWatch Metrics → (2) AWS Control Tower → (3) AWS Artifact → (4) AWS IAM Access Analyzer",
+      "(1) VPC Flow Logs → (2) Amazon Macie → (3) AWS CloudTrail → (4) AWS Systems Manager"
+    ],
+    "answer": "(1) **AWS CloudTrail** → (2) **AWS Config** → (3) **Amazon GuardDuty** → (4) **AWS Security Hub**",
+    "explainMy": "AWS Governance service ၄ ခု၏ တိကျသော တာဝန်ခွဲဝေမှုမှာ—**(1) CloudTrail** = ဘယ် identity က ဘယ် API call ကို ဘယ်အချိန် ခေါ်ခဲ့သလဲ (Who/When/API)၊ **(2) AWS Config** = Resource configuration history timeline & rule/Conformance Pack compliance (Drift/State)၊ **(3) Amazon GuardDuty** = VPC Flow/DNS/CloudTrail ML threat detection (Crypto-mining/Exfiltration)၊ **(4) AWS Security Hub** = Multi-account/multi-service findings များကို ASFF schema တစ်ခုတည်းဖြင့် စုစည်းသော central CSPM dashboard ဖြစ်သည်။",
+    "distractorWhyMy": {
+      "(1) AWS Config → (2) CloudTrail → (3) AWS Security Hub → (4) Amazon GuardDuty": "CloudTrail နှင့် Config ၏ တာဝန်ကို ပြောင်းပြန်ဖြစ်နေသလို GuardDuty (threat detection) နှင့် Security Hub (ASFF aggregator) ကိုလည်း မှားတွဲထားသည်။",
+      "(1) Amazon CloudWatch Metrics → (2) AWS Control Tower → (3) AWS Artifact → (4) AWS IAM Access Analyzer": "CloudWatch Metrics သည် CPU/latency ဂဏန်းများသာဖြစ်ပြီး AWS Artifact သည် compliance PDF reports download လုပ်ရန်သာဖြစ်သည်။",
+      "(1) VPC Flow Logs → (2) Amazon Macie → (3) AWS CloudTrail → (4) AWS Systems Manager": "VPC Flow Logs သည် IAM user identity မပြဘဲ Macie သည် S3 PII discovery အတွက်သာ ဖြစ်သည်။"
+    },
+    "difficulty": "core"
+  }
+]

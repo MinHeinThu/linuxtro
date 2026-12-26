@@ -1,0 +1,335 @@
+[
+  {
+    "id": "LA.16.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: Multi-Account Control Tower Landing Zone, Detective Pipeline & Anti-Tamper SCP",
+    "scenarioMy": "Enterprise FinTech platform တစ်ခုကို single-account legacy မှ multi-account production governance သို့ အဆင့်မြှင့်တင်ရန် `/var/tmp/lt_aws_a16_build` isolated sandbox အတွင်း (1) Control Tower OU/Landing Zone + Org-Wide Multi-Region CloudTrail (Log Archive WORM + Log File Validation), (2) AWS Config Conformance Pack + GuardDuty Multi-Region Delegated Admin + Security Hub ASFF Auto-Remediation, နှင့် (3) Anti-Tamper + Region-Allowlist Organizations SCP guardrails ကို အဆင့်လိုက် တည်ဆောက်၍ negative security tests နှင့် clean teardown ကို အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.16"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.16.1.1",
+        "titleMy": "Step 1: Build Multi-Account Control Tower Landing Zone & Org-Wide Multi-Region CloudTrail Spec",
+        "setup": "rm -rf /var/tmp/lt_aws_a16_build && mkdir -p /var/tmp/lt_aws_a16_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a16_build/landing-zone.json\n{\n  \"managementAccount\": {\"workloadsAllowed\": false, \"rootMfa\": true, \"rootAccessKeys\": 0},\n  \"ous\": {\n    \"Security\": [\"log-archive\", \"security-tooling\"],\n    \"Infrastructure\": [\"shared-network\"],\n    \"Workloads\": [\"payments-prod\", \"payments-nonprod\"],\n    \"Sandbox\": [\"dev-sandbox\"]\n  },\n  \"cloudTrail\": {\n    \"name\": \"org-master-trail\",\n    \"isOrganizationTrail\": true,\n    \"isMultiRegionTrail\": true,\n    \"includeGlobalServiceEvents\": true,\n    \"logFileValidationEnabled\": true,\n    \"destinationAccount\": \"log-archive\",\n    \"kmsKeyAlias\": \"alias/org-cloudtrail-cmk\",\n    \"s3ObjectLockMode\": \"COMPLIANCE\"\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a16_build/landing-zone.json'))\nm = d['managementAccount']\nassert m['workloadsAllowed'] is False and m['rootMfa'] is True and m['rootAccessKeys'] == 0\nassert 'log-archive' in d['ous']['Security'] and 'security-tooling' in d['ous']['Security']\nct = d['cloudTrail']\nassert ct['isOrganizationTrail'] is True and ct['isMultiRegionTrail'] is True\nassert ct['includeGlobalServiceEvents'] is True and ct['logFileValidationEnabled'] is True\nassert ct['destinationAccount'] == 'log-archive' and ct['s3ObjectLockMode'] == 'COMPLIANCE'\nassert ct['kmsKeyAlias'].startswith('alias/')\nprint('LANDING_ZONE_CLOUDTRAIL_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Control Tower Landing Zone တွင် Management Account ၌ application workload မထားရသည့် အကြောင်းရင်းနှင့် Org-Wide Multi-Region CloudTrail တွင် `logFileValidationEnabled` + `COMPLIANCE` Object Lock တွဲထားရခြင်း၏ ရည်ရွယ်ချက်မှာ အဘယ်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LANDING_ZONE_CLOUDTRAIL_OK",
+            "hintMy": "Management account workloads=false/rootMfa=true/keys=0, Security OU တွင် log-archive နှင့် security-tooling, နှင့် Org Multi-Region CloudTrail + logFileValidationEnabled + KMS + S3 Object Lock COMPLIANCE အားလုံး ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:LANDING_ZONE_CLOUDTRAIL_OK",
+          "failHintMy": "Management account workloads=false/rootMfa=true/keys=0, Security OU တွင် log-archive နှင့် security-tooling, နှင့် Org Multi-Region CloudTrail + logFileValidationEnabled + KMS + S3 Object Lock COMPLIANCE အားလုံး ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Control Tower multi-account OUs နှင့် immutable Org-Wide Multi-Region CloudTrail spec အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a16-landing-zone",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a16_build/landing-zone.json` ကို Step 4 end-to-end governance cross-verification အတွက် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a16_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Governance Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.16.1.2",
+        "titleMy": "Step 2: Configure AWS Config Conformance Pack, GuardDuty Delegated Admin & Security Hub Auto-Remediation",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a16_build/detective-pipeline.json\n{\n  \"delegatedAdminAccount\": \"security-tooling\",\n  \"awsConfig\": {\n    \"allRegionsRecorder\": true,\n    \"conformancePacks\": [\"CIS-AWS-Foundations-v3\", \"Well-Architected-Security\"],\n    \"autoRemediationSsmEnabled\": true\n  },\n  \"guardDuty\": {\n    \"autoEnableAllAccountsAndRegions\": true,\n    \"dataSources\": [\"CloudTrail\", \"VPCFlowLogs\", \"DNSLogs\", \"S3DataEvents\", \"EBS_Malware\"],\n    \"highSeverityThreshold\": 7\n  },\n  \"securityHub\": {\n    \"asffNormalized\": true,\n    \"crossRegionAggregationHome\": \"ap-southeast-1\",\n    \"standards\": [\"AWS-FSBP\", \"CIS-AWS-v3\"],\n    \"eventBridgeAutoContainment\": {\"minSeverity\": 7, \"targets\": [\"lambda:quarantine-ec2-revoke-iam\", \"sns:secops-p1\"]}\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a16_build/detective-pipeline.json'))\nassert d['delegatedAdminAccount'] == 'security-tooling'\nassert d['awsConfig']['allRegionsRecorder'] is True and d['awsConfig']['autoRemediationSsmEnabled'] is True\nassert len(d['awsConfig']['conformancePacks']) >= 2\ngd = d['guardDuty']\nassert gd['autoEnableAllAccountsAndRegions'] is True and gd['highSeverityThreshold'] == 7\nassert {'CloudTrail', 'VPCFlowLogs', 'DNSLogs', 'S3DataEvents'}.issubset(set(gd['dataSources']))\nsh = d['securityHub']\nassert sh['asffNormalized'] is True and sh['crossRegionAggregationHome'] == 'ap-southeast-1'\nassert sh['eventBridgeAutoContainment']['minSeverity'] <= 7\nassert any('lambda:' in t for t in sh['eventBridgeAutoContainment']['targets'])\nprint('DETECTIVE_PIPELINE_CSPM_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "GuardDuty နှင့် Security Hub ကို Management Account အစား `security-tooling` Delegated Administrator account မှ စီမံပြီး EventBridge auto-containment ချိတ်ထားခြင်းက မည်သည့် risk ၂ ခုကို ဖြေရှင်းပေးသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DETECTIVE_PIPELINE_CSPM_OK",
+            "hintMy": "`security-tooling` delegated admin, AWS Config all-region recorder + >=2 Conformance Packs + SSM auto-remediation, GuardDuty all-region data sources, နှင့် Security Hub ASFF cross-region aggregation + EventBridge Lambda containment ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DETECTIVE_PIPELINE_CSPM_OK",
+          "failHintMy": "`security-tooling` delegated admin, AWS Config all-region recorder + >=2 Conformance Packs + SSM auto-remediation, GuardDuty all-region data sources, နှင့် Security Hub ASFF cross-region aggregation + EventBridge Lambda containment ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Multi-region Config Conformance Packs, GuardDuty, Security Hub ASFF aggregation နှင့် EventBridge auto-containment pipeline အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a16-detective-pipeline",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a16_build/detective-pipeline.json` ကို `landing-zone.json` နှင့်အတူ build sandbox ထဲတွင် ဆက်လက်ထိန်းသိမ်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a16_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Governance Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.16.1.3",
+        "titleMy": "Step 3 (Security Hardening): Anti-Tamper Detective SCP, Approved-Region Allowlist & Negative Security Tests",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a16_build/security-scp.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"DenyDisablingSecurityControls\",\n      \"Effect\": \"Deny\",\n      \"Action\": [\n        \"cloudtrail:StopLogging\",\n        \"cloudtrail:DeleteTrail\",\n        \"guardduty:DeleteDetector\",\n        \"config:StopConfigurationRecorder\",\n        \"securityhub:DisableSecurityHub\"\n      ],\n      \"Resource\": \"*\"\n    },\n    {\n      \"Sid\": \"DenyUnapprovedRegions\",\n      \"Effect\": \"Deny\",\n      \"NotAction\": [\"iam:*\", \"sts:*\", \"organizations:*\", \"support:*\", \"budgets:*\"],\n      \"Resource\": \"*\",\n      \"Condition\": {\n        \"StringNotEquals\": {\n          \"aws:RequestedRegion\": [\"ap-southeast-1\", \"us-east-1\"]\n        }\n      }\n    }\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\nscp = json.load(open('/var/tmp/lt_aws_a16_build/security-scp.json'))\nstmts = scp['Statement']\ndef eval_scp(action, region, is_management_account=False):\n    if is_management_account:\n        return 'ALLOW_MGMT_EXEMPT'\n    for s in stmts:\n        if s['Effect'] != 'Deny':\n            continue\n        if 'Action' in s and action in s['Action']:\n            return 'EXPLICIT_DENY_TAMPER'\n        if 'NotAction' in s:\n            svc = action.split(':')[0] + ':*'\n            allowed = s['Condition']['StringNotEquals']['aws:RequestedRegion']\n            if svc not in s['NotAction'] and region not in allowed:\n                return 'EXPLICIT_DENY_REGION'\n    return 'ALLOW'\n# Negative Test 1: Compromised member admin tries to stop CloudTrail\nassert eval_scp('cloudtrail:StopLogging', 'ap-southeast-1') == 'EXPLICIT_DENY_TAMPER'\n# Negative Test 2: Compromised member admin tries to delete GuardDuty detector\nassert eval_scp('guardduty:DeleteDetector', 'ap-southeast-1') == 'EXPLICIT_DENY_TAMPER'\n# Negative Test 3: Attacker tries to launch GPU crypto-miner in unapproved eu-north-1\nassert eval_scp('ec2:RunInstances', 'eu-north-1') == 'EXPLICIT_DENY_REGION'\n# Positive Test 4: Legitimate EC2 launch in approved ap-southeast-1\nassert eval_scp('ec2:RunInstances', 'ap-southeast-1') == 'ALLOW'\n# Positive Test 5: Global IAM action still works via NotAction\nassert eval_scp('iam:ListRoles', 'eu-north-1') == 'ALLOW'\nprint('ANTI_TAMPER_SCP_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Member account admin တစ်ဦးက `cloudtrail:StopLogging` သို့မဟုတ် unapproved region (`eu-north-1`) တွင် `ec2:RunInstances` ခေါ်ကြည့်ပါက ဤ Organizations SCP သည် မည်သို့ တုံ့ပြန်မည်နည်း။ Global IAM calls မပျက်စေရန် အဘယ်ကြောင့် `NotAction` ထည့်ထားသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ANTI_TAMPER_SCP_HARDENED_OK",
+            "hintMy": "SCP သည် `cloudtrail:StopLogging`/`guardduty:DeleteDetector` နှင့် unapproved region (`eu-north-1`) `ec2:RunInstances` ကို Explicit Deny လုပ်ပြီး approved region နှင့် global IAM `NotAction` ကို ခွင့်ပြုရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ANTI_TAMPER_SCP_HARDENED_OK",
+          "failHintMy": "SCP သည် `cloudtrail:StopLogging`/`guardduty:DeleteDetector` နှင့် unapproved region (`eu-north-1`) `ec2:RunInstances` ကို Explicit Deny လုပ်ပြီး approved region နှင့် global IAM `NotAction` ကို ခွင့်ပြုရမည်။",
+          "passTraceMy": "Gate pass — Anti-tamper SCP Explicit Deny, Region Allowlist (with global `NotAction`), နှင့် negative security tests ၅ ခုလုံး အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a16-security-scp",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Governance artifacts ၃ ခုလုံး (`landing-zone.json`, `detective-pipeline.json`, `security-scp.json`) ကို Step 4 cross-verification နှင့် teardown အတွက် အသင့်ပြင်ထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a16_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Governance Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.16.1.4",
+        "titleMy": "Step 4: Cross-Artifact Governance Audit & Clean Sandbox Teardown",
+        "command": "python3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a16_build'\nfor fname in ('landing-zone.json', 'detective-pipeline.json', 'security-scp.json'):\n    assert os.path.isfile(os.path.join(base, fname)), f'Missing {fname}'\nlz = json.load(open(os.path.join(base, 'landing-zone.json')))\ndp = json.load(open(os.path.join(base, 'detective-pipeline.json')))\nscp = json.load(open(os.path.join(base, 'security-scp.json')))\nassert lz['cloudTrail']['logFileValidationEnabled'] is True\nassert dp['delegatedAdminAccount'] in lz['ous']['Security']\nassert any(s['Sid'] == 'DenyDisablingSecurityControls' and s['Effect'] == 'Deny' for s in scp['Statement'])\nprint('A16_GOVERNANCE_BUILD_VERIFIED_OK')\nPY\nrm -rf /var/tmp/lt_aws_a16_build && test ! -d /var/tmp/lt_aws_a16_build && echo 'SANDBOX_CLEAN_OK'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Build artifacts ၃ ခုလုံးကို cross-check လုပ်ပြီး `/var/tmp/lt_aws_a16_build` sandbox ကို ဖျက်လိုက်ပါက မည်သည့် confirmation tokens ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A16_GOVERNANCE_BUILD_VERIFIED_OK",
+            "hintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး တည်ရှိပြီး cross-account references ကိုက်ညီကာ teardown ပြီးနောက် sandbox directory မကျန်ရပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A16_GOVERNANCE_BUILD_VERIFIED_OK",
+          "failHintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး တည်ရှိပြီး cross-account references ကိုက်ညီကာ teardown ပြီးနောက် sandbox directory မကျန်ရပါ။",
+          "passTraceMy": "Gate pass — A.16 Multi-Account Governance build pipeline cross-verification နှင့် clean teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a16-build-verify",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_aws_a16_build` ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးဖြစ်၍ host filesystem တွင် ကျန်ရှိသော temp files မရှိတော့ပါ။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a16_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Governance Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.16.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1601: Silent Multi-Region Crypto-Mining Compromise & Disabled Detective Controls",
+    "scenarioMy": "Incident Ticket **INC-1601 (P1 Security Compromise — `$48,000` Unexpected GPU Spend in `eu-north-1`):** Compromised EC2 role key တစ်ခုဖြင့် attacker က `eu-north-1` region တွင် GPU crypto-miners များ 7 ရက်ကြာ run နေသော်လည်း SecOps ထံ alert တစ်ခုမျှ မဝင်ခဲ့ပါ။ `/var/tmp/lt_aws_a16_inc1/governance-incident.json` တွင် အမှား ၂ ပိုင်း တွေ့ရှိထားသည်—(Step 1 / Detective & Audit Faults) CloudTrail သည် single-region (`isMultiRegionTrail: false`), `logFileValidationEnabled: false`, S3 Object Lock မပါရှိဘဲ attacker က `StopLogging` ခေါ်သွားနိုင်ခဲ့ပြီး GuardDuty ကို `eu-north-1` တွင် ပိတ်ထားသည် (`allRegionsEnabled: false`)။ (Step 2 / Containment & Preventive Guardrail Faults) AWS Config recorder ရပ်နေသည်၊ Security Hub cross-region aggregation ပိတ်ထားသည်၊ EventBridge high-severity auto-containment မရှိဘဲ Organizations SCP တွင် `approvedRegionsOnly` နှင့် `denyDisableSecurityControls` မပါရှိပါ။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.16"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.16.2.1",
+        "titleMy": "Step 1 (Security Remediation): Restore Multi-Region CloudTrail, Log Validation, WORM Archive & All-Region GuardDuty",
+        "setup": "rm -rf /var/tmp/lt_aws_a16_inc1 && mkdir -p /var/tmp/lt_aws_a16_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a16_inc1/governance-incident.json\n{\n  \"cloudTrail\": {\n    \"isOrganizationTrail\": false,\n    \"isMultiRegionTrail\": false,\n    \"logFileValidationEnabled\": false,\n    \"s3ObjectLockMode\": \"NONE\",\n    \"isLogging\": false\n  },\n  \"guardDuty\": {\n    \"allRegionsEnabled\": false,\n    \"delegatedAdmin\": null\n  },\n  \"containmentAndScp\": {\n    \"configRecorderActive\": false,\n    \"securityHubCrossRegionAggregation\": false,\n    \"eventBridgeAutoContainmentEnabled\": false,\n    \"scpDenyDisableSecurityControls\": false,\n    \"scpApprovedRegionsOnly\": []\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a16_inc1/governance-incident.json'\nd = json.load(open(p))\nd['cloudTrail'].update({\n    'isOrganizationTrail': True,\n    'isMultiRegionTrail': True,\n    'logFileValidationEnabled': True,\n    's3ObjectLockMode': 'COMPLIANCE',\n    'isLogging': True\n})\nd['guardDuty'].update({\n    'allRegionsEnabled': True,\n    'delegatedAdmin': 'security-tooling'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a16_inc1/governance-incident.json'))\nct, gd = d['cloudTrail'], d['guardDuty']\nassert ct['isOrganizationTrail'] is True and ct['isMultiRegionTrail'] is True\nassert ct['logFileValidationEnabled'] is True and ct['s3ObjectLockMode'] == 'COMPLIANCE' and ct['isLogging'] is True\nassert gd['allRegionsEnabled'] is True and gd['delegatedAdmin'] == 'security-tooling'\nprint('INC1601_DETECTIVE_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Attacker က unused region (`eu-north-1`) ထဲ ဝင်ပြီး CloudTrail log ဖျက်ရန် ကြိုးစားမှုကို ဖမ်းမိစေရန် CloudTrail နှင့် GuardDuty တွင် မည်သည့် flags များ မဖြစ်မနေ ဖွင့်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1601_DETECTIVE_FIXED_OK",
+            "hintMy": "Org Multi-Region CloudTrail (`isLogging: true`, `logFileValidationEnabled: true`, `s3ObjectLockMode: COMPLIANCE`) နှင့် GuardDuty (`allRegionsEnabled: true`, `delegatedAdmin: security-tooling`) ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1601_DETECTIVE_FIXED_OK",
+          "failHintMy": "Org Multi-Region CloudTrail (`isLogging: true`, `logFileValidationEnabled: true`, `s3ObjectLockMode: COMPLIANCE`) နှင့် GuardDuty (`allRegionsEnabled: true`, `delegatedAdmin: security-tooling`) ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1601 Step 1 Org Multi-Region CloudTrail, SHA-256 log validation, WORM Compliance archive နှင့် all-region GuardDuty ပြန်လည်ဖွင့်လှစ်ပြီး။"
+        },
+        "traceId": "trace.aws.a16-inc1601-detective",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a16_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Governance Incident Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.16.2.2",
+        "titleMy": "Step 2: Enable Config Recorder, Security Hub Aggregation, EventBridge Containment & Anti-Tamper Region SCP",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a16_inc1/governance-incident.json'\nd = json.load(open(p))\nd['containmentAndScp'].update({\n    'configRecorderActive': True,\n    'securityHubCrossRegionAggregation': True,\n    'eventBridgeAutoContainmentEnabled': True,\n    'scpDenyDisableSecurityControls': True,\n    'scpApprovedRegionsOnly': ['ap-southeast-1', 'us-east-1']\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nc = json.load(open('/var/tmp/lt_aws_a16_inc1/governance-incident.json'))['containmentAndScp']\nassert c['configRecorderActive'] is True and c['securityHubCrossRegionAggregation'] is True\nassert c['eventBridgeAutoContainmentEnabled'] is True and c['scpDenyDisableSecurityControls'] is True\nassert 'ap-southeast-1' in c['scpApprovedRegionsOnly'] and 'eu-north-1' not in c['scpApprovedRegionsOnly']\nprint('INC1601_CONTAINMENT_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "နောက်တစ်ကြိမ် `eu-north-1` လို unapproved region တွင် crypto-miner launch မလုပ်နိုင်စေရန်နှင့် member admin က CloudTrail မပိတ်နိုင်စေရန် မည်သည့် preventive + automated controls များ ဖွင့်ထားရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1601_CONTAINMENT_FIXED_OK",
+            "hintMy": "Config recorder, Security Hub cross-region aggregation, EventBridge auto-containment, `scpDenyDisableSecurityControls: true`, နှင့် `eu-north-1` မပါသော `scpApprovedRegionsOnly` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1601_CONTAINMENT_FIXED_OK",
+          "failHintMy": "Config recorder, Security Hub cross-region aggregation, EventBridge auto-containment, `scpDenyDisableSecurityControls: true`, နှင့် `eu-north-1` မပါသော `scpApprovedRegionsOnly` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1601 Step 2 Config/Security Hub aggregation, EventBridge auto-containment နှင့် Region-Allowlist/Anti-Tamper SCP remediation အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a16-inc1601-containment",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a16_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Governance Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.16.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1602: End-to-End Well-Architected Production Architecture Audit (4-Domain Remediation)",
+    "scenarioMy": "Incident Ticket **INC-1602 (P1 Pre-Launch Well-Architected Review — 8 Critical HRIs):** Production go-live မတိုင်မီ legacy e-commerce architecture spec `/var/tmp/lt_aws_a16_inc2/prod-architecture.json` ကို စစ်ဆေးရာ SAA-C03 Domain ၄ ခုလုံးတွင် High-Risk Issues များ တွေ့ရှိရသည်—(Step 1 / Security & Resilience) EC2 သည် `IMDSv1` + port `22` open `0.0.0.0/0` (SSM မရှိ)၊ RDS သည် `publiclyAccessible: true` + `multiAz: false`၊ CloudFront သည် legacy `OAI` (SSE-KMS မရ!)၊ order API သည် synchronous HTTP ဖြစ်၍ traffic spike တွင် order ပျောက်နေသည်။ (Step 2 / Performance, Cost & Compliance) Private subnet → S3 60 TB/mo traffic သည် NAT Gateway (`$0.045/GB`) ဖြတ်နေသည်၊ EBS သည် `gp2` ဖြစ်သည်၊ steady-state compute + stateless batch နှစ်ခုလုံး 100% On-Demand ဖြစ်နေပြီး S3 multipart abort နှင့် AWS Backup Vault Lock (`COMPLIANCE`) မပါရှိပါ။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.16"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.16.3.1",
+        "titleMy": "Step 1 (Security & Resilience): Remediate IMDSv2/SSM, Private Multi-AZ RDS, CloudFront OAC & SQS+DLQ Decoupling",
+        "setup": "rm -rf /var/tmp/lt_aws_a16_inc2 && mkdir -p /var/tmp/lt_aws_a16_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a16_inc2/prod-architecture.json\n{\n  \"securityAndResilience\": {\n    \"ec2ImdsHttpTokens\": \"optional\",\n    \"sshPort22OpenToWorld\": true,\n    \"adminAccessMethod\": \"BASTION_SSH\",\n    \"rdsPubliclyAccessible\": true,\n    \"rdsMultiAz\": false,\n    \"cloudfrontS3OriginAuth\": \"LEGACY_OAI\",\n    \"orderDecoupling\": \"SYNCHRONOUS_HTTP\",\n    \"dlqEnabled\": false\n  },\n  \"perfAndFinOps\": {\n    \"privateSubnetToS3Path\": \"NAT_GATEWAY\",\n    \"ebsVolumeType\": \"gp2\",\n    \"steadyComputePricing\": \"ON_DEMAND\",\n    \"statelessBatchPricing\": \"ON_DEMAND\",\n    \"s3AbortMultipartDays\": null,\n    \"backupVaultLockMode\": \"NONE\"\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a16_inc2/prod-architecture.json'\nd = json.load(open(p))\nd['securityAndResilience'].update({\n    'ec2ImdsHttpTokens': 'required',\n    'sshPort22OpenToWorld': False,\n    'adminAccessMethod': 'SSM_SESSION_MANAGER',\n    'rdsPubliclyAccessible': False,\n    'rdsMultiAz': True,\n    'cloudfrontS3OriginAuth': 'OAC',\n    'orderDecoupling': 'SQS',\n    'dlqEnabled': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\ns = json.load(open('/var/tmp/lt_aws_a16_inc2/prod-architecture.json'))['securityAndResilience']\nassert s['ec2ImdsHttpTokens'] == 'required' and s['sshPort22OpenToWorld'] is False\nassert s['adminAccessMethod'] == 'SSM_SESSION_MANAGER'\nassert s['rdsPubliclyAccessible'] is False and s['rdsMultiAz'] is True\nassert s['cloudfrontS3OriginAuth'] == 'OAC'\nassert s['orderDecoupling'] == 'SQS' and s['dlqEnabled'] is True\nprint('INC1602_SEC_RESILIENCE_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "CloudFront မှ SSE-KMS encrypted private S3 origin ကို ဝင်ရန် legacy OAI အစား ဘာသုံးရမည်နည်း။ EC2 port 22 နှင့် SSRF credential theft ကို မည်သည့် controls ၂ ခုဖြင့် ပိတ်သိမ်းမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1602_SEC_RESILIENCE_OK",
+            "hintMy": "`ec2ImdsHttpTokens: required`, `sshPort22OpenToWorld: false`, `SSM_SESSION_MANAGER`, private `rdsMultiAz: true`, `cloudfrontS3OriginAuth: OAC`, နှင့် `SQS` + `dlqEnabled: true` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1602_SEC_RESILIENCE_OK",
+          "failHintMy": "`ec2ImdsHttpTokens: required`, `sshPort22OpenToWorld: false`, `SSM_SESSION_MANAGER`, private `rdsMultiAz: true`, `cloudfrontS3OriginAuth: OAC`, နှင့် `SQS` + `dlqEnabled: true` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1602 Step 1 Security & Resilience remediation (IMDSv2, SSM, private Multi-AZ RDS, CloudFront OAC, SQS+DLQ) အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a16-inc1602-sec-resilience",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a16_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Architecture Review Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.16.3.2",
+        "titleMy": "Step 2: Remediate NAT Gateway S3 Bleed, EBS gp3, Savings Plans/Spot Mix, S3 Multipart Abort & Backup Vault Lock",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a16_inc2/prod-architecture.json'\nd = json.load(open(p))\nd['perfAndFinOps'].update({\n    'privateSubnetToS3Path': 'S3_GATEWAY_ENDPOINT',\n    'ebsVolumeType': 'gp3',\n    'steadyComputePricing': 'COMPUTE_SAVINGS_PLANS',\n    'statelessBatchPricing': 'SPOT_FLEET',\n    's3AbortMultipartDays': 7,\n    'backupVaultLockMode': 'COMPLIANCE'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\npf = json.load(open('/var/tmp/lt_aws_a16_inc2/prod-architecture.json'))['perfAndFinOps']\nassert pf['privateSubnetToS3Path'] == 'S3_GATEWAY_ENDPOINT'\nassert pf['ebsVolumeType'] == 'gp3'\nassert pf['steadyComputePricing'] == 'COMPUTE_SAVINGS_PLANS'\nassert pf['statelessBatchPricing'] == 'SPOT_FLEET'\nassert pf['s3AbortMultipartDays'] is not None and pf['s3AbortMultipartDays'] <= 7\nassert pf['backupVaultLockMode'] == 'COMPLIANCE'\nprint('INC1602_PERF_FINOPS_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Private subnet မှ S3 traffic `$2,700/mo` NAT bill ကို `$0` ချပေးမည့် VPC feature၊ steady-state compute နှင့် stateless batch အတွက် အကောင်းဆုံး pricing options ၂ ခုတို့မှာ အဘယ်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1602_PERF_FINOPS_OK",
+            "hintMy": "`S3_GATEWAY_ENDPOINT`, `gp3`, `COMPUTE_SAVINGS_PLANS`, `SPOT_FLEET`, `s3AbortMultipartDays <= 7`, နှင့် `backupVaultLockMode: COMPLIANCE` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1602_PERF_FINOPS_OK",
+          "failHintMy": "`S3_GATEWAY_ENDPOINT`, `gp3`, `COMPUTE_SAVINGS_PLANS`, `SPOT_FLEET`, `s3AbortMultipartDays <= 7`, နှင့် `backupVaultLockMode: COMPLIANCE` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1602 Step 2 Performance, FinOps & Compliance remediation (S3 Gateway Endpoint, gp3, Compute Savings Plans, Spot Fleet, 7d multipart abort, WORM Vault Lock) အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a16-inc1602-perf-finops",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a16_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Architecture Review Verifier)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

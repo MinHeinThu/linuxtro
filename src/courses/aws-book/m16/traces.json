@@ -1,0 +1,158 @@
+[
+  {
+    "id": "trace.aws.a16-landing-zone",
+    "command": "python3 validate /var/tmp/lt_aws_a16_build/landing-zone.json",
+    "sectionRef": "A.16",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Here-doc ဖြင့် `/var/tmp/lt_aws_a16_build/landing-zone.json` ကို ရေးသားပြီး Python governance validator ကို ခေါ်ဆိုသည်။",
+        "whyMy": "Control Tower multi-account OUs နှင့် Org-Wide CloudTrail baseline ကို declarative spec အဖြစ် အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Management account တွင် workload မထားမှု (`workloadsAllowed: false`), Root MFA/zero keys, နှင့် Security OU ထဲ `log-archive` နှင့် `security-tooling` accounts ခွဲထားမှုကို စစ်ဆေးသည်။",
+        "whyMy": "Management account သည် SCP မသက်ရောက်သဖြင့် blast radius ကန့်သတ်ရန် dedicated Security accounts ခွဲထားရမည်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Org-Wide Multi-Region CloudTrail (`logFileValidationEnabled: true`, KMS CMK, `COMPLIANCE` Object Lock) ကို အတည်ပြုပြီး `LANDING_ZONE_CLOUDTRAIL_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Region အားလုံး၏ API audit logs များကို ပြင်ဆင်/ဖျက်ဆီးမရသော Log Archive account တွင် ဗဟိုပြုသိမ်းဆည်းရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a16-detective-pipeline",
+    "command": "python3 validate /var/tmp/lt_aws_a16_build/detective-pipeline.json",
+    "sectionRef": "A.16",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "AWS Config Conformance Packs, GuardDuty နှင့် Security Hub ASFF auto-remediation spec ကို `/var/tmp/lt_aws_a16_build/detective-pipeline.json` သို့ ရေး၍ validator run သည်။",
+        "whyMy": "Continuous detective controls နှင့် event-driven containment pipeline ကို စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`security-tooling` Delegated Admin, AWS Config all-region recorder + Conformance Packs + SSM auto-remediation နှင့် GuardDuty data sources (`CloudTrail`, `VPCFlowLogs`, `DNSLogs`, `S3DataEvents`) ပါဝင်မှုကို စစ်ဆေးသည်။",
+        "whyMy": "Management account ကို မထိဘဲ org တစ်ခုလုံး၏ configuration drift နှင့် ML threats ကို region အားလုံးတွင် ဖမ်းယူနိုင်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Security Hub ASFF cross-region aggregation နှင့် EventBridge `severity >= 7` Lambda quarantine target ကို အတည်ပြုပြီး `DETECTIVE_PIPELINE_CSPM_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Alert fatigue ကို ရှောင်၍ high-severity threat များကို မိနစ်ပိုင်းအတွင်း အလိုအလျောက် isolate လုပ်နိုင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a16-security-scp",
+    "command": "python3 validate /var/tmp/lt_aws_a16_build/security-scp.json",
+    "sectionRef": "A.16",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Organizations SCP anti-tamper & approved-region allowlist policy ကို ရေး၍ negative security simulator ကို run သည်။",
+        "whyMy": "Preventive guardrails များသည် compromised member admin ကို အမှန်တကယ် တားဆီးနိုင်ကြောင်း deploy မလုပ်မီ စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`DenyDisablingSecurityControls` (CloudTrail/GuardDuty/Config/Security Hub) နှင့် `DenyUnapprovedRegions` (`NotAction` for global IAM/STS + `aws:RequestedRegion` allowlist) statements များကို parse လုပ်သည်။",
+        "whyMy": "Global IAM/STS calls မပျက်စေဘဲ unapproved region launches နှင့် log-tampering actions ကို တစ်ပြိုင်တည်း ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Negative tests (`StopLogging`, `DeleteDetector`, `eu-north-1` `RunInstances` → `EXPLICIT_DENY`) နှင့် positive tests (`ap-southeast-1` `RunInstances`, global `iam:ListRoles` → `ALLOW`) ၅ ခုလုံး pass ဖြစ်၍ `ANTI_TAMPER_SCP_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Preventive SCP သည် false-positive မဖြစ်ဘဲ attacker ၏ tampering နှင့် shadow-region abuse ကို ပိတ်ဆို့နိုင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a16-build-verify",
+    "command": "python3 cross-verify && rm -rf /var/tmp/lt_aws_a16_build",
+    "sectionRef": "A.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a16_build` အတွင်းရှိ `landing-zone.json`, `detective-pipeline.json`, နှင့် `security-scp.json` ၃ ဖိုင်လုံး တည်ရှိမှုကို စစ်ဆေးသည်။",
+        "whyMy": "Guided build steps ၁ မှ ၃ အထိ state carry-over ပြည့်စုံကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "CloudTrail log validation, Security OU delegated admin link, နှင့် anti-tamper SCP statement ကို cross-check လုပ်၍ `A16_GOVERNANCE_BUILD_VERIFIED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Preventive နှင့် Detective governance layers အားလုံး ချိတ်ဆက်မှု မှန်ကန်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_aws_a16_build` ဖြင့် sandbox ကို ဖျက်၍ `SANDBOX_CLEAN_OK` အတည်ပြုသည်။",
+        "whyMy": "Isolated `/var/tmp/lt_*` temp files များ host ပေါ် မကျန်ရစ်စေရန် clean teardown ပြုလုပ်ခြင်းဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a16-inc1601-detective",
+    "command": "python3 verify /var/tmp/lt_aws_a16_inc1/governance-incident.json (detective)",
+    "sectionRef": "A.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-1601 incident JSON တွင် Org Multi-Region CloudTrail (`isLogging: true`, `logFileValidationEnabled: true`, `s3ObjectLockMode: COMPLIANCE`) ကို ပြန်လည်ဖွင့်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Unused regions ရှိ API calls များကို ဖမ်းယူပြီး log ဖျက်ဆီးမှုကို cryptographic hash chain နှင့် WORM lock ဖြင့် ကာကွယ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "GuardDuty `allRegionsEnabled: true` နှင့် `security-tooling` delegated admin ကို အတည်ပြုပြီး `INC1601_DETECTIVE_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Unmonitored region (`eu-north-1`) blind spot ကို ပိတ်သိမ်းပြီး GPU crypto-mining ကဲ့သို့ threat များကို ချက်ချင်း detect လုပ်နိုင်ရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a16-inc1601-containment",
+    "command": "python3 verify /var/tmp/lt_aws_a16_inc1/governance-incident.json (containment)",
+    "sectionRef": "A.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "AWS Config recorder active, Security Hub cross-region aggregation, နှင့် EventBridge auto-containment ဖွင့်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Multi-region findings များကို home dashboard တစ်ခုတည်း၌ စုစည်း၍ automated isolation run နိုင်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`scpDenyDisableSecurityControls: true` နှင့် `eu-north-1` မပါဝင်သော `scpApprovedRegionsOnly` allowlist ကို အတည်ပြုပြီး `INC1601_CONTAINMENT_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Attacker က CloudTrail ပိတ်ခြင်း သို့မဟုတ် unapproved region ထဲ compute launch လုပ်ခြင်းကို Preventive SCP ဖြင့် အပြီးတားဆီးရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a16-inc1602-sec-resilience",
+    "command": "python3 verify /var/tmp/lt_aws_a16_inc2/prod-architecture.json (security & resilience)",
+    "sectionRef": "A.16",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "EC2 `IMDSv2` (`required`), port `22` ပိတ်ထားမှု (`SSM_SESSION_MANAGER`), private Multi-AZ RDS, နှင့် CloudFront `OAC` တို့ကို စစ်ဆေးသည်။",
+        "whyMy": "SSRF credential theft, SSH brute-force, public DB exposure နှင့် legacy OAI SSE-KMS incompatibility တို့ကို တစ်ပြိုင်တည်း ပိတ်သိမ်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Order processing ကို `SYNCHRONOUS_HTTP` မှ `SQS` + `dlqEnabled: true` decoupling သို့ ပြောင်းထားကြောင်း အတည်ပြုကာ `INC1602_SEC_RESILIENCE_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Traffic spike နှင့် downstream payment timeout များတွင် order မပျောက်ဘဲ poison-pill messages ကို DLQ သို့ ခွဲထုတ်နိုင်ရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a16-inc1602-perf-finops",
+    "command": "python3 verify /var/tmp/lt_aws_a16_inc2/prod-architecture.json (performance & finops)",
+    "sectionRef": "A.16",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Private subnet → S3 လမ်းကြောင်းကို `NAT_GATEWAY` (`$0.045/GB`) မှ အခမဲ့ `S3_GATEWAY_ENDPOINT` သို့ ပြောင်းထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "60 TB/mo S3 traffic အတွက် `$2,700/mo` NAT processing fee ကို သုညသို့ ချပေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "EBS `gp3`, `COMPUTE_SAVINGS_PLANS` (steady-state), `SPOT_FLEET` (batch), `<=7d` S3 multipart abort, နှင့် `COMPLIANCE` Backup Vault Lock တို့ကို အတည်ပြုကာ `INC1602_PERF_FINOPS_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Performance, FinOps နှင့် Ransomware Compliance ၃ ခုလုံးကို တစ်ပြိုင်တည်း ဟန်ချက်ညီအောင် ပိတ်သိမ်းရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]
