@@ -1,8 +1,8 @@
 import { OrbitControls } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
 import type { Layer } from "../../schema";
 import { usePrefersReducedMotion } from "../StepPlayer";
 import { DataPacket, LayerSlab } from "./LayerHighlight";
+import { SafeCanvas } from "./SafeCanvas";
 
 export interface KernelStackLayerConfig {
   id: Layer;
@@ -44,7 +44,7 @@ export function KernelStackScene({
 
   return (
     <div className="scene-3d-canvas" data-testid="kernel-stack-3d">
-      <Canvas camera={{ position: [0, 0.1, 6.8], fov: 42 }}>
+      <SafeCanvas camera={{ position: [0, 0.1, 6.8], fov: 42 }}>
         <ambientLight intensity={0.75} />
         <directionalLight position={[5, 8, 5]} intensity={0.9} />
         {layers.map((layer, i) => {
@@ -62,7 +62,7 @@ export function KernelStackScene({
         })}
         <DataPacket targetY={targetY} reducedMotion={reducedMotion} />
         <OrbitControls target={[0, 0, 0]} enablePan={false} minDistance={4} maxDistance={11} />
-      </Canvas>
+      </SafeCanvas>
     </div>
   );
 }

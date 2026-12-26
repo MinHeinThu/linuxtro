@@ -1,5 +1,6 @@
 import { useRef } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
+import { SafeCanvas } from "../../engine/scenes3d/SafeCanvas";
 import { OrbitControls, RoundedBox, Text } from "@react-three/drei";
 import type * as THREE from "three";
 
@@ -36,12 +37,12 @@ function CompositorStackMesh() {
 export function CompositorLayers3D() {
   return (
     <div style={{ width: "100%", height: 320 }}>
-      <Canvas camera={{ position: [0, 0.1, 7.0], fov: 42 }}>
+      <SafeCanvas camera={{ position: [0, 0.1, 7.0], fov: 42 }}>
         <ambientLight intensity={0.85} />
         <directionalLight position={[4, 6, 5]} intensity={0.95} />
         <CompositorStackMesh />
         <OrbitControls target={[0, 0, 0]} enablePan={false} />
-      </Canvas>
+      </SafeCanvas>
     </div>
   );
 }

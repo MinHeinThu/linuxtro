@@ -5,7 +5,12 @@ import { CourseRichText } from "../components/CourseRichText";
 import { LabRunner } from "../engine/lab";
 import { QuizEngine } from "../engine/quiz";
 import type { CommandTrace } from "../schema";
-import { COURSE_TRACKS } from "../courses";
+import {
+  COURSE_SUMMARIES,
+  getCachedCourseTrack,
+  loadCourseTrack,
+  type CourseTrack,
+} from "../courses";
 import { getPracticalExams } from "../courses/exams";
 import { getCourseManifest } from "../curriculum";
 
@@ -15,7 +20,13 @@ type ScopeMode = "chapter" | "all";
 export function CoursePage() {
   const { courseId, moduleId } = useParams<{ courseId: string; moduleId?: string }>();
   const navigate = useNavigate();
-  const course = COURSE_TRACKS.find((c) => c.slug === courseId);
+  const knownSummary = COURSE_SUMMARIES.find((c) => c.slug === courseId);
+  const [course, setCourse] = useState<CourseTrack | undefined>(() =>
+    courseId ? getCachedCourseTrack(courseId) : undefined
+  );
+  const [loading, setLoading] = useState<boolean>(() =>
+    Boolean(knownSummary && !getCachedCourseTrack(knownSummary.slug))
+  );
   const [tab, setTab] = useState<CourseTab>("read");
   const [labScope, setLabScope] = useState<ScopeMode>("chapter");
   const [quizScope, setQuizScope] = useState<ScopeMode>("chapter");
@@ -25,6 +36,31 @@ export function CoursePage() {
     setLabScope("chapter");
     setQuizScope("chapter");
   }, [courseId, moduleId]);
+
+  useEffect(() => {
+    if (!courseId || !knownSummary) {
+      setCourse(undefined);
+      setLoading(false);
+      return;
+    }
+    const cached = getCachedCourseTrack(courseId);
+    if (cached) {
+      setCourse(cached);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    void loadCourseTrack(courseId).then((loaded) => {
+      if (!cancelled) {
+        setCourse(loaded);
+        setLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [courseId, knownSummary]);
 
   const activeModIdx = useMemo(() => {
     if (!course) return 0;
@@ -40,6 +76,16 @@ export function CoursePage() {
     }
     return map;
   }, [course]);
+
+  if ((loading || (knownSummary && course?.slug !== knownSummary.slug)) && knownSummary) {
+    return (
+      <section className="section">
+        <div className="section-index">COURSE {knownSummary.number} // LOADING</div>
+        <h1>{knownSummary.titleEn}</h1>
+        <div className="scene-loading">Loading {knownSummary.shortName} course bundle...</div>
+      </section>
+    );
+  }
 
   if (!course) {
     return (

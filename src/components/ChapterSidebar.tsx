@@ -1,5 +1,11 @@
+import { useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
-import { COURSE_TRACKS } from "../courses";
+import {
+  COURSE_SUMMARIES,
+  getCachedCourseTrack,
+  loadCourseTrack,
+  type CourseTrack,
+} from "../courses";
 import { getPracticalExams, PRACTICAL_EXAMS } from "../courses/exams";
 import { CHAPTERS_INDEX } from "../data/chaptersIndex";
 
@@ -21,13 +27,36 @@ export function ChapterSidebar({
   const location = useLocation();
   const path = location.pathname;
 
-  const activeCourse = COURSE_TRACKS.find(
+  const activeSummary = COURSE_SUMMARIES.find(
     (c) => path === `/course/${c.slug}` || path.startsWith(`/course/${c.slug}/`)
   );
+  const [activeCourse, setActiveCourse] = useState<CourseTrack | undefined>(() =>
+    activeSummary ? getCachedCourseTrack(activeSummary.slug) : undefined
+  );
+
+  useEffect(() => {
+    if (!activeSummary) {
+      setActiveCourse(undefined);
+      return;
+    }
+    const cached = getCachedCourseTrack(activeSummary.slug);
+    if (cached) {
+      setActiveCourse(cached);
+      return;
+    }
+    let cancelled = false;
+    void loadCourseTrack(activeSummary.slug).then((loaded) => {
+      if (!cancelled) setActiveCourse(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSummary]);
+
   const isExamsPage = path.startsWith("/exams");
 
-  const headerTitle = activeCourse
-    ? `${activeCourse.number} · ${activeCourse.titleEn.split(" ")[0]} (${activeCourse.modules.length})`
+  const headerTitle = activeSummary
+    ? `${activeSummary.number} · ${activeSummary.shortName}${activeCourse ? ` (${activeCourse.modules.length})` : ""}`
     : isExamsPage
       ? `Practical Exams (${PRACTICAL_EXAMS.length})`
       : "01 · Linux (00–17)";
@@ -64,37 +93,18 @@ export function ChapterSidebar({
           >
             01.Linux
           </NavLink>
-          {COURSE_TRACKS.map((c) => {
-            const firstId = c.modules[0]?.id ?? "";
-            const shortName =
-              c.slug === "cicd"
-                ? "CI/CD"
-                : c.slug === "aws"
-                  ? "AWS"
-                  : c.slug === "iac"
-                    ? "IaC"
-                    : c.slug === "k8s"
-                      ? "K8s"
-                      : c.slug === "sre"
-                        ? "SRE"
-                        : c.slug === "go"
-                          ? "Go"
-                          : c.slug === "capstone"
-                            ? "Capstone"
-                            : c.titleEn.split(" ")[0];
-            return (
-              <NavLink
-                key={c.id}
-                to={`/course/${c.slug}/${firstId}`}
-                onClick={onSelectChapter}
-                className={({ isActive }) =>
-                  `sidebar-course-pill${isActive || path.startsWith(`/course/${c.slug}`) ? " active" : ""}`
-                }
-              >
-                {c.number}.{shortName}
-              </NavLink>
-            );
-          })}
+          {COURSE_SUMMARIES.map((c) => (
+            <NavLink
+              key={c.id}
+              to={`/course/${c.slug}/${c.firstModuleId}`}
+              onClick={onSelectChapter}
+              className={({ isActive }) =>
+                `sidebar-course-pill${isActive || path.startsWith(`/course/${c.slug}`) ? " active" : ""}`
+              }
+            >
+              {c.number}.{c.shortName}
+            </NavLink>
+          ))}
           <NavLink
             to="/exams"
             onClick={onSelectChapter}
@@ -115,48 +125,55 @@ export function ChapterSidebar({
       </nav>
 
       <ul className="sidebar-list">
-        {activeCourse ? (
-          <>
-            {activeCourse.modules.map((mod) => (
-              <li key={mod.id}>
+        {activeSummary ? (
+          activeCourse ? (
+            <>
+              {activeCourse.modules.map((mod) => (
+                <li key={mod.id}>
+                  <NavLink
+                    to={`/course/${activeCourse.slug}/${mod.id}`}
+                    onClick={onSelectChapter}
+                    className={({ isActive }) =>
+                      `sidebar-item${isActive ? " active" : ""}`
+                    }
+                  >
+                    <span className="sidebar-code">{mod.code}</span>
+                    <span>{mod.titleEn}</span>
+                  </NavLink>
+                </li>
+              ))}
+              {getPracticalExams(activeCourse.id).map((exam) => (
+                <li key={exam.id}>
+                  <NavLink
+                    to={`/exams?mode=practical&course=${activeCourse.id}&exam=${exam.id}`}
+                    onClick={onSelectChapter}
+                    className="sidebar-item"
+                  >
+                    <span className="sidebar-code">{exam.code}</span>
+                    <span>{exam.titleEn}</span>
+                  </NavLink>
+                </li>
+              ))}
+              <li style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
                 <NavLink
-                  to={`/course/${activeCourse.slug}/${mod.id}`}
-                  onClick={onSelectChapter}
-                  className={({ isActive }) =>
-                    `sidebar-item${isActive ? " active" : ""}`
-                  }
-                >
-                  <span className="sidebar-code">{mod.code}</span>
-                  <span>{mod.titleEn}</span>
-                </NavLink>
-              </li>
-            ))}
-            {getPracticalExams(activeCourse.id).map((exam) => (
-              <li key={exam.id}>
-                <NavLink
-                  to={`/exams?mode=practical&course=${activeCourse.id}&exam=${exam.id}`}
+                  to={`/exams?exam=${activeCourse.mockExam.id}`}
                   onClick={onSelectChapter}
                   className="sidebar-item"
                 >
-                  <span className="sidebar-code">{exam.code}</span>
-                  <span>{exam.titleEn}</span>
+                  <span className="sidebar-code">legacy</span>
+                  <span>{activeCourse.mockExam.code} Blind Exam (EN)</span>
                 </NavLink>
               </li>
-            ))}
-            <li style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
-              <NavLink
-                to={`/exams?exam=${activeCourse.mockExam.id}`}
-                onClick={onSelectChapter}
-                className="sidebar-item"
-              >
-                <span className="sidebar-code">legacy</span>
-                <span>{activeCourse.mockExam.code} Blind Exam (EN)</span>
-              </NavLink>
+            </>
+          ) : (
+            <li className="sidebar-item" style={{ color: "var(--fg-2)" }}>
+              <span className="sidebar-code">...</span>
+              <span>Loading {activeSummary.shortName} chapters...</span>
             </li>
-          </>
+          )
         ) : isExamsPage ? (
           <>
-            {COURSE_TRACKS.map((c) => {
+            {COURSE_SUMMARIES.map((c) => {
               const exams = getPracticalExams(c.id);
               if (exams.length === 0) return null;
               return (
@@ -168,7 +185,7 @@ export function ChapterSidebar({
                   >
                     <span className="sidebar-code">{c.number}</span>
                     <span>
-                      {c.titleEn.split(" ")[0]} practical exams ({exams.length})
+                      {c.shortName} practical exams ({exams.length})
                     </span>
                   </NavLink>
                 </li>

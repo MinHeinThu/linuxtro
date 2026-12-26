@@ -1,5 +1,5 @@
 import { OrbitControls, RoundedBox, Text } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
+import { SafeCanvas } from "../../engine/scenes3d/SafeCanvas";
 import { StepPlayer } from "../../engine/StepPlayer";
 
 const BOOT_LAYERS = [
@@ -85,7 +85,7 @@ export function BootTower3D() {
           return (
             <div>
               <div className="scene-3d-canvas">
-                <Canvas camera={{ position: [0, 0.1, 6.8], fov: 42 }}>
+                <SafeCanvas camera={{ position: [0, 0.1, 6.8], fov: 42 }}>
                   <ambientLight intensity={0.85} />
                   <directionalLight position={[5, 8, 5]} intensity={0.95} />
                   {BOOT_LAYERS.map((layer, idx) => {
@@ -115,7 +115,7 @@ export function BootTower3D() {
                     );
                   })}
                   <OrbitControls target={[0, 0, 0]} enablePan={false} minDistance={4.5} maxDistance={11} />
-                </Canvas>
+                </SafeCanvas>
               </div>
               <div className="trace-panel">
                 <strong>{st.label}</strong>

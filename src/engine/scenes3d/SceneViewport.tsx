@@ -9,21 +9,30 @@ export interface SceneViewportProps {
   mobileBreakpointPx?: number;
 }
 
+let cachedWebGLSupport: boolean | null = null;
+
 function detectWebGLSupport(): boolean {
+  if (cachedWebGLSupport !== null) return cachedWebGLSupport;
   if (typeof document === "undefined") return false;
   try {
     const canvas = document.createElement("canvas");
-    return Boolean(
-      canvas.getContext("webgl2") || canvas.getContext("webgl")
-    );
+    const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+    const supported = Boolean(gl);
+    if (gl && "getExtension" in gl) {
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
+    }
+    cachedWebGLSupport = supported;
+    return supported;
   } catch {
+    cachedWebGLSupport = false;
     return false;
   }
 }
 
 /**
- * Wraps every 3D scene with mandatory 2D fallback, mobile auto-downgrade (R10),
- * reduced-motion respect (R9), and a text description for accessibility.
+ * Wraps every 3D scene with instant 2D SVG default + on-demand 3D WebGL launch,
+ * mobile auto-downgrade (R10), reduced-motion respect (R9), and explicit GPU release
+ * so Safari/WebKit never leaks WebGL contexts across chapters.
  */
 export function SceneViewport({
   title,
@@ -37,7 +46,7 @@ export function SceneViewport({
     typeof window !== "undefined" ? window.innerWidth <= mobileBreakpointPx : false
   );
   const [hasWebGL] = useState<boolean>(detectWebGLSupport);
-  const [force2D, setForce2D] = useState<boolean>(false);
+  const [enable3D, setEnable3D] = useState<boolean>(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -49,7 +58,7 @@ export function SceneViewport({
   }, [mobileBreakpointPx]);
 
   const autoDowngraded = isMobile || prefersReducedMotion || !hasWebGL;
-  const show2D = force2D || autoDowngraded;
+  const show2D = !enable3D || autoDowngraded;
 
   return (
     <section className="scene-viewport card" aria-label={title}>
@@ -62,14 +71,18 @@ export function SceneViewport({
           type="button"
           className="btn btn-ghost"
           disabled={autoDowngraded}
-          onClick={() => setForce2D((prev) => !prev)}
+          onClick={() => setEnable3D((prev) => !prev)}
           title={
             autoDowngraded
               ? "2D fallback active for mobile, reduced-motion, or non-WebGL"
-              : "Switch between 3D and 2D fallback"
+              : "Toggle interactive 3D WebGL view on demand (keeps browser RAM low)"
           }
         >
-          {show2D ? "2D Fallback Active" : "View: 3D (Switch to 2D)"}
+          {autoDowngraded
+            ? "2D Fallback Active"
+            : show2D
+              ? "Launch Interactive 3D"
+              : "Switch to 2D (Free GPU)"}
         </button>
       </div>
 

@@ -121,7 +121,7 @@ export function App() {
                   </li>
                   <li>
                     <NavLink
-                      to="/course/docker/doc-m1"
+                      to="/course/docker/doc-m0"
                       style={({ isActive }) =>
                         isActive ? { color: "var(--accent)", fontWeight: 600 } : undefined
                       }

@@ -1,5 +1,5 @@
 import { OrbitControls, RoundedBox, Text } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
+import { SafeCanvas } from "../../engine/scenes3d/SafeCanvas";
 import { StepPlayer } from "../../engine/StepPlayer";
 
 const DISK_LAYERS = [
@@ -53,7 +53,7 @@ export function DiskAnatomy3D() {
           return (
             <div>
               <div className="scene-3d-canvas">
-                <Canvas camera={{ position: [0, 0.1, 6.6], fov: 42 }}>
+                <SafeCanvas camera={{ position: [0, 0.1, 6.6], fov: 42 }}>
                   <ambientLight intensity={0.8} />
                   <directionalLight position={[5, 8, 5]} intensity={0.9} />
                   {DISK_LAYERS.map((layer, idx) => {
@@ -69,7 +69,7 @@ export function DiskAnatomy3D() {
                     );
                   })}
                   <OrbitControls target={[0, 0, 0]} enablePan={false} minDistance={4} maxDistance={11} />
-                </Canvas>
+                </SafeCanvas>
               </div>
               <div className="trace-panel">
                 <strong>{st.title}</strong>
@@ -162,7 +162,7 @@ export function LvmPool3D() {
           return (
             <div>
               <div className="scene-3d-canvas">
-                <Canvas camera={{ position: [0, 0.1, 7.2], fov: 42 }}>
+                <SafeCanvas camera={{ position: [0, 0.1, 7.2], fov: 42 }}>
                   <ambientLight intensity={0.85} />
                   <directionalLight position={[5, 8, 5]} intensity={0.95} />
 
@@ -206,7 +206,7 @@ export function LvmPool3D() {
                   )}
 
                   <OrbitControls target={[0, 0, 0]} enablePan={false} minDistance={4.5} maxDistance={11} />
-                </Canvas>
+                </SafeCanvas>
               </div>
               <div className="trace-panel">
                 <strong>{st.title}</strong>
