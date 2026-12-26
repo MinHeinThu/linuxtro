@@ -77,6 +77,25 @@ export function CoursePage() {
     return map;
   }, [course]);
 
+  const safeModIdx = course ? Math.min(activeModIdx, course.modules.length - 1) : 0;
+  const activeMod = course ? course.modules[safeModIdx] : undefined;
+
+  const chapterLabs = useMemo(
+    () =>
+      course && activeMod
+        ? course.labs.filter((lab) => lab.sectionRefs.includes(activeMod.code))
+        : [],
+    [course, activeMod]
+  );
+
+  const chapterQuizzes = useMemo(
+    () =>
+      course && activeMod
+        ? course.quizzes.filter((q) => q.sectionRef === activeMod.code)
+        : [],
+    [course, activeMod]
+  );
+
   if ((loading || (knownSummary && course?.slug !== knownSummary.slug)) && knownSummary) {
     return (
       <section className="section">
@@ -87,7 +106,7 @@ export function CoursePage() {
     );
   }
 
-  if (!course) {
+  if (!course || !activeMod) {
     return (
       <section className="section">
         <div className="section-index">404 // COURSE NOT FOUND</div>
@@ -103,21 +122,9 @@ export function CoursePage() {
   const practicalExams = getPracticalExams(course.id);
   const manifest = getCourseManifest(course.id);
 
-  const safeModIdx = Math.min(activeModIdx, course.modules.length - 1);
-  const activeMod = course.modules[safeModIdx];
   const prevMod = safeModIdx > 0 ? course.modules[safeModIdx - 1] : undefined;
   const nextMod =
     safeModIdx < course.modules.length - 1 ? course.modules[safeModIdx + 1] : undefined;
-
-  const chapterLabs = useMemo(
-    () => course.labs.filter((lab) => lab.sectionRefs.includes(activeMod.code)),
-    [course.labs, activeMod.code]
-  );
-
-  const chapterQuizzes = useMemo(
-    () => course.quizzes.filter((q) => q.sectionRef === activeMod.code),
-    [course.quizzes, activeMod.code]
-  );
 
   const effectiveLabScope: ScopeMode =
     labScope === "chapter" && chapterLabs.length > 0 ? "chapter" : "all";
