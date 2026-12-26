@@ -10,7 +10,7 @@
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
 | Docker | **migrated** | 17/17 (D.0–D.16) | 3 × 3 milestones, 100 pts each (100% English, 17/17 chapters) |
 | CI/CD | **migrated** | 20/20 (CI.1–CI.20) | 3 × 3 milestones, 100 pts each (100% English, 20/20 chapters) |
-| AWS | **legacy, in progress** | 4/16 (A.1–A.4 done) | 2-milestone exams |
+| AWS | **legacy, in progress** | 12/16 (A.1–A.12 done) | 2-milestone exams |
 | IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -92,10 +92,15 @@
 - A.2 The AWS Well-Architected Framework — ✅ commit `90e996f` (2,070 words, 6 H3, 5 tooltips, 3 labs / 6 steps, 6 quizzes)
 - A.3 Designing Secure Access to AWS Resources — ✅ commit `2d68587` (1,682 words, 5 H3, 7 tooltips, 3 labs / 6 steps, 6 quizzes)
 - A.4 Designing Secure Workloads and Applications — ✅ commit `35c8c82` (2,195 words, 6 H3, 7 tooltips, 3 labs / 6 steps, 6 quizzes)
+- A.5–A.8 Data Security, Resilience, Multi-AZ HA/DR & Storage — ✅ commit `46ca13f`
+- A.9 Designing High-Performing and Elastic Compute Solutions — ✅ commit `85ab2d6` (3,368 words, 7 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes; 12 concepts for A.9–A.11 registered in `concepts.ts`)
+- A.10 Determining High-Performing Database Solutions — ✅ commit `9419caa` (3,385 words, 7 H3, 6 tooltips, 3 labs / 6 steps, 8 quizzes)
+- A.11 High-Performing and Scalable Networking Architecture — ✅ commit `fb97cd1` (3,444 words, 6 H3, 7 tooltips, 3 labs / 6 steps, 7 quizzes)
+- A.12 Designing Cost-Optimized Storage Solutions — ✅ commit `d22a23f` (3,210 words, 8 H3, 4 tooltips, 3 labs / 8 steps, 8 quizzes; `m11`–`m12` wired into `awsCourse.tsx`)
 
 ## Next step
 
-**05. AWS** — continue `scripts/workflows/course-batch.py` with the next batch (**A.5–A.8**), then **A.9–A.12**, **A.13–A.16**, and rebuild 3 practical exams to flip `aws` to `migrated`.
+**05. AWS** — continue `scripts/workflows/course-batch.py` with the final chapter batch (**A.13–A.16**), then rebuild 3 practical exams to flip `aws` to `migrated`.
 
 ## Open issues
 
