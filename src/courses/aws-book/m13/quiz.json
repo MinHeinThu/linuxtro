@@ -1,0 +1,187 @@
+[
+  {
+    "id": "QA.13.1",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.compute.cloudwatch-autoscaling",
+      "aws.compute.ec2-nitro-ami"
+    ],
+    "sectionRef": "A.13",
+    "promptMy": "FinOps review တွင် production Linux microservice fleet တစ်ခုအတွက် AWS Compute Optimizer output ကို အောက်ပါအတိုင်း တွေ့ရှိရသည်။ ဤ fleet ကို performance risk မရှိဘဲ compute bill အများဆုံး လျှော့ချနိုင်မည့် မှန်ကန်သော လုပ်ဆောင်ချက်အစဉ်မှာ အဘယ်နည်း—\n\n```text\nInstance: i-09f8a7b6c5d4e3210 | CurrentType: c5.2xlarge (8 vCPU / 4 cores, x86_64)\nFinding: OVER_PROVISIONED     | 14-day Max CPU: 18.4% | Memory Utilization: N/A (not ingested)\nPricingModel: 100% On-Demand  | Recommended: c7g.large (ARM64) | Est. Savings: 64%\n```",
+    "options": [
+      "Memory metric မပါသော်လည်း Compute Optimizer က RAM ကို hypervisor မှ အလိုအလျောက် တိုင်းပြီးသားဖြစ်၍ ချက်ချင်း `t3.nano` သို့ downsize လုပ်ပြီး 3-year All-Upfront Zonal RI ဝယ်ရမည်",
+      "Default EC2 CloudWatch metrics တွင် RAM မပါသဖြင့် **CloudWatch Unified Agent** (`mem_used_percent`) ကို အရင်တပ်ဆင်၍ memory headroom အတည်ပြုပြီးမှ **Graviton ARM64 (`c7g`)** သို့ rightsize ပြောင်းကာ steady-state baseline ကို **Compute Savings Plan** ဖြင့် အုပ်ရမည်",
+      "Compute Optimizer သည် Intel x86 ကိုသာ ထောက်ပံ့၍ `c7g.large` recommendation သည် false positive ဖြစ်သဖြင့် `c5.4xlarge` သို့ scale up လုပ်ရမည်",
+      "On-Demand instances များကို ညဘက်တိုင်း stop လုပ်မည့်အစား Dedicated Host ပေါ်သို့ ရွှေ့လိုက်ရုံဖြင့် 64% အလိုအလျောက် သက်သာသွားမည်"
+    ],
+    "answer": "Default EC2 CloudWatch metrics တွင် RAM မပါသဖြင့် **CloudWatch Unified Agent** (`mem_used_percent`) ကို အရင်တပ်ဆင်၍ memory headroom အတည်ပြုပြီးမှ **Graviton ARM64 (`c7g`)** သို့ rightsize ပြောင်းကာ steady-state baseline ကို **Compute Savings Plan** ဖြင့် အုပ်ရမည်",
+    "explainMy": "Default EC2 CloudWatch metrics များသည် CPU, Network နှင့် Disk I/O သာ ပါဝင်ပြီး **Memory utilization မပါဝင်ပါ** (`Memory Utilization: N/A`)။ RAM usage မစစ်ဘဲ 16 GiB (`c5.2xlarge`) မှ 4 GiB (`c7g.large`) သို့ မျက်စိမှိတ် downsize လုပ်ပါက OOMKill crash ဖြစ်နိုင်သည်။ ထို့ကြောင့် CloudWatch Unified Agent တပ်ဆင်၍ RAM metric စစ်ပြီးမှ Graviton ARM64 (`c7g`, `1 vCPU = 1 physical core`) သို့ rightsize လုပ်ကာ steady-state baseline ကို Compute Savings Plan ဖြင့် အုပ်ခြင်းသည် အမှန်ကန်ဆုံး FinOps workflow ဖြစ်သည်။",
+    "distractorWhyMy": {
+      "Memory metric မပါသော်လည်း Compute Optimizer က RAM ကို hypervisor မှ အလိုအလျောက် တိုင်းပြီးသားဖြစ်၍ ချက်ချင်း `t3.nano` သို့ downsize လုပ်ပြီး 3-year All-Upfront Zonal RI ဝယ်ရမည်": "AWS hypervisor သည် guest OS memory usage ကို မမြင်ရဘဲ CloudWatch Agent မပါဘဲ RAM-heavy app ကို `t3.nano` ချုံ့ပါက OOM crash ဖြစ်မည်။",
+      "Compute Optimizer သည် Intel x86 ကိုသာ ထောက်ပံ့၍ `c7g.large` recommendation သည် false positive ဖြစ်သဖြင့် `c5.4xlarge` သို့ scale up လုပ်ရမည်": "AWS Compute Optimizer သည် Graviton ARM64 (`c7g`/`m7g`/`r7g`) price-performance recommendations များကို တရားဝင် ထောက်ပံ့ပြီး Max CPU 18.4% ကို scale up လုပ်စရာမလိုပါ။",
+      "On-Demand instances များကို ညဘက်တိုင်း stop လုပ်မည့်အစား Dedicated Host ပေါ်သို့ ရွှေ့လိုက်ရုံဖြင့် 64% အလိုအလျောက် သက်သာသွားမည်": "Dedicated Host သည် BYOL licensing/compliance အတွက် physical server တစ်လုံးလုံး ငှားရခြင်းဖြစ်၍ small under-utilized fleet အတွက် ပိုဈေးကြီးသွားမည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.13.2",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "aws.iam.explicit-deny",
+      "aws.ec2.imdsv2",
+      "aws.orgs.scp-control-tower"
+    ],
+    "sectionRef": "A.13",
+    "promptMy": "Security & FinOps team သည် Non-ML Dev OU တွင် (1) untagged shadow compute, (2) `p5.48xlarge` GPU cryptojacking, နှင့် (3) IMDSv1 SSRF credential theft များကို ပိတ်ဆို့ရန် အောက်ပါ SCP + Launch Template configuration ကို တင်လိုက်သော်လည်း audit simulation တွင် **အားနည်းချက် ၃ ခုလုံး ပွင့်နေဆဲ** ဖြစ်နေသည်။ Root cause များကို တိကျစွာ ဖော်ထုတ်ပါ—\n\n```json\n{\n  \"SCP\": {\n    \"Statement\": [\n      {\n        \"Effect\": \"Allow\",\n        \"Action\": \"ec2:RunInstances\",\n        \"Resource\": \"*\",\n        \"Condition\": { \"StringLike\": { \"ec2:InstanceType\": [\"t4g.*\", \"c7g.*\"] } }\n      }\n    ]\n  },\n  \"LaunchTemplate\": {\n    \"MetadataOptions\": { \"HttpTokens\": \"optional\" },\n    \"HibernationOptions\": { \"Configured\": true },\n    \"RootEbsEncrypted\": false\n  }\n}\n```",
+    "options": [
+      "SCP တွင် `Effect: Allow` ကို `Resource: arn:aws:s3:::*` ဟု ပြောင်းလိုက်ရုံဖြင့် GPU instances နှင့် IMDSv1 နှစ်ခုလုံး ပိတ်သွားမည်",
+      "Launch Template တွင် `HttpTokens: optional` သည် IMDSv2-only ဖြစ်ပြီး `RootEbsEncrypted: false` သည် Spot Hibernation ပိုမြန်စေရန် AWS recommended setting ဖြစ်သည်",
+      "Default `FullAWSAccess` SCP တွဲရှိနေပါက `Allow` statement တစ်ခုတည်းဖြင့် GPU/untagged launches ကို မတားနိုင်ဘဲ **Explicit Deny** (`Null: aws:RequestTag/CostCenter`, `StringLike: p*/g*/*.metal`, `StringNotEquals: ec2:MetadataHttpTokens=required`) မပါရှိသည့်အပြင် `HttpTokens: optional` က **IMDSv1 SSRF ကို ဖွင့်ထား** ပြီး `RootEbsEncrypted: false` ကြောင့် **Spot Hibernation API reject** ဖြစ်မည်",
+      "AWS Organizations SCP သည် `ec2:RunInstances` action ကို လုံးဝ မထောက်ပံ့ဘဲ IAM user inline policies ဖြင့်သာ GPU instances ကို ပိတ်ဆို့နိုင်သည်"
+    ],
+    "answer": "Default `FullAWSAccess` SCP တွဲရှိနေပါက `Allow` statement တစ်ခုတည်းဖြင့် GPU/untagged launches ကို မတားနိုင်ဘဲ **Explicit Deny** (`Null: aws:RequestTag/CostCenter`, `StringLike: p*/g*/*.metal`, `StringNotEquals: ec2:MetadataHttpTokens=required`) မပါရှိသည့်အပြင် `HttpTokens: optional` က **IMDSv1 SSRF ကို ဖွင့်ထား** ပြီး `RootEbsEncrypted: false` ကြောင့် **Spot Hibernation API reject** ဖြစ်မည်",
+    "explainMy": "AWS Organizations OU တွင် default `FullAWSAccess` SCP တွဲရှိနေသောအခါ additional `Allow` SCP သည် restriction မဖြစ်ဘဲ **Explicit Deny** SCP များဖြင့်သာ untagged launches (`Null: aws:RequestTag/CostCenter`), GPU/metal cryptojacking (`p*`, `g*`, `*.metal`), နှင့် IMDSv1 (`StringNotEquals: ec2:MetadataHttpTokens=required`) ကို ပိတ်ဆို့နိုင်သည်။ ထို့အပြင် Launch Template တွင် `HttpTokens: optional` သည် IMDSv1 SSRF credential theft ကို ဖွင့်ထားပြီး **EC2/Spot Hibernation** သည် RAM contents ကို disk ပေါ် သိမ်းရ၍ **encrypted root EBS volume** မဖြစ်မနေ လိုအပ်သည်။",
+    "distractorWhyMy": {
+      "SCP တွင် `Effect: Allow` ကို `Resource: arn:aws:s3:::*` ဟု ပြောင်းလိုက်ရုံဖြင့် GPU instances နှင့် IMDSv1 နှစ်ခုလုံး ပိတ်သွားမည်": "S3 ARN သည် EC2 `RunInstances` နှင့် မသက်ဆိုင်သလို `FullAWSAccess` ရှိနေလျှင် `Allow` statement ဖြင့် restrict မလုပ်နိုင်ပါ။",
+      "Launch Template တွင် `HttpTokens: optional` သည် IMDSv2-only ဖြစ်ပြီး `RootEbsEncrypted: false` သည် Spot Hibernation ပိုမြန်စေရန် AWS recommended setting ဖြစ်သည်": "`HttpTokens: required` မှသာ IMDSv2-only ဖြစ်ပြီး Spot Hibernation သည် unencrypted root EBS ကို လုံးဝ ခွင့်မပြုပါ။",
+      "AWS Organizations SCP သည် `ec2:RunInstances` action ကို လုံးဝ မထောက်ပံ့ဘဲ IAM user inline policies ဖြင့်သာ GPU instances ကို ပိတ်ဆို့နိုင်သည်": "SCP သည် `ec2:RunInstances` နှင့် `ec2:InstanceType` / `ec2:MetadataHttpTokens` condition keys များကို အပြည့်အဝ ထောက်ပံ့ပြီး member account Admin ကိုပင် ကျော်မသွားနိုင်အောင် ပိတ်ဆို့ပေးသည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.13.3",
+    "type": "command-fill",
+    "conceptIds": [
+      "aws.finops.spot-instances",
+      "aws.compute.cloudwatch-autoscaling"
+    ],
+    "sectionRef": "A.13",
+    "promptMy": "Production EC2 Auto Scaling Group Mixed Instances Policy တွင် legacy `lowest-price` ကြောင့် ဖြစ်တတ်သော မကြာခဏ Spot interruption ကို ရှောင်ရှားပြီး **spare capacity အများဆုံး pools များထဲမှ ဈေးအသက်သာဆုံး** ကို ရွေးချယ်ပေးမည့် ခေတ်မီ AWS recommended `SpotAllocationStrategy` တန်ဖိုးကို ဖြည့်စွက်ပါ—\n\n```json\n\"InstancesDistribution\": {\n  \"OnDemandBaseCapacity\": 2,\n  \"OnDemandPercentageAboveBaseCapacity\": 25,\n  \"SpotAllocationStrategy\": \"________________________\"\n}\n```",
+    "answer": "price-capacity-optimized",
+    "acceptedPatterns": [
+      "^price-capacity-optimized$",
+      "^\"price-capacity-optimized\"$"
+    ],
+    "explainMy": "**`price-capacity-optimized`** သည် 2026 AWS ၏ default recommended Spot allocation strategy ဖြစ်သည်။ ၎င်းသည် interruption ဖြစ်နိုင်ခြေအနည်းဆုံး (spare capacity အများဆုံး) pools များကို အရင်စစ်ထုတ်ပြီး ထိုအထဲမှ ဈေးအသက်သာဆုံး pool ကို ရွေးချယ်ပေးသဖြင့် legacy `lowest-price` ထက် availability သိသိသာသာ မြင့်မားသည်။",
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.13.4",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.finops.spot-instances",
+      "aws.compute.cloudwatch-autoscaling"
+    ],
+    "sectionRef": "A.13",
+    "promptMy": "Production stateless API tier သည် AWS Spot capacity event တစ်ခုအတွင်း 503 outage ဖြစ်သွားပြီးနောက် EventBridge နှင့် ASG audit log တွင် အောက်ပါအတိုင်း တွေ့ရှိရသည်။ ဤ outage မျိုး ထပ်မဖြစ်စေရန် အသင့်တော်ဆုံး ဗိသုကာပြင်ဆင်မှုမှာ အဘယ်နည်း—\n\n```text\n14:02:11Z EventBridge: EC2 Spot Instance Interruption Warning (pool: c6i.xlarge/us-east-1a) -> 6 of 6 instances terminating in 2 min\nASG Config: OnDemandBaseCapacity=0 | SpotAllocationStrategy=lowest-price | CapacityRebalance=false | Overrides=[c6i.xlarge] | AZs=[us-east-1a]\n```",
+    "options": [
+      "ASG Mixed Instances Policy တွင် **`OnDemandBaseCapacity >= 2`**, **Multi-AZ (`3 AZs`) × `>= 4` instance families/generations**, **`price-capacity-optimized`**, နှင့် **`CapacityRebalance: true`** ဖွင့်လှစ်၍ Spot capacity pools များကို diversify လုပ်ခြင်း",
+      "Spot maximum bid price ကို On-Demand ဈေးထက် 5x တိုးသတ်မှတ်လိုက်ပါက AWS က 2-minute interruption notice ကို လုံးဝ မပို့တော့ပါ",
+      "EC2 instances 6 လုံးလုံးကို single AZ `us-east-1a` ထဲရှိ Cluster Placement Group ထဲသို့ ပြောင်းထည့်လိုက်လျှင် Spot reclaim မဖြစ်တော့ပါ",
+      "2-minute interruption warning ကို IMDSv1 ဖြင့် 1 စက္ကန့်တိုင်း poll လုပ်ရုံဖြင့် replacement instances များ အလိုအလျောက် multi-AZ ဖြစ်သွားမည်"
+    ],
+    "answer": "ASG Mixed Instances Policy တွင် **`OnDemandBaseCapacity >= 2`**, **Multi-AZ (`3 AZs`) × `>= 4` instance families/generations**, **`price-capacity-optimized`**, နှင့် **`CapacityRebalance: true`** ဖွင့်လှစ်၍ Spot capacity pools များကို diversify လုပ်ခြင်း",
+    "explainMy": "Instances 6 လုံးလုံးသည် Spot capacity pool တစ်ခုတည်း (`c6i.xlarge` + `us-east-1a`) တွင် 100% စုပြုံနေပြီး On-Demand base နှင့် Capacity Rebalancing မပါသောကြောင့် pool တစ်ခု reclaim ဖြစ်သည်နှင့် fleet 100% ပြုတ်ကျသွားခြင်းဖြစ်သည်။ **On-Demand Base (`>= 2`) + Multi-AZ × 4+ instance types (`12+ pools`) + `price-capacity-optimized` + `CapacityRebalance: true`** ဖြင့် ပြင်ဆင်ပါက pool တစ်ခု reclaim ဖြစ်သည့်တိုင် fleet အများစု ဆက်လက်အလုပ်လုပ်ပြီး replacement ကို 2-minute notice မတိုင်မီကပင် ကြိုတင် launch လုပ်ပေးမည်။",
+    "distractorWhyMy": {
+      "Spot maximum bid price ကို On-Demand ဈေးထက် 5x တိုးသတ်မှတ်လိုက်ပါက AWS က 2-minute interruption notice ကို လုံးဝ မပို့တော့ပါ": "Spot maximum price သည် On-Demand price ထက် ပိုသတ်မှတ်၍မရသလို AWS က capacity ပြန်လိုအပ်ပါက ဈေးမည်မျှပေးသည်ဖြစ်စေ 2-minute notice ဖြင့် ပြန်သိမ်းနိုင်သည်။",
+      "EC2 instances 6 လုံးလုံးကို single AZ `us-east-1a` ထဲရှိ Cluster Placement Group ထဲသို့ ပြောင်းထည့်လိုက်လျှင် Spot reclaim မဖြစ်တော့ပါ": "Cluster Placement Group သည် low-latency HPC networking အတွက်သာဖြစ်ပြီး Spot interruption ကို မတားနိုင်သည့်အပြင် single-AZ SPOF ပိုဆိုးစေသည်။",
+      "2-minute interruption warning ကို IMDSv1 ဖြင့် 1 စက္ကန့်တိုင်း poll လုပ်ရုံဖြင့် replacement instances များ အလိုအလျောက် multi-AZ ဖြစ်သွားမည်": "IMDSv1 သည် SSRF risk ဖြစ်ပြီး polling တစ်ခုတည်းဖြင့် single-pool ASG တွင် diversified multi-AZ capacity pools မဖန်တီးပေးပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.13.5",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.compute.ecs-fargate-roles",
+      "aws.compute.lambda-firecracker",
+      "aws.foundations.root-hygiene-budgets"
+    ],
+    "sectionRef": "A.13",
+    "promptMy": "E-commerce ကုမ္ပဏီတစ်ခုသည် လက်ရှိတွင် `ap-southeast-1` ၌ EC2 `m6i` instances များ 24/7 run နေသော်လည်း လာမည့် 12 လအတွင်း workloads များကို **AWS Graviton (`c7g`)**, **ECS Fargate**, နှင့် **AWS Lambda** များအဖြစ် အဆင့်ဆင့် ပြောင်းရွှေ့ရန်နှင့် `eu-west-1` သို့ပါ တိုးချဲ့ရန် စီစဉ်ထားသည်။ Operational exchange overhead မရှိဘဲ steady-state baseline အပေါ် discount ရရှိစေမည့် အသင့်တော်ဆုံး commitment option မှာ အဘယ်နည်း။",
+    "options": [
+      "Standard Reserved Instances (Zonal) for `m6i` in `ap-southeast-1a`",
+      "EC2 Instance Savings Plan locked to `m6i` in `ap-southeast-1`",
+      "Convertible Reserved Instances for `m6i` in `ap-southeast-1`",
+      "**Compute Savings Plan** (1-year or 3-year `$/hour` commitment)"
+    ],
+    "answer": "**Compute Savings Plan** (1-year or 3-year `$/hour` commitment)",
+    "explainMy": "**Compute Savings Plans** (up to 66% off) သည် EC2 instance family (`m6i` → `c7g`), size, OS, tenancy နှင့် **AWS Region (`ap-southeast-1` → `eu-west-1`)** ပြောင်းလဲမှုများသာမက **AWS Fargate နှင့် AWS Lambda** usage များပေါ်သို့ပါ manual exchange လုံးဝမလိုဘဲ အလိုအလျောက် discount လွှမ်းခြုံပေးသည့် တစ်ခုတည်းသော commitment model ဖြစ်သည်။",
+    "distractorWhyMy": {
+      "Standard Reserved Instances (Zonal) for `m6i` in `ap-southeast-1a`": "Zonal Standard RI သည် `m6i` family, exact size, နှင့် `ap-southeast-1a` တစ်ခုတည်းတွင် lock ကျနေပြီး Graviton, Fargate, Lambda, သို့ `eu-west-1` သို့ မလွှမ်းခြုံနိုင်ပါ။",
+      "EC2 Instance Savings Plan locked to `m6i` in `ap-southeast-1`": "EC2 Instance Savings Plan သည် family (`m6i`) နှင့် Region (`ap-southeast-1`) တစ်ခုတည်းတွင် lock ကျနေပြီး `c7g`, Fargate, သို့ Lambda ကို မလွှမ်းခြုံပါ။",
+      "Convertible Reserved Instances for `m6i` in `ap-southeast-1`": "Convertible RI သည် EC2 အတွက်သာဖြစ်ပြီး Fargate နှင့် Lambda ကို လုံးဝ မလွှမ်းခြုံသည့်အပြင် family ပြောင်းတိုင်း manual exchange လုပ်ရသည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.13.6",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.compute.ec2-nitro-ami"
+    ],
+    "sectionRef": "A.13",
+    "promptMy": "ဘဏ်လုပ်ငန်းတစ်ခုသည် ရှိပြီးသား Microsoft SQL Server နှင့် Windows Server **BYOL (Bring Your Own License)** များကို AWS ပေါ်သို့ ရွှေ့ပြောင်းမည်ဖြစ်ရာ software vendor ၏ compliance စာချုပ်အရ **physical server ၏ sockets နှင့် physical cores အရေအတွက်ကို တိုက်ရိုက်မြင်ရပြီး instance placement (host affinity) ကို ထိန်းချုပ်နိုင်ရမည်** ဖြစ်သည်။ အသင့်တော်ဆုံး EC2 tenancy ရွေးချယ်မှုမှာ အဘယ်နည်း။",
+    "options": [
+      "EC2 Dedicated Instances",
+      "**EC2 Dedicated Hosts**",
+      "Shared Tenancy On-Demand Instances with Spread Placement Group",
+      "On-Demand Capacity Reservations (ODCR)"
+    ],
+    "answer": "**EC2 Dedicated Hosts**",
+    "explainMy": "**EC2 Dedicated Hosts** သည် သင့်အကောင့်တစ်ခုတည်းအတွက် သီးသန့်ပေးထားသော physical server ဖြစ်ပြီး **sockets နှင့် physical cores visibility**, instance host affinity, နှင့် per-socket/per-core/per-VM BYOL licensing compliance ကို အပြည့်အဝ ထောက်ပံ့ကာ active physical host အလိုက်သာ billing ကောက်ခံသည်။",
+    "distractorWhyMy": {
+      "EC2 Dedicated Instances": "Dedicated Instances သည် single-tenant hardware ပေါ်တွင် run သော်လည်း physical sockets/cores visibility သို့မဟုတ် host affinity control မပေးသဖြင့် per-socket/per-core BYOL licensing အတွက် မကိုက်ညီပါ။",
+      "Shared Tenancy On-Demand Instances with Spread Placement Group": "Shared tenancy သည် multi-tenant physical hosts များဖြစ်ပြီး Spread Placement Group သည် rack separation အတွက်သာဖြစ်၍ BYOL socket/core compliance မပြည့်မီပါ။",
+      "On-Demand Capacity Reservations (ODCR)": "ODCR သည် AZ capacity ကြိုတင်ချန်ထားခြင်းသာဖြစ်ပြီး physical host socket/core visibility သို့မဟုတ် single-tenant BYOL isolation မပေးပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.13.7",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.waf.placement-cdn-failover"
+    ],
+    "sectionRef": "A.13",
+    "promptMy": "ကျန်းမာရေးနှင့် စက်မှုကုန်ထုတ်လုပ်ငန်းတစ်ခုသည် (1) ဥပဒေအရ **stringent on-premises data residency** လိုအပ်ပြီး စက်ရုံအတွင်း sub-millisecond latency ဖြင့် native AWS EC2/EKS/RDS APIs များကို ကိုယ်ပိုင် data center အတွင်း၌ပင် run လိုသည်၊ (2) အခြား mobile AR gaming app တစ်ခုကိုမူ **5G telco carrier network အတွင်းမှ မထွက်ဘဲ** single-digit millisecond latency ဖြင့် ဝန်ဆောင်မှုပေးလိုသည်။ ဤလိုအပ်ချက် ၂ ခုအတွက် အသင့်တော်ဆုံး AWS distributed compute အတွဲအဖက်မှာ အဘယ်နည်း။",
+    "options": [
+      "**AWS Outposts** (on-prem data residency) + **AWS Wavelength Zones** (5G telco carrier edge)",
+      "AWS Local Zones (on-prem data residency) + Amazon CloudFront (5G telco carrier edge)",
+      "Multi-AZ Regional EC2 (on-prem data residency) + AWS Direct Connect (5G telco carrier edge)",
+      "AWS Wavelength Zones (on-prem data residency) + AWS Outposts (5G telco carrier edge)"
+    ],
+    "answer": "**AWS Outposts** (on-prem data residency) + **AWS Wavelength Zones** (5G telco carrier edge)",
+    "explainMy": "**AWS Outposts** (42U Racks / 1U–2U Servers) သည် customer ၏ on-premises data center အတွင်း AWS hardware ကိုယ်တိုင် လာရောက်တပ်ဆင်ပေးသဖြင့် stringent on-premises data residency နှင့် sub-millisecond local latency အတွက် တစ်ခုတည်းသော native AWS အဖြေဖြစ်သည်။ **AWS Wavelength Zones** သည် 5G telecom carrier data centers များအတွင်း AWS compute/storage ကို မြှုပ်နှံထားသဖြင့် mobile traffic သည် 5G carrier network အတွင်းမှ မထွက်ဘဲ single-digit ms latency ရရှိသည်။",
+    "distractorWhyMy": {
+      "AWS Local Zones (on-prem data residency) + Amazon CloudFront (5G telco carrier edge)": "Local Zones သည် AWS-managed metro data centers ဖြစ်၍ customer on-prem data residency မဟုတ်သလို CloudFront သည် CDN edge cache ဖြစ်ပြီး 5G telco-embedded compute zone မဟုတ်ပါ။",
+      "Multi-AZ Regional EC2 (on-prem data residency) + AWS Direct Connect (5G telco carrier edge)": "Regional EC2 သည် customer data center ပြင်ပ AWS Region တွင် ရှိနေပြီး Direct Connect သည် hybrid fiber link သာဖြစ်၍ 5G carrier edge compute မဟုတ်ပါ။",
+      "AWS Wavelength Zones (on-prem data residency) + AWS Outposts (5G telco carrier edge)": "ဝန်ဆောင်မှု ၂ ခု၏ တာဝန်ကို ပြောင်းပြန်လွဲမှား တွဲထားခြင်းဖြစ်သည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.13.8",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.foundations.root-hygiene-budgets",
+      "aws.compute.ec2-nitro-ami"
+    ],
+    "sectionRef": "A.13",
+    "promptMy": "Financial clearing platform တစ်ခုသည် `ap-southeast-1a` တွင် DR failover အတွက် `m7g.2xlarge` 10 လုံး၏ **AZ capacity ကို 100% အာမခံ (guarantee)** လိုချင်သော်လည်း နေ့စဉ် production workloads များအတွက်မူ AZ ၃ ခုလုံးနှင့် instance sizes များကြား ပြောင်းလွယ်ပြင်လွယ် (flexibility) ရှိစေချင်သည်။ Regional RI, Zonal RI နှင့် On-Demand Capacity Reservation (ODCR) တို့၏ ကွာခြားချက်အရ မှန်ကန်သော ဖော်ပြချက်မှာ အဘယ်နည်း။",
+    "options": [
+      "Regional RI သည် Region အတွင်းရှိ AZ တိုင်းအတွက် EC2 capacity guarantee ကို အလိုအလျောက် ပေးပြီး Zonal RI ကမူ capacity guarantee မပေးပါ",
+      "On-Demand Capacity Reservation (ODCR) သည် 72% discount အလိုအလျောက် ပါဝင်ပြီး unused ဖြစ်နေလျှင် `$0` သာ ကောက်ခံသည်",
+      "**Regional RI** သည် AZ နှင့် Linux instance-size flexibility ပေးသော်လည်း **capacity guarantee မပေးပါ** — AZ capacity guarantee လိုအပ်ပါက **Zonal RI** (size flexibility မရှိ) သို့မဟုတ် **On-Demand Capacity Reservation (ODCR)** ကို ဝယ်ယူပြီး Compute Savings Plan / Regional RI discount နှင့် တွဲဖက်အသုံးပြုရမည်",
+      "Reserved Instances များသည် 1 နှစ် သို့မဟုတ် 3 နှစ် ပြည့်တိုင်း အလိုအလျောက် auto-renew ဖြစ်၍ expiration alert သတ်မှတ်ရန် မလိုအပ်ပါ"
+    ],
+    "answer": "**Regional RI** သည် AZ နှင့် Linux instance-size flexibility ပေးသော်လည်း **capacity guarantee မပေးပါ** — AZ capacity guarantee လိုအပ်ပါက **Zonal RI** (size flexibility မရှိ) သို့မဟုတ် **On-Demand Capacity Reservation (ODCR)** ကို ဝယ်ယူပြီး Compute Savings Plan / Regional RI discount နှင့် တွဲဖက်အသုံးပြုရမည်",
+    "explainMy": "SAA-C03 Ch 13 (Table 13-4) ၏ အဓိကစည်းမျဉ်းမှာ **Regional RI = AZ + Linux size flexibility (NO capacity guarantee)** ဖြစ်ပြီး **Zonal RI = specific AZ capacity guarantee (NO AZ/size flexibility)** ဖြစ်သည်။ Capacity guarantee ရော flexibility/discount ပါ လိုချင်ပါက specific AZ အတွက် **On-Demand Capacity Reservation (ODCR)** ဝယ်ယူပြီး Compute Savings Plan သို့မဟုတ် Regional RI နှင့် တွဲသုံးနိုင်သည် (ODCR ကိုယ်တိုင်က 24/7 On-Demand ဈေးအပြည့်ကျပြီး discount မပါသော်လည်း Savings Plan/Regional RI က ၎င်းအပေါ်သို့ အလိုအလျောက် discount လျှော့ပေးသည်)။",
+    "distractorWhyMy": {
+      "Regional RI သည် Region အတွင်းရှိ AZ တိုင်းအတွက် EC2 capacity guarantee ကို အလိုအလျောက် ပေးပြီး Zonal RI ကမူ capacity guarantee မပေးပါ": "လုံးဝ ပြောင်းပြန်ဖြစ်နေသည် — Zonal RI ကသာ capacity guarantee ပေးပြီး Regional RI သည် capacity guarantee မပေးပါ။",
+      "On-Demand Capacity Reservation (ODCR) သည် 72% discount အလိုအလျောက် ပါဝင်ပြီး unused ဖြစ်နေလျှင် `$0` သာ ကောက်ခံသည်": "ODCR သည် discount မပေးဘဲ instance မဖွင့်ထားလျှင်ပင် 24/7 On-Demand နှုန်းအပြည့် ကောက်ခံသည်။",
+      "Reserved Instances များသည် 1 နှစ် သို့မဟုတ် 3 နှစ် ပြည့်တိုင်း အလိုအလျောက် auto-renew ဖြစ်၍ expiration alert သတ်မှတ်ရန် မလိုအပ်ပါ": "Reserved Instances များသည် မည်သည့်အခါမျှ auto-renew မဖြစ်ဘဲ သက်တမ်းကုန်လျှင် On-Demand ဈေးအပြည့်သို့ ချက်ချင်း ကူးပြောင်းသွား၍ Billing alert ကြိုတင်ထားရမည်။"
+    },
+    "difficulty": "deep"
+  }
+]

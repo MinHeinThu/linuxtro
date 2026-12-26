@@ -1,0 +1,320 @@
+### 13.1 EC2 Instance Naming, vCPU vs Graviton ARM64 & Tenancy Models (SAA-C03 Ch 13) <SectionRef section="A.13" />
+
+Compute ကုန်ကျစရိတ်သည် AWS အကောင့်အများစု၏ လစဉ်ဘေလ်တွင် 50%–70% အထိ နေရာယူလေ့ရှိသည်။ နေ့စဉ်ဘဝ ဥပမာဖြင့် ကြည့်လျှင် EC2 instance ရွေးချယ်ခြင်းသည် ကုန်စည်ပို့ဆောင်ရေးကုမ္ပဏီတစ်ခုက ပါဆယ်အသေးလေးတစ်ထုပ်ပို့ရန် 18 ဘီးတပ် ကွန်တိန်နာကားကြီးကို 24 နာရီလုံး စက်နှိုးငှားထားသလို မဖြစ်စေဘဲ **ဝန်အားနှင့်အတိအကျကိုက်ညီသော ယာဉ်အမျိုးအစား (Right Family) + လောင်စာအသက်သာဆုံး အင်ဂျင် (Latest Gen / Graviton) + မှန်ကန်သော ငှားရမ်းမှုစာချုပ် (Right Pricing Model)** ၃ ခုကို တွဲဖက်ရွေးချယ်ခြင်းဖြစ်သည်။
+
+#### EC2 Instance Name တည်ဆောက်ပုံကို ဖတ်ရှုခြင်း
+
+AWS တွင် EC2 instance အမျိုးအစားပေါင်း 750+ ရှိသော်လည်း အားလုံးကို အလွတ်ကျက်စရာမလိုပါ—နာမည်တည်ဆောက်ပုံ `<family><generation><capabilities>.<size>` ကို နားလည်လျှင် စက္ကန့်ပိုင်းအတွင်း ခွဲခြားနိုင်သည်—
+
+| Component | Example (`c7gn.4xlarge`) | Meaning & FinOps Impact |
+|---|---|---|
+| **Family** | `c` | Workload profile: `m`/`t` General, `c` Compute, `r`/`x` Memory, `i`/`d` Storage, `p`/`g`/`inf`/`trn` GPU & ML |
+| **Generation** | `7` | Hardware version — **generation အသစ်များသည် စွမ်းဆောင်ရည်ပိုမြင့်ပြီး ဈေးပိုသက်သာသည်** (`c7g`/`c6i` သည် legacy `c4`/`c5` ထက် ဈေးချိုပြီး ပိုမြန်သည်) |
+| **Capabilities** | `g`, `n` | `g` = **AWS Graviton (ARM64)**, `a` = AMD EPYC, `i` = Intel Xeon, `d` = local NVMe SSD instance store, `n` = enhanced high-throughput networking, `e` = extra RAM/storage, `flex` = lower-cost flexible baseline |
+| **Size** | `4xlarge` | T-shirt scaling (`nano` → `48xlarge` / `.metal`) — Size 2x တိုးတိုင်း vCPU, RAM, EBS bandwidth နှင့် Network bandwidth အချိုးကျ 2x တိုးသည် |
+
+- **Legacy AMI သတိပြုချက်:** Current-generation Nitro EC2 instances အားလုံးသည် **HVM (Hardware Virtual Machine)** AMIs ကိုသာ ထောက်ပံ့သည်။ စာအုပ်တွင် ဖော်ပြထားသော ရှေးဟောင်း Paravirtual (PV) AMIs (`m1`, `m3`, `c1`, `c3`, `t1`) သည် legacy ဖြစ်ပြီး 2026 production workloads များတွင် လုံးဝမသုံးသင့်တော့ပါ။
+
+#### vCPU, Hyperthreading နှင့် AWS Graviton (ARM64) Price-Performance
+
+<TermTooltip term="vCPU" meaningMy="AWS EC2 instance တစ်ခုသို့ ခွဲဝေပေးထားသော virtual processor thread အရေအတွက် — x86 (Intel/AMD) တွင် physical CPU core 1 ခုကို hyperthreading ဖြင့် vCPU 2 ခုခွဲထားသော်လည်း AWS Graviton (ARM64) တွင် vCPU 1 ခုသည် dedicated physical core 1 ခုအပြည့်ဖြစ်သည်" sectionRef="A.13" /> ၏ အတွင်းပိုင်းကွာခြားချက်သည် performance သာမက software licensing နှင့် FinOps ကုန်ကျစရိတ်ကိုပါ တိုက်ရိုက်ပြောင်းလဲစေသည်။
+
+- **x86 Hyperthreading (`Intel` / `AMD`):** Physical core 1 ခုကို virtual thread 2 ခု (`a` thread နှင့် `b` thread) အဖြစ် ခွဲဝေအလုပ်လုပ်သည်။ Linux OS သည် `a` threads အားလုံးကို အရင်စီပြီးမှ `b` threads ကို စီကာ Windows OS သည် `a`/`b` တစ်လှည့်စီ interleave လုပ်သည်။ Per-core licensing (ဥပမာ Oracle Database သို့ SQL Server) တွင် physical core အရေအတွက်ကို သိရန် `vCPU / 2` တွက်ရပြီး လိုအပ်ပါက EC2 **Optimize CPUs** (`--cpu-options CoreCount=...,ThreadsPerCore=1`) ဖြင့် hyperthreading ပိတ်၍ license ကြေး 50% အထိ လျှော့ချနိုင်သည်။
+- **AWS Graviton3 / Graviton4 (ARM64 — `g` suffix):** AWS ကိုယ်တိုင် ဒီဇိုင်းထုတ်ထားသော ARM64 processors များတွင် SMT/hyperthreading မပါဘဲ **`1 vCPU = 1 dedicated physical core`** ဖြစ်သည်။ Containers, Linux microservices, Python/Node.js/Go/Java, NGINX, RDS/Aurora, ElastiCache, နှင့် AWS Lambda workloads များကို `c7g`/`m7g`/`r7g` (Graviton) သို့ ပြောင်းရုံဖြင့် x86 ထက် **price-performance 40% အထိ သာလွန်ပြီး compute bill ~20% ချက်ချင်း သက်သာကာ** စွမ်းအင်သုံးစွဲမှု (Sustainability Pillar) လည်း 60% အထိ လျော့ကျသည်။
+- **Burstable `t4g`/`t3` CPU Credits:** Web dev/test သို့မဟုတ် ပုံမှန် CPU &lt;20% သာသုံးသော microservices အတွက် `t4g` (Graviton) သည် အသက်သာဆုံးဖြစ်သည်။ သို့သော် default **Unlimited Mode** တွင် CPU baseline ထက် အဆက်မပြတ် ကျော်သုံးနေပါက surplus CPU credits အတွက် extra `$0.04–$0.05/vCPU-hr` ထပ်ကုန်၍ `m7g`/`c7g` fixed-performance instance ထက်ပင် ဈေးပိုကြီးသွားနိုင်သည်ကို CloudWatch `CPUCreditBalance` ဖြင့် စောင့်ကြည့်ရမည်။
+
+#### Inline Command 1: Graviton ARM64 vs x86 Core & Network Specs နှိုင်းယှဉ်စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Architecture Design / Rightsizing Review** တွင် workload တစ်ခုကို x86 မှ Graviton ARM64 သို့ ပြောင်းမီ physical core count, architecture နှင့် network bandwidth တူညီမှု ရှိ/မရှိ စစ်ဆေးရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `describe-instance-types`: EC2 instance metadata API ကို read-only မေးမြန်းသည်။
+  - `--instance-types c7g.2xlarge c6i.2xlarge`: Graviton3 (`c7g`) နှင့် Intel Ice Lake (`c6i`) တူညီသော size နှစ်ခုကို ယှဉ်ပြသည်။
+  - `--query '...'`: JMESPath ဖြင့် architecture, `DefaultVCpus`, `DefaultCores` (physical cores), နှင့် `NetworkPerformance` ကိုသာ စစ်ထုတ်သည်။
+  - `--output table`: နှိုင်းယှဉ်ဖတ်ရှုရလွယ်ကူသော ဇယားပုံစံ ထုတ်ပေးသည်။
+
+```bash
+aws ec2 describe-instance-types \
+  --instance-types c7g.2xlarge c6i.2xlarge \
+  --query 'InstanceTypes[].{Type:InstanceType,Arch:ProcessorInfo.SupportedArchitectures,vCPU:VCpuInfo.DefaultVCpus,Cores:VCpuInfo.DefaultCores,Net:NetworkInfo.NetworkPerformance}' \
+  --output table
+```
+
+- **Before → After / Expected Output:** Output ဇယားတွင် `c6i.2xlarge` သည် `vCPU: 8, Cores: 4` (x86_64, hyperthreaded) ဖြစ်သော်လည်း `c7g.2xlarge` သည် `vCPU: 8, Cores: 8` (`arm64`, dedicated physical cores 2x ပိုများပြီး `Up to 15 Gbps` networking) ဖြစ်နေသည်ကို တိကျစွာ မြင်တွေ့ရမည်။
+
+---
+
+### 13.2 Dedicated Hosts, Dedicated Instances, Bare Metal & Placement Groups
+
+SAA-C03 စာမေးပွဲနှင့် Enterprise compliance audits များတွင် **Tenancy (Hardware Isolation)** နှင့် **Placement Groups** ကို မကြာခဏ ရောထွေးမေးမြန်းတတ်သည်။ ကုန်ကျစရိတ်နှင့် compliance မျှခြေကို အောက်ပါဇယားဖြင့် တိကျစွာ ခွဲခြားထားပါ—
+
+| Tenancy / Hardware Option | Underlying Hardware & Hypervisor | Billing Unit | Socket/Core Visibility & BYOL | Best Fit Use Case |
+|---|---|---|---|---|
+| **Shared (Default)** | Multi-tenant AWS physical host + Nitro Hypervisor | Per EC2 instance | No | 95%+ of standard cloud workloads (lowest cost) |
+| **Dedicated Instance** | Single-tenant hardware for your AWS account + Nitro Hypervisor | Per instance (+ `$2/hr` region fee) | **No** (no socket/core control or host affinity) | Regulatory single-tenant isolation without BYOL license tracking |
+| **Dedicated Host** | Physical server 100% dedicated to your account + Nitro Hypervisor | **Per active physical host** (instances on host = `$0` extra) | **Yes** (per-socket, per-core, per-VM BYOL + host affinity) | Windows Server / SQL Server / Oracle / RHEL BYOL compliance |
+| **Bare Metal (`.metal`)** | Physical server dedicated to your instance — **NO guest hypervisor** (Nitro card offloads I/O) | Per bare-metal instance | Direct OS access to Intel VT-x / CPU hardware counters | Running own hypervisor (VMware ESXi, KVM), non-virtualized legacy apps |
+
+- **Modern Nitro Correction (Dedicated Hosts):** စာအုပ်အဟောင်းများတွင် "Dedicated Host တစ်ခုပေါ်တွင် instance type နှင့် size တစ်မျိုးတည်းသာ တင်နိုင်သည်" ဟု ရေးထားသော်လည်း ခေတ်မီ **Nitro-based Dedicated Hosts** များသည် **တူညီသော instance family အတွင်းရှိ size မျိုးစုံ** (ဥပမာ `m6i.large` + `m6i.2xlarge` + `m6i.4xlarge` ကို host တစ်ခုတည်းပေါ်တွင်) တွဲဖက်တင်နိုင်ပြီဖြစ်၍ host utilization နှင့် cost efficiency သိသိသာသာ တက်လာသည်။ သို့သော် AWS Marketplace မှ RHEL/SUSE/SQL Server AMIs များကို BYOL Dedicated Host တွင် တိုက်ရိုက်မသုံးဘဲ customer-provided BYOL AMIs ကိုသာ သုံးရမည်ဖြစ်ပြီး Amazon RDS နှင့် EC2 Placement Groups များသည် Dedicated Host နှင့် မတွဲနိုင်ပါ။
+- **Placement Groups ၃ မျိုး (Performance vs Availability Trade-Off):**
+  1. **Cluster Placement Group:** Single AZ အတွင်းရှိ instance များကို non-blocking, high-bisection network rack တစ်ခုတည်းနီးပါး စုစည်းပေး၍ `100 Gbps+` ENA / EFA ultra-low latency ရသည် (**HPC, ML training**) — သို့သော် single rack/AZ failure risk ရှိသည်။
+  2. **Spread Placement Group:** Critical instances အနည်းငယ် (**တစ် AZ လျှင် max 7 instances**) ကို လုံးဝမတူညီသော physical racks (သီးခြား power/network) ပေါ် ဖြန့်ချပေးသည် — correlated hardware failure ကို အမြင့်ဆုံးကာကွယ်သည်။
+  3. **Partition Placement Group:** Large distributed clusters (**Kafka, Cassandra, HDFS, Elasticsearch**) များကို logical partitions (**တစ် AZ လျှင် max 7 partitions**) ခွဲ၍ partition တစ်ခုနှင့်တစ်ခု hardware rack မတူအောင် ခွဲထားပေးသည် (application သည် EC2 metadata မှ မိမိ partition number ကို ဖတ်၍ replication topology ညှိနိုင်သည်)။
+
+---
+
+### 13.3 EC2 Purchasing Options: On-Demand, Service Quotas & Reserved Instances
+
+EC2 ၏ default ဈေးနှုန်းဖြစ်သော **On-Demand** ကို 24/7 production workloads အားလုံးတွင် သုံးနေခြင်းသည် cloud ငွေဖြုန်းတီးမှု၏ နံပါတ် (၁) အကြောင်းရင်းဖြစ်သည်။ ဈေးနှုန်းမော်ဒယ်တစ်ခုချင်းစီ၏ billing mechanics နှင့် quota စည်းမျဉ်းများကို သေချာနားလည်ရမည်။
+
+#### On-Demand Billing Mechanics & Hidden Stopped-Instance Costs
+
+- **Per-Second Billing:** Linux EC2 instances များကို စက္ကန့်အလိုက် (အနည်းဆုံး 60 seconds) ကောက်ခံပြီး Windows/commercial OS အချို့ကို နာရီအလိုက် ကောက်ခံသည်။ Short-term spiky workloads, PoC tests, နှင့် ခန့်မှန်းမရသော baseline အသစ်များအတွက် သင့်တော်သည်။
+- **Stopped State Trap:** EC2 instance ကို `Stop` လုပ်လိုက်လျှင် **Compute ကြေး `$0`** ဖြစ်သွားသော်လည်း (1) ချိတ်ထားသော **EBS volumes နှင့် snapshots** ကြေး၊ (2) unassociated **Elastic IP** နှင့် **2024+ AWS Public IPv4 fee (`$0.005/hr` = `~$3.60/mo` per public IPv4)** တို့သည် ဆက်လက်ကုန်ကျနေမည်။ Local Ephemeral Instance Store (`d` suffix) အတွက်မူ သီးခြား storage ကြေးမရှိဘဲ instance ဈေးထဲတွင် ပါဝင်ပြီးဖြစ်သည် (stop လုပ်လျှင် ephemeral data ပျောက်မည်)။
+- **On-Demand Capacity Reservations (ODCR):** Traffic peak သို့မဟုတ် DR failover အတွက် specific AZ တွင် EC2 capacity 100% အသင့်ရှိနေစေရန် ကြိုတင်ချန်ထားပေးသည်။ ODCR ကိုယ်တိုင်သည် **discount မပေးဘဲ 24/7 On-Demand ဈေးအပြည့် ကျသင့်သည်** (သုံးသည်ဖြစ်စေ မသုံးသည်ဖြစ်စေ) — သို့သော် Regional RI သို့မဟုတ် Savings Plan နှင့် တွဲဖက်သုံးလျှင် ODCR capacity ပေါ်သို့ discount အလိုအလျောက် ဝင်ရောက်သည်။
+
+#### vCPU-Based On-Demand Service Quotas
+
+AWS အကောင့်အသစ်များသည် EC2 instance များကို အကန့်အသတ်မဲ့ ချက်ချင်း launch လုပ်၍ မရပါ—AWS သည် instance count အစား **vCPU-based Service Quotas** ဖြင့် ကန့်သတ်ထားသည် (ဥပမာ Standard `A, C, D, H, I, M, R, T, Z` instances အားလုံးပေါင်း default quota pool, နှင့် သီးခြား `F`, `G`, `Inf`, `P`, `X` vCPU pools)။ ဥပမာ Standard quota `256 vCPUs` ရှိပါက `c6i.4xlarge` (16 vCPUs) ၁၆ လုံး သို့မဟုတ် စုစုပေါင်း 256 vCPUs မကျော်သော မည်သည့် Standard combination ကိုမဆို launch လုပ်နိုင်သည်။ Production launch သို့မဟုတ် DR Region failover မတိုင်မီ **AWS Service Quotas** (နှင့် EC2 Limits Calculator) ဖြင့် vCPU quota ကြိုတင်စစ်ဆေး တိုးမြှင့်မထားပါက `VcpuLimitExceeded` error ဖြင့် Auto Scaling ရပ်တန့်သွားမည်။
+
+#### Inline Command 2: EC2 vCPU-Based Service Quotas စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Pre-Launch Capacity Audit** သို့မဟုတ် DR Region failover drill မတိုင်မီ Auto Scaling target capacity အတွက် vCPU limit လုံလောက်မှု စစ်ဆေးရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `service-quotas list-service-quotas`: Account ၏ လက်ရှိ AWS Service Quotas များကို မေးမြန်းသည်။
+  - `--service-code ec2`: Amazon EC2 service ၏ quotas များကိုသာ စစ်ထုတ်သည်။
+  - `--query "Quotas[?contains(QuotaName, 'Running On-Demand Standard')]..."`: Standard On-Demand vCPU quota name, quota code (`L-1216C47A`), နှင့် vCPU numeric value ကိုသာ ဖော်ပြသည်။
+
+```bash
+aws service-quotas list-service-quotas \
+  --service-code ec2 \
+  --query "Quotas[?contains(QuotaName, 'Running On-Demand Standard')].{Name:QuotaName,Code:QuotaCode,Value:Value}" \
+  --output table
+```
+
+- **Before → After / Expected Output:** လက်ရှိ Region ၏ `Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances` quota (ဥပမာ `Value: 1152.0` သို့မဟုတ် new account တွင် `32.0`) နှင့် QuotaCode `L-1216C47A` ကို ရရှိပြီး လိုအပ်ပါက `request-service-quota-increase` ဖြင့် ကြိုတင်တိုးမြှင့်နိုင်မည်။
+
+#### Reserved Instances (RIs): Regional vs Zonal နှင့် Modern Caveats
+
+<TermTooltip term="Reserved Instance (RI)" meaningMy="EC2 instance အမျိုးအစားတစ်ခုအတွက် 1 နှစ် သို့မဟုတ် 3 နှစ် ကြိုတင်ကတိကဝတ်ပြုခြင်းဖြင့် On-Demand ထက် 72% အထိ လျှော့ဈေးရရှိသော billing discount စာချုပ် — instance ကိုယ်တိုင်မဟုတ်ဘဲ ကိုက်ညီသော running instance ပေါ်သို့ အလိုအလျောက် လျှော့ပေးသည့် billing attribute ဖြစ်သည်" sectionRef="A.13" /> သည် 24/7 steady-state workloads အတွက် 72% အထိ လျှော့ဈေးပေးသော်လည်း သတ်မှတ်ထားသော term အတွင်း **instance မဖွင့်ထားလျှင်လည်း 24/7 ဆက်လက်ပေးချေရမည်** ဖြစ်ပြီး သက်တမ်းကုန်လျှင် **အလိုအလျောက် auto-renew မဖြစ်ပါ** (expiration alert မထားပါက On-Demand ဈေးအပြည့်သို့ ရုတ်တရက် ခုန်တက်သွားမည်)။
+
+| RI Dimension | Regional RI | Zonal RI |
+|---|---|---|
+| **Availability Zone Flexibility** | Region အတွင်းရှိ **မည်သည့် AZ** တွင်မဆို discount ဝင်သည် | ရွေးထားသော **AZ တစ်ခုတည်း** တွင်သာ discount ဝင်သည် |
+| **Instance Size Flexibility** | Linux (shared tenancy) တွင် တူညီသော family အတွင်း normalization factor ဖြင့် size ပြောင်းလဲနိုင် (`1 x c6i.2xlarge = 2 x c6i.xlarge`) | **Size flexibility မရှိပါ** (exact size တူမှ ဝင်သည်) |
+| **Capacity Reservation** | **No** (discount only — capacity မအာမခံပါ) | **Yes** (selected AZ အတွင်း EC2 capacity guarantee ပါဝင်သည်) |
+
+- **Standard RI vs Convertible RI vs Scheduled RI:**
+  - **Standard RI** (up to 72% off): Discount အများဆုံး၊ မလိုတော့လျှင် **Reserved Instance Marketplace** တွင် ပြန်ရောင်းနိုင်သည်။
+  - **Convertible RI** (up to ~66% off): Family/OS/tenancy ပြောင်းလဲ exchange လုပ်နိုင်သော်လည်း Marketplace တွင် ပြန်မရောင်းနိုင်ပါ — **2026 တွင် Compute Savings Plans က Convertible RI ကို အပြည့်အဝ နီးပါး အစားထိုးလိုက်ပြီဖြစ်သည်**။
+  - **Scheduled RIs (Legacy/Deprecated Note):** စာအုပ်တွင် ဖော်ပြထားသော Scheduled RIs သည် `c3`/`c4`/`c5`/`m4`/`r3` ကဲ့သို့ legacy families အနည်းငယ်သာ ထောက်ပံ့ပြီး AWS တွင် legacy ဖြစ်နေပြီဖြစ်၍ ခေတ်မီ scheduled compute အတွက် **EventBridge Scheduler / AWS Instance Scheduler + On-Demand (သို့ ODCR)** ကိုသာ သုံးပါ။
+
+---
+
+### 13.4 Modern Commitment FinOps: Savings Plans (Compute vs EC2 Instance vs SageMaker)
+
+Legacy Reserved Instances များသည် instance family, OS သို့မဟုတ် platform (EC2 → Fargate → Lambda) ပြောင်းတိုင်း manual exchange လုပ်နေရသည့် operational headache ရှိသည်။ ယင်းကို ဖြေရှင်းရန် AWS က မိတ်ဆက်ထားသော <TermTooltip term="Compute Savings Plans" meaningMy="1 နှစ် သို့မဟုတ် 3 နှစ်အတွက် တစ်နာရီလျှင် ဒေါ်လာမည်မျှ ($/hour) သုံးမည်ဟု ကတိကဝတ်ပြုခြင်းဖြင့် EC2 instance family, size, AZ, Region, OS, tenancy သာမက AWS Fargate နှင့် AWS Lambda များပေါ်သို့ပါ 66% အထိ အလိုအလျောက် လျှော့ဈေးပေးသော ခေတ်မီ commitment မော်ဒယ်" sectionRef="A.13" /> သည် 2026 production FinOps ၏ ရွှေစံနှုန်း (Gold Standard) ဖြစ်သည်။
+
+| Commitment Model | Max Discount | Scope & Flexibility | Payment Options | Modern Recommendation |
+|---|---|---|---|---|
+| **Compute Savings Plans** | Up to **66%** | Any EC2 family, size, AZ, **Region**, OS, tenancy + **AWS Fargate** + **AWS Lambda** | All / Partial / No Upfront (`1yr` or `3yr`) | **Default choice** — replaces Convertible RIs for modernizing teams |
+| **EC2 Instance Savings Plans** | Up to **72%** | Locked to **1 EC2 family + 1 Region** (flexible across size, AZ, OS, tenancy) | All / Partial / No Upfront (`1yr` or `3yr`) | Stable heavy workloads committed to one family (e.g., `m7g` in `ap-southeast-1`) |
+| **SageMaker Savings Plans** | Up to **64%** | Flexible across SageMaker ML instance families, sizes, components & Regions | All / Partial / No Upfront (`1yr` or `3yr`) | Steady ML training/inference endpoints on SageMaker |
+| **Standard RI (Zonal)** | Up to **72%** | Locked to 1 family + 1 size + 1 AZ + 1 OS (+ **AZ Capacity Guarantee**) | All / Partial / No Upfront (`1yr` or `3yr`) | Only when Zonal capacity guarantee or RI Marketplace resale is required |
+
+- **Commit-to-Baseline Rule (`70%–80%`):** ဥပမာ သင့် production fleet သည် ညဘက်တွင် `$30/hr` နှင့် နေ့ဘက် peak တွင် `$60/hr` သုံးသည်ဆိုပါစို့။ `$60/hr` Commitment ဝယ်မိလျှင် ညဘက်တွင် မသုံးသော `$30/hr` ကို အလဟဿ ပေးနေရမည်။ မှန်ကန်သော FinOps pattern မှာ **အမြဲတမ်းတည်ငြိမ်သော valley baseline (`$25–$30/hr`) ကို Compute Savings Plan ဖြင့် အုပ်ပြီး** အပေါ်ပိုင်း elastic peak ကို Auto Scaling (On-Demand သို့မဟုတ် Spot) ဖြင့် စီးနင်းခြင်းဖြစ်သည်။
+- **AWS Organizations Consolidated Billing Benefit:** Management Account သို့မဟုတ် central FinOps account တွင် ဝယ်ယူထားသော Savings Plans နှင့် RIs များသည် (Discount Sharing ဖွင့်ထားပါက) AWS Organization တစ်ခုလုံးရှိ member accounts အားလုံး၏ ကိုက်ညီသော compute usage ပေါ်သို့ အလိုအလျောက် မျှဝေလျှော့ပေးသည်။
+
+#### Inline Command 3: Cost Explorer ဖြင့် Compute Savings Plans Commitment တွက်ချက်ခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Monthly / Quarterly FinOps Commitment Review** တွင် EC2, Fargate နှင့် Lambda usage အပေါ်အခြေခံ၍ over-commit မဖြစ်စေမည့် တိကျသော `$/hr` Compute Savings Plan ပမာဏကို တွက်ချက်ရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `--savings-plans-type COMPUTE_SP`: EC2 + Fargate + Lambda အားလုံးလွှမ်းခြုံသော Compute Savings Plan ကို ရွေးသည်။
+  - `--term-in-years ONE_YEAR`: Architecture ပြောင်းလဲမှုမြန်သော cloud workloads အတွက် 1-year flexibility ကို ရွေးသည်။
+  - `--payment-option NO_UPFRONT`: Cash-flow မထိခိုက်ဘဲ လစဉ် discounted rate ဖြင့် စတင်တွက်ချက်သည် (`ALL_UPFRONT` ပြောင်းလျှင် discount ~4–5% ပိုရ)။
+  - `--lookback-period-in-days SIXTY_DAYS`: ရက် 60 historical usage patterns (လကုန် spike များအပါအဝင်) ကို အခြေခံ၍ over-commitment မဖြစ်အောင် တွက်သည်။
+
+```bash
+aws ce get-savings-plans-purchase-recommendation \
+  --savings-plans-type COMPUTE_SP \
+  --term-in-years ONE_YEAR \
+  --payment-option NO_UPFRONT \
+  --lookback-period-in-days SIXTY_DAYS
+```
+
+- **Before → After / Expected Output:** ခန့်မှန်းမှန်းဆဝယ်ယူခြင်းအစား `"HourlyCommitmentToPurchase": "14.25"`, `"EstimatedMonthlySavingsAmount": "3410.80"`, `"EstimatedSavingsPercentage": "24.8"`, နှင့် `"EstimatedAverageUtilization": "98.6"` စသည့် data-driven JSON recommendation ကို ရရှိမည်။
+
+---
+
+### 13.5 Spot Instances, Capacity Pools & Resilient ASG Mixed Instances Policies
+
+<TermTooltip term="Spot Instance" meaningMy="AWS data center များတွင် လတ်တလော မသုံးဘဲ ကျန်နေသော spare EC2 capacity ကို On-Demand ထက် 90% အထိ လျှော့ဈေးဖြင့် ရောင်းချပေးခြင်း — AWS က capacity ပြန်လိုအပ်ပါက 2 မိနစ်ကြိုတင်သတိပေးပြီး (2-minute interruption notice) ပြန်လည်သိမ်းယူနိုင်သည်" sectionRef="A.13" /> သည် stateless web tiers, CI/CD runners, container worker nodes (ECS/EKS), EMR/Spark analytics, video transcoding, နှင့် fault-tolerant batch jobs များအတွက် ကုန်ကျစရိတ်အသက်သာဆုံး လက်နက်ဖြစ်သည်။
+
+#### Spot Mechanics: 2-Minute Notice, Capacity Pools & Hibernation
+
+- **Interruption Handling (2-Minute Warning):** AWS က Spot instance ကို ပြန်သိမ်းမည့်အခါ **2 မိနစ်ကြိုတင်၍** (1) **EventBridge** `EC2 Spot Instance Interruption Warning` event နှင့် (2) EC2 **IMDSv2** endpoint (`http://169.254.169.254/latest/meta-data/spot/instance-action`) နှစ်ခုလုံးသို့ အကြောင်းကြားသည်။ ထို 2 မိနစ်အတွင်း ALB target deregistration (connection draining), in-flight SQS message checkpointing, နှင့် graceful shutdown လုပ်ရန် automation ချိတ်ထားရမည်။
+- **Spot Capacity Pool:** `(Instance Type, Operating System, Availability Zone)` သုံးခုပေါင်းကို **Spot Capacity Pool** တစ်ခုဟု ခေါ်သည် (ဥပမာ `c7g.xlarge + Linux + ap-southeast-1a` သည် pool တစ်ခု၊ `c6g.xlarge + Linux + ap-southeast-1b` သည် အခြား pool တစ်ခုဖြစ်သည်)။ Spot interruption သည် pool တစ်ခုချင်းစီအလိုက် ဖြစ်ပွားသဖြင့် pool များများ ဖြန့်ခွဲ (diversify) ထားလေ fleet တစ်ခုလုံး ပြုတ်ကျနိုင်ခြေ သုညနီးပါး ကျဆင်းလေဖြစ်သည်။
+- **Spot Interruption Behavior (Terminate vs Stop vs Hibernate):** Default မှာ `terminate` ဖြစ်သော်လည်း persistent Spot requests များတွင် `stop` သို့မဟုတ် **`hibernate`** ရွေးနိုင်သည်။ **Spot Hibernation** သည် RAM contents အားလုံးကို **encrypted root EBS volume** ပေါ်သို့ ရေးသိမ်းထားပြီး private IP ကိုပါ ထိန်းထားပေး၍ capacity ပြန်ရချိန်တွင် boot-up time မကြာဘဲ အလုပ်ဆက်လုပ်နိုင်သည် (encrypted root EBS မဖြစ်မနေ လိုအပ်ပြီး instance family/RAM limit support စစ်ရမည်)။
+
+#### Allocation Strategies: Modern `price-capacity-optimized` vs Legacy `lowest-price`
+
+စာအုပ်တွင် `lowest-price` ကို Spot Fleet ၏ default အဖြစ် ဖော်ပြထားသော်လည်း production တွင် `lowest-price` သည် ဈေးအနည်းဆုံး pool တစ်ခုတည်းဆီသို့ လူအများစုပြုံတိုးစေ၍ **interruption rate အမြင့်ဆုံး** ဖြစ်စေသည်။ ခေတ်မီ AWS ၏ Best Practice မှာ—
+
+| Allocation Strategy | Selection Logic | Interruption Risk | Production Guidance |
+|---|---|---|---|
+| **`price-capacity-optimized`** | Deepest available capacity pools ထဲမှ ဈေးအသက်သာဆုံးကို ရွေးသည် | **Very Low** | **Modern 2026 AWS Recommended Default** for ASG & EC2 Fleet |
+| **`capacity-optimized`** | Unallocated spare capacity အများဆုံးရှိသော pools များမှသာ ရွေးသည် | **Lowest** | Long-running stateful-checkpoint jobs (EMR, ML, CI builds) where interruption cost is high |
+| **`lowest-price`** (Legacy Default) | လက်ရှိ Spot price အနည်းဆုံး pools ကိုသာ ရွေးသည် | High | Short-lived (&lt;10 min) ultra-cheap stateless jobs only |
+| **`diversified`** | သတ်မှတ်ထားသော pools အားလုံးပေါ်သို့ အညီအမျှ ဖြန့်ချသည် | Low–Medium | Legacy Spot Fleet multi-pool spreading |
+
+- **Capacity Rebalancing (`CapacityRebalance: true`):** AWS သည် 2-minute termination notice မတိုင်မီကပင် interruption ဖြစ်နိုင်ခြေ မြင့်လာသော Spot instance အတွက် **Rebalance Recommendation** signal ကို ကြိုပို့ပေးသည်။ ASG တွင် `CapacityRebalance` ဖွင့်ထားပါက အဟောင်းမပြုတ်ကျမီ **replacement Spot instance အသစ်ကို အခြား healthy pool တွင် ကြိုတင် launch လုပ်ပြီးမှ** အဟောင်းကို gracefully terminate လုပ်ပေးသဖြင့် zero capacity dip ဖြစ်စေသည်။
+- **Production Blueprint — ASG Mixed Instances Policy:** 100% Spot မသုံးပါနှင့်။ (1) **On-Demand Base Capacity** (ဥပမာ `OnDemandBaseCapacity: 2`, Compute Savings Plan ဖြင့် အုပ်ထား) + (2) **On-Demand Above Base Percentage** (`20%`–`30%`) + (3) **Diversified Spot (`70%`–`80%`)** ကို instance types `4–6` မျိုး (`c7g.xlarge`, `c6g.xlarge`, `m7g.xlarge`, `m6g.xlarge`) × Multi-AZ (`3 AZs` = `12+` capacity pools) ဖြင့် တွဲဖက်သုံးပါ။ (သတိပြုရန်: legacy Spot Fleet ထက် **EC2 Auto Scaling Group Mixed Instances Policy** သို့မဟုတ် **EC2 Fleet** ကို 2026 တွင် AWS က တိုက်တွန်းသည်)။
+
+#### Inline Command 4: Resilient ASG Mixed Instances Policy & Capacity Rebalancing ချမှတ်ခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Daily Production Hardening** သို့မဟုတ် 100% On-Demand web/worker fleet ကို zero-downtime Spot savings (50%–70% လျှော့ချ) သို့ ပြောင်းလဲသည့်အခါ run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `update-auto-scaling-group`: လက်ရှိ ASG configuration ကို rolling disruption မရှိဘဲ မွမ်းမံသည်။
+  - `--capacity-rebalance`: Interruption ဖြစ်နိုင်ခြေမြင့်သော Spot instances များကို 2-minute notice မတိုင်မီ ကြိုတင်အစားထိုးပေးသည့် proactive rebalancing ကို ဖွင့်သည်။
+  - `--mixed-instances-policy file://mixed-policy.json`: `OnDemandBaseCapacity: 2`, `OnDemandPercentageAboveBaseCapacity: 25`, `SpotAllocationStrategy: "price-capacity-optimized"`, နှင့် diversified Graviton `Overrides` (`c7g.xlarge`, `c6g.xlarge`, `m7g.xlarge`, `m6g.xlarge`) ပါဝင်သော JSON spec ကို ချမှတ်သည်။
+
+```bash
+aws autoscaling update-auto-scaling-group \
+  --auto-scaling-group-name prod-web-asg \
+  --capacity-rebalance \
+  --mixed-instances-policy file://mixed-policy.json
+```
+
+- **Before → After / Expected Output:** 100% On-Demand (သို့ single-pool fragile Spot) မှ Multi-AZ resilient hybrid fleet သို့ ပြောင်းလဲသွားပြီး `aws autoscaling describe-auto-scaling-groups` တွင် `"CapacityRebalance": true` နှင့် `"SpotAllocationStrategy": "price-capacity-optimized"` ကို အတည်ပြုနိုင်မည်။
+
+---
+
+### 13.6 Compute Rightsizing, Serverless/Container Economics & Hybrid Edge Compute
+
+Commitment discounts (Savings Plans) နှင့် Spot များ မဝယ်မီ **Rightsize First** (လိုအပ်သည်ထက် ကြီးနေသော compute ကို အရင်ချုံ့ခြင်း) သည် FinOps ၏ ပထမဆုံးစည်းကမ်းဖြစ်သည်။ 8xlarge ကို 50% discount ဝယ်ခြင်းထက် 2xlarge သို့ rightsize ချုံ့ပြီးမှ Savings Plan ဝယ်ခြင်းက 4x ပိုသက်သာသည်။
+
+#### Compute Rightsizing Tools & Modern Serverless/Container Optimization
+
+- **<TermTooltip term="AWS Compute Optimizer" meaningMy="CloudWatch historical utilization metrics များကို Machine Learning ဖြင့် ခွဲခြမ်းစိတ်ဖြာပြီး EC2, Auto Scaling Groups, EBS, AWS Lambda နှင့် ECS Fargate များအတွက် optimal instance type, Graviton migration နှင့် memory size အကြံပြုပေးသည့် အခမဲ့ AWS FinOps ဝန်ဆောင်မှု" sectionRef="A.13" /> နှင့် CloudWatch Agent Trap:** Default EC2 CloudWatch metrics တွင် CPU, Network နှင့် Disk I/O သာ ပါဝင်ပြီး **Memory (RAM) utilization မပါဝင်ပါ**။ ထို့ကြောင့် EC2 ပေါ်တွင် **CloudWatch Unified Agent** တပ်ဆင်၍ `mem_used_percent` ပို့ပေးမှသာ Compute Optimizer က RAM bottleneck မဖြစ်စေဘဲ တိကျစွာ downsize အကြံပြုနိုင်မည်။ CPU &lt;40% နှင့် RAM &lt;40% ကို 1 လလုံး မကျော်သော compute-optimized instances များသည် ချက်ချင်း downsize လုပ်သင့်သော အဓိက target များဖြစ်သည်။
+- **Non-Production Scheduling (AWS Instance Scheduler):** 24/7 (168 hrs/week) ဖွင့်ထားသော Dev, QA နှင့် Staging environments များကို ရုံးချိန် (`Mon–Fri, 08:00–18:00` = 50 hrs/week) သာ ဖွင့်ထားအောင် **Instance Scheduler on AWS** (သို့ EventBridge Scheduler) ဖြင့် အလိုအလျောက် stop/start လုပ်ပါက **compute bill ~70% (`14 hrs/day` + weekends)** ချက်ချင်း လျော့ကျသည်။
+- **AWS Lambda Power Tuning & ARM64:** AWS Lambda သည် `Memory (MB) × Duration (ms)` ဖြင့် ကောက်ခံပြီး **Memory တိုးလေ vCPU အချိုးကျ တိုးလေ** ဖြစ်သည် (`1,769 MB` = `1 full vCPU`)။ ထို့ကြောင့် CPU-bound Lambda function ကို `512 MB` မှ `1,769 MB` သို့ တိုးလိုက်လျှင် execution time 3x–4x ပိုမြန်သွားပြီး **စုစုပေါင်းကုန်ကျစရိတ် ပိုနည်းသွား** တတ်သည်။ Open-source **AWS Lambda Power Tuning** (Step Functions) ဖြင့် optimal memory ရှာပြီး runtime ကို **`arm64` (Graviton2 — ~20% lower GB-second cost)** သို့ ပြောင်းပါ။
+- **Containers Cost Optimization (ECS Fargate Spot & EKS Karpenter):**
+  - **Amazon ECS / AWS Fargate:** Infrastructure management မရှိဘဲ task-level CPU/RAM အတိအကျသာ ပေးရသည် (Compute Savings Plans အလိုအလျောက် အကျုံးဝင်)။ Stateless batch/API tasks များအတွက် **Fargate Spot** (up to 70% off) ကို Capacity Provider weight ဖြင့် တွဲသုံးပါ။
+  - **Amazon EKS:** Cluster control plane `$0.10/hr` ကျသင့်ပြီး worker nodes များကို legacy Cluster Autoscaler အစား **Karpenter** ဖြင့် just-in-time right-sized Spot/Graviton nodes များ အလိုအလျောက် provision & consolidate လုပ်ခြင်းက K8s compute cost ကို 40%–60% လျှော့ချပေးသည်။
+  - **AWS App Runner:** Simple containerized web APIs များအတွက် active request မရှိချိန် provisioned memory သာ ပေးရပြီး orchestration overhead သုညဖြစ်သည်။
+
+#### Inline Command 5: AWS Compute Optimizer ဖြင့် Over-Provisioned EC2 ရှာဖွေခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Weekly FinOps Rightsizing Audit** တွင် ဝန်အားထက် ပိုကြီးနေသော (over-provisioned) EC2 instances များနှင့် Graviton migration targets များကို စာရင်းထုတ်ရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `get-ec2-instance-recommendations`: Compute Optimizer ML engine မှ EC2 rightsizing findings များကို ဆွဲထုတ်သည်။
+  - `--filters name=Finding,values=OVER_PROVISIONED`: Optimized ဖြစ်ပြီးသား instances များကို ဖယ်၍ ငွေပိုကုန်နေသော instances များကိုသာ စစ်ထုတ်သည်။
+  - `--query '...'`: လက်ရှိ instance type, ထိပ်ဆုံး recommended instance type (ဥပမာ `c7g.large`), နှင့် estimated savings percentage ကို ဇယားထုတ်ပြသည်။
+
+```bash
+aws compute-optimizer get-ec2-instance-recommendations \
+  --filters name=Finding,values=OVER_PROVISIONED \
+  --query 'instanceRecommendations[].{Instance:instanceArn,Current:currentInstanceType,Recommended:recommendationOptions[0].instanceType,SavingsPct:recommendationOptions[0].savingsOpportunity.savingsOpportunityPercentage}' \
+  --output table
+```
+
+- **Before → After / Expected Output:** ဥပမာ `Current: c5.2xlarge` → `Recommended: c7g.large`, `SavingsPct: 68.4` ဟု ထွက်လာပြီး CloudWatch Agent RAM metrics ပါ တွဲစစ်ထားလျှင် zero-risk rightsizing ticket များကို ချက်ချင်း ဖန်တီးနိုင်မည်။
+
+#### Hybrid & Distributed Edge Compute Strategies (SAA-C03 Ch 13 Table 13-6)
+
+Latency (&lt;10 ms) သို့မဟုတ် တင်းကျပ်သော **Data Residency** စည်းမျဉ်းများကြောင့် AWS Region အတွင်းသို့ လုံးဝမရွှေ့နိုင်သော workloads များအတွက် AWS ၏ Distributed Compute ၄ မျိုးကို မှန်ကန်စွာ ရွေးချယ်တတ်ရမည်—
+
+| Distributed Compute | Physical Location | Latency & Connectivity | Best Fit SAA-C03 Scenario |
+|---|---|---|---|
+| **Amazon CloudFront** | Global Edge Locations (600+ PoPs) | Lowest global edge cache + edge scripts | Static/dynamic caching, CloudFront Functions / Lambda@Edge |
+| **AWS Local Zones** | Metro city data centers linked to parent AWS Region VPC | **Single-digit ms** to metro end users | Media rendering, real-time gaming, local finance trading apps without buying hardware |
+| **AWS Wavelength Zones** | Embedded inside **5G telco carrier** data centers | **Single-digit ms** without leaving 5G carrier network | 5G mobile AR/VR, connected vehicles, live mobile video ML inference |
+| **AWS Outposts** | **On-premises** customer data center (42U Racks or 1U/2U Servers) | **Sub-millisecond** local LAN; extends parent VPC | **Stringent on-prem data residency**, factory floor automation, local EC2/ECS/EKS/RDS/S3 |
+
+- **On-Premises Container Alternatives:** Existing on-premises VMware vSphere/bare-metal hardware ကို ဆက်သုံးလိုပါက AWS Outposts ဝယ်စရာမလိုဘဲ **Amazon ECS Anywhere** (`$0.01025/hr` per managed on-prem instance) သို့မဟုတ် **Amazon EKS Anywhere** (open-source, optional Enterprise support) ဖြင့် hybrid cluster တည်ဆောက်နိုင်သည်။
+- **Compute Scaling Matrix:** Vertical scaling (stop → resize → start) သည် single-node EC2 အတွက် ရသော်လည်း downtime ရှိသည်; Horizontal Auto Scaling သည် stateless EC2/Containers အတွက် zero-downtime ဖြစ်ပြီး Spot Hibernation နှင့် Aurora Serverless v2 scaling တို့က idle cost ကို အနည်းဆုံးသို့ ချပေးသည်။
+
+---
+
+### 13.7 Security-by-Default: Compute FinOps Governance, Shadow GPU Defense & Spot Pitfalls
+
+Cost Optimization သည် Security Governance မပါဘဲ မအောင်မြင်နိုင်ပါ။ Production AWS အကောင့်များတွင် **တစ်ညတည်း `$50,000+` Compute Bill ပေါက်ကွဲစေသော အဖြစ်အများဆုံး Incident ၃ ခု** မှာ—
+
+<Warning>
+**Production Compute FinOps & Security Pitfalls (Threat → Control):**
+1. **Compromised Credentials Cryptojacking & Shadow GPU Abuse:** Leaked IAM key သို့မဟုတ် unconstrained Dev role တစ်ခုက `p5.48xlarge` (`~$98/hr`!) သို့မဟုတ် `g6`/`*.metal` instances ဒါဇင်ချီ launch လုပ်လိုက်ပါက နာရီပိုင်းအတွင်း ဘတ်ဂျက်တစ်နှစ်စာ ကုန်သွားနိုင်သည်။
+2. **Untagged Shadow Compute:** `CostCenter`, `Env`, နှင့် `Owner` tags မပါဘဲ launch လုပ်ထားသော EC2/Fargate resources များသည် Cost Explorer တွင် ပိုင်ရှင်မဲ့ (`untagged`) ဖြစ်နေ၍ မည်သူမျှ မဖျက်ရဲဘဲ လပေါင်းများစွာ ငွေဆက်ဖြတ်နေတတ်သည်။
+3. **IMDSv1 SSRF Leak & Unencrypted Spot Hibernation:** Spot interruption notice (`169.254.169.254/latest/meta-data/spot/instance-action`) ကို ဖတ်ရန် IMDSv1 ဖွင့်ထားမိပါက SSRF vulnerability မှတစ်ဆင့် IAM Instance Profile credentials ခိုးယူခံရမည်။ ထို့အပြင် Spot Hibernation ကို unencrypted root EBS ဖြင့် စီစဉ်ပါက RAM ထဲရှိ in-memory secrets/tokens များကို plaintext disk ပေါ် သိမ်းခွင့်မပြု၍ AWS API က reject လုပ်မည် (သို့မဟုတ် unencrypted swap မှ data leak ဖြစ်နိုင်သည်)။
+</Warning>
+
+#### Preventive Guardrails: Mandatory Cost-Tag, GPU-Deny & IMDSv2 Enforcement SCP
+
+Security-by-Default အရ AWS Organizations **Service Control Policy (SCP)** ဖြင့် Member Accounts (အထူးသဖြင့် Non-ML / Dev / Staging OUs) တွင် အောက်ပါ Explicit Deny ၃ ချက်ကို ပူးတွဲချမှတ်ထားရမည်—
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyUntaggedEc2RunInstances",
+      "Effect": "Deny",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:*:instance/*",
+      "Condition": {
+        "Null": {
+          "aws:RequestTag/CostCenter": "true",
+          "aws:RequestTag/Env": "true"
+        }
+      }
+    },
+    {
+      "Sid": "DenyUnapprovedGpuAndMetalInNonMlOu",
+      "Effect": "Deny",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:*:instance/*",
+      "Condition": {
+        "StringLike": {
+          "ec2:InstanceType": ["p*", "g*", "trn*", "inf*", "*.metal"]
+        }
+      }
+    },
+    {
+      "Sid": "RequireImdsv2OnLaunch",
+      "Effect": "Deny",
+      "Action": "ec2:RunInstances",
+      "Resource": "arn:aws:ec2:*:*:instance/*",
+      "Condition": {
+        "StringNotEquals": {
+          "ec2:MetadataHttpTokens": "required"
+        }
+      }
+    }
+  ]
+}
+```
+
+#### Inline Command 6: Account-Wide IMDSv2 Default Hardening & Negative Security Verification
+
+- **ဘယ်အချိန် Run မလဲ:** **Account Baseline Hardening (Day-1)** နှင့် **Security Incident Remediation** တွင် Region အတွင်း launch လုပ်သမျှ EC2/Spot instances အားလုံး IMDSv2-only ဖြစ်စေရန် account default ချမှတ်သည့်အခါ run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `modify-instance-metadata-defaults`: Account + Region တစ်ခုလုံး၏ EC2 launch defaults ကို ပြောင်းလဲသည်။
+  - `--http-tokens required`: IMDSv1 GET requests များကို ပိတ်၍ PUT session token ပါသော IMDSv2 ကိုသာ ခွင့်ပြုသည်။
+  - `--http-put-response-hop-limit 1`: EC2 instance ပေါ်မှသာ IMDSv2 token ယူနိုင်အောင် hop limit `1` ကန့်သတ်သည် (ECS/EKS container workloads တွင် pod/container NAT hop ဖြတ်ရန် `2` ထားရသည်)။
+
+```bash
+aws ec2 modify-instance-metadata-defaults \
+  --http-tokens required \
+  --http-put-response-hop-limit 1 \
+  --instance-metadata-tags enabled
+```
+
+- **Before → After / Expected Output (Negative Verification):** Account default ပြောင်းပြီးနောက် (1) `CostCenter` tag မပါသော `RunInstances` ခေါ်ဆိုမှုသည် SCP ကြောင့် `UnauthorizedOperation` (Explicit Deny) ဖြစ်မည်၊ (2) Non-ML Dev OU တွင် `p5.48xlarge` launch ခေါ်ဆိုမှု ချက်ချင်း ပိတ်ဆို့ခံရမည်၊ (3) EC2 အတွင်းမှ `curl -i http://169.254.169.254/latest/meta-data/spot/instance-action` (token မပါသော IMDSv1 GET) သည် `HTTP/1.1 401 Unauthorized` ပြန်၍ IMDSv2 token (`X-aws-ec2-metadata-token`) ဖြင့်သာ ဖတ်နိုင်ကြောင်း သက်သေပြနိုင်မည်။
+
+---
+
+### What to Keep
+
+1. **Rightsize & Modernize First:** Generation အသစ်နှင့် **AWS Graviton ARM64** (`c7g`/`m7g`/`r7g`, `1 vCPU = 1 physical core`, ~40% better price-performance) ကို ဦးစားပေးပြီး CloudWatch Unified Agent တပ်ဆင်၍ **AWS Compute Optimizer** + **Instance Scheduler** + **Lambda Power Tuning (`arm64`)** ဖြင့် idle waste ကို အရင်ဖြတ်ပါ။
+2. **Commit Smartly with Compute Savings Plans:** Steady-state baseline (`70%–80%` valley usage) အတွက် legacy Convertible RIs အစား **Compute Savings Plans** (EC2 + Fargate + Lambda cross-region flexibility, up to 66% off) ကို default သုံးပါ; AZ capacity guarantee လိုအပ်မှသာ **Zonal RI** သို့မဟုတ် **On-Demand Capacity Reservation (ODCR)** တွဲသုံးပြီး vCPU-based **Service Quotas** ကို ကြိုစစ်ပါ။
+3. **Engineer Resilient Spot Fleets:** 100% single-pool Spot ကို ရှောင်ပါ — **ASG Mixed Instances Policy** (`OnDemandBaseCapacity >= 2` + `>= 4` diversified pools across AZs + **`price-capacity-optimized`** + **`CapacityRebalance: true`** + encrypted root EBS for hibernation) ဖြင့် 2-minute interruption ကို zero downtime ဖြင့် ကျော်ဖြတ်ပါ။
+4. **Match Hardware & Hybrid Placement to Constraints:** Per-socket/per-core BYOL licensing = **Dedicated Host**; single-tenant isolation only = **Dedicated Instance**; direct non-hypervisor hardware = **Bare Metal**; strict on-prem data residency = **AWS Outposts**; 5G telco edge = **Wavelength Zones**; metro single-digit ms = **Local Zones**; distributed rack isolation = **Partition Placement Group**။
+5. **Enforce Compute FinOps Security-by-Default:** Organizations **SCP** ဖြင့် mandatory `CostCenter`/`Env` cost tags, non-ML account GPU/metal (`p*`/`g*`/`*.metal`) Explicit Deny, mandatory **IMDSv2** (`HttpTokens=required`), နှင့် AWS Cost Anomaly Detection + Budgets Actions ကို အမြဲပူးတွဲကာကွယ်ထားပါ။

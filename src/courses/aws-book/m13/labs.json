@@ -1,0 +1,335 @@
+[
+  {
+    "id": "LA.13.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: End-to-End AWS Compute FinOps, Resilient Spot ASG & SCP Guardrail Pipeline",
+    "scenarioMy": "Production SaaS platform ၏ လစဉ် AWS compute bill သည် `$24,000/mo` အထိ မြင့်တက်နေပြီး 100% On-Demand legacy `c5` instances များဖြင့် run နေသည်။ `/var/tmp/lt_aws_a13_build` isolated sandbox အတွင်း (1) Graviton ARM64 rightsizing + Compute Savings Plan (`70%–80%` baseline coverage) + non-prod Instance Scheduler plan, (2) Resilient ASG Mixed Instances Policy (`OnDemandBaseCapacity >= 2`, `>= 4` diversified pools, `price-capacity-optimized`, `CapacityRebalance: true`, IMDSv2 + encrypted root EBS), နှင့် (3) Organizations SCP (mandatory `CostCenter`/`Env` tags + non-ML GPU/metal cryptojacking Deny + mandatory IMDSv2) ကို အဆင့်လိုက် တည်ဆောက်၍ savings နှင့် negative security tests များကို အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.13.1.1",
+        "titleMy": "Step 1: Graviton ARM64 Rightsizing, Compute Savings Plan Baseline & Instance Scheduler Spec",
+        "setup": "rm -rf /var/tmp/lt_aws_a13_build && mkdir -p /var/tmp/lt_aws_a13_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a13_build/commitment-plan.json\n{\n  \"workload\": \"prod-saas-compute\",\n  \"rightsizing\": {\n    \"cloudWatchMemoryAgentEnabled\": true,\n    \"computeOptimizerEnrolled\": true,\n    \"targetArch\": \"arm64\",\n    \"targetInstanceFamily\": \"c7g\",\n    \"legacyInstanceType\": \"c5.2xlarge\",\n    \"rightsizedInstanceType\": \"c7g.xlarge\",\n    \"lambdaPowerTuningArm64\": true\n  },\n  \"commitment\": {\n    \"model\": \"COMPUTE_SAVINGS_PLAN\",\n    \"termYears\": 1,\n    \"paymentOption\": \"NO_UPFRONT\",\n    \"coversServices\": [\"EC2\", \"FARGATE\", \"LAMBDA\"],\n    \"baselineCoveragePct\": 75,\n    \"hourlyBaselineUsd\": 18.0\n  },\n  \"nonProdScheduling\": {\n    \"instanceSchedulerEnabled\": true,\n    \"weeklyRunHours\": 50\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a13_build/commitment-plan.json'))\nr = d['rightsizing']\nassert r['cloudWatchMemoryAgentEnabled'] is True and r['computeOptimizerEnrolled'] is True\nassert r['targetArch'] == 'arm64' and r['rightsizedInstanceType'].startswith('c7g.')\nc = d['commitment']\nassert c['model'] == 'COMPUTE_SAVINGS_PLAN'\nassert set(['EC2', 'FARGATE', 'LAMBDA']).issubset(set(c['coversServices']))\nassert 65 <= c['baselineCoveragePct'] <= 85\ns = d['nonProdScheduling']\nassert s['instanceSchedulerEnabled'] is True and s['weeklyRunHours'] <= 60\nnonprod_savings = (1 - s['weeklyRunHours'] / 168.0) * 100\nassert nonprod_savings >= 64.0\nprint(f'COMPUTE_SP_GRAVITON_OK nonprod_savings={nonprod_savings:.1f}%')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "EC2 + Fargate + Lambda အားလုံးကို လွှမ်းခြုံရန် မည်သည့် Savings Plan အမျိုးအစားကို ရွေးရမည်နည်း။ Compute Optimizer တိကျစေရန် CloudWatch Unified Agent (`mem_used_percent`) ဘာကြောင့် လိုအပ်သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "COMPUTE_SP_GRAVITON_OK",
+            "hintMy": "`cloudWatchMemoryAgentEnabled: true`, `targetArch: arm64` (`c7g.*`), `COMPUTE_SAVINGS_PLAN` (EC2/Fargate/Lambda, 65%–85% baseline coverage), နှင့် non-prod Instance Scheduler (`<=60 hrs/week`) အားလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:COMPUTE_SP_GRAVITON_OK",
+          "failHintMy": "`cloudWatchMemoryAgentEnabled: true`, `targetArch: arm64` (`c7g.*`), `COMPUTE_SAVINGS_PLAN` (EC2/Fargate/Lambda, 65%–85% baseline coverage), နှင့် non-prod Instance Scheduler (`<=60 hrs/week`) အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — Graviton ARM64 rightsizing, CloudWatch RAM metrics, Compute Savings Plan baseline (75%), နှင့် Instance Scheduler (~70% non-prod savings) အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a13-commitment-graviton",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a13_build/commitment-plan.json` ကို Step 4 cross-verification အတွက် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a13_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.13.1.2",
+        "titleMy": "Step 2: Resilient ASG Mixed Instances Policy (On-Demand Base + Diversified Spot + Capacity Rebalancing)",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a13_build/asg-mixed-spot.json\n{\n  \"autoScalingGroupName\": \"prod-web-asg\",\n  \"availabilityZones\": [\"ap-southeast-1a\", \"ap-southeast-1b\", \"ap-southeast-1c\"],\n  \"capacityRebalance\": true,\n  \"launchTemplate\": {\n    \"httpTokens\": \"required\",\n    \"httpPutResponseHopLimit\": 1,\n    \"rootEbsEncrypted\": true,\n    \"spotInterruptionBehavior\": \"hibernate\"\n  },\n  \"instancesDistribution\": {\n    \"onDemandBaseCapacity\": 2,\n    \"onDemandPercentageAboveBaseCapacity\": 25,\n    \"spotAllocationStrategy\": \"price-capacity-optimized\"\n  },\n  \"overrides\": [\n    {\"instanceType\": \"c7g.xlarge\", \"weightedCapacity\": \"1\"},\n    {\"instanceType\": \"c6g.xlarge\", \"weightedCapacity\": \"1\"},\n    {\"instanceType\": \"m7g.xlarge\", \"weightedCapacity\": \"1\"},\n    {\"instanceType\": \"m6g.xlarge\", \"weightedCapacity\": \"1\"}\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a13_build/asg-mixed-spot.json'))\nassert len(d['availabilityZones']) >= 3 and d['capacityRebalance'] is True\nlt = d['launchTemplate']\nassert lt['httpTokens'] == 'required' and lt['rootEbsEncrypted'] is True\ndist = d['instancesDistribution']\nassert dist['onDemandBaseCapacity'] >= 2\nassert 10 <= dist['onDemandPercentageAboveBaseCapacity'] <= 50\nassert dist['spotAllocationStrategy'] == 'price-capacity-optimized'\nassert len(d['overrides']) >= 4\npools = len(d['availabilityZones']) * len(d['overrides'])\nassert pools >= 12\nprint(f'ASG_RESILIENT_SPOT_OK pools={pools}')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Production ASG တွင် `lowest-price` အစား `price-capacity-optimized` နှင့် `capacityRebalance: true`, `onDemandBaseCapacity >= 2`, နှင့် 4 instance types × 3 AZs (`12 pools`) သတ်မှတ်ခြင်းက Spot interruption blast radius ကို မည်သို့ လျှော့ချပေးသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ASG_RESILIENT_SPOT_OK",
+            "hintMy": "AZ >= 3, `capacityRebalance: true`, `httpTokens: required`, `rootEbsEncrypted: true`, `onDemandBaseCapacity >= 2`, `spotAllocationStrategy: price-capacity-optimized`, နှင့် `>= 4` overrides (`>= 12` capacity pools) ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ASG_RESILIENT_SPOT_OK",
+          "failHintMy": "AZ >= 3, `capacityRebalance: true`, `httpTokens: required`, `rootEbsEncrypted: true`, `onDemandBaseCapacity >= 2`, `spotAllocationStrategy: price-capacity-optimized`, နှင့် `>= 4` overrides (`>= 12` capacity pools) ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Multi-AZ ASG Mixed Instances Policy (12 Spot capacity pools, On-Demand base 2, `price-capacity-optimized`, proactive Capacity Rebalancing, IMDSv2 & encrypted root EBS) အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a13-asg-mixed-spot",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a13_build/asg-mixed-spot.json` ကို `commitment-plan.json` နှင့်အတူ build sandbox ထဲတွင် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a13_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.13.1.3",
+        "titleMy": "Step 3 (Security Hardening): Organizations SCP for Mandatory Cost Tags, Shadow GPU Deny & IMDSv2 Enforcement",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a13_build/compute-scp-guardrails.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"DenyUntaggedEc2Launch\",\n      \"Effect\": \"Deny\",\n      \"Action\": \"ec2:RunInstances\",\n      \"Resource\": \"arn:aws:ec2:*:*:instance/*\",\n      \"Condition\": {\n        \"Null\": {\n          \"aws:RequestTag/CostCenter\": \"true\",\n          \"aws:RequestTag/Env\": \"true\"\n        }\n      }\n    },\n    {\n      \"Sid\": \"DenyShadowGpuAndMetal\",\n      \"Effect\": \"Deny\",\n      \"Action\": \"ec2:RunInstances\",\n      \"Resource\": \"arn:aws:ec2:*:*:instance/*\",\n      \"Condition\": {\n        \"StringLike\": {\n          \"ec2:InstanceType\": [\"p*\", \"g*\", \"trn*\", \"inf*\", \"*.metal\"]\n        }\n      }\n    },\n    {\n      \"Sid\": \"RequireImdsv2OnLaunch\",\n      \"Effect\": \"Deny\",\n      \"Action\": \"ec2:RunInstances\",\n      \"Resource\": \"arn:aws:ec2:*:*:instance/*\",\n      \"Condition\": {\n        \"StringNotEquals\": {\n          \"ec2:MetadataHttpTokens\": \"required\"\n        }\n      }\n    }\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json, fnmatch\nscp = json.load(open('/var/tmp/lt_aws_a13_build/compute-scp-guardrails.json'))\nstmts = scp['Statement']\ndef eval_run_instances(req):\n    for s in stmts:\n        if s['Effect'] != 'Deny': continue\n        cond = s.get('Condition', {})\n        if 'Null' in cond:\n            for k, v in cond['Null'].items():\n                tag = k.split('/')[-1]\n                if v == 'true' and tag not in req.get('tags', {}):\n                    return f'DENY:{s[\"Sid\"]}'\n        if 'StringLike' in cond:\n            for pat in cond['StringLike'].get('ec2:InstanceType', []):\n                if fnmatch.fnmatch(req['instanceType'], pat):\n                    return f'DENY:{s[\"Sid\"]}'\n        if 'StringNotEquals' in cond:\n            if req.get('httpTokens') != cond['StringNotEquals'].get('ec2:MetadataHttpTokens'):\n                return f'DENY:{s[\"Sid\"]}'\n    return 'ALLOW'\n# Negative Test 1: Untagged shadow compute\nassert eval_run_instances({'instanceType': 'c7g.large', 'tags': {}, 'httpTokens': 'required'}) == 'DENY:DenyUntaggedEc2Launch'\n# Negative Test 2: Cryptojacking GPU launch in Non-ML OU\nassert eval_run_instances({'instanceType': 'p5.48xlarge', 'tags': {'CostCenter': 'eng', 'Env': 'dev'}, 'httpTokens': 'required'}) == 'DENY:DenyShadowGpuAndMetal'\n# Negative Test 3: Vulnerable IMDSv1 launch\nassert eval_run_instances({'instanceType': 'c7g.large', 'tags': {'CostCenter': 'eng', 'Env': 'dev'}, 'httpTokens': 'optional'}) == 'DENY:RequireImdsv2OnLaunch'\n# Positive Test: Compliant tagged Graviton IMDSv2 launch\nassert eval_run_instances({'instanceType': 'c7g.xlarge', 'tags': {'CostCenter': 'saas', 'Env': 'prod'}, 'httpTokens': 'required'}) == 'ALLOW'\nprint('COMPUTE_SCP_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "အထက်ပါ Organizations SCP ကို Non-ML OU တွင် ချမှတ်ထားပါက (1) untagged `c7g.large`, (2) tagged `p5.48xlarge` GPU, နှင့် (3) `httpTokens: optional` (IMDSv1) launch requests ၃ ခုအတွက် မည်သည့် evaluation result ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "COMPUTE_SCP_HARDENED_OK",
+            "hintMy": "SCP သည် untagged `RunInstances`, GPU/metal (`p*`, `g*`, `*.metal`), နှင့် IMDSv1 (`httpTokens != required`) ၃ ခုလုံးကို Explicit Deny ပိတ်ဆို့ပြီး compliant tagged Graviton IMDSv2 request ကိုသာ `ALLOW` ပေးရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:COMPUTE_SCP_HARDENED_OK",
+          "failHintMy": "SCP သည် untagged `RunInstances`, GPU/metal (`p*`, `g*`, `*.metal`), နှင့် IMDSv1 (`httpTokens != required`) ၃ ခုလုံးကို Explicit Deny ပိတ်ဆို့ပြီး compliant tagged Graviton IMDSv2 request ကိုသာ `ALLOW` ပေးရမည်။",
+          "passTraceMy": "Gate pass — Mandatory CostCenter/Env tags, GPU/metal cryptojacking Explicit Deny, နှင့် IMDSv2 enforcement SCP negative/positive tests အားလုံး အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a13-compute-scp",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Compute FinOps နှင့် Security artifacts ၃ ခုလုံး (`commitment-plan.json`, `asg-mixed-spot.json`, `compute-scp-guardrails.json`) ကို Step 4 cross-verification နှင့် teardown အတွက် အသင့်ပြင်ထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a13_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute SCP Simulator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.13.1.4",
+        "titleMy": "Step 4: Cross-Artifact Compute FinOps Verification & Clean Sandbox Teardown",
+        "command": "python3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a13_build'\nfor fname in ('commitment-plan.json', 'asg-mixed-spot.json', 'compute-scp-guardrails.json'):\n    assert os.path.isfile(os.path.join(base, fname)), f'Missing {fname}'\ncp = json.load(open(os.path.join(base, 'commitment-plan.json')))\nasg = json.load(open(os.path.join(base, 'asg-mixed-spot.json')))\nscp = json.load(open(os.path.join(base, 'compute-scp-guardrails.json')))\nassert cp['commitment']['model'] == 'COMPUTE_SAVINGS_PLAN'\nassert asg['instancesDistribution']['spotAllocationStrategy'] == 'price-capacity-optimized'\nassert asg['launchTemplate']['httpTokens'] == 'required'\nassert len(scp['Statement']) >= 3 and all(s['Effect'] == 'Deny' for s in scp['Statement'])\nprint('A13_COMPUTE_FINOPS_BUILD_OK')\nPY\nrm -rf /var/tmp/lt_aws_a13_build && test ! -d /var/tmp/lt_aws_a13_build && echo 'SANDBOX_CLEAN_OK'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Build artifacts ၃ ခုလုံးကို cross-verify လုပ်ပြီး `/var/tmp/lt_aws_a13_build` ကို teardown လုပ်ပါက မည်သည့် confirmation tokens ၂ ခု ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A13_COMPUTE_FINOPS_BUILD_OK",
+            "hintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး ရှိနေပြီး invariants ကိုက်ညီကာ teardown ပြီးနောက် `/var/tmp/lt_aws_a13_build` မကျန်ရပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A13_COMPUTE_FINOPS_BUILD_OK",
+          "failHintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး ရှိနေပြီး invariants ကိုက်ညီကာ teardown ပြီးနောက် `/var/tmp/lt_aws_a13_build` မကျန်ရပါ။",
+          "passTraceMy": "Gate pass — A.13 Compute FinOps + Resilient Spot + SCP Guardrail build pipeline cross-verification နှင့် clean teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a13-build-verify",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_aws_a13_build` ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးဖြစ်၍ host filesystem တွင် ကျန်ရှိသော temp files မရှိတော့ပါ။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a13_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute FinOps Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.13.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1301: Production Spot Fleet Outage & Over-Provisioned Compute Bill Spike",
+    "scenarioMy": "Incident Ticket **INC-1301 (P1 Availability & FinOps Alert):** Peak traffic ချိန်တွင် AWS Spot capacity reclaim ဖြစ်သွားရာ production API tier တစ်ခုလုံး 4 မိနစ်ကြာ down သွားသည့်အပြင် staging/core compute bill လည်း 65% ပိုကုန်နေသည်။ `/var/tmp/lt_aws_a13_inc1/compute-incident.json` တွင် အမှား ၂ ပိုင်း တွေ့ရှိထားသည်—(Step 1 / Spot ASG Faults) ASG ကို 100% Spot (`onDemandBaseCapacity: 0`), single pool (`c5.2xlarge` တစ်မျိုးတည်း + 1 AZ), legacy `lowest-price` strategy, `capacityRebalance: false`, နှင့် Spot Hibernation အတွက် `rootEbsEncrypted: false` ဖြစ်နေသည်။ (Step 2 / Rightsizing & Commitment Faults) Legacy `c4.4xlarge` instances များတွင် CloudWatch Unified Agent မတပ်ထား၍ RAM metrics မရဘဲ 100% On-Demand ဖြင့် run နေသည်၊ EC2 + Fargate + Lambda အတွက် legacy `CONVERTIBLE_RI` ကို မှားရွေးထားပြီး Dev environments များကို 24/7 (`168 hrs/week`) ဖွင့်ထားသည်။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.13.2.1",
+        "titleMy": "Step 1: Fix Fragile 100% Single-Pool Spot ASG & Unencrypted Hibernation Root Volume",
+        "setup": "rm -rf /var/tmp/lt_aws_a13_inc1 && mkdir -p /var/tmp/lt_aws_a13_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a13_inc1/compute-incident.json\n{\n  \"spotAsg\": {\n    \"availabilityZones\": [\"us-east-1a\"],\n    \"instanceTypes\": [\"c5.2xlarge\"],\n    \"onDemandBaseCapacity\": 0,\n    \"spotAllocationStrategy\": \"lowest-price\",\n    \"capacityRebalance\": false,\n    \"rootEbsEncrypted\": false\n  },\n  \"rightsizingAndCommitment\": {\n    \"targetArch\": \"x86_64\",\n    \"targetInstanceFamily\": \"c4\",\n    \"cloudWatchMemoryAgentEnabled\": false,\n    \"commitmentModel\": \"CONVERTIBLE_RI\",\n    \"baselineCoveragePct\": 0,\n    \"devWeeklyHours\": 168\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a13_inc1/compute-incident.json'\nd = json.load(open(p))\nd['spotAsg'].update({\n    'availabilityZones': ['us-east-1a', 'us-east-1b', 'us-east-1c'],\n    'instanceTypes': ['c7g.xlarge', 'c6g.xlarge', 'm7g.xlarge', 'm6g.xlarge'],\n    'onDemandBaseCapacity': 2,\n    'spotAllocationStrategy': 'price-capacity-optimized',\n    'capacityRebalance': True,\n    'rootEbsEncrypted': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\ns = json.load(open('/var/tmp/lt_aws_a13_inc1/compute-incident.json'))['spotAsg']\nassert len(s['availabilityZones']) >= 3 and len(s['instanceTypes']) >= 4\nassert s['onDemandBaseCapacity'] >= 2\nassert s['spotAllocationStrategy'] == 'price-capacity-optimized'\nassert s['capacityRebalance'] is True and s['rootEbsEncrypted'] is True\nprint('INC1301_SPOT_ASG_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Single-pool `lowest-price` 100% Spot ASG တွင် capacity reclaim ဖြစ်လျှင် ဘာကြောင့် full outage ဖြစ်သွားသနည်း။ Spot Hibernation အလုပ်လုပ်ရန် root EBS volume တွင် မည်သည့် security attribute မဖြစ်မနေ လိုသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1301_SPOT_ASG_FIXED_OK",
+            "hintMy": "`availabilityZones >= 3`, `instanceTypes >= 4`, `onDemandBaseCapacity >= 2`, `spotAllocationStrategy: price-capacity-optimized`, `capacityRebalance: true`, နှင့် `rootEbsEncrypted: true` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1301_SPOT_ASG_FIXED_OK",
+          "failHintMy": "`availabilityZones >= 3`, `instanceTypes >= 4`, `onDemandBaseCapacity >= 2`, `spotAllocationStrategy: price-capacity-optimized`, `capacityRebalance: true`, နှင့် `rootEbsEncrypted: true` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1301 Step 1 Resilient Multi-AZ Mixed Instances Policy, `price-capacity-optimized`, Capacity Rebalancing, နှင့် encrypted root EBS ပြင်ဆင်ပြီး။"
+        },
+        "traceId": "trace.aws.a13-inc1301-spot",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a13_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Incident Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.13.2.2",
+        "titleMy": "Step 2: Remediate Legacy x86 Rightsizing, CloudWatch RAM Metrics, Compute Savings Plan & Dev Off-Hours Schedule",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a13_inc1/compute-incident.json'\nd = json.load(open(p))\nd['rightsizingAndCommitment'].update({\n    'targetArch': 'arm64',\n    'targetInstanceFamily': 'c7g',\n    'cloudWatchMemoryAgentEnabled': True,\n    'commitmentModel': 'COMPUTE_SAVINGS_PLAN',\n    'baselineCoveragePct': 75,\n    'devWeeklyHours': 50\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nr = json.load(open('/var/tmp/lt_aws_a13_inc1/compute-incident.json'))['rightsizingAndCommitment']\nassert r['targetArch'] == 'arm64' and r['targetInstanceFamily'] in ('c7g', 'm7g', 'r7g')\nassert r['cloudWatchMemoryAgentEnabled'] is True\nassert r['commitmentModel'] == 'COMPUTE_SAVINGS_PLAN'\nassert 65 <= r['baselineCoveragePct'] <= 85\nassert r['devWeeklyHours'] <= 60\nprint('INC1301_RIGHTSIZE_SP_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "EC2 + Fargate + Lambda အားလုံးကို လွှမ်းခြုံနိုင်ရန် legacy `CONVERTIBLE_RI` အစား မည်သည့် commitment model ကို ပြောင်းရမည်နည်း။ Compute Optimizer တွင် RAM visibility ရရန် ဘာဖွင့်ပေးရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1301_RIGHTSIZE_SP_FIXED_OK",
+            "hintMy": "Graviton `arm64` (`c7g`/`m7g`/`r7g`), `cloudWatchMemoryAgentEnabled: true`, `COMPUTE_SAVINGS_PLAN` (65%–85% coverage), နှင့် `devWeeklyHours <= 60` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1301_RIGHTSIZE_SP_FIXED_OK",
+          "failHintMy": "Graviton `arm64` (`c7g`/`m7g`/`r7g`), `cloudWatchMemoryAgentEnabled: true`, `COMPUTE_SAVINGS_PLAN` (65%–85% coverage), နှင့် `devWeeklyHours <= 60` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1301 Step 2 Graviton ARM64 migration, CloudWatch Agent RAM telemetry, Compute Savings Plan baseline, နှင့် Dev off-hours scheduling ပြင်ဆင်ပြီး။"
+        },
+        "traceId": "trace.aws.a13-inc1301-rightsize",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a13_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.13.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1302: Shadow GPU Cryptojacking Breach & BYOL / Hybrid Data Residency Audit Failure",
+    "scenarioMy": "Incident Ticket **INC-1302 (P1 Security FinOps & Enterprise Compliance Incident):** `/var/tmp/lt_aws_a13_inc2/governance-hybrid.json` တွင် အမှား ၂ ပိုင်း ဖြစ်ပွားနေသည်—(Step 1 / Security FinOps SCP Faults) Non-ML Dev OU တွင် untagged `p5.48xlarge` GPU instances များ cryptojacking အတွက် launch ဖြစ်သွားပြီး IMDSv1 (`httpTokens: optional`) ဖွင့်ထား၍ SSRF မှ instance role credentials ပေါက်ကြားခဲ့သည်၊ Cost Anomaly Detection လည်း ပိတ်ထားသည်။ (Step 2 / Licensing & Hybrid Edge Placement Faults) Per-socket/per-core BYOL SQL Server compliance အတွက် `DEDICATED_INSTANCE` ကို မှားရွေးထားသည်၊ strict on-premises data residency အတွက် distant `MULTI_AZ_REGION` ကို မှားရွေးထားသည်၊ 5G telco carrier edge inference အတွက် `CLOUDFRONT` ကို မှားရွေးထားပြီး Kafka multi-rack isolation အတွက် `CLUSTER_PLACEMENT_GROUP` ကို မှားရွေးထားသည်။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.13"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.13.3.1",
+        "titleMy": "Step 1 (Security Hardening): Enforce Mandatory Cost Tags, GPU/Metal SCP Deny, IMDSv2 & Cost Anomaly Alerts",
+        "setup": "rm -rf /var/tmp/lt_aws_a13_inc2 && mkdir -p /var/tmp/lt_aws_a13_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a13_inc2/governance-hybrid.json\n{\n  \"securityFinOps\": {\n    \"scpDenyUntaggedRunInstances\": false,\n    \"mandatoryTags\": [],\n    \"scpDenyGpuAndMetalInNonMlOu\": false,\n    \"accountDefaultHttpTokens\": \"optional\",\n    \"costAnomalyDetectionEnabled\": false\n  },\n  \"licensingAndHybrid\": {\n    \"byolPerCoreSqlTenancy\": \"DEDICATED_INSTANCE\",\n    \"strictOnPremDataResidency\": \"MULTI_AZ_REGION\",\n    \"fiveGTelcoCarrierEdge\": \"CLOUDFRONT\",\n    \"kafkaRackIsolationPlacement\": \"CLUSTER_PLACEMENT_GROUP\"\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a13_inc2/governance-hybrid.json'\nd = json.load(open(p))\nd['securityFinOps'].update({\n    'scpDenyUntaggedRunInstances': True,\n    'mandatoryTags': ['CostCenter', 'Env', 'Owner'],\n    'scpDenyGpuAndMetalInNonMlOu': True,\n    'accountDefaultHttpTokens': 'required',\n    'costAnomalyDetectionEnabled': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\ns = json.load(open('/var/tmp/lt_aws_a13_inc2/governance-hybrid.json'))['securityFinOps']\nassert s['scpDenyUntaggedRunInstances'] is True\nassert set(['CostCenter', 'Env']).issubset(set(s['mandatoryTags']))\nassert s['scpDenyGpuAndMetalInNonMlOu'] is True\nassert s['accountDefaultHttpTokens'] == 'required'\nassert s['costAnomalyDetectionEnabled'] is True\nprint('INC1302_SCP_IMDSV2_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Non-ML Dev OU တွင် shadow `p5.48xlarge` cryptojacking နှင့် SSRF credential theft ကို တစ်ပြိုင်တည်း ပိတ်ဆို့ရန် SCP နှင့် EC2 metadata default တွင် မည်သည့် controls များ ဖွင့်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1302_SCP_IMDSV2_FIXED_OK",
+            "hintMy": "`scpDenyUntaggedRunInstances: true`, `mandatoryTags` (`CostCenter`, `Env`), `scpDenyGpuAndMetalInNonMlOu: true`, `accountDefaultHttpTokens: required`, နှင့် `costAnomalyDetectionEnabled: true` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1302_SCP_IMDSV2_FIXED_OK",
+          "failHintMy": "`scpDenyUntaggedRunInstances: true`, `mandatoryTags` (`CostCenter`, `Env`), `scpDenyGpuAndMetalInNonMlOu: true`, `accountDefaultHttpTokens: required`, နှင့် `costAnomalyDetectionEnabled: true` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1302 Step 1 Mandatory Cost-Tag SCP, Non-ML GPU/metal Deny, account-wide IMDSv2 (`required`), နှင့် Cost Anomaly Detection အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a13-inc1302-scp",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a13_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Security Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.13.3.2",
+        "titleMy": "Step 2: Fix BYOL Dedicated Host, AWS Outposts Data Residency, Wavelength 5G Edge & Partition Placement Group",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a13_inc2/governance-hybrid.json'\nd = json.load(open(p))\nd['licensingAndHybrid'].update({\n    'byolPerCoreSqlTenancy': 'DEDICATED_HOST',\n    'strictOnPremDataResidency': 'AWS_OUTPOSTS',\n    'fiveGTelcoCarrierEdge': 'AWS_WAVELENGTH_ZONE',\n    'kafkaRackIsolationPlacement': 'PARTITION_PLACEMENT_GROUP'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nh = json.load(open('/var/tmp/lt_aws_a13_inc2/governance-hybrid.json'))['licensingAndHybrid']\nassert h['byolPerCoreSqlTenancy'] == 'DEDICATED_HOST'\nassert h['strictOnPremDataResidency'] == 'AWS_OUTPOSTS'\nassert h['fiveGTelcoCarrierEdge'] == 'AWS_WAVELENGTH_ZONE'\nassert h['kafkaRackIsolationPlacement'] == 'PARTITION_PLACEMENT_GROUP'\nprint('INC1302_HYBRID_BYOL_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Per-socket/per-core BYOL licensing အတွက် Dedicated Instance နှင့် Dedicated Host ဘာကွာသနည်း။ Strict on-prem data residency နှင့် 5G telco edge အတွက် မည်သည့် AWS hybrid options ကို ရွေးရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1302_HYBRID_BYOL_FIXED_OK",
+            "hintMy": "`DEDICATED_HOST`, `AWS_OUTPOSTS`, `AWS_WAVELENGTH_ZONE`, နှင့် `PARTITION_PLACEMENT_GROUP` ၄ ခုလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1302_HYBRID_BYOL_FIXED_OK",
+          "failHintMy": "`DEDICATED_HOST`, `AWS_OUTPOSTS`, `AWS_WAVELENGTH_ZONE`, နှင့် `PARTITION_PLACEMENT_GROUP` ၄ ခုလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1302 Step 2 Dedicated Host (BYOL), AWS Outposts (data residency), AWS Wavelength Zone (5G telco edge), နှင့် Partition Placement Group (Kafka rack isolation) remediation အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a13-inc1302-hybrid",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a13_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Architecture Verifier)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

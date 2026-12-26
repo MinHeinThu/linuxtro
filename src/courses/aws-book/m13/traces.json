@@ -1,0 +1,158 @@
+[
+  {
+    "id": "trace.aws.a13-commitment-graviton",
+    "command": "python3 validate /var/tmp/lt_aws_a13_build/commitment-plan.json",
+    "sectionRef": "A.13",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Here-doc ဖြင့် `/var/tmp/lt_aws_a13_build/commitment-plan.json` ကို ရေးသားပြီး Python Compute FinOps validator ကို ခေါ်ဆိုသည်။",
+        "whyMy": "Savings Plan မဝယ်မီ rightsizing, Graviton migration နှင့် baseline coverage target ကို declarative JSON အဖြစ် စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`cloudWatchMemoryAgentEnabled: true`, `targetArch: arm64` (`c7g.*`), `COMPUTE_SAVINGS_PLAN` (EC2/Fargate/Lambda, 65%–85% coverage), နှင့် `weeklyRunHours <= 60` ကို စစ်ဆေးသည်။",
+        "whyMy": "RAM telemetry မပါဘဲ blind rightsizing မဖြစ်စေရန်နှင့် valley baseline ကိုသာ commit လုပ်၍ over-commitment မဖြစ်စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Non-prod Instance Scheduler (`50/168 hrs`) မှ ~70.2% savings ကို တွက်ချက်၍ `COMPUTE_SP_GRAVITON_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Rightsize-first + Graviton + Compute Savings Plan + Off-Hours Scheduling ၄ ချက်ပေါင်း FinOps အကျိုးကျေးဇူးကို အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a13-asg-mixed-spot",
+    "command": "python3 validate /var/tmp/lt_aws_a13_build/asg-mixed-spot.json",
+    "sectionRef": "A.13",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "ASG Mixed Instances Policy spec JSON ကို `/var/tmp/lt_aws_a13_build/asg-mixed-spot.json` သို့ ရေး၍ validator run သည်။",
+        "whyMy": "Production Auto Scaling Group ပေါ် `update-auto-scaling-group` မချမီ Spot diversification နှင့် launch security invariants ကို စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Multi-AZ (`>= 3 AZs`), `>= 4` Graviton overrides (`>= 12` Spot capacity pools), `onDemandBaseCapacity >= 2`, `price-capacity-optimized`, `capacityRebalance: true`, IMDSv2 (`httpTokens: required`), နှင့် `rootEbsEncrypted: true` ကို စစ်ဆေးသည်။",
+        "whyMy": "Single-pool interruption outage နှင့် unencrypted Spot Hibernation/IMDSv1 SSRF အားနည်းချက်များကို တစ်ပြိုင်တည်း ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Total capacity pools (`12`) နှင့် resilience invariants pass ဖြစ်၍ `ASG_RESILIENT_SPOT_OK` ထုတ်ပေးသည်။",
+        "whyMy": "2-minute Spot interruption ကို zero downtime ဖြင့် ကျော်ဖြတ်နိုင်သော production-grade ASG design ဖြစ်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a13-compute-scp",
+    "command": "python3 validate /var/tmp/lt_aws_a13_build/compute-scp-guardrails.json",
+    "sectionRef": "A.13",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Organizations SCP policy JSON ကို `/var/tmp/lt_aws_a13_build/compute-scp-guardrails.json` သို့ ရေးပြီး negative/positive evaluator ကို run သည်။",
+        "whyMy": "Non-ML/Dev OU တွင် shadow compute, GPU cryptojacking, နှင့် IMDSv1 launches များကို preventive guardrails ဖြင့် တားဆီးနိုင်ကြောင်း စမ်းသပ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Statement ၃ ခု (`DenyUntaggedEc2Launch`, `DenyShadowGpuAndMetal`, `RequireImdsv2OnLaunch`) ၏ `Null`, `StringLike`, နှင့် `StringNotEquals` conditions များကို ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "IAM policy evaluation တွင် SCP Explicit Deny သည် member account Admin Allow ကိုပင် အမြဲ override လုပ်နိုင်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Untagged `c7g.large`, `p5.48xlarge` GPU, နှင့် `httpTokens: optional` ၃ ခုလုံး `DENY` ဖြစ်ပြီး compliant tagged Graviton IMDSv2 request သာ `ALLOW` ဖြစ်၍ `COMPUTE_SCP_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Security-by-Default FinOps guardrails သည် false-positive မရှိဘဲ unsafe paths အားလုံးကို တိကျစွာ ပိတ်ဆို့ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a13-build-verify",
+    "command": "python3 cross-verify && rm -rf /var/tmp/lt_aws_a13_build",
+    "sectionRef": "A.13",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a13_build` အတွင်းရှိ `commitment-plan.json`, `asg-mixed-spot.json`, နှင့် `compute-scp-guardrails.json` ၃ ဖိုင်လုံး တည်ရှိမှုကို စစ်ဆေးသည်။",
+        "whyMy": "Guided build steps ၁ မှ ၃ အထိ state carry-over ပြည့်စုံကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Compute Savings Plan, `price-capacity-optimized` Spot ASG, IMDSv2 `required`, နှင့် 3-rule Explicit Deny SCP invariants ကို cross-check လုပ်ပြီး `A13_COMPUTE_FINOPS_BUILD_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Cost optimization, Spot availability, နှင့် Security governance ၃ ခုလုံး ဟန်ချက်ညီညီ ပေါင်းစပ်ထားကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_aws_a13_build` ဖြင့် sandbox ကို ဖျက်၍ `SANDBOX_CLEAN_OK` အတည်ပြုသည်။",
+        "whyMy": "Isolated `/var/tmp/lt_*` temp files များ host ပေါ်တွင် မကျန်ရစ်စေရန် clean teardown ပြုလုပ်ခြင်းဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a13-inc1301-spot",
+    "command": "python3 verify /var/tmp/lt_aws_a13_inc1/compute-incident.json (spotAsg)",
+    "sectionRef": "A.13",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-1301 `spotAsg` config တွင် Multi-AZ (`>= 3`), diversified types (`>= 4`), `onDemandBaseCapacity >= 2`, `price-capacity-optimized`, `capacityRebalance: true`, နှင့် `rootEbsEncrypted: true` ဖြစ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "100% single-pool `lowest-price` Spot configuration ကြောင့် ဖြစ်ပွားသော production outage နှင့် unencrypted hibernation failure ကို အပြီးသတ် ဖြေရှင်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Resilient Spot invariants အားလုံး pass ဖြစ်၍ `INC1301_SPOT_ASG_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Spot capacity reclaim ဖြစ်လာသည့်တိုင် On-Demand base နှင့် diversified healthy pools က traffic ကို ဆက်လက်ထမ်းဆောင်နိုင်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a13-inc1301-rightsize",
+    "command": "python3 verify /var/tmp/lt_aws_a13_inc1/compute-incident.json (rightsizingAndCommitment)",
+    "sectionRef": "A.13",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Legacy `c4` x86 မှ Graviton `arm64` (`c7g`/`m7g`/`r7g`), CloudWatch Memory Agent `true`, `COMPUTE_SAVINGS_PLAN` (65%–85%), နှင့် `devWeeklyHours <= 60` သို့ ပြင်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Over-provisioned 24/7 legacy compute နှင့် rigid Convertible RI ကြောင့် ဖြစ်နေသော bill bloat ကို လျှော့ချရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Rightsizing နှင့် Commitment checks အားလုံး pass ဖြစ်၍ `INC1301_RIGHTSIZE_SP_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "EC2/Fargate/Lambda cross-service savings နှင့် off-hours scheduling ကို ဟန်ချက်ညီညီ ချမှတ်ပြီးကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a13-inc1302-scp",
+    "command": "python3 verify /var/tmp/lt_aws_a13_inc2/governance-hybrid.json (securityFinOps)",
+    "sectionRef": "A.13",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-1302 `securityFinOps` တွင် mandatory `CostCenter`/`Env` tag SCP, non-ML GPU/metal Deny SCP, account default `httpTokens: required`, နှင့် `costAnomalyDetectionEnabled: true` ကို စစ်ဆေးသည်။",
+        "whyMy": "Cryptojacking GPU abuse, shadow untagged instances, နှင့် IMDSv1 SSRF credential exfiltration လမ်းကြောင်း ၃ ခုလုံးကို ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Preventive + detective compute controls အားလုံး pass ဖြစ်၍ `INC1302_SCP_IMDSV2_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Account-level security baseline နှင့် FinOps spend guardrails များ အပြည့်အဝ အလုပ်လုပ်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a13-inc1302-hybrid",
+    "command": "python3 verify /var/tmp/lt_aws_a13_inc2/governance-hybrid.json (licensingAndHybrid)",
+    "sectionRef": "A.13",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Hybrid edge placement တွင် strict on-prem data residency အတွက် `AWS_OUTPOSTS`, 5G telco edge အတွက် `AWS_WAVELENGTH_ZONE`, နှင့် Kafka rack isolation အတွက် `PARTITION_PLACEMENT_GROUP` ကို စစ်ဆေးသည်။",
+        "whyMy": "Data residency, ultra-low-latency 5G carrier proximity, နှင့် distributed rack fault isolation တို့ကို မှန်ကန်သော AWS infrastructure ဖြင့် ချိတ်ဆက်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Per-socket/per-core BYOL SQL Server အတွက် `DEDICATED_HOST` ကို အတည်ပြုပြီး `INC1302_HYBRID_BYOL_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Dedicated Instance တွင် socket/core visibility မရှိသဖြင့် BYOL compliance ကို Dedicated Host ဖြင့်သာ ဖြေရှင်းနိုင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]

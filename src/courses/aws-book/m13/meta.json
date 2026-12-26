@@ -1,0 +1,43 @@
+{
+  "id": "aws-m13",
+  "code": "A.13",
+  "level": "Advanced",
+  "titleEn": "Designing Cost-Effective Compute Solutions",
+  "titleMy": "ကုန်ကျစရိတ်အသက်သာဆုံး AWS Compute ဗိသုကာ (EC2 Families, Graviton, Savings Plans, Resilient Spot, Compute Optimizer & Hybrid Edge)",
+  "summaryMy": "EC2 Instance Naming နှင့် vCPU vs **AWS Graviton (ARM64)** စွမ်းဆောင်ရည်၊ **Dedicated Hosts vs Dedicated Instances vs Bare Metal** နှင့် Placement Groups၊ **On-Demand Service Quotas**, **Compute Savings Plans** (legacy Convertible RIs အစား), **Resilient Spot Fleet / ASG Mixed Instances** (`price-capacity-optimized` + On-Demand Base + Capacity Rebalancing), **Compute Optimizer / Lambda Power Tuning**, နှင့် **AWS Outposts / Local Zones / Wavelength** hybrid compute များကို Mandatory Cost-Tag & GPU-Abuse **SCP Guardrails** ဖြင့် တည်ဆောက်နည်း။",
+  "deepDiveMy": [
+    "**EC2 Instance Anatomy, Graviton ARM64 & Tenancy (SAA-C03 Ch 13):** `<family><gen><features>.<size>` (ဥပမာ `c7gn.4xlarge`) တွင် generation အသစ်များသည် စွမ်းဆောင်ရည်ပိုမြင့်ပြီး ဈေးပိုသက်သာသည်။ x86 တွင် physical core 1 ခု = hyperthreaded vCPU 2 ခုဖြစ်သော်လည်း **AWS Graviton (ARM64)** တွင် `1 vCPU = 1 dedicated physical core` ဖြစ်၍ price-performance 40% အထိ သာလွန်သည်။ Per-socket/per-core BYOL licensing အတွက် **Dedicated Host** ကိုသုံးပြီး single-tenant isolation သာလိုလျှင် **Dedicated Instance**, direct non-hypervisor hardware လိုလျှင် **Bare Metal** (`.metal`) ကို ခွဲခြားရွေးချယ်ပါ။",
+    "**Savings Plans vs Reserved Instances & vCPU Service Quotas:** Steady-state compute အတွက် **Compute Savings Plans** (up to 66% off — EC2 family, size, OS, Region, **Fargate**, နှင့် **Lambda** အားလုံးကို အလိုအလျောက် လွှမ်းခြုံ) သည် legacy Convertible RIs ထက် operational overhead မရှိဘဲ ပိုမိုပြောင်းလွယ်ပြင်လွယ်ရှိသည်။ Specific family + Region lock ခံနိုင်လျှင် **EC2 Instance Savings Plans** (up to 72% off) ကို ရွေးပါ။ Zonal RI သို့မဟုတ် **On-Demand Capacity Reservation (ODCR)** မှသာ AZ capacity guarantee ပေးပြီး Regional RI သည် AZ/size flexibility သာ ပေးသည် (24/7 quota planning အတွက် vCPU-based Service Quotas ကို ကြိုစစ်ပါ)။",
+    "**Resilient Spot Architecture & Rightsizing Automation:** Spare capacity ဖြစ်သော **Spot Instances** (up to 90% off, 2-minute interruption warning) ကို single pool 100% မသုံးဘဲ **ASG Mixed Instances Policy** (`On-Demand Base >= 2` + diversified pools `>= 4` + `price-capacity-optimized` + `CapacityRebalance: true`) ဖြင့် ဒီဇိုင်းဆွဲပါ။ **AWS Compute Optimizer** (RAM metrics ရရန် CloudWatch Unified Agent တပ်ဆင်ရမည်), **Instance Scheduler** (Dev/Test off-hours stop = ~65–70% savings), **Lambda Power Tuning + ARM64**, နှင့် **EKS Karpenter / Fargate Spot** တို့ဖြင့် waste ကို ဆက်တိုက်ဖြတ်တောက်ပါ။",
+    "**Hybrid Edge Placement & Compute FinOps Security-by-Default:** Ultra-low-latency 5G telco အတွက် **AWS Wavelength Zones**, metro single-digit ms အတွက် **AWS Local Zones**, နှင့် strict on-prem data residency အတွက် **AWS Outposts** ကို ခွဲသုံးပါ။ Shadow compute နှင့် GPU cryptojacking (`p5`/`g6`) မဖြစ်စေရန် Organizations **SCP** ဖြင့် mandatory Cost Allocation Tags (`CostCenter`, `Env`), non-ML account GPU/metal Explicit Deny, mandatory **IMDSv2** (`ec2:MetadataHttpTokens=required`), နှင့် Spot Hibernation encrypted root EBS ကို မဖြစ်မနေ ပိတ်ဆို့ထိန်းချုပ်ပါ။"
+  ],
+  "commands": [
+    {
+      "cmd": "aws ec2 describe-instance-types --instance-types c7g.2xlarge c6i.2xlarge --query 'InstanceTypes[].{Type:InstanceType,Arch:ProcessorInfo.SupportedArchitectures,vCPU:VCpuInfo.DefaultVCpus,Cores:VCpuInfo.DefaultCores,Net:NetworkInfo.NetworkPerformance}' --output table",
+      "noteMy": "AWS Graviton ARM64 (`c7g`, 1 vCPU = 1 physical core) နှင့် x86 Intel (`c6i`, hyperthreaded 2 vCPUs/core) တို့၏ core count နှင့် network bandwidth ကို နှိုင်းယှဉ်စစ်ဆေးရန် (Architecture Design / Rightsizing)။"
+    },
+    {
+      "cmd": "aws service-quotas list-service-quotas --service-code ec2 --query \"Quotas[?contains(QuotaName, 'Running On-Demand Standard')].{Name:QuotaName,Code:QuotaCode,Value:Value}\" --output table",
+      "noteMy": "Traffic spike သို့မဟုတ် DR failover မတိုင်မီ account ၏ vCPU-based On-Demand EC2 Service Quota လုံလောက်မှု ရှိ/မရှိ စစ်ဆေးရန် (Pre-Launch / Capacity Audit)။"
+    },
+    {
+      "cmd": "aws ce get-savings-plans-purchase-recommendation --savings-plans-type COMPUTE_SP --term-in-years ONE_YEAR --payment-option NO_UPFRONT --lookback-period-in-days SIXTY_DAYS",
+      "noteMy": "နောက်ဆုံး 60 ရက် EC2/Fargate/Lambda usage အပေါ်အခြေခံ၍ 1-year Compute Savings Plan `$/hr` commitment ပမာဏနှင့် ခန့်မှန်းချွေတာငွေကို ထုတ်ယူရန် (Monthly FinOps Review)။"
+    },
+    {
+      "cmd": "aws autoscaling update-auto-scaling-group --auto-scaling-group-name prod-web-asg --capacity-rebalance --mixed-instances-policy file://mixed-policy.json",
+      "noteMy": "Production ASG တွင် On-Demand base capacity, diversified Spot pools (`price-capacity-optimized`) နှင့် proactive Capacity Rebalancing ကို ဖွင့်လှစ်ရန် (Daily Infrastructure Hardening)။"
+    },
+    {
+      "cmd": "aws compute-optimizer get-ec2-instance-recommendations --filters name=Finding,values=OVER_PROVISIONED --query 'instanceRecommendations[].{Instance:instanceArn,Current:currentInstanceType,Recommended:recommendationOptions[0].instanceType,SavingsPct:recommendationOptions[0].savingsOpportunity.savingsOpportunityPercentage}' --output table",
+      "noteMy": "CPU/RAM under-utilized ဖြစ်နေသော over-provisioned EC2 instances များနှင့် Graviton rightsizing အကြံပြုချက်များကို စစ်ထုတ်ရန် (Weekly FinOps Audit)။"
+    }
+  ],
+  "keyPointsMy": [
+    "EC2 instance ရွေးချယ်ရာတွင် generation အသစ်နှင့် **AWS Graviton ARM64** (`c7g`/`m7g`/`r7g`, `1 vCPU = 1 physical core`) ကို ဦးစားပေးပါ—x86 ထက် price-performance ~40% အထိ သာလွန်ပြီး ~20% ဈေးသက်သာသည်။",
+    "Steady-state workloads များအတွက် legacy Convertible RIs အစား **Compute Savings Plans** (EC2 + Fargate + Lambda cross-region flexibility, up to 66% off) ကို default ရွေးချယ်ပြီး AZ capacity guarantee လိုမှသာ Zonal RI သို့မဟုတ် **On-Demand Capacity Reservation (ODCR)** တွဲသုံးပါ။",
+    "Spot Instances (up to 90% off, 2-min interruption warning) ကို single pool 100% မသုံးဘဲ **ASG Mixed Instances Policy** (`On-Demand Base` + `>=4` diversified pools + `price-capacity-optimized` + `CapacityRebalance`) ဖြင့် resilient ဖြစ်အောင် တည်ဆောက်ပါ။",
+    "AWS Compute Optimizer (CloudWatch Unified Agent RAM metrics တွဲဖက်), Instance Scheduler (non-prod off-hours stop), Lambda Power Tuning + ARM64, နှင့် hybrid edge placement (**Outposts** for data residency, **Wavelength** for 5G telco, **Local Zones** for metro ms) ကို workload လိုအပ်ချက်အလိုက် ချိန်ညှိပါ။",
+    "Compute FinOps Security-by-Default: Organizations **SCP** ဖြင့် mandatory `CostCenter`/`Env` tags, non-ML account GPU/metal (`p*`/`g*`/`*.metal`) Explicit Deny, mandatory **IMDSv2** (`HttpTokens=required`), နှင့် Spot Hibernation encrypted root EBS တို့ကို အတင်းအကျပ် ကာကွယ်ထားပါ။"
+  ]
+}
