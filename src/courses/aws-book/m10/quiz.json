@@ -1,48 +1,182 @@
 [
   {
-    "id": "QA.4",
-    "type": "mcq",
+    "id": "QA.10.1",
+    "type": "output-interpret",
     "conceptIds": [
-      "aws.governance.cloudtrail"
+      "aws.db.multiaz-vs-replica",
+      "aws.db.security-iam-secrets"
     ],
     "sectionRef": "A.10",
-    "promptMy": "AWS Production Account တွင် Security Group rule တစ်ခုကို ဘယ် IAM user က ဘယ်အချိန် ဖျက်လိုက်သလဲ စုံစမ်းစစ်ဆေးရန် မည်သည့် AWS service ကို ကြည့်ရမည်နည်း။",
+    "promptMy": "Production PostgreSQL RDS instance တွင် reporting dashboard များကြောင့် CPU 95% တက်နေပြီး AZ outage ခံနိုင်ရည်နှင့် security ကို စစ်ဆေးရန် `aws rds describe-db-instances` run ရာ အောက်ပါ output ထွက်လာသည်။ အမှန်ကန်ဆုံး engineering ဆုံးဖြတ်ချက်မှာ အဘယ်နည်း—\n\n```text\nDBInstanceIdentifier: prod-core-pg | Engine: postgres | Class: db.r6i.large\nMultiAZ: false | ReadReplicaDBInstanceIdentifiers: []\nPubliclyAccessible: true | StorageEncrypted: true | CPUUtilization: 96% (85% SELECT)\n```",
     "options": [
-      "AWS CloudTrail (API audit logs)",
-      "Amazon S3 Glacier",
-      "AWS Auto Scaling",
-      "Amazon Route 53"
+      "Multi-AZ ဖွင့်လိုက်ရုံဖြင့် standby instance က 85% SELECT reporting traffic ကို ခွဲယူဖတ်ပေးပြီး CPU ချက်ချင်းကျသွားမည်",
+      "HA (automatic failover) အတွက် **Multi-AZ** ကို ဖွင့်ပြီး 85% SELECT reporting load ကို ခွဲထုတ်ရန် **Read Replica** (asynchronous) ထပ်ထည့်ကာ `PubliclyAccessible` ကို `false` (private DB subnet) သို့ ပိတ်ရမည်",
+      "Read Replica တစ်ခု ဖန်တီးလိုက်လျှင် synchronous replication + automatic failover ရသွား၍ Multi-AZ ဖွင့်ရန် မလိုတော့ပါ",
+      "Instance ကို Burstable `db.t4g.medium` သို့ ပြောင်းလိုက်ပါက sustained 96% CPU reporting workload ကို ပိုမြန်စွာ ကိုင်တွယ်နိုင်မည်"
     ],
-    "answer": "AWS CloudTrail (API audit logs)",
-    "explainMy": "CloudTrail သည် AWS account အတွင်း API call တိုင်း (who, what, when, source IP) ကို မှတ်တမ်းတင်ပေးသည်။",
+    "answer": "HA (automatic failover) အတွက် **Multi-AZ** ကို ဖွင့်ပြီး 85% SELECT reporting load ကို ခွဲထုတ်ရန် **Read Replica** (asynchronous) ထပ်ထည့်ကာ `PubliclyAccessible` ကို `false` (private DB subnet) သို့ ပိတ်ရမည်",
+    "explainMy": "Standard RDS **Multi-AZ DB Instance** သည် synchronous replication ဖြင့် HA automatic failover ပေးသော်လည်း passive standby ကို read query မပေးနိုင်ပါ။ 85% SELECT load ကို ခွဲထုတ်ရန် asynchronous **Read Replica** လိုအပ်ပြီး production DB တွင် `PubliclyAccessible: true` ကို ချက်ချင်းပိတ်၍ private subnet ထဲ ထားရမည်။",
     "distractorWhyMy": {
-      "Amazon S3 Glacier": "Cold archive object storage ဖြစ်သည်။",
-      "AWS Auto Scaling": "Compute capacity scaling service ဖြစ်သည်။",
-      "Amazon Route 53": "Managed DNS service ဖြစ်သည်။"
+      "Multi-AZ ဖွင့်လိုက်ရုံဖြင့် standby instance က 85% SELECT reporting traffic ကို ခွဲယူဖတ်ပေးပြီး CPU ချက်ချင်းကျသွားမည်": "Standard RDS Multi-AZ standby သည် passive HA failover အတွက်သာဖြစ်ပြီး read traffic ကို လက်မခံပါ။",
+      "Read Replica တစ်ခု ဖန်တီးလိုက်လျှင် synchronous replication + automatic failover ရသွား၍ Multi-AZ ဖွင့်ရန် မလိုတော့ပါ": "RDS Read Replica သည် **asynchronous** ဖြစ်ပြီး automatic failover မလုပ်ပေးပါ (manual promotion သာ လုပ်ရသည်)။",
+      "Instance ကို Burstable `db.t4g.medium` သို့ ပြောင်းလိုက်ပါက sustained 96% CPU reporting workload ကို ပိုမြန်စွာ ကိုင်တွယ်နိုင်မည်": "Burstable `t4g` သည် CPU credit ကုန်လျှင် throttled ဖြစ်မည်ဖြစ်၍ sustained high-CPU production DB အတွက် ပိုဆိုးသွားမည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.10.2",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "aws.db.security-iam-secrets",
+      "aws.security.kms-envelope"
+    ],
+    "sectionRef": "A.10",
+    "promptMy": "Engineer တစ်ဦးသည် existing unencrypted production MySQL RDS instance ကို harden လုပ်ရန် အောက်ပါ CLI commands နှင့် security settings များကို စီစဉ်ထားသည်။ အဓိက security & AWS mechanics bugs များကို ရှာဖွေပါ—\n\n```bash\n# Attempt 1: turn on encryption in-place on existing unencrypted RDS\naws rds modify-db-instance --db-instance-identifier prod-mysql --storage-encrypted --apply-immediately\n# Security config:\n# PubliclyAccessible=true, SG Inbound: 0.0.0.0/0:3306, DB_PASS in container ENV, require_secure_transport=OFF\n```",
+    "options": [
+      "`--apply-immediately` flag ကို ဖြုတ်လိုက်လျှင် existing unencrypted RDS ကို in-place encrypt လုပ်ပေးသွားမည်",
+      "MySQL port `3306` ကို NACL တွင်သာ ပိတ်ထားလျှင် `PubliclyAccessible=true` နှင့် `0.0.0.0/0` SG ထားခြင်းက လုံးဝလုံခြုံသည်",
+      "Existing unencrypted RDS ကို `modify-db-instance` ဖြင့် in-place direct encrypt မလုပ်နိုင်ပါ (**snapshot → KMS encrypted copy → restore** လုပ်ရမည်); ထို့အပြင် `PubliclyAccessible=false`, SG-to-SG chaining, `require_secure_transport=ON` (TLS), နှင့် static `DB_PASS` အစား IAM DB Auth / Secrets Manager rotation သုံးရမည်",
+      "RDS MySQL သည် TLS encryption နှင့် IAM Database Authentication ကို မထောက်ပံ့ဘဲ EC2 self-managed MySQL တွင်သာ ရရှိသည်"
+    ],
+    "answer": "Existing unencrypted RDS ကို `modify-db-instance` ဖြင့် in-place direct encrypt မလုပ်နိုင်ပါ (**snapshot → KMS encrypted copy → restore** လုပ်ရမည်); ထို့အပြင် `PubliclyAccessible=false`, SG-to-SG chaining, `require_secure_transport=ON` (TLS), နှင့် static `DB_PASS` အစား IAM DB Auth / Secrets Manager rotation သုံးရမည်",
+    "explainMy": "AWS RDS တွင် unencrypted instance ကို in-place direct encrypt မလုပ်နိုင်၍ manual snapshot ယူ → KMS key ဖြင့် encrypted copy ကူး → encrypted snapshot မှ DB instance အသစ် restore လုပ်ရသည်။ Security-by-Default အရ private subnet (`--no-publicly-accessible`), SG-to-SG chaining, forced TLS (`require_secure_transport=ON`), နှင့် IAM DB Auth / Secrets Manager rotation မဖြစ်မနေ လိုအပ်သည်။",
+    "distractorWhyMy": {
+      "`--apply-immediately` flag ကို ဖြုတ်လိုက်လျှင် existing unencrypted RDS ကို in-place encrypt လုပ်ပေးသွားမည်": "Maintenance window စောင့်သော်လည်း existing unencrypted RDS storage ကို in-place encrypt လုပ်၍ မရပါ။",
+      "MySQL port `3306` ကို NACL တွင်သာ ပိတ်ထားလျှင် `PubliclyAccessible=true` နှင့် `0.0.0.0/0` SG ထားခြင်းက လုံးဝလုံခြုံသည်": "Public IP နှင့် `0.0.0.0/0` SG သည် Defense in Depth ကို ချိုးဖောက်ပြီး NACL rule တစ်ချက်မှားရုံဖြင့် DB တစ်ခုလုံး internet ပေါ် ပေါက်သွားမည်။",
+      "RDS MySQL သည် TLS encryption နှင့် IAM Database Authentication ကို မထောက်ပံ့ဘဲ EC2 self-managed MySQL တွင်သာ ရရှိသည်": "Amazon RDS MySQL/PostgreSQL နှင့် Aurora တို့သည် TLS/SSL နှင့် IAM Database Authentication နှစ်မျိုးလုံးကို native ထောက်ပံ့သည်။"
     },
     "difficulty": "core"
   },
   {
-    "id": "QA.8",
-    "type": "mcq",
+    "id": "QA.10.3",
+    "type": "command-fill",
     "conceptIds": [
-      "aws.finops.spot-instances"
+      "aws.db.security-iam-secrets"
     ],
     "sectionRef": "A.10",
-    "promptMy": "Fault-tolerant stateless batch processing jobs များကို AWS EC2 cost အသက်သာဆုံး (90% အထိ လျှော့စျေး) ဖြင့် run ရန် မည်သည့် pricing model ကို ရွေးသင့်သနည်း။",
-    "options": [
-      "Spot Instances (2-minute interruption notice ကို handle လုပ်နိုင်သော workloads များအတွက်)",
-      "Dedicated Hosts",
-      "On-Demand Instances only",
-      "NAT Gateway"
+    "promptMy": "Hardcoded static DB password မသုံးဘဲ IAM Role credentials ဖြင့် **15 မိနစ်သာ သက်တမ်းရှိသော SigV4-signed temporary authentication token** ကို ထုတ်ယူရန် အောက်ပါ AWS CLI subcommand ကို ဖြည့်စွက်ပါ—\n\n```bash\naws rds ________ --hostname prod-orders-pg.c9akciq32.ap-southeast-1.rds.amazonaws.com --port 5432 --region ap-southeast-1 --username app_iam_user\n```",
+    "answer": "generate-db-auth-token",
+    "acceptedPatterns": [
+      "^generate-db-auth-token$",
+      "^aws\\s+rds\\s+generate-db-auth-token$"
     ],
-    "answer": "Spot Instances (2-minute interruption notice ကို handle လုပ်နိုင်သော workloads များအတွက်)",
-    "explainMy": "Spot Instances သည် unused AWS capacity ကို up to 90% discount ဖြင့် ပေးပြီး interruption-tolerant batch/stateless workloads များအတွက် အသင့်တော်ဆုံးဖြစ်သည်။",
+    "explainMy": "`aws rds generate-db-auth-token` သည် AWS STS IAM credentials ဖြင့် 15-minute temporary DB auth token ထုတ်ပေးပြီး TLS connection မှတစ်ဆင့် RDS/Aurora သို့ passwordless authenticate လုပ်နိုင်စေသည်။",
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.10.4",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.db.aurora-storage-global"
+    ],
+    "sectionRef": "A.10",
+    "promptMy": "Amazon Aurora cluster တစ်ခုသည် Availability Zones 3 ခုအတွင်း data copies 6 ခု (AZ တစ်ခုလျှင် 2 ခု) သိမ်းဆည်းထားသည်။ အကယ်၍ **AZ-a တစ်ခုလုံး (2 copies) ပြတ်တောက်သွားပြီး တစ်ချိန်တည်းတွင် AZ-b ရှိ storage node 1 ခုပါ ထပ်ပျက်သွားပါက** (စုစုပေါင်း 3 copies ပျက်ပြီး 3 copies ကျန်) Aurora cluster ၏ read နှင့် write availability မည်သို့ ဖြစ်မည်နည်း။",
+    "options": [
+      "Read နှင့် Write နှစ်မျိုးလုံး လုံးဝရပ်တန့်သွားပြီး S3 မှ manual restore လုပ်မှ ပြန်တက်မည်",
+      "Write operations ဆက်လက်အလုပ်လုပ်နိုင်သော်လည်း Read operations ရပ်တန့်သွားမည်",
+      "Read နှင့် Write နှစ်မျိုးလုံး ဘာမျှမထိခိုက်ဘဲ 100% ပုံမှန် ဆက်လက်အလုပ်လုပ်နေမည်",
+      "**Read operations (Read Quorum = 3/6) ဆက်လက်အလုပ်လုပ်နိုင်သော်လည်း Write operations (Write Quorum = 4/6 မပြည့်တော့၍) ခေတ္တရပ်တန့်မည်** — self-healing က 4th copy ပြန်တည်ဆောက်ပြီးသည်နှင့် writes ပြန်စမည်"
+    ],
+    "answer": "**Read operations (Read Quorum = 3/6) ဆက်လက်အလုပ်လုပ်နိုင်သော်လည်း Write operations (Write Quorum = 4/6 မပြည့်တော့၍) ခေတ္တရပ်တန့်မည်** — self-healing က 4th copy ပြန်တည်ဆောက်ပြီးသည်နှင့် writes ပြန်စမည်",
+    "explainMy": "Amazon Aurora cluster volume သည် 6 copies across 3 AZs တွင် **Write Quorum = 4/6** (2 copies အထိ ပျက်ခံနိုင် — AZ တစ်ခုလုံး ပျက်လျှင်ပင် write မရပ်) နှင့် **Read Quorum = 3/6** (3 copies အထိ ပျက်ခံနိုင်) ဖြစ်သည်။ 3 copies ပျက်သွားချိန်တွင် 3/6 ကျန်နေသေး၍ reads ဆက်ရသော်လည်း 4/6 မပြည့်သဖြင့် writes ခေတ္တရပ်မည်။",
     "distractorWhyMy": {
-      "Dedicated Hosts": "Compliance/licensing အတွက် physical server ငှားခြင်းဖြစ်၍ ဈေးအကြီးဆုံးဖြစ်သည်။",
-      "On-Demand Instances only": "Discount မပါသော standard price ဖြစ်သည်။",
-      "NAT Gateway": "Networking service ဖြစ်ပြီး compute pricing model မဟုတ်ပါ။"
+      "Read နှင့် Write နှစ်မျိုးလုံး လုံးဝရပ်တန့်သွားပြီး S3 မှ manual restore လုပ်မှ ပြန်တက်မည်": "3/6 copies ကျန်နေသေး၍ Read Quorum ပြည့်ပြီး Aurora storage layer က peer-to-peer self-healing ပြုလုပ်ပေးသည်။",
+      "Write operations ဆက်လက်အလုပ်လုပ်နိုင်သော်လည်း Read operations ရပ်တန့်သွားမည်": "Write Quorum (4/6) က Read Quorum (3/6) ထက် ပိုများသောကြောင့် ပြောင်းပြန်ဖြစ်နေသည်။",
+      "Read နှင့် Write နှစ်မျိုးလုံး ဘာမျှမထိခိုက်ဘဲ 100% ပုံမှန် ဆက်လက်အလုပ်လုပ်နေမည်": "Write operations သည် အများဆုံး 2 copies (AZ 1 ခု) ပျက်စီးမှုကိုသာ ခံနိုင်ပြီး 3 copies ပျက်လျှင် 4/6 quorum မပြည့်တော့ပါ။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.10.5",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.db.dynamodb-keys-dax"
+    ],
+    "sectionRef": "A.10",
+    "promptMy": "Amazon DynamoDB table တစ်ခုတွင် average item size **10 KB** ရှိပြီး တစ်စက္ကန့်လျှင် **Strongly Consistent Read 10 ကြိမ်** ဖတ်ရန် လိုအပ်သည်။ လိုအပ်သော Read Capacity Units (RCUs) အရေအတွက် နှင့် ထို strongly consistent read များကို **DAX** ဖြင့် cache လုပ်သင့်/မသင့် အမှန်ကန်ဆုံး ရွေးချယ်ပါ။",
+    "options": [
+      "**30 RCUs** (`ceil(10 KB / 4 KB) = 3 RCUs × 10 = 30`) လိုအပ်ပြီး **DAX ကို မသုံးသင့်ပါ** (DAX သည် `ConsistentRead=true` ကို cache မလုပ်ဘဲ DynamoDB ဆီ တိုက်ရိုက် pass-through ပို့သောကြောင့်)",
+      "**15 RCUs** လိုအပ်ပြီး DAX ထည့်လိုက်ပါက strongly consistent reads များကို microsecond ဖြင့် cache မှ တိုက်ရိုက်ပြန်ပေးမည်",
+      "**100 RCUs** (`10 KB / 1 KB × 10`) လိုအပ်ပြီး DAX သည် write-heavy workloads အတွက်သာ ဒီဇိုင်းဆွဲထားသည်",
+      "**10 RCUs** (item 1 ခုလျှင် size မရွေး 1 RCU) လိုအပ်ပြီး DAX ထည့်လျှင် RCU 0 ဖြစ်သွားမည်"
+    ],
+    "answer": "**30 RCUs** (`ceil(10 KB / 4 KB) = 3 RCUs × 10 = 30`) လိုအပ်ပြီး **DAX ကို မသုံးသင့်ပါ** (DAX သည် `ConsistentRead=true` ကို cache မလုပ်ဘဲ DynamoDB ဆီ တိုက်ရိုက် pass-through ပို့သောကြောင့်)",
+    "explainMy": "DynamoDB တွင် **1 RCU = 4 KB** (strongly consistent read) ဖြစ်ပြီး 4 KB multiples အဖြစ် အပေါ်တင် (ceiling) တွက်ရသည်။ 10 KB item 1 ခုအတွက် `ceil(10/4) = 3 RCUs` ဖြစ်၍ 10 reads/sec = **30 RCUs** လိုသည်။ ထို့အပြင် **DAX** သည် eventually consistent read-heavy workloads အတွက်သာဖြစ်ပြီး `ConsistentRead=true` requests များကို cache မလုပ်ဘဲ DynamoDB ဆီ pass-through ပို့သည်။",
+    "distractorWhyMy": {
+      "**15 RCUs** လိုအပ်ပြီး DAX ထည့်လိုက်ပါက strongly consistent reads များကို microsecond ဖြင့် cache မှ တိုက်ရိုက်ပြန်ပေးမည်": "15 RCUs သည် Eventually Consistent Read အတွက်သာဖြစ်ပြီး DAX သည် strongly consistent read ကို cache မလုပ်ပါ။",
+      "**100 RCUs** (`10 KB / 1 KB × 10`) လိုအပ်ပြီး DAX သည် write-heavy workloads အတွက်သာ ဒီဇိုင်းဆွဲထားသည်": "1 KB unit သည် WCU (Write) အတွက်ဖြစ်ပြီး RCU သည် 4 KB unit ဖြစ်သည်; DAX သည် read-heavy workloads အတွက်သာ ဖြစ်သည်။",
+      "**10 RCUs** (item 1 ခုလျှင် size မရွေး 1 RCU) လိုအပ်ပြီး DAX ထည့်လျှင် RCU 0 ဖြစ်သွားမည်": "RCU သည် 4 KB block အလိုက် တက်ပြီး strong reads ကို DAX က pass-through လုပ်၍ RCU 0 မဖြစ်ပါ။"
     },
     "difficulty": "core"
+  },
+  {
+    "id": "QA.10.6",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.db.dynamodb-keys-dax"
+    ],
+    "sectionRef": "A.10",
+    "promptMy": "Production တွင် ၁ နှစ်ကြာ run နေပြီးသား DynamoDB `Orders` table (Primary Key: `customer_id` + `order_date`) ပေါ်တွင် အသစ်လိုအပ်လာသော **merchant dashboard query** (`merchant_id` ဖြင့် ရှာဖွေခြင်း — Partition Key မတူ) ကို table ပြန်မဖျက်ဘဲ ထည့်သွင်းလိုသည်။ မည်သည့် DynamoDB feature ကို ရွေးချယ်ရမည်နည်း။",
+    "options": [
+      "Existing table ပေါ်တွင် Local Secondary Index (LSI) အသစ်တစ်ခု ထပ်ထည့်ခြင်း",
+      "Table တစ်ခုလုံးကို `Scan` API ဖြင့် စက္ကန့်တိုင်း ဖတ်ပြီး filter expression သုံးခြင်း",
+      "Existing table ပေါ်တွင် `merchant_id` ကို Partition Key ထားသော **Global Secondary Index (GSI)** အသစ်တစ်ခု ဖန်တီးခြင်း",
+      "ElastiCache for Memcached ကို DynamoDB primary key index အဖြစ် ချိတ်ဆက်ခြင်း"
+    ],
+    "answer": "Existing table ပေါ်တွင် `merchant_id` ကို Partition Key ထားသော **Global Secondary Index (GSI)** အသစ်တစ်ခု ဖန်တီးခြင်း",
+    "explainMy": "**GSI** သည် မူရင်း table နှင့် မတူသော Partition Key (`merchant_id`) ကို သတ်မှတ်နိုင်ပြီး **existing production table ပေါ်တွင် အချိန်မရွေး online ဖန်တီး/ဖျက်သိမ်းနိုင်သည်**။ **LSI** သည် table စဖန်တီးချိန်တွင်သာ သတ်မှတ်နိုင်ပြီး base table နှင့် တူညီသော Partition Key ကိုသာ သုံးရသည်။",
+    "distractorWhyMy": {
+      "Existing table ပေါ်တွင် Local Secondary Index (LSI) အသစ်တစ်ခု ထပ်ထည့်ခြင်း": "LSI ကို table ဖန်တီးပြီးနောက် ထပ်ထည့်၍ မရသလို Partition Key အသစ် (`merchant_id`) လည်း မသုံးနိုင်ပါ။",
+      "Table တစ်ခုလုံးကို `Scan` API ဖြင့် စက္ကန့်တိုင်း ဖတ်ပြီး filter expression သုံးခြင်း": "Full-table `Scan` သည် item အားလုံး၏ RCU ကို ကုန်ခန်းစေပြီး latency နှင့် cost ကို အဆမတန် မြင့်တက်စေသည်။",
+      "ElastiCache for Memcached ကို DynamoDB primary key index အဖြစ် ချိတ်ဆက်ခြင်း": "Memcached သည် volatile cache သာဖြစ်ပြီး DynamoDB table index replication မပေးပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.10.7",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.db.elasticache-valkey-redshift"
+    ],
+    "sectionRef": "A.10",
+    "promptMy": "Real-time multiplayer mobile game တစ်ခုသည် sub-millisecond **global gaming leaderboards (Sorted Sets)**, node failure ဖြစ်လျှင် **Multi-AZ automatic failover**, snapshot persistence, နှင့် **TLS + RBAC authentication** လိုအပ်နေသည်။ အသင့်တော်ဆုံးနှင့် 2026 cost-effective အဖြစ်ဆုံး AWS caching engine မှာ အဘယ်နည်း။",
+    "options": [
+      "Amazon ElastiCache for Memcached (40-node cluster)",
+      "**Amazon ElastiCache for Valkey** (သို့မဟုတ် Redis OSS) Multi-AZ Replication Group + TLS/RBAC",
+      "Amazon RDS MySQL Single-AZ with `gp2` volume",
+      "Amazon Redshift `RA3` Data Warehouse"
+    ],
+    "answer": "**Amazon ElastiCache for Valkey** (သို့မဟုတ် Redis OSS) Multi-AZ Replication Group + TLS/RBAC",
+    "explainMy": "**ElastiCache for Valkey** (open-source Linux Foundation fork of Redis 7.2, Redis ထက် 20–30% စျေးသက်သာ) နှင့် **Redis OSS** တို့သည် native **Sorted Sets** (leaderboards), Multi-AZ automatic failover, RDB/AOF persistence, TLS in-transit, နှင့် RBAC user groups ကို အပြည့်အဝ ထောက်ပံ့သည်။",
+    "distractorWhyMy": {
+      "Amazon ElastiCache for Memcached (40-node cluster)": "Memcached သည် pure volatile key-value cache ဖြစ်၍ Sorted Sets, persistence, နှင့် Multi-AZ automatic failover မပံ့ပိုးပါ။",
+      "Amazon RDS MySQL Single-AZ with `gp2` volume": "Disk-backed SQL DB သည် sub-millisecond in-memory leaderboard scaling အတွက် မသင့်တော်ဘဲ Single-AZ သည် failover မရှိပါ။",
+      "Amazon Redshift `RA3` Data Warehouse": "Redshift သည် petabyte OLAP batch analytics အတွက်ဖြစ်ပြီး sub-ms real-time gaming leaderboard မဟုတ်ပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.10.8",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.db.aurora-storage-global",
+      "aws.db.elasticache-valkey-redshift"
+    ],
+    "sectionRef": "A.10",
+    "promptMy": "Platform engineering အဖွဲ့တွင် အောက်ပါ production bottlenecks ၂ ခု တစ်ပြိုင်နက် ဖြစ်ပွားနေသည်—\n\n```text\nIncident A: 1,500 concurrent AWS Lambda invocations hitting Aurora PostgreSQL ->\n            FATAL: remaining connection slots are reserved / 65s failover spike\nIncident B: BI team needs ad-hoc SQL JOINs across 180 TB historical Parquet files in Amazon S3\n            without copying/loading data into warehouse local disk\n```\n\nIncident A နှင့် Incident B နှစ်ခုလုံးအတွက် အသင့်တော်ဆုံး AWS solutions အတွဲမှာ အဘယ်နည်း။",
+    "options": [
+      "Incident A: Aurora Read Replicas 50 လုံးထည့်ခြင်း · Incident B: DynamoDB Global Tables သုံးခြင်း",
+      "Incident A: ElastiCache for Memcached ဖြင့် SQL connections pooling လုပ်ခြင်း · Incident B: RDS PostgreSQL 180 TB EBS volume ချဲ့ခြင်း",
+      "Incident A: Lambda timeout ကို 15 မိနစ်တိုးခြင်း · Incident B: Legacy Redshift `DS2` cluster ထဲ 180 TB လုံး COPY command ဖြင့် load လုပ်ခြင်း",
+      "Incident A: **Amazon RDS Proxy** (connection pooling + 66% faster failover) · Incident B: **Amazon Redshift Spectrum** (S3 Parquet data lake ပေါ် တိုက်ရိုက် serverless SQL query)"
+    ],
+    "answer": "Incident A: **Amazon RDS Proxy** (connection pooling + 66% faster failover) · Incident B: **Amazon Redshift Spectrum** (S3 Parquet data lake ပေါ် တိုက်ရိုက် serverless SQL query)",
+    "explainMy": "**Amazon RDS Proxy** သည် Lambda functions ထောင်ချီ၏ connections များကို multiplex/pool လုပ်ပေး၍ `max_connections` exhaustion ကို ကာကွယ်ပြီး failover ကို 66% အထိ မြန်စေသည်။ **Amazon Redshift Spectrum** သည် S3 data lake ထဲရှိ exabytes ပမာဏ Parquet ဖိုင်များကို Redshift disk ထဲ load စရာမလိုဘဲ standard SQL ဖြင့် တိုက်ရိုက် join/query ဖတ်နိုင်သည်။",
+    "distractorWhyMy": {
+      "Incident A: Aurora Read Replicas 50 လုံးထည့်ခြင်း · Incident B: DynamoDB Global Tables သုံးခြင်း": "Aurora သည် max 15 replicas သာ ရပြီး Lambda connection storm ကို မဖြေရှင်းနိုင်; DynamoDB သည် OLTP key-value ဖြစ်၍ 180 TB S3 Parquet SQL JOINs အတွက် မဟုတ်ပါ။",
+      "Incident A: ElastiCache for Memcached ဖြင့် SQL connections pooling လုပ်ခြင်း · Incident B: RDS PostgreSQL 180 TB EBS volume ချဲ့ခြင်း": "Memcached သည် TCP SQL connection pooler မဟုတ်ဘဲ RDS PostgreSQL max storage မှာ 64 TiB သာ ဖြစ်သည်။",
+      "Incident A: Lambda timeout ကို 15 မိနစ်တိုးခြင်း · Incident B: Legacy Redshift `DS2` cluster ထဲ 180 TB လုံး COPY command ဖြင့် load လုပ်ခြင်း": "Lambda timeout တိုးခြင်းက DB connection exhaustion ကို ပိုဆိုးစေပြီး requirement က S3 မှ data load မလုပ်ဘဲ တိုက်ရိုက် SQL ဖတ်ရန် ဖြစ်သည်။"
+    },
+    "difficulty": "deep"
   }
 ]

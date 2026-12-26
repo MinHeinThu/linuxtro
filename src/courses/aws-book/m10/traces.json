@@ -1,1 +1,85 @@
-[]
+[
+  {
+    "id": "trace.aws.a10-aurora-quorum",
+    "command": "python3 validate /var/tmp/lt_aws_a10_build/aurora-rds-arch.json",
+    "sectionRef": "A.10",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Here-doc ဖြင့် `/var/tmp/lt_aws_a10_build/aurora-rds-arch.json` ကို ဖန်တီးပြီး Aurora quorum နှင့် RDS Proxy validator script ကို run သည်။",
+        "whyMy": "Production Aurora cluster deploy မလုပ်မီ 6-copy/3-AZ storage resilience နှင့် failover config ကို အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "AZ တစ်ခုလုံး (2 storage copies) ပြတ်တောက်သည့် simulation တွင် ကျန် 4 copies က Write Quorum (4/6) နှင့် Read Quorum (3/6) နှစ်ခုလုံးကို ဆက်လက်ထိန်းထားနိုင်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Single-AZ failure ဖြစ်ချိန်တွင် Aurora write availability လုံးဝမရပ်တန့်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "RDS Proxy TLS + IAM auth, client DNS TTL (<30s), နှင့် Aurora Global Database (RPO <= 1s) ကို စစ်ဆေးပြီး `AURORA_QUORUM_PROXY_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Serverless connection storm နှင့် failover ပြီးနောက် stale DNS caching outage ကို ကြိုတင်ကာကွယ်ရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a10-dynamodb-design",
+    "command": "python3 validate /var/tmp/lt_aws_a10_build/dynamodb-design.json",
+    "sectionRef": "A.10",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "DynamoDB table schema, GSI, capacity unit calculations နှင့် DAX routing policy JSON ကို Python validator ဖြင့် စစ်ဆေးသည်။",
+        "whyMy": "Hot-partition throttling နှင့် index/DAX architecture အမှားများကို production မတင်မီ ဖမ်းယူရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "High-cardinality Partition Key (`user_id`), GSI (different PK, eventual), 10 KB strong/eventual RCU (3 / 1.5), 2.5 KB WCU (3), နှင့် DAX strong-read bypass rule ကို တွက်ချက်စစ်ဆေးသည်။",
+        "whyMy": "DynamoDB 4 KB RCU / 1 KB WCU math နှင့် DAX consistency limitation ကို တိကျစွာ လိုက်နာစေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "PITR (35-day restore) နှင့် SSE-KMS encryption ဖွင့်ထားကြောင်း အတည်ပြုပြီး pass signal ထုတ်ပေးသည်။",
+        "whyMy": "Accidental item delete/corruption မှ per-second point-in-time recovery ရရှိစေရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a10-db-security",
+    "command": "python3 validate /var/tmp/lt_aws_a10_build/db-security-hardening.json",
+    "sectionRef": "A.10",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "RDS နှင့် ElastiCache security policy spec ကို ဖတ်၍ negative security test suite ကို run သည်။",
+        "whyMy": "Public exposure, hardcoded passwords နှင့် cleartext traffic များကို fail-closed gate ဖြင့် ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`publiclyAccessible: false`, SG-to-SG chaining (`sg-*`), `forceSsl: true`, နှင့် Valkey `transitEncryptionMode: required` ကို စစ်ဆေးပြီး `0.0.0.0/0` နှင့် cleartext negative tests ကို REJECT လုပ်သည်။",
+        "whyMy": "Internet-facing database breaches နှင့် VPC lateral packet sniffing ကို ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "KMS storage encryption, IAM DB Auth / Secrets Manager rotation, နှင့် existing unencrypted RDS အတွက် `snapshot-copy-restore` path ကို အတည်ပြုသည်။",
+        "whyMy": "Static credential leak နှင့် encryption-at-rest compliance gaps များကို ဖယ်ရှားရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a10-full-verify",
+    "command": "python3 cross-verify /var/tmp/lt_aws_a10_build",
+    "sectionRef": "A.10",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a10_build` ထဲရှိ Aurora, DynamoDB, Security Hardening, နှင့် Redshift RA3/Spectrum JSON ဖိုင် ၄ ခုလုံး ရှိ/မရှိ ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "4-step guided build တစ်လျှောက် state carry-over ပြည့်စုံကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "OLTP (Aurora), NoSQL (DynamoDB), Cache (Valkey), နှင့် OLAP (Redshift RA3 + Spectrum) invariants အားလုံးကို cross-check လုပ်ပြီး `A10_4TIER_DB_ARCH_VERIFIED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Purpose-built AWS database architecture တစ်ခုလုံး performance, HA, နှင့် security-by-default ကိုက်ညီကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]

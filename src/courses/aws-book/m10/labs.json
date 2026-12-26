@@ -1,1 +1,262 @@
-[]
+[
+  {
+    "id": "LA.10.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: High-Performing & Hardened Multi-Tier AWS Database Architecture (Aurora + DynamoDB + Valkey + Redshift)",
+    "scenarioMy": "E-commerce fintech platform အသစ်အတွက် high-performing database stack ၄ လွှာ — (1) Aurora PostgreSQL 6-copy/3-AZ Quorum + RDS Proxy architecture, (2) DynamoDB high-cardinality Composite Key + GSI + RCU/WCU capacity math + DAX routing, (3) Security-by-Default DB Hardening (Private Subnets, SG-to-SG, KMS, TLS, IAM DB Auth, Valkey TLS) + negative tests, နှင့် (4) End-to-End Redshift RA3/Spectrum cross-layer verification — ကို `/var/tmp/lt_aws_a10_build` local sandbox အတွင်း အဆင့်လိုက် တည်ဆောက်စစ်ဆေးပါ။",
+    "sectionRefs": [
+      "A.10"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.10.1.1",
+        "titleMy": "Step 1: Aurora 6-Copy/3-AZ Quorum, RDS Proxy Connection Pooling & DNS Failover TTL Spec တည်ဆောက်ပါ",
+        "command": "rm -rf /var/tmp/lt_aws_a10_build && mkdir -p /var/tmp/lt_aws_a10_build && cat <<'EOF' > /var/tmp/lt_aws_a10_build/aurora-rds-arch.json\n{\n  \"engine\": \"aurora-postgresql\",\n  \"storageCopies\": 6,\n  \"availabilityZones\": [\"ap-southeast-1a\", \"ap-southeast-1b\", \"ap-southeast-1c\"],\n  \"writeQuorum\": 4,\n  \"readQuorum\": 3,\n  \"writerCount\": 1,\n  \"readerCount\": 2,\n  \"rdsProxy\": {\n    \"enabled\": true,\n    \"requireTLS\": true,\n    \"iamAuth\": \"REQUIRED\",\n    \"targetClient\": \"lambda-microservices\"\n  },\n  \"clientDnsTtlSeconds\": 15,\n  \"globalDatabase\": {\"enabled\": true, \"secondaryRegions\": [\"ap-northeast-1\"], \"rpoSeconds\": 1}\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a10_build/aurora-rds-arch.json'))\nassert d['storageCopies'] == 6 and len(set(d['availabilityZones'])) == 3\nassert d['writeQuorum'] == 4 and d['readQuorum'] == 3\n# Simulate losing 1 full AZ (2 copies) -> 4 copies left: writes & reads must both survive\nremaining_after_az_loss = d['storageCopies'] - 2\nassert remaining_after_az_loss >= d['writeQuorum'] and remaining_after_az_loss >= d['readQuorum']\nassert d['writerCount'] == 1 and 1 <= d['readerCount'] <= 15\nassert d['rdsProxy']['enabled'] and d['rdsProxy']['requireTLS'] and d['rdsProxy']['iamAuth'] == 'REQUIRED'\nassert 0 < d['clientDnsTtlSeconds'] < 30\nassert d['globalDatabase']['enabled'] and d['globalDatabase']['rpoSeconds'] <= 1\nprint('AURORA_QUORUM_PROXY_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Aurora cluster storage 6 copies (3 AZs) ထဲမှ AZ တစ်ခုလုံး (2 copies) ပြတ်တောက်သွားလျှင် ကျန် 4 copies ဖြင့် Write Quorum (4/6) နှင့် Read Quorum (3/6) နှစ်ခုလုံး ဆက်လက်အလုပ်လုပ်နိုင်ပြီး `AURORA_QUORUM_PROXY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "AURORA_QUORUM_PROXY_OK",
+            "hintMy": "Aurora 6 copies/3 AZs, Write Quorum 4, Read Quorum 3, RDS Proxy TLS+IAM, နှင့် DNS TTL < 30s ကို မှန်ကန်စွာ သတ်မှတ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:AURORA_QUORUM_PROXY_OK",
+          "failHintMy": "Aurora quorum (6 copies, 3 AZs, 4W/3R), RDS Proxy TLS+IAM, နှင့် DNS TTL < 30s spec ကို ပြည့်စုံစွာ တည်ဆောက်ပါ။",
+          "passTraceMy": "Gate pass — Aurora 6-copy/3-AZ quorum simulation, RDS Proxy connection pooling, နှင့် Global DB RPO <= 1s အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a10-aurora-quorum",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a10_build/aurora-rds-arch.json` ကို Step 4 end-to-end architecture audit အတွက် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a10_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Architecture Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.10.1.2",
+        "titleMy": "Step 2: DynamoDB High-Cardinality Composite Key, GSI, RCU/WCU Capacity Math & DAX Routing တည်ဆောက်ပါ",
+        "stateCarryOverMy": "Step 1 မှ `/var/tmp/lt_aws_a10_build/` sandbox အတွင်း `aurora-rds-arch.json` နှင့်အတူ DynamoDB schema, RCU/WCU calculator နှင့် DAX routing policy (`dynamodb-design.json`) ကို ဆက်လက်တည်ဆောက်သည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a10_build/dynamodb-design.json\n{\n  \"tableName\": \"prod-user-orders\",\n  \"partitionKey\": \"user_id\",\n  \"sortKey\": \"order_ts\",\n  \"billingMode\": \"PAY_PER_REQUEST\",\n  \"pitrEnabled\": true,\n  \"sseKmsEnabled\": true,\n  \"gsi\": [{\"name\": \"gsi-merchant-date\", \"partitionKey\": \"merchant_id\", \"sortKey\": \"order_ts\", \"consistency\": \"EVENTUAL\"}],\n  \"capacitySamples\": {\n    \"strongReadItemKB\": 10,\n    \"expectedStrongRCU\": 3,\n    \"eventualReadItemKB\": 10,\n    \"expectedEventualRCU\": 1.5,\n    \"writeItemKB\": 2.5,\n    \"expectedWCU\": 3\n  },\n  \"daxPolicy\": {\n    \"productCatalogEventualReads\": \"USE_DAX\",\n    \"paymentBalanceStrongReads\": \"BYPASS_DAX_DIRECT_DDB\"\n  }\n}\nEOF\npython3 - <<'PY'\nimport json, math\nd = json.load(open('/var/tmp/lt_aws_a10_build/dynamodb-design.json'))\nassert d['partitionKey'] not in ('country_code', 'status', 'region'), 'Low-cardinality hot partition key'\nassert d['pitrEnabled'] is True and d['sseKmsEnabled'] is True\nassert d['gsi'][0]['partitionKey'] != d['partitionKey'] and d['gsi'][0]['consistency'] == 'EVENTUAL'\nc = d['capacitySamples']\nassert math.ceil(c['strongReadItemKB'] / 4) == c['expectedStrongRCU']\nassert (math.ceil(c['eventualReadItemKB'] / 4) * 0.5) == c['expectedEventualRCU']\nassert math.ceil(c['writeItemKB'] / 1) == c['expectedWCU']\nassert d['daxPolicy']['productCatalogEventualReads'] == 'USE_DAX'\nassert d['daxPolicy']['paymentBalanceStrongReads'] == 'BYPASS_DAX_DIRECT_DDB'\nprint('DYNAMODB_DESIGN_MATH_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "10 KB item ကို Strong Read ဖတ်လျှင် 3 RCU, Eventual Read ဖတ်လျှင် 1.5 RCU, နှင့် 2.5 KB item ရေးလျှင် 3 WCU ကိုက်ညီပြီး strong payment reads ကို DAX bypass လုပ်ကြောင်း `DYNAMODB_DESIGN_MATH_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DYNAMODB_DESIGN_MATH_OK",
+            "hintMy": "High-cardinality PK, GSI different PK (eventual), RCU/WCU math (3 / 1.5 / 3), PITR, နှင့် DAX routing policy အားလုံး မှန်ကန်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DYNAMODB_DESIGN_MATH_OK",
+          "failHintMy": "DynamoDB Partition Key, GSI, RCU/WCU math နှင့် DAX strong-read bypass rule များကို စစ်ဆေးပြင်ဆင်ပါ။",
+          "passTraceMy": "Gate pass — High-cardinality DynamoDB key design, GSI, exact RCU/WCU capacity math, နှင့် DAX routing policy အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a10-dynamodb-design",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a10_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Architecture Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.10.1.3",
+        "titleMy": "Step 3 (Security Hardening): Private DB Subnets, SG-to-SG Chaining, KMS, Forced TLS, IAM DB Auth & Valkey Hardening (+ Negative Tests)",
+        "stateCarryOverMy": "Step 1–2 မှ `/var/tmp/lt_aws_a10_build/` sandbox အတွင်း RDS/Aurora နှင့် ElastiCache for Valkey security baseline (`db-security-hardening.json`) ကို ထည့်သွင်းပြီး insecure configurations များကို negative tests ဖြင့် ပိတ်ဆို့စစ်ဆေးသည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a10_build/db-security-hardening.json\n{\n  \"rds\": {\n    \"publiclyAccessible\": false,\n    \"subnetTier\": \"private-isolated\",\n    \"inboundSgSource\": \"sg-0app-tier-prod\",\n    \"storageEncrypted\": true,\n    \"kmsKeyId\": \"alias/prod-rds\",\n    \"forceSsl\": true,\n    \"authMechanism\": \"IAM_DB_AUTH_AND_SECRETS_MANAGER\"\n  },\n  \"elasticache\": {\n    \"engine\": \"valkey\",\n    \"multiAzEnabled\": true,\n    \"automaticFailover\": true,\n    \"atRestEncryption\": true,\n    \"transitEncryptionMode\": \"required\",\n    \"rbacUserGroup\": \"prod-session-app\"\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\ndef audit_db_security(cfg):\n    r = cfg['rds']\n    e = cfg['elasticache']\n    if r.get('publiclyAccessible') is True:\n        return 'REJECT_PUBLIC_RDS'\n    if r.get('inboundSgSource') == '0.0.0.0/0' or not str(r.get('inboundSgSource', '')).startswith('sg-'):\n        return 'REJECT_OPEN_CIDR'\n    if not r.get('storageEncrypted') or not r.get('forceSsl'):\n        return 'REJECT_UNENCRYPTED'\n    if r.get('authMechanism') == 'STATIC_ENV_PASSWORD':\n        return 'REJECT_STATIC_PASSWORD'\n    if e.get('transitEncryptionMode') != 'required' or not e.get('atRestEncryption'):\n        return 'REJECT_CLEARTEXT_CACHE'\n    return 'ALLOW_HARDENED'\n# Negative tests against common breach patterns\nassert audit_db_security({'rds': {'publiclyAccessible': True, 'inboundSgSource': 'sg-1', 'storageEncrypted': True, 'forceSsl': True, 'authMechanism': 'IAM_DB_AUTH'}, 'elasticache': {'transitEncryptionMode': 'required', 'atRestEncryption': True}}) == 'REJECT_PUBLIC_RDS'\nassert audit_db_security({'rds': {'publiclyAccessible': False, 'inboundSgSource': '0.0.0.0/0', 'storageEncrypted': True, 'forceSsl': True, 'authMechanism': 'IAM_DB_AUTH'}, 'elasticache': {'transitEncryptionMode': 'required', 'atRestEncryption': True}}) == 'REJECT_OPEN_CIDR'\nassert audit_db_security({'rds': {'publiclyAccessible': False, 'inboundSgSource': 'sg-1', 'storageEncrypted': True, 'forceSsl': True, 'authMechanism': 'STATIC_ENV_PASSWORD'}, 'elasticache': {'transitEncryptionMode': 'required', 'atRestEncryption': True}}) == 'REJECT_STATIC_PASSWORD'\nassert audit_db_security({'rds': {'publiclyAccessible': False, 'inboundSgSource': 'sg-1', 'storageEncrypted': True, 'forceSsl': True, 'authMechanism': 'IAM_DB_AUTH'}, 'elasticache': {'transitEncryptionMode': 'preferred', 'atRestEncryption': False}}) == 'REJECT_CLEARTEXT_CACHE'\n# Positive test on our hardened baseline\ncfg = json.load(open('/var/tmp/lt_aws_a10_build/db-security-hardening.json'))\nassert audit_db_security(cfg) == 'ALLOW_HARDENED'\nassert cfg['elasticache']['engine'] == 'valkey' and cfg['elasticache']['multiAzEnabled'] is True\nprint('DB_SECURITY_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Public RDS, `0.0.0.0/0` SG, static env password, နှင့် non-TLS cache negative tests ၄ ခုလုံးကို simulator က REJECT လုပ်ပြီး hardened baseline ကသာ `DB_SECURITY_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DB_SECURITY_HARDENED_OK",
+            "hintMy": "Private RDS, SG-to-SG chaining, KMS+TLS, IAM/Secrets auth, Valkey Multi-AZ TLS နှင့် negative tests ၄ ခုလုံး အောင်မြင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DB_SECURITY_HARDENED_OK",
+          "failHintMy": "DB security baseline တွင် `publiclyAccessible: false`, `sg-*` inbound source, KMS+TLS, IAM auth, နှင့် Valkey `transitEncryptionMode: required` ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Database Security-by-Default controls နှင့် breach-pattern negative tests ၄ ခုလုံး အောင်မြင်သည်။"
+        },
+        "traceId": "trace.aws.a10-db-security",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a10_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Architecture Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.10.1.4",
+        "titleMy": "Step 4: Redshift RA3/Spectrum OLAP Layer ပေါင်းစည်း၍ Full 4-Tier Database Architecture Verify & Teardown လုပ်ပါ",
+        "stateCarryOverMy": "Step 1–3 မှ `aurora-rds-arch.json`, `dynamodb-design.json`, `db-security-hardening.json` ဖိုင် ၃ ခုနှင့်အတူ `redshift-olap.json` ကို ပေါင်းစည်းစစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်သည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a10_build/redshift-olap.json\n{\n  \"nodeType\": \"ra3.4xlarge\",\n  \"storageDecoupled\": true,\n  \"spectrumForS3Parquet\": true,\n  \"concurrencyScaling\": true,\n  \"vpcIsolated\": true,\n  \"kmsEncrypted\": true,\n  \"s3BackupRetentionDays\": 14\n}\nEOF\npython3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a10_build'\nfor fname in ('aurora-rds-arch.json', 'dynamodb-design.json', 'db-security-hardening.json', 'redshift-olap.json'):\n    assert os.path.exists(os.path.join(base, fname)), f'Missing {fname}'\naur = json.load(open(os.path.join(base, 'aurora-rds-arch.json')))\nddb = json.load(open(os.path.join(base, 'dynamodb-design.json')))\nsec = json.load(open(os.path.join(base, 'db-security-hardening.json')))\nrs = json.load(open(os.path.join(base, 'redshift-olap.json')))\nassert aur['storageCopies'] == 6 and aur['rdsProxy']['requireTLS']\nassert ddb['pitrEnabled'] and ddb['sseKmsEnabled']\nassert not sec['rds']['publiclyAccessible'] and sec['elasticache']['engine'] == 'valkey'\nassert rs['nodeType'].startswith('ra3.') and rs['spectrumForS3Parquet'] and rs['vpcIsolated'] and rs['kmsEncrypted']\nprint('A10_4TIER_DB_ARCH_VERIFIED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "OLTP (Aurora), NoSQL (DynamoDB), In-Memory Cache (Valkey), နှင့် OLAP (Redshift RA3 + Spectrum) 4-tier architecture artifact ၄ ဖိုင်လုံး ကိုက်ညီပြီး `A10_4TIER_DB_ARCH_VERIFIED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A10_4TIER_DB_ARCH_VERIFIED_OK",
+            "hintMy": "Step 1–4 မှ JSON artifacts ၄ ဖိုင်လုံး ရှိရမည်ဖြစ်ပြီး Redshift `ra3.*` + Spectrum + VPC/KMS encryption ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A10_4TIER_DB_ARCH_VERIFIED_OK",
+          "failHintMy": "Step 1–3 artifacts မပျက်စီးဘဲ `redshift-olap.json` တွင် `ra3.*`, `spectrumForS3Parquet: true`, `vpcIsolated: true`, `kmsEncrypted: true` ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — 4-Tier High-Performing & Hardened AWS Database Architecture (Aurora + DynamoDB + Valkey + Redshift RA3/Spectrum) အပြည့်အစုံ အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a10-full-verify",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a10_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Architecture Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.10.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident Triage #1: Publicly Exposed Unencrypted RDS, Hardcoded Password & Slow Failover Outage",
+    "scenarioMy": "Incident Ticket INC-AWS-1001: Production PostgreSQL RDS instance တွင် security audit နှင့် recent AZ failover incident မှ critical faults ၄ ခု တွေ့ရှိသည် — `/var/tmp/lt_aws_inc1001/rds-incident.json` ထဲတွင် (1) `publiclyAccessible: true` နှင့် `inboundCidr: \"0.0.0.0/0\"` ဖြစ်နေခြင်း၊ (2) `multiAZ: false`, `storageEncrypted: false`, နှင့် `encryptionMigrationMethod: \"in-place-modify\"` ဟု မှားသတ်မှတ်ထားခြင်း (existing unencrypted RDS ကို `snapshot-copy-restore` ဖြင့်သာ encrypt လုပ်နိုင်သည်)၊ (3) `forceSsl: false` နှင့် `authMode: \"hardcoded-env\"` ဖြစ်နေခြင်း၊ (4) `clientDnsTtlSeconds: 300` ကြောင့် failover ပြီး 5 မိနစ်ကြာအောင် app reconnect မရခြင်း။ ဖိုင်ကို ပြင်ဆင်ပြီး read-only verify command ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": [
+      "A.10"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.10.2.1",
+        "titleMy": "INC-AWS-1001 — Public RDS Exposure, Snapshot-Copy Encryption Migration, Multi-AZ HA, Forced TLS/IAM Auth & DNS TTL Fix",
+        "setup": "rm -rf /var/tmp/lt_aws_inc1001 && mkdir -p /var/tmp/lt_aws_inc1001 && cat <<'EOF' > /var/tmp/lt_aws_inc1001/rds-incident.json\n{\n  \"dbIdentifier\": \"prod-billing-pg\",\n  \"publiclyAccessible\": true,\n  \"inboundSource\": \"0.0.0.0/0\",\n  \"multiAZ\": false,\n  \"storageEncrypted\": false,\n  \"encryptionMigrationMethod\": \"in-place-modify\",\n  \"forceSsl\": false,\n  \"authMode\": \"hardcoded-env\",\n  \"clientDnsTtlSeconds\": 300\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_inc1001/rds-incident.json'\nd = json.load(open(p))\nd['publiclyAccessible'] = False\nd['inboundSource'] = 'sg-0billing-app'\nd['multiAZ'] = True\nd['storageEncrypted'] = True\nd['encryptionMigrationMethod'] = 'snapshot-copy-restore'\nd['forceSsl'] = True\nd['authMode'] = 'iam-db-auth'\nd['clientDnsTtlSeconds'] = 15\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_inc1001/rds-incident.json'))\nassert d.get('publiclyAccessible') is False, 'RDS must not be publicly accessible'\nassert str(d.get('inboundSource', '')).startswith('sg-'), 'Use SG-to-SG chaining instead of 0.0.0.0/0'\nassert d.get('multiAZ') is True, 'Multi-AZ HA required for production'\nassert d.get('storageEncrypted') is True, 'KMS storage encryption required'\nassert d.get('encryptionMigrationMethod') == 'snapshot-copy-restore', 'Existing unencrypted RDS requires snapshot -> encrypted copy -> restore'\nassert d.get('forceSsl') is True, 'rds.force_ssl must be enabled'\nassert d.get('authMode') in ('iam-db-auth', 'secrets-manager-rotation'), 'Eliminate hardcoded password'\nassert 0 < int(d.get('clientDnsTtlSeconds', 999)) < 30, 'Client DNS TTL must be < 30s for fast failover'\nprint('INC1001_RDS_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Private RDS + SG-to-SG, Multi-AZ, `snapshot-copy-restore` KMS encryption, forced TLS, IAM/Secrets auth, နှင့် DNS TTL < 30s အားလုံး ပြင်ဆင်ပြီးနောက် `INC1001_RDS_HARDENED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1001_RDS_HARDENED_OK",
+            "hintMy": "`rds-incident.json` ထဲရှိ security နှင့် failover faults အားလုံးကို ပြင်ဆင်ပြီးမှ verifyCommand အောင်မြင်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1001_RDS_HARDENED_OK",
+          "failHintMy": "`/var/tmp/lt_aws_inc1001/rds-incident.json` တွင် `publiclyAccessible: false`, `sg-*` inbound, `multiAZ: true`, `snapshot-copy-restore`, `forceSsl: true`, IAM/Secrets auth, နှင့် DNS TTL < 30s ကို ပြင်ဆင်ပါ။",
+          "passTraceMy": "Gate pass — INC-AWS-1001 RDS public exposure, KMS encryption migration path, Multi-AZ HA, နှင့် failover DNS TTL ကို အပြည့်အစုံ remediate လုပ်ပြီး။"
+        },
+        "traceId": "trace.aws.a10-db-security",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_inc1001"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Architecture Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.10.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident Triage #2: DynamoDB Hot-Partition Throttling, Wrong Cache Engine & Redshift S3 Analytics Bottleneck",
+    "scenarioMy": "Incident Ticket INC-AWS-1002: Flash sale နေ့တွင် database performance incidents ၃ ခု တစ်ပြိုင်နက် ဖြစ်ပွားနေသည် — `/var/tmp/lt_aws_inc1002/perf-incident.json` ထဲတွင် (1) DynamoDB table ၏ `partitionKey` ကို `\"country_code\"` ထားမိ၍ hot-partition throttling ဖြစ်နေပြီး existing table ပေါ် query pattern အသစ်အတွက် `\"LSI\"` ထည့်ရန် ကြိုးစားနေကာ `ConsistentRead=true` payment balance check ရှေ့တွင် `daxForStrongReads: true` ထားမိနေခြင်း၊ (2) Persistent real-time gaming leaderboard (Sorted Sets + Multi-AZ failover + TLS) အတွက် `cacheEngine: \"memcached\"` ရွေးမိနေခြင်း၊ (3) S3 ထဲရှိ 200 TB Parquet data lake ကို ETL load မလုပ်ဘဲ SQL ဖတ်ရန် legacy `ds2.xlarge` နှင့် `useRedshiftSpectrum: false` ဖြစ်နေခြင်း။ Fault ၃ ခုလုံးကို ပြင်ဆင်ပြီး read-only verify command ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": [
+      "A.10"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.10.3.1",
+        "titleMy": "INC-AWS-1002 — DynamoDB Key/GSI/DAX Fix, ElastiCache Valkey/Redis Migration & Redshift RA3/Spectrum Remediation",
+        "setup": "rm -rf /var/tmp/lt_aws_inc1002 && mkdir -p /var/tmp/lt_aws_inc1002 && cat <<'EOF' > /var/tmp/lt_aws_inc1002/perf-incident.json\n{\n  \"dynamodb\": {\n    \"partitionKey\": \"country_code\",\n    \"newIndexOnExistingTable\": \"LSI\",\n    \"daxForStrongReads\": true,\n    \"pitrEnabled\": false\n  },\n  \"leaderboardCache\": {\n    \"engine\": \"memcached\",\n    \"multiAzFailover\": false,\n    \"transitEncryptionRequired\": false\n  },\n  \"analyticsWarehouse\": {\n    \"nodeType\": \"ds2.xlarge\",\n    \"useRedshiftSpectrum\": false\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_inc1002/perf-incident.json'\nd = json.load(open(p))\nd['dynamodb']['partitionKey'] = 'user_id'\nd['dynamodb']['newIndexOnExistingTable'] = 'GSI'\nd['dynamodb']['daxForStrongReads'] = False\nd['dynamodb']['pitrEnabled'] = True\nd['leaderboardCache']['engine'] = 'valkey'\nd['leaderboardCache']['multiAzFailover'] = True\nd['leaderboardCache']['transitEncryptionRequired'] = True\nd['analyticsWarehouse']['nodeType'] = 'ra3.4xlarge'\nd['analyticsWarehouse']['useRedshiftSpectrum'] = True\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_inc1002/perf-incident.json'))\nddb = d['dynamodb']\nassert ddb['partitionKey'] not in ('country_code', 'status', 'region', ''), 'Need high-cardinality partition key'\nassert ddb['newIndexOnExistingTable'] == 'GSI', 'Only GSI can be added to an existing DynamoDB table'\nassert ddb['daxForStrongReads'] is False, 'DAX does not cache strongly consistent reads'\nassert ddb['pitrEnabled'] is True, 'Enable 35-day PITR'\nc = d['leaderboardCache']\nassert c['engine'] in ('valkey', 'redis'), 'Sorted Sets + Multi-AZ failover require Valkey or Redis'\nassert c['multiAzFailover'] is True and c['transitEncryptionRequired'] is True, 'Multi-AZ + TLS required'\nw = d['analyticsWarehouse']\nassert str(w['nodeType']).startswith('ra3.'), 'Use modern RA3 decoupled storage nodes'\nassert w['useRedshiftSpectrum'] is True, 'Use Redshift Spectrum for direct S3 Parquet SQL'\nprint('INC1002_DB_PERF_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "High-cardinality PK + GSI + DAX strong-read bypass, Valkey/Redis Multi-AZ TLS leaderboard cache, နှင့် Redshift RA3 + Spectrum ပြင်ဆင်ပြီးနောက် `INC1002_DB_PERF_FIXED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1002_DB_PERF_FIXED_OK",
+            "hintMy": "DynamoDB, Leaderboard Cache, နှင့် Redshift OLAP faults ၃ ခုလုံးကို ပြင်ဆင်ပြီးမှ verifyCommand အောင်မြင်မည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1002_DB_PERF_FIXED_OK",
+          "failHintMy": "`/var/tmp/lt_aws_inc1002/perf-incident.json` တွင် DynamoDB high-cardinality PK + `GSI` + `daxForStrongReads: false`, `valkey`/`redis` + Multi-AZ/TLS, နှင့် `ra3.*` + `useRedshiftSpectrum: true` ကို ပြင်ဆင်ပါ။",
+          "passTraceMy": "Gate pass — INC-AWS-1002 DynamoDB throttling/index/DAX, ElastiCache Valkey leaderboard, နှင့် Redshift RA3/Spectrum bottlenecks အားလုံး ဖြေရှင်းပြီး။"
+        },
+        "traceId": "trace.aws.a10-dynamodb-design",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_inc1002"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Architecture Validator)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

@@ -1,52 +1,312 @@
-### Stage 1 — Beginner (Mental Model)
+### 10.1 AWS Cloud Databases နှင့် Purpose-Built Selection (Why No One-Size-Fits-All?) <SectionRef section="A.10" />
 
-Cloud မှာ ဖြစ်ပျက်သမျှကို "မှတ်တမ်းတင်ထားတဲ့ ကင်မရာ" လိုပါတယ် — ပြဿနာဖြစ်တဲ့အခါ ဘယ်သူ ဘာလုပ်ခဲ့လဲ ပြန်ကြည့်နိုင်ရပါမယ်။
+Application တိုင်း၏ နောက်ကွယ်တွင် data ကို စိတ်ချလုံခြုံစွာ သိမ်းဆည်းပေးသော database တစ်ခု သို့မဟုတ် တစ်ခုထက်ပို၍ ရှိစမြဲဖြစ်သည်။ လက်တွေ့ဘဝဖြင့် နှိုင်းယှဉ်ကြည့်လျှင် စာရင်းကိုင်စာအုပ်ကြီး (Relational ACID Ledger)၊ စူပါမားကတ် barcode scan ဖတ်သကဲ့သို့ ID ဖြင့် ချက်ချင်းရှာသော Key-Value စင် (DynamoDB)၊ စားဖိုမှူး စားပွဲပေါ်တွင် အမြန်ယူသုံးနိုင်အောင် တင်ထားသော ဟင်းချက်ပစ္စည်းများ (ElastiCache RAM)၊ နှင့် နှစ်ချုပ်စာရင်းအင်း ခွဲခြမ်းစိတ်ဖြာရာ ဂိုဒေါင်ကြီး (Redshift Data Warehouse) တို့သည် အလုပ်တစ်မျိုးစီအတွက် အကောင်းဆုံး ဒီဇိုင်းဆွဲထားကြသည်။
 
-#### A.10.1 Cloud Security Monitoring & Governance Stack (*SAA-C03* Ch 3–5) <SectionRef section="A.10" />
+Workload အားလုံးကို traditional SQL database တစ်ခုတည်းထဲ ထည့်သိမ်းခြင်းသည် scaling bottleneck နှင့် ကုန်ကျစရိတ်မြင့်တက်မှုကို ဖြစ်စေသည်။ AWS သည် **Purpose-Built Databases** (အသုံးပြုပုံ access pattern အလိုက် အထူးပြု database ၁၅ မျိုးကျော်) ကို managed service အဖြစ် ပံ့ပိုးပေးထားပြီး self-healing storage, automated backups, နှင့် Multi-AZ / Multi-Region resilience ကို အဆင်သင့် တည်ဆောက်ပေးသည်။
 
-AWS production environment တစ်ခုတွင် "ဘယ်သူ ဘာလုပ်သွားလဲ", "config compliance ညီလား", "threat ဝင်နေလား" ကို မြင်နိုင်ရန် services ၅ ခုကို အတူတကွ ဖွင့်ထားရမည်-
-
-| Service | အဓိက တာဝန် | Production Hardening Rule |
+| Database Category | Access Pattern & Use Case | AWS Managed Service |
 |---|---|---|
-| **AWS CloudTrail** | **Who did what, when, from which IP** (AWS API audit trail) | **Multi-Region Trail ON** + **Log File Validation ON** + immutable Log-Archive S3 bucket (Object Lock) |
-| **Amazon CloudWatch** | Metrics, Logs, Alarms, Dashboards (CPU, 5xx, Billing, Root login) | Root login / IAM policy change / unauthorized API calls metric filter alarms ထည့်ပါ |
-| **AWS Config** | Resource configuration history & **continuous compliance rules** | Rules: `s3-bucket-public-read-prohibited`, `encrypted-volumes`, `rds-storage-encrypted` |
-| **Amazon GuardDuty** | ML/Threat-Intel **intrusion detection** (CloudTrail, VPC Flow Logs, DNS, EKS audit logs) | Account အားလုံးတွင် ဖွင့်ပြီး HIGH findings ကို EventBridge → SNS/Slack/PagerDuty ပို့ပါ |
-| **AWS Security Hub** | Central CSPM dashboard aggregating GuardDuty, Config, Inspector, Macie | **CIS AWS Foundations Benchmark** compliance score စောင့်ကြည့်ပါ |
+| **Relational (OLTP)** | Strict ACID transactions, complex JOINs, ERP, e-commerce orders | **Amazon RDS**, **Amazon Aurora** |
+| **Data Warehouse (OLAP)** | Petabyte-scale columnar SQL analytics, BI dashboards | **Amazon Redshift** (+ Redshift Spectrum) |
+| **Key-Value / Document** | Single-digit ms lookup at unlimited scale, shopping carts, user profiles | **Amazon DynamoDB**, **Amazon DocumentDB** |
+| **In-Memory Cache** | Microsecond read caching, stateless web sessions, gaming leaderboards | **Amazon ElastiCache (Valkey / Redis / Memcached)**, MemoryDB |
+| **Graph / Time-Series / Wide-Column** | Social recommendations, IoT telemetry, Cassandra fleet data | **Amazon Neptune**, **Amazon Timestream**, **Amazon Keyspaces** |
+
+> **Modern 2026 Note:** SAA-C03 စာအုပ်တွင် immutable ledger database အဖြစ် *Amazon QLDB* ကို ဖော်ပြထားသော်လည်း AWS သည် 2024–2025 တွင် QLDB ကို new customers များအတွက် ပိတ်သိမ်း/deprecate လုပ်ခဲ့ပြီး modern production တွင် **Amazon Aurora PostgreSQL** (cryptographic hash-chain / append-only audit patterns) ကို အစားထိုးအသုံးပြုကြသည်။ ထို့အပြင် ElastiCache တွင် Redis OSS နှင့် Memcached အပြင် Linux Foundation open-source fork ဖြစ်သော **ElastiCache for Valkey** ကို စျေးပိုသက်သာသော modern default အဖြစ် ထည့်သွင်းပေးထားသည်။
 
 ---
 
-### Stage 2 — Intermediate (Core Mechanics)
+### 10.2 Amazon RDS — Multi-AZ HA vs Read Replicas, Instance Classes နှင့် RDS Proxy <SectionRef section="A.10" />
 
-On-Demand, Savings Plans, Reserved, Spot ဆိုတဲ့ ငွေပေးချေမှုပုံစံတွေကို workload အလိုက် ရွေးချယ်နည်း လေ့လာပါမယ်။
+**Amazon Relational Database Service (RDS)** သည် MySQL, MariaDB, PostgreSQL, Oracle, နှင့် Microsoft SQL Server engine များကို fully managed DBaaS အဖြစ် run ပေးသည်။ OS patching, automated backups (transaction logs ကို 5 မိနစ်တစ်ကြိမ် S3 သို့ ပို့ခြင်း), monitoring နှင့် failover management ကို AWS က တာဝန်ယူပေးသဖြင့် engineer သည် schema, query tuning, နှင့် security policy ကိုသာ အာရုံစိုက်နိုင်သည်။ Underlying OS သို့မဟုတ် legacy ERP agent installation အတွက် host access မဖြစ်မနေ လိုအပ်သော Oracle/SQL Server workloads များအတွက်သာ **Amazon RDS Custom** ကို ရွေးချယ်ရသည်။
 
-#### A.10.2 AWS Compute Pricing Models (*SAA-C03* Ch 13)
+#### RDS Compute Classes နှင့် EBS Storage Sizing
 
-Cloud FinOps သည် engineering efficiency ဖြစ်သည်။ Workload pattern နှင့် pricing model ကို မှန်ကန်စွာ တွဲဖက်ပါ-
+RDS instance တစ်ခု၏ နောက်ကွယ်တွင် EC2 Nitro compute နှင့် automatically striped EBS volumes များ ရှိသည်။ Instance class ၃ အုပ်စုကို workload အလိုက် ရွေးချယ်ရသည်-
 
-| Pricing Model | Discount | Commitment | အသင့်တော်ဆုံး Workload |
+- **Standard (`db.m6i`, `db.m7g`):** CPU နှင့် RAM မျှတသော general-purpose production workloads။
+- **Memory-Optimized (`db.r6i`, `db.r7g`, `db.r5b`):** Working dataset တစ်ခုလုံးကို RAM ထဲတွင် ထားနိုင်ရန် RAM များစွာနှင့် high EBS bandwidth (up to 60 Gbps / 260,000 IOPS) လိုသော production OLTP databases။
+- **Burstable (`db.t4g`, `db.t3`):** Baseline CPU + burst credits ပါဝင်၍ dev/test သို့ low-traffic internal apps အတွက်သာ သုံးသင့်သည် (sustained production DB တွင် CPU credit ကုန်လျှင် throttled ဖြစ်မည်)။
+
+Storage အတွက် legacy magnetic drive များကို production တွင် လုံးဝမသုံးဘဲ **EBS `gp3`** (3,000 baseline IOPS မှ 16,000 IOPS အထိ size နှင့် ခွဲညှိနိုင်) သို့မဟုတ် ultra-consistent sub-ms latency အတွက် **Provisioned IOPS (`io1`/`io2`)** (up to 256,000 IOPS; MySQL/PostgreSQL/MariaDB/Oracle up to 64 TiB, SQL Server max 16 TiB) ကို ရွေးချယ်ပြီး **Storage Autoscaling** maximum threshold သတ်မှတ်ထားပါ။
+
+#### Multi-AZ (High Availability) vs Read Replicas (Read Scaling)
+
+SAA-C03 စာမေးပွဲနှင့် လက်တွေ့ production တွင် အမှားအများဆုံး concept မှာ <TermTooltip term="Multi-AZ Deployment" meaning="Primary RDS instance မှ အခြား Availability Zone ရှိ Standby instance သို့ synchronous replication ဖြင့် data ကူးယူပြီး AZ ပြတ်တောက်ပါက automatic DNS failover ပြုလုပ်ပေးသော High Availability ဗိသုကာ">Multi-AZ Deployment</TermTooltip> နှင့် <TermTooltip term="Read Replica" meaning="Primary database မှ asynchronous replication ဖြင့် data ကူးယူကာ read-heavy SELECT queries များကို ခွဲထုတ် scaling လုပ်ပေးပြီး လိုအပ်ပါက standalone primary အဖြစ် promote လုပ်နိုင်သော replica instance">Read Replica</TermTooltip> ကို ရောထွေးခြင်းဖြစ်သည်။
+
+| ဂုဏ်သတ္တိ | RDS Multi-AZ DB Instance | RDS Multi-AZ DB Cluster (Modern) | RDS Read Replica |
 |---|---|---|---|
-| **On-Demand** | `0%` (baseline) | None (per-second billing) | Short-term unpredictable spikes, initial dev/test |
-| **Compute Savings Plans** | **Up to 66%** | 1-yr or 3-yr hourly `$` commitment | **Best flexible baseline** (EC2, Fargate, Lambda အားလုံး across regions/families ပြောင်းသုံးနိုင်!) |
-| **Reserved Instances (RI)** | **Up to 72%** | 1-yr or 3-yr specific instance/RDS/ElastiCache | Steady-state 24/7 **RDS, Aurora, ElastiCache**, predictable EC2 |
-| **Spot Instances** | **Up to 90%** | None — AWS can reclaim with **2-min notice!** | Fault-tolerant, stateless batch jobs, CI build workers, stateless K8s workers (DB/stateful ဘယ်တော့မှ မသုံးရ!) |
+| **အဓိက ရည်ရွယ်ချက်** | **High Availability (DR / Zero RPO)** | **HA + Faster Failover + Read Scaling** | **Read Scaling & Cross-Region DR** |
+| **Replication Type** | **Synchronous** (Primary → Standby) | **Semi-synchronous** (Writer → 2 Readers) | **Asynchronous** (eventual consistency, `ReplicaLag`) |
+| **Standby ကို Read ဖတ်နိုင်လား** | **မရပါ** (Passive standby only) | **ရပါသည်** (2 readable standbys) | **ရပါသည်** (Dedicated reader endpoint; up to 5 replicas) |
+| **Automatic Failover** | **Yes** (~60–120s DNS update; SQL Server mirroring) | **Yes** (typically **~35 seconds**) | **No** (Manual promotion to standalone DB) |
+| **Replication Cost** | Cross-AZ replication traffic **အခမဲ့** | Included in cluster | Cross-Region transfer fee ကျသင့်နိုင် |
+
+> **DNS Caching Trap:** RDS Multi-AZ failover ဖြစ်သည့်အခါ AWS သည် DB hostname ၏ DNS CNAME/A record ကို standby IP အသစ်ဆီ ပြောင်းလဲပေးသည်။ Java/JVM သို့မဟုတ် application client က DNS record ကို ကြာရှည်စွာ cache လုပ်ထားလျှင် failover ပြီးသော်လည်း IP အဟောင်းဆီ ဆက်ခေါ်နေမည်ဖြစ်၍ **client DNS TTL ကို &lt;30 seconds** သတ်မှတ်ရမည်။
+
+#### Amazon RDS Proxy — Connection Pooling & Fast Failover
+
+Serverless **AWS Lambda** သို့မဟုတ် autoscaling containers ရာချီက တစ်ပြိုင်နက် RDS ဆီ TCP connection ဖွင့်လျှင် PostgreSQL/MySQL ၏ `max_connections` နှင့် RAM ကုန်ခန်းပြီး database crash ဖြစ်တတ်သည်။ **Amazon RDS Proxy** သည် application နှင့် RDS ကြားတွင် managed connection pooler အဖြစ် ခံထားပေးပြီး-
+1. Connections များကို multiplex/reuse လုပ်ပေး၍ DB CPU/RAM ဝန်ထုပ်ကို လျှော့ချပေးသည်။
+2. Multi-AZ failover ဖြစ်ချိန်တွင် DNS propagation ကို စောင့်စရာမလိုဘဲ standby အသစ်ဆီ ချက်ချင်း route ပြောင်းပေးသဖြင့် failover downtime ကို **66% အထိ** လျှော့ချပေးသည်။
+3. **IAM DB Authentication**, **Secrets Manager** credential injection, နှင့် mandatory **TLS/SSL** encryption ကို central layer တွင် enforce လုပ်နိုင်သည်။
+
+#### Inline Command 1 — RDS Fleet Posture Audit (`Daily Audit / Incident Triage`)
+
+- **When to run:** နေ့စဉ် security/HA posture စစ်ဆေးချိန် သို့မဟုတ် production latency/failover incident ဖြစ်ချိန် (read-only audit)။
+- **Flag breakdown:** `describe-db-instances` သည် Region အတွင်းရှိ RDS metadata အားလုံးကို ဖတ်သည်; `--query` (JMESPath projection) သည် မလိုအပ်သော JSON ဖိုင်ရှည်ကြီးအစား `MultiAZ`, `PubliclyAccessible`, နှင့် `StorageEncrypted` field များကိုသာ စစ်ထုတ်သည်; `--output table` သည် terminal တွင် မျက်စိဖြင့် ချက်ချင်းစစ်နိုင်သော ဇယားပုံစံ ထုတ်ပေးသည်။
+- **Before → After:** RDS instance တိုင်းတွင် `MultiAZ=True`, `Public=False`, `Encrypted=True` ဖြစ်မဖြစ် စက္ကန့်ပိုင်းအတွင်း ရှာဖွေနိုင်သည်။
+
+```bash
+aws rds describe-db-instances \
+  --region ap-southeast-1 \
+  --query 'DBInstances[*].{Id:DBInstanceIdentifier,Engine:Engine,Class:DBInstanceClass,MultiAZ:MultiAZ,Public:PubliclyAccessible,Encrypted:StorageEncrypted,Status:DBInstanceStatus}' \
+  --output table
+```
+
+```text
+-------------------------------------------------------------------------------------------------
+|                                      DescribeDBInstances                                      |
++-----------------+----------+--------------+----------+--------+-----------+-------------------+
+|      Class      | Encrypted|    Engine    |    Id    | MultiAZ|  Public   |      Status       |
++-----------------+----------+--------------+----------+--------+-----------+-------------------+
+| db.r6i.large    | True     | postgres     | prod-pg  | True   | False     | available         |
+| db.t4g.medium   | False    | mysql        | dev-old  | False  | True      | available         |
++-----------------+----------+--------------+----------+--------+-----------+-------------------+
+```
+
+#### Inline Command 2 — Hardened Multi-AZ RDS Provisioning (`Daily Provisioning`)
+
+- **When to run:** Production relational database အသစ် တည်ဆောက်ချိန် (IaC/Terraform သို့မဟုတ် CLI baseline)။
+- **Flag breakdown:** `--storage-type gp3` သည် decoupled IOPS/throughput ပေးသည်; `--multi-az` သည် အခြား AZ တွင် synchronous standby ဖွင့်ပေးသည်; `--storage-encrypted --kms-key-id alias/prod-rds` သည် AES-256 KMS encryption at rest (backups နှင့် replicas အားလုံးပါ အလိုအလျောက် encrypted) ကို ဖွင့်သည်; `--no-publicly-accessible` သည် public IP assign လုပ်ခြင်းကို ပိတ်သည်; `--enable-iam-database-authentication` သည် 15-min temporary token login ကို ဖွင့်ပေးသည်။
+- **Before → After:** Public internet မှ မမြင်ရဘဲ private subnet group နှင့် app security group မှသာ ချိတ်နိုင်သော encrypted Multi-AZ PostgreSQL instance (`Status: creating → available`) ဖြစ်ပေါ်လာမည်။
+
+```bash
+aws rds create-db-instance \
+  --db-instance-identifier prod-orders-pg \
+  --db-instance-class db.r6i.large \
+  --engine postgres \
+  --allocated-storage 100 \
+  --storage-type gp3 \
+  --multi-az \
+  --storage-encrypted \
+  --kms-key-id alias/prod-rds \
+  --no-publicly-accessible \
+  --db-subnet-group-name prod-private-db-subnets \
+  --vpc-security-group-ids sg-0dbprivate123 \
+  --enable-iam-database-authentication \
+  --backup-retention-period 7
+```
+
+**CloudWatch Baseline Monitoring:** Production RDS တွင် `CPUUtilization` (&gt;65–80% alarm), `FreeableMemory` (working set RAM ထဲမဆံ့တော့လျှင် swap/disk thrashing ဖြစ်မည်), `ReadIOPS` / `WriteIOPS` (allocated IOPS ထက် မကျော်ရ), `ReadLatency` / `WriteLatency`, `DiskQueueDepth`, `DatabaseConnections`, နှင့် Read Replica အတွက် `ReplicaLag` metrics များကို SNS alert ချိတ်ထားရမည်။
 
 ---
 
-### Stage 3 — Advanced (Production Internals)
+### 10.3 Amazon Aurora — 6-Copy/3-AZ Quorum Storage, 15 Replicas နှင့် Global Database <SectionRef section="A.10" />
 
-FinOps က အဖွဲ့တစ်ခုလုံးရဲ့ တာဝန်ဖြစ်ပြီး tag စနစ်နဲ့ right-sizing ကို စဉ်ဆက်မပြတ် လုပ်ရပါတယ်။
+Standard RDS တွင် compute node တစ်ခုစီက မိမိပိုင် EBS volume ကို ချိတ်ထားရသော်လည်း **Amazon Aurora** (MySQL နှင့် PostgreSQL compatible) သည် **Compute နှင့် Storage ကို လုံးဝခွဲထုတ်ထားသော** cloud-native architecture ဖြစ်သည်။ ထို့ကြောင့် standard RDS MySQL ထက် **5× throughput** နှင့် standard RDS PostgreSQL ထက် **3× throughput** အထိ မြန်ဆန်သည်။
 
-#### A.10.3 Practical Cloud FinOps Checklist
+#### 6-Copy / 3-AZ Quorum Storage Architecture
 
-1. **Mandatory Tagging Strategy:** Resource တိုင်းတွင် `Env`, `Team`, `Service`, `CostCenter` tags များကို Terraform `default_tags` + AWS Config `required-tags` ဖြင့် enforce ပြီး **Cost Allocation Tags** ဖွင့်ပါ။
-2. **Right-Sizing with AWS Compute Optimizer:** CPU < 10% သာ သုံးနေသော over-provisioned `m6i.2xlarge` များကို `m6i.large` သို့ လျှော့ချပြီး EBS `gp2` များကို ပိုမြန်ပြီး 20% ပိုသက်သာသော **`gp3`** သို့ migrate လုပ်ပါ။
-3. **Eliminate Cloud Waste:** Unattached EBS volumes, idle Elastic IPs, forgotten dev RDS instances, old EBS snapshots, နှင့် NAT Gateway S3 traffic (S3 Gateway Endpoint ဖွင့်ပါ!) များကို လစဉ် audit ရှင်းလင်းပါ။
+Aurora သည် data ကို <TermTooltip term="Aurora Cluster Volume" meaning="Availability Zones 3 ခုအတွင်း data copies 6 ခု (AZ တစ်ခုလျှင် 2 ခု) ဖြန့်ကျက်သိမ်းဆည်းပြီး Write Quorum 4/6 နှင့် Read Quorum 3/6 ဖြင့် self-healing လုပ်ပေးသော virtual SSD storage array">Aurora Cluster Volume</TermTooltip> ဟုခေါ်သော distributed SSD storage layer ပေါ်တွင် သိမ်းဆည်းသည်-
+
+- **6 Copies across 3 AZs:** AZ တစ်ခုလျှင် data copy 2 ခုစီ (စုစုပေါင်း 6 copies) အလိုအလျောက် replicate လုပ်ပြီး transaction logs ကို Amazon S3 သို့ စဉ်ဆက်မပြတ် backup ပို့ထားသည်။
+- **Quorum Fault Tolerance:**
+  - **Write Quorum = 4 out of 6 nodes:** Storage node 2 ခု (သို့မဟုတ် **AZ တစ်ခုလုံး** ပြတ်တောက်သွားလျှင်ပင် 4/6 ကျန်နေသေး၍) **write availability လုံးဝမထိခိုက်ပါ**။
+  - **Read Quorum = 3 out of 6 nodes:** AZ တစ်ခုလုံး + အခြား AZ မှ node 1 ခု (စုစုပေါင်း 3 copies) ပျက်စီးသွားသည့်တိုင် **read operations ဆက်လက်အလုပ်လုပ်နိုင်သည်**။
+- **Auto-Scaling Storage:** ကြိုတင် storage size ခန့်မှန်းစရာမလိုဘဲ **10 GiB increments** ဖြင့် **128 TiB** အထိ အလိုအလျောက် တိုးချဲ့ပေးသည် *(SAA-C03 စာအုပ်အဟောင်းတွင် 64 TB ဟု ဖော်ပြထားသော်လည်း modern Aurora သည် 128 TiB အထိ ထောက်ပံ့သည်)*။
+- **Self-Healing & Decoupled Lifecycle:** Storage node တစ်ခု ပျက်လျှင် peer-to-peer အလိုအလျောက် ပြန်ပြင်ပေးပြီး DB instance တစ်ခုကို ဖျက်လိုက်သော်လည်း cluster volume ထဲရှိ data မပျောက်ဆုံးပါ (cluster တစ်ခုလုံး ဖျက်မှသာ ပျက်မည်)။
+
+#### Aurora Replicas, Endpoints နှင့် Failover Speed
+
+Standard RDS နှင့် မတူဘဲ Aurora cluster အတွင်းရှိ **Primary Writer Instance 1 လုံး** နှင့် **Aurora Replicas (Readers) 15 လုံးအထိ** သည် **တူညီသော shared cluster volume ကို အတူတကွ ချိတ်ဆက်ထားသည်**။ Data block များကို disk မှ disk သို့ ထပ်ကူးစရာမလိုဘဲ metadata cache invalidation သာ ပို့ရသဖြင့် replica lag သည် **milliseconds (&lt;10 ms)** သာ ရှိပြီး writer ပျက်သွားပါက reader တစ်ခုကို **&lt;30 seconds** အတွင်း writer အဖြစ် အလိုအလျောက် promote လုပ်ပေးနိုင်သည် (standard RDS Multi-AZ ၏ 60–120s ထက် များစွာမြန်သည်)။
+
+> **Book Erratum Clarification:** SAA-C03 စာအုပ်၏ Aurora Cheat Sheet တွင် *"Each database node in a cluster is also a writer node"* ဟု ဖော်ပြချက်မှာ deprecated ဖြစ်သွားသော legacy Aurora Multi-Master ကို ရည်ညွှန်းခြင်းဖြစ်သည်။ Standard Aurora Provisioned နှင့် Serverless v2 တွင် **Writer 1 လုံး + Reader 15 လုံးအထိ** architecture ကိုသာ production တွင် သုံးရသည်။
+
+Aurora cluster တွင် application routing အတွက် endpoint ၃ မျိုး ရှိသည်-
+1. **Cluster Endpoint (Writer):** လက်ရှိ primary writer instance ကိုသာ အမြဲညွှန်ပြီး failover ဖြစ်လျှင် writer အသစ်ဆီ အလိုအလျောက် ပြောင်းပေးသည်။
+2. **Reader Endpoint:** Aurora Replicas အားလုံးဆီ read connections များကို DNS load-balance ခွဲပေးပြီး Replica Auto Scaling (CPU သို့ Connections metric) နှင့် တွဲသုံးနိုင်သည်။
+3. **Custom Endpoint:** ဥပမာ high-RAM `db.r6i.4xlarge` replicas 2 လုံးကို BI analytics အတွက် သီးခြားခွဲထုတ်ပြီး OLTP web readers များနှင့် မရောအောင် route လုပ်ရန် သုံးသည်။
+
+#### Aurora Advanced Features (Global DB, Serverless v2, Backtrack, Parallel Query)
+
+- **Aurora Global Database:** Primary Region 1 ခုမှ Secondary Regions **5 ခုအထိ** storage-level replication (&lt;1 second lag) ဖြင့် ကူးယူပေး၍ ကမ္ဘာအနှံ့ low-latency local reads နှင့် **RPO &lt;1s / RTO &lt;1 minute** Cross-Region Disaster Recovery ပေးနိုင်သည်။
+- **Aurora Serverless v2:** Traffic spike သို့ unpredictable workloads အတွက် capacity ကို **ACUs (Aurora Capacity Units)** ဖြင့် စက္ကန့်ပိုင်းအတွင်း ချက်ချင်း scale up/down လုပ်ပေးသည်။
+- **Aurora Backtrack (MySQL):** Backup မှ instance အသစ် restore လုပ်စရာမလိုဘဲ accidental `DROP TABLE` သို့ bad migration ကို စက္ကန့်ပိုင်းအတွင်း in-place rewind ပြန်လှည့်ပေးနိုင်သည်။
+- **Parallel Query:** Analytical query များကို compute node တစ်ခုတည်း မလုပ်ဘဲ storage layer ရှိ SSD node CPUs ထောင်ချီဆီ ဖြန့်ချ၍ push-down တွက်ချက်ပေးသည်။
+
+#### Inline Command 3 — Aurora Cluster Inspection & Controlled Failover Drill (`Incident / DR Drill`)
+
+- **When to run:** Production go-live မတိုင်မီ သို့မဟုတ် quarterly GameDay တွင် Aurora failover latency (&lt;30s) နှင့် application reconnect behavior ကို စမ်းသပ်ချိန်။
+- **Flag breakdown:** `describe-db-clusters` သည် writer/reader endpoints နှင့် cluster members ကို စစ်သည်; `failover-db-cluster --target-db-instance-identifier` သည် သတ်မှတ်ထားသော Aurora Replica ကို primary writer အဖြစ် controlled promote လုပ်သည်။
+- **Before → After:** `prod-aurora-pg-reader-1` သည် Reader မှ Writer ဖြစ်လာပြီး Cluster Endpoint DNS သည် စက္ကန့် 30 အောက်အတွင်း IP အသစ်ဆီ ပြောင်းလဲသွားမည်။
+
+```bash
+aws rds describe-db-clusters \
+  --db-cluster-identifier prod-aurora-pg \
+  --query 'DBClusters[0].{Endpoint:Endpoint,ReaderEndpoint:ReaderEndpoint,MultiAZ:MultiAZ,Encrypted:StorageEncrypted,Members:DBClusterMembers[*].[DBInstanceIdentifier,IsClusterWriter]}'
+
+aws rds failover-db-cluster \
+  --db-cluster-identifier prod-aurora-pg \
+  --target-db-instance-identifier prod-aurora-pg-reader-1
+```
 
 ---
 
-## Module A.10 Summary (What to Keep)
+### 10.4 Amazon DynamoDB — Partition/Sort Keys, Capacity Units, GSI/LSI နှင့် DAX <SectionRef section="A.10" />
 
-- Account တိုင်းတွင် **All-Region CloudTrail** (log validation ON), **AWS Config**, **GuardDuty**, နှင့် **Security Hub** (CIS Benchmark) ဖွင့်ထားပါ။
-- Steady baseline အတွက် **Savings Plans / Reserved Instances**, fault-tolerant stateless bursts အတွက် **Spot Instances** (2-min interruption handler) ရွေးချယ်ပါ။
-- Mandatory cost-allocation tags, Compute Optimizer right-sizing, `gp2 → gp3`, နှင့် S3 Gateway Endpoints ဖြင့် cloud waste ကို စဉ်ဆက်မပြတ် လျှော့ချပါ။
+Amazon က မိမိ၏ e-commerce Oracle databases များကို ခွဲခြမ်းစိတ်ဖြာကြည့်ရာ query 70% သည် primary key ဖြင့် single row ဖတ်ခြင်း၊ 20% သည် single table မှ multiple rows ဖတ်ခြင်းဖြစ်ပြီး complex multi-table JOINs မှာ 10% သာ ရှိကြောင်း တွေ့ရှိခဲ့သည်။ ထို single-digit-millisecond, internet-scale OLTP လိုအပ်ချက်အတွက် **Amazon DynamoDB** (fully managed serverless NoSQL key-value & document database) ကို တည်ဆောက်ခဲ့သည်။
+
+#### Table Design, Primary Keys နှင့် Hot Partition Avoidance
+
+DynamoDB table တစ်ခုတွင် items (rows) နှင့် flexible JSON attributes (columns) ပါဝင်ပြီး **Primary Key** ပုံစံ ၂ မျိုး ရှိသည်-
+1. **Simple Primary Key:** **Partition Key (Hash Key)** တစ်ခုတည်း (ဥပမာ `user_id`) — DynamoDB သည် partition key ကို hash တွက်၍ မည်သည့် SSD storage partition တွင် သိမ်းမည်ကို ဆုံးဖြတ်သည်။
+2. **Composite Primary Key:** **Partition Key + Sort Key (Range Key)** (ဥပမာ `customer_id` + `order_timestamp`) — တူညီသော partition key အောက်ရှိ items များကို Sort Key အလိုက် အစဉ်လိုက် စီသိမ်းထား၍ range queries (`BETWEEN`, `begins_with`) ကို မြန်ဆန်စွာ ဖတ်နိုင်သည်။
+
+> **Hot Partition Anti-Pattern:** Partition Key ကို cardinality နိမ့်သော `country_code` (သို့ `status = "ACTIVE"`) ထားမိလျှင် traffic 90% သည် storage partition တစ်ခုတည်းပေါ် စုပုံသွားပြီး **ProvisionedThroughputExceededException** throttling ဖြစ်တတ်သည်။ အမြဲတမ်း uniform distribution ရှိသော high-cardinality key (`user_id`, `device_uuid`, `order_id`) ကိုသာ Partition Key အဖြစ် ရွေးချယ်ပါ။
+
+#### Read/Write Capacity Units (RCU / WCU) နှင့် Capacity Modes
+
+DynamoDB throughput ကို capacity units ဖြင့် တိုင်းတာသည်-
+- **1 RCU (Read Capacity Unit):** **4 KB** အထိ item တစ်ခုအတွက် **1 Strongly Consistent Read / sec** သို့မဟုတ် **2 Eventually Consistent Reads / sec** (default read mode သည် eventual consistency ဖြစ်၍ RCU တစ်ဝက်သာ ကုန်သည်)။ Item size ကို 4 KB multiples အဖြစ် အပေါ်တင် (ceiling) တွက်ရသည် — ဥပမာ **10 KB item** ကို strong read 1 ကြိမ်ဖတ်လျှင် `ceil(10/4) = 3 RCUs`, eventual read 1 ကြိမ်ဖတ်လျှင် `3 × 0.5 = 1.5 RCUs` ကုန်မည်။
+- **1 WCU (Write Capacity Unit):** **1 KB** အထိ item တစ်ခုအတွက် **1 Standard Write / sec** (ceiling တွက်သည် — ဥပမာ **2.5 KB item** 1 ကြိမ်ရေးလျှင် `ceil(2.5/1) = 3 WCUs`)။
+- **ACID Transactions (`TransactWriteItems` / `TransactGetItems`):** Multi-item ACID atomic operations များသည် prepare + commit ၂ ဆင့်လုပ်ရ၍ standard capacity ၏ **2× RCUs/WCUs** ကုန်ကျသည်။
+- **Provisioned Mode (+ Auto Scaling & 300s Token Bucket Burst):** Predictable traffic အတွက် စျေးသက်သာပြီး unused tokens များကို 5 မိနစ် (300s) burst capacity အဖြစ် စုထားပေးသည်။
+- **On-Demand Mode:** Unpredictable traffic spikes သို့မဟုတ် workload အသစ်များအတွက် capacity ကြိုတွက်စရာမလိုဘဲ pay-per-request အလိုအလျောက် scale လုပ်ပေးသည်။
+
+#### Secondary Indexes (LSI vs GSI), DAX, Global Tables နှင့် PITR
+
+| Feature | Local Secondary Index (LSI) | Global Secondary Index (GSI) |
+|---|---|---|
+| **Key Schema** | Table နှင့် **တူညီသော Partition Key** + Sort Key အသစ် | **Partition Key အသစ်** + optional Sort Key အသစ် |
+| **Creation Timing** | **Table ဖန်တီးချိန်တွင်သာ** သတ်မှတ်နိုင် (နောက်မှ ထည့်/ဖျက်မရ) | **အချိန်မရွေး** ထည့်သွင်း/ပြင်ဆင်/ဖျက်သိမ်းနိုင် |
+| **Throughput & Consistency** | Base table ၏ RCU/WCU ကို မျှဝေသုံး; **Strong & Eventual** read နှစ်မျိုးလုံး ရ | သီးခြား RCU/WCU ရှိ; **Eventual Consistency Only** |
+
+- **<TermTooltip term="DynamoDB Accelerator (DAX)" meaning="DynamoDB ရှေ့တွင် ထားသည့် API-compatible fully managed in-memory cache ဖြစ်ပြီး read-heavy eventual queries များကို milliseconds မှ microseconds အထိ မြန်စေသော accelerator">DynamoDB Accelerator (DAX)</TermTooltip>:** Code ပြင်စရာမလိုဘဲ DynamoDB read latency ကို milliseconds မှ **microseconds** အထိ လျှော့ချပေးသော in-memory write-through cache ဖြစ်သည်။ **သတိပြုရန်:** DAX သည် **`ConsistentRead=true` (Strongly Consistent Reads)** ကို cache မလုပ်ဘဲ DynamoDB ဆီ တိုက်ရိုက် pass-through ပို့သဖြင့် strong-consistency banking balance checks သို့ write-heavy workloads အတွက် မသင့်တော်ပါ။
+- **DynamoDB Global Tables:** Multi-Region **Active-Active** replication ပေး၍ Region တိုင်းတွင် single-digit-ms local reads **နှင့် writes** နှစ်မျိုးလုံး လုပ်နိုင်သည်။
+- **DynamoDB Streams + Lambda & PITR:** Item-level changes များကို Lambda triggers သို့ Kinesis Data Streams သို့ real-time ပို့နိုင်ပြီး **Point-in-Time Recovery (PITR)** ဖြင့် လွန်ခဲ့သော **35 ရက်အတွင်း** မည်သည့်စက္ကန့်ကိုမဆို table အသစ်အဖြစ် ပြန် restore လုပ်နိုင်သည်။
+
+#### Inline Command 4 — Production DynamoDB Table Creation with KMS & PITR (`Daily Provisioning`)
+
+- **When to run:** Serverless microservices အတွက် high-cardinality composite-key DynamoDB table အသစ် ဖန်တီးချိန်။
+- **Flag breakdown:** `--attribute-definitions` နှင့် `--key-schema` သည် `user_id` (HASH/Partition Key) + `order_ts` (RANGE/Sort Key) ကို သတ်မှတ်သည်; `--billing-mode PAY_PER_REQUEST` သည် On-Demand mode ဖွင့်သည်; `--sse-specification Enabled=true,SSEType=KMS` သည် CMK encryption ဖွင့်ပြီး ဒုတိယ command `update-continuous-backups` သည် 35-day PITR ကို ဖွင့်ပေးသည်။
+- **Before → After:** Hot-partition ခံနိုင်ရည်ရှိသော, KMS-encrypted, 35-day PITR active ဖြစ်သည့် serverless table (`TableStatus: ACTIVE`) ရရှိမည်။
+
+```bash
+aws dynamodb create-table \
+  --table-name prod-user-orders \
+  --attribute-definitions AttributeName=user_id,AttributeType=S AttributeName=order_ts,AttributeType=S \
+  --key-schema AttributeName=user_id,KeyType=HASH AttributeName=order_ts,KeyType=RANGE \
+  --billing-mode PAY_PER_REQUEST \
+  --sse-specification Enabled=true,SSEType=KMS,KMSMasterKeyId=alias/prod-ddb
+
+aws dynamodb update-continuous-backups \
+  --table-name prod-user-orders \
+  --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true
+```
+
+---
+
+### 10.5 Amazon ElastiCache (Valkey/Redis vs Memcached) နှင့် Amazon Redshift (OLAP) <SectionRef section="A.10" />
+
+#### In-Memory Caching — ElastiCache for Valkey / Redis vs Memcached
+
+Application က database ဆီ တူညီသော product catalog, session token, သို့မဟုတ် gaming leaderboard query များကို စက္ကန့်တိုင်း ထောင်ချီခေါ်နေလျှင် RDS CPU နှင့် IOPS ပိတ်ဆို့လာသည်။ **Amazon ElastiCache** သည် RAM (in-memory) ပေါ်တွင် **sub-millisecond** latency ဖြင့် cache လုပ်ပေး၍ backend database ဝန်ထုပ်ကို 80–95% အထိ လျှော့ချပေးပြီး stateless EC2/ECS web servers များအတွက် central session store အဖြစ် အလုပ်လုပ်သည်။
+
+| နှိုင်းယှဉ်ချက် | ElastiCache for Valkey / Redis OSS | ElastiCache for Memcached |
+|---|---|---|
+| **Data Structures** | Strings, Hashes, Lists, Sets, **Sorted Sets (Leaderboards)**, Streams, Pub/Sub | Simple **Key-Value** strings/objects only |
+| **Multi-AZ & Failover** | **Yes** (Replication Group + Automatic Failover) | **No** (AZ ပျက်လျှင် cache node data ပျောက်မည်) |
+| **Persistence & Backup** | **Yes** (RDB Snapshots / AOF, S3 backup/restore) | **No** (Pure volatile RAM only) |
+| **Scaling Architecture** | Up to **500 shards** (Cluster Mode Enabled) + **Global Datastore (&lt;1s cross-region)** | Horizontal scaling up to **40 nodes**, **multi-threaded** compute |
+| **Security** | **TLS in-transit, KMS at-rest, AUTH token & RBAC User Groups** | SASL auth / TLS (simpler feature set, no persistence) |
+| **Modern 2026 Guidance** | **Valkey** (open-source Linux Foundation drop-in fork of Redis 7.2, **20–30% cheaper**) ကို default ရွေးပါ | Multi-threaded pure volatile object caching တစ်ခုတည်း လိုမှသာ ရွေးပါ |
+
+**Caching Patterns:**
+- **Cache-Aside (Lazy Loading):** App က cache ကို အရင်စစ်သည်; *cache miss* ဖြစ်မှ DB မှ ဖတ်၍ cache ထဲ **TTL (Time-To-Live)** ဖြင့် ပြန်ထည့်သည်။ မဖတ်သော data များ RAM မကုန်သော်လည်း TTL မတိုင်မီ stale data ဖြစ်နိုင်သည်။
+- **Write-Through:** DB ကို write လုပ်တိုင်း cache ကိုပါ တစ်ပြိုင်နက် update လုပ်၍ data အမြဲ fresh ဖြစ်သော်လည်း မဖတ်မည့် data များအတွက် RAM နေရာယူနိုင်၍ TTL နှင့် တွဲသုံးရသည်။
+
+#### Inline Command 5 — Hardened Multi-AZ ElastiCache for Valkey (`Daily Provisioning / Hardening`)
+
+- **When to run:** Production stateless web sessions သို့ real-time leaderboards အတွက် resilient, encrypted cache cluster တည်ဆောက်ချိန်။
+- **Flag breakdown:** `--engine valkey` သည် modern cost-optimized Redis-compatible engine ရွေးသည်; `--automatic-failover-enabled --multi-az-enabled` သည် primary node ပျက်လျှင် အခြား AZ ရှိ replica ကို အလိုအလျောက် promote လုပ်ပေးသည်; `--at-rest-encryption-enabled` နှင့် `--transit-encryption-enabled --transit-encryption-mode required` သည် plaintext TCP 6379 connections ကို ပိတ်ဆို့၍ TLS ကို မဖြစ်မနေ enforce လုပ်သည်။
+- **Before → After:** Private cache subnet group အတွင်း TLS-only, KMS-encrypted, Multi-AZ Valkey cluster တစ်ခု ဖြစ်ပေါ်လာမည်။
+
+```bash
+aws elasticache create-replication-group \
+  --replication-group-id prod-sessions-valkey \
+  --replication-group-description "Production Multi-AZ TLS Valkey" \
+  --engine valkey \
+  --cache-node-type cache.r7g.large \
+  --num-cache-clusters 2 \
+  --automatic-failover-enabled \
+  --multi-az-enabled \
+  --at-rest-encryption-enabled \
+  --transit-encryption-enabled \
+  --transit-encryption-mode required \
+  --subnet-group-name prod-private-cache-subnets
+```
+
+#### Amazon Redshift — Columnar OLAP Data Warehouse & Redshift Spectrum
+
+OLTP transaction queries များအတွက် RDS/Aurora ကို သုံးသကဲ့သို့ petabyte-scale analytical BI queries (ဥပမာ ၅ နှစ်စာ ရောင်းအားကို Region အလိုက် `GROUP BY` တွက်ခြင်း) အတွက် **Amazon Redshift** (SQL-based MPP OLAP Data Warehouse) ကို သုံးရသည်။
+
+- **Columnar Storage & MPP:** Row-by-row မသိမ်းဘဲ column အလိုက် ဆက်တိုက်သိမ်းသဖြင့် compression ratio မြင့်မားပြီး query တွင် လိုအပ်သော columns များကိုသာ ဖတ်၍ I/O ကို များစွာလျှော့ချပေးသည်။ **Leader Node** က SQL client (JDBC/ODBC) connections နှင့် query execution plan ကို ညှိနှိုင်းပြီး **Compute Nodes** များက parallel တွက်ချက်သည်။
+- **RA3 Nodes (Modern Standard):** Legacy `DC2`/`DS2` nodes များနှင့် မတူဘဲ **RA3** nodes များသည် compute နှင့် managed S3-backed storage ကို သီးခြားခွဲ scale လုပ်နိုင်ပြီး cluster တစ်ခုလျှင် multi-petabyte အထိ သိမ်းနိုင်သည်။ Unpredictable BI workloads အတွက် **Redshift Serverless** နှင့် traffic spikes အတွက် **Concurrency Scaling** ကို သုံးနိုင်သည်။
+- **<TermTooltip term="Redshift Spectrum" meaning="Amazon S3 Data Lake ထဲရှိ exabytes ပမာဏ Parquet/ORC/CSV ဖိုင်များကို Redshift cluster storage ထဲ copy/load လုပ်စရာမလိုဘဲ standard SQL ဖြင့် တိုက်ရိုက် query ဖတ်နိုင်သော serverless query layer">Redshift Spectrum</TermTooltip> & AQUA:** S3 data lake ထဲရှိ raw Parquet/JSON exabytes များကို Redshift ထဲ ETL load မလုပ်ဘဲ SQL ဖြင့် တိုက်ရိုက် join/query ဖတ်နိုင်ပြီး **AQUA** (Advanced Query Accelerator) hardware cache နှင့် **Redshift ML** (SQL ဖြင့် SageMaker ML model train ခြင်း) ကို ပံ့ပိုးသည်။
+- **Durability (3 Copies):** Redshift သည် original copy, cluster compute-node replica copy, နှင့် **Amazon S3 continuous snapshot backup** (1–35 days retention, cross-region copy ပါရ) စုစုပေါင်း 3 copies ဖြင့် ကာကွယ်ထားပြီး VPC isolation + KMS encryption + SSL/TLS in-transit ကို ထောက်ပံ့သည်။
+
+---
+
+### 10.6 Database Security & Pitfalls — Public Exposure, Static Passwords & Unencrypted Backups <SectionRef section="A.10" />
+
+Database သည် အဖွဲ့အစည်းတစ်ခုလုံး၏ crown-jewel customer/financial data တည်ရှိရာဖြစ်၍ network, identity, နှင့် cryptography အလွှာ ၃ ခုလုံးတွင် **Defense in Depth** မဖြစ်မနေ ချမှတ်ရမည်။
+
+<Warning title="Critical Production Database Misconfigurations (Top Breach Vectors)">
+1. **Public RDS Exposure (`PubliclyAccessible=true` + SG `0.0.0.0/0`):** Dev/test လွယ်ကူစေရန် RDS ကို public subnet ထဲထည့်ပြီး port `5432`/`3306` ကို internet ဖွင့်ထားခြင်းသည် automated credential-stuffing နှင့် zero-day exploit များ၏ နံပါတ် ၁ ပစ်မှတ်ဖြစ်သည်။
+2. **Hardcoded Static Master Passwords:** App environment variables သို့ Git repo ထဲတွင် DB password အသေထည့်ထားခြင်းသည် rotation မဖြစ်ဘဲ credential leak ဖြစ်လျှင် အကန့်အသတ်မရှိ ဝင်ရောက်ခံရမည်။
+3. **Unencrypted DB & In-Place Encryption Trap:** Unencrypted RDS instance တစ်ခုကို ဖန်တီးပြီးမှ checkbox တစ်ချက်တည်းဖြင့် **in-place direct encrypt လုပ်၍ မရပါ**။ Encrypted snapshot copy ယူ၍ instance အသစ် restore လုပ်ရမည့် downtime-heavy migration လိုအပ်သဖြင့် Day-1 ကတည်းက `--storage-encrypted` ဖွင့်ထားရမည်။
+4. **Cleartext DB/Cache Connections:** TLS/SSL မဖွင့်ထားလျှင် VPC အတွင်း packet sniffing သို့ MITM မှတစ်ဆင့် SQL queries နှင့် session tokens များ plaintext ပေါက်ကြားနိုင်သည်။
+</Warning>
+
+#### Security-by-Default Hardening Controls
+
+1. **Zero Public Exposure (Network Isolation):** RDS, Aurora, ElastiCache, နှင့် Redshift ကို **Private DB Subnet Group** (Internet Gateway route လုံးဝမရှိသော isolated subnets) ထဲတွင်သာ ထား၍ `--no-publicly-accessible` သတ်မှတ်ပါ။ Security Group inbound rule တွင် CIDR IP range အစား **SG-to-SG chaining** (ဥပမာ `sg-app-tier` မှ `sg-db-tier` port `5432` သို့သာ ခွင့်ပြု) ကို သုံးပါ။
+2. **Eliminate Static Passwords (<TermTooltip term="IAM Database Authentication" meaning="RDS/Aurora တွင် static password အစား IAM Role ဖြင့် 15 မိနစ်သာ သက်တမ်းရှိသော SigV4-signed temporary token ထုတ်ယူကာ TLS ပေါ်မှ လုံခြုံစွာ authenticate လုပ်သော နည်းလမ်း">IAM DB Authentication</TermTooltip> & Secrets Manager):**
+   - MySQL/PostgreSQL/Aurora တွင် short-lived (15-min) **IAM DB Authentication** token သုံးပါ (TLS ကိုပါ အလိုအလျောက် enforce လုပ်သည်)။
+   - Legacy password auth လိုအပ်ပါက **AWS Secrets Manager** တွင် သိမ်း၍ 30-day automatic Lambda rotation ဖွင့်ပြီး RDS Proxy နှင့် တွဲသုံးပါ။
+3. **Encryption at Rest & In-Transit:** KMS Customer Managed Key (CMK) ဖြင့် storage, automated backups, snapshots, နှင့် read replicas အားလုံးကို encrypt လုပ်ပါ။ PostgreSQL parameter group တွင် `rds.force_ssl = 1` (MySQL တွင် `require_secure_transport = ON`) နှင့် ElastiCache တွင် `--transit-encryption-mode required` ဖွင့်ပါ။
+
+#### Inline Command 6 — Passwordless IAM DB Auth Token & Negative Security Check (`Daily Auth / Security Verification`)
+
+- **When to run:** App container/EC2 instance က IAM Role ဖြင့် RDS/Aurora ဆီ ချိတ်ဆက်ချိန် (Daily) နှင့် Security Audit negative test စစ်ဆေးချိန် (Audit)။
+- **Flag breakdown:** `generate-db-auth-token` သည် local AWS STS credentials ဖြင့် 15-minute SigV4 token ထုတ်ပေးသည် (AWS network call မလိုဘဲ client-side sign လုပ်သည်); `PGSSLMODE=require` သည် non-TLS connection ကို fail-closed ငြင်းပယ်သည်; ဒုတိယ audit query သည် public သို့မဟုတ် unencrypted DB instances များကို ရှာဖွေ၍ တွေ့ပါက CI/audit pipeline ကို fail စေသည်။
+- **Before → After:** Static password ဖိုင်မရှိဘဲ encrypted TLS session ဖြင့် DB ဝင်နိုင်ပြီး `PubliclyAccessible=true` သို့ `StorageEncrypted=false` ရှိသော DB အရေအတွက် `0` ဖြစ်ကြောင်း အတည်ပြုနိုင်သည်။
+
+```bash
+# 1) Generate 15-minute temporary IAM DB token (no static password needed)
+TOKEN=$(aws rds generate-db-auth-token \
+  --hostname prod-orders-pg.c9akciq32.ap-southeast-1.rds.amazonaws.com \
+  --port 5432 \
+  --region ap-southeast-1 \
+  --username app_iam_user)
+
+PGSSLMODE=require PGSSLROOTCERT=/etc/ssl/certs/rds-global-bundle.pem \
+  psql "host=prod-orders-pg.c9akciq32.ap-southeast-1.rds.amazonaws.com port=5432 dbname=orders user=app_iam_user password=${TOKEN}"
+
+# 2) Negative security verification: must return empty list []
+aws rds describe-db-instances \
+  --query 'DBInstances[?PubliclyAccessible==`true` || StorageEncrypted==`false`].DBInstanceIdentifier' \
+  --output json
+```
+
+---
+
+### 10.7 Module A.10 Summary (What to Keep) <SectionRef section="A.10" />
+
+- **Purpose-Built Decision Rule:** OLTP relational → **RDS / Aurora**; serverless single-digit-ms key-value → **DynamoDB**; microsecond RAM cache / sessions / leaderboards → **ElastiCache (Valkey/Redis)**; petabyte columnar SQL analytics → **Redshift RA3 + Spectrum**။
+- **HA vs Scaling:** RDS **Multi-AZ** သည် synchronous HA failover (zero RPO) အတွက်ဖြစ်ပြီး **Read Replicas** သည် asynchronous read scaling အတွက်ဖြစ်သည်; Lambda/bursty connections များအတွက် **RDS Proxy** ထည့်ပါ; client DNS TTL ကို **&lt;30s** ထားပါ။
+- **Aurora Mastery:** **6 copies across 3 AZs** (Write 4/6, Read 3/6), up to 128 TiB auto-scaling storage, up to **15 replicas** (&lt;10ms lag, &lt;30s failover), နှင့် Cross-Region DR အတွက် **Aurora Global Database** (&lt;1s replication)။
+- **DynamoDB Mastery:** High-cardinality **Partition Key** ဖြင့် hot partition ရှောင်ပါ; `1 RCU = 4 KB strong / 2 eventual`, `1 WCU = 1 KB`; table ဖန်တီးပြီးမှ query pattern အသစ်အတွက် **GSI** သုံးပါ; **DAX** သည် eventual read-heavy workloads အတွက်သာ ဖြစ်ပြီး strongly consistent reads ကို cache မလုပ်ပါ။
+- **ElastiCache & Redshift:** Persistence, Multi-AZ failover, Sorted Sets နှင့် TLS/RBAC အတွက် **ElastiCache for Valkey / Redis** ကို ရွေးပါ; pure volatile multi-threaded cache အတွက်သာ **Memcached** သုံးပါ; S3 Parquet direct SQL analytics အတွက် **Redshift Spectrum** သုံးပါ။
+- **Security-by-Default:** Private DB subnets (`--no-publicly-accessible`), SG-to-SG chaining, Day-1 KMS encryption at rest (unencrypted RDS ကို snapshot → encrypted copy → restore ဖြင့်သာ ပြောင်းနိုင်), forced TLS (`rds.force_ssl=1`), နှင့် **IAM DB Auth / Secrets Manager rotation** ကို အမြဲ enforce လုပ်ပါ။
