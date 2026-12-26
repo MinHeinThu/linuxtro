@@ -67,13 +67,14 @@ describe("curriculum manifests", () => {
     ).toBe(150);
   });
 
-  it("migrates Linux, Git, Docker, and CI/CD and keeps the other six courses legacy", () => {
-    expect(COURSE_MANIFESTS.filter((m) => m.status === "migrated")).toHaveLength(4);
+  it("migrates Linux, Git, Docker, CI/CD, and AWS and keeps the other five courses legacy", () => {
+    expect(COURSE_MANIFESTS.filter((m) => m.status === "migrated")).toHaveLength(5);
     expect(COURSE_MANIFESTS.find((m) => m.id === "linux")?.status).toBe("migrated");
     expect(COURSE_MANIFESTS.find((m) => m.id === "git")?.status).toBe("migrated");
     expect(COURSE_MANIFESTS.find((m) => m.id === "docker")?.status).toBe("migrated");
     expect(COURSE_MANIFESTS.find((m) => m.id === "cicd")?.status).toBe("migrated");
-    expect(COURSE_MANIFESTS.filter((m) => m.status === "legacy")).toHaveLength(6);
+    expect(COURSE_MANIFESTS.find((m) => m.id === "aws")?.status).toBe("migrated");
+    expect(COURSE_MANIFESTS.filter((m) => m.status === "legacy")).toHaveLength(5);
   });
 
   it("has no structural errors in the current manifests", () => {
@@ -87,8 +88,8 @@ describe("curriculum manifests", () => {
 
   it("reports legacy TODO but no errors for the current curriculum audit", () => {
     const result = auditCurriculum();
-    expect(result.legacyCount).toBe(6);
-    expect(result.migratedCount).toBe(4);
+    expect(result.legacyCount).toBe(5);
+    expect(result.migratedCount).toBe(5);
     expect(result.targetChapterCount).toBe(150);
     expect(result.issues.filter((i) => i.severity === "error")).toEqual([]);
     expect(result.issues.some((i) => i.code === "LEGACY_TODO")).toBe(true);

@@ -10,7 +10,7 @@
 | Git | **migrated** | 10/10 (G.1–G.10) | 3 × 3 milestones, 100 pts each (100% English, 10/10 chapters) |
 | Docker | **migrated** | 17/17 (D.0–D.16) | 3 × 3 milestones, 100 pts each (100% English, 17/17 chapters) |
 | CI/CD | **migrated** | 20/20 (CI.1–CI.20) | 3 × 3 milestones, 100 pts each (100% English, 20/20 chapters) |
-| AWS | **legacy, in progress** | 16/16 (A.1–A.16 done) | 2-milestone exams |
+| AWS | **migrated** | 16/16 (A.1–A.16) | 3 × 3 milestones, 100 pts each (100% English, 16/16 chapters) |
 | IaC, K8s, SRE, Go, Capstone | **legacy** | not migrated | 2-milestone exams |
 
 ## Recent Linux cold-review work
@@ -101,15 +101,16 @@
 - A.14 Designing Cost-Effective Database Solutions — ✅ commit `d901882` (3,664 words, 8 H3, 6 tooltips, 3 labs / 8 steps, 8 quizzes; 3 concepts for A.14 registered in `concepts.ts`)
 - A.15 Designing Cost-Effective Network Architectures — ✅ commit `cda343b` (3,334 words, 7 H3, 6 tooltips, 3 labs / 8 steps, 8 quizzes)
 - A.16 Final Preparation & End-to-End Well-Architected Synthesis — ✅ commit `55772d4` (3,640 words, 8 H3, 5 tooltips, 3 labs / 8 steps, 8 quizzes; `m13`–`m16` wired into `awsCourse.tsx`)
+- 3 English Practical Exams (`AWS-PEX-01`..`03`, 3 milestones × 100 pts, 16/16 chapters) + `src/curriculum/aws.json` flipped to **migrated**
 
 ## Next step
 
-**05. AWS** — all 16 chapters (**A.1–A.16**) are complete; next rebuild the 3 practical exams (`src/courses/aws-book/exams.json`, ≥3 milestones / 100 pts each) and flip `src/curriculum/aws.json` to `migrated`.
+**06. Infrastructure as Code (Terraform)** — produce blueprint (`docs/blueprints/iac.md`), populate `src/curriculum/iac.json` chapters, then author in parallel batches with 2-Part Practical Labs and rebuild 3 English Practical Exams.
 
 ## Open issues
 
-- Do not regress migrated courses (`linux`, `git`, `docker`, `cicd`).
-- Courses 05–10 (`aws`, `iac`, `k8s`, `sre`, `go`, `capstone`) remain `legacy` pending migration one course at a time.
+- Do not regress migrated courses (`linux`, `git`, `docker`, `cicd`, `aws`).
+- Courses 06–10 (`iac`, `k8s`, `sre`, `go`, `capstone`) remain `legacy` pending migration one course at a time.
 
 ## Validation commands
 
