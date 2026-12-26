@@ -1,1 +1,263 @@
-[]
+[
+  {
+    "id": "LA.9.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: Hardened Elastic Compute Stack (EC2 Launch Template/ASG + ECS Fargate + Lambda/CloudWatch)",
+    "scenarioMy": "Production e-commerce platform အသစ်အတွက် AWS Elastic Compute Architecture ၃ လွှာ—(1) IMDSv2 + gp3 Golden AMI Launch Template နှင့် Warm Pool/Lifecycle Hook ပါ Multi-AZ ASG၊ (2) Execution Role vs Task Role ခွဲခြားပြီး non-root/read-only harden လုပ်ထားသော ECS Fargate Task Definition၊ နှင့် (3) ARM64 Lambda (Reserved Concurrency + Secrets Manager) + CloudWatch Unified Agent/breaching alarm—တို့ကို `/var/tmp/lt_aws_a9_build` local sandbox အတွင်း အဆင့်လိုက် တည်ဆောက်ပြီး negative security tests များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.9.1.1",
+        "titleMy": "Step 1: Hardened EC2 Launch Template (IMDSv2/gp3) & Multi-AZ ASG with Target Tracking & Warm Pool",
+        "setup": "rm -rf /var/tmp/lt_aws_a9_build && mkdir -p /var/tmp/lt_aws_a9_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a9_build/ec2-asg-spec.json\n{\n  \"launchTemplate\": {\n    \"name\": \"prod-api-lt\",\n    \"version\": 1,\n    \"amiOs\": \"al2023\",\n    \"instanceType\": \"m7g.large\",\n    \"imageBlockPublicAccess\": \"block-new-sharing\",\n    \"metadataOptions\": {\"httpTokens\": \"required\", \"httpPutResponseHopLimit\": 1},\n    \"rootVolume\": {\"type\": \"gp3\", \"sizeGiB\": 30, \"encrypted\": true}\n  },\n  \"autoScalingGroup\": {\n    \"name\": \"prod-api-asg\",\n    \"usesLaunchTemplate\": true,\n    \"availabilityZones\": [\"ap-southeast-1a\", \"ap-southeast-1b\", \"ap-southeast-1c\"],\n    \"minSize\": 2, \"desiredCapacity\": 4, \"maxSize\": 12,\n    \"healthCheckType\": \"ELB\",\n    \"detailedMonitoringSeconds\": 60,\n    \"scalingPolicy\": {\"type\": \"TargetTrackingScaling\", \"metric\": \"ASGAverageCPUUtilization\", \"targetValue\": 60.0},\n    \"warmPool\": {\"enabled\": true, \"poolState\": \"Stopped\", \"minSize\": 2},\n    \"lifecycleHook\": {\"transition\": \"autoscaling:EC2_INSTANCE_TERMINATING\", \"heartbeatTimeoutSeconds\": 300}\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a9_build/ec2-asg-spec.json'))\nlt = d['launchTemplate']\nassert lt['amiOs'] == 'al2023' and lt['imageBlockPublicAccess'] == 'block-new-sharing'\nassert lt['metadataOptions']['httpTokens'] == 'required' and lt['metadataOptions']['httpPutResponseHopLimit'] == 1\nassert lt['rootVolume']['type'] == 'gp3' and lt['rootVolume']['encrypted'] is True\nasg = d['autoScalingGroup']\nassert asg['usesLaunchTemplate'] is True and len(asg['availabilityZones']) >= 2\nassert asg['minSize'] <= asg['desiredCapacity'] <= asg['maxSize']\nassert asg['healthCheckType'] == 'ELB' and asg['detailedMonitoringSeconds'] == 60\nassert asg['scalingPolicy']['type'] == 'TargetTrackingScaling' and asg['warmPool']['enabled'] is True\nassert asg['lifecycleHook']['heartbeatTimeoutSeconds'] <= 172800\n# Negative IMDSv1 test: unauthenticated GET without session token must return 401\ndef imds_request(http_tokens, has_session_token):\n    return 401 if (http_tokens == 'required' and not has_session_token) else 200\nassert imds_request(lt['metadataOptions']['httpTokens'], False) == 401\nprint('EC2_LT_ASG_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Launch Template တွင် `httpTokens: required` နှင့် `httpPutResponseHopLimit: 1` သတ်မှတ်ထားပါက token မပါဘဲ `169.254.169.254` ကို IMDSv1 GET ခေါ်ကြည့်လျှင် ဘယ် HTTP status code ရမည်နည်း။ ALB နောက်ရှိ ASG တွင် `healthCheckType` ကို အဘယ်ကြောင့် `ELB` ထားရသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "EC2_LT_ASG_HARDENED_OK",
+            "hintMy": "AL2023, IMDSv2 (`required`, hopLimit `1`), encrypted `gp3`, `block-new-sharing`, Multi-AZ ASG, `ELB` health checks, 60s Detailed Monitoring, Target Tracking နှင့် Warm Pool အားလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:EC2_LT_ASG_HARDENED_OK",
+          "failHintMy": "AL2023, IMDSv2 (`required`, hopLimit `1`), encrypted `gp3`, `block-new-sharing`, Multi-AZ ASG, `ELB` health checks, 60s Detailed Monitoring, Target Tracking နှင့် Warm Pool အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — IMDSv2 (401 negative test verified), encrypted gp3 AL2023 Launch Template နှင့် ELB/Target Tracking/Warm Pool Multi-AZ ASG spec အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a9-ec2-asg",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a9_build/ec2-asg-spec.json` ကို Step 4 end-to-end compute stack cross-verification အတွက် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a9_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Policy Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.9.1.2",
+        "titleMy": "Step 2 (Security Hardening): ECS Fargate Task Definition — Separating Execution Role vs Task Role & Container Hardening",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a9_build/ecs-fargate-task.json\n{\n  \"family\": \"prod-orders-api\",\n  \"requiresCompatibilities\": [\"FARGATE\"],\n  \"networkMode\": \"awsvpc\",\n  \"cpu\": \"512\",\n  \"memory\": \"1024\",\n  \"executionRoleArn\": \"arn:aws:iam::111122223333:role/OrdersEcsExecRole\",\n  \"executionRoleActions\": [\"ecr:GetAuthorizationToken\", \"ecr:BatchGetImage\", \"logs:CreateLogStream\", \"logs:PutLogEvents\", \"secretsmanager:GetSecretValue\"],\n  \"taskRoleArn\": \"arn:aws:iam::111122223333:role/OrdersAppTaskRole\",\n  \"taskRoleActions\": [\"dynamodb:GetItem\", \"dynamodb:PutItem\", \"sqs:SendMessage\"],\n  \"container\": {\n    \"name\": \"api\",\n    \"image\": \"111122223333.dkr.ecr.ap-southeast-1.amazonaws.com/orders:v2.4.1\",\n    \"user\": \"1001:1001\",\n    \"readonlyRootFilesystem\": true,\n    \"capabilitiesDrop\": [\"ALL\"]\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a9_build/ecs-fargate-task.json'))\nassert 'FARGATE' in d['requiresCompatibilities'] and d['networkMode'] == 'awsvpc'\nassert d['executionRoleArn'] != d['taskRoleArn']\nassert 'ecr:BatchGetImage' in d['executionRoleActions'] and 'dynamodb:PutItem' not in d['executionRoleActions']\nassert 'dynamodb:PutItem' in d['taskRoleActions'] and 'ecr:BatchGetImage' not in d['taskRoleActions']\nc = d['container']\nassert not c['image'].endswith(':latest') and c['user'] != '0:0' and c['readonlyRootFilesystem'] is True\nassert 'ALL' in c['capabilitiesDrop']\n# Negative security tests: app task role cannot pull ECR images; rootfs write blocked\nassert 'ecr:GetAuthorizationToken' not in d['taskRoleActions']\nwrite_rootfs_result = 'EROFS_DENIED' if c['readonlyRootFilesystem'] else 'WRITTEN'\nassert write_rootfs_result == 'EROFS_DENIED'\nprint('ECS_FARGATE_ROLES_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "ECS Fargate Task Definition တွင် `executionRoleArn` နှင့် `taskRoleArn` ကို ခွဲထားပြီး `readonlyRootFilesystem: true` + `user: 1001:1001` သတ်မှတ်ထားပါက application code က ECR credentials သို့မဟုတ် `/usr/bin` filesystem write ကြိုးစားလျှင် မည်သို့ ဖြစ်သွားမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "ECS_FARGATE_ROLES_HARDENED_OK",
+            "hintMy": "Fargate + `awsvpc`, distinct Execution vs Task role ARNs/actions, pinned image tag (not `:latest`), non-root UID, `readonlyRootFilesystem: true`, နှင့် `capabilitiesDrop: [ALL]` အားလုံး စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:ECS_FARGATE_ROLES_HARDENED_OK",
+          "failHintMy": "Fargate + `awsvpc`, distinct Execution vs Task role ARNs/actions, pinned image tag (not `:latest`), non-root UID, `readonlyRootFilesystem: true`, နှင့် `capabilitiesDrop: [ALL]` အားလုံး စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — ECS Fargate `awsvpc`, Execution Role vs Task Role separation, non-root UID, drop ALL capabilities နှင့် read-only rootfs negative test (`EROFS_DENIED`) အောင်မြင်သည်။"
+        },
+        "traceId": "trace.aws.a9-ecs-fargate",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a9_build/ecs-fargate-task.json` ကို `ec2-asg-spec.json` နှင့်အတူ build sandbox ထဲတွင် ဆက်လက်ထိန်းသိမ်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a9_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Policy Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.9.1.3",
+        "titleMy": "Step 3 (Security Hardening): ARM64 Lambda Least-Privilege/Concurrency Cap & CloudWatch Agent/Breaching Alarm",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a9_build/lambda-cw-spec.json\n{\n  \"lambda\": {\n    \"functionName\": \"prod-invoice-pdf\",\n    \"architecture\": \"arm64\",\n    \"memoryMB\": 1769,\n    \"ephemeralStorageMB\": 2048,\n    \"timeoutSeconds\": 60,\n    \"reservedConcurrentExecutions\": 50,\n    \"iamActions\": [\"s3:GetObject\", \"s3:PutObject\"],\n    \"iamResourceArn\": \"arn:aws:s3:::prod-invoices-2026/output/*\",\n    \"secretSource\": \"aws-secrets-manager\",\n    \"plaintextSecretsInEnv\": false\n  },\n  \"cloudWatch\": {\n    \"unifiedAgentInstalled\": true,\n    \"agentMetrics\": [\"mem_used_percent\", \"disk_used_percent\"],\n    \"alarm\": {\"metric\": \"mem_used_percent\", \"threshold\": 85, \"treatMissingData\": \"breaching\", \"evaluationPeriods\": 3, \"datapointsToAlarm\": 2},\n    \"logGroupRetentionDays\": 30\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a9_build/lambda-cw-spec.json'))\nlam = d['lambda']\nassert lam['architecture'] == 'arm64' and 128 <= lam['memoryMB'] <= 10240\nassert 512 <= lam['ephemeralStorageMB'] <= 10240 and 1 <= lam['timeoutSeconds'] <= 900\nassert lam['reservedConcurrentExecutions'] is not None and 1 <= lam['reservedConcurrentExecutions'] <= 100\nassert '*' not in lam['iamActions'] and lam['iamResourceArn'] != '*'\nassert lam['secretSource'] == 'aws-secrets-manager' and lam['plaintextSecretsInEnv'] is False\ncw = d['cloudWatch']\nassert cw['unifiedAgentInstalled'] is True and 'mem_used_percent' in cw['agentMetrics']\nassert cw['alarm']['treatMissingData'] == 'breaching' and cw['logGroupRetentionDays'] is not None and cw['logGroupRetentionDays'] <= 365\n# Negative concurrency test: invocation #51 must be throttled (429) to protect account pool\nstatus = 429 if 51 > lam['reservedConcurrentExecutions'] else 200\nassert status == 429\nprint('LAMBDA_CW_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Lambda function တွင် `reservedConcurrentExecutions: 50` သတ်မှတ်ထားပါက recursive loop ကြောင့် 51 ခုမြောက် concurrent request ဝင်လာလျှင် AWS က မည်သည့် behavior လုပ်ပြီး account concurrency pool ကို ကာကွယ်ပေးမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "LAMBDA_CW_HARDENED_OK",
+            "hintMy": "ARM64, valid RAM/`/tmp`/timeout limits, Reserved Concurrency cap (429 negative test), scoped IAM (no `*`), Secrets Manager, Unified Agent `mem_used_percent`, `treatMissingData: breaching` နှင့် explicit log retention အားလုံး စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:LAMBDA_CW_HARDENED_OK",
+          "failHintMy": "ARM64, valid RAM/`/tmp`/timeout limits, Reserved Concurrency cap (429 negative test), scoped IAM (no `*`), Secrets Manager, Unified Agent `mem_used_percent`, `treatMissingData: breaching` နှင့် explicit log retention အားလုံး စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — ARM64 Lambda least-privilege + Reserved Concurrency 429 throttle test, Unified Agent RAM metrics, `breaching` alarm နှင့် 30-day log retention အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a9-lambda-cw",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Compute stack artifacts ၃ ခုလုံး (`ec2-asg-spec.json`, `ecs-fargate-task.json`, `lambda-cw-spec.json`) ကို Step 4 cross-verification နှင့် teardown အတွက် အသင့်ပြင်ထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a9_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Policy Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.9.1.4",
+        "titleMy": "Step 4: End-to-End Elastic Compute Stack Verification & Clean Sandbox Teardown",
+        "command": "python3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a9_build'\nfor f in ('ec2-asg-spec.json', 'ecs-fargate-task.json', 'lambda-cw-spec.json'):\n    assert os.path.isfile(os.path.join(base, f)), f'Missing {f}'\nec2 = json.load(open(os.path.join(base, 'ec2-asg-spec.json')))\necs = json.load(open(os.path.join(base, 'ecs-fargate-task.json')))\nlam = json.load(open(os.path.join(base, 'lambda-cw-spec.json')))\nassert ec2['launchTemplate']['metadataOptions']['httpTokens'] == 'required' and ec2['autoScalingGroup']['healthCheckType'] == 'ELB'\nassert ecs['executionRoleArn'] != ecs['taskRoleArn'] and ecs['container']['readonlyRootFilesystem'] is True\nassert lam['lambda']['reservedConcurrentExecutions'] <= 100 and lam['cloudWatch']['alarm']['treatMissingData'] == 'breaching'\nprint('A9_COMPUTE_BUILD_VERIFIED_OK')\nPY\nrm -rf /var/tmp/lt_aws_a9_build && test ! -d /var/tmp/lt_aws_a9_build && echo 'SANDBOX_CLEAN_OK'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Build sandbox ထဲရှိ EC2/ASG, ECS Fargate, နှင့် Lambda/CloudWatch specs ၃ ခုလုံးကို cross-verify လုပ်ပြီး `rm -rf /var/tmp/lt_aws_a9_build` ဖြင့် teardown လုပ်ပါက မည်သည့် confirmation tokens ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A9_COMPUTE_BUILD_VERIFIED_OK",
+            "hintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး `/var/tmp/lt_aws_a9_build` ထဲတွင် ရှိနေရမည်ဖြစ်ပြီး verify အပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A9_COMPUTE_BUILD_VERIFIED_OK",
+          "failHintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး `/var/tmp/lt_aws_a9_build` ထဲတွင် ရှိနေရမည်ဖြစ်ပြီး verify အပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်ရမည်။",
+          "passTraceMy": "Gate pass — EC2/ASG, ECS Fargate နှင့် Lambda/CloudWatch Elastic Compute Stack cross-verification နှင့် clean teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a9-build-verify",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_aws_a9_build` ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးဖြစ်၍ host filesystem တွင် ကျန်ရှိသော temp files မရှိတော့ပါ။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a9_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Policy Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.9.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-901: Container IMDSv1 Credential Leak, Deprecated Launch Config & Hung ALB Targets",
+    "scenarioMy": "Incident Ticket **INC-901 (P1 Security Breach + Scaling Outage):** `/var/tmp/lt_aws_a9_inc1/compute-incident.json` တွင် အမှား ၃ ခု တစ်ပြိုင်တည်း ဖြစ်ပွားနေသည်—(1) Production ASG သည် deprecated `LaunchConfiguration` ကို သုံးနေပြီး IMDSv1 (`httpTokens: optional`, `httpPutResponseHopLimit: 2`) ဖွင့်ထားကာ ALB နောက်တွင် `healthCheckType: EC2` ဖြစ်နေ၍ hung HTTP 500 instances များ အစားထိုးမခံရပါ၊ (2) ECS container task တွင် `taskRoleArn` မရှိဘဲ `executionRoleArn` ထဲသို့ app S3/DynamoDB permissions ရောထည့်ထားပြီး container က `root` (`0:0`) + writable rootfs ဖြင့် run နေသည်၊ (3) Scaling သည် legacy `SimpleScaling` နှင့် `300s` Basic Monitoring ဖြစ်နေ၍ flash traffic တွင် 5+ မိနစ် နောက်ကျနေသည်။ Manifest ကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် `INC901_COMPUTE_REMEDIATED_OK` အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.9.2.1",
+        "titleMy": "Diagnose & Remediate INC-901 (Launch Template IMDSv2, ECS Task Role Separation & Target Tracking)",
+        "setup": "rm -rf /var/tmp/lt_aws_a9_inc1 && mkdir -p /var/tmp/lt_aws_a9_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a9_inc1/compute-incident.json\n{\n  \"asg\": {\n    \"templateKind\": \"LaunchConfiguration\",\n    \"httpTokens\": \"optional\",\n    \"httpPutResponseHopLimit\": 2,\n    \"healthCheckType\": \"EC2\",\n    \"monitoringIntervalSeconds\": 300,\n    \"scalingPolicyType\": \"SimpleScaling\"\n  },\n  \"ecsTask\": {\n    \"networkMode\": \"bridge\",\n    \"executionRoleArn\": \"arn:aws:iam::111122223333:role/SharedGodRole\",\n    \"taskRoleArn\": null,\n    \"executionRoleHasAppDataPerms\": true,\n    \"user\": \"0:0\",\n    \"readonlyRootFilesystem\": false\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a9_inc1/compute-incident.json'\nd = json.load(open(p))\nd['asg'].update({\n    'templateKind': 'LaunchTemplate',\n    'httpTokens': 'required',\n    'httpPutResponseHopLimit': 1,\n    'healthCheckType': 'ELB',\n    'monitoringIntervalSeconds': 60,\n    'scalingPolicyType': 'TargetTrackingScaling'\n})\nd['ecsTask'].update({\n    'networkMode': 'awsvpc',\n    'executionRoleArn': 'arn:aws:iam::111122223333:role/ProdEcsExecRole',\n    'taskRoleArn': 'arn:aws:iam::111122223333:role/ProdAppTaskRole',\n    'executionRoleHasAppDataPerms': False,\n    'user': '1001:1001',\n    'readonlyRootFilesystem': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a9_inc1/compute-incident.json'))\nasg = d['asg']\nassert asg['templateKind'] == 'LaunchTemplate'\nassert asg['httpTokens'] == 'required' and asg['httpPutResponseHopLimit'] == 1\nassert asg['healthCheckType'] == 'ELB' and asg['monitoringIntervalSeconds'] == 60\nassert asg['scalingPolicyType'] in ('TargetTrackingScaling', 'StepScaling')\necs = d['ecsTask']\nassert ecs['networkMode'] == 'awsvpc'\nassert ecs['taskRoleArn'] and ecs['taskRoleArn'] != ecs['executionRoleArn']\nassert ecs['executionRoleHasAppDataPerms'] is False\nassert ecs['user'] != '0:0' and ecs['readonlyRootFilesystem'] is True\nprint('INC901_COMPUTE_REMEDIATED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "INC-901 တွင် container မှ EC2 host IMDS ခိုးယူမှုနှင့် hung HTTP 500 ALB targets ပြဿနာ ၂ ခုလုံးကို ပိတ်ဆို့ရန် `httpPutResponseHopLimit`, `healthCheckType`, နှင့် ECS roles များကို မည်သို့ ပြင်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC901_COMPUTE_REMEDIATED_OK",
+            "hintMy": "`LaunchTemplate`, `httpTokens: required`, `httpPutResponseHopLimit: 1`, `healthCheckType: ELB`, `monitoringIntervalSeconds: 60`, `TargetTrackingScaling`, `awsvpc`, distinct `taskRoleArn` != `executionRoleArn`, non-root `user`, နှင့် `readonlyRootFilesystem: true` အားလုံး စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC901_COMPUTE_REMEDIATED_OK",
+          "failHintMy": "`LaunchTemplate`, `httpTokens: required`, `httpPutResponseHopLimit: 1`, `healthCheckType: ELB`, `monitoringIntervalSeconds: 60`, `TargetTrackingScaling`, `awsvpc`, distinct `taskRoleArn` != `executionRoleArn`, non-root `user`, နှင့် `readonlyRootFilesystem: true` အားလုံး စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-901 Launch Template IMDSv2 hop-limit 1, ELB health checks, 1-min Target Tracking နှင့် hardened ECS Task/Execution Role separation အားလုံး အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a9-inc901",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a9_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.9.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-902: Lambda Concurrency Exhaustion, Plaintext Secret, Missing RAM Telemetry & Infinite Log Cost",
+    "scenarioMy": "Incident Ticket **INC-902 (P1 Serverless Outage + Observability/FinOps Finding):** `/var/tmp/lt_aws_a9_inc2/serverless-cw-incident.json` တွင် အမှား ၃ ခု တစ်ပြိုင်တည်း ဖြစ်ပွားနေသည်—(1) PDF worker Lambda တွင် `iamPolicyActions: [\"*\"]`, plaintext `DB_PASSWORD` env var, `reservedConcurrentExecutions: null` (recursive S3 loop ကြောင့် account တစ်ခုလုံး 1,000 concurrency ပြည့်ကုန်!), နှင့် 45-second PDF job အတွက် `timeoutSeconds: 3` သာ ထားမိ၍ တောက်လျှောက် timeout ဖြစ်နေသည်၊ (2) EC2 fleet တွင် **CloudWatch Unified Agent** မတပ်ထား၍ OOM memory crashes မမြင်ရဘဲ heartbeat alarm တွင် `treatMissingData: missing` ဖြစ်နေသည်၊ (3) CloudWatch Log Group တွင် `retentionInDays: null` (Never Expire) ဖြစ်နေပြီး account AMI public sharing (`unblocked`) ပွင့်နေသည်။ အားလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် `INC902_SERVERLESS_CW_OK` အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.9"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.9.3.1",
+        "titleMy": "Diagnose & Remediate INC-902 (Lambda Concurrency/Secrets/Timeout, CloudWatch Agent/Breaching & Log/AMI Hygiene)",
+        "setup": "rm -rf /var/tmp/lt_aws_a9_inc2 && mkdir -p /var/tmp/lt_aws_a9_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a9_inc2/serverless-cw-incident.json\n{\n  \"lambdaWorker\": {\n    \"iamPolicyActions\": [\"*\"],\n    \"envVars\": {\"DB_PASSWORD\": \"ProdSecret123!\", \"STAGE\": \"prod\"},\n    \"secretSource\": \"plaintext-env\",\n    \"reservedConcurrentExecutions\": null,\n    \"timeoutSeconds\": 3,\n    \"memoryMB\": 128\n  },\n  \"cloudWatch\": {\n    \"cloudWatchAgentInstalled\": false,\n    \"collectsMemoryMetric\": false,\n    \"heartbeatAlarmTreatMissingData\": \"missing\",\n    \"logGroupRetentionDays\": null\n  },\n  \"amiGovernance\": {\n    \"imageBlockPublicAccess\": \"unblocked\"\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a9_inc2/serverless-cw-incident.json'\nd = json.load(open(p))\nd['lambdaWorker'].update({\n    'iamPolicyActions': ['s3:GetObject', 's3:PutObject', 'secretsmanager:GetSecretValue'],\n    'envVars': {'STAGE': 'prod', 'DB_SECRET_ARN': 'arn:aws:secretsmanager:ap-southeast-1:111122223333:secret:prod/db'},\n    'secretSource': 'aws-secrets-manager',\n    'reservedConcurrentExecutions': 50,\n    'timeoutSeconds': 90,\n    'memoryMB': 1769\n})\nd['cloudWatch'].update({\n    'cloudWatchAgentInstalled': True,\n    'collectsMemoryMetric': True,\n    'heartbeatAlarmTreatMissingData': 'breaching',\n    'logGroupRetentionDays': 30\n})\nd['amiGovernance'].update({\n    'imageBlockPublicAccess': 'block-new-sharing'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a9_inc2/serverless-cw-incident.json'))\nlam = d['lambdaWorker']\nassert '*' not in lam['iamPolicyActions'] and len(lam['iamPolicyActions']) >= 2\nassert 'DB_PASSWORD' not in lam['envVars'] and lam['secretSource'] == 'aws-secrets-manager'\nassert lam['reservedConcurrentExecutions'] is not None and 1 <= lam['reservedConcurrentExecutions'] <= 100\nassert 60 <= lam['timeoutSeconds'] <= 900 and lam['memoryMB'] >= 512\ncw = d['cloudWatch']\nassert cw['cloudWatchAgentInstalled'] is True and cw['collectsMemoryMetric'] is True\nassert cw['heartbeatAlarmTreatMissingData'] == 'breaching'\nassert cw['logGroupRetentionDays'] is not None and 7 <= cw['logGroupRetentionDays'] <= 365\nassert d['amiGovernance']['imageBlockPublicAccess'] == 'block-new-sharing'\nprint('INC902_SERVERLESS_CW_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "INC-902 တွင် Lambda recursive loop က account တစ်ခုလုံး၏ concurrency limit ကို မစားပစ်အောင် ဘယ် setting သတ်မှတ်ရမည်နည်း။ EC2 OOM crashes ကို CloudWatch တွင် မြင်ရအောင် ဘာတပ်ဆင်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC902_SERVERLESS_CW_OK",
+            "hintMy": "Scoped Lambda IAM (no `*`), remove plaintext `DB_PASSWORD`, `aws-secrets-manager`, `reservedConcurrentExecutions` (1–100), `timeoutSeconds >= 60`, Unified Agent `collectsMemoryMetric: true`, `breaching`, explicit `logGroupRetentionDays`, နှင့် `block-new-sharing` အားလုံး စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC902_SERVERLESS_CW_OK",
+          "failHintMy": "Scoped Lambda IAM (no `*`), remove plaintext `DB_PASSWORD`, `aws-secrets-manager`, `reservedConcurrentExecutions` (1–100), `timeoutSeconds >= 60`, Unified Agent `collectsMemoryMetric: true`, `breaching`, explicit `logGroupRetentionDays`, နှင့် `block-new-sharing` အားလုံး စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-902 Lambda least-privilege/concurrency cap/timeout fix, CloudWatch Unified Agent RAM telemetry, `breaching` alarm, 30-day log retention နှင့် AMI public block အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a9-inc902",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a9_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Compute Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

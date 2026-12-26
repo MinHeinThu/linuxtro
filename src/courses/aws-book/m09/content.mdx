@@ -1,46 +1,294 @@
-### Stage 1 — Beginner (Mental Model)
+### 9.1 AWS Compute Services, EC2 Nitro System နှင့် Golden AMIs (*SAA-C03* Ch 9.1) <SectionRef section="A.9" />
 
-Encryption ဆိုတာ "စာကို သော့ခတ်ထားတဲ့ သေတ္တာထဲ ထည့်တာ" ပါ — သော့ရှိသူသာ ဖတ်နိုင်ပါတယ်။ သော့ကို ဘယ်လိုစီမံမလဲက အရေးကြီးဆုံးပါ။
+Cloud workload တစ်ခုအတွက် compute ရွေးချယ်ခြင်းကို **လျှပ်စစ်ဓာတ်အား စီမံခန့်ခွဲခြင်း** နှင့် နှိုင်းယှဉ်နားလည်နိုင်သည်။ အချိန်ပြည့် လည်ပတ်ရမည့် စက်ရုံကြီးအတွက် ကိုယ်ပိုင်မီးစက် (**Amazon EC2**) လိုအပ်သော်လည်း၊ တစ်ခါတစ်ရံ ဧည့်သည်လာမှ မီးဖွင့်သုံးသည့် အခန်းအတွက် မီတာခ သုံးသလောက်သာ ပေးရသည့် စနစ် (**AWS Lambda**) က ပိုမိုသက်သာပြီး ထိန်းသိမ်းရလွယ်ကူသည်။ ဤအခန်းတွင် EC2 Nitro, Serverless Lambda, Containers (ECS/Fargate/EKS), CloudWatch Observability နှင့် Elastic Auto Scaling တို့ကို စွမ်းဆောင်ရည်နှင့် Security-by-Default ချိန်ညှိဒီဇိုင်းဆွဲပုံကို လေ့လာမည်။
 
-#### A.9.1 AWS KMS & Envelope Encryption Under the Hood (*SAA-C03* Ch 5) <SectionRef section="A.9" />
-
-**AWS KMS (Key Management Service)** သည် S3, EBS, RDS, Secrets Manager, နှင့် SQS အားလုံးအတွက် central cryptographic key management + CloudTrail audit trail ပေးသည်။
-
-- **AWS Managed Keys (`aws/s3`) vs Customer Managed Keys (CMKs):** Production sensitive data နှင့် cross-account sharing များအတွက် **CMK** ကိုသာ သုံးပါ — custom **Key Policy** (resource-based policy — KMS တွင် Key Policy မှ ခွင့်မပြုလျှင် IAM policy တစ်ခုတည်းဖြင့် decrypt မရ!), **Automatic Annual Key Rotation**, နှင့် manual key disable/schedule-deletion control ရသည်။
-- **How <TermTooltip term="Envelope Encryption" meaningMy="Data ကို မြန်ဆန်သော Plaintext Data Key ဖြင့် local encrypt လုပ်ပြီး ထို Data Key ကိုသာ KMS Master Key (CMK) ဖြင့် wrap (encrypt) ၍ data နှင့်အတူ သိမ်းဆည်းသော စနစ်" sectionRef="A.9" /> Works:** KMS Master Key (CMK) သည် KMS HSM အတွင်းမှ ဘယ်တော့မှ အပြင်မထွက်ပါ (4 KB ထက်ကြီးသော data ကို တိုက်ရိုက် encrypt မလုပ်)။
-  1. App/S3 က KMS ထံ `GenerateDataKey` တောင်းသည် → KMS က **Plaintext Data Key** + **Encrypted Data Key** ၂ ခု ပြန်ပေးသည်။
-  2. Plaintext Data Key ဖြင့် 10 GB ဖိုင်ကို အမြန် encrypt လုပ်ပြီး Plaintext Data Key ကို RAM မှ ချက်ချင်း ဖျက်ပစ်သည်။
-  3. Encrypted Data + Encrypted Data Key ကို တွဲသိမ်းထားသည်။ Decrypt လုပ်ချိန် KMS `Decrypt` ခေါ်၍ Data Key ပြန်ဖြည်ပြီး data ဖတ်သည်။
-
----
-
-### Stage 2 — Intermediate (Core Mechanics)
-
-TLS certificate သက်တမ်းကုန်ဆုံးတာက အဖြစ်များတဲ့ outage ရင်းမြစ်ပါ။ ACM က အလိုအလျောက် renew လုပ်ပေးပါတယ်။
-
-#### A.9.2 AWS Certificate Manager (ACM) — Zero-Expiry TLS
-
-Manual SSL certificates များ သက်တမ်းကုန်၍ production outages ဖြစ်ခြင်းကို **AWS ACM** ဖြင့် အပြီးတိုင် ဖယ်ရှားနိုင်သည်-
-- **ALB**, **CloudFront**, နှင့် **API Gateway** အတွက် public TLS certificates များကို **အခမဲ့** ထုတ်ပေးသည်။
-- Route 53 **DNS Validation** (`CNAME` record) ချိတ်ထားပါက သက်တမ်းမကုန်မီ အလိုအလျောက် renew လုပ်ပေးသည်။ *(မှတ်ချက်: CloudFront certificates များကို **`us-east-1`** region တွင်သာ ဖန်တီးရပြီး ACM public cert private key ကို EC2 ပေါ် export ဆွဲချမရပါ — ALB/CloudFront တွင် TLS terminate လုပ်ပါ။)*
-
----
-
-### Stage 3 — Advanced (Production Internals)
-
-Database password ကို hardcode မလုပ်ဘဲ auto-rotate လုပ်တဲ့ secret manager ကို သုံးတာက production security အခြေခံပါ။
-
-#### A.9.3 AWS Secrets Manager vs SSM Parameter Store
-
-| Feature | **AWS Secrets Manager** | **SSM Parameter Store (`SecureString`)** |
+| Compute Category | AWS Service | Best-Fit Workload & Trade-off |
 |---|---|---|
-| **Cost** | `$0.40` / secret / month + API calls | Standard tier = **Free** (KMS calls only) |
-| **Native Auto-Rotation** | **Yes!** (Built-in RDS/Aurora/Redshift Lambda rotation every 30–90 days) | No built-in rotation (manual Lambda needed) |
-| **Best For** | **Database passwords, API keys, OAuth client secrets** | Non-secret app config (`LOG_LEVEL`, feature flags, low-cost dev secrets) |
+| **Virtual Machines** | **Amazon EC2** (Intel, AMD, Graviton ARM64) | Full OS/kernel control, stateful servers, custom networking/GPU, steady-state 24/7 workloads |
+| **Batch Processing** | **AWS Batch** | Massive queued batch jobs (ML training, ETL, financial risk modeling) dynamically provisioning EC2/Spot/Fargate |
+| **Containers** | **Amazon ECS / EKS / AWS Fargate / App Runner** | Portable microservices; **Fargate** eliminates EC2 node patching, **EKS** provides Kubernetes portability, **App Runner** builds directly from Git/ECR |
+| **Serverless Functions** | **AWS Lambda** | Event-driven, spiky, short-lived tasks (`≤ 15 min`), zero server management, millisecond billing |
+| **Edge & Hybrid** | **AWS Outposts / Local Zones / Wavelength** | On-premises AWS racks (`Outposts`), single-digit ms metro edge (`Local Zones`), 5G telco edge (`Wavelength`) |
+| **Capacity & Orchestration** | **Compute Optimizer / Elastic Beanstalk / ELB / Auto Scaling** | ML right-sizing (`Compute Optimizer`), managed PaaS (`Beanstalk`), multi-AZ traffic distribution & elasticity |
+
+#### The AWS Nitro System & Amazon Machine Images (AMIs)
+
+၂၀၁၇ နောက်ပိုင်း AWS မှ ထုတ်လုပ်သော modern EC2 instance family အားလုံးသည် legacy Xen hypervisor အစား <TermTooltip term="AWS Nitro System" meaningMy="VPC networking, EBS, နှင့် Instance Store I/O များကို dedicated hardware Nitro Cards ပေါ် offload လုပ်၍ host CPU အားလုံးနီးပါးကို guest VM အတွက် ပေးစွမ်းနိုင်သော AWS ၏ ခေတ်မီ hardware-assisted virtualization ဗိသုကာ" sectionRef="A.9" /> ပေါ်တွင် run သည်။ Traditional hypervisor များသည် host CPU ၏ 10%–30% ခန့်ကို virtualization overhead အဖြစ် သုံးစွဲရသော်လည်း Nitro System သည် အစိတ်အပိုင်း ၅ ခုဖြင့် bare-metal အနီးစပ်ဆုံး speed နှင့် hardware-grade security ကို ပေးသည်—
+
+1. **Nitro Cards (Controller):** VPC networking, EBS storage, နှင့် local NVMe Instance Store I/O တို့ကို dedicated PCIe ASICs များပေါ်သို့ offload လုပ်ပေးသည်။
+2. **Nitro Security Chip:** Motherboard hardware တွင် မြှုပ်ထားပြီး firmware tampering ကို ကာကွယ်ကာ AWS ဝန်ထမ်းများပင် host memory ဝင်ကြည့်ခွင့် မရှိအောင် hardware-level ပိတ်ဆို့ထားသည်။
+3. **Nitro Hypervisor:** Memory နှင့် CPU allocation ကိုသာ တာဝန်ယူသော lightweight hypervisor ဖြစ်သည်။
+4. **Nitro TPM 2.0:** Cryptographic boot attestation နှင့် on-premises TPM workloads migration အတွက် virtual TPM module ပေးသည်။
+5. **AWS Nitro Enclaves:** EC2 instance တစ်ခုအတွင်းမှ CPU/RAM တချို့ကို network, storage, နှင့် interactive shell လုံးဝမပါသော isolated enclave အဖြစ် ခွဲထုတ်ကာ ဘဏ္ဍာရေး/ကျန်းမာရေး PII နှင့် KMS cryptographic signing များကို လုံခြုံစွာ လုပ်ဆောင်နိုင်သည်။
+
+EC2 instance တစ်လုံး launch လုပ်တိုင်း software blueprint ဖြစ်သော **Amazon Machine Image (AMI)** (OS, block device mapping, architecture, နှင့် launch permissions) ကို ရွေးချယ်ရသည်။ AMI များသည် **Regional resource** ဖြစ်၍ အခြား Region တွင် သုံးလိုပါက copy ကူးရမည်ဖြစ်ပြီး Nitro instances အားလုံးသည် **HVM (Hardware Virtual Machine)** virtualization နှင့် NVMe EBS boot ကိုသာ သုံးသည် (legacy Paravirtualization/PV သည် deprecated ဖြစ်သွားပြီ)။
+
+| AMI Root Device Type | Boot Speed | Root Limit & Storage | Stop / Start Persistence | Primary Use Case |
+|---|---|---|---|---|
+| **EBS-Backed AMI (Default)** | Fast (1 minute အောက်) | `gp3` / `io2` SSD up to 16–64 TiB; snapshot-backed | **Persistent** — instance stop လုပ်သော်လည်း EBS root volume ကျန်နေမည် | Production web/app/DB servers (99% of workloads) |
+| **Instance Store-Backed AMI** | Slower (`~5 minutes`, copied from S3 at boot) | `10 GiB` max root on host local NVMe | **Ephemeral** — stop မရဘဲ terminate/hardware failure တွင် ပျောက်ဆုံးသည် | Ultra-fast stateless scratch/cache fleets rebuilt from automation |
+
+> **2026 Modern Correction (AL2023 & EC2 Image Builder):** *SAA-C03* စာအုပ်တွင် **Amazon Linux 2 (AL2)** ကို နောက်ဆုံး Linux AMI အဖြစ် ဖော်ပြထားသော်လည်း ခေတ်မီ AWS တွင် **Amazon Linux 2023 (AL2023)** သည် standard successor ဖြစ်သည်—deterministic versioned package repos (`dnf`), **IMDSv2 enabled by default**, နှင့် SELinux hardening ပါဝင်သည်။ Production Golden AMIs များကို EC2 ပေါ် manual SSH ဝင်ပြင်ပြီး image ဖမ်းမည့်အစား **Amazon EC2 Image Builder** pipeline ဖြင့် automated build, CIS security test, နှင့် multi-account distribution လုပ်ပါ။ AMI ထဲတွင် static passwords, API keys, သို့မဟုတ် SSH private keys **လုံးဝမထည့်ပါနှင့်**—boot-time `cloud-init` user data နှင့် IAM Role + Secrets Manager ကိုသာ သုံးပါ။
+
+#### Inline Command — Hardened EC2 Launch Template Creation
+
+- **When to run:** **Daily Provisioning / Golden AMI Release** — Auto Scaling Group သို့မဟုတ် EC2 fleet အသစ် deploy လုပ်တိုင်း legacy Launch Configuration အစား versioned Launch Template ဖန်တီးရန် run သည်။
+- **Flags explained:**
+  - `--launch-template-name` / `--version-description`: Template အမည်နှင့် immutable version မှတ်တမ်း (`v1-al2023-imdsv2`)။
+  - `MetadataOptions.HttpTokens: "required"` နှင့် `HttpPutResponseHopLimit: 1`: IMDSv2 session token မဖြစ်မနေ တောင်းစေပြီး bridged container များက host metadata ခိုးယူခြင်းကို 1 hop ဖြင့် ပိတ်ဆို့သည်။
+  - `BlockDeviceMappings[].Ebs`: Legacy `gp2` အစား `gp3` + `"Encrypted": true` ဖြင့် root volume ကို encryption enforce လုပ်သည်။
+- **Before → After / Expected Output:** မရှိသေးသော template မှ `DefaultVersionNumber: 1`, `LatestVersionNumber: 1` ပါ JSON object အသစ် ဖန်တီးပြီး ASG တွင် `Version: "$Latest"` သို့မဟုတ် pinned version number ဖြင့် ချိတ်သုံးနိုင်သည်။
+
+```bash
+aws ec2 create-launch-template \
+  --launch-template-name prod-api-lt \
+  --version-description "v1-al2023-imdsv2-gp3" \
+  --launch-template-data '{
+    "ImageId": "ami-0abc123456789def0",
+    "InstanceType": "m7g.large",
+    "IamInstanceProfile": {"Name": "ProdApiMinimalProfile"},
+    "MetadataOptions": {
+      "HttpEndpoint": "enabled",
+      "HttpTokens": "required",
+      "HttpPutResponseHopLimit": 1
+    },
+    "BlockDeviceMappings": [{
+      "DeviceName": "/dev/xvda",
+      "Ebs": {"VolumeType": "gp3", "VolumeSize": 30, "Encrypted": true, "DeleteOnTermination": true}
+    }]
+  }'
+```
 
 ---
 
-## Module A.9 Summary (What to Keep)
+### 9.2 AWS Lambda နှင့် Firecracker MicroVM Serverless Internals (*SAA-C03* Ch 9.2)
 
-- **KMS CMKs** + **Envelope Encryption** + automatic key rotation ဖြင့် S3 (Bucket Key ON), EBS, RDS, နှင့် Secrets Manager အားလုံးကို encrypt လုပ်ပါ။
-- Public TLS အတွက် **ACM** (DNS validation auto-renew) ကို သုံးပြီး DB credentials အတွက် **Secrets Manager** auto-rotation ကို သုံးပါ။
+**AWS Lambda** သည် server provision, OS patching, သို့မဟုတ် idle capacity အတွက် ငွေပေးစရာမလိုဘဲ event တစ်ခု ဖြစ်ပွားမှသာ code ကို run ပေးသော event-driven serverless compute service ဖြစ်သည်။ **အငှားကား (Taxi) စီးခြင်း** နှင့် တူသည်—ကားဝယ်ထားပြီး ပါကင်ကြေး ၂၄ နာရီ ပေးနေစရာမလိုဘဲ ခရီးသွားသည့် မိနစ်/မီလီစက္ကန့်အတွက်သာ ကျသင့်ငွေ ပေးရသည်။
+
+- **Event-Driven Integrations:** S3 object upload (thumbnail/ETL), DynamoDB Streams, Amazon Kinesis real-time streams, SNS/SQS queues, Amazon API Gateway & ALB target groups, Cognito auth hooks, CloudWatch Logs subscription filters, AWS Config non-compliance auto-remediation, AWS Step Functions workflows, နှင့် CloudFront **Lambda@Edge** တို့မှ တိုက်ရိုက် trigger လုပ်နိုင်သည်။
+- **<TermTooltip term="Firecracker microVM" meaningMy="AWS Lambda နှင့် AWS Fargate workload များကို ~5 MB memory footprint နှင့် 100 ms အောက် boot time ဖြင့် hardware-level KVM isolation ပေး၍ run စေသော AWS ၏ open-source microVM virtualization နည်းပညာ" sectionRef="A.9" />:** Lambda functions များသည် shared host kernel container ရိုးရိုးများပေါ်တွင် run ခြင်းမဟုတ်ဘဲ bare-metal EC2 hosts ပေါ်ရှိ KVM-based **Firecracker microVMs** များထဲတွင် run သည်။ MicroVM တစ်ခုလျှင် `~5 MB` RAM overhead သာ ယူပြီး 100 ms အောက်အတွင်း boot တက်နိုင်သဖြင့် multi-tenant serverless ပေါ်တွင် VM-grade security isolation နှင့် container-grade speed နှစ်ခုလုံးကို ရရှိသည်။
+- **VPC Connectivity (Hyperplane ENI):** Lambda function က private subnet ထဲရှိ RDS သို့မဟုတ် ElastiCache ကို ချိတ်ဆက်ရန် VPC config ထည့်ထားပါက AWS သည် shared **Hyperplane ENIs** ကို သုံးပေးသဖြင့် ယခင်ကလို invocation တိုင်း ENI အသစ်ဖန်တီး၍ 10+ seconds cold start ကြာခြင်း မရှိတော့ပါ။ သို့သော် VPC-attached Lambda သည် public IP မရသောကြောင့် internet/AWS APIs ထွက်ရန် **NAT Gateway** သို့မဟုတ် **VPC Endpoints** မဖြစ်မနေ လိုအပ်သည်။
+
+> **2026 Modern Correction (Lambda Memory, `/tmp` Storage & Cold Starts):** *SAA-C03* စာအုပ်အတွင်း bullet တစ်နေရာတွင် memory limit ကို `3,008 MB` နှင့် temporary disk space ကို `500 MB` ဟု ဟောင်းနေသော ကိန်းဂဏန်းများ ဖော်ပြထားသည်။ ခေတ်မီ AWS Lambda ၏ တကယ့်ကန့်သတ်ချက်များမှာ—
+> 1. **Memory & Proportional CPU:** `128 MB` မှ **`10,240 MB` (10 GB)** အထိ `1 MB` increment ဖြင့် သတ်မှတ်နိုင်သည်။ **CPU power သည် Memory နှင့် တိုက်ရိုက်အချိုးကျတိုးသည်**—`1,769 MB` တွင် full `1 vCPU` ရရှိပြီး `10,240 MB` တွင် `6 vCPUs` အထိ ရရှိ၍ CPU-bound job များတွင် RAM တိုးပေးခြင်းက ပိုမြန်ပြီး စုစုပေါင်း bill ပင် ပိုသက်သာသွားတတ်သည်။
+> 2. **Ephemeral `/tmp` Storage:** Default `512 MB` မှ **`10,240 MB` (10 GB)** အထိ configurable ဖြစ်သည်။
+> 3. **Timeout & Packaging:** Execution timeout `1 second` မှ max **`15 minutes` (900 seconds)**; Deployment package မှာ `.zip` (`50 MB` direct upload / `250 MB` unzipped via S3) သို့မဟုတ် **Amazon ECR Container Image (`10 GB` အထိ)** ဖြစ်သည်။
+> 4. **Cost & Cold-Start Optimization:** **ARM64 (Graviton2)** သည် x86 ထက် ~20% သက်သာပြီး price-performance ပိုကောင်းသည်။ Latency-critical APIs များအတွက် **Provisioned Concurrency** (pre-warmed microVMs) သို့မဟုတ် **Lambda SnapStart** (Java/Python/.NET snapshot resume) ကို သုံးပြီး **Compute Savings Plans** ဖြင့် Lambda duration စရိတ် လျှော့ချနိုင်သည်။
+
+#### Inline Command — Deploying Hardened ARM64 Lambda with Concurrency Cap
+
+- **When to run:** **Daily Provisioning / Production Release** — Least-privilege IAM role နှင့် account-wide concurrency exhaustion ကာကွယ်မှုပါသော serverless worker deploy လုပ်ချိန်တွင် run သည်။
+- **Flags explained:**
+  - `--architectures arm64`: Graviton2 processor ရွေးချယ်၍ cost ~20% သက်သာစေသည်။
+  - `--memory-size 1769 --timeout 60 --ephemeral-storage Size=2048`: Full `1 vCPU`, `60s` timeout, နှင့် `2 GB` `/tmp` workspace သတ်မှတ်သည်။
+  - `--role arn:aws:iam::...`: Scoped execution role သာ ပေးသည် (wildcard `*` မသုံး)။
+  - `put-function-concurrency --reserved-concurrent-executions 50`: ဤ function အတွက် max 50 concurrent executions ကန့်သတ်ပြီး bug/recursive loop ကြောင့် account တစ်ခုလုံး၏ default `1,000` concurrency pool ပြည့်မသွားအောင် ကာကွယ်သည်။
+- **Before → After / Expected Output:** Function `State: Active` JSON ပြန်လာပြီး ဒုတိယ command တွင် `{"ReservedConcurrentExecutions": 50}` အတည်ပြုထုတ်ပေးသည်။
+
+```bash
+aws lambda create-function \
+  --function-name prod-invoice-pdf \
+  --runtime python3.12 \
+  --architectures arm64 \
+  --role arn:aws:iam::111122223333:role/InvoicePdfExecRole \
+  --handler app.handler \
+  --memory-size 1769 \
+  --timeout 60 \
+  --ephemeral-storage '{"Size": 2048}' \
+  --zip-file fileb://function.zip
+
+aws lambda put-function-concurrency \
+  --function-name prod-invoice-pdf \
+  --reserved-concurrent-executions 50
+```
+
+---
+
+### 9.3 Amazon Container Services — ECS, AWS Fargate, ECR နှင့် EKS (*SAA-C03* Ch 9.3)
+
+Containers များသည် OS kernel တစ်ခုတည်းကို မျှဝေသုံးစွဲရင်း app code နှင့် dependencies များကို megabytes အရွယ်အစား package အဖြစ် စက္ကန့်ပိုင်းအတွင်း startup တက်စေသော **ကုန်သေတ္တာ (Shipping Container)** ပုံစံဖြစ်သည်။ AWS တွင် container images များကို private **Amazon ECR (Elastic Container Registry)** တွင် သိမ်းဆည်းပြီး orchestration အတွက် **Amazon ECS** သို့မဟုတ် **Amazon EKS** ကို ရွေးချယ်သည်။
+
+#### Amazon ECS Launch Types & Task Definitions
+
+ECS **Task Definition** သည် container image, CPU/RAM, network mode (`awsvpc`, `bridge`, `host`), logging (`awslogs`), volumes, နှင့် IAM roles တို့ကို ဖော်ပြသော JSON blueprint ဖြစ်သည်။
+
+- **AWS Fargate Launch Type (Serverless Containers):** Underlying EC2 cluster provision, OS patching, နှင့် node scaling လုံးဝလုပ်စရာမလိုဘဲ Task Definition တွင် CPU/RAM သတ်မှတ်ရုံဖြင့် Firecracker microVM isolation ဖြင့် run ပေးသည်။ **`awsvpc` network mode** မဖြစ်မနေ သုံးရပြီး Task တိုင်းတွင် ကိုယ်ပိုင် ENI နှင့် Security Group ရရှိသည်။
+- **EC2 Launch Type:** မိမိစီမံသော EC2 cluster ပေါ်တွင် run ခြင်းဖြစ်ပြီး GPU instances, custom kernel tuning, သို့မဟုတ် cost-packed `binpack`/`spread` **Task Placement Strategies** နှင့် ECS Capacity Providers လိုအပ်သည့်အခါ သုံးသည်။
+- **External Launch Type (ECS Anywhere):** On-premises hardware ပေါ်တွင် ECS control plane မှ လှမ်းစီမံ run နိုင်သည်။
+
+#### Critical SAA-C03 & Production Trap: ECS Task Role vs Task Execution Role
+
+<TermTooltip term="ECS Task Role vs Task Execution Role" meaningMy="Task Execution Role သည် ECS agent/Fargate infrastructure က ECR image ဆွဲခြင်း၊ CloudWatch Logs ပို့ခြင်းနှင့် Secrets Manager ဖတ်ခြင်းအတွက်ဖြစ်ပြီး၊ Task Role သည် container အတွင်းရှိ သင့် application code က S3/DynamoDB/SQS APIs ခေါ်ဆိုရန် ယူသုံးသော သီးခြား IAM Role ဖြစ်သည်" sectionRef="A.9" /> ကို ရောထွေးခြင်းသည် production တွင် permission error နှင့် over-privilege leak အဖြစ်အများဆုံး အကြောင်းရင်းဖြစ်သည်—
+
+| IAM Role in ECS Task Definition | Who Assumes It? | Required Permissions (Least Privilege) | Common Mistake to Avoid |
+|---|---|---|---|
+| **`executionRoleArn` (Task Execution Role)** | **ECS Agent / Fargate Infrastructure** (container startup & runtime plumbing) | `ecr:GetAuthorizationToken`, `ecr:BatchGetImage`, `logs:CreateLogStream`, `logs:PutLogEvents`, `secretsmanager:GetSecretValue` (for secret injection) | Application data permissions (`s3:PutObject`, `dynamodb:*`) ကို Execution Role ထဲ ရောထည့်မိခြင်း |
+| **`taskRoleArn` (Task Role)** | **Your Application Code** inside the running container (via local task metadata endpoint) | Strictly scoped app APIs only (e.g., `dynamodb:GetItem` on `arn:aws:dynamodb:...:table/Orders`) | Task Role မသတ်မှတ်ဘဲ EC2 host instance profile ကို container အားလုံး မျှသုံးစေခြင်း |
+
+#### Amazon EKS (Managed Kubernetes) & 2026 Modernization
+
+**Amazon EKS** သည် CNCF-conformant managed Kubernetes ဖြစ်ပြီး AWS က Control Plane (အနည်းဆုံး API servers `2` လုံးနှင့် `etcd` nodes `3` လုံးကို AZ 3 ခု ဖြန့်ခွဲထား) ကို auto-patch, auto-scale လုပ်ပေးသည်။ Worker pods များကို **EKS Managed Node Groups**, **AWS Fargate Profiles** (namespace/label အလိုက် serverless pods), **EKS Auto Mode**, သို့မဟုတ် hybrid အတွက် **EKS Anywhere / EKS on Outposts** ဖြင့် run နိုင်သည်။
+
+> **2026 Modern Correction (EKS K8s Version, Access Entries, Pod Identity & Karpenter):** *SAA-C03* စာအုပ်တွင် EKS Kubernetes version ကို `1.23.14` နှင့် IAM auth ကို legacy `aws-auth` ConfigMap + Cluster Autoscaler ဟု ဖော်ပြထားသည်။ ခေတ်မီ EKS (`Kubernetes 1.31+`–`1.33+`) တွင် (1) cluster human/CI access အတွက် error-prone `aws-auth` ConfigMap အစား **EKS Access Entries**၊ (2) per-pod least-privilege IAM အတွက် **EKS Pod Identity** (သို့မဟုတ် IRSA)၊ နှင့် (3) node scaling အတွက် ASG-bound Cluster Autoscaler ထက် စက္ကန့်ပိုင်းအတွင်း right-sized EC2/Spot nodes ထုတ်ပေးသော **Karpenter** ကို အဓိကသုံးစွဲကြသည်။
+
+#### Inline Command — Registering a Hardened ECS Fargate Task Definition
+
+- **When to run:** **Daily CI/CD Deployment / Container Hardening** — Microservice image version အသစ်ကို Fargate ပေါ် deploy မလုပ်မီ immutable task revision မှတ်ပုံတင်ရန် run သည်။
+- **Flags explained:**
+  - `--requires-compatibilities FARGATE --network-mode awsvpc`: Serverless Fargate + per-task ENI isolation သတ်မှတ်သည်။
+  - `--execution-role-arn` vs `--task-role-arn`: Infrastructure plumbing role နှင့် application role ကို တင်းကျပ်စွာ ခွဲထားသည်။
+  - `"user": "1001:1001"`, `"readonlyRootFilesystem": true`, `"drop": ["ALL"]`: Container breakout နှင့် runtime malware drop ကို ကာကွယ်သော non-root, immutable filesystem, zero-capability baseline ဖြစ်သည်။
+- **Before → After / Expected Output:** `taskDefinitionArn` နှင့် revision number အသစ် (`prod-orders-api:14`) ပြန်လာပြီး `aws ecs update-service` ဖြင့် zero-downtime rolling update လုပ်နိုင်သည်။
+
+```bash
+aws ecs register-task-definition \
+  --family prod-orders-api \
+  --requires-compatibilities FARGATE \
+  --network-mode awsvpc \
+  --cpu 512 --memory 1024 \
+  --execution-role-arn arn:aws:iam::111122223333:role/OrdersEcsExecRole \
+  --task-role-arn arn:aws:iam::111122223333:role/OrdersAppTaskRole \
+  --container-definitions '[{
+    "name": "api",
+    "image": "111122223333.dkr.ecr.ap-southeast-1.amazonaws.com/orders:v2.4.1",
+    "user": "1001:1001",
+    "readonlyRootFilesystem": true,
+    "linuxParameters": {"capabilities": {"drop": ["ALL"]}},
+    "portMappings": [{"containerPort": 8080, "protocol": "tcp"}]
+  }]'
+```
+
+---
+
+### 9.4 Monitoring with Amazon CloudWatch — Metrics, Logs, Agent နှင့် Alarms (*SAA-C03* Ch 9.4)
+
+လေယာဉ်မောင်းခန်းထဲရှိ ဒိုင်ခွက်များ (Metrics), Black-Box မှတ်တမ်း (Logs), နှင့် အန္တရာယ်အချက်ပေးခေါင်းလောင်း (Alarms) မပါဘဲ autopilot (Auto Scaling) ကို ဖွင့်မရသကဲ့သို့ AWS compute elasticity သည် **Amazon CloudWatch** ပေါ်တွင် လုံးဝမှီခိုနေသည်။
+
+- **Basic vs Detailed vs High-Resolution Metrics:**
+  - **Basic Monitoring (Free):** EC2 နှင့် ECS အတွက် **5-minute** interval (RDS/ELB အတွက် 1-minute) ဖြင့် default hypervisor metrics (CPUUtilization, NetworkIn/Out, DiskRead/WriteOps, StatusCheckFailed) ကို ပို့ပေးသည်။
+  - **Detailed Monitoring (Paid):** EC2 metrics ကို **1-minute** interval ဖြင့် ပို့ပေးသဖြင့် Auto Scaling က traffic spike ကို 5x ပိုမြန်စွာ တုံ့ပြန်နိုင်သည် (AWS မှ production ASG များအတွက် recommend လုပ်သည်)။
+  - **High-Resolution Custom Metrics:** Storage resolution `1 second` အထိ တိုင်းတာနိုင်သည်။
+- **Why CloudWatch Unified Agent is Mandatory for RAM & Disk:** EC2 hypervisor သည် hardware boundary အပြင်ဘက်မှသာ မြင်ရ၍ **Guest OS Memory (RAM) utilization** (`mem_used_percent`), **Swap usage**, နှင့် **Logical Disk Space %** (`disk_used_percent`) ကို default CloudWatch တွင် **လုံးဝမမြင်ရပါ**။ OOM (Out-Of-Memory) crash နှင့် `/var/log` disk-full outages များကို စောင့်ကြည့်ရန် EC2 instances (သို့ on-prem servers) ပေါ်တွင် **CloudWatch Unified Agent** (`sudo dnf install -y amazon-cloudwatch-agent` on AL2023/Rocky 9 — book ၏ legacy `yum` အစား `dnf` သုံးပါ) တပ်ဆင်ပြီး IAM Role တွင် `CloudWatchAgentServerPolicy` ပေးထားရမည်။
+- **CloudWatch Terminology & Missing Data Semantics:** Metrics များကို **Namespace** (`AWS/EC2`, `CWAgent`), **Dimension** (`InstanceId`, `AutoScalingGroupName`), **Statistic** (`Average`, `Sum`, `Minimum`, `Maximum`, `SampleCount`, `p99`), နှင့် **Period** ဖြင့် စုစည်းပြီး Alarm states ၃ မျိုး (`OK`, `ALARM`, `INSUFFICIENT_DATA`) ဖြင့် စစ်ဆေးသည်။
+  - <TermTooltip term="TreatMissingData" meaningMy="CloudWatch Alarm evaluation period အတွင်း metric data points မရောက်လာပါက မည်သို့ဆုံးဖြတ်မည်ကို သတ်မှတ်သော setting (`missing`, `notBreaching`, `breaching`, `ignore`) — dead-host / heartbeat alarms များအတွက် `breaching` ထားရမည်" sectionRef="A.9" />: Instance freeze ဖြစ်ပြီး CloudWatch Agent metric မပို့နိုင်တော့ချိန်တွင် default `missing` ထားမိပါက alarm မမြည်ဘဲ silent outage ဖြစ်သွားနိုင်သည်။ ထို့ကြောင့် heartbeat, agent health, နှင့် critical utilization alarms များတွင် **`--treat-missing-data breaching`** ထား၍ metric ပြတ်တောက်သည်နှင့် ချက်ချင်း `ALARM` မြည်စေပါ။
+- **CloudWatch Logs, Metric Filters & Retention Cost Trap:** CloudTrail API audit logs, VPC Flow Logs, EKS control plane logs, နှင့် app logs များကို **Log Groups** ထဲတွင် သိမ်းဆည်းပြီး **Metric Filters** (ဥပမာ root login သို့ HTTP `5xx` များလာလျှင် Alarm → SNS/Lambda) သို့မဟုတ် **Subscription Filters** (real-time Lambda/Kinesis/OpenSearch) ချိတ်ဆက်နိုင်သည်။ **အရေးကြီးသော Cost Pitfall:** CloudWatch Log Group ၏ default retention မှာ **Never Expire** ဖြစ်သဖြင့် retention (ဥပမာ `30`–`365` days) မသတ်မှတ်ထားပါက နှစ်ချီ၍ storage bill တိတ်တဆိတ် တက်နေမည်။
+
+#### Inline Command — Memory Alarm (`breaching`) & Explicit Log Retention
+
+- **When to run:** **Observability Baseline / Post-Incident Remediation** — OOM crash များနှင့် dead-host silent failures များကို ဖမ်းမိစေရန်နှင့် unbounded log storage bill ကို ပိတ်ဆို့ရန် run သည်။
+- **Flags explained:**
+  - `--namespace CWAgent --metric-name mem_used_percent`: Unified Agent မှပို့သော OS RAM metric ကို ရွေးသည်။
+  - `--evaluation-periods 3 --datapoints-to-alarm 2`: 3 မိနစ်အတွင်း 2 data points ကျော်မှ alarm မြည်စေ၍ single-spike false alarm (M-out-of-N) ကို ရှောင်သည်။
+  - `--treat-missing-data breaching`: Agent သို့ host သေသွား၍ metric ပြတ်ပါက threshold ကျော်သည်ဟု သတ်မှတ်ပြီး alert ပို့သည်။
+  - `put-retention-policy --retention-in-days 30`: Default `Never Expire` ကို 30 ရက်သို့ ကန့်သတ်သည်။
+- **Before → After / Expected Output:** Exit code `0` ဖြင့် Alarm ကို `INSUFFICIENT_DATA` → `OK` state သို့ ရောက်ရှိစေပြီး Log Group `retentionInDays` ကို `30` အဖြစ် ပြောင်းလဲပေးသည်။
+
+```bash
+aws cloudwatch put-metric-alarm \
+  --alarm-name prod-api-high-mem \
+  --namespace CWAgent \
+  --metric-name mem_used_percent \
+  --dimensions Name=AutoScalingGroupName,Value=prod-api-asg \
+  --statistic Average --period 60 \
+  --evaluation-periods 3 --datapoints-to-alarm 2 \
+  --threshold 85 --comparison-operator GreaterThanOrEqualToThreshold \
+  --treat-missing-data breaching \
+  --alarm-actions arn:aws:sns:ap-southeast-1:111122223333:ops-alerts
+
+aws logs put-retention-policy \
+  --log-group-name /ecs/prod-orders-api \
+  --retention-in-days 30
+```
+
+---
+
+### 9.5 Elastic Auto Scaling — Launch Templates, Scaling Policies, Warm Pools နှင့် Lifecycle Hooks (*SAA-C03* Ch 9.4)
+
+Traffic တက်ချိန်တွင် server များ အလိုအလျောက် တိုးပေးပြီး (**Scale Out**) traffic ကျချိန်တွင် ပြန်လျှော့ပေးခြင်း (**Scale In**) သည် NIST Cloud ၏ **Rapid Elasticity** အနှစ်သာရဖြစ်သည်။ စူပါမားကတ်တစ်ခုတွင် ဝယ်သူတန်းစီလာသည်နှင့် ငွေရှင်းကောင်တာအသစ်များ အလိုအလျောက် ဖွင့်ပေးခြင်းနှင့် တူသည်။
+
+#### Core ASG Building Blocks: Launch Templates & ELB Health Checks
+
+1. **<TermTooltip term="Launch Template" meaningMy="EC2 Auto Scaling Group မှ instance အသစ်များ launch လုပ်ရန် AMI, instance type, IMDSv2, EBS gp3, နှင့် Spot/On-Demand mixed-instance overrides များကို versioned blueprint အဖြစ် သိမ်းဆည်းပေးသော resource (deprecated Launch Configuration နေရာတွင် အစားထိုးသည်)" sectionRef="A.9" /> vs Deprecated Launch Configuration:** Legacy Launch Configurations များသည် immutable ဖြစ်ပြီး IMDSv2, Mixed Instances (On-Demand + Spot), နှင့် modern EC2 features များကို မထောက်ပံ့၍ AWS မှ deprecate လုပ်ထားပြီဖြစ်သည်။ Production ASG တိုင်းတွင် versioned **Launch Template** ကိုသာ သုံးပါ။
+2. **Auto Scaling Group (ASG) Capacity & Health Checks:** ASG သည် `MinSize ≤ DesiredCapacity ≤ MaxSize` ဘောင်အတွင်း Multi-AZ ဖြန့်ခွဲ run ပေးသည်။ Default `EC2` status check သည် VM hypervisor နှင့် OS network တက်နေရုံကိုသာ စစ်ဆေးသဖြင့် application process crash ဖြစ်ပြီး HTTP `500` ပြနေသော်လည်း healthy ဟု ထင်နေမည်။ **ALB/NLB နောက်တွင် ထားသော ASG တိုင်းတွင် `HealthCheckType: ELB` မဖြစ်မနေ ဖွင့်ထားပါ**—unhealthy target ကို terminate လုပ်ပြီး အသစ်အစားထိုးပေးမည်။
+
+#### Comparing the 5 EC2 Auto Scaling Policies
+
+| Scaling Policy | How It Works | Best Use Case & Key Caveat |
+|---|---|---|
+| **<TermTooltip term="Target Tracking Scaling" meaningMy="အဲယားကွန်း thermostat ကဲ့သို့ သတ်မှတ် metric target (ဥပမာ Avg CPU 60% သို့ ALBRequestCountPerTarget) ကို ထိန်းထားရန် scale-out နှင့် scale-in CloudWatch alarms များကို အလိုအလျောက် ဖန်တီးညှိနှိုင်းပေးသော မူရင်းအကြံပြု scaling policy" sectionRef="A.9" />** | Thermostat model — target metric value (CPU 60%, `ALBRequestCountPerTarget`, သို့ custom SQS backlog-per-instance) ကို ထိန်းထားပေးသည် | **Default choice** for most web/API/queue workloads; 1-min Detailed Monitoring တွဲသုံးပါ |
+| **Step Scaling** | Breach ပမာဏအလိုက် အဆင့်လိုက် instance တိုး/လျှော့သည် (ဥပမာ CPU 70–90% → `+2`, `90%` အထက် → `+4`) | Aggressive multi-tier burst reactions; warmup period သုံးပြီး Simple Scaling cooldown trap မရှိ |
+| **Simple Scaling (Legacy)** | Single CloudWatch alarm breach → single adjustment + strict **Cooldown Period** (default `300s`, ထိုအတွင်း scaling အသစ်အားလုံး ပိတ်ထားသည်) | Legacy workloads သာ; ခေတ်မီ architectures တွင် Target Tracking သို့ Step Scaling ဖြင့် အစားထိုးပါ |
+| **Scheduled Scaling** | Time/cron schedule အလိုက် Min/Desired/Max ကြိုပြောင်းသည် | Predictable spikes (ဥပမာ Mon–Fri 08:30 ရုံးဖွင့်ချိန် flash traffic) |
+| **Predictive Scaling** | Machine Learning ဖြင့် historical CloudWatch patterns ကို ခန့်မှန်းပြီး spike မရောက်မီ ကြိုတင် scale out လုပ်သည် | Recurring daily/weekly cyclical traffic patterns (Target Tracking နှင့် တွဲသုံးနိုင်သည်) |
+
+#### Advanced ASG Operations & AWS Auto Scaling
+
+- **EC2 Auto Scaling Warm Pools:** Java/ML app များ boot + dependency warmup လုပ်ရန် 5–8 မိနစ် ကြာတတ်၍ sudden spike တွင် users များ 503 ကြုံနိုင်သည်။ **Warm Pools** သည် pre-initialized instances များကို `Stopped` (EBS cost သာကျ) သို့မဟုတ် `Running` state တွင် အသင့်စောင့်ထားပေးသဖြင့် scale-out latency ကို စက္ကန့်ပိုင်းသို့ လျှော့ချပေးသည်။
+- **Instance Refresh:** Golden AMI သို့ Launch Template version အသစ်ထွက်တိုင်း instances များကို manual terminate လုပ်စရာမလိုဘဲ `MinHealthyPercentage` (ဥပမာ `90%`) ထိန်း၍ rolling replacement လုပ်ပေးသည်။
+- **Default Termination Policy:** Scale-in လုပ်ချိန်တွင် (1) instance အများဆုံးရှိသော AZ ကို ရွေး၍ AZ balance ထိန်းသည် → (2) oldest Launch Template version ကို ဖျက်သည် → (3) next billing hour နှင့် အနီးဆုံး instance ကို ဖျက်သည် (လိုအပ်ပါက custom policy ပြောင်းနိုင်)။
+- **<TermTooltip term="Lifecycle Hook" meaningMy="ASG က EC2 instance ကို launch သို့ terminate လုပ်ချိန်တွင် InService မဝင်မီ သို့မဟုတ် အပြီးမဖျက်မီ wait state (max 48 hours) ခဏရပ်ထားပြီး EventBridge/SNS/Lambda ဖြင့် custom script, license deregistration, သို့ log draining လုပ်နိုင်စေသော ယန္တရား" sectionRef="A.9" />:** Instance launching (`Pending:Wait`) သို့ terminating (`Terminating:Wait`) တွင် အများဆုံး `48 hours` အထိ pause လုပ်၍ SSM/Lambda ဖြင့် final logs upload တင်ခြင်း သို့မဟုတ် graceful queue drain ပြီးမှ `complete-lifecycle-action` ခေါ်၍ ဆက်လုပ်နိုင်သည်။
+- **AWS Auto Scaling (Unified Scaling Plans):** EC2 Auto Scaling တစ်ခုတည်းမဟုတ်ဘဲ **Amazon ECS Services**, **Amazon Aurora Read Replicas**, **DynamoDB tables/GSIs**, နှင့် **EC2 Spot Fleets** အားလုံးကို scaling plan တစ်ခုတည်းမှ availability/cost balance ညှိ၍ စီမံနိုင်သည်။
+
+#### Inline Command — Attaching a Target Tracking Scaling Policy
+
+- **When to run:** **Daily Scaling Setup** — Multi-AZ ASG ကို 60% CPU utilization target တွင် အလိုအလျောက် scale-out/scale-in လုပ်စေရန် run သည်။
+- **Flags explained:**
+  - `--policy-type TargetTrackingScaling`: AWS ကိုယ်တိုင် scale-out နှင့် scale-in CloudWatch alarms ၂ ခုလုံး auto-manage လုပ်စေသည်။
+  - `PredefinedMetricType: "ASGAverageCPUUtilization"` & `"TargetValue": 60.0`: Average CPU 60% ထိန်းမည် (scale-out ကို မြန်မြန်လုပ်ပြီး scale-in ကို conservative cooldown ဖြင့် ဖြည်းဖြည်းလျှော့ပေးသည်)။
+  - `"DisableScaleIn": false`: Traffic ကျချိန်တွင် အလိုအလျောက် scale-in လုပ်၍ FinOps cost ချွေတာခွင့်ပြုသည်။
+- **Before → After / Expected Output:** `PolicyARN` နှင့် AWS မှ အလိုအလျောက် ဖန်တီးလိုက်သော `Alarms` ၂ ခု (`AlarmHigh` / `AlarmLow`) JSON ပြန်လာသည်။
+
+```bash
+aws autoscaling put-scaling-policy \
+  --auto-scaling-group-name prod-api-asg \
+  --policy-name cpu-target-60 \
+  --policy-type TargetTrackingScaling \
+  --target-tracking-configuration '{
+    "PredefinedMetricSpecification": {
+      "PredefinedMetricType": "ASGAverageCPUUtilization"
+    },
+    "TargetValue": 60.0,
+    "DisableScaleIn": false
+  }'
+```
+
+---
+
+### 9.6 Compute Security-by-Default & Pitfalls
+
+Compute layer သည် attacker များ SSRF, container escape, သို့မဟုတ် runaway serverless loops များဖြင့် cloud account တစ်ခုလုံးကို ထိုးဖောက်ဝင်ရောက်လေ့ရှိသည့် အဓိကတိုက်ခိုက်ရေးမျက်နှာပြင်ဖြစ်သည်။
+
+<Warning title="Top 3 Production Compute Breaches & Outage Traps">
+1. **Shared EC2 Host IAM Role + IMDSv1 Container Credential Theft:** ECS EC2 သို့မဟုတ် EKS node ပေါ်ရှိ container တစ်ခုတွင် SSRF/RCE ဖြစ်သွားပါက `http://169.254.169.254/latest/meta-data/iam/security-credentials/` (IMDSv1 သို့ `HttpPutResponseHopLimit=2`) ကို ခေါ်၍ EC2 host ၏ ကျယ်ပြန့်သော IAM Instance Profile credentials ကို ခိုးယူနိုင်သည်။ **Control:** Launch Template တွင် `HttpTokens=required` + `HttpPutResponseHopLimit=1` ချထားပြီး container workload တိုင်းအတွက် **ECS Task Role** (Task Execution Role နှင့် သီးခြားခွဲ) သို့မဟုတ် **EKS Pod Identity** သာ သုံးကာ Fargate တွင် `readonlyRootFilesystem: true`, non-root `user`, နှင့် `drop: ["ALL"]` enforce လုပ်ပါ။
+2. **Over-Privileged Lambda Roles, Recursive Wallet-Drain & Public AMI Leaks:** Lambda function တွင် `Action: "*"` ပေးထားခြင်း၊ plaintext `DB_PASSWORD` ကို Lambda env vars သို့ custom AMI ထဲ မြှုပ်ထားခြင်း၊ သို့မဟုတ် S3 bucket တစ်ခုတည်းကို read+write ပြန် trigger ဖြစ်သော recursive loop ကြောင့် account ၏ `1,000` concurrency limit ကုန်ပြီး production APIs အားလုံး `429 TooManyRequests` ဖြစ်သွားခြင်းများ အဖြစ်များသည်။ **Control:** Scoped IAM roles, Secrets Manager, **Reserved Concurrency** cap, နှင့် Account-wide **Block Public Access for AMIs** ဖွင့်ထားပါ။
+3. **Blind OOM Crashes & Silent Unhealthy ASG Instances:** CloudWatch Agent မပါဘဲ CPU တစ်ခုတည်း စောင့်ကြည့်နေပါက memory leak OOM kill ကို မမြင်ရသလို ALB နောက်ရှိ ASG တွင် `HealthCheckType: EC2` ထားမိပါက hung HTTP 500 instances များ ဆက်လက် traffic လက်ခံနေမည်။ **Control:** Unified Agent + `TreatMissingData: breaching` + `ELB` Health Checks ကို baseline ချပါ။
+</Warning>
+
+#### Inline Command — Hardening AMI Sharing & Negative Verification of IMDSv2
+
+- **When to run:** **Security Baseline / Incident Audit** — Account အတွင်း မည်သူမျှ custom AMI ကို accidentally public share မလုပ်နိုင်အောင် ပိတ်ဆို့ရန်နှင့် EC2 ပေါ်တွင် IMDSv1 ပိတ်သွားကြောင်း negative test ဖြင့် သက်သေပြရန် run သည်။
+- **Flags explained:**
+  - `enable-image-block-public-access --image-block-public-access-state block-new-sharing`: Region အတွင်း AMI အသစ်များ public ဖြစ်ခြင်းကို account-level ပိတ်ဆို့သည်။
+  - `curl -s -o /dev/null -w "%{http_code}\n" http://169.254.169.254/latest/meta-data/`: Token မပါဘဲ legacy IMDSv1 GET ခေါ်ကြည့်သော negative test ဖြစ်သည်။
+- **Before → After / Expected Output:** ပထမ command သည် `{"ImageBlockPublicAccessState": "block-new-sharing"}` ပြန်ပေးပြီး IMDSv2-hardened EC2 ပေါ်မှ negative `curl` test သည် `200` မဟုတ်ဘဲ **`401`** (`Unauthorized`) ပြန်လာရမည်—IMDSv1 SSRF path ပိတ်သွားကြောင်း အတည်ပြုချက်ဖြစ်သည်။
+
+```bash
+# 1. Block accidental public AMI sharing across the region
+aws ec2 enable-image-block-public-access \
+  --image-block-public-access-state block-new-sharing
+
+# 2. Negative security test run inside an EC2 instance (must return 401, NOT 200)
+curl -s -o /dev/null -w "%{http_code}\n" http://169.254.169.254/latest/meta-data/
+# Expected output on IMDSv2-enforced host: 401
+```
+
+---
+
+### 9.7 What to Keep (Module A.9 Summary)
+
+- **EC2 Nitro & Golden AMIs:** Nitro Cards + Nitro Security Chip သည် bare-metal speed နှင့် hardware isolation ပေးသည်; **AL2023** + **EC2 Image Builder** ဖြင့် secrets-free Golden AMIs တည်ဆောက်ပြီး legacy Launch Configurations အစား versioned **Launch Templates** (`HttpTokens: required`, `HopLimit: 1`, encrypted `gp3`) ကိုသာ သုံးပါ။
+- **AWS Lambda Internals:** **Firecracker microVMs** (`~5 MB`, 100 ms အောက် boot) ပေါ်တွင် `128 MB–10,240 MB` RAM (CPU proportional), `512 MB–10,240 MB` `/tmp`, `15 min` max timeout ဖြင့် run သည်; ARM64 Graviton2, Provisioned Concurrency/SnapStart, နှင့် wallet-drain ကာကွယ်ရန် **Reserved Concurrency** သတ်မှတ်ပါ။
+- **Containers (ECS/Fargate/EKS):** Serverless containers အတွက် **Fargate** (`awsvpc`), Kubernetes အတွက် **EKS** (Access Entries + Pod Identity + Karpenter) ကို ရွေးပြီး ECS တွင် **Task Execution Role** (ECR/Logs/Secrets) နှင့် **Task Role** (app AWS APIs) ကို အမြဲခွဲခြားထားပါ။
+- **CloudWatch Observability:** Guest OS **RAM နှင့် Disk space %** အတွက် **CloudWatch Unified Agent** တပ်ဆင်ပါ; dead-host alarms တွင် **`--treat-missing-data breaching`** နှင့် Log Groups တွင် explicit retention days သတ်မှတ်ပါ။
+- **Elastic Auto Scaling:** ALB နောက်ရှိ ASG တွင် **`ELB` Health Checks** ဖွင့်ပြီး 1-min Detailed Monitoring + **Target Tracking** (သို့ Step/Predictive Scaling), fast boot အတွက် **Warm Pools**, rolling AMI updates အတွက် **Instance Refresh**, နှင့် graceful bootstrap/drain အတွက် **Lifecycle Hooks** တွဲသုံးပါ။
+- **Security-by-Default:** IMDSv2 (`401` negative test verified), per-task/per-pod least-privilege IAM, Fargate non-root + `readonlyRootFilesystem: true` + `drop: ["ALL"]`, နှင့် `block-new-sharing` AMI baseline ကို မဖြစ်မနေ enforce လုပ်ပါ။

@@ -1,1 +1,134 @@
-[]
+[
+  {
+    "id": "trace.aws.a9-ec2-asg",
+    "command": "python3 validate /var/tmp/lt_aws_a9_build/ec2-asg-spec.json",
+    "sectionRef": "A.9",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Here-doc ဖြင့် `/var/tmp/lt_aws_a9_build/ec2-asg-spec.json` ကို ရေးသားပြီး Python validator script ကို run သည်။",
+        "whyMy": "EC2 Launch Template နှင့် Multi-AZ Auto Scaling Group spec ကို deploy မလုပ်မီ declarative check လုပ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "IMDSv2 (`httpTokens: required`, `httpPutResponseHopLimit: 1`) နှင့် unauthenticated IMDSv1 GET negative test (`401`) ကို စမ်းသပ်ပြီး `ELB` health checks နှင့် 60s Detailed Monitoring ကို စစ်ဆေးသည်။",
+        "whyMy": "SSRF/bridged container metadata credential theft ကို ပိတ်ဆို့ရန်နှင့် ALB နောက်ရှိ hung HTTP 500 instances များကို ချက်ချင်း replace လုပ်နိုင်စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "AL2023 Golden AMI, encrypted `gp3` root volume, Target Tracking, Warm Pool, နှင့် Lifecycle Hook invariants အားလုံးကို အတည်ပြုပြီး `EC2_LT_ASG_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Elastic compute tier တစ်ခုလုံး modern AWS best practices နှင့် Security-by-Default ကိုက်ညီကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a9-ecs-fargate",
+    "command": "python3 validate /var/tmp/lt_aws_a9_build/ecs-fargate-task.json",
+    "sectionRef": "A.9",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "ECS Fargate Task Definition JSON ကို `/var/tmp/lt_aws_a9_build/ecs-fargate-task.json` သို့ ရေး၍ policy validator ကို ခေါ်ဆိုသည်။",
+        "whyMy": "Fargate deployment မတိုင်မီ IAM role separation နှင့် container security context ကို စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`executionRoleArn` (ECR/CloudWatch/Secrets) နှင့် `taskRoleArn` (DynamoDB/SQS app APIs) သီးခြားခွဲထားကြောင်းနှင့် task role တွင် ECR permissions မပါကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Execution Role နှင့် Task Role ရောထွေးမှုကြောင့် ဖြစ်တတ်သော over-privilege exposure ကို ကာကွယ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Pinned image tag, non-root `user: 1001:1001`, `capabilitiesDrop: [ALL]`, နှင့် `readonlyRootFilesystem: true` negative write test (`EROFS_DENIED`) ကို အတည်ပြုပြီး `ECS_FARGATE_ROLES_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Runtime container breakout သို့မဟုတ် binary tampering ကို read-only rootfs နှင့် least-privilege UID ဖြင့် ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a9-lambda-cw",
+    "command": "python3 validate /var/tmp/lt_aws_a9_build/lambda-cw-spec.json",
+    "sectionRef": "A.9",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "ARM64 Lambda နှင့် CloudWatch observability spec ကို `/var/tmp/lt_aws_a9_build/lambda-cw-spec.json` သို့ ရေးပြီး validator run သည်။",
+        "whyMy": "Serverless limits, concurrency caps နှင့် OS-level observability configuration ကို အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "ARM64 Graviton2, RAM `1,769 MB`, `/tmp` `2,048 MB`, scoped IAM, Secrets Manager, နှင့် Reserved Concurrency 50 negative test (51st request → `429`) ကို စစ်ဆေးသည်။",
+        "whyMy": "Recursive Lambda loop ကြောင့် account concurrency pool ပြည့်သွားခြင်းနှင့် wildcard IAM blast radius ကို တားဆီးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "CloudWatch Unified Agent (`mem_used_percent`), `treatMissingData: breaching`, နှင့် `30-day` log retention ကို အတည်ပြုပြီး `LAMBDA_CW_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Silent OOM crashes, dead-host blind spots နှင့် Never-Expire log storage bill explosion ကို တစ်ပြိုင်တည်း ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a9-build-verify",
+    "command": "python3 cross-verify && rm -rf /var/tmp/lt_aws_a9_build",
+    "sectionRef": "A.9",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a9_build` အတွင်းရှိ EC2/ASG, ECS Fargate, နှင့် Lambda/CloudWatch JSON specs ၃ ခုလုံး ရှိ/မရှိ စစ်ဆေးဖတ်ရှုသည်။",
+        "whyMy": "Multi-step guided build တစ်လျှောက် state carry-over ပြည့်စုံမှန်ကန်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Compute tiers ၃ ခုလုံး၏ IMDSv2, ELB health checks, role separation, concurrency caps နှင့် breaching alarm invariants ကို cross-check လုပ်ပြီး `A9_COMPUTE_BUILD_VERIFIED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "End-to-end Elastic Compute Architecture တစ်ခုလုံး Well-Architected စံနှုန်းနှင့် ကိုက်ညီကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_aws_a9_build` ဖြင့် sandbox ကို ဖျက်၍ directory မကျန်တော့ကြောင်း (`SANDBOX_CLEAN_OK`) အတည်ပြုသည်။",
+        "whyMy": "Lab ပြီးဆုံးတိုင်း isolated `/var/tmp/lt_*` temp files မကျန်စေရန် clean teardown discipline ထိန်းသိမ်းရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a9-inc901",
+    "command": "python3 verify /var/tmp/lt_aws_a9_inc1/compute-incident.json",
+    "sectionRef": "A.9",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-901 manifest တွင် deprecated `LaunchConfiguration` ကို `LaunchTemplate` သို့ ပြောင်းပြီး IMDSv2 (`required`, hop-limit `1`) နှင့် `ELB` health checks ဖွင့်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Container IMDSv1 host-credential leak နှင့် hung HTTP 500 ALB targets ပြဿနာ ၂ ခုလုံးကို ဖြေရှင်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`60s` Detailed Monitoring + `TargetTrackingScaling` (သို့ `StepScaling`) နှင့် ECS `awsvpc` network mode ပြောင်းထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "5-minute delayed SimpleScaling bottleneck ကို ဖယ်ရှားပြီး task-level ENI network isolation ရရှိစေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "သီးခြား `taskRoleArn` != `executionRoleArn`, zero app perms on execution role, non-root UID နှင့် `readonlyRootFilesystem: true` ကို အတည်ပြုပြီး `INC901_COMPUTE_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "INC-901 security breach နှင့် scaling outage root causes အားလုံး true end-state ဖြင့် ပြေလည်ပြီးကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a9-inc902",
+    "command": "python3 verify /var/tmp/lt_aws_a9_inc2/serverless-cw-incident.json",
+    "sectionRef": "A.9",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-902 Lambda spec တွင် wildcard `*` IAM action နှင့် plaintext `DB_PASSWORD` ဖယ်ရှားကာ Secrets Manager, `reservedConcurrentExecutions` (1–100), နှင့် `timeoutSeconds >= 60` ပြင်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Account concurrency exhaustion outage, credential exposure နှင့် 3-second PDF worker timeouts ကို တစ်ပြိုင်တည်း ပြင်ဆင်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "CloudWatch Unified Agent (`collectsMemoryMetric: true`) နှင့် heartbeat alarm `treatMissingData: breaching` ပြင်ဆင်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Hypervisor မမြင်နိုင်သော OOM memory exhaustion နှင့် dead-host silent failures များကို ချက်ချင်း alert တက်စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Explicit `logGroupRetentionDays` (7–365) နှင့် account `imageBlockPublicAccess: block-new-sharing` ကို အတည်ပြုပြီး `INC902_SERVERLESS_CW_OK` ထုတ်ပေးသည်။",
+        "whyMy": "INC-902 serverless, observability နှင့် FinOps/AMI governance findings အားလုံး ပိတ်သိမ်းပြီးကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]
