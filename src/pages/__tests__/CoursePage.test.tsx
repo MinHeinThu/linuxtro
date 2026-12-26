@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
@@ -7,7 +7,7 @@ import { CoursePage } from "../CoursePage";
 afterEach(cleanup);
 
 describe("CoursePage async code-split loading", () => {
-  it("loads an uncached course asynchronously without Rules of Hooks errors (#310)", async () => {
+  it("loads an uncached course asynchronously and opens Rocky Labs without crashing", async () => {
     render(
       <MemoryRouter initialEntries={["/course/aws/aws-m1"]}>
         <ErrorBoundary>
@@ -23,9 +23,13 @@ describe("CoursePage async code-split loading", () => {
       await screen.findByRole("heading", { level: 1, name: /Foundations of AWS Architecture/i })
     ).toBeTruthy();
     expect(screen.getByRole("tab", { name: /Read & Visuals/i })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: /Rocky Labs/i })).toBeTruthy();
+    const labsTab = screen.getByRole("tab", { name: /Rocky Labs/i });
+    expect(labsTab).toBeTruthy();
     expect(screen.getByRole("tab", { name: /Quiz/i })).toBeTruthy();
+
+    fireEvent.click(labsTab);
     expect(screen.queryByText(/Something Went Wrong/i)).toBeNull();
+    expect(screen.getAllByText(/Validate Output/i).length).toBeGreaterThan(0);
   });
 
   it("loads a second uncached course (git) cleanly without hook-order crashes", async () => {

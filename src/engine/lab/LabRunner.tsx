@@ -97,10 +97,12 @@ function LabStepCard({
     window.setTimeout(() => setVerifyCopied(false), 1200);
   };
 
+  const cleanupCmds = Array.isArray(step.cleanup) ? step.cleanup : [];
+
   const handleCopyClean = () => {
-    if (step.cleanup.length === 0) return;
+    if (cleanupCmds.length === 0) return;
     if (typeof navigator !== "undefined" && navigator.clipboard) {
-      void navigator.clipboard.writeText(step.cleanup.join(" && "));
+      void navigator.clipboard.writeText(cleanupCmds.join(" && "));
     }
     setCleanCopied(true);
     window.setTimeout(() => setCleanCopied(false), 1200);
@@ -386,11 +388,11 @@ function LabStepCard({
         <div className="card-footer">
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontFamily: "var(--mono)", fontSize: "0.78rem", color: "var(--fg-2)" }}>
             <span>
-              {step.cleanup.length > 0
-                ? `PHASE 3 · CLEAN: ${step.cleanup.join(" && ")}`
+              {cleanupCmds.length > 0
+                ? `PHASE 3 · CLEAN: ${cleanupCmds.join(" && ")}`
                 : "PHASE 3 · CLEAN: none (read-only)"}
             </span>
-            {step.cleanup.length > 0 ? (
+            {cleanupCmds.length > 0 ? (
               <button
                 type="button"
                 className="btn btn-ghost"
