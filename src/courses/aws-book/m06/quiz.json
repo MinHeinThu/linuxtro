@@ -8,9 +8,9 @@
     "sectionRef": "A.6",
     "promptMy": "Business requirement အရ Disaster Recovery တွင် maximum data loss **RPO <= 5 minutes** နှင့် recovery time **RTO <= 15 minutes** လိုအပ်ပါက မည်သည့် DR pattern သည် cost နှင့် requirement ကို အကောင်းဆုံး ချိန်ညှိပေးသနည်း။",
     "options": [
-      "Warm Standby (scaled-down active copy + continuous DB replication ရှိထားပြီး failover ချိန် scale up လုပ်ခြင်း)",
       "Daily S3 Backup & Restore only (24-hour RPO)",
       "Single-AZ EC2 with no backups",
+      "Warm Standby (scaled-down active copy + continuous DB replication ရှိထားပြီး failover ချိန် scale up လုပ်ခြင်း)",
       "Manual hardware shipping"
     ],
     "answer": "Warm Standby (scaled-down active copy + continuous DB replication ရှိထားပြီး failover ချိန် scale up လုပ်ခြင်း)",
@@ -21,5 +21,136 @@
       "Manual hardware shipping": "Cloud DR pattern မဟုတ်ပါ။"
     },
     "difficulty": "core"
+  },
+  {
+    "id": "QA.6.2",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.resilience.stateless-sessions"
+    ],
+    "sectionRef": "A.6",
+    "promptMy": "E-commerce web application သည် ALB နောက်တွင် Auto Scaling EC2 instances များဖြင့် run နေပြီး ALB Target Group တွင် Sticky Sessions ဖွင့်ထားသည်။ Off-peak scale-in လုပ်တိုင်း သို့မဟုတ် EC2 တစ်လုံး fail ဖြစ်တိုင်း active users များ shopping cart ပျောက်ပြီး log out ဖြစ်နေသည်။ အကောင်းဆုံး resilient ဖြေရှင်းနည်းမှာ အဘယ်နည်း။",
+    "options": [
+      "Sticky session cookie duration ကို 1 နာရီမှ 24 နာရီသို့ တိုးမြှင့်ခြင်း",
+      "ALB Sticky Sessions ကို ပိတ်ပြီး user session state ကို Multi-AZ Amazon ElastiCache (Valkey/Redis) သို့မဟုတ် DynamoDB သို့ ခွဲထုတ်သိမ်းဆည်းခြင်း",
+      "Auto Scaling scale-in ကို လုံးဝပိတ်ထားပြီး EC2 instance ၁ လုံးတည်းကို အကြီးဆုံး size သို့ scale up လုပ်ခြင်း",
+      "ALB အစား NLB ပြောင်းသုံးပြီး session များကို EC2 local RAM ထဲတွင် ဆက်သိမ်းထားခြင်း"
+    ],
+    "answer": "ALB Sticky Sessions ကို ပိတ်ပြီး user session state ကို Multi-AZ Amazon ElastiCache (Valkey/Redis) သို့မဟုတ် DynamoDB သို့ ခွဲထုတ်သိမ်းဆည်းခြင်း",
+    "explainMy": "EC2 instances များကို 100% stateless ဖြစ်စေရန် session data ကို Multi-AZ ElastiCache (Valkey/Redis) သို့ DynamoDB ကဲ့သို့ distributed session store သို့ ခွဲထုတ်မှသာ မည်သည့် EC2 ပျက်သွား/scale-in ဖြစ်သွားသည်ဖြစ်စေ အခြား instance က user session ကို မပြတ်တောက်ဘဲ ဆက်လက်ဝန်ဆောင်မှုပေးနိုင်မည်။",
+    "distractorWhyMy": {
+      "Sticky session cookie duration ကို 1 နာရီမှ 24 နာရီသို့ တိုးမြှင့်ခြင်း": "Cookie duration တိုးရုံဖြင့် EC2 instance ပျက်/terminate ဖြစ်ချိန် local memory ထဲက session ပျောက်သွားခြင်းကို မကာကွယ်နိုင်ပါ။",
+      "Auto Scaling scale-in ကို လုံးဝပိတ်ထားပြီး EC2 instance ၁ လုံးတည်းကို အကြီးဆုံး size သို့ scale up လုပ်ခြင်း": "Single point of failure ဖြစ်သွားပြီး AZ outage တွင် application တစ်ခုလုံး down သွားမည်။",
+      "ALB အစား NLB ပြောင်းသုံးပြီး session များကို EC2 local RAM ထဲတွင် ဆက်သိမ်းထားခြင်း": "Session state သည် EC2 local RAM ထဲတွင် ရှိနေသေးသရွေ့ NLB ပြောင်းသုံးလည်း instance failure တွင် session ဆက်လက်ပျောက်ဆုံးမည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.6.3",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.resilience.sqs-dlq-decoupling"
+    ],
+    "sectionRef": "A.6",
+    "promptMy": "Billing worker တစ်ခုသည် order message တစ်ခုကို process လုပ်ရန် ပျမ်းမျှ **40 seconds** ကြာမြင့်သည်။ Duplicate billing နှင့် SQS API cost spike ဖြစ်ပွားနေ၍ `aws sqs get-queue-attributes` စစ်ဆေးရာ အောက်ပါ output ထွက်လာသည်။ အဓိက root cause နှင့် ဖြေရှင်းနည်း ၃ ချက်စလုံး မှန်ကန်သော အဖြေကို ရွေးပါ။\n\n```json\n{\n  \"Attributes\": {\n    \"ApproximateNumberOfMessages\": \"412\",\n    \"ApproximateNumberOfMessagesNotVisible\": \"185\",\n    \"VisibilityTimeout\": \"15\",\n    \"ReceiveMessageWaitTimeSeconds\": \"0\"\n  }\n}\n```",
+    "options": [
+      "`VisibilityTimeout` (15s) သည် worker runtime (40s) ထက် တိုနေ၍ duplicate processing ဖြစ်နေခြင်း၊ `ReceiveMessageWaitTimeSeconds=0` ကြောင့် short polling cost တက်နေခြင်း၊ နှင့် `RedrivePolicy` (DLQ) မပါ၍ poison messages များ infinite loop ဖြစ်နေခြင်း — VisibilityTimeout >= 90s, Long Polling 20s, နှင့် DLQ RedrivePolicy ထည့်ရမည်",
+      "`ApproximateNumberOfMessagesNotVisible` 185 ဖြစ်နေခြင်းသည် queue ပြည့်သွားပြီဖြစ်၍ SQS FIFO သို့ ပြောင်းရမည်",
+      "`ReceiveMessageWaitTimeSeconds` ကို `0` ထားခြင်းက အကောင်းဆုံးဖြစ်ပြီး `VisibilityTimeout` ကို `5` seconds သို့ ထပ်လျှော့ရမည်",
+      "SQS သည် 40 seconds ထက်ကြာသော tasks များကို မပံ့ပိုးနိုင်သဖြင့် SNS topic ဖြင့် အစားထိုးရမည်"
+    ],
+    "answer": "`VisibilityTimeout` (15s) သည် worker runtime (40s) ထက် တိုနေ၍ duplicate processing ဖြစ်နေခြင်း၊ `ReceiveMessageWaitTimeSeconds=0` ကြောင့် short polling cost တက်နေခြင်း၊ နှင့် `RedrivePolicy` (DLQ) မပါ၍ poison messages များ infinite loop ဖြစ်နေခြင်း — VisibilityTimeout >= 90s, Long Polling 20s, နှင့် DLQ RedrivePolicy ထည့်ရမည်",
+    "explainMy": "Worker က 40s ကြာအောင် process လုပ်နေစဉ် 15s ပြည့်သည်နှင့် message သည် queue ထဲ ပြန်ပေါ်လာပြီး ဒုတိယ worker ကပါ ထပ်ဖတ်၍ duplicate billing ဖြစ်စေသည်။ `ReceiveMessageWaitTimeSeconds=0` သည် short polling ဖြစ်၍ empty-receive cost တက်စေပြီး `RedrivePolicy` မရှိခြင်းကြောင့် failed messages များ DLQ သို့ မခွဲထုတ်နိုင်ဘဲ queue ပိတ်ဆို့နေသည်။",
+    "distractorWhyMy": {
+      "`ApproximateNumberOfMessagesNotVisible` 185 ဖြစ်နေခြင်းသည် queue ပြည့်သွားပြီဖြစ်၍ SQS FIFO သို့ ပြောင်းရမည်": "SQS Standard queue တွင် in-flight messages 120,000 အထိ လက်ခံနိုင်ပြီး 185 သည် queue full မဟုတ်ပါ။",
+      "`ReceiveMessageWaitTimeSeconds` ကို `0` ထားခြင်းက အကောင်းဆုံးဖြစ်ပြီး `VisibilityTimeout` ကို `5` seconds သို့ ထပ်လျှော့ရမည်": "VisibilityTimeout ကို ပိုလျှော့လိုက်ပါက duplicate processing ပိုဆိုးသွားပြီး short polling (`0`) က empty API calls များ ပိုကုန်စေမည်။",
+      "SQS သည် 40 seconds ထက်ကြာသော tasks များကို မပံ့ပိုးနိုင်သဖြင့် SNS topic ဖြင့် အစားထိုးရမည်": "SQS VisibilityTimeout သည် 12 hours အထိ ထားနိုင်ပြီး SNS သည် pull-based buffer queue မဟုတ်ပါ။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.6.4",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.resilience.sns-eventbridge-sfn"
+    ],
+    "sectionRef": "A.6",
+    "promptMy": "Order Service မှ ထွက်လာသော event တစ်ခုကို Billing, Fraud Detection နှင့် Analytics microservice ၃ ခုလုံးဆီ တစ်ပြိုင်နက် ပို့လိုပြီး service တစ်ခု ခေတ္တ down သွားသည့်တိုင် ၎င်း service ၏ messages များ မပျောက်ဘဲ အခြား services များကိုလည်း မထိခိုက်စေလိုပါ။ မည်သည့် architecture pattern သည် အသင့်တော်ဆုံးနည်း။",
+    "options": [
+      "Order Service မှ microservice ၃ ခုလုံး၏ ALB endpoints များဆီ synchronous HTTP POST ၃ ကြိမ် ဆက်တိုက်ခေါ်ခြင်း",
+      "SQS Standard Queue တစ်ခုတည်းထဲသို့ message ပို့ပြီး microservice ၃ ခုလုံးကို ထို queue တစ်ခုတည်းမှ ပြိုင်တူ poll လုပ်ခိုင်းခြင်း",
+      "CloudFormation StackSet ဖြင့် event တစ်ခုစီတိုင်းအတွက် EC2 instance အသစ်တစ်လုံးစီ launch လုပ်ခြင်း",
+      "SNS → SQS Fan-Out Pattern (SNS Topic တစ်ခုတည်းဆီ publish လုပ်ပြီး microservice တစ်ခုချင်းစီအတွက် သီးခြား SQS Queue + DLQ များ subscribe လုပ်ထားခြင်း)"
+    ],
+    "answer": "SNS → SQS Fan-Out Pattern (SNS Topic တစ်ခုတည်းဆီ publish လုပ်ပြီး microservice တစ်ခုချင်းစီအတွက် သီးခြား SQS Queue + DLQ များ subscribe လုပ်ထားခြင်း)",
+    "explainMy": "SNS Topic က message ကို subscribe လုပ်ထားသော SQS queue ၃ ခုလုံးဆီ copy တစ်ခုစီ တစ်ပြိုင်နက် fan-out ပို့ပေးသည်။ Downstream service တစ်ခု down သွားလျှင် ၎င်း၏ သီးခြား SQS queue ထဲတွင် messages များ စောင့်နေပြီး အခြား services များ ပုံမှန်အတိုင်း ဆက်လက်အလုပ်လုပ်နိုင်သည်။",
+    "distractorWhyMy": {
+      "Order Service မှ microservice ၃ ခုလုံး၏ ALB endpoints များဆီ synchronous HTTP POST ၃ ကြိမ် ဆက်တိုက်ခေါ်ခြင်း": "Tight coupling ဖြစ်ပြီး downstream တစ်ခု slow/down ဖြစ်ရုံဖြင့် Order Service timeout/fail ဖြစ်သွားမည်။",
+      "SQS Standard Queue တစ်ခုတည်းထဲသို့ message ပို့ပြီး microservice ၃ ခုလုံးကို ထို queue တစ်ခုတည်းမှ ပြိုင်တူ poll လုပ်ခိုင်းခြင်း": "SQS သည် competing-consumer queue ဖြစ်၍ message တစ်ခုကို service တစ်ခုက ဖတ်ပြီးဖျက်လိုက်သည်နှင့် ကျန် service ၂ ခု လုံးဝမရတော့ပါ။",
+      "CloudFormation StackSet ဖြင့် event တစ်ခုစီတိုင်းအတွက် EC2 instance အသစ်တစ်လုံးစီ launch လုပ်ခြင်း": "CloudFormation StackSet သည် multi-account IaC deployment tool ဖြစ်ပြီး real-time event messaging service မဟုတ်ပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.6.5",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "aws.resilience.messaging-security"
+    ],
+    "sectionRef": "A.6",
+    "promptMy": "အောက်ပါ SQS Resource Policy သည် `orders-events` SNS topic မှ `orders-prod` queue သို့ message ပို့ခွင့်ပေးရန် ရေးထားခြင်းဖြစ်သည်။ Production security audit တွင် CRITICAL findings ၂ ခု တက်နေသည် — မည်သည့် bug နှင့် remediation သည် အတိကျဆုံးနည်း။\n\n```json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Effect\": \"Allow\",\n      \"Principal\": \"*\",\n      \"Action\": \"sqs:SendMessage\",\n      \"Resource\": \"arn:aws:sqs:ap-southeast-1:123456789012:orders-prod\"\n    }\n  ]\n}\n```",
+    "options": [
+      "`Principal: \"*\"` တွင် `Condition` (`aws:SourceArn`) မပါ၍ မည်သည့် AWS account မဆို fake orders ထည့်သွင်း (queue injection) နိုင်နေပြီး `aws:SecureTransport: \"false\"` Explicit Deny မပါ၍ plaintext HTTP ကို မပိတ်ဆို့ထားပါ — `Principal: {\"Service\": \"sns.amazonaws.com\"}` + `ArnEquals` (`aws:SourceArn`) နှင့် TLS-only Explicit Deny ထည့်ရမည်",
+      "`Action` သည် `sqs:SendMessage` အစား `sqs:*` ဖြစ်သင့်ပြီး `Resource` ကို `*` ပြောင်းရမည်",
+      "`Version` ကို `2012-10-17` အစား `2026-01-01` ပြောင်းမှသာ policy အလုပ်လုပ်မည်",
+      "SQS queues များသည် Resource Policy မသုံးဘဲ IAM User static access keys ဖြင့်သာ SNS နှင့် ချိတ်ဆက်ရမည်"
+    ],
+    "answer": "`Principal: \"*\"` တွင် `Condition` (`aws:SourceArn`) မပါ၍ မည်သည့် AWS account မဆို fake orders ထည့်သွင်း (queue injection) နိုင်နေပြီး `aws:SecureTransport: \"false\"` Explicit Deny မပါ၍ plaintext HTTP ကို မပိတ်ဆို့ထားပါ — `Principal: {\"Service\": \"sns.amazonaws.com\"}` + `ArnEquals` (`aws:SourceArn`) နှင့် TLS-only Explicit Deny ထည့်ရမည်",
+    "explainMy": "Condition မပါသော `Principal: \"*\"` Allow သည် internet ပေါ်ရှိ မည်သည့် principal ကိုမဆို queue ထဲ message ပို့ခွင့်ပေးလိုက်သကဲ့သို့ ဖြစ်ပြီး confused-deputy / queue-injection အန္တရာယ်ရှိသည်။ `aws:SourceArn` ဖြင့် တိကျသော SNS topic ARN ကိုသာ ခွင့်ပြုပြီး `aws:SecureTransport: \"false\"` Explicit Deny ဖြင့် TLS-only transit ကို enforce လုပ်ရမည် (SSE-KMS CMK နှင့် တွဲဖက်အသုံးပြုပါ)။",
+    "distractorWhyMy": {
+      "`Action` သည် `sqs:SendMessage` အစား `sqs:*` ဖြစ်သင့်ပြီး `Resource` ကို `*` ပြောင်းရမည်": "Wildcard `sqs:*` နှင့် `Resource: \"*\"` သည် least privilege ကို ချိုးဖောက်ပြီး queue ဖျက်ပစ်ခွင့်ပါ ပေးလိုက်သလို ဖြစ်မည်။",
+      "`Version` ကို `2012-10-17` အစား `2026-01-01` ပြောင်းမှသာ policy အလုပ်လုပ်မည်": "AWS IAM/Resource policy grammar version ၏ valid latest value သည် `2012-10-17` ပင် ဖြစ်သည်။",
+      "SQS queues များသည် Resource Policy မသုံးဘဲ IAM User static access keys ဖြင့်သာ SNS နှင့် ချိတ်ဆက်ရမည်": "SNS → SQS cross-service delivery သည် SQS Resource Policy ဖြင့်သာ ခွင့်ပြုရပြီး static IAM keys လုံးဝမသုံးရပါ။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.6.6",
+    "type": "command-fill",
+    "conceptIds": [
+      "aws.resilience.sns-eventbridge-sfn"
+    ],
+    "sectionRef": "A.6",
+    "promptMy": "SNS Topic (`orders-events`) မှ SQS Queue (`orders-prod`) သို့ fan-out ချိတ်ဆက်ရာတွင် SNS envelope metadata မပါဘဲ raw JSON body ကို တိုက်ရိုက်ပို့ရန် မည်သည့် AWS CLI command နှင့် attribute key ကို သုံးရမည်နည်း။ (ကွက်လပ်ကို ဖြည့်ပါ)\n\n```bash\naws sns ________ --topic-arn arn:aws:sns:ap-southeast-1:123456789012:orders-events --protocol sqs --notification-endpoint arn:aws:sqs:ap-southeast-1:123456789012:orders-prod --attributes '{\"RawMessageDelivery\":\"true\"}'\n```",
+    "answer": "subscribe",
+    "acceptedAnswers": [
+      "subscribe",
+      "aws sns subscribe"
+    ],
+    "explainMy": "`aws sns subscribe` subcommand သည် SNS topic တစ်ခုသို့ SQS, Lambda, Firehose, သို့ HTTP/S endpoint ကို ချိတ်ဆက်ပေးပြီး `--attributes '{\"RawMessageDelivery\":\"true\"}'` ဖြင့် consumer code တွင် SNS wrapper parsing မလိုဘဲ raw JSON message ကို တိုက်ရိုက်လက်ခံနိုင်စေသည်။",
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.6.7",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.resilience.iac-automation"
+    ],
+    "sectionRef": "A.6",
+    "promptMy": "Production CloudFormation stack ကို update မတင်မီ `aws cloudformation describe-change-set` စစ်ဆေးရာ အောက်ပါ output ထွက်လာသည်။ ထို့အပြင် team သည် Elastic Beanstalk Blue/Green deployment ဖြင့် app version အသစ်တင်ရန် စီစဉ်နေသည်။ မည်သည့် ဆုံးဖြတ်ချက်သည် data loss မဖြစ်ဘဲ အလုံခြုံဆုံးနည်း။\n\n```text\nLogicalId     | Action | Replacement\n--------------+--------+------------\nOrdersQueue   | Modify | False\nOrdersRDS     | Modify | True\n```",
+    "options": [
+      "`OrdersRDS` တွင် `Replacement: True` ဖြစ်နေ၍ execute လုပ်လိုက်ပါက CloudFormation က RDS instance အသစ်ဆောက်ပြီး အဟောင်းကို ဖျက်ချပစ်မည်ဖြစ်သဖြင့် Change Set ကို ချက်ချင်းရပ်တန့်ပြီး `DeletionPolicy: Retain`/Snapshot နှင့် external decoupled RDS migration plan ဖြင့်သာ ဆောင်ရွက်ရမည်",
+      "`Replacement: True` သည် zero-downtime in-place patch ဖြစ်သဖြင့် Change Set ကို ချက်ချင်း `execute-change-set` ခေါ်နိုင်သည်",
+      "Elastic Beanstalk Blue/Green swap လုပ်ချိန်တွင် production RDS ကို Beanstalk environment အတွင်း၌ ပူးတွဲဖန်တီးထားမှသာ CNAME swap နှင့်အတူ DB data အလိုအလျောက် ကူးသွားမည်",
+      "CloudFormation Change Set ကို ဖျက်ပြီး AWS OpsWorks Stacks သို့ ပြောင်းရွှေ့ deploy လုပ်ရမည်"
+    ],
+    "answer": "`OrdersRDS` တွင် `Replacement: True` ဖြစ်နေ၍ execute လုပ်လိုက်ပါက CloudFormation က RDS instance အသစ်ဆောက်ပြီး အဟောင်းကို ဖျက်ချပစ်မည်ဖြစ်သဖြင့် Change Set ကို ချက်ချင်းရပ်တန့်ပြီး `DeletionPolicy: Retain`/Snapshot နှင့် external decoupled RDS migration plan ဖြင့်သာ ဆောင်ရွက်ရမည်",
+    "explainMy": "CloudFormation Change Set ၏ `Replacement: True` သည် resource ကို in-place မပြင်နိုင်ဘဲ အသစ်ဖန်တီးကာ အဟောင်းကို ဖျက်မည်ဖြစ်ကြောင်း သတိပေးခြင်းဖြစ်သည်။ Stateful DB အတွက် `DeletionPolicy: Retain`/`Snapshot` မပါဘဲ execute လုပ်မိပါက catastrophic data loss ဖြစ်မည်။ Elastic Beanstalk Blue/Green deployments များတွင်လည်း production RDS ကို environment အပြင်ဘက် သီးခြားခွဲထားမှသာ environment swap/terminate တွင် DB မပျောက်မည်။",
+    "distractorWhyMy": {
+      "`Replacement: True` သည် zero-downtime in-place patch ဖြစ်သဖြင့် Change Set ကို ချက်ချင်း `execute-change-set` ခေါ်နိုင်သည်": "In-place update သည် `Replacement: False` (`OrdersQueue` ကဲ့သို့) ဖြစ်ပြီး `Replacement: True` သည် resource ကို recreate & delete လုပ်သည်။",
+      "Elastic Beanstalk Blue/Green swap လုပ်ချိန်တွင် production RDS ကို Beanstalk environment အတွင်း၌ ပူးတွဲဖန်တီးထားမှသာ CNAME swap နှင့်အတူ DB data အလိုအလျောက် ကူးသွားမည်": "Beanstalk environment ထဲ ပူးတွဲထားသော RDS သည် environment terminate လုပ်ချိန်တွင် အတူဖျက်ခံရမည်ဖြစ်၍ production တွင် အမြဲ external RDS ခွဲထားရသည်။",
+      "CloudFormation Change Set ကို ဖျက်ပြီး AWS OpsWorks Stacks သို့ ပြောင်းရွှေ့ deploy လုပ်ရမည်": "AWS OpsWorks Stacks သည် May 2024 တွင် End-of-Life (EOL) ဖြစ်ပြီး CloudFormation/CDK/Terraform ကိုသာ သုံးရမည်။"
+    },
+    "difficulty": "deep"
   }
 ]

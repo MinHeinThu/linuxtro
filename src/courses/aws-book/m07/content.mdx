@@ -1,49 +1,268 @@
-### Stage 1 — Beginner (Mental Model)
+### 7.1 High Availability, Fault Tolerance, Resilience & Availability Math <SectionRef section="A.7" />
 
-Code ကို "ဗီရိုထဲ သိမ်း" သလို image ကို registry ထဲ သိမ်းပါတယ်။ Naming ကို မှန်ကန်စွာ သိမ်းထားမှ ဘယ် version ကို deploy လုပ်နေလဲ ရှင်းရှင်းလင်းလင်း သိမြင်နိုင်ပါတယ်။
+မြစ်တစ်ခုကို ဖြတ်ကူးရန် သစ်သားတံတားတစ်စင်းတည်းသာ ရှိပါက ထိုတံတားကျိုးသွားချိန်တွင် တစ်မြို့လုံး အဆက်အသွယ်ပြတ်သွားမည်။ သို့သော် တစ်စင်းပျက်လျှင် ယာဉ်များကို အလိုအလျောက် လမ်းလွှဲပေးနိုင်သော တံတားနှစ်စင်းနှင့် ယာဉ်ထိန်းစနစ် (Load Balancer) ရှိနေပါက သုံးစွဲသူများ မသိလိုက်ဘဲ ဆက်သွားနိုင်သည်။ Amazon CTO Werner Vogels ၏ နာမည်ကျော် စကားဖြစ်သော **"Everything fails, all the time"** ဆိုသည့်အတိုင်း cloud infrastructure တွင် server, disk, switch နှင့် data center များသည် တစ်ချိန်ချိန်တွင် မဖြစ်မနေ ပျက်မည်ဖြစ်၍ မပျက်အောင် ဆုတောင်းနေမည့်အစား ပျက်သည့်အခါ အလိုအလျောက် ဆက်လည်ပတ်နိုင်အောင် ဒီဇိုင်းဆွဲရသည်။
 
-#### A.7.1 Amazon ECR — Hardened Private Container Registry <SectionRef section="A.7" />
+AWS Well-Architected Reliability Pillar တွင် အသုံးများသော အဓိကဝေါဟာရ ၃ ခုကို တိကျစွာ ခွဲခြားနားလည်ရမည်-
+- **<TermTooltip term="High Availability (HA)" meaningMy="Hardware သို့ AZ တစ်ခု ပျက်စီးသွားသည့်တိုင် စနစ်တစ်ခုလုံး ရပ်တန့်မသွားဘဲ သတ်မှတ်ထားသော uptime target (ဥပမာ 99.9%) အတွင်း ဆက်လက်ဝန်ဆောင်မှုပေးနိုင်စွမ်း">High Availability (HA)</TermTooltip>:** Component တစ်ခုပျက်သည့်အခါ ခဏတာ failover ဖြစ်နိုင်သော်လည်း အချိန်အများစု (ဥပမာ 99.9% = တစ်နှစ်လျှင် downtime 8.76 နာရီအောက်) အသုံးပြုနိုင်အောင် redundant instances များဖြင့် တည်ဆောက်ထားခြင်း။
+- **<TermTooltip term="Fault Tolerance" meaningMy="Component သို့ AZ တစ်ခု ချို့ယွင်းသွားသည့်အခါ လုံးဝဝန်ဆောင်မှုမပြတ်ဘဲ data loss လည်းမရှိဘဲ ဆက်လက်လည်ပတ်နိုင်စွမ်း (HA ထက် ပိုတင်းကျပ်ပြီး ကုန်ကျစရိတ်ပိုများသည်)">Fault Tolerance</TermTooltip>:** Component တစ်ခုပျက်သွားချိန်တွင်ပင် သုံးစွဲသူဘက်၌ service interruption နှင့် data loss လုံးဝနီးပါး မဖြစ်စေဘဲ ဆက်လည်ပတ်နိုင်ခြင်း (ဥပမာ Active-Active Multi-AZ/Multi-Region + synchronous replication)။ HA ထက် ကုန်ကျစရိတ် သိသိသာသာ ပိုများ၍ mission-critical workloads များအတွက် ရွေးချယ်သည်။
+- **Resilience:** Traffic ရုတ်တရက်မြင့်တက်ခြင်း၊ DDoS/တိုက်ခိုက်မှု သို့ သဘာဝဘေးအန္တရာယ်ကဲ့သို့ ပြင်ပဖိအားများကြားမှ လျင်မြန်စွာ ပြန်လည်နာလန်ထူနိုင်စွမ်း။
 
-Production container images များကို public Docker Hub တွင် မထားဘဲ **Amazon ECR** private repository တွင် IAM access control ဖြင့် သိမ်းဆည်းပါ-
-- **Tag Immutability ON:** `v1.2.0` tag တင်ပြီးလျှင် မည်သူမျှ overwrite လုပ်မရအောင် ပိတ်ထားပါ (supply-chain integrity)။
-- **Scan-on-Push / Enhanced Scanning (Inspector):** Image push တိုင်း OS + app package CVEs ကို အလိုအလျောက် scan ဖမ်းသည်။
-- **Lifecycle Policy:** Untagged images နှင့် old dev tags များကို 14–30 ရက်အကြာ auto-expire လုပ်၍ storage bill မတက်အောင် ထိန်းပါ။
-- **Private VPC Pulls:** Private Subnet worker nodes များမှ ECR pull လုပ်ရန် `ecr.api`, `ecr.dkr` Interface VPC Endpoints + S3 Gateway Endpoint တွဲသုံးပါ။
+#### Composite Availability သင်္ချာ (Series vs Parallel)
+
+SAA-C03 Chapter 7 တွင် ပြသထားသည့်အတိုင်း component များကို **တန်းစီ (Series)** ချိတ်ထားပါက တစ်ခုပျက်လျှင် တစ်စနစ်လုံး ပျက်သဖြင့် စုစုပေါင်း availability ကျဆင်းသွားသည် (`A_total = A₁ × A₂`)။ ဥပမာ Single Web Server (90% availability) နှင့် Single Database (95% availability) ကို တန်းစီထားလျှင် စုစုပေါင်း availability မှာ `0.90 × 0.95 = 85.5%` သာ ရရှိမည်။
+
+Web tier တွင် ဒုတိယ server တစ်လုံး ထပ်ပေါင်း၍ **ပြိုင်တူ (Parallel)** လည်ပတ်စေပါက နှစ်လုံးလုံး တစ်ပြိုင်နက်ပျက်မှသာ tier ပျက်မည်ဖြစ်၍ `A_web = 1 − (1 − 0.90)² = 1 − 0.01 = 99%` သို့ ခုန်တက်သွားပြီး စုစုပေါင်း availability မှာ `0.99 × 0.95 = 94.05%` (DB ကိုပါ Multi-AZ parallel လုပ်ပါက 99.75%+) အထိ မြင့်တက်လာသည်။
+
+#### AWS Global Infrastructure: Regions, AZs, Local Zones & Wavelength Zones
+
+1. **AWS Regions:** တစ်ခုနှင့်တစ်ခု ရုပ်ပိုင်းဆိုင်ရာ လုံးဝသီးခြားခွဲထုတ်ထားသော ပထဝီဒေသများ (ကမ္ဘာတစ်ဝှမ်း 30+ Regions)။ Region တစ်ခုထဲ သိမ်းထားသော data သည် သင်ကိုယ်တိုင် cross-region replication မဖွင့်မချင်း ထို Region အပြင်သို့ ဘယ်တော့မှ မထွက်ပါ (Data Sovereignty)။ Region ရွေးချယ်ရာတွင် အဓိကအချက် ၄ ချက်ကို စဉ်းစားရသည်-
+   - **Compliance & Governance:** GDPR, HIPAA, PCI-DSS, NIST, FedRAMP လိုအပ်ချက်များအတွက် **AWS Artifact** မှ compliance reports များ ဒေါင်းလုဒ်စစ်ဆေးနိုင်ပြီး US federal workloads များအတွက် **AWS GovCloud (US)** ကို သုံးရသည်။
+   - **Latency:** End-users များနှင့် အနီးဆုံး Region ကို ရွေးပါ။
+   - **Service Availability:** AWS service အသစ်များသည် Region အားလုံးတွင် တစ်ပြိုင်နက် မရနိုင်သေး၍ လိုအပ်သော service ရှိမရှိ စစ်ပါ။
+   - **Cost:** တူညီသော EC2/S3 ဈေးနှုန်းသည် Region အလိုက် ကွာခြားသည် (ဥပမာ `us-east-1` သည် `sa-east-1` ထက် ဈေးသက်သာလေ့ရှိသည်)။
+2. **Availability Zones (AZs):** Region တစ်ခုအတွင်း သီးခြားလျှပ်စစ်ဓာတ်အား၊ အအေးပေးစနစ်နှင့် ကွန်ရက်ရှိသော data center တစ်ခု သို့မဟုတ် တစ်ခုထက်ပိုသော အစုအဝေးများ (Region အများစုတွင် AZ 3 ခုနှင့်အထက် ရှိသည်)။ AZ များကို AWS ပိုင် low-latency (`<2ms`), redundant, high-bandwidth (up to 100 Gbps) private fiber ဖြင့် ချိတ်ဆက်ထားသည်။ AWS Account နှစ်ခုကြား `ap-southeast-1a` ဆိုသော နာမည်သည် တူညီသော physical building ကို မညွှန်တတ်၍ cross-account placement အတွက် **AZ ID** (`apse1-az1`) ကိုသာ ယှဉ်စစ်ရသည်။
+3. **AWS Local Zones & Wavelength Zones:** Single-digit millisecond latency လိုအပ်သော metro city workloads (media rendering, real-time gaming, trading) အတွက် Region ၏ extension အဖြစ် **Local Zones** ကို သုံးပြီး၊ 5G mobile carrier network edge အတွင်း ultra-low latency IoT/mobile apps များအတွက် **AWS Wavelength Zones** ကို သုံးသည်။
+
+#### Inline Command — Region AZ & Physical ZoneId စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ (Daily / Architecture Design Audit):** Multi-AZ VPC subnet များ မဆောက်မီ သို့ cross-account VPC peering / Transit Gateway ချိတ်ဆက်ရာတွင် physical AZ ကိုက်ညီမှု (`ZoneId`) စစ်ဆေးလိုချိန်တွင် run ပါ။
+- **Flags ရှင်းလင်းချက်:**
+  - `--region ap-southeast-1`: စစ်ဆေးလိုသော AWS Region ကို တိကျစွာ သတ်မှတ်သည်။
+  - `--query 'AvailabilityZones[?State==\`available\`].[ZoneName,ZoneId,ZoneType]'`: JMESPath filter ဖြင့် `available` ဖြစ်နေသော AZ များ၏ account-specific `ZoneName`, physical `ZoneId`, နှင့် `ZoneType` (`availability-zone` vs `local-zone`) ကိုသာ ဖြတ်ထုတ်သည်။
+  - `--output table`: လူဖတ်လွယ်သော ဇယားပုံစံဖြင့် ပြသသည်။
+
+```bash
+# Daily / Architecture Design Audit — Physical AZ ID mapping စစ်ဆေးခြင်း
+aws ec2 describe-availability-zones \
+  --region ap-southeast-1 \
+  --query 'AvailabilityZones[?State==`available`].[ZoneName,ZoneId,ZoneType]' \
+  --output table
+```
+
+- **Before → After / Expected Output:** မစစ်မီတွင် `ap-southeast-1a` သည် account အားလုံးတွင် အတူတူဟု ယူဆမှားနိုင်သည်။ Run ပြီးနောက် အောက်ပါအတိုင်း physical `ZoneId` ကို တိကျစွာ မြင်ရပြီး subnet များကို AZ ၃ ခုလုံးတွင် မျှတစွာ ဖြန့်ချထားနိုင်သည်-
+
+```text
+----------------------------------------------------
+|             DescribeAvailabilityZones            |
++-----------------+-----------+--------------------+
+| ap-southeast-1a | apse1-az2 | availability-zone  |
+| ap-southeast-1b | apse1-az1 | availability-zone  |
+| ap-southeast-1c | apse1-az3 | availability-zone  |
++-----------------+-----------+--------------------+
+```
 
 ---
 
-### Stage 2 — Intermediate (Core Mechanics)
+### 7.2 Distributed Design Patterns — Removing SPOFs, ALB/ASG Multi-AZ & Immutable Infrastructure <SectionRef section="A.7" />
 
-DNS ကို managed service နဲ့ စီမံခြင်းက failover၊ weighted routing နဲ့ internal naming တွေကို လွယ်ကူစေပါတယ်။
+ကားဘီးပေါက်သွားချိန်တွင် လမ်းဘေး၌ ထိုတာယာအဟောင်းကို ဖာထေးပြင်ဆင်နေခြင်း (Mutable server patching) ထက် စက်ရုံမှ စမ်းသပ်ပြီးသား အပိုဘီးအသစ် (Baked AMI) ဖြင့် တစ်ခါတည်း အစားထိုးလိုက်ခြင်းက ပိုမြန်ပြီး အမှားနည်းသည်။ Distributed cloud architecture တွင်လည်း **Single Point of Failure (SPOF)** မှန်သမျှကို tier တိုင်းမှ ဖယ်ရှားပြီး compute servers များကို cattle (အစားထိုးနိုင်သော immutable units) အဖြစ် စီမံရသည်။
 
-#### A.7.2 Amazon Route 53 — Managed DNS, Alias Records & Routing Policies
+#### Tier အလိုက် SPOF ဖယ်ရှားနည်းများ
 
-- **Public vs Private Hosted Zones:** Internal service endpoints (`db.internal.acme.local`) များကို **Private Hosted Zone** (VPC-only) ထဲတွင်သာ ထား၍ public internet မှ resolve မရအောင် ကာကွယ်ပါ။
-- **Alias vs CNAME:** Standard DNS သည် zone apex (`example.com`) တွင် `CNAME` ခွင့်မပြုပါ။ Route 53 **Alias Record** သည် apex domain (`example.com`) ကို ALB, CloudFront, သို့ S3 website ဆီ တိုက်ရိုက်ညွှန်နိုင်ပြီး **Alias queries များအတွက် အခမဲ့** ဖြစ်သည်။
-- **Routing Policies:** `Simple`, `Weighted` (Canary 95%/5%), `Latency` (အနီးဆုံး region ဆီ ပို့), `Failover` (Primary health check fail ဖြစ်လျှင် DR region ဆီ auto-switch), `Geolocation` (compliance/content restriction)။ Public zones များတွင် **DNSSEC** signing ဖွင့်၍ DNS spoofing ကာကွယ်ပါ။
+| Tier | Single Point of Failure (Anti-Pattern) | Highly Available / Fault-Tolerant Pattern |
+|---|---|---|
+| **Edge / Traffic** | Single EC2 reverse proxy (Nginx) | Multi-AZ **Application Load Balancer (ALB)** / Network Load Balancer (NLB) |
+| **Compute** | Single EC2 instance in 1 AZ | **Auto Scaling Group (ASG)** across `>=2–3` AZs + `HealthCheckType=ELB` |
+| **Private Outbound** | 1 NAT Gateway in AZ-a serving all AZs | **Per-AZ NAT Gateway** (AZ-a route table → NAT-a, AZ-b → NAT-b) |
+| **Relational DB** | Single-AZ RDS instance | **RDS Multi-AZ** (synchronous standby, auto DNS failover) or **Aurora** (6 copies across 3 AZs) |
+| **Shared Files / Objects** | Single EBS volume (AZ-bound!) | **Amazon EFS** (Multi-AZ POSIX) or **Amazon S3** (99.999999999% / 11 nines across `>=3` AZs) |
+
+**အဖြစ်များသော Hidden SPOF ၂ ခု (SAA-C03 & Production Traps):**
+1. **Single NAT Gateway Trap:** Web/App EC2 များကို AZ-a နှင့် AZ-b နှစ်ခုလုံးတွင် ချထားသော်လည်း NAT Gateway ကို AZ-a တွင် တစ်ခုတည်းသာ ထားပြီး AZ-b Private Route Table ကိုပါ ထို AZ-a NAT Gateway ဆီ ညွှန်ထားပါက AZ-a ပြတ်တောက်ချိန်တွင် AZ-b ရှိ healthy instances များပါ outbound payment API/SSM/ECR ချိတ်ဆက်မရဘဲ outage ဖြစ်သွားမည်။ ထို့ကြောင့် production တွင် **AZ တစ်ခုလျှင် သီးခြား NAT Gateway တစ်ခုစီ** ထားရသည်။
+2. **ASG `HealthCheckType=EC2` Trap:** ASG ၏ default health check သည် `EC2` status check သာ ဖြစ်သည်။ EC2 OS/hypervisor ကောင်းနေသော်လည်း အတွင်းရှိ web app process crash ဖြစ်၍ HTTP 500/502 ပြန်နေပါက ALB က traffic ဖြတ်တောက်လိုက်မည်ဖြစ်သော်လည်း `EC2` health check က healthy ဟုသာ မြင်နေ၍ ASG က ထို instance အပျက်ကို terminate & replace မလုပ်တော့ပါ။ ALB နောက်ရှိ ASG တိုင်းတွင် **`HealthCheckType=ELB`** ပြောင်းထားရမည်။
+
+#### Immutable Infrastructure & Storage Characteristics
+
+- **<TermTooltip term="Immutable Infrastructure" meaningMy="Running servers များပေါ် SSH ဝင်၍ live patch/config ပြင်ဆင်ခြင်းမပြုဘဲ Golden AMI / container image အသစ်တည်ဆောက်ကာ Launch Template + ASG Instance Refresh ဖြင့် အစားထိုး deploy လုပ်သော နည်းစနစ်">Immutable Infrastructure</TermTooltip>:** Running production EC2 ပေါ်သို့ SSH ဝင်၍ packages upgrade လုပ်ခြင်းသည် configuration drift နှင့် ပြန်မကောက်နိုင်သော failure များ ဖြစ်စေသည်။ ၎င်းအစား **EC2 Image Builder** သို့ Packer ဖြင့် Golden AMI အသစ် bake လုပ်ပြီး Launch Template version အသစ်မှတစ်ဆင့် **ASG Instance Refresh** (rolling replacement) ဖြင့် deploy လုပ်ပါ။ ပြဿနာပေါ်ပါက ယခင် Launch Template version သို့ စက္ကန့်ပိုင်းအတွင်း rollback လုပ်နိုင်သည်။
+- **Storage Durability & AZ Scope:** **Amazon EBS** volume သည် AZ တစ်ခုတည်းအတွင်းသာ replicate ဖြစ်ပြီး AZ အခြားတစ်ခုရှိ EC2 နှင့် တိုက်ရိုက် attach မရပါ (Cross-AZ/Cross-Region ရွှေ့ရန် Amazon Data Lifecycle Manager — **DLM** ဖြင့် automated EBS snapshots/AMIs ကူးယူရသည်)။ Multi-AZ shared files အတွက် **EFS** နှင့် durable object storage အတွက် **S3** (3+ AZs) ကို ရွေးချယ်ပါ။
+
+#### Inline Command — ALB Target Health နှင့် ASG Multi-AZ Policy စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ (Incident Triage / Post-Deploy Verification):** Production website တွင် `502 Bad Gateway` သို့ `503 Service Unavailable` တက်လာချိန် သို့ deployment အပြီး backend targets များ healthy ဖြစ်မဖြစ် စစ်ဆေးချိန်တွင် run ပါ။
+- **Flags ရှင်းလင်းချက်:**
+  - `--target-group-arn`: စစ်ဆေးမည့် ALB Target Group ၏ ARN။
+  - `--auto-scaling-group-names`: စစ်ဆေးမည့် ASG နာမည်။
+  - `--query`: Target ID, Health State, Unhealthy Reason နှင့် ASG ၏ `AvailabilityZones`, `HealthCheckType`, `MinSize`, `DesiredCapacity` တို့ကိုသာ တိုက်ရိုက်ထုတ်ယူသည်။
+
+```bash
+# Incident Triage — ALB backend target health နှင့် ASG health check type စစ်ဆေးခြင်း
+aws elbv2 describe-target-health \
+  --target-group-arn arn:aws:elasticloadbalancing:ap-southeast-1:123456789012:targetgroup/checkout-tg/abcd1234 \
+  --query 'TargetHealthDescriptions[*].[Target.Id,TargetHealth.State,TargetHealth.Reason]' \
+  --output table
+
+aws autoscaling describe-auto-scaling-groups \
+  --auto-scaling-group-names checkout-prod-asg \
+  --query 'AutoScalingGroups[*].[AutoScalingGroupName,HealthCheckType,MinSize,DesiredCapacity,AvailabilityZones]' \
+  --output json
+```
+
+- **Before → After / Expected Output:** Incident ဖြစ်နေချိန်တွင် `i-0a1b2c3d` သည် `unhealthy | Target.ResponseCodeMismatch` ပြနေပြီး ASG တွင် `HealthCheckType` က `"EC2"` ဖြစ်နေ၍ auto-replacement မဖြစ်နေသည်ကို ဖော်ထုတ်နိုင်သည်။ `aws autoscaling update-auto-scaling-group --auto-scaling-group-name checkout-prod-asg --health-check-type ELB --health-check-grace-period 180` ဖြင့် ပြင်ပြီးနောက် ASG က unhealthy instance ကို terminate လုပ်ကာ healthy instance အသစ်ဖြင့် အလိုအလျောက် အစားထိုးပေးမည်။
 
 ---
 
-### Stage 3 — Advanced (Production Internals)
+### 7.3 Disaster Recovery (RTO/RPO) & Multi-Region Failover Strategies <SectionRef section="A.7" />
 
-Kubernetes workload တွေကို pod အလိုက် least-privilege IAM ပေးတဲ့ IRSA/Pod Identity နဲ့ transactional messaging (SES/SNS) ကို လေ့လာပါမယ်။
+Multi-AZ ဒီဇိုင်းသည် data center တစ်ခု (Single AZ) မီးပြတ်ခြင်း သို့ ရေကြီးခြင်းကို အလိုအလျောက် ခံနိုင်ရည်ရှိသည်။ သို့သော် Region တစ်ခုလုံး (သို့မဟုတ် regional control plane / multi-AZ disruption) ထိခိုက်သည့် **Disaster** အခြေအနေအတွက် **Disaster Recovery (DR)** မဟာဗျူဟာ မဖြစ်မနေ လိုအပ်သည်။ နေ့စဉ်ဥပမာဖြင့် ကြည့်လျှင် Backup & Restore သည် ဘဏ်မီးခံသေတ္တာထဲ အပိုစာရွက်စာတမ်းသိမ်းထားခြင်းနှင့် တူပြီး၊ Pilot Light သည် မီးဖိုချောင်တွင် မီးစာသေးသေးလေး (database replication) အမြဲထွန်းထားကာ ဧည့်သည်လာမှ မီးဖိုကြီးဖွင့်ချက်ခြင်းနှင့် တူသည်။ Warm Standby သည် အသေးစားဆိုင်ခွဲတစ်ခု အမြဲဖွင့်ထားခြင်းဖြစ်ပြီး Active-Active သည် ဆိုင်ကြီးနှစ်ဆိုင်လုံး တစ်ပြိုင်နက် ဧည့်သည်လက်ခံနေခြင်း ဖြစ်သည်။
 
-#### A.7.3 Amazon EKS & IRSA / EKS Pod Identity (Conceptual — Hands-On in Course 07)
+DR မဟာဗျူဟာ မရွေးမီ စီးပွားရေးလိုအပ်ချက် ၂ ခုကို တိကျစွာ သတ်မှတ်ရသည်-
+- **<TermTooltip term="RPO (Recovery Point Objective)" meaningMy="Disaster ဖြစ်ပွားသည့်အခါ စီးပွားရေးအရ လက်ခံနိုင်သော အများဆုံး data ဆုံးရှုံးမှု အချိန်ကာလ (နောက်ဆုံး backup/replication အချိန်နှင့် disaster အချိန်ကြား ကွာဟချက်)">RPO (Recovery Point Objective)</TermTooltip>:** Data ဘယ်လောက်အထိ အဆုံးရှုံးခံနိုင်သလဲ? (ဥပမာ RPO = 5 မိနစ် ဆိုလျှင် ၅ မိနစ်ထက်ပိုသော transactions များ မဆုံးရှုံးစေရန် continuous replication လိုသည်)။
+- **<TermTooltip term="RTO (Recovery Time Objective)" meaningMy="Disaster ဖြစ်ပွားပြီးနောက် ဝန်ဆောင်မှု ပုံမှန်အတိုင်း ပြန်လည်လည်ပတ်ရမည့် အများဆုံး လက်ခံနိုင်သော downtime ကာလ">RTO (Recovery Time Objective)</TermTooltip>:** စနစ်ပြန်လည်ပတ်ဖို့ အချိန်ဘယ်လောက်အထိ စောင့်နိုင်သလဲ? (ဥပမာ RTO = 15 မိနစ် ဆိုလျှင် ၁၅ မိနစ်အတွင်း DR Region ၌ production traffic လက်ခံနိုင်ရမည်)။
 
-- **Amazon EKS** သည် multi-AZ Kubernetes Control Plane (`kube-apiserver`, `etcd`) ကို AWS က manage ပေးပြီး သင်က Worker Node Groups (EC2) သို့ serverless **Fargate** pods များ run နိုင်သည်။
-- **IRSA (IAM Roles for Service Accounts) / EKS Pod Identity:** Worker node EC2 instance role ကို S3/DynamoDB/SQS permissions အားလုံး စုပုံမပေးဘဲ (over-privileged node anti-pattern!), Kubernetes **ServiceAccount** တစ်ခုချင်းစီကို သီးခြား least-privilege AWS IAM Role နှင့် OIDC/Pod Identity ချိတ်ပေးခြင်းဖြင့် Pod A compromised ဖြစ်လျှင် Pod B ၏ AWS permissions ကို ဝင်မသုံးနိုင်ပါ။
+#### AWS Disaster Recovery Strategies ၄ မျိုး နှိုင်းယှဉ်ဇယား (Modern SAA-C03 Accuracy)
+
+| DR Strategy | Mode | RPO | RTO | Relative Cost | Core AWS Architecture Pattern |
+|---|---|---|---|---|---|
+| **1. Backup & Restore** | Active-Passive | Hours | Hours | `$` (Lowest) | AWS Backup, S3 Cross-Region Replication (CRR), Cross-Region EBS/RDS Snapshots + IaC (CloudFormation/Terraform) |
+| **2. Pilot Light** | Active-Passive | Minutes | 10s of Minutes | `$$` | **Data layer live** (RDS Cross-Region Read Replica / Aurora Global DB / DynamoDB Global Tables); **Compute/App servers OFF (0 running)** — AMIs & Launch Templates pre-staged, scale up on failover |
+| **3. Warm Standby** | Active-Passive | Seconds–Minutes | Minutes | `$$$` | **Scaled-down fully functional copy running 24/7** in DR Region (e.g. min-size EC2/ECS + Aurora Global DB) — scale out rapidly on failover |
+| **4. Multi-Site Active-Active** | Active-Active | Near-Zero / Zero | Near-Zero (Seconds) | `$$$$` (Highest) | **Full production capacity live in `>=2` Regions** serving users concurrently (DynamoDB Global Tables / Aurora Global DB + Route 53 Latency/Weighted routing) |
+
+> **Modern SAA-C03 Distinction (Exam Trap!):** စာအုပ်ဟောင်းအချို့တွင် Pilot Light ၌ "tiny web server running" ဟု ရောထွေးရေးတတ်သော်လည်း ခေတ်မီ AWS Well-Architected Reliability Pillar နှင့် SAA-C03 စံနှုန်းအရ **Pilot Light** တွင် data replication သာ အမြဲလည်ပတ်နေပြီး **stateless compute/app servers များကို OFF (zero capacity)** ထားကာ disaster ဖြစ်မှ provision/scale up လုပ်သည်။ Scaled-down live compute 24/7 လည်ပတ်ပြီး synthetic/canary requests စစ်နိုင်သော ပုံစံမှာ **Warm Standby** ဖြစ်သည်။
+
+#### AWS Service Quotas — DR Failover ကို တိတ်တဆိတ် ရပ်တန့်စေသော ထောင်ချောက်
+
+**AWS Service Quotas** (ယခင် Service Limits) သည် AWS account တစ်ခုအတွင်း ဖန်တီးနိုင်သော resource အရေအတွက် (ဥပမာ Region တစ်ခုလျှင် VPC 5 ခု၊ On-Demand Standard EC2 vCPUs, Elastic IPs 5 ခု) ကို ထိန်းချုပ်ထားသည်။ အရေးအကြီးဆုံးအချက်မှာ **Service Quotas များသည် per-Account ဖြစ်ရုံသာမက per-Region လည်း ဖြစ်သည်**။
+
+Production primary Region (`ap-southeast-1`) တွင် EC2 vCPU quota ကို 128 vCPUs အထိ တိုးထားပြီး DR Region (`ap-southeast-2`) တွင် default quota (ဥပမာ 32 vCPUs) အတိုင်း မေ့ထားမိပါက တကယ် disaster ဖြစ်၍ Pilot Light / Warm Standby ကို scale out လုပ်ချိန်တွင် ASG က `VcpuLimitExceeded` error ဖြင့် ချက်ချင်း ကျရှုံးသွားမည်။ ထို့ကြောင့် **AWS Service Quotas** + **AWS Trusted Advisor** (Quota utilization warnings) နှင့် CloudWatch Alarms များဖြင့် Primary နှင့် DR Region နှစ်ခုလုံး၏ quota parity ကို လစဉ် စစ်ဆေးရသည်။
+
+#### Inline Command — Cross-Region Service Quota Parity နှင့် Backup Recovery Points စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ (Monthly DR Readiness Audit / Before GameDay Drill):** DR failover drill မစမီ DR Region တွင် compute scale-out လုပ်ရန် vCPU quota လုံလောက်မှုရှိမရှိနှင့် cross-region backup recovery points များ အမှန်တကယ် ရောက်နေမနေ စစ်ဆေးရန် run ပါ။
+- **Flags ရှင်းလင်းချက်:**
+  - `--service-code ec2`: EC2 service ၏ quota စာရင်းကို ရွေးချယ်သည်။
+  - `--region ap-southeast-2`: Primary မဟုတ်သော **DR Region** ကို တိုက်ရိုက်စစ်ဆေးသည်။
+  - `--backup-vault-name`: DR Region ရှိ backup vault အတွင်း cross-region copy ရောက်နေသော recovery points များကို စာရင်းထုတ်သည်။
+
+```bash
+# DR Readiness Audit — DR Region EC2 vCPU quota နှင့် recovery points စစ်ဆေးခြင်း
+aws service-quotas list-service-quotas \
+  --service-code ec2 \
+  --region ap-southeast-2 \
+  --query 'Quotas[?contains(QuotaName,`Running On-Demand Standard`)].[QuotaName,Value]' \
+  --output table
+
+aws backup list-recovery-points-by-backup-vault \
+  --backup-vault-name dr-immutable-vault \
+  --region ap-southeast-2 \
+  --query 'RecoveryPoints[0:5].[ResourceType,Status,CreationDate]' \
+  --output table
+```
+
+- **Before → After / Expected Output:** DR Region ၏ `Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances` value သည် Primary peak capacity အောက် နည်းနေပါက `aws service-quotas request-service-quota-increase` ဖြင့် disaster မဖြစ်မီ ကြိုတင်တိုးထားရမည်။ RecoveryPoints output တွင် `COMPLETED` status နှင့် နောက်ဆုံး RPO window အတွင်း timestamp ရှိနေမှ DR restore အာမခံနိုင်မည်။
 
 ---
 
-#### A.7.4 Amazon SES & SNS — Secure Transactional Messaging
+### 7.4 Amazon Route 53 — Health Checks, Routing Policies, Alias Records & Resolver <SectionRef section="A.7" />
 
-- **Amazon SES (Simple Email Service):** Production transactional emails (OTP, receipts) ပို့ရန် domain **DKIM + SPF + DMARC** verify လုပ်ပြီး Sandbox mode မှ Production access တောင်းရသည်။ Bounce/complaint rate မြင့်လျှင် account suspend ဖြစ်တတ်၍ SNS feedback alerts ချိတ်ထားပါ။
-- **Amazon SNS (Simple Notification Service):** Pub/sub topic မှတစ်ဆင့် SQS queues, Lambda, Email, PagerDuty webhooks ဆီ instant fan-out လုပ်ပေးသည်။ Topic policy တွင် least-privilege `sns:Publish` နှင့် KMS encryption at rest ဖွင့်ထားပါ။
+DNS (port `53`) သည် user browser မှ သင့် application ဆီသို့ ပထမဆုံးဝင်ရောက်သော တံခါးပေါက်ဖြစ်သည်။ **Amazon Route 53** သည် ကမ္ဘာတစ်ဝှမ်းရှိ AWS Edge Locations များပေါ်တွင် **Anycast DNS** စနစ်ဖြင့် လည်ပတ်ပြီး AWS ၏ တစ်ခုတည်းသော **100% availability SLA** ပေးထားသည့် global DNS service ဖြစ်သည်။
+
+#### Public vs Private Hosted Zones နှင့် Alias vs CNAME
+
+- **Public vs Private Hosted Zones:** အများသုံး website (`shop.example.com`) အတွက် **Public Hosted Zone** (redundant Name Servers `NS` 4 ခု + `SOA` record) ကို သုံးပြီး၊ internal microservices နှင့် database endpoints (`db.internal.acme.local`) များ public internet ပေါ် မပေါက်ကြားစေရန် VPC နှင့်သာ ချိတ်ဆက်ထားသော **Private Hosted Zone** ကို သုံးရသည်။
+- **<TermTooltip term="Route 53 Alias Record" meaningMy="DNS zone apex (example.com) ကို ALB, CloudFront, S3 website စသည့် AWS resources များဆီ တိုက်ရိုက်ညွှန်နိုင်ပြီး IP ပြောင်းတိုင်း auto-update ဖြစ်ကာ query charges အခမဲ့ဖြစ်သော AWS-specific DNS record">Route 53 Alias Record</TermTooltip> vs CNAME:** Standard DNS RFC သည် zone apex (`example.com`) တွင် `CNAME` ခွင့်မပြုပါ (NS/SOA records များနှင့် conflict ဖြစ်သောကြောင့်)။ Route 53 **Alias Record** (`A`/`AAAA`) သည် zone apex (`example.com`) ကို ALB, NLB, CloudFront, S3 static website, API Gateway သို့ VPC endpoints ဆီ တိုက်ရိုက်ညွှန်ပေးနိုင်ပြီး၊ **Alias queries များအတွက် DNS query fee အခမဲ့ (Free)** ဖြစ်ကာ target IP ပြောင်းလဲတိုင်း အလိုအလျောက် update လုပ်ပေးသည်။ Failover တွင် **`EvaluateTargetHealth: true`** ဖွင့်ထားခြင်းဖြင့် ALB target အားလုံး unhealthy ဖြစ်သွားပါက Route 53 က Secondary DR record ဆီ အလိုအလျောက် လွှဲပြောင်းပေးသည်။
+
+#### Route 53 Health Checks ၃ မျိုး (Private Resource Trap!)
+
+1. **Endpoint Health Checks:** Global Route 53 health checkers များက public IP/domain (HTTP/HTTPS/TCP) ကို 10s သို့ 30s တစ်ကြိမ် စစ်ဆေးသည်။ Health checkers အားလုံး၏ **`<18%`** အောက်သာ healthy ပြန်လျှင် endpoint ကို unhealthy ဟု သတ်မှတ်သည်။
+2. **Calculated Health Checks:** Child health checks များစွာကို parent တစ်ခုတည်းအောက် ပေါင်းစု၍ (ဥပမာ child 3 ခုအနက် 2 ခု healthy ဖြစ်မှ healthy) multi-tier maintenance သို့ regional aggregate health ကို စစ်ဆေးသည်။
+3. **CloudWatch Alarm-Backed Health Checks (Private VPC Solution):** Route 53 public health checkers များသည် Private Subnet ထဲရှိ internal server/database ကို internet မှ တိုက်ရိုက် ping လုပ်၍ မရပါ။ ထို့ကြောင့် Private resource ၏ metrics ကို **Amazon CloudWatch Alarm** ဖြင့် စောင့်ကြည့်ပြီး ထို Alarm state ကို Route 53 Health Check က စောင့်ကြည့်စေခြင်းဖြင့် private VPC resources များအတွက် failover ဆုံးဖြတ်နိုင်သည်။
+
+#### Route 53 Routing Policies ၇ မျိုး & Route 53 Resolver
+
+- **Simple:** Resource တစ်ခုတည်း (သို့ IP များစွာ random return) — health check မတွဲပါ။
+- **Failover:** Active-Passive DR (Primary healthy ဖြစ်လျှင် Primary ဆီ၊ fail ဖြစ်လျှင် Secondary DR Region ဆီ auto-switch)။
+- **Weighted:** Traffic ကို အချိုးကျ ခွဲပို့ခြင်း (Canary release 95% v1 / 5% v2 သို့ Blue/Green testing)။
+- **Latency:** User အတွက် network latency အနည်းဆုံး AWS Region ဆီ အလိုအလျောက် ပို့ခြင်း (Active-Active global apps)။
+- **Geolocation:** User ၏ နိုင်ငံ/တိုက်ဒေသအလိုက် ဘာသာစကား၊ licensing သို့ compliance routing (မကိုက်ညီသော region များအတွက် **Default record** အမြဲထည့်ထားပါ)။
+- **Geoproximity:** User နှင့် resource တည်နေရာအပြင် **Bias** (`-99` မှ `+99`) ဖြင့် traffic အကျယ်အဝန်း ချိန်ညှိခြင်း (Route 53 Traffic Flow လိုအပ်သည်)။
+- **Multivalue Answer:** Healthy ဖြစ်သော IP 8 ခုအထိ random ပြန်ပေးခြင်း (Client-side DNS HA ဖြစ်ပြီး full ELB အစားထိုး မဟုတ်ပါ)။
+- **Route 53 Resolver:** Hybrid cloud တွင် on-premises data center မှ VPC Private Hosted Zone ကို resolve လုပ်ရန် **Inbound Endpoint** နှင့် VPC မှ on-premises DNS server သို့ forward လုပ်ရန် **Outbound Endpoint** (Forwarding Rules) ကို အသုံးပြုသည်။
+
+#### Inline Command — Route 53 Failover Health Check Status နှင့် Alias Failover Record စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ (DR Drill / Failover Incident):** Primary Region outage ဖြစ်ချိန်တွင် Route 53 health checkers များက failure ကို ဖမ်းမိမမိနှင့် Failover Alias record တွင် `EvaluateTargetHealth: true` ဖွင့်ထားမထား အတည်ပြုရန် run ပါ။
+- **Flags ရှင်းလင်းချက်:**
+  - `--health-check-id`: စစ်ဆေးလိုသော Route 53 health check UUID။
+  - `--hosted-zone-id`: Public Hosted Zone ID (`/hostedzone/Z...`)။
+  - `--query`: Primary/Secondary `Failover` records များ၏ `AliasTarget.EvaluateTargetHealth` နှင့် DNS target name ကို တိုက်ရိုက်စစ်ထုတ်သည်။
+
+```bash
+# DR Drill / Incident — Health check observations နှင့် Failover Alias configuration စစ်ဆေးခြင်း
+aws route53 get-health-check-status \
+  --health-check-id 11112222-3333-4444-5555-666677778888 \
+  --query 'HealthCheckObservations[0:4].[Region,StatusReport.Status]' \
+  --output table
+
+aws route53 list-resource-record-sets \
+  --hosted-zone-id Z0123456789ABCDEF \
+  --query 'ResourceRecordSets[?Failover!=`null`].[Name,Failover,AliasTarget.DNSName,AliasTarget.EvaluateTargetHealth]' \
+  --output table
+```
+
+- **Before → After / Expected Output:** Primary ALB healthy ဖြစ်ချိန်တွင် `Success: HTTP Status Code 200` ပြနေမည်။ Primary region ပျက်သွားပြီး 90s (30s × 3 failures) အကြာတွင် global health checkers များက `Failure: Connection timed out` ပြကာ `EvaluateTargetHealth: True` ကြောင့် Route 53 က `SECONDARY` DR ALB DNS name ကို အလိုအလျောက် ပြန်ပေးသွားမည်။
 
 ---
 
-## Module A.7 Summary (What to Keep)
+### 7.5 Resilience Security & Pitfalls — Backup Ransomware, DNS Spoofing & Failover Traps <SectionRef section="A.7" />
 
-- **ECR:** Tag immutability + scan-on-push + lifecycle cleanup policy ဖွင့်ထားပါ။
-- **Route 53:** Internal services အတွက် Private Hosted Zones, apex→ALB/CloudFront အတွက် Free Alias records, canary/DR အတွက် Weighted/Failover routing + DNSSEC သုံးပါ။
-- **EKS + IRSA/Pod Identity:** Node-level over-privileged IAM အစား Pod-level least-privilege IAM roles ကိုသာ သုံးပါ။
+> "If a workload gets hacked and is not available, it's not very reliable." — SAA-C03 Chapter 7
+
+High Availability နှင့် Disaster Recovery သည် hardware failure တစ်ခုတည်းအတွက် မဟုတ်ပါ။ ခေတ်မီ production incidents များစွာတွင် **attacker/ransomware သည် production data ကို encrypt မလုပ်မီ သင်၏ backup snapshots နှင့် S3 versions အားလုံးကို အရင်ဆုံး ဖျက်ဆီးပစ်လေ့ရှိသည်**။
+
+<Warning>
+**Production Resilience Breaches (3 Critical Threats → Hardened Controls):**
+1. **Ransomware Deleting Backups (Unlocked Vault):** Compromised Admin IAM role သို့ Root credential ရသွားသော attacker သည် AWS Backup vault ထဲရှိ recovery points များနှင့် RDS snapshots များကို `DeleteRecoveryPoint` ဖြင့် စက္ကန့်ပိုင်းအတွင်း ဖျက်ပစ်နိုင်သည်။
+   - **Control:** **<TermTooltip term="AWS Backup Vault Lock" meaningMy="Backup recovery points များကို WORM (Write-Once-Read-Many) စနစ်ဖြင့် ပိတ်ဆို့ထားပြီး Compliance Mode တွင် AWS Account Root user ကိုယ်တိုင်ပင် retention မပြည့်မီ ဖျက်၍မရအောင် ကာကွယ်သော feature">AWS Backup Vault Lock</TermTooltip>** ကို **Compliance Mode** (`--changeable-for-days` cooling-off ပြီးနောက် immutable) ဖြင့် ဖွင့်ထားပြီး **Cross-Account** isolated Backup Account (သို့ Logically Air-Gapped Vault) သို့ auto-copy လုပ်ပါ။
+2. **DNS Hijacking & Outbound DNS Exfiltration (C2 Tunneling):** Unprotected public DNS zone သည် cache poisoning/spoofing ခံရနိုင်ပြီး၊ VPC အတွင်း compromised EC2 သည် port 443 firewall ပိတ်ထားသည့်တိုင် outbound DNS queries (`<hex-secret>.evil-c2.example`) ဖြင့် data ခိုးထုတ်နိုင်သည်။
+   - **Control:** Public Hosted Zone တွင် **DNSSEC** signing ဖွင့်ပါ၊ internal endpoints ကို Private Hosted Zone ထဲသာ ထားပါ၊ ပြီးလျှင် VPC တိုင်းတွင် **<TermTooltip term="Route 53 Resolver DNS Firewall" meaningMy="VPC အတွင်းမှ ထွက်သွားသော outbound DNS queries များကို domain list rules ဖြင့် စစ်ဆေးပြီး malware/botnet C2 domains များကို NXDOMAIN/NODATA ဖြင့် ပိတ်ဆို့ပေးသော managed firewall">Route 53 Resolver DNS Firewall</TermTooltip>** (`AWSManagedDomainsMalwareDomainList` + `AWSManagedDomainsBotnetCommandandControl` ကို `ALERT` မဟုတ်ဘဲ **`BLOCK` / `NXDOMAIN`**) ချိတ်ဆက်ပါ။
+3. **Stale DNS TTL & Untested Failover:** Failover non-alias record တွင် TTL `86400` (24 နာရီ) ထားမိခြင်း သို့ Alias တွင် `EvaluateTargetHealth: false` ဖြစ်နေခြင်းကြောင့် Primary ပျက်သော်လည်း clients များ နာရီပေါင်းများစွာ dead IP ဆီ ဆက်သွားနေတတ်သည်။ Failover TTL ကို `60s` (သို့ Alias + `EvaluateTargetHealth: true`) ထားပြီး quarterly DR GameDay ဖြင့် လက်တွေ့စမ်းပါ။
+</Warning>
+
+#### Inline Hardening Command — AWS Backup Vault Lock (Compliance Mode) & Negative Test
+
+- **ဘယ်အချိန် Run မလဲ (Security Hardening — Vault Creation / Audit Remediation):** Production backup vault ဖန်တီးပြီးချင်း WORM immutability ပိတ်ဆို့ရန် run ပါ။ (`--changeable-for-days 3` သည် ၃ ရက်အတွင်း မှား configure မိလျှင် ပြင်ခွင့်ပေးပြီး ၃ ရက်ပြည့်သည်နှင့် **AWS account root user နှင့် AWS Support ကိုယ်တိုင်ပင် ဖျက်၍မရတော့သော Compliance Mode** သို့ အပြီးအပိုင် လော့ခ်ချပေးသည်)။
+- **Flags ရှင်းလင်းချက်:**
+  - `--backup-vault-name`: WORM lock ချမည့် production backup vault နာမည်။
+  - `--min-retention-days 30` / `--max-retention-days 365`: Retention period ကို ရက် ၃၀ အောက် လျှော့ချ၍ မရအောင် ကန့်သတ်သည်။
+  - `--changeable-for-days 3`: Cooling-off grace period (`>= 3` days required for Compliance Mode)။
+
+```bash
+# Hardening — AWS Backup Vault Lock (Compliance Mode WORM) ဖွင့်ခြင်း
+aws backup put-backup-vault-lock-configuration \
+  --backup-vault-name prod-immutable-vault \
+  --min-retention-days 30 \
+  --max-retention-days 365 \
+  --changeable-for-days 3
+
+# Negative Test — Admin credential ဖြင့် recovery point ဖျက်ကြည့်၍ AccessDenied စစ်ဆေးခြင်း
+aws backup delete-recovery-point \
+  --backup-vault-name prod-immutable-vault \
+  --recovery-point-arn arn:aws:ec2:ap-southeast-1::image/ami-0123456789abcdef0
+```
+
+- **Before → After / Expected Output:** Vault Lock မဖွင့်မီ `delete-recovery-point` သည် HTTP 200 ဖြင့် backup ကို ချက်ချင်း ဖျက်ပစ်နိုင်သည်။ Compliance Mode lock ချပြီးနောက် negative test တွင် အောက်ပါအတိုင်း ပိတ်ဆို့ခံရမည်-
+  `An error occurred (AccessDeniedException) when calling the DeleteRecoveryPoint operation: Recovery point cannot be deleted because the backup vault is locked in Compliance mode.`
+
+---
+
+### 7.6 Production Architecture Checklist — Choosing the Right HA & DR Tier <SectionRef section="A.7" />
+
+SAA-C03 စာမေးပွဲမေးခွန်းများနှင့် လက်တွေ့ Production Architecture Review များတွင် အောက်ပါ ဆုံးဖြတ်ချက်ဇယားဖြင့် မှန်ကန်သော pattern ကို ချက်ချင်း ရွေးချယ်နိုင်သည်-
+
+1. **Single-AZ outage ကိုသာ ကာကွယ်လိုပြီး Regional disaster budget မရှိပါက:** Multi-AZ ALB + Multi-AZ ASG (`HealthCheckType=ELB`) + Per-AZ NAT Gateways + Multi-AZ RDS/Aurora ကို သုံးပါ။
+2. **Lowest-cost Cross-Region DR (RPO/RTO နာရီပိုင်း လက်ခံနိုင်ပါက):** **Backup & Restore** (AWS Backup cross-region copy + Compliance Vault Lock + IaC templates) ကို ရွေးပါ။
+3. **RPO မိနစ်ပိုင်း၊ RTO ဆယ်ဂဏန်းမိနစ်ပိုင်း၊ DR compute ကုန်ကျစရိတ် ချွေတာလိုပါက:** **Pilot Light** (Continuous DB replication + compute OFF/0 + pre-baked AMIs + verified DR Service Quotas) ကို ရွေးပါ။
+4. **RPO စက္ကန့်–မိနစ်ပိုင်း၊ RTO မိနစ်အနည်းငယ်သာ လက်ခံနိုင်ပါက:** **Warm Standby** (Scaled-down live app tier + Aurora Global DB + Route 53 Failover Alias with `EvaluateTargetHealth: true`) ကို ရွေးပါ။
+5. **Global users များအတွက် near-zero RTO/RPO နှင့် lowest latency လိုအပ်ပါက:** **Multi-Site Active-Active** (DynamoDB Global Tables / Aurora Global DB + Route 53 Latency-Based Routing + Health Checks) ကို ရွေးပါ။
+6. **Private VPC internal endpoint ကို Route 53 failover လုပ်လိုပါက:** Public Endpoint health check မရသဖြင့် **CloudWatch Alarm-backed Route 53 Health Check** ကို ရွေးပါ။
+
+---
+
+### 7.7 What to Keep <SectionRef section="A.7" />
+
+- **Availability Math & SPOF Elimination:** Series components များသည် availability ကို မြှောက်လျှော့ချပြီး (`A1 × A2`) Parallel redundancy သည် မြှင့်တင်ပေးသည် (`1 - (1 - A)^n`)။ Hidden SPOFs ဖြစ်သော Single NAT Gateway နှင့် ASG `HealthCheckType=EC2` တို့ကို အမြဲဖယ်ရှားပါ။
+- **Global Infrastructure & Immutable Compute:** Compliance, Latency, Service Availability, Cost ၄ ချက်ဖြင့် Region ရွေးပါ; cross-account alignment အတွက် physical `ZoneId` ကို သုံးပါ; live SSH patching အစား Golden AMI + Launch Template + ASG Instance Refresh သုံးပါ။
+- **RTO/RPO DR Tiering & Service Quotas:** Backup & Restore (`$` / hours) → Pilot Light (`$$` / data live, compute OFF) → Warm Standby (`$$$` / scaled-down live) → Multi-Site Active-Active (`$$$$` / near-zero)။ Service Quotas သည် per-Region ဖြစ်၍ DR Region တွင် quota parity အမြဲကြိုတင်တောင်းထားပါ။
+- **Route 53 Precision:** Zone apex အတွက် အခမဲ့ Alias Record (`EvaluateTargetHealth: true`), Private VPC resources အတွက် CloudWatch Alarm health checks, Hybrid DNS အတွက် Route 53 Resolver Inbound/Outbound endpoints ကို သုံးပါ။
+- **Resilience Security-by-Default:** Ransomware မှ backup ဖျက်ဆီးမှုကို **AWS Backup Vault Lock (Compliance Mode WORM)** + Cross-Account copy ဖြင့် ကာကွယ်ပြီး၊ DNS spoofing/C2 tunneling ကို **DNSSEC** + **Route 53 Resolver DNS Firewall (`BLOCK`/`NXDOMAIN`)** ဖြင့် ပိတ်ဆို့ပါ။

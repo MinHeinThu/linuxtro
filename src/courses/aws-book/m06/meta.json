@@ -2,19 +2,43 @@
   "id": "aws-m6",
   "code": "A.6",
   "level": "Intermediate",
-  "titleEn": "Track 6: ELB, High Availability & Disaster Recovery (RTO/RPO)",
-  "titleMy": "ALB (L7) vs NLB (L4), Listener Rules, Target Groups, Health Checks, Cross-Zone LB & DR Strategies",
-  "summaryMy": "Single point of failure မရှိစေရန် **Multi-AZ** Load Balancing, ASG scaling policies, နှင့် business **RTO**/**RPO** targets နှင့် ကိုက်ညီသော Disaster Recovery architecture တည်ဆောက်နည်း။",
+  "titleEn": "Designing Resilient Architecture",
+  "titleMy": "Stateless ဒီဇိုင်း၊ SQS/SNS/EventBridge Decoupling၊ API Gateway နှင့် CloudFormation/Beanstalk Automation",
+  "summaryMy": "Single point of failure မရှိစေရန် **Stateless** application architecture၊ **SQS/SNS/EventBridge/Step Functions** loosely coupled messaging၊ **API Gateway** serverless front door၊ နှင့် **CloudFormation/Service Catalog/Elastic Beanstalk** repeatable automation တို့ဖြင့် resilient AWS workloads တည်ဆောက်နည်း။",
   "deepDiveMy": [
-    "**ALB (L7) vs NLB (L4):** **ALB** = HTTP/HTTPS host-based & path-based routing, TLS termination (**ACM**), WAF integration; **NLB** = TCP/UDP ultra-low latency, static IP/Elastic IP, millions req/sec။ Target group types: `instance`, `ip` (EKS/Fargate), `lambda`။",
-    "**Health Checks, Cross-Zone LB & Connection Draining:** Internal `/health` / `/admin` paths များကို public internet သို့ expose မလုပ်ပါနှင့်။ Cross-zone load balancing သည် AZ များကြား traffic ညီမျှစေပြီး Connection Draining (deregistration delay) သည် in-flight requests များ မပြတ်တောက်ဘဲ instance ကို ဖြုတ်ပေးသည်။",
-    "**ASG Scaling Policies:** Target Tracking (e.g. keep CPU ~60% — အသုံးအများဆုံး), Step Scaling, Simple Scaling။",
-    "**Decoupling for Resilience — SQS, DLQ & EventBridge (SAA-C03 Ch 6):** Microservices များကို tight synchronous calls အစား **Amazon SQS** (Standard = high throughput at-least-once vs FIFO = strict ordering exactly-once) ဖြင့် decouple လုပ်ပြီး retry fail ဖြစ်သော poison messages များကို **Dead-Letter Queue (DLQ)** သို့ ခွဲပို့၍ backend outages တွင် data မပျောက်စေရန် ကာကွယ်ပါ။",
-    "**DR Patterns (RTO vs RPO):** **RPO** = acceptable data loss window; **RTO** = acceptable downtime window။ 4 Patterns: (1) Backup & Restore (cheapest, hours), (2) Pilot Light (DB replicated, compute off), (3) Warm Standby (scaled-down live stack), (4) Multi-Site Active-Active (near-zero RTO/RPO)။"
+    "**Stateless vs Stateful Design & Load Balancing (ALB/NLB):** User session state ကို EC2 local memory (Sticky Sessions) တွင် မသိမ်းဘဲ **Amazon ElastiCache (Redis/Valkey)** သို့ **DynamoDB** သို့ ခွဲထုတ်မှသာ Auto Scaling နှင့် AZ failover တွင် session မပျောက်မည်။ **ALB (L7)** (HTTP/S, WAF, ACM) နှင့် **NLB (L4)** (TCP/UDP, Static EIP) တို့၏ Health Check + Deregistration Delay ဖြင့် zero-downtime traffic routing ထိန်းသိမ်းပါ။",
+    "**Decoupling with SQS, DLQ, SNS Fan-Out & EventBridge:** Synchronous microservice calls များအစား **SQS Standard** (unlimited throughput, at-least-once, idempotent consumer) သို့ **SQS FIFO** (strict order, 300 TPS / 3,000+ high-throughput batching, 5-min deduplication) ဖြင့် decouple လုပ်ပါ။ Long Polling (`WaitTimeSeconds=20`), `VisibilityTimeout` နှင့် **Dead-Letter Queue (`RedrivePolicy` + `maxReceiveCount`)** ဖြင့် poison-pill messages များကို ခွဲထုတ်ပါ။ **SNS → SQS Fan-Out** နှင့် **EventBridge** content-based rules ဖြင့် multi-consumer routing တည်ဆောက်ပါ။",
+    "**Step Functions & Amazon API Gateway:** Multi-step workflows များကို **AWS Step Functions** (Standard up to 1 year exactly-once vs Express high-rate under 5 min) ဖြင့် orchestrate လုပ်ပြီး client-facing endpoints များအတွက် **API Gateway** (HTTP vs REST vs WebSocket; Edge/Regional/Private VPC endpoints) တွင် Cognito/IAM/Lambda authorizers နှင့် throttling/caching ထည့်သွင်းပါ။",
+    "**Repeatable Infrastructure Automation:** Manual ClickOps drift ကို ဖယ်ရှားရန် **CloudFormation** templates, **Change Sets** (`No Interruption` vs `Replacement` ကြိုစစ်), multi-account **StackSets**, နှင့် **AWS Service Catalog** portfolios + launch constraints သုံးပါ။ **Elastic Beanstalk** တွင် All-at-once/Rolling/Immutable/Blue-Green/Canary strategies ခွဲခြားပြီး production database ကို environment အပြင်ဘက် သီးခြားခွဲထားပါ (OpsWorks Stacks သည် May 2024 EOL ဖြစ်၍ CloudFormation/CDK/Terraform သုံးပါ)။",
+    "**Resilience Security-by-Default:** SQS/SNS တွင် SSE-KMS CMK encryption, `aws:SecureTransport: false` Explicit Deny (TLS-only), `aws:SourceArn` resource policy scoping နှင့် DLQ CloudWatch alarms တွဲဖက်၍ poison-pill DoS နှင့် unauthorized queue access ကို ပိတ်ဆို့ပါ။"
+  ],
+  "commands": [
+    {
+      "cmd": "aws sqs create-queue --queue-name orders-prod --attributes '{\"RedrivePolicy\":\"{\\\"deadLetterTargetArn\\\":\\\"arn:aws:sqs:ap-southeast-1:123456789012:orders-dlq\\\",\\\"maxReceiveCount\\\":\\\"3\\\"}\",\"VisibilityTimeout\":\"60\",\"ReceiveMessageWaitTimeSeconds\":\"20\",\"KmsMasterKeyId\":\"alias/orders-sqs-cmk\"}'",
+      "noteMy": "Daily provisioning — DLQ redrive policy, 20s long polling, 60s visibility timeout နှင့် SSE-KMS encryption အပြည့်အစုံပါသော resilient SQS queue ဖန်တီးရန်။"
+    },
+    {
+      "cmd": "aws sqs get-queue-attributes --queue-url https://sqs.ap-southeast-1.amazonaws.com/123456789012/orders-prod --attribute-names ApproximateNumberOfMessages ApproximateNumberOfMessagesNotVisible RedrivePolicy KmsMasterKeyId",
+      "noteMy": "Incident triage — Queue backlog တက်နေချိန် သို့ consumer stall ဖြစ်ချိန် in-flight messages, DLQ ချိတ်ဆက်မှုနှင့် KMS encryption အခြေအနေ စစ်ဆေးရန်။"
+    },
+    {
+      "cmd": "aws sns subscribe --topic-arn arn:aws:sns:ap-southeast-1:123456789012:orders-events --protocol sqs --notification-endpoint arn:aws:sqs:ap-southeast-1:123456789012:orders-prod --attributes '{\"RawMessageDelivery\":\"true\",\"FilterPolicy\":\"{\\\"eventType\\\":[\\\"order.created\\\"]}\"}'",
+      "noteMy": "Daily fan-out setup — SNS topic မှ SQS queue သို့ event-type filter နှင့် raw JSON payload ဖြင့် decouple ချိတ်ဆက်ရန်။"
+    },
+    {
+      "cmd": "aws events put-rule --name orders-dlq-route --event-bus-name default --event-pattern '{\"source\":[\"app.orders\"],\"detail-type\":[\"OrderFailed\"]}' --state ENABLED",
+      "noteMy": "Daily event-driven routing — EventBridge တွင် JSON content-based rule ဖန်တီးပြီး failure events များကို target service သို့ အလိုအလျောက် ပို့ရန်။"
+    },
+    {
+      "cmd": "aws cloudformation create-change-set --stack-name orders-prod-stack --change-set-name cs-2026-audit --template-body file://orders-stack.yaml",
+      "noteMy": "Daily IaC safe update — Stack update မတင်မီ Change Set ထုတ်၍ stateful resources (RDS/DynamoDB) ကို Replacement (ဖျက်ပြီးအသစ်ဆောက်) လုပ်မလုပ် ကြိုတင်စစ်ဆေးရန်။"
+    }
   ],
   "keyPointsMy": [
-    "Use ALB for L7 HTTP/S routing & WAF; use NLB for L4 TCP/UDP & static IPs.",
-    "Restrict internal `/health` and admin endpoints from public internet access.",
-    "Match DR tier (Backup → Pilot Light → Warm Standby → Active-Active) to RTO/RPO budget."
+    "Externalize user sessions to ElastiCache (Redis/Valkey) or DynamoDB instead of ALB sticky sessions so EC2 scale-in or AZ loss never drops sessions.",
+    "Decouple microservices with SQS (Standard idempotent vs FIFO ordered/high-throughput) + Long Polling (20s) + Dead-Letter Queue (`maxReceiveCount`) + KMS encryption.",
+    "Use SNS → SQS Fan-Out for 1-to-many broadcast, EventBridge for content-based/SaaS routing with replay, and Step Functions for multi-step stateful orchestration.",
+    "Protect API Gateway front doors with Cognito/IAM/Lambda authorizers, throttling/usage plans, and private VPC interface endpoints for internal APIs.",
+    "Preview CloudFormation updates with Change Sets to catch destructive `Replacement` actions, keep production RDS external to Elastic Beanstalk Blue/Green environments, and match DR tiers to business RTO/RPO."
   ]
 }

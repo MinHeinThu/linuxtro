@@ -1,1 +1,134 @@
-[]
+[
+  {
+    "id": "trace.aws.a8-ebs-gp3",
+    "command": "python3 validate /var/tmp/lt_aws_a8_build/ebs-baseline.json",
+    "sectionRef": "A.8",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Here-doc ဖြင့် `/var/tmp/lt_aws_a8_build/ebs-baseline.json` ကို ရေးသားပြီး Python policy validator ကို ခေါ်ဆိုသည်။",
+        "whyMy": "EC2 EBS provisioning မတိုင်မီ declarative volume spec နှင့် account encryption baseline ကို စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Boot volume (`/dev/xvda`) နှင့် DB data volume (`/dev/sdf`) ခွဲထားမှု၊ `gp3` type, `6,000 IOPS`, `250 MiB/s` နှင့် တူညီသော AZ (`ap-southeast-1a`) ကို စစ်ဆေးသည်။",
+        "whyMy": "Storage size မတိုးဘဲ decoupled `gp3` performance ရရှိစေရန်နှင့် EBS volumes များ AZ ကိုက်ညီမှု သေချာစေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`ebsEncryptionByDefault: true`, `blockPublicSnapshotSharing: true` နှင့် KMS key alias များကို အတည်ပြုပြီး `EBS_GP3_ENCRYPTED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Unencrypted EBS volumes နှင့် public snapshot leak အန္တရာယ်ကို baseline အဆင့်မှ တားဆီးရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a8-efs-tls-ap",
+    "command": "python3 validate /var/tmp/lt_aws_a8_build/efs-hardening.json",
+    "sectionRef": "A.8",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "EFS mount command နှင့် EFS File System Policy JSON ကို `/var/tmp/lt_aws_a8_build/efs-hardening.json` သို့ ရေးသားပြီး simulator ကို run သည်။",
+        "whyMy": "Multi-tenant Linux EFS mount options နှင့် policy guardrails ကို deploy မလုပ်မီ verify လုပ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Mount option တွင် `tls,iam,accesspoint=fsap-...` ပါဝင်မှုနှင့် non-TLS (`aws:SecureTransport=false`) client request ကို `DENY_NON_TLS` ဖြင့် ပိတ်ဆို့မှုကို စမ်းသပ်သည်။",
+        "whyMy": "VPC အတွင်း NFSv4 traffic ကို cleartext ဖြင့် ကြားဖြတ်ဖတ်ယူခြင်းမှ TLS in-transit encryption ဖြင့် ကာကွယ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Non-root POSIX UID (`1001:1001`) နှင့် `ClientRootAccess` Explicit Deny (`DENY_ROOT`) ကို အတည်ပြုပြီး `EFS_TLS_AP_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Compromised container တစ်ခုက EFS root `/` အောက်ရှိ အခြား workload directories များကို ဝင်မွှေနိုင်ခြင်းမှ တားဆီးရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a8-s3-worm",
+    "command": "python3 validate /var/tmp/lt_aws_a8_build/s3-worm-lifecycle.json",
+    "sectionRef": "A.8",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "S3 bucket security, lifecycle transitions နှင့် Object Lock config JSON ကို sandbox ထဲ ရေး၍ Python policy simulator run သည်။",
+        "whyMy": "Ransomware-resistant backup bucket configuration ကို automated gate ဖြင့် စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "S3 `BlockPublicAccess` 4 flags, `BucketOwnerEnforced` (ACLs disabled), နှင့် `STANDARD_IA -> GLACIER_IR -> DEEP_ARCHIVE` + `AbortIncompleteMultipartUpload` 7d ကို စစ်ဆေးသည်။",
+        "whyMy": "Legacy ACL public leaks နှင့် orphaned multipart upload cost drainage ကို တစ်ပြိုင်တည်း ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Day 10 တွင် Root account ဖြင့် `DeleteObjectVersion` negative test ခေါ်ကြည့်ရာ `403 AccessDenied` ပြန်လာကြောင်း အတည်ပြုပြီး `S3_WORM_LIFECYCLE_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Object Lock `COMPLIANCE` mode သည် compromised admin/root credentials ဖြင့်ပင် backup version မဖျက်နိုင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a8-build-verify",
+    "command": "python3 cross-verify && rm -rf /var/tmp/lt_aws_a8_build",
+    "sectionRef": "A.8",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a8_build` အတွင်းရှိ EBS, EFS, နှင့် S3 JSON artifacts ၃ ခုလုံး ရှိ/မရှိ စစ်ဆေးဖတ်ရှုသည်။",
+        "whyMy": "Multi-step guided build တစ်လျှောက် state carry-over မှန်ကန်ပြီး storage layers အားလုံး စုံလင်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Storage layers ၃ ခုလုံး၏ encryption, isolation နှင့် WORM compliance invariants ကို cross-check လုပ်ပြီး `A8_STORAGE_BUILD_VERIFIED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Block, File, နှင့် Object tiers အားလုံး Well-Architected Security & Performance စံနှုန်းနှင့် ကိုက်ညီကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_aws_a8_build` ဖြင့် sandbox ကို ဖျက်၍ directory မရှိတော့ကြောင်း (`SANDBOX_CLEAN_OK`) အတည်ပြုသည်။",
+        "whyMy": "Lab ပြီးဆုံးတိုင်း isolated `/var/tmp/lt_*` temp artifacts များ မကျန်စေရန် clean teardown အလေ့အကျင့် ထိန်းသိမ်းရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a8-inc801",
+    "command": "python3 verify /var/tmp/lt_aws_a8_inc1/storage-manifest.json",
+    "sectionRef": "A.8",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-801 manifest တွင် DB volume ကို legacy `gp2` (300 IOPS, unencrypted) မှ `gp3` (6,000 IOPS, KMS encrypted + default encryption) သို့ ပြောင်းထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Burst credit exhaustion latency outage နှင့် unencrypted snapshot risk နှစ်ခုလုံးကို တစ်ပြိုင်တည်း ဖြေရှင်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Linux EFS mount options (`tls,iam,accesspoint=...`) + policy (`denyNonTls`, `denyRootAccess`) နှင့် Windows SMB share ကို `FSx-Windows` (Active Directory) သို့ ပြောင်းထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "EFS သည် Linux NFSv4 သာဖြစ်ပြီး Windows native SMB အတွက် FSx for Windows File Server လိုအပ်သည့်အပြင် EFS root/cleartext exposure ကို ပိတ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Faults ၃ ခုလုံး ပြေလည်ကြောင်း အတည်ပြုပြီး `INC801_STORAGE_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Performance outage နှင့် multi-layer storage security gaps အားလုံး true end-state ဖြင့် ပိတ်သိမ်းပြီးကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a8-inc802",
+    "command": "python3 verify /var/tmp/lt_aws_a8_inc2/s3-audit.json",
+    "sectionRef": "A.8",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Compliance bucket တွင် Versioning Enabled, `BucketOwnerEnforced` (zero ACL grants), `BlockPublicAccessAll: true` နှင့် `COMPLIANCE` 365-day Object Lock ရှိကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Legacy `AuthenticatedUsers` ACL leak နှင့် ransomware backup deletion နှစ်ခုလုံးကို အပြီးပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Quarterly ms-access archive ကို `DEEP_ARCHIVE` မှ `GLACIER_IR` (`AbortIncompleteMultipartUpload <= 7d`) သို့ ပြောင်းထားပြီး Presigned URL ကို `sts-iam-role` + `<= 900s` ကန့်သတ်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Millisecond retrieval SLA ပြန်လည်ပြည့်မီစေရန်နှင့် 7-day static-key Presigned URL exposure ကို ပိတ်သိမ်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Compliance, SLA နှင့် credential hygiene checks အားလုံး အောင်မြင်၍ `INC802_S3_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "INC-802 S3 incident remediation ကို read-only verification gate ဖြင့် အတည်ပြုပြီးစီးရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]

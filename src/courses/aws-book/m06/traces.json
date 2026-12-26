@@ -1,1 +1,152 @@
-[]
+[
+  {
+    "id": "trace.aws.a6.sqs-dlq-build",
+    "command": "aws sqs create-queue (orders-dlq + orders-prod RedrivePolicy)",
+    "sectionRef": "A.6",
+    "steps": [
+      {
+        "phase": "shell-parse",
+        "layer": "shell",
+        "whatMy": "Shell က sandbox directory `/var/tmp/lt_aws_a6_build` ကို ဖန်တီးပြီး queue attributes payload ကို Python script သို့ ပို့သည်။",
+        "whyMy": "Real AWS account ကို မထိဘဲ SQS `RedrivePolicy`, `VisibilityTimeout`, နှင့် `ReceiveMessageWaitTimeSeconds` JSON structure ကို အန္တရာယ်ကင်းစွာ စမ်းသပ်နိုင်ရန်။"
+      },
+      {
+        "phase": "state-diff",
+        "layer": "vfs",
+        "whatMy": "`orders-dlq.json` (14-day retention) နှင့် `orders-prod.json` (`maxReceiveCount: 3`, `VisibilityTimeout: 60`, Long Polling `20s`) ဖိုင်နှစ်ခုကို ရေးသားချိတ်ဆက်သည်။",
+        "whyMy": "Worker processing မပြီးမီ duplicate receive မဖြစ်စေရန်နှင့် 3 ကြိမ် fail ဖြစ်သော poison messages များကို DLQ သို့ အလိုအလျောက် ခွဲထုတ်နိုင်ရန်။"
+      },
+      {
+        "phase": "evidence",
+        "layer": "user",
+        "whatMy": "RedrivePolicy JSON ကို parse လုပ်ပြီး `deadLetterTargetArn` သည် `orders-dlq` ARN နှင့် တိုက်ဆိုင်ကြောင်း အတည်ပြုကာ `STEP1_SQS_DLQ_CREATED` ထုတ်ပြသည်။",
+        "whyMy": "Typo ပါသော DLQ ARN သို့မဟုတ် `maxReceiveCount: 0` ကြောင့် silent DLQ bypass မဖြစ်အောင် ကြိုတင် verify လုပ်ခြင်းဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a6.sns-eb-fanout",
+    "command": "aws sns subscribe (Fan-Out) + aws events put-rule (EventBridge)",
+    "sectionRef": "A.6",
+    "steps": [
+      {
+        "phase": "shell-parse",
+        "layer": "shell",
+        "whatMy": "Step 1 မှ ဖန်တီးထားသော `orders-prod.json` ၏ QueueArn ကို ဖတ်ယူပြီး SNS topic subscriptions နှင့် EventBridge rule definitions ကို ပြင်ဆင်သည်။",
+        "whyMy": "Stateful build chain ဖြင့် producer တစ်ခုတည်းက downstream consumers များစွာကို decouple ချိတ်ဆက်ပုံကို လက်တွေ့မြင်စေရန်။"
+      },
+      {
+        "phase": "state-diff",
+        "layer": "network",
+        "whatMy": "`orders-events` SNS topic တွင် `RawMessageDelivery: true` နှင့် `FilterPolicy` ဖြင့် `orders-prod` + `audit-analytics` queues များကို ချိတ်ပြီး `orders-dlq-route` EventBridge rule ကို ဖန်တီးသည်။",
+        "whyMy": "Queue တစ်ခုချင်းစီက မိမိနှင့်သက်ဆိုင်သော event types များကိုသာ လက်ခံစေပြီး မလိုအပ်သော Lambda/worker invocations နှင့် coupling ကို ဖယ်ရှားရန်။"
+      },
+      {
+        "phase": "evidence",
+        "layer": "user",
+        "whatMy": "`order.created` သည် queue ၂ ခုလုံးဆီ ရောက်ပြီး `order.cancelled` သည် `audit-analytics` ဆီသာ ရောက်ကြောင်းနှင့် EventBridge rule က `OrderFailed` (CRITICAL) ကို ဖမ်းမိကြောင်း အတည်ပြုသည်။",
+        "whyMy": "FilterPolicy နှင့် EventPattern matching logic မှန်ကန်ကြောင်း production မတင်မီ သက်သေပြခြင်းဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a6.sqs-security-hardening",
+    "command": "SQS SSE-KMS CMK + aws:SourceArn Scoping + TLS-only Explicit Deny",
+    "sectionRef": "A.6",
+    "steps": [
+      {
+        "phase": "shell-parse",
+        "layer": "shell",
+        "whatMy": "လက်ရှိ `orders-prod.json` နှင့် `sns-fanout.json` မှ exact ARNs များကို ဖတ်ယူပြီး security policy hardening step ကို စတင်သည်။",
+        "whyMy": "Wildcard `Principal: \"*\"` အစား တိကျသော `aws:SourceArn` ဖြင့် least-privilege resource policy တည်ဆောက်ရန်။"
+      },
+      {
+        "phase": "state-diff",
+        "layer": "vfs",
+        "whatMy": "`KmsMasterKeyId: alias/orders-sqs-cmk` ကို ဖွင့်ပြီး `orders-prod-policy.json` တွင် scoped SNS Allow + `aws:SecureTransport: false` Explicit Deny statement များ ရေးသွင်းသည်။",
+        "whyMy": "Data at rest ကို CMK ဖြင့် ကာကွယ်ပြီး plaintext HTTP traffic နှင့် unauthorized accounts မှ queue injection တိုက်ခိုက်မှုများကို ပိတ်ဆို့ရန်။"
+      },
+      {
+        "phase": "evidence",
+        "layer": "user",
+        "whatMy": "Negative-test policy evaluator ဖြင့် plaintext HTTP (`DENY_TLS`) နှင့် rogue topic (`IMPLICIT_DENY`) နှစ်ခုလုံး ပိတ်ဆို့ခံရပြီး HTTPS legitimate SNS topic သာ `ALLOW` ဖြစ်ကြောင်း အတည်ပြုသည်။",
+        "whyMy": "Security control သည် configuration ရှိရုံသာမက တိုက်ခိုက်မှုလမ်းကြောင်းကို အမှန်တကယ် block လုပ်နိုင်ကြောင်း သက်သေပြရန်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a6.cfn-changeset-guard",
+    "command": "aws cloudformation describe-change-set (Replacement Guard & Teardown)",
+    "sectionRef": "A.6",
+    "steps": [
+      {
+        "phase": "shell-parse",
+        "layer": "shell",
+        "whatMy": "Proposed CloudFormation stack update မှ ထွက်လာသော Change Set JSON (`OrdersQueue` vs `OrdersRDS`) ကို guard evaluator ထဲ ဖတ်သွင်းသည်။",
+        "whyMy": "Blind `update-stack` ခေါ်မိ၍ production database ဖျက်ခံရခြင်းကို ကြိုတင်ကာကွယ်ရန်။"
+      },
+      {
+        "phase": "state-diff",
+        "layer": "vfs",
+        "whatMy": "`Replacement: True` နှင့် `DeletionPolicy: Delete` ဖြစ်နေသော `OrdersRDS` ကို blocker အဖြစ် ဖမ်းမိပြီး `/var/tmp/lt_aws_a6_build` sandbox ကို clean teardown လုပ်သည်။",
+        "whyMy": "Stateful resource replacement ကို CI/CD gate တွင် fail-closed ရပ်တန့်နိုင်ပြီး lab ပြီးဆုံးချိန် host တွင် leftover files မကျန်စေရန်။"
+      },
+      {
+        "phase": "evidence",
+        "layer": "user",
+        "whatMy": "Blocker list သည် `['OrdersRDS']` ဖြစ်ပြီး sandbox directory မရှိတော့ကြောင်း စစ်ဆေးကာ `STEP4_CHANGESET_GUARD_AND_TEARDOWN_OK` ထုတ်ပြသည်။",
+        "whyMy": "IaC safety gate နှင့် clean teardown နှစ်ခုလုံး အောင်မြင်ကြောင်း end-state အတည်ပြုခြင်းဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a6.inc-poison-pill-fix",
+    "command": "Incident #1 Remediation: SQS DLQ, Long Polling, VisibilityTimeout & Policy",
+    "sectionRef": "A.6",
+    "steps": [
+      {
+        "phase": "shell-parse",
+        "layer": "shell",
+        "whatMy": "`/var/tmp/lt_aws_a6_inc1/` ရှိ broken `queue-config.json` နှင့် insecure `queue-policy.json` ကို ဖတ်ရှုပြီး incident root causes များကို ခွဲခြမ်းစိတ်ဖြာသည်။",
+        "whyMy": "VisibilityTimeout (5s < 40s worker), short polling (`0s`), missing DLQ, missing KMS, နှင့် wildcard policy fault ၅ ခုလုံးကို တစ်ပြိုင်နက် တွေ့ရှိရန်။"
+      },
+      {
+        "phase": "state-diff",
+        "layer": "vfs",
+        "whatMy": "`VisibilityTimeout` ကို `90s`, Long Polling ကို `20s`, `KmsMasterKeyId` + `RedrivePolicy` (`maxReceiveCount: 3`) နှင့် scoped `aws:SourceArn` + `aws:SecureTransport: false` Deny သို့ ပြင်ဆင်ရေးသွင်းသည်။",
+        "whyMy": "Duplicate billing, poison-pill retry storm, empty-poll cost spike နှင့် queue injection security hole များကို အမြစ်ပြတ် ဖြေရှင်းရန်။"
+      },
+      {
+        "phase": "evidence",
+        "layer": "user",
+        "whatMy": "Read-only `verifyCommand` က config နှင့် policy invariants အားလုံးကို ပြန်လည်စစ်ဆေးပြီး `INCIDENT_SQS_RESILIENCE_FIXED` ထုတ်ပြသည်။",
+        "whyMy": "End-state စစ်ဆေးချက်ဖြင့် production incident ၏ resilience နှင့် security နှစ်ခုလုံး ပြန်ကောင်းသွားကြောင်း အတည်ပြုရန်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a6.inc-stateless-api-fix",
+    "command": "Incident #2 Remediation: Distributed Session, API Auth/Throttle & External RDS",
+    "sectionRef": "A.6",
+    "steps": [
+      {
+        "phase": "shell-parse",
+        "layer": "shell",
+        "whatMy": "`/var/tmp/lt_aws_a6_inc2/architecture-spec.json` ထဲရှိ stateful sticky session, open API Gateway နှင့် coupled Beanstalk RDS misconfigurations များကို စစ်ဆေးသည်။",
+        "whyMy": "Scale-in session loss, Lambda concurrency exhaustion နှင့် Blue/Green DB data-loss risk တို့၏ အရင်းခံကို တိကျစွာ ရှာဖွေရန်။"
+      },
+      {
+        "phase": "state-diff",
+        "layer": "vfs",
+        "whatMy": "Session ကို `elasticache_valkey_multiaz` သို့ ရွှေ့၍ ALB stickiness ပိတ်ပြီး API Gateway authorizer + throttling နှင့် `external_rds_multiaz` + `blue_green` strategy သို့ ပြင်ဆင်သည်။",
+        "whyMy": "Compute instances များကို 100% stateless ဖြစ်စေပြီး API front door ကို ကာကွယ်ကာ zero-downtime deploy တွင် database lifecycle ကို လုံခြုံစွာ ခွဲထုတ်ရန်။"
+      },
+      {
+        "phase": "evidence",
+        "layer": "user",
+        "whatMy": "Read-only `verifyCommand` က architecture invariants ၃ ခုလုံးကို စစ်ဆေးအတည်ပြုပြီး `INCIDENT_ARCH_HARDENING_FIXED` ထုတ်ပြသည်။",
+        "whyMy": "Stateless scalability, API protection နှင့် safe deployment lifecycle အားလုံး ကိုက်ညီကြောင်း သက်သေပြရန်။"
+      }
+    ]
+  }
+]

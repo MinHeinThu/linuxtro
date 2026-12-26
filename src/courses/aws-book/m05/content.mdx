@@ -1,49 +1,239 @@
-### Stage 1 — Beginner (Mental Model)
+### 5.1 Data Access, Classification & Governance (Shared Responsibility + Detective Controls) <SectionRef section="A.5" />
 
-Database ကို "ဘဏ်တိုက်" လို့ မြင်ပါ — တစ်ခုတည်း ပျက်သွားရင် အရာအားလုံး ရပ်တန့်ပါတယ်။ ဒါကြောင့် အရန် (standby) နဲ့ copy (replica) တွေ ဘယ်လိုထားမလဲ သိဖို့ လိုပါတယ်။
+ဘဏ်တိုက်ကြီးတစ်ခုထဲတွင် စာရွက်စာတမ်းအားလုံးကို စားပွဲတစ်လုံးတည်းပေါ် စုပုံမထားပါ။ အများပြည်သူဖတ်နိုင်သော ကြော်ငြာစာရွက် (Public)၊ ဝန်ထမ်းအတွင်းသုံး စာရင်းဇယား (Internal) နှင့် ဖောက်သည်များ၏ မှတ်ပုံတင်/ဘဏ်ကတ်အချက်အလက်များ (Confidential / Restricted Vault) ဟူ၍ လုံခြုံရေးဇုန် (Security Zones) ခွဲပြီး သော့အထပ်ထပ် ခတ်ထားရသည်။ AWS Cloud ပေါ်တွင်လည်း EC2 သို့မဟုတ် EBS volume တစ်ခု ပျက်စီးသွားခြင်းကို ပြန်လည်အစားထိုးနိုင်သော်လည်း ဖောက်သည်ဒေတာ ပေါက်ကြားခြင်း သို့မဟုတ် ပျောက်ဆုံးခြင်းကိုမူ ပြန်ပြင်၍ မရနိုင်ပါ။
 
-#### A.5.1 RDS Multi-AZ vs Read Replicas (*SAA-C03* Ch 10) <SectionRef section="A.5" />
+**AWS Storage Multi-Tenancy နှင့် Shared Responsibility:** AWS တွင် အဖွဲ့အစည်းတစ်ခုတည်းအတွက် သီးသန့် single-tenant persistent storage ဝန်ဆောင်မှု မရှိပါ — S3, EBS, EFS, RDS နှင့် DynamoDB အားလုံးသည် **multi-tenant** ဒီဇိုင်းဖြစ်သည်။ AWS ဘက်မှ account တစ်ခု၏ ဒေတာကို အခြား account များနှင့် လုံးဝမရောစေရန် isolation တာဝန်ယူပြီး၊ Customer ဘက်မှ <TermTooltip term="PII" meaningMy="Personally Identifiable Information — လူတစ်ဦးချင်းစီကို ခွဲခြားသိရှိနိုင်သော အမည်၊ မှတ်ပုံတင်၊ ဖုန်းနံပါတ်၊ ဘဏ်ကတ်စသည့် အရေးကြီးကိုယ်ရေးအချက်အလက်များ။" /> များကို GDPR, HIPAA, PCI DSS စည်းမျဉ်းများနှင့်အညီ အမျိုးအစားခွဲခြားခြင်း (Classification)၊ ထိန်းသိမ်းသက်တမ်းသတ်မှတ်ခြင်း (Retention)၊ access control နှင့် encryption (at rest & in transit) တို့ကို တာဝန်ယူရသည်။ AWS ၏ SOC, PCI, ISO စစ်ဆေးမှုလက်မှတ်များကို auditor များထံ တင်ပြလိုပါက <TermTooltip term="AWS Artifact" meaningMy="AWS ၏ SOC 2, PCI DSS, ISO 27001 စသည့် Compliance နှင့် Audit အစီရင်ခံစာများကို လိုအပ်ချိန် တိုက်ရိုက်ဒေါင်းလုဒ်ရယူနိုင်သော Portal ဝန်ဆောင်မှု။" /> မှ on-demand တိုက်ရိုက်ရယူနိုင်သည်။
 
-AWS SAA-C03 နှင့် production backend interviews များတွင် အမေးအများဆုံး database architecture distinction မှာ **Multi-AZ** နှင့် **Read Replica** ဖြစ်သည်-
+**Defense-in-Depth — Preventive Controls နှင့် Detective Controls:** ဒေတာကို ကာကွယ်ရာတွင် တိုက်ခိုက်မှုမဖြစ်ခင် ကြိုတင်တားဆီးသော **Preventive Controls** (VPC isolation, Interface/Gateway VPC Endpoints, WAF/Shield, SG chaining, Subnet NACLs, IAM least-privilege + MFA) နှင့် မူမမှန်မှုကို ချက်ချင်းထောက်လှမ်းအသိပေးသော **Detective Controls** နှစ်မျိုးလုံး တွဲသုံးရသည်-
 
-| Feature | **RDS Multi-AZ** | **RDS Read Replica** |
+| Detective Service | အဓိက စောင့်ကြည့်စစ်ဆေးသည့် အလွှာ | လက်တွေ့ Security Use Case |
 |---|---|---|
-| **Primary Purpose** | **High Availability & Disaster Recovery** (automatic failover) | **Read Performance Scaling** (offload heavy `SELECT`/analytics queries) |
-| **Replication Mode** | **Synchronous** (zero data loss on failover) | **Asynchronous** (milliseconds replication lag possible) |
-| **App Traffic to Standby?** | **No!** Standby ကို app က ဖတ်မရ (failover ဖြစ်မှ DNS endpoint ပြောင်းညွှန်) | **Yes!** Dedicated read-only DNS endpoint ရှိ |
-| **Cross-Region?** | Same Region (2 AZs) | Same Region **OR Cross-Region** (global read latency & DR) |
+| **AWS CloudTrail** | Control-plane API & S3/KMS data events | ဘယ် IAM identity က ဘယ်အချိန် `kms:Decrypt` သို့ `s3:GetObject` ခေါ်ခဲ့သလဲ audit လုပ်ခြင်း |
+| **VPC Flow Logs** | ENI / Subnet / VPC network traffic | Unexpected egress exfiltration နှင့် SG/NACL reject traffic များ စစ်ဆေးခြင်း |
+| **Amazon GuardDuty** | CloudTrail, DNS, Flow Logs & EBS/EKS malware | Compromised credentials နှင့် EBS volume ပေါ်ရှိ malware ဖိုင်များကို ML ဖြင့် ထောက်လှမ်းခြင်း |
+| **AWS Config** | Resource configuration history & rules | Public S3, unencrypted RDS/EBS, SG drift ဖြစ်သည်နှင့် compliance alert ထုတ်ခြင်း |
+| **Amazon Macie** | S3 object content (ML + pattern matching) | S3 bucket ထဲ မတော်တဆ ရောက်နေသော PII, credit cards, API keys ရှာဖွေပြီး SNS alert ပို့ခြင်း |
+| **IAM Access Analyzer for S3** | S3 bucket policies & ACLs | Public သို့မဟုတ် cross-account ဝင်ခွင့်ပွင့်နေသော S3 buckets များကို ဖော်ထုတ်ခြင်း |
+| **Amazon Detective** | CloudTrail + Flow Logs + GuardDuty graph | Incident root-cause investigation ကို visual relationship graph ဖြင့် မြန်မြန်ဆန်းစစ်ခြင်း |
 
-- **Amazon Aurora:** Cloud-native PostgreSQL/MySQL-compatible engine ဖြစ်ပြီး shared distributed storage တွင် **AZ 3 ခုအနှံ့ copy 6 ခု** အလိုအလျောက် သိမ်းပေးသည် (write quorum 4/6, read quorum 3/6)။ Standard RDS ထက် failover ပိုမြန်ပြီး (~30s) low-latency Read Replicas 15 ခုအထိ ချဲ့နိုင်သည်။
+ဒေတာဆုံးရှုံးမှုမှ ကာကွယ်ရန် Backup နှင့် Replication ဘက်တွင် **AWS Backup** (EBS, S3, EFS, FSx, RDS, DynamoDB တို့ကို ဗဟိုမှ backup policy စီမံ), **S3 Same-Region Replication (SRR)** / **Cross-Region Replication (CRR)** / **Multi-Region Access Points** (object replication), နှင့် on-premises NFS/SMB/HDFS မှ AWS သို့ ကူးပြောင်းသော **AWS DataSync** တို့ကို တွဲဖက်အသုံးပြုသည်။
 
----
+**Inline Command — Static Password ဖယ်ရှားပြီး Secrets Manager မှ Credential ဖတ်ယူခြင်း:**
+- **ဘယ်အချိန် run မလဲ (Daily Ops / Incident Verification):** Application code သို့ `.env` ဖိုင်ထဲ database password မထည့်ဘဲ **AWS Secrets Manager** (30-day automatic rotation ဖွင့်ထားသော secret) မှ runtime တွင် IAM Role ဖြင့် လုံခြုံစွာ ဖတ်ယူစစ်ဆေးချိန် (သို့ LocalStack sandbox စမ်းသပ်ချိန်) တွင် run သည်။
 
-### Stage 2 — Intermediate (Core Mechanics)
+```bash
+# LocalStack / isolated sandbox စမ်းသပ်ချိန်တွင် --endpoint-url=http://127.0.0.1:4566 ထည့်သုံးပါ
+aws secretsmanager get-secret-value \
+  --secret-id prod/payments/db-creds \
+  --query SecretString \
+  --output text
+```
 
-Server မလိုတဲ့ NoSQL ဖြစ်တဲ့ DynamoDB ရဲ့ key design နဲ့ capacity mode ကို နားလည်ထားမှ scale လုပ်နိုင်ပါတယ်။
-
-#### A.5.2 DynamoDB — Serverless NoSQL Patterns (*SAA-C03* Ch 10 & 14)
-
-- **Key Design:** **Partition Key (PK)** တစ်ခုတည်း (simple key) သို့ **Partition Key + Sort Key (SK)** (composite key) သတ်မှတ်ရသည်။ Query pattern မကိုက်ဘဲ `Scan` လုပ်မိလျှင် table တစ်ခုလုံး ဖတ်ပြီး latency/cost တက်၍ `Query` + **GSI (Global Secondary Index)** ကိုသာ ဒီဇိုင်းဆွဲပါ။
-- **Capacity Modes:** **On-Demand** (unpredictable traffic spikes, pay-per-request) vs **Provisioned + Auto Scaling** (steady predictable traffic — cost ပိုသက်သာ)။ **TTL (Time-to-Live)** ဖြင့် expired sessions/tokens များကို အခမဲ့ auto-delete လုပ်နိုင်သည်။
-- **ElastiCache (Redis/Valkey):** RDS/DynamoDB read load လျှော့ချရန် sub-millisecond in-memory caching + session storage အတွက် တွဲသုံးသည်။
-
----
-
-### Stage 3 — Advanced (Production Internals)
-
-Production database အတွက် encryption, network isolation နဲ့ secret rotation ကို တစ်စုတစ်စည်း စစ်ဆေးရပါတယ်။
-
-#### A.5.3 Production Database Security Checklist
-
-1. **Zero Public Exposure:** `PubliclyAccessible = false`, placed strictly in **Private DB Subnets** (no route to IGW)။
-2. **SG Chaining:** DB Security Group inbound port `5432`/`3306` ကို CIDR `0.0.0.0/0` မဖွင့်ဘဲ **App Security Group ID (`sg-app123`)** တစ်ခုတည်းကိုသာ ခွင့်ပြုပါ။
-3. **Encryption at Rest & in Transit:** KMS CMK encryption ဖွင့်ပြီး Parameter Group တွင် `rds.force_ssl = 1` enforce လုပ်ပါ။
-4. **IAM DB Auth / Secrets Manager Auto-Rotation:** Hardcoded passwords အစား **Secrets Manager** native 30-day rotation (သို့ short-lived IAM DB auth tokens) သုံးပြီး **Automated Backups** + **Deletion Protection ON** ထားပါ။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `get-secret-value`: KMS key ဖြင့် encrypted သိမ်းထားသော secret ၏ လက်ရှိ `AWSCURRENT` version ကို တောင်းယူသည်။ (Caller တွင် `secretsmanager:GetSecretValue` နှင့် သက်ဆိုင်ရာ `kms:Decrypt` ခွင့်ပြုချက် နှစ်ခုလုံး ရှိရမည်။)
+  - `--secret-id prod/payments/db-creds`: Secret ၏ logical name သို့ ARN။
+  - `--query SecretString --output text`: Metadata wrapper မပါဘဲ secret JSON payload ကိုသာ ထုတ်ယူသည်။ (Production logs သို့ ဘယ်တော့မှ stdout dump မလုပ်ပါနှင့်!)
+- **Before → After / Expected Output (Simulated):** Command မ run မီ app config တွင် secret ကို hardcoded မထားဘဲ runtime memory ထဲသို့သာ `{"engine":"postgres","host":"payments.internal","username":"app_rw","password":"<rotated-30d-value>"}` အဖြစ် KMS-decrypted JSON ပြန်ရရှိပြီး CloudTrail တွင် access event မှတ်တမ်းဝင်သွားသည်။
 
 ---
 
-## Module A.5 Summary (What to Keep)
+### 5.2 Amazon EBS Encryption & Default Regional Encryption <SectionRef section="A.5" />
 
-- **RDS Multi-AZ** = synchronous High Availability failover (standby read မရ); **Read Replica** = asynchronous read performance scaling (cross-region ရ)။
-- **Aurora** = 6 storage copies across 3 AZs + fast failover; **DynamoDB** = serverless single-digit ms NoSQL (On-Demand vs Provisioned)။
-- Production DB တိုင်းတွင် Private Subnet, App-SG-only ingress, KMS encryption, `rds.force_ssl=1`, Secrets Manager rotation, နှင့် Deletion Protection ဖွင့်ထားပါ။
+EC2 instance တွင် တပ်ဆင်ထားသော **Amazon EBS** (Elastic Block Store) volume ကို လက်တော့ပ်ထဲက hard disk အဖြစ် မြင်ကြည့်ပါ။ Disk ကို ခိုးယူခံရသော်လည်း Full-Disk Encryption ခတ်ထားလျှင် အထဲက OS ဖိုင်များနှင့် database records များကို မည်သူမျှ ဖတ်၍မရပါ။ AWS တွင် EBS boot volume ရော data volume ပါ **AES-256-GCM** algorithm ဖြင့် AWS KMS ကို သုံး၍ encrypt လုပ်နိုင်ပြီး modern Nitro-based EC2 instance families အားလုံးတွင် latency သိသိသာသာ မတက်ဘဲ ပံ့ပိုးပေးသည်။
+
+EBS volume တစ်ခုကို encrypt ဖွင့်ပြီး EC2 တွင် attach လုပ်လိုက်သည်နှင့် အောက်ပါ ဒေတာ ၄ မျိုးလုံး အလိုအလျောက် encrypted ဖြစ်သွားသည်-
+1. **EBS volume အတွင်းရှိ Data at rest** (boot & data volumes)
+2. **EC2 instance နှင့် EBS volume ကြား** AWS private network ပေါ် ဖြတ်သန်းသော **Data in transit**
+3. ထို encrypted volume မှ ဖန်တီးသော **EBS Snapshots အားလုံး**
+4. ထို encrypted snapshots မှ ပြန်လည်ဖန်တီးသော **EBS volumes အားလုံး**
+
+**EBS + KMS 6-Step Envelope Encryption Flow:** AWS သည် EBS volume ကို <TermTooltip term="Envelope Encryption" meaningMy="ဒေတာကို Data Key (DEK) ဖြင့် encrypt လုပ်ပြီး ထို Data Key ကို KMS Master Key (CMK) ဖြင့် ထပ်မံထုပ်ပိုး (wrap) သိမ်းဆည်းသော နှစ်ထပ်စာဝှက်စနစ်။" /> ဖြင့် အဆင့် ၆ ဆင့် အလုပ်လုပ်သည်-
+1. Encrypted EBS volume ဖန်တီးချိန် AWS EBS သည် သတ်မှတ်ထားသော KMS Key (CMK) ID ဖြင့် AWS KMS ထံ data key တောင်းသည်။
+2. KMS သည် volume အတွက် သီးသန့် AES-256 data key အသစ်တစ်ခု ထုတ်ပေးပြီး CMK ဖြင့် wrap (encrypt) လုပ်ကာ EBS volume metadata ထဲတွင် သိမ်းဆည်းစေသည်။
+3. ထို volume ကို EC2 instance တွင် attach လုပ်ချိန် Amazon EC2 service က KMS ထံ decrypt request ပို့သည်။
+4. EBS သည် volume metadata ထဲမှ encrypted data key ကို KMS ထံ ပို့၍ decrypt တောင်းသည်။
+5. KMS သည် CMK ဖြင့် data key ကို decrypt လုပ်ပြီး plaintext data key ကို EC2 host service ထံ TLS ဖြင့် ပြန်ပို့သည်။ (CMK ၏ key material ကိုယ်တိုင်သည် KMS HSM ပြင်ပသို့ ဘယ်တော့မှ မထွက်ပါ။)
+6. EC2 bare-metal/Nitro host သည် ထို plaintext data key ကို **protected hypervisor memory (secured RAM)** ထဲတွင်သာ ကိုင်ထားပြီး EBS read/write တိုင်းကို transparent encrypt/decrypt လုပ်ပေးသည်။ Guest OS သို့မဟုတ် disk ပေါ်တွင် plaintext data key လုံးဝမသိမ်းပါ။
+
+**အရေးကြီးသော SAA-C03 & Production ခြွင်းချက် ၂ ချက်:**
+- AWS Region အသစ်တိုင်းတွင် **EBS Default Encryption သည် ပုံမှန် OFF ဖြစ်နေသည်**။ ထို့ကြောင့် account တစ်ခု စတင်ဖွင့်သည်နှင့် active ဖြစ်သော Region တိုင်းတွင် default encryption ကို Day-1 ဖွင့်ထားရမည်။
+- ရှိပြီးသား unencrypted EBS volume တစ်ခုကို **တိုက်ရိုက် in-place encrypt ပြောင်း၍ မရပါ**။ Unencrypted volume မှ Snapshot ယူ → Snapshot ကို Encryption ဖွင့်၍ Copy လုပ် → ထို encrypted snapshot မှ encrypted EBS volume အသစ် ဖန်တီးပြီး အစားထိုးရသည်။
+
+**Inline Command — Region တစ်ခုလုံးအတွက် EBS Default Encryption ဖွင့်ခြင်းနှင့် စစ်ဆေးခြင်း:**
+- **ဘယ်အချိန် run မလဲ (Day-1 Account Baseline / CIS Benchmark Audit):** AWS account အသစ်တည်ဆောက်ချိန် သို့မဟုတ် compliance audit တွင် unencrypted EBS volume မတော်တဆ မဖန်တီးမိစေရန် active region တိုင်းတွင် run သည်။
+
+```bash
+# 1. လက်ရှိ Region အခြေအနေ စစ်ဆေးခြင်း (Audit)
+aws ec2 get-ebs-encryption-by-default --region ap-southeast-1
+
+# 2. Region တစ်ခုလုံးအတွက် Default EBS Encryption ဖွင့်ခြင်း (Day-1 Hardening)
+aws ec2 enable-ebs-encryption-by-default --region ap-southeast-1
+```
+
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `get-ebs-encryption-by-default`: လက်ရှိ region ၏ account-level EBS default encryption status (`true`/`false`) ကို ဖတ်ကြည့်သည်။
+  - `enable-ebs-encryption-by-default`: ဤ region တွင် နောက်ထပ်ဖန်တီးသမျှ EBS volumes နှင့် snapshots အားလုံးကို အလိုအလျောက် encrypted ဖြစ်စေသည်။ (Customer Managed Key သုံးလိုလျှင် `aws ec2 modify-ebs-default-kms-key-id --kms-key-id <arn>` ဖြင့် တွဲသတ်မှတ်နိုင်သည်။)
+  - `--region ap-southeast-1`: ဤ setting သည် **regional** ဖြစ်၍ region တစ်ခုချင်းစီအတွက် သီးသန့်ဖွင့်ရသည်။
+- **Before → After / Expected Output (Simulated):** မဖွင့်မီ `{"EbsEncryptionByDefault": false}` ဖြစ်နေရာမှ ဖွင့်ပြီးနောက် `{"EbsEncryptionByDefault": true}` သို့ ပြောင်းလဲသွားသည်။ (သတိပြုရန် — ရှိပြီးသား unencrypted volumes များကိုမူ အလိုအလျောက် ပြောင်းမပေးဘဲ အသစ်ဖန်တီးမည့် volumes/snapshots များကိုသာ သက်ရောက်သည်။)
+
+---
+
+### 5.3 Amazon S3 Bucket Security, Encryption at Rest & Object Lock (WORM) <SectionRef section="A.5" />
+
+Amazon S3 bucket ကို ဘဏ်သေတ္တာခန်းတစ်ခုအဖြစ် မြင်ကြည့်ပါ။ ပုံမှန်အားဖြင့် bucket စတင်ဖန်တီးချိန်တွင် **Private** ဖြစ်ပြီး bucket ပိုင်ရှင် account တစ်ခုတည်းသာ ဝင်ခွင့်ရှိသည်။ သို့သော် developer တစ်ဦးက မတော်တဆ public policy သို့ legacy ACL ဖွင့်မိလိုက်လျှင် တစ်ကမ္ဘာလုံးက ဖိုင်များကို ဒေါင်းလုဒ်ဆွဲသွားနိုင်သည်။ ထို့ကြောင့် S3 လုံခြုံရေးကို Access Control, Encryption at Rest နှင့် Immutability (WORM) ဟူ၍ အလွှာ ၃ ခုဖြင့် ထိန်းချုပ်ရသည်။
+
+**1. S3 Access Control Mechanisms ၅ မျိုး:**
+- **S3 Block Public Access (အရေးအကြီးဆုံး Guardrail):** Account-level နှင့် Bucket-level နှစ်ခုလုံးတွင် ဖွင့်ထားနိုင်ပြီး မည်သည့် user က public ACL သို့ public bucket policy ထည့်ရန် ကြိုးစားစေကာမူ AWS က အလိုအလျောက် ပိတ်ဆို့ပေးသည်။ Public static website/assets တကယ်လိုအပ်ပါက production private data နှင့် ခွဲထုတ်၍ **သီးခြား AWS Account** ထဲတွင် ထားခြင်း သို့မဟုတ် private S3 + **CloudFront OAC** ဖြင့်သာ ထုတ်ပေးသင့်သည်။
+- **Access Control Lists — ACLs (Legacy / Weakest):** Backward compatibility အတွက်သာ ကျန်ရှိသော အားအနည်းဆုံး နည်းလမ်းဖြစ်သည်။ ခေတ်မီ AWS တွင် 2023 ဧပြီမှစ၍ S3 bucket အသစ်တိုင်းသည် **Object Ownership: `BucketOwnerEnforced`** (ACLs လုံးဝပိတ်ထားသော mode) ဖြင့် default ဖန်တီးပေးသည်။
+- **IAM Policies:** Account တစ်ခုတည်းအတွင်းရှိ IAM Users/Roles/Groups များကို ဘယ် S3 bucket/prefix ဖတ်ရေးခွင့်ရှိမည် သတ်မှတ်သော identity-based policy။
+- **S3 Bucket Policies:** Bucket ပေါ် တိုက်ရိုက်ချိတ်ဆက်သော JSON resource-based policy ဖြစ်ပြီး **cross-account access**၊ IP allowlist/denylist (`aws:SourceIp`) နှင့် TLS-only (`aws:SecureTransport=false` Explicit Deny) စည်းမျဉ်းများ enforce လုပ်ရန် အသုံးဝင်သည်။
+- **Presigned URLs (Query String Authentication):** IAM user မဖန်တီးဘဲ SigV4 signature နှင့် expiration time ပါဝင်သော URL ထုတ်ပေး၍ end user ကို ယာယီ object access ပေးနည်း။ သို့သော် ထို URL ကို လက်ခံရရှိသူ (forward ခံရသူ) မည်သူမဆို သက်တမ်းမကုန်မီ ဝင်ဖတ်နိုင်၍ TTL အတိုဆုံးထားပြီး HTTPS ဖြင့်သာ ပို့ဆောင်ရမည်။
+
+**Inline Command — S3 Block Public Access 4 Flags အပြည့်အစုံ ပိတ်ဆို့ခြင်း:**
+- **ဘယ်အချိန် run မလဲ (Day-1 Bucket Creation / Incident Remediation):** S3 bucket အသစ်ဖန်တီးပြီးတိုင်း သို့မဟုတ် Access Analyzer/Config မှ public exposure warning တွေ့ချိန် ချက်ချင်း run သည်။
+
+```bash
+aws s3api put-public-access-block \
+  --bucket prod-finance-vault \
+  --public-access-block-configuration \
+  "BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true"
+
+# အတည်ပြုစစ်ဆေးခြင်း (Verify)
+aws s3api get-public-access-block --bucket prod-finance-vault
+```
+
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `BlockPublicAcls=true` / `IgnorePublicAcls=true`: Public ACL အသစ်တင်ခြင်းကို ပိတ်ပြီး ရှိပြီးသား public ACL များကိုလည်း လျစ်လျူရှုသည်။
+  - `BlockPublicPolicy=true` / `RestrictPublicBuckets=true`: Public bucket policy အသစ်တင်ခြင်းကို ပိတ်ပြီး ရှိပြီးသား public policy ရှိလျှင်ပင် bucket owner နှင့် AWS services မှလွဲ၍ အပြင်မှ ဝင်ခွင့်မပေးတော့ပါ။
+- **Before → After / Expected Output (Simulated):** မပိတ်မီ public bucket policy တင်ခွင့်ရနေရာမှ run ပြီးနောက် `get-public-access-block` တွင် flag ၄ ခုလုံး `true` ပြန်လာပြီး `Principal: "*"` public policy တင်ရန် ကြိုးစားတိုင်း `AccessDenied` ဖြင့် ပိတ်ဆို့ခံရသည်။
+
+**2. S3 Encryption at Rest — Modern 2026 Comparison:**
+*(Modern Correction: 2023 ဇန်နဝါရီမှစ၍ AWS သည် S3 bucket အားလုံးတွင် **SSE-S3 (AES-256)** ကို အလိုအလျောက် default ဖွင့်ပေးထားပြီးဖြစ်သည်။ သို့သော် compliance, CloudTrail per-decrypt audit trail နှင့် key policy separation လိုအပ်သော sensitive data များအတွက် **SSE-KMS CMK** ကို ရွေးချယ်ရဆဲဖြစ်သည်။)*
+
+| Encryption Option | Key ကို မည်သူထိန်းချုပ်သလဲ | အားသာချက်နှင့် ကုန်ကျစရိတ် | အရေးကြီးသတိပြုချက် |
+|---|---|---|---|
+| **SSE-S3** (Default) | Amazon S3 (AES-256) | Zero extra cost, auto-rotated by S3 | KMS key policy separation နှင့် CloudTrail per-object key audit မရ |
+| **SSE-KMS (CMK)** | AWS KMS + Customer Key Policy | CloudTrail decrypt audit trail, key revocation & separation of duties | API call များလျှင် <TermTooltip term="S3 Bucket Key" meaningMy="S3 Bucket အတွင်း ယာယီသက်တမ်းတို key တစ်ခု ထုတ်ပေးခြင်းဖြင့် object တစ်ခုချင်းစီအတွက် KMS API ခေါ်ဆိုမှုနှင့် ကုန်ကျစရိတ်ကို 99% အထိ လျှော့ချပေးသော ယန္တရား။" /> ဖွင့်ခြင်းဖြင့် KMS cost **99%** အထိ လျှော့ချနိုင် |
+| **SSE-C** | Customer (request တိုင်း key ပို့) | AWS က key ကို disk ပေါ် လုံးဝမသိမ်း (RAM ထဲ decrypt ပြီး ချက်ချင်းဖျက်) | HTTPS + CLI/SDK/API သာရ; customer key ပျောက်လျှင် data အပြီးဆုံးရှုံး |
+| **Client-Side Encryption** | Customer (upload မလုပ်မီ encrypt) | AWS ပေါ်သို့ plaintext လုံးဝမရောက် (absolute client control) | App ဘက်မှ AWS Encryption SDK/KMS နှင့် key lifecycle တာဝန်ယူရ |
+
+*(မှတ်ချက် — Server-Side Encryption သည် S3 object payload ကိုသာ encrypt လုပ်ပြီး optional object **tags metadata** ကိုမူ encrypt မလုပ်ပါ။ ထို့ကြောင့် S3 tags ထဲတွင် PII သို့ secret များ လုံးဝမထည့်ပါနှင့်။)*
+
+**3. S3 Object Lock (WORM), Legal Hold & Glacier / EFS / FSx Encryption:**
+Ransomware နှင့် compliance ဥပဒေများ (ဥပမာ SEC 17a-4 ဘဏ္ဍာရေးမှတ်တမ်း ၇ နှစ်) အတွက် S3 တွင် <TermTooltip term="WORM (Write-Once-Read-Many)" meaningMy="ဒေတာတစ်ခု သိမ်းဆည်းပြီးနောက် သတ်မှတ်ထားသော ထိန်းသိမ်းချိန်မပြည့်မီ ပြင်ဆင်ခြင်း၊ ထပ်ရေးခြင်း သို့မဟုတ် ဖျက်ပစ်ခြင်း လုံးဝမလုပ်နိုင်အောင် လော့ခ်ချထားသော စနစ်။" /> **Object Lock** သုံးနိုင်သည် (S3 Versioning ဖွင့်ထားရန် လိုအပ်သည်)။ *(Modern Correction: စာအုပ်ဟောင်းများတွင် Object Lock ကို bucket အသစ်ဖန်တီးချိန်မှသာ ဖွင့်နိုင်သည်ဟု ဆိုသော်လည်း 2023 နိုဝင်ဘာမှစ၍ AWS သည် ရှိပြီးသား versioned bucket များပေါ်တွင်လည်း Object Lock ဖွင့်ခွင့်ပေးလိုက်ပြီဖြစ်သည်။)*
+- **Governance Mode:** သတ်မှတ် retention period အတွင်း ပုံမှန် user များ ဖျက်/ပြင်မရသော်လည်း `s3:BypassGovernanceRetention` IAM permission နှင့် `x-amz-bypass-governance-retention: true` header ရှိသော admin က override လုပ်နိုင်သည်။ Policy စမ်းသပ်ချိန်တွင် အကောင်းဆုံးဖြစ်သည်။
+- **Compliance Mode:** Retention period မပြည့်မချင်း **AWS Root User အပါအဝင် မည်သူမျှ** object ကို ဖျက်ခြင်း၊ overwrite လုပ်ခြင်း သို့ retention period လျှော့ချခြင်း လုံးဝမလုပ်နိုင်ပါ။
+- **Legal Hold:** Expiration date မပါဘဲ တရားရေးစစ်ဆေးမှုပြီးဆုံး၍ `s3:PutObjectLegalHold` permission ရှိသူက ပြန်မဖြုတ်မချင်း object ကို အကန့်အသတ်မရှိ လော့ခ်ချထားပေးသည်။
+
+ထို့အတူ **S3 Glacier** objects များသည် AES-256 ဖြင့် အလိုအလျောက် encrypted ဖြစ်ပြီး **S3 Glacier Vault Lock** ဖြင့် WORM compliance policy လော့ခ်ချပြီးလျှင် ပြင်၍မရတော့ပါ။ Shared file systems များဖြစ်သော **Amazon EFS** (AES-256 at rest + TLS mount in transit) နှင့် **Amazon FSx** (ဖန်တီးကတည်းက auto-encrypted at rest + SMB 3.0+ in transit) တို့တွင်လည်း encryption နှစ်မျိုးလုံး ပံ့ပိုးထားသည်။
+
+---
+
+### 5.4 AWS KMS, CloudHSM & AWS Certificate Manager (Encryption in Transit) <SectionRef section="A.5" />
+
+**AWS Key Management Service (KMS)** သည် EBS, S3, RDS, DynamoDB, EFS, SQS, Secrets Manager အပါအဝင် AWS ဝန်ဆောင်မှု 100 ကျော်နှင့် တိုက်ရိုက်ချိတ်ဆက်ထားသော ဗဟို cryptographic key စီမံခန့်ခွဲမှုစနစ်ဖြစ်သည်။ *(Modern Naming: AWS သည် ယခင် Customer Master Key — **CMK** ဟူသော အခေါ်အဝေါ်ကို **AWS KMS key** ဟု ပြောင်းလဲသုံးနှုန်းသော်လည်း SAA-C03 စာမေးပွဲတွင် CMK ဟု တွေ့ရနိုင်သေး၍ နှစ်မျိုးလုံး မှတ်ထားပါ။)*
+
+**AWS KMS Key အမျိုးအစားများနှင့် Rotation စည်းမျဉ်း:**
+- **AWS-Owned / AWS-Managed Keys (`aws/s3`, `aws/ebs`):** AWS က အလိုအလျောက် ဖန်တီးစီမံပေးပြီး key policy ကို customer က စိတ်ကြိုက်ပြင်၍မရ (cross-account sharing မရ)။
+- **Customer Managed Keys (CMK):** Customer ကိုယ်တိုင် Key Policy သတ်မှတ်ခြင်း (Key Admin နှင့် Key User ခွဲခြားခြင်း)၊ cross-account မျှဝေခြင်း၊ key ကို disable/re-enable လုပ်ခြင်းနှင့် scheduled deletion (7–30 days waiting period) ထိန်းချုပ်နိုင်သည်။ Region တစ်ခုလျှင် CMK 10,000 အထိ ဖန်တီးနိုင်ပြီး AWS-generated symmetric CMK များကို **နှစ်စဉ် (annual) automatic rotation** ဖွင့်နိုင်သည်။
+- **Imported Key Material (`Origin: EXTERNAL`):** Compliance အတွက် ကိုယ်ပိုင် on-premises 256-bit symmetric key ကို KMS ထဲ import လုပ်နိုင်သော်လည်း **Automatic Key Rotation လုံးဝမရပါ** — expiry date စောင့်ကြည့်ခြင်းနှင့် manual rotation ကို customer ကိုယ်တိုင် တာဝန်ယူရမည်။
+- **Symmetric (AES-256-GCM) vs Asymmetric (RSA/ECC):** AWS integrated services များတွင် symmetric key သုံးပြီး digital signing/verification သို့ external public-key encryption အတွက် asymmetric key pair သုံးသည်။ KMS API calls အားလုံးကို AWS CloudTrail တွင် အပြည့်အစုံ မှတ်တမ်းတင်သည်။
+
+**Inline Command — KMS Envelope Encryption အတွက် Data Key ထုတ်ယူစမ်းသပ်ခြင်း:**
+- **ဘယ်အချိန် run မလဲ (Daily Dev/SecOps Testing / KMS Policy Debug):** Application ဘက်မှ 4 KB ထက်ကြီးသော sensitive payload များကို Envelope Encryption လုပ်ရန် CMK ခွင့်ပြုချက်နှင့် `GenerateDataKey` အလုပ်လုပ်ပုံ စစ်ဆေးချိန်တွင် run သည်။
+
+```bash
+aws kms generate-data-key \
+  --key-id alias/prod-data-cmk \
+  --key-spec AES_256
+```
+
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `generate-data-key`: KMS HSM အတွင်း 256-bit Data Encryption Key (DEK) အသစ်တစ်ခု ထုတ်ပေးပြီး `Plaintext` copy နှင့် CMK ဖြင့် wrap ထားသော `CiphertextBlob` copy နှစ်ခုလုံး ပြန်ပေးသည်။
+  - `--key-id alias/prod-data-cmk`: သုံးမည့် Customer Managed Key ၏ alias သို့ key ARN။
+  - `--key-spec AES_256`: 256-bit symmetric data key (`AES_256` သို့ `AES_128`) တောင်းဆိုခြင်း။
+- **Before → After / Expected Output (Simulated):** Output JSON တွင် `Plaintext` (base64 DEK), `CiphertextBlob` (CMK-encrypted DEK) နှင့် `KeyId` ပြန်လာသည်။ Application သည် `Plaintext` DEK ဖြင့် data ကို memory ထဲတွင် encrypt လုပ်ပြီးသည်နှင့် **`Plaintext` DEK ကို RAM မှ ချက်ချင်းဖျက်ပစ်** ကာ `CiphertextBlob` ကိုသာ encrypted data ဘေးတွင် တွဲသိမ်းရမည်။
+
+**AWS KMS vs AWS CloudHSM:**
+KMS သည် multi-tenant FIPS 140-2/140-3 validated HSM များပေါ်တွင် AWS က စီမံပေးသည်။ အကယ်၍ ဘဏ်လုပ်ငန်း သို့ အစိုးရ compliance စည်းမျဉ်းအရ **single-tenant dedicated hardware HSM (FIPS 140-2 Level 3)** တွင်သာ key ထားရမည်ဟု တောင်းဆိုပါက VPC အတွင်း <TermTooltip term="AWS CloudHSM" meaningMy="VPC အတွင်း သီးခြားတစ်ဖွဲ့တည်းသုံး (Single-Tenant) FIPS 140-2 Level 3 ဟာ့ဒ်ဝဲလုံခြုံရေးကိရိယာဖြင့် AWS ကိုယ်တိုင်ပင် ဝင်မကြည့်နိုင်အောင် encryption keys ထိန်းသိမ်းပေးသော ဝန်ဆောင်မှု။" /> cluster တည်ဆောက်ပြီး KMS ၏ **Custom Key Store** အဖြစ် ချိတ်ဆက်သုံးနိုင်သည်။ AWS သည် CloudHSM hardware နှင့် encrypted backup ကိုသာ ထိန်းသိမ်းပြီး HSM အတွင်းရှိ customer keys များထံ ဘယ်တော့မှ ဝင်ရောက်ခွင့်မရှိပါ။
+
+**AWS Certificate Manager (ACM) နှင့် Encryption in Transit:**
+ဒေတာကို disk ပေါ်တွင်သာမက network ပေါ် ဖြတ်သန်းချိန် (**Encryption in Transit**) ပါ TLS 1.2/1.3 ဖြင့် ကာကွယ်ရမည်။ <TermTooltip term="AWS Certificate Manager (ACM)" meaningMy="ALB, CloudFront နှင့် API Gateway တို့အတွက် Public/Private SSL/TLS လက်မှတ်များကို အလိုအလျောက် ထုတ်ပေးသက်တမ်းတိုးပေးသော စီမံခန့်ခွဲမှုဝန်ဆောင်မှု။" /> သည် SSL/TLS certificates များကို ဗဟိုမှ ထုတ်ပေးသက်တမ်းတိုးပေးသည်-
+- **Public Certificates (FREE for AWS services):** ALB, CloudFront (`us-east-1` တွင် ထုတ်ရမည်), API Gateway နှင့် Elastic Beanstalk တို့အတွက် ACM public TLS certificates သည် **အခမဲ့** ဖြစ်သည်။ Domain ပိုင်ဆိုင်မှု အတည်ပြုရာတွင် **DNS Validation** (Route 53 CNAME record ဖြင့် အလိုအလျောက် auto-renew) ကို Email Validation ထက် အမြဲဦးစားပေးသုံးပါ။
+- **ACM Private CA (Paid):** Internal VPC services, EC2, ECS, IoT များအတွက် 5-level CA hierarchy အထိ private certificates ထုတ်ပေးနိုင်ပြီး CA လစဉ်ကြေး + certificate ကြေး ကျသင့်သည်။
+- **Imported Certificates:** Third-party CA မှ certificate များကို ACM ထဲ import လုပ်နိုင်သော်လည်း **auto-renew မလုပ်ပေး** ၍ expiry alert (EventBridge/CloudWatch) ချိတ်ထားရမည်။ ALB ၏ TLS certificates များကို S3 သို့ EBS တွင် မသိမ်းဘဲ ACM တွင်သာ သိမ်းဆည်းသည်။
+- **AWS Endpoints & HTTPS Redirect:** AWS API endpoints (`https://<service>.<region>.amazonaws.com`, global endpoints ဖြစ်သော CloudFront, IAM, Organizations, Route 53, Global Accelerator, Shield Advanced) အားလုံးသည် TLS 1.2+ (နှင့် supported regions တွင် FIPS endpoints) သုံးသည်။ Web workload များတွင် ALB သို့ CloudFront ၌ HTTP port `80` ကို HTTPS `443` သို့ အလိုအလျောက် redirect လုပ်ပြီး Security Group/NACL ဖြင့် unencrypted traffic ပိတ်ဆို့ပါ။
+
+---
+
+### 5.5 Data Security Pitfalls, Hardening & Negative Verification <SectionRef section="A.5" />
+
+<Warning title="Pitfall 1 — S3 Default SSE-S3 ဖွင့်ထားရုံဖြင့် လုံခြုံပြီဟု ထင်မှားခြင်းနှင့် Plaintext HTTP Exposure" sectionRef="A.5">
+S3 တွင် 2023 မှစ၍ SSE-S3 အလိုအလျောက် ဖွင့်ထားသော်လည်း Bucket Policy ၌ <code>aws:SecureTransport: false</code> ကို Explicit Deny မလုပ်ထားပါက client တစ်ဦးသည် plaintext HTTP (port 80) ဖြင့် S3 objects များကို ဖတ်/တင်နိုင်ပြီး network eavesdropping ဖြစ်နိုင်သည်။ ထို့အပြင် SSE-S3 သည် KMS Key Policy separation နှင့် CloudTrail decrypt audit trail မပေးပါ။
+</Warning>
+
+**Exact Secure S3 Bucket Policy (TLS-Only + Mandatory SSE-KMS Enforcement):**
+အောက်ပါ bucket policy သည် plaintext HTTP requests နှင့် `aws:kms` encryption header မပါသော `PutObject` requests အားလုံးကို **Explicit Deny** ဖြင့် ပိတ်ဆို့သည်-
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DenyInsecureTransport",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:*",
+      "Resource": [
+        "arn:aws:s3:::prod-finance-vault",
+        "arn:aws:s3:::prod-finance-vault/*"
+      ],
+      "Condition": {
+        "Bool": { "aws:SecureTransport": "false" }
+      }
+    },
+    {
+      "Sid": "DenyUnencryptedOrNonKmsUploads",
+      "Effect": "Deny",
+      "Principal": "*",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::prod-finance-vault/*",
+      "Condition": {
+        "StringNotEquals": {
+          "s3:x-amz-server-side-encryption": "aws:kms"
+        }
+      }
+    }
+  ]
+}
+```
+
+**Inline Command — Bucket Policy စစ်ဆေးခြင်းနှင့် Negative Test Verification:**
+- **ဘယ်အချိန် run မလဲ (Daily Security Audit / Post-Hardening Verification):** S3 bucket policy deploy လုပ်ပြီးတိုင်း `aws:SecureTransport=false` Deny statement တကယ်ပါဝင်ပြီး plaintext HTTP request ကို ငြင်းပယ်ကြောင်း အတည်ပြုရန် run သည်။
+
+```bash
+# 1. Bucket Policy JSON ကို စစ်ဆေးခြင်း
+aws s3api get-bucket-policy \
+  --bucket prod-finance-vault \
+  --query Policy --output text | python3 -m json.tool
+
+# 2. Negative Test (HTTP request သည် AccessDenied / 403 ဖြစ်ရမည်)
+curl -I --max-time 5 http://prod-finance-vault.s3.ap-southeast-1.amazonaws.com/test.txt
+```
+
+- **Before → After / Expected Output (Simulated):** `DenyInsecureTransport` မထည့်မီ HTTP request သည် bucket endpoint သို့ ရောက်ရှိနိုင်ရာမှ policy တင်ပြီးနောက် negative test တွင် `HTTP/1.1 403 Forbidden` (`AccessDenied`) ပြန်လာပြီး HTTPS + `aws:kms` header ဖြင့် ခေါ်သော authorized IAM role တစ်ခုတည်းသာ အောင်မြင်သည်။
+
+<Warning title="Pitfall 2 — KMS Key Policy Separation ပျက်ကွက်ခြင်း၊ EBS Default OFF နှင့် Irreversible Compliance Mode" sectionRef="A.5">
+1. KMS Key Policy တွင် <code>"Principal": &#123;"AWS": "&#42;"&#125;</code> သို့ Key Administrator role ကို <code>kms:Decrypt</code> ပါ တွဲပေးမိလျှင် Separation of Duties ပျက်သွားသည်။ Key Admin (<code>kms:Create&#42;</code>, <code>kms:PutKeyPolicy</code>) နှင့် Key User (<code>kms:Encrypt</code>, <code>kms:Decrypt</code>) ကို အမြဲခွဲထားပါ။<br/>
+2. S3 Object Lock <strong>Compliance Mode</strong> ကို production တွင် စမ်းသပ်မကြည့်ဘဲ retention နှစ်ရှည်လော့ခ်ချမိပါက <strong>AWS Root User ကိုယ်တိုင်ပင် ဖျက်၍မရ</strong> သောကြောင့် storage bill ပိတ်မိနိုင်သည် — အမြဲတမ်း <strong>Governance Mode</strong> ဖြင့် အရင်စမ်းသပ်ပါ။<br/>
+3. RDS/App passwords များကို code/env file ထဲ static မသိမ်းဘဲ Secrets Manager 30-day rotation ဖွင့်ပြီး Region တိုင်းတွင် <code>enable-ebs-encryption-by-default</code> ကို Day-1 ဖွင့်ပါ။
+</Warning>
+
+---
+
+### 5.6 Module A.5 Summary (What to Keep) <SectionRef section="A.5" />
+
+- **Data Governance & Detective Controls:** AWS storage အားလုံးသည် multi-tenant ဖြစ်ပြီး data classification, retention, access နှင့် encryption သည် customer တာဝန်ဖြစ်သည်။ **AWS Artifact** မှ compliance reports ယူပြီး **CloudTrail**, **AWS Config**, **GuardDuty** (EBS malware), **Amazon Macie** (S3 PII ML) နှင့် **IAM Access Analyzer for S3** တို့ဖြင့် စောင့်ကြည့်ပါ။
+- **Amazon EBS Encryption:** Volume at rest, EC2-EBS in transit နှင့် snapshots အားလုံးကို AES-256-GCM ဖြင့် encrypt လုပ်ပြီး plaintext data key ကို **protected hypervisor RAM** ထဲတွင်သာ သိမ်းသည်။ Region တိုင်းတွင် `aws ec2 enable-ebs-encryption-by-default` ကို Day-1 ဖွင့်ထားပါ။
+- **Amazon S3 Security & WORM:** `BucketOwnerEnforced` (ACLs off) + **S3 Block Public Access** (4 flags) ဖွင့်ပြီး `aws:SecureTransport=false` Explicit Deny ဖြင့် TLS-only enforce လုပ်ပါ။ S3 default **SSE-S3** (2023+) ထက် audit trail နှင့် key policy control လိုလျှင် **SSE-KMS (CMK) + S3 Bucket Key** (99% cost savings) သုံးပါ။ WORM **Object Lock** တွင် **Governance Mode** (special override) vs **Compliance Mode** (Root user ပင် မဖျက်နိုင်) နှင့် **Legal Hold** ကို ခွဲခြားသုံးပါ။
+- **KMS, CloudHSM, ACM & Secrets Manager:** KMS သည် နှစ်ထပ် **Envelope Encryption** နှင့် AWS-generated CMK annual auto-rotation ပေးသည် (imported keys auto-rotate မရ)။ Single-tenant FIPS 140-2 Level 3 HSM လိုမှ **CloudHSM** သုံးပါ။ Public TLS certificates အတွက် **ACM** (အခမဲ့ + DNS validation auto-renew) နှင့် DB credentials အတွက် **Secrets Manager** auto-rotation တွဲဖက်အသုံးပြုပါ။

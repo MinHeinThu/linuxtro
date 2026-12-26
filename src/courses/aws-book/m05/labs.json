@@ -1,1 +1,256 @@
-[]
+[
+  {
+    "id": "LA.5.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: End-to-End AWS Data Security Baseline (S3 BPA/SSE-KMS, TLS-Only Policy, EBS/KMS Envelope & ACM/Secrets/WORM)",
+    "scenarioMy": "FinTech production PII vault (`prod-finance-vault`) အတွက် isolated sandbox (`/var/tmp/lt_aws_a5_build`) ထဲတွင် AWS Data Security controls ၄ လွှာကို အစမှအဆုံး ချိတ်ဆက်တည်ဆောက်မည် — (1) S3 Block Public Access 4 flags + BucketOwnerEnforced + SSE-KMS Bucket Key, (2) TLS-only (`aws:SecureTransport=false` Explicit Deny) + `aws:kms` upload enforcement Bucket Policy နှင့် negative test, (3) KMS 2-layer Envelope Encryption simulator + EBS regional default encryption, နှင့် (4) S3 Object Lock WORM + ACM DNS-validated cert + Secrets Manager 30-day rotation တို့ကို အတည်ပြုပြီး clean teardown ပြုလုပ်မည်။",
+    "sectionRefs": [
+      "A.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.5.1.1",
+        "titleMy": "Step 1 — S3 Block Public Access (4 Flags), `BucketOwnerEnforced` (ACLs Off) နှင့် SSE-KMS + S3 Bucket Key တည်ဆောက်စစ်ဆေးပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a5_build && mkdir -p /var/tmp/lt_aws_a5_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a5_build/s3-security.json\n{\n  \"Bucket\": \"prod-finance-vault\",\n  \"PublicAccessBlockConfiguration\": {\n    \"BlockPublicAcls\": true,\n    \"IgnorePublicAcls\": true,\n    \"BlockPublicPolicy\": true,\n    \"RestrictPublicBuckets\": true\n  },\n  \"ObjectOwnership\": \"BucketOwnerEnforced\",\n  \"ServerSideEncryptionConfiguration\": {\n    \"SSEAlgorithm\": \"aws:kms\",\n    \"KMSMasterKeyID\": \"arn:aws:kms:ap-southeast-1:111122223333:alias/prod-data-cmk\",\n    \"BucketKeyEnabled\": true\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\ncfg = json.load(open('/var/tmp/lt_aws_a5_build/s3-security.json'))\nbpa = cfg['PublicAccessBlockConfiguration']\nassert all(bpa[k] is True for k in ('BlockPublicAcls','IgnorePublicAcls','BlockPublicPolicy','RestrictPublicBuckets'))\nassert cfg['ObjectOwnership'] == 'BucketOwnerEnforced'\nsse = cfg['ServerSideEncryptionConfiguration']\nassert sse['SSEAlgorithm'] == 'aws:kms' and sse['BucketKeyEnabled'] is True\nassert sse['KMSMasterKeyID'].startswith('arn:aws:kms:')\nprint('S3_BASE_SECURITY_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "S3 Block Public Access flag ၄ ခုလုံး `true`၊ `BucketOwnerEnforced` (ACLs disabled) နှင့် `aws:kms` + `BucketKeyEnabled: true` မှန်ကန်လျှင် `S3_BASE_SECURITY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "S3_BASE_SECURITY_OK",
+            "hintMy": "Block Public Access 4 flags, BucketOwnerEnforced, SSE-KMS နှင့် BucketKeyEnabled=true ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:S3_BASE_SECURITY_OK",
+          "failHintMy": "S3 Block Public Access, ObjectOwnership နှင့် SSE-KMS BucketKeyEnabled config ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — S3 Block Public Access (4 flags), ACLs disabled နှင့် SSE-KMS + Bucket Key (99% KMS cost savings) အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a5-s3-base-security",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.5.1.2",
+        "titleMy": "Step 2 (Security Hardening) — TLS-Only (`aws:SecureTransport=false` Deny) + Mandatory `aws:kms` S3 Bucket Policy ရေးသားပြီး Negative Test စမ်းသပ်ပါ",
+        "stateCarryOverMy": "Step 1 မှ `/var/tmp/lt_aws_a5_build/s3-security.json` ရှိနေပြီး ယခု ထို bucket ပေါ်တွင် TLS-only နှင့် mandatory SSE-KMS ကို enforce လုပ်မည့် `s3-bucket-policy.json` ကို ထပ်ဆင့်ပေါင်းထည့်၍ negative tests run မည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a5_build/s3-bucket-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"DenyInsecureTransport\",\n      \"Effect\": \"Deny\",\n      \"Principal\": \"*\",\n      \"Action\": \"s3:*\",\n      \"Resource\": [\n        \"arn:aws:s3:::prod-finance-vault\",\n        \"arn:aws:s3:::prod-finance-vault/*\"\n      ],\n      \"Condition\": {\n        \"Bool\": { \"aws:SecureTransport\": \"false\" }\n      }\n    },\n    {\n      \"Sid\": \"DenyNonKmsPutObject\",\n      \"Effect\": \"Deny\",\n      \"Principal\": \"*\",\n      \"Action\": \"s3:PutObject\",\n      \"Resource\": \"arn:aws:s3:::prod-finance-vault/*\",\n      \"Condition\": {\n        \"StringNotEquals\": { \"s3:x-amz-server-side-encryption\": \"aws:kms\" }\n      }\n    }\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\npol = json.load(open('/var/tmp/lt_aws_a5_build/s3-bucket-policy.json'))\ndef eval_s3_request(action, secure_transport, sse_header):\n    for st in pol['Statement']:\n        if st['Effect'] != 'Deny':\n            continue\n        if st['Action'] not in ('s3:*', action):\n            continue\n        cond = st.get('Condition', {})\n        if 'Bool' in cond and cond['Bool'].get('aws:SecureTransport') == 'false' and not secure_transport:\n            return 'EXPLICIT_DENY'\n        if 'StringNotEquals' in cond and cond['StringNotEquals'].get('s3:x-amz-server-side-encryption') == 'aws:kms' and sse_header != 'aws:kms':\n            return 'EXPLICIT_DENY'\n    return 'ALLOW'\n# Negative test 1: Plaintext HTTP GET must be denied\nassert eval_s3_request('s3:GetObject', secure_transport=False, sse_header=None) == 'EXPLICIT_DENY'\n# Negative test 2: HTTPS PutObject with SSE-S3 (AES256) instead of aws:kms must be denied\nassert eval_s3_request('s3:PutObject', secure_transport=True, sse_header='AES256') == 'EXPLICIT_DENY'\n# Positive test: HTTPS PutObject with aws:kms succeeds\nassert eval_s3_request('s3:PutObject', secure_transport=True, sse_header='aws:kms') == 'ALLOW'\nprint('S3_TLS_KMS_POLICY_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Negative test တွင် plaintext HTTP request နှင့် `AES256` upload နှစ်ခုလုံး `EXPLICIT_DENY` ဖြစ်ပြီး HTTPS + `aws:kms` သာ `ALLOW` ဖြစ်၍ `S3_TLS_KMS_POLICY_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "S3_TLS_KMS_POLICY_OK",
+            "hintMy": "`aws:SecureTransport: false` Deny နှင့် `s3:x-amz-server-side-encryption != aws:kms` Deny statement ၂ ခုလုံး ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:S3_TLS_KMS_POLICY_OK",
+          "failHintMy": "Bucket Policy ၏ Explicit Deny conditions (`aws:SecureTransport=false` နှင့် `StringNotEquals aws:kms`) ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — Plaintext HTTP နှင့် non-KMS upload နှစ်ခုလုံး Explicit Deny ဖြင့် ပိတ်ဆို့နိုင်ကြောင်း negative test ဖြင့် အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a5-s3-tls-kms-policy",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.5.1.3",
+        "titleMy": "Step 3 — KMS 2-Layer Envelope Encryption (CMK + Ephemeral DEK) နှင့် Regional EBS Default Encryption တည်ဆောက်စမ်းသပ်ပါ",
+        "stateCarryOverMy": "Step 1–2 မှ S3 security & policy artifacts များ ရှိနေသော `/var/tmp/lt_aws_a5_build/` ထဲတွင် KMS Envelope Encryption နှင့် EBS Default Regional Encryption (`kms-ebs-spec.json`) ကို ဆက်လက်တည်ဆောက်မည်။",
+        "command": "python3 - <<'PY'\nimport base64, hashlib, hmac, json, os\n# Simulate 2-layer KMS Envelope Encryption (CMK wraps ephemeral 256-bit DEK)\ncmk_secret = b'simulated-kms-hsm-cmk-material-never-leaves-kms'\nplaintext_dek = os.urandom(32)\n# Wrap DEK under CMK (simulated CiphertextBlob)\nwrapped_dek = hmac.new(cmk_secret, plaintext_dek, hashlib.sha256).hexdigest()\n# Encrypt payload locally with DEK, then wipe plaintext DEK from memory\npayload = b'customer_pii_ledger_2026'\nciphertext_payload = bytes(b ^ plaintext_dek[i % len(plaintext_dek)] for i, b in enumerate(payload))\ndel plaintext_dek  # Plaintext DEK MUST NEVER be written to disk\nspec = {\n    'KmsKey': {\n        'KeyOrigin': 'AWS_KMS',\n        'KeySpec': 'SYMMETRIC_DEFAULT',\n        'AutoRotationEnabled': True,\n        'KeyAdmins': ['arn:aws:iam::111122223333:role/kms-key-admin'],\n        'KeyUsers': ['arn:aws:iam::111122223333:role/payments-app-role'],\n        'AdminHasDecrypt': False\n    },\n    'EnvelopeArtifact': {\n        'CiphertextBlob': wrapped_dek,\n        'EncryptedPayloadB64': base64.b64encode(ciphertext_payload).decode(),\n        'PlaintextDekPersisted': False\n    },\n    'EbsRegionalDefaults': {\n        'Region': 'ap-southeast-1',\n        'EbsEncryptionByDefault': True,\n        'DataKeyMemoryLocation': 'protected-hypervisor-ram'\n    }\n}\nwith open('/var/tmp/lt_aws_a5_build/kms-ebs-spec.json', 'w') as f:\n    json.dump(spec, f, indent=2)\nd = json.load(open('/var/tmp/lt_aws_a5_build/kms-ebs-spec.json'))\nassert d['KmsKey']['KeyOrigin'] == 'AWS_KMS' and d['KmsKey']['AutoRotationEnabled'] is True\nassert d['KmsKey']['AdminHasDecrypt'] is False\nassert d['EnvelopeArtifact']['PlaintextDekPersisted'] is False\nassert d['EbsRegionalDefaults']['EbsEncryptionByDefault'] is True\nassert d['EbsRegionalDefaults']['DataKeyMemoryLocation'] == 'protected-hypervisor-ram'\nprint('KMS_EBS_ENVELOPE_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "CMK annual auto-rotation ON, Key Admin တွင် `kms:Decrypt` ခွဲထုတ်ထားခြင်း၊ plaintext DEK ကို disk ပေါ်မသိမ်းခြင်းနှင့် EBS default encryption ON ဖြစ်လျှင် `KMS_EBS_ENVELOPE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "KMS_EBS_ENVELOPE_OK",
+            "hintMy": "AWS_KMS origin + AutoRotationEnabled=true, AdminHasDecrypt=false, PlaintextDekPersisted=false နှင့် EBS default encryption ON ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:KMS_EBS_ENVELOPE_OK",
+          "failHintMy": "KMS separation of duties, envelope DEK hygiene နှင့် regional EBS default encryption စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — KMS Envelope Encryption, Key Admin/User separation နှင့် regional EBS default encryption အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a5-kms-ebs-envelope",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.5.1.4",
+        "titleMy": "Step 4 — S3 Object Lock (WORM), ACM DNS-Validated TLS Cert နှင့် Secrets Manager Auto-Rotation ချိတ်ဆက်ပြီး End-to-End Audit + Teardown လုပ်ပါ",
+        "stateCarryOverMy": "Step 1–3 မှ `s3-security.json`, `s3-bucket-policy.json`, `kms-ebs-spec.json` များနှင့်အတူ WORM Object Lock, ACM DNS cert နှင့် Secrets Manager config (`acm-secrets-worm.json`) ပေါင်းစည်းစစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းမည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a5_build/acm-secrets-worm.json\n{\n  \"ObjectLock\": {\n    \"VersioningEnabled\": true,\n    \"Mode\": \"GOVERNANCE\",\n    \"RetentionDays\": 90,\n    \"LegalHoldSupported\": true\n  },\n  \"AcmCertificate\": {\n    \"Type\": \"PUBLIC\",\n    \"CostForAlbUsd\": 0,\n    \"ValidationMethod\": \"DNS\",\n    \"AutoRenew\": true,\n    \"StoredIn\": \"acm\"\n  },\n  \"SecretsManager\": {\n    \"SecretId\": \"prod/payments/db-creds\",\n    \"KmsEncrypted\": true,\n    \"RotationEnabled\": true,\n    \"RotationDays\": 30\n  }\n}\nEOF\npython3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a5_build'\nfor fn in ('s3-security.json', 's3-bucket-policy.json', 'kms-ebs-spec.json', 'acm-secrets-worm.json'):\n    assert os.path.exists(os.path.join(base, fn)), f'Missing {fn}'\ncfg = json.load(open(os.path.join(base, 'acm-secrets-worm.json')))\nassert cfg['ObjectLock']['VersioningEnabled'] is True and cfg['ObjectLock']['Mode'] in ('GOVERNANCE', 'COMPLIANCE')\nassert cfg['AcmCertificate']['ValidationMethod'] == 'DNS' and cfg['AcmCertificate']['AutoRenew'] is True and cfg['AcmCertificate']['StoredIn'] == 'acm'\nassert cfg['SecretsManager']['RotationEnabled'] is True and cfg['SecretsManager']['RotationDays'] <= 30\nprint('A5_DATA_SECURITY_BUILD_OK')\nPY\nrm -rf /var/tmp/lt_aws_a5_build",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Data security artifacts ၄ ဖိုင်လုံး (S3 BPA/SSE-KMS, TLS-only Policy, KMS/EBS Envelope, WORM/ACM/Secrets Manager) ပြည့်စုံမှန်ကန်ပြီး `A5_DATA_SECURITY_BUILD_OK` ထွက်ကာ sandbox teardown အောင်မြင်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A5_DATA_SECURITY_BUILD_OK",
+            "hintMy": "Artifacts ၄ ဖိုင်လုံးရှိနေပြီး WORM versioning, ACM DNS auto-renew နှင့် Secrets Manager 30-day rotation မှန်ကန်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A5_DATA_SECURITY_BUILD_OK",
+          "failHintMy": "WORM Object Lock, ACM DNS validation နှင့် Secrets Manager rotation config များကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — 4-layer AWS Data Security Controls build & clean teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a5-acm-secrets-worm",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a5_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.5.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident #INC-501: Public PII S3 Bucket Leak, Missing TLS Enforcement & Unencrypted EBS Snapshots",
+    "scenarioMy": "**Incident Ticket #INC-501 (SEV-1):** Amazon Macie နှင့် IAM Access Analyzer for S3 တို့မှ `prod-kyc-uploads` bucket တွင် PII ဖိုင်များ public ပွင့်နေကြောင်းနှင့် plaintext HTTP access ရနေကြောင်း alert တက်လာသည်။ တစ်ပြိုင်နက်တည်း AWS Config audit တွင် `ap-southeast-1` region ၌ EBS default encryption ပိတ်နေ၍ unencrypted snapshots များ ထွက်နေကြောင်း တွေ့ရသည်။ `/var/tmp/lt_aws_a5_inc1/` ထဲရှိ `public-access-block.json`, `bucket-policy.json`, နှင့် `ebs-region-defaults.json` ဖိုင် ၃ ခုမှ security faults အားလုံးကို ရှာဖွေပြင်ဆင်ပြီး Read-Only Verify ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.5.2.1",
+        "titleMy": "S3 Block Public Access + ACLs, Public/Non-TLS Bucket Policy, နှင့် EBS Regional Default Encryption faults များကို ပြင်ဆင်အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a5_inc1 && mkdir -p /var/tmp/lt_aws_a5_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a5_inc1/public-access-block.json\n{\"BlockPublicAcls\":true,\"IgnorePublicAcls\":false,\"BlockPublicPolicy\":false,\"RestrictPublicBuckets\":false,\"ObjectOwnership\":\"ObjectWriter\"}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a5_inc1/bucket-policy.json\n{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"PublicRead\",\"Effect\":\"Allow\",\"Principal\":\"*\",\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::prod-kyc-uploads/*\"}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a5_inc1/ebs-region-defaults.json\n{\"Region\":\"ap-southeast-1\",\"EbsEncryptionByDefault\":false,\"DefaultKmsKeyId\":null}\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a5_inc1/public-access-block.json\n{\"BlockPublicAcls\":true,\"IgnorePublicAcls\":true,\"BlockPublicPolicy\":true,\"RestrictPublicBuckets\":true,\"ObjectOwnership\":\"BucketOwnerEnforced\"}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a5_inc1/bucket-policy.json\n{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"ScopedAppRead\",\"Effect\":\"Allow\",\"Principal\":{\"AWS\":\"arn:aws:iam::111122223333:role/kyc-app-role\"},\"Action\":\"s3:GetObject\",\"Resource\":\"arn:aws:s3:::prod-kyc-uploads/*\"},{\"Sid\":\"DenyInsecureTransport\",\"Effect\":\"Deny\",\"Principal\":\"*\",\"Action\":\"s3:*\",\"Resource\":[\"arn:aws:s3:::prod-kyc-uploads\",\"arn:aws:s3:::prod-kyc-uploads/*\"],\"Condition\":{\"Bool\":{\"aws:SecureTransport\":\"false\"}}}]}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a5_inc1/ebs-region-defaults.json\n{\"Region\":\"ap-southeast-1\",\"EbsEncryptionByDefault\":true,\"DefaultKmsKeyId\":\"arn:aws:kms:ap-southeast-1:111122223333:alias/prod-ebs-cmk\"}\nEOF\npython3 - <<'PY'\nimport json\nbase = '/var/tmp/lt_aws_a5_inc1'\nbpa = json.load(open(f'{base}/public-access-block.json'))\npol = json.load(open(f'{base}/bucket-policy.json'))\nebs = json.load(open(f'{base}/ebs-region-defaults.json'))\nassert all(bpa[k] is True for k in ('BlockPublicAcls','IgnorePublicAcls','BlockPublicPolicy','RestrictPublicBuckets'))\nassert bpa['ObjectOwnership'] == 'BucketOwnerEnforced'\nassert not any(s['Effect'] == 'Allow' and s['Principal'] == '*' for s in pol['Statement'])\nassert any(s['Effect'] == 'Deny' and s.get('Condition',{}).get('Bool',{}).get('aws:SecureTransport') == 'false' for s in pol['Statement'])\nassert ebs['EbsEncryptionByDefault'] is True and str(ebs['DefaultKmsKeyId']).startswith('arn:aws:kms:')\nprint('INC501_REMEDIATED_OK')\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nbase = '/var/tmp/lt_aws_a5_inc1'\nbpa = json.load(open(f'{base}/public-access-block.json'))\npol = json.load(open(f'{base}/bucket-policy.json'))\nebs = json.load(open(f'{base}/ebs-region-defaults.json'))\nassert all(bpa[k] is True for k in ('BlockPublicAcls','IgnorePublicAcls','BlockPublicPolicy','RestrictPublicBuckets')), 'All 4 S3 Block Public Access flags must be true'\nassert bpa['ObjectOwnership'] == 'BucketOwnerEnforced', 'ACLs must be disabled via BucketOwnerEnforced'\nassert not any(s['Effect'] == 'Allow' and s['Principal'] == '*' for s in pol['Statement']), 'Public Principal * Allow statement must be removed'\nassert any(s['Effect'] == 'Deny' and s.get('Condition',{}).get('Bool',{}).get('aws:SecureTransport') == 'false' for s in pol['Statement']), 'Explicit Deny for aws:SecureTransport=false is required'\nassert ebs['EbsEncryptionByDefault'] is True, 'Regional EBS default encryption must be enabled'\nassert str(ebs['DefaultKmsKeyId']).startswith('arn:aws:kms:'), 'Default KMS key ARN must be configured'\nprint('INC501_REMEDIATED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "S3 Block Public Access 4 flags + `BucketOwnerEnforced`, `Principal: \"*\"` Allow ဖယ်ရှားပြီး `aws:SecureTransport=false` Deny ထည့်ခြင်းနှင့် EBS default encryption ON ပြင်ပြီးလျှင် `INC501_REMEDIATED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC501_REMEDIATED_OK",
+            "hintMy": "public-access-block.json, bucket-policy.json, နှင့် ebs-region-defaults.json ၃ ဖိုင်လုံးရှိ security faults များကို ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC501_REMEDIATED_OK",
+          "failHintMy": "S3 BPA 4 flags + BucketOwnerEnforced, TLS-only Explicit Deny (no Principal * Allow) နှင့် EBS default encryption စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-501 public PII S3 exposure, missing TLS enforcement နှင့် unencrypted EBS default faults အားလုံး remediate ဖြစ်ပြီး။"
+        },
+        "traceId": "trace.aws.a5-inc1-s3-ebs",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a5_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.5.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident #INC-502: S3 KMS Bill Spike, Broken Imported Key Rotation, Plaintext DB Secret & Expiring TLS Cert",
+    "scenarioMy": "**Incident Ticket #INC-502 (SEV-2):** High-traffic S3 analytics bucket တွင် KMS API request bill ရုတ်တရက် 50x တက်လာပြီး compliance audit တွင် (1) `EXTERNAL` imported KMS key ပေါ် auto-rotation fail ဖြစ်နေခြင်း၊ (2) payment service ၏ DB password ကို plaintext `.env` ဖိုင်ထဲ rotation မရှိဘဲ သိမ်းထားခြင်း၊ နှင့် (3) ALB TLS certificate သည် `EMAIL` validation + `TLSv1.0` + S3 bucket သိမ်းဆည်းမှုကြောင့် auto-renew မဖြစ်ဘဲ expire ဖြစ်တော့မည့် faults များ တွေ့ရသည်။ `/var/tmp/lt_aws_a5_inc2/` ထဲရှိ `s3-kms-encryption.json`, `app-db-secret.json`, နှင့် `acm-cert.json` ဖိုင် ၃ ခုလုံးကို ပြင်ဆင်ပါ။",
+    "sectionRefs": [
+      "A.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": false,
+    "steps": [
+      {
+        "id": "LA.5.3.1",
+        "titleMy": "S3 Bucket Key + AWS_KMS auto-rotation, Secrets Manager 30-day rotation, နှင့် ACM DNS auto-renew + TLS 1.2+ config တို့ကို ပြင်ဆင်အတည်ပြုပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a5_inc2 && mkdir -p /var/tmp/lt_aws_a5_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a5_inc2/s3-kms-encryption.json\n{\"SSEAlgorithm\":\"aws:kms\",\"BucketKeyEnabled\":false,\"KmsKeyOrigin\":\"EXTERNAL\",\"AutoRotationEnabled\":true}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a5_inc2/app-db-secret.json\n{\"storage\":\"plaintext-env-file\",\"rotationEnabled\":false,\"rotationDays\":0,\"kmsKeyId\":null}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a5_inc2/acm-cert.json\n{\"ValidationMethod\":\"EMAIL\",\"AutoRenew\":false,\"StoredIn\":\"s3-bucket\",\"MinTlsVersion\":\"TLSv1.0\"}\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a5_inc2/s3-kms-encryption.json\n{\"SSEAlgorithm\":\"aws:kms\",\"BucketKeyEnabled\":true,\"KmsKeyOrigin\":\"AWS_KMS\",\"AutoRotationEnabled\":true}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a5_inc2/app-db-secret.json\n{\"storage\":\"aws-secrets-manager\",\"rotationEnabled\":true,\"rotationDays\":30,\"kmsKeyId\":\"arn:aws:kms:ap-southeast-1:111122223333:alias/prod-secrets-cmk\"}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a5_inc2/acm-cert.json\n{\"ValidationMethod\":\"DNS\",\"AutoRenew\":true,\"StoredIn\":\"acm\",\"MinTlsVersion\":\"TLSv1.2\"}\nEOF\npython3 - <<'PY'\nimport json\nbase = '/var/tmp/lt_aws_a5_inc2'\ns3k = json.load(open(f'{base}/s3-kms-encryption.json'))\nsec = json.load(open(f'{base}/app-db-secret.json'))\nacm = json.load(open(f'{base}/acm-cert.json'))\nassert s3k['SSEAlgorithm'] == 'aws:kms' and s3k['BucketKeyEnabled'] is True\nassert s3k['KmsKeyOrigin'] == 'AWS_KMS' and s3k['AutoRotationEnabled'] is True\nassert sec['storage'] == 'aws-secrets-manager' and sec['rotationEnabled'] is True and 1 <= sec['rotationDays'] <= 30 and str(sec['kmsKeyId']).startswith('arn:aws:kms:')\nassert acm['ValidationMethod'] == 'DNS' and acm['AutoRenew'] is True and acm['StoredIn'] == 'acm' and acm['MinTlsVersion'] in ('TLSv1.2', 'TLSv1.3')\nprint('INC502_REMEDIATED_OK')\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nbase = '/var/tmp/lt_aws_a5_inc2'\ns3k = json.load(open(f'{base}/s3-kms-encryption.json'))\nsec = json.load(open(f'{base}/app-db-secret.json'))\nacm = json.load(open(f'{base}/acm-cert.json'))\nassert s3k['SSEAlgorithm'] == 'aws:kms', 'Must retain SSE-KMS auditability'\nassert s3k['BucketKeyEnabled'] is True, 'Enable S3 Bucket Key to cut KMS API costs up to 99%'\nassert s3k['KmsKeyOrigin'] == 'AWS_KMS' and s3k['AutoRotationEnabled'] is True, 'Auto-rotation requires AWS_KMS generated key (not EXTERNAL imported)'\nassert sec['storage'] == 'aws-secrets-manager' and sec['rotationEnabled'] is True and 1 <= sec['rotationDays'] <= 30, 'DB creds must use Secrets Manager with <=30d rotation'\nassert str(sec['kmsKeyId']).startswith('arn:aws:kms:'), 'Secret must be KMS encrypted'\nassert acm['ValidationMethod'] == 'DNS' and acm['AutoRenew'] is True and acm['StoredIn'] == 'acm', 'ALB cert must be stored in ACM with DNS auto-renewal'\nassert acm['MinTlsVersion'] in ('TLSv1.2', 'TLSv1.3'), 'Minimum TLS version must be TLSv1.2 or TLSv1.3'\nprint('INC502_REMEDIATED_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "S3 Bucket Key ဖွင့်၊ `AWS_KMS` key origin ဖြင့် auto-rotation ပြင်၊ DB secret ကို Secrets Manager (30d rotation + KMS) သို့ ပြောင်းပြီး ACM DNS auto-renew + TLS 1.2+ ပြင်လျှင် `INC502_REMEDIATED_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC502_REMEDIATED_OK",
+            "hintMy": "BucketKeyEnabled=true, KmsKeyOrigin=AWS_KMS, Secrets Manager 30d rotation နှင့် ACM DNS + TLSv1.2+ ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC502_REMEDIATED_OK",
+          "failHintMy": "s3-kms-encryption.json, app-db-secret.json, နှင့် acm-cert.json ၃ ဖိုင်လုံးရှိ faults များကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-502 KMS API bill spike, key rotation, Secrets Manager နှင့် ACM TLS certificate faults အားလုံး remediate ဖြစ်ပြီး။"
+        },
+        "traceId": "trace.aws.a5-inc2-kms-acm-secrets",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a5_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

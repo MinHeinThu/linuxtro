@@ -1,1 +1,263 @@
-[]
+[
+  {
+    "id": "LA.8.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: Hardened Multi-Tier AWS Storage Architecture (EBS gp3 + EFS TLS/AP + S3 WORM)",
+    "scenarioMy": "FinTech production platform အသစ်အတွက် AWS Storage Architecture ၃ လွှာ (EBS gp3 encrypted DB volume, EFS multi-tenant TLS/Access Point mount + policy, နှင့် S3 WORM Compliance + Tiered Lifecycle backup bucket) ကို `/var/tmp/lt_aws_a8_build` local sandbox အတွင်း အဆင့်လိုက် တည်ဆောက်ပြီး negative security tests များဖြင့် စစ်ဆေးအတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.8.1.1",
+        "titleMy": "Step 1: EBS gp3 Encrypted Provisioning Spec & Account Default Encryption Baseline",
+        "setup": "rm -rf /var/tmp/lt_aws_a8_build && mkdir -p /var/tmp/lt_aws_a8_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a8_build/ebs-baseline.json\n{\n  \"region\": \"ap-southeast-1\",\n  \"ebsEncryptionByDefault\": true,\n  \"blockPublicSnapshotSharing\": true,\n  \"volumes\": [\n    {\"role\": \"boot\", \"device\": \"/dev/xvda\", \"type\": \"gp3\", \"sizeGiB\": 30, \"iops\": 3000, \"throughputMiBs\": 125, \"encrypted\": true, \"kmsKey\": \"alias/prod-ebs\", \"az\": \"ap-southeast-1a\"},\n    {\"role\": \"db-data\", \"device\": \"/dev/sdf\", \"type\": \"gp3\", \"sizeGiB\": 100, \"iops\": 6000, \"throughputMiBs\": 250, \"encrypted\": true, \"kmsKey\": \"alias/prod-ebs\", \"az\": \"ap-southeast-1a\"}\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a8_build/ebs-baseline.json'))\nassert d['ebsEncryptionByDefault'] is True and d['blockPublicSnapshotSharing'] is True\nroles = {v['role']: v for v in d['volumes']}\nassert 'boot' in roles and 'db-data' in roles\nfor v in d['volumes']:\n    assert v['type'] == 'gp3' and v['encrypted'] is True and v['kmsKey'].startswith('alias/')\nassert roles['db-data']['iops'] >= 6000 and roles['db-data']['throughputMiBs'] >= 250\nassert roles['boot']['az'] == roles['db-data']['az']\nprint('EBS_GP3_ENCRYPTED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "100 GiB DB data volume ကို legacy `gp2` အစား `gp3` ဖြင့် `6,000 IOPS` သတ်မှတ်လျှင် storage size ကို 2,000 GiB အထိ တိုးရန် လိုအပ်ပါသလား။ Boot နှင့် Data volume ကို အဘယ်ကြောင့် ခွဲထားသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "EBS_GP3_ENCRYPTED_OK",
+            "hintMy": "Boot နှင့် db-data volume နှစ်ခုလုံး `gp3`, `encrypted: true`, KMS alias, တူညီသော AZ နှင့် `ebsEncryptionByDefault: true` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:EBS_GP3_ENCRYPTED_OK",
+          "failHintMy": "Boot နှင့် db-data volume နှစ်ခုလုံး `gp3`, `encrypted: true`, KMS alias, တူညီသော AZ နှင့် `ebsEncryptionByDefault: true` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Boot/Data ခွဲခြားထားသော KMS-encrypted EBS `gp3` (6,000 IOPS / 250 MiB/s) နှင့် account default encryption baseline အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a8-ebs-gp3",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a8_build/ebs-baseline.json` ဖိုင်ကို Step 4 end-to-end architecture audit အတွက် ဆက်လက်ထိန်းသိမ်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a8_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Policy Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.8.1.2",
+        "titleMy": "Step 2 (Security Hardening): EFS Multi-Tenant Access Point, TLS-Only & Root-Squash Policy",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a8_build/efs-hardening.json\n{\n  \"fileSystemId\": \"fs-0a1b2c3d4e5f67890\",\n  \"performanceMode\": \"generalPurpose\",\n  \"throughputMode\": \"elastic\",\n  \"encryptedAtRest\": true,\n  \"mountCommand\": \"sudo mount -t efs -o tls,iam,accesspoint=fsap-0123456789abcdef0 fs-0a1b2c3d4e5f67890:/ /mnt/efs-app\",\n  \"accessPoint\": {\"id\": \"fsap-0123456789abcdef0\", \"rootDirectory\": \"/apps/billing\", \"posixUid\": 1001, \"posixGid\": 1001},\n  \"fileSystemPolicy\": {\n    \"Version\": \"2012-10-17\",\n    \"Statement\": [\n      {\"Sid\": \"DenyNonTLS\", \"Effect\": \"Deny\", \"Principal\": \"*\", \"Action\": \"*\", \"Condition\": {\"Bool\": {\"aws:SecureTransport\": \"false\"}}},\n      {\"Sid\": \"DenyRootAccess\", \"Effect\": \"Deny\", \"Principal\": \"*\", \"Action\": \"elasticfilesystem:ClientRootAccess\"},\n      {\"Sid\": \"AllowAppViaAP\", \"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"arn:aws:iam::111122223333:role/BillingAppRole\"}, \"Action\": [\"elasticfilesystem:ClientMount\", \"elasticfilesystem:ClientWrite\"], \"Condition\": {\"StringEquals\": {\"elasticfilesystem:AccessPointArn\": \"arn:aws:elasticfilesystem:ap-southeast-1:111122223333:access-point/fsap-0123456789abcdef0\"}}}\n    ]\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a8_build/efs-hardening.json'))\nassert d['throughputMode'] == 'elastic' and d['encryptedAtRest'] is True\nfor flag in ('tls', 'iam', 'accesspoint=fsap-'):\n    assert flag in d['mountCommand']\nassert d['accessPoint']['posixUid'] != 0 and d['accessPoint']['rootDirectory'] != '/'\nstmts = d['fileSystemPolicy']['Statement']\n# Negative test 1: non-TLS client must be denied\ndef eval_efs(secure_transport, action):\n    for s in stmts:\n        if s['Effect'] == 'Deny':\n            cond = s.get('Condition', {}).get('Bool', {})\n            if cond.get('aws:SecureTransport') == 'false' and not secure_transport:\n                return 'DENY_NON_TLS'\n            if s['Action'] == action:\n                return 'DENY_ROOT'\n    return 'ALLOW'\nassert eval_efs(False, 'elasticfilesystem:ClientMount') == 'DENY_NON_TLS'\nassert eval_efs(True, 'elasticfilesystem:ClientRootAccess') == 'DENY_ROOT'\nprint('EFS_TLS_AP_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "EFS mount command တွင် `-o tls,iam,accesspoint=...` ထည့်ပြီး File System Policy တွင် `ClientRootAccess` နှင့် `aws:SecureTransport=false` ကို Deny လုပ်ထားပါက cleartext NFS နှင့် UID 0 root access ကြိုးပမ်းမှု နှစ်ခုလုံး မည်သို့ ဖြစ်သွားမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "EFS_TLS_AP_HARDENED_OK",
+            "hintMy": "EFS mount တွင် `tls`, `iam`, `accesspoint=fsap-` ပါရမည်ဖြစ်ပြီး non-root POSIX UID နှင့် non-TLS/ClientRootAccess Explicit Deny negative tests နှစ်ခုလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:EFS_TLS_AP_HARDENED_OK",
+          "failHintMy": "EFS mount တွင် `tls`, `iam`, `accesspoint=fsap-` ပါရမည်ဖြစ်ပြီး non-root POSIX UID နှင့် non-TLS/ClientRootAccess Explicit Deny negative tests နှစ်ခုလုံး pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — EFS Elastic Throughput, non-root Access Point isolation, TLS+IAM mount နှင့် negative policy tests (non-TLS / root access blocked) အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a8-efs-tls-ap",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a8_build/efs-hardening.json` ကို `ebs-baseline.json` နှင့်အတူ build sandbox ထဲတွင် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a8_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Policy Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.8.1.3",
+        "titleMy": "Step 3 (Security Hardening): S3 Bucket-Owner-Enforced, Tiered Lifecycle & WORM Compliance Lock",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a8_build/s3-worm-lifecycle.json\n{\n  \"bucket\": \"prod-audit-worm\",\n  \"versioning\": \"Enabled\",\n  \"objectOwnership\": \"BucketOwnerEnforced\",\n  \"blockPublicAccess\": {\"BlockPublicAcls\": true, \"IgnorePublicAcls\": true, \"BlockPublicPolicy\": true, \"RestrictPublicBuckets\": true},\n  \"sseAlgorithm\": \"aws:kms\",\n  \"objectLock\": {\"enabled\": true, \"mode\": \"COMPLIANCE\", \"retentionDays\": 365},\n  \"lifecycle\": {\n    \"abortIncompleteMultipartUploadDays\": 7,\n    \"transitions\": [\n      {\"days\": 30, \"storageClass\": \"STANDARD_IA\"},\n      {\"days\": 90, \"storageClass\": \"GLACIER_IR\"},\n      {\"days\": 365, \"storageClass\": \"DEEP_ARCHIVE\"}\n    ]\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a8_build/s3-worm-lifecycle.json'))\nassert d['versioning'] == 'Enabled' and d['objectOwnership'] == 'BucketOwnerEnforced'\nassert all(d['blockPublicAccess'].values()) and d['sseAlgorithm'] == 'aws:kms'\nassert d['objectLock']['enabled'] and d['objectLock']['mode'] == 'COMPLIANCE' and d['objectLock']['retentionDays'] >= 365\nassert d['lifecycle']['abortIncompleteMultipartUploadDays'] <= 7\nclasses = [t['storageClass'] for t in d['lifecycle']['transitions']]\nassert classes == ['STANDARD_IA', 'GLACIER_IR', 'DEEP_ARCHIVE']\n# Negative WORM test: simulate root/ransomware DeleteObjectVersion during retention\ndef delete_object_version(mode, days_elapsed, retention_days, is_root=True):\n    if mode == 'COMPLIANCE' and days_elapsed < retention_days:\n        return (403, 'AccessDenied: Object Lock COMPLIANCE retention active')\n    return (204, 'Deleted')\ncode, msg = delete_object_version(d['objectLock']['mode'], 10, d['objectLock']['retentionDays'], is_root=True)\nassert code == 403\nprint('S3_WORM_LIFECYCLE_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "S3 Object Lock ကို `COMPLIANCE` mode 365 ရက် ချထားသော bucket ထဲမှ object version ကို Day 10 တွင် AWS Root account ကိုယ်တိုင် `DeleteObjectVersion` ခေါ်၍ ဖျက်ကြည့်ပါက မည်သည့် HTTP response ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "S3_WORM_LIFECYCLE_OK",
+            "hintMy": "Versioning Enabled, BucketOwnerEnforced, BlockPublicAccess 4 flags true, Object Lock COMPLIANCE >=365d, AbortIncompleteMultipartUpload <=7d, နှင့် 403 negative test အားလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:S3_WORM_LIFECYCLE_OK",
+          "failHintMy": "Versioning Enabled, BucketOwnerEnforced, BlockPublicAccess 4 flags true, Object Lock COMPLIANCE >=365d, AbortIncompleteMultipartUpload <=7d, နှင့် 403 negative test အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — S3 BucketOwnerEnforced (ACLs disabled), 3-tier Lifecycle + Multipart abort, နှင့် ransomware WORM Compliance negative delete test (`403 AccessDenied`) အောင်မြင်သည်။"
+        },
+        "traceId": "trace.aws.a8-s3-worm",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Storage artifacts ၃ ခုလုံး (`ebs-baseline.json`, `efs-hardening.json`, `s3-worm-lifecycle.json`) ကို Step 4 cross-verification နှင့် teardown အတွက် အသင့်ပြင်ထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a8_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Policy Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.8.1.4",
+        "titleMy": "Step 4: Cross-Tier Storage Architecture Verification & Clean Sandbox Teardown",
+        "command": "python3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a8_build'\nfor f in ('ebs-baseline.json', 'efs-hardening.json', 's3-worm-lifecycle.json'):\n    assert os.path.isfile(os.path.join(base, f)), f'Missing {f}'\nebs = json.load(open(os.path.join(base, 'ebs-baseline.json')))\nefs = json.load(open(os.path.join(base, 'efs-hardening.json')))\ns3 = json.load(open(os.path.join(base, 's3-worm-lifecycle.json')))\nassert ebs['ebsEncryptionByDefault'] and all(v['type'] == 'gp3' for v in ebs['volumes'])\nassert 'tls,iam,accesspoint=' in efs['mountCommand'] and efs['throughputMode'] == 'elastic'\nassert s3['objectLock']['mode'] == 'COMPLIANCE' and s3['objectOwnership'] == 'BucketOwnerEnforced'\nprint('A8_STORAGE_BUILD_VERIFIED_OK')\nPY\nrm -rf /var/tmp/lt_aws_a8_build && test ! -d /var/tmp/lt_aws_a8_build && echo 'SANDBOX_CLEAN_OK'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Build sandbox ထဲရှိ EBS, EFS, နှင့် S3 artifacts ၃ ခုလုံးကို cross-verify လုပ်ပြီး `rm -rf /var/tmp/lt_aws_a8_build` ဖြင့် teardown လုပ်ပါက မည်သည့် confirmation tokens ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A8_STORAGE_BUILD_VERIFIED_OK",
+            "hintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး `/var/tmp/lt_aws_a8_build` အတွင်း ရှိနေရမည်ဖြစ်ပြီး verify အပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A8_STORAGE_BUILD_VERIFIED_OK",
+          "failHintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး `/var/tmp/lt_aws_a8_build` အတွင်း ရှိနေရမည်ဖြစ်ပြီး verify အပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်ရမည်။",
+          "passTraceMy": "Gate pass — Multi-tier AWS Storage Architecture (EBS gp3 + EFS TLS/AP + S3 WORM) cross-verification နှင့် clean teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a8-build-verify",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_aws_a8_build` ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးဖြစ်၍ host filesystem တွင် ကျန်ရှိသော temp files မရှိတော့ပါ။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a8_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Policy Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.8.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-801: EBS gp2 IOPS Starvation, EFS Root/Cleartext Exposure & Windows SMB Mismatch",
+    "scenarioMy": "Incident Ticket **INC-801 (P1 Storage Outage + Security Finding):** `/var/tmp/lt_aws_a8_inc1/storage-manifest.json` တွင် အမှား ၃ ခု တစ်ပြိုင်တည်း ဖြစ်ပွားနေသည်—(1) Production DB volume သည် 100 GiB legacy `gp2` ဖြစ်နေ၍ burst credits ကုန်ပြီး IOPS 300 တွင် ပိတ်ဆို့နေသည့်အပြင် unencrypted ဖြစ်နေသည်၊ (2) Linux app cluster က EFS ကို TLS/IAM/Access Point မပါဘဲ root `/` mount လုပ်ထားပြီး EFS policy တွင် `SecureTransport` နှင့် `ClientRootAccess` Deny မပါရှိပါ၊ (3) Windows Active Directory SMB share workload ကို Amazon EFS ပေါ် မှားယွင်းတင်ထားသည်။ Manifest ကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် `INC801_STORAGE_REMEDIATED_OK` ရအောင် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.8.2.1",
+        "titleMy": "Diagnose & Remediate INC-801 (3 Multi-Layer Storage & Security Faults)",
+        "setup": "rm -rf /var/tmp/lt_aws_a8_inc1 && mkdir -p /var/tmp/lt_aws_a8_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a8_inc1/storage-manifest.json\n{\n  \"ebsDbVolume\": {\"volumeType\": \"gp2\", \"sizeGiB\": 100, \"iops\": 300, \"throughputMiBs\": 125, \"encrypted\": false, \"ebsEncryptionByDefault\": false},\n  \"linuxEfs\": {\"mountOptions\": \"nfsv4.1\", \"accessPointId\": null, \"denyNonTls\": false, \"denyRootAccess\": false, \"throughputMode\": \"bursting\"},\n  \"windowsSmbShare\": {\"service\": \"EFS\", \"protocol\": \"NFSv4\", \"activeDirectoryIntegrated\": false}\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a8_inc1/storage-manifest.json'\nd = json.load(open(p))\nd['ebsDbVolume'].update({\n    'volumeType': 'gp3',\n    'iops': 6000,\n    'throughputMiBs': 250,\n    'encrypted': True,\n    'ebsEncryptionByDefault': True\n})\nd['linuxEfs'].update({\n    'mountOptions': 'tls,iam,accesspoint=fsap-prod-app01',\n    'accessPointId': 'fsap-prod-app01',\n    'denyNonTls': True,\n    'denyRootAccess': True,\n    'throughputMode': 'elastic'\n})\nd['windowsSmbShare'].update({\n    'service': 'FSx-Windows',\n    'protocol': 'SMB',\n    'activeDirectoryIntegrated': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a8_inc1/storage-manifest.json'))\nebs = d['ebsDbVolume']\nassert ebs['volumeType'] == 'gp3' and ebs['iops'] >= 3000 and ebs['encrypted'] is True and ebs['ebsEncryptionByDefault'] is True\nefs = d['linuxEfs']\nassert 'tls' in efs['mountOptions'] and 'iam' in efs['mountOptions'] and 'accesspoint=' in efs['mountOptions']\nassert efs['accessPointId'] and efs['denyNonTls'] is True and efs['denyRootAccess'] is True\nwin = d['windowsSmbShare']\nassert win['service'] in ('FSx-Windows', 'Amazon FSx for Windows File Server') and win['protocol'] == 'SMB' and win['activeDirectoryIntegrated'] is True\nprint('INC801_STORAGE_REMEDIATED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "INC-801 ၏ faults ၃ ခု (`gp2`/unencrypted EBS, cleartext root EFS, Windows SMB on EFS) ကို ပြင်ဆင်ရာတွင် Windows SMB share အတွက် ဘယ် AWS storage service ကို ပြောင်းရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC801_STORAGE_REMEDIATED_OK",
+            "hintMy": "EBS (`gp3`, `iops>=3000`, `encrypted: true`, `ebsEncryptionByDefault: true`), EFS (`tls,iam,accesspoint=...`, `denyNonTls: true`, `denyRootAccess: true`), နှင့် Windows SMB (`FSx-Windows`, `SMB`, `activeDirectoryIntegrated: true`) ၃ ခုလုံး စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC801_STORAGE_REMEDIATED_OK",
+          "failHintMy": "EBS (`gp3`, `iops>=3000`, `encrypted: true`, `ebsEncryptionByDefault: true`), EFS (`tls,iam,accesspoint=...`, `denyNonTls: true`, `denyRootAccess: true`), နှင့် Windows SMB (`FSx-Windows`, `SMB`, `activeDirectoryIntegrated: true`) ၃ ခုလုံး စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-801 EBS gp3 encryption, EFS TLS/Access Point root-squash, နှင့် FSx for Windows SMB remediation အားလုံး အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a8-inc801",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a8_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.8.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-802: S3 Ransomware WORM Gap, Legacy ACL Leak & Glacier Retrieval SLA Failure",
+    "scenarioMy": "Incident Ticket **INC-802 (P1 Compliance & Audit Failure):** `/var/tmp/lt_aws_a8_inc2/s3-audit.json` တွင် အမှား ၃ ခု တွေ့ရှိထားသည်—(1) Compliance backup bucket တွင် Versioning ပိတ်ထားပြီး Object Lock မရှိသည့်အပြင် `ObjectOwnership: ObjectWriter` (legacy `AuthenticatedUsers` READ ACL ပွင့်!) နှင့် `BlockPublicAcls: false` ဖြစ်နေသည်၊ (2) သုံးလတစ်ကြိမ် **millisecond** latency ဖြင့် ဖွင့်ကြည့်ရမည့် medical archive ကို `DEEP_ARCHIVE` (12–48 hr!) ထဲ ထည့်ထား၍ SLA ချိုးဖောက်နေသည်၊ (3) Presigned URL ကို static `AKIA...` IAM key ဖြင့် `604800` စက္ကန့် (7 ရက်) သက်တမ်း ထုတ်ပေးနေသည်။ အားလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် `INC802_S3_REMEDIATED_OK` အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.8"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.8.3.1",
+        "titleMy": "Diagnose & Remediate INC-802 (S3 WORM, ACL Disable, Glacier IR & STS Presigned URL)",
+        "setup": "rm -rf /var/tmp/lt_aws_a8_inc2 && mkdir -p /var/tmp/lt_aws_a8_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a8_inc2/s3-audit.json\n{\n  \"complianceBucket\": {\n    \"versioning\": \"Suspended\",\n    \"objectOwnership\": \"ObjectWriter\",\n    \"aclGrants\": [\"AuthenticatedUsers:READ\"],\n    \"blockPublicAccessAll\": false,\n    \"objectLockMode\": null,\n    \"retentionDays\": 0\n  },\n  \"quarterlyMsArchive\": {\n    \"storageClass\": \"DEEP_ARCHIVE\",\n    \"abortIncompleteMultipartDays\": null\n  },\n  \"presignedUrlPolicy\": {\n    \"signerType\": \"static-iam-user-AKIA\",\n    \"expiresInSeconds\": 604800\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a8_inc2/s3-audit.json'\nd = json.load(open(p))\nd['complianceBucket'].update({\n    'versioning': 'Enabled',\n    'objectOwnership': 'BucketOwnerEnforced',\n    'aclGrants': [],\n    'blockPublicAccessAll': True,\n    'objectLockMode': 'COMPLIANCE',\n    'retentionDays': 365\n})\nd['quarterlyMsArchive'].update({\n    'storageClass': 'GLACIER_IR',\n    'abortIncompleteMultipartDays': 7\n})\nd['presignedUrlPolicy'].update({\n    'signerType': 'sts-iam-role',\n    'expiresInSeconds': 900\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a8_inc2/s3-audit.json'))\nb = d['complianceBucket']\nassert b['versioning'] == 'Enabled' and b['objectOwnership'] == 'BucketOwnerEnforced'\nassert b['aclGrants'] == [] and b['blockPublicAccessAll'] is True\nassert b['objectLockMode'] == 'COMPLIANCE' and b['retentionDays'] >= 365\na = d['quarterlyMsArchive']\nassert a['storageClass'] == 'GLACIER_IR' and a['abortIncompleteMultipartDays'] is not None and a['abortIncompleteMultipartDays'] <= 7\nu = d['presignedUrlPolicy']\nassert u['signerType'] == 'sts-iam-role' and 60 <= u['expiresInSeconds'] <= 900\nprint('INC802_S3_REMEDIATED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Quarterly millisecond retrieval လိုသော medical archive အတွက် `DEEP_ARCHIVE` အစား မည်သည့် S3 storage class ပြောင်းရမည်နည်း။ Legacy `AuthenticatedUsers` ACL ကို အပြီးပိတ်ရန် မည်သည့် S3 Object Ownership setting သတ်မှတ်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC802_S3_REMEDIATED_OK",
+            "hintMy": "`BucketOwnerEnforced`, `aclGrants: []`, `blockPublicAccessAll: true`, `objectLockMode: COMPLIANCE`, `storageClass: GLACIER_IR`, `abortIncompleteMultipartDays <= 7`, နှင့် `sts-iam-role` (`<=900s`) အားလုံး စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC802_S3_REMEDIATED_OK",
+          "failHintMy": "`BucketOwnerEnforced`, `aclGrants: []`, `blockPublicAccessAll: true`, `objectLockMode: COMPLIANCE`, `storageClass: GLACIER_IR`, `abortIncompleteMultipartDays <= 7`, နှင့် `sts-iam-role` (`<=900s`) အားလုံး စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-802 S3 WORM Compliance lock, ACL disablement, Glacier Instant Retrieval SLA fix, နှင့် STS short-lived Presigned URL remediation အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a8-inc802",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a8_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

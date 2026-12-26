@@ -1,37 +1,141 @@
 [
   {
-    "id": "LA.6",
-    "titleMy": "SQS Dead-Letter Queue Resilience & CloudTrail / FinOps Tagging Governance Lab",
+    "id": "LA.6.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 (Guided Build): Resilient SQS + DLQ, SNS Fan-Out, KMS/TLS Hardening & CloudFormation Change Set Guard",
+    "scenarioMy": "E-commerce Orders microservice သည် flash-sale traffic spike ချိန်တွင် synchronous Billing API timeout ကြောင့် orders များ ပျောက်ဆုံးနေသည်။ Isolated offline LocalStack/JSON sandbox (`/var/tmp/lt_aws_a6_build`) ထဲတွင် (1) SQS Standard + DLQ RedrivePolicy + Long Polling, (2) SNS → SQS Fan-Out + EventBridge routing, (3) SSE-KMS + TLS-only + scoped `aws:SourceArn` security hardening, နှင့် (4) CloudFormation Change Set destructive-Replacement gate နှင့် teardown တို့ကို အဆင့် ၄ ဆင့်ဖြင့် ချိတ်ဆက်တည်ဆောက်ပါ။",
     "sectionRefs": [
-      "A.6",
-      "A.10"
+      "A.6"
     ],
     "tier": "A",
     "requires": [],
-    "simulatedFallback": false,
+    "simulatedFallback": true,
     "steps": [
       {
-        "id": "LA.6.1",
-        "titleMy": "SQS RedrivePolicy (`maxReceiveCount: 3` → DLQ), Multi-Region CloudTrail validation, နှင့် mandatory FinOps tags (`Env`/`Team`/`Service`/`CostCenter`) compliance ကို စစ်ဆေးပါ",
-        "setup": "rm -rf /var/tmp/lt_aws_6 && mkdir -p /var/tmp/lt_aws_6 && printf '{\"tags\":{\"Env\":\"prod\"},\"multi_region_trail\":false,\"log_validation\":false,\"max_receive_count\":0}\\n' > /var/tmp/lt_aws_6/gov.json",
-        "command": "python3 - <<'PY'\nimport json\ng = json.load(open('/var/tmp/lt_aws_6/gov.json'))\ng['tags'].update({'Team': 'platform', 'Service': 'orders', 'CostCenter': 'CC-401'})\ng.update({'multi_region_trail': True, 'log_validation': True, 'max_receive_count': 3, 'dlq_arn': 'arn:aws:sqs:ap-southeast-1:123456789012:orders-dlq'})\nreq = {'Env', 'Team', 'Service', 'CostCenter'}\nassert req.issubset(g['tags'].keys())\nassert g['multi_region_trail'] and g['log_validation'] and g['max_receive_count'] == 3\nprint('AWS_SQS_DLQ_FINOPS_GOV_OK')\nPY",
+        "id": "LA.6.1.1",
+        "titleMy": "Step 1: SQS Dead-Letter Queue (`orders-dlq`) နှင့် primary queue (`orders-prod`) ကို RedrivePolicy (`maxReceiveCount: 3`), 20s Long Polling, 60s VisibilityTimeout ဖြင့် တည်ဆောက်ပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a6_build && mkdir -p /var/tmp/lt_aws_a6_build",
+        "command": "python3 - <<'PY'\nimport json, pathlib\nbase = pathlib.Path('/var/tmp/lt_aws_a6_build')\ndlq = {\n    'QueueName': 'orders-dlq',\n    'QueueArn': 'arn:aws:sqs:ap-southeast-1:123456789012:orders-dlq',\n    'Attributes': {'MessageRetentionPeriod': '1209600'}\n}\nprimary = {\n    'QueueName': 'orders-prod',\n    'QueueArn': 'arn:aws:sqs:ap-southeast-1:123456789012:orders-prod',\n    'Attributes': {\n        'VisibilityTimeout': '60',\n        'ReceiveMessageWaitTimeSeconds': '20',\n        'MessageRetentionPeriod': '345600',\n        'RedrivePolicy': json.dumps({\n            'deadLetterTargetArn': dlq['QueueArn'],\n            'maxReceiveCount': 3\n        })\n    }\n}\n(base / 'orders-dlq.json').write_text(json.dumps(dlq, indent=2) + '\\n')\n(base / 'orders-prod.json').write_text(json.dumps(primary, indent=2) + '\\n')\nrp = json.loads(primary['Attributes']['RedrivePolicy'])\nassert primary['Attributes']['ReceiveMessageWaitTimeSeconds'] == '20'\nassert int(primary['Attributes']['VisibilityTimeout']) == 60\nassert rp['deadLetterTargetArn'] == dlq['QueueArn'] and rp['maxReceiveCount'] == 3\nprint('STEP1_SQS_DLQ_CREATED')\nPY",
         "runAs": "user",
         "risk": "modifies-files",
         "needsNetwork": false,
-        "predictPromptMy": "Mandatory FinOps tags ၄ ခု၊ Multi-Region CloudTrail + log validation, နှင့် SQS DLQ `maxReceiveCount=3` စစ်ဆေးပြီး `AWS_SQS_DLQ_FINOPS_GOV_OK` ထွက်မည်လား။",
+        "stateCarryOverMy": "`orders-dlq.json` နှင့် `orders-prod.json` queue definitions များကို `/var/tmp/lt_aws_a6_build/` တွင် သိမ်းထားပြီး Step 2 ၏ SNS Fan-Out ချိတ်ဆက်မှုအတွက် ဆက်လက်အသုံးပြုမည်။",
+        "predictPromptMy": "`orders-prod` queue တွင် 20s Long Polling, 60s VisibilityTimeout, နှင့် `maxReceiveCount: 3` → `orders-dlq` RedrivePolicy မှန်ကန်စွာ ဖန်တီးပြီး `STEP1_SQS_DLQ_CREATED` ထွက်မည်လား။",
         "expect": [
           {
             "kind": "contains",
-            "value": "AWS_SQS_DLQ_FINOPS_GOV_OK",
-            "hintMy": "DLQ redrive policy, CloudTrail နှင့် mandatory FinOps tags အားလုံး ပါဝင်ရမည်။"
+            "value": "STEP1_SQS_DLQ_CREATED",
+            "hintMy": "`ReceiveMessageWaitTimeSeconds` ကို 20, `VisibilityTimeout` ကို 60, နှင့် `RedrivePolicy` တွင် `orders-dlq` ARN + `maxReceiveCount: 3` သတ်မှတ်ပါ။"
           }
         ],
         "gate": {
-          "validator": "contains:AWS_SQS_DLQ_FINOPS_GOV_OK",
-          "failHintMy": "DLQ redrive policy, CloudTrail နှင့် mandatory FinOps tags အားလုံး ပါဝင်ရမည်။",
-          "passTraceMy": "Gate pass — IAM JSON policy ကို valid JSON syntax ဖြစ်ကြောင်းနှင့် `Action: \"*\"` / `Resource: \"*\"` wildcard violations မပါကြောင်း စစ်ဆေးသည်။"
+          "validator": "contains:STEP1_SQS_DLQ_CREATED",
+          "failHintMy": "`orders-prod.json` ထဲတွင် Long Polling (20s), VisibilityTimeout (60s), နှင့် DLQ RedrivePolicy အပြည့်အစုံ ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — SQS Standard queue နှင့် Dead-Letter Queue (`maxReceiveCount: 3`) decoupling state ကို `/var/tmp/lt_aws_a6_build/` တွင် တည်ဆောက်ပြီးဖြစ်သည်။"
         },
-        "traceId": "trace.aws.iam-validate",
+        "traceId": "trace.aws.a6.sqs-dlq-build",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9/10 (offline LocalStack/JSON resilience sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.6.1.2",
+        "titleMy": "Step 2: SNS → SQS Fan-Out (`RawMessageDelivery` + `FilterPolicy`) နှင့် EventBridge content-based rule တည်ဆောက်ပြီး event routing စမ်းသပ်ပါ",
+        "command": "python3 - <<'PY'\nimport json, pathlib\nbase = pathlib.Path('/var/tmp/lt_aws_a6_build')\norders_q = json.loads((base / 'orders-prod.json').read_text())\ntopic = {\n    'TopicArn': 'arn:aws:sns:ap-southeast-1:123456789012:orders-events',\n    'Subscriptions': [\n        {\n            'Protocol': 'sqs',\n            'Endpoint': orders_q['QueueArn'],\n            'Attributes': {\n                'RawMessageDelivery': 'true',\n                'FilterPolicy': {'eventType': ['order.created']}\n            }\n        },\n        {\n            'Protocol': 'sqs',\n            'Endpoint': 'arn:aws:sqs:ap-southeast-1:123456789012:audit-analytics',\n            'Attributes': {\n                'RawMessageDelivery': 'true',\n                'FilterPolicy': {'eventType': ['order.created', 'order.cancelled']}\n            }\n        }\n    ]\n}\neb_rule = {\n    'Name': 'orders-dlq-route',\n    'EventBusName': 'default',\n    'State': 'ENABLED',\n    'EventPattern': {'source': ['app.orders'], 'detail-type': ['OrderFailed'], 'detail': {'severity': ['HIGH', 'CRITICAL']}},\n    'Targets': [{'Id': 'pager-sns', 'Arn': 'arn:aws:sns:ap-southeast-1:123456789012:ops-alerts'}]\n}\n(base / 'sns-fanout.json').write_text(json.dumps(topic, indent=2) + '\\n')\n(base / 'eventbridge-rule.json').write_text(json.dumps(eb_rule, indent=2) + '\\n')\n# Simulate routing two events\nev1 = {'eventType': 'order.created'}\nev2 = {'eventType': 'order.cancelled'}\nfan1 = [s['Endpoint'].split(':')[-1] for s in topic['Subscriptions'] if ev1['eventType'] in s['Attributes']['FilterPolicy']['eventType']]\nfan2 = [s['Endpoint'].split(':')[-1] for s in topic['Subscriptions'] if ev2['eventType'] in s['Attributes']['FilterPolicy']['eventType']]\nassert fan1 == ['orders-prod', 'audit-analytics'] and fan2 == ['audit-analytics']\neb_event = {'source': 'app.orders', 'detail-type': 'OrderFailed', 'detail': {'severity': 'CRITICAL'}}\npat = eb_rule['EventPattern']\nmatched = (eb_event['source'] in pat['source'] and eb_event['detail-type'] in pat['detail-type'] and eb_event['detail']['severity'] in pat['detail']['severity'])\nassert matched\nprint('STEP2_FANOUT_AND_EVENTBRIDGE_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "stateCarryOverMy": "Step 1 မှ `orders-prod.json` ARN ကို ဆွဲယူချိတ်ဆက်ထားသော `sns-fanout.json` နှင့် `eventbridge-rule.json` တို့ကို Step 3 security hardening အတွက် ဆက်လက်ထားရှိမည်။",
+        "predictPromptMy": "`order.created` event သည် queue ၂ ခုလုံးဆီ fan-out ရောက်ပြီး `order.cancelled` သည် `audit-analytics` ဆီသာ ရောက်ကာ EventBridge rule က `OrderFailed` (CRITICAL) ကို ဖမ်းမိ၍ `STEP2_FANOUT_AND_EVENTBRIDGE_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP2_FANOUT_AND_EVENTBRIDGE_OK",
+            "hintMy": "Step 1 ပြီးမြောက်ပြီး `/var/tmp/lt_aws_a6_build/orders-prod.json` ရှိနေရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP2_FANOUT_AND_EVENTBRIDGE_OK",
+          "failHintMy": "SNS FilterPolicy routing နှင့် EventBridge pattern matching နှစ်ခုလုံး pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — SNS → SQS filtered fan-out (independent queues) နှင့် EventBridge content-based routing အလုပ်လုပ်ကြောင်း အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a6.sns-eb-fanout",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9/10 (offline LocalStack/JSON resilience sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.6.1.3",
+        "titleMy": "Step 3 (Security Hardening): `orders-prod` တွင် SSE-KMS CMK ဖွင့်ပြီး `aws:SourceArn` scoping + `aws:SecureTransport: false` Explicit Deny policy ကို negative test ဖြင့် အတည်ပြုပါ",
+        "command": "python3 - <<'PY'\nimport json, pathlib\nbase = pathlib.Path('/var/tmp/lt_aws_a6_build')\nq = json.loads((base / 'orders-prod.json').read_text())\ntopic = json.loads((base / 'sns-fanout.json').read_text())\nq['Attributes']['KmsMasterKeyId'] = 'alias/orders-sqs-cmk'\n(base / 'orders-prod.json').write_text(json.dumps(q, indent=2) + '\\n')\npolicy = {\n    'Version': '2012-10-17',\n    'Statement': [\n        {\n            'Sid': 'AllowScopedSnsPublish',\n            'Effect': 'Allow',\n            'Principal': {'Service': 'sns.amazonaws.com'},\n            'Action': 'sqs:SendMessage',\n            'Resource': q['QueueArn'],\n            'Condition': {'ArnEquals': {'aws:SourceArn': topic['TopicArn']}}\n        },\n        {\n            'Sid': 'DenyInsecureTransport',\n            'Effect': 'Deny',\n            'Principal': '*',\n            'Action': 'sqs:*',\n            'Resource': q['QueueArn'],\n            'Condition': {'Bool': {'aws:SecureTransport': 'false'}}\n        }\n    ]\n}\n(base / 'orders-prod-policy.json').write_text(json.dumps(policy, indent=2) + '\\n')\ndef eval_req(principal, source_arn, secure_transport):\n    for s in policy['Statement']:\n        if s['Effect'] == 'Deny' and s['Condition'].get('Bool', {}).get('aws:SecureTransport') == 'false' and not secure_transport:\n            return 'DENY_TLS'\n    for s in policy['Statement']:\n        if s['Effect'] == 'Allow' and s['Principal'].get('Service') == principal and s['Condition'].get('ArnEquals', {}).get('aws:SourceArn') == source_arn:\n            return 'ALLOW'\n    return 'IMPLICIT_DENY'\nassert eval_req('sns.amazonaws.com', topic['TopicArn'], True) == 'ALLOW'\nassert eval_req('sns.amazonaws.com', topic['TopicArn'], False) == 'DENY_TLS'\nassert eval_req('sns.amazonaws.com', 'arn:aws:sns:ap-southeast-1:999999999999:rogue-topic', True) == 'IMPLICIT_DENY'\nprint('STEP3_SQS_KMS_TLS_HARDENED')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "stateCarryOverMy": "SSE-KMS CMK ဖွင့်ထားသော `orders-prod.json` နှင့် TLS-only/SourceArn hardened `orders-prod-policy.json` တို့ကို Step 4 Change Set verification နှင့် teardown သို့ ဆက်လက်ပေးပို့မည်။",
+        "predictPromptMy": "HTTPS + legitimate SNS topic သည် `ALLOW` ဖြစ်ပြီး plaintext HTTP (`SecureTransport=false`) သည် `DENY_TLS`၊ unauthorized rogue topic သည် `IMPLICIT_DENY` ဖြစ်၍ `STEP3_SQS_KMS_TLS_HARDENED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP3_SQS_KMS_TLS_HARDENED",
+            "hintMy": "SSE-KMS key သတ်မှတ်ပြီး `aws:SourceArn` condition နှင့် `aws:SecureTransport: false` Explicit Deny နှစ်ခုလုံး ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP3_SQS_KMS_TLS_HARDENED",
+          "failHintMy": "Negative tests (plaintext HTTP deny နှင့် rogue SourceArn deny) အားလုံး pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — SQS queue တွင် SSE-KMS encryption, TLS-only Explicit Deny နှင့် scoped `aws:SourceArn` policy များ အမှန်တကယ် block လုပ်နိုင်ကြောင်း negative test ဖြင့် သက်သေပြပြီး။"
+        },
+        "traceId": "trace.aws.a6.sqs-security-hardening",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [],
+        "capturedOn": "Simulated — Rocky Linux 9/10 (offline LocalStack/JSON resilience sandbox)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.6.1.4",
+        "titleMy": "Step 4: CloudFormation Change Set ဖြင့် destructive `Replacement: True` (RDS DB recreation) ကို ကြိုတင်ဖမ်းဆီးကာကွယ်ပြီး sandbox ကို clean teardown လုပ်ပါ",
+        "command": "python3 - <<'PY'\nimport json, pathlib, shutil\nbase = pathlib.Path('/var/tmp/lt_aws_a6_build')\nassert (base / 'orders-prod-policy.json').exists()\nchangeset = {\n    'ChangeSetName': 'cs-resilience-check',\n    'Status': 'CREATE_COMPLETE',\n    'Changes': [\n        {'ResourceChange': {'LogicalResourceId': 'OrdersQueue', 'ResourceType': 'AWS::SQS::Queue', 'Action': 'Modify', 'Replacement': 'False'}},\n        {'ResourceChange': {'LogicalResourceId': 'OrdersRDS', 'ResourceType': 'AWS::RDS::DBInstance', 'Action': 'Modify', 'Replacement': 'True', 'DeletionPolicy': 'Delete'}}\n    ]\n}\n(base / 'changeset.json').write_text(json.dumps(changeset, indent=2) + '\\n')\nblockers = [\n    c['ResourceChange']['LogicalResourceId']\n    for c in changeset['Changes']\n    if c['ResourceChange']['Replacement'] == 'True' and c['ResourceChange'].get('DeletionPolicy') != 'Retain'\n]\nassert blockers == ['OrdersRDS']\nshutil.rmtree(base)\nassert not base.exists()\nprint('STEP4_CHANGESET_GUARD_AND_TEARDOWN_OK')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "stateCarryOverMy": "Final build step — destructive RDS Replacement ကို CI guard က ကြိုဖမ်းပြီး `/var/tmp/lt_aws_a6_build` sandbox ကို သန့်ရှင်းစွာ teardown ပြုလုပ်ပြီးဖြစ်သည်။",
+        "predictPromptMy": "CloudFormation Change Set guard က `OrdersRDS` (`Replacement: True`, `DeletionPolicy: Delete`) ကို blocker အဖြစ် ဖမ်းမိပြီး `/var/tmp/lt_aws_a6_build` ကို ဖျက်သိမ်း၍ `STEP4_CHANGESET_GUARD_AND_TEARDOWN_OK` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "STEP4_CHANGESET_GUARD_AND_TEARDOWN_OK",
+            "hintMy": "Change Set ထဲရှိ `Replacement: True` stateful resource ကို စစ်ထုတ်ပြီး sandbox directory ကို clean teardown လုပ်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:STEP4_CHANGESET_GUARD_AND_TEARDOWN_OK",
+          "failHintMy": "`OrdersRDS` replacement blocker ကို ဖမ်းမိပြီး `/var/tmp/lt_aws_a6_build` ကို ရှင်းလင်းရမည်။",
+          "passTraceMy": "Gate pass — CloudFormation Change Set review gate ဖြင့် data-loss Replacement ကို ကြိုတားဆီးနိုင်ပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်ပြီး။"
+        },
+        "traceId": "trace.aws.a6.cfn-changeset-guard",
         "animation": {
           "scene": "AwsVpcIam2D",
           "phases": [
@@ -41,9 +145,111 @@
           ]
         },
         "cleanup": [
-          "rm -rf /var/tmp/lt_aws_6"
+          "rm -rf /var/tmp/lt_aws_a6_build"
         ],
-        "capturedOn": "Rocky Linux 9/10 (offline SQS/FinOps governance audit)",
+        "capturedOn": "Simulated — Rocky Linux 9/10 (offline LocalStack/JSON resilience sandbox)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.6.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident #1): Poison-Pill Queue Storm, Short-Polling Cost Spike & Wildcard SQS Policy",
+    "scenarioMy": "INC-2026-601 (P1 Incident): Checkout worker သည် corrupted order message တစ်ခုကြောင့် infinite retry loop ဖြစ်နေပြီး duplicate billing (worker runtime 40s > VisibilityTimeout 5s) နှင့် empty-receive SQS API cost spike ဖြစ်ပွားနေသည်။ Security scan ကလည်း `orders-prod` queue တွင် KMS encryption မရှိဘဲ wildcard `Principal: \"*\"` + plaintext HTTP ခွင့်ပြုထားကြောင်း alert ပို့ထားသည်။ `/var/tmp/lt_aws_a6_inc1/queue-config.json` နှင့် `queue-policy.json` ထဲရှိ fault များအားလုံးကို ပြင်ဆင်ပြီး read-only `verifyCommand` ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": [
+      "A.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.6.2.1",
+        "titleMy": "Faulty `queue-config.json` (DLQ/Long Polling/VisibilityTimeout/KMS) နှင့် `queue-policy.json` (SourceArn scoping + TLS-only Deny) တို့ကို ပြန်လည်ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a6_inc1 && mkdir -p /var/tmp/lt_aws_a6_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a6_inc1/queue-config.json\n{\n  \"QueueName\": \"orders-prod\",\n  \"QueueArn\": \"arn:aws:sqs:ap-southeast-1:123456789012:orders-prod\",\n  \"Attributes\": {\n    \"VisibilityTimeout\": \"5\",\n    \"ReceiveMessageWaitTimeSeconds\": \"0\",\n    \"KmsMasterKeyId\": \"\",\n    \"RedrivePolicy\": \"\"\n  }\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a6_inc1/queue-policy.json\n{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [\n    {\n      \"Sid\": \"InsecureWildcardAllow\",\n      \"Effect\": \"Allow\",\n      \"Principal\": \"*\",\n      \"Action\": \"sqs:SendMessage\",\n      \"Resource\": \"arn:aws:sqs:ap-southeast-1:123456789012:orders-prod\"\n    }\n  ]\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json, pathlib\nbase = pathlib.Path('/var/tmp/lt_aws_a6_inc1')\nq = json.loads((base / 'queue-config.json').read_text())\nq['Attributes'].update({\n    'VisibilityTimeout': '90',\n    'ReceiveMessageWaitTimeSeconds': '20',\n    'KmsMasterKeyId': 'alias/orders-sqs-cmk',\n    'RedrivePolicy': json.dumps({\n        'deadLetterTargetArn': 'arn:aws:sqs:ap-southeast-1:123456789012:orders-dlq',\n        'maxReceiveCount': 3\n    })\n})\n(base / 'queue-config.json').write_text(json.dumps(q, indent=2) + '\\n')\npol = {\n    'Version': '2012-10-17',\n    'Statement': [\n        {\n            'Sid': 'AllowOrdersTopicOnly',\n            'Effect': 'Allow',\n            'Principal': {'Service': 'sns.amazonaws.com'},\n            'Action': 'sqs:SendMessage',\n            'Resource': q['QueueArn'],\n            'Condition': {'ArnEquals': {'aws:SourceArn': 'arn:aws:sns:ap-southeast-1:123456789012:orders-events'}}\n        },\n        {\n            'Sid': 'DenyPlaintextTransport',\n            'Effect': 'Deny',\n            'Principal': '*',\n            'Action': 'sqs:*',\n            'Resource': q['QueueArn'],\n            'Condition': {'Bool': {'aws:SecureTransport': 'false'}}\n        }\n    ]\n}\n(base / 'queue-policy.json').write_text(json.dumps(pol, indent=2) + '\\n')\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json, pathlib\nbase = pathlib.Path('/var/tmp/lt_aws_a6_inc1')\nq = json.loads((base / 'queue-config.json').read_text())['Attributes']\npol = json.loads((base / 'queue-policy.json').read_text())['Statement']\nassert int(q['VisibilityTimeout']) >= 60, 'VisibilityTimeout too short for 40s worker'\nassert int(q['ReceiveMessageWaitTimeSeconds']) == 20, 'Enable 20s long polling'\nassert q.get('KmsMasterKeyId'), 'Missing SSE-KMS CMK'\nrp = json.loads(q['RedrivePolicy'])\nassert 'dlq' in rp.get('deadLetterTargetArn', '') and 1 <= int(rp.get('maxReceiveCount', 0)) <= 5, 'Invalid RedrivePolicy'\nhas_wildcard = any(s.get('Effect') == 'Allow' and s.get('Principal') == '*' and 'Condition' not in s for s in pol)\nhas_scoped_allow = any(s.get('Effect') == 'Allow' and s.get('Condition', {}).get('ArnEquals', {}).get('aws:SourceArn') for s in pol)\nhas_tls_deny = any(s.get('Effect') == 'Deny' and s.get('Condition', {}).get('Bool', {}).get('aws:SecureTransport') == 'false' for s in pol)\nassert not has_wildcard and has_scoped_allow and has_tls_deny, 'Insecure SQS resource policy'\nprint('INCIDENT_SQS_RESILIENCE_FIXED')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Fault ၅ ခုလုံး (VisibilityTimeout, Long Polling 20s, DLQ RedrivePolicy, KMS CMK, scoped SourceArn + TLS-only Deny) ကို ပြင်ဆင်ပြီး `verifyCommand` ခေါ်ပါက `INCIDENT_SQS_RESILIENCE_FIXED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_SQS_RESILIENCE_FIXED",
+            "hintMy": "`VisibilityTimeout >= 60`, `ReceiveMessageWaitTimeSeconds == 20`, `KmsMasterKeyId`, DLQ `RedrivePolicy` (`maxReceiveCount` 1–5), နှင့် `queue-policy.json` တွင် wildcard Allow ဖယ်၍ `aws:SourceArn` + `aws:SecureTransport: false` Deny ထည့်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_SQS_RESILIENCE_FIXED",
+          "failHintMy": "`queue-config.json` နှင့် `queue-policy.json` ထဲရှိ resilience နှင့် security fault အားလုံးကို ပြင်ဆင်ရမည်။",
+          "passTraceMy": "Gate pass — Poison-pill DLQ isolation, 20s long polling, safe VisibilityTimeout, KMS encryption နှင့် TLS-only scoped SQS policy အားလုံး end-state စစ်ဆေးပြီး။"
+        },
+        "traceId": "trace.aws.a6.inc-poison-pill-fix",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a6_inc1"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9/10 (offline LocalStack/JSON resilience sandbox)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.6.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident #2): Stateless Session Loss, Unthrottled API Gateway & Coupled Beanstalk RDS",
+    "scenarioMy": "INC-2026-602 (P1 Architecture Incident): Auto Scaling scale-in လုပ်တိုင်း users များ log out ဖြစ်နေပြီး (ALB sticky local memory), public API Gateway တွင် authentication နှင့် throttling မပါ၍ Lambda concurrency exhausted ဖြစ်နေသည်။ ထို့အပြင် Elastic Beanstalk config သည် `all_at_once` + coupled internal RDS ဖြစ်နေ၍ Blue/Green deploy တွင် database ပျက်စီးမည့်အန္တရာယ် ရှိနေသည်။ `/var/tmp/lt_aws_a6_inc2/architecture-spec.json` ကို resilient architecture သို့ ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": [
+      "A.6"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.6.3.1",
+        "titleMy": "`architecture-spec.json` ရှိ Sticky Session, Unauthenticated/Unthrottled API Gateway, နှင့် Coupled Beanstalk RDS fault ၃ ခုကို ပြင်ဆင်ပါ",
+        "setup": "rm -rf /var/tmp/lt_aws_a6_inc2 && mkdir -p /var/tmp/lt_aws_a6_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a6_inc2/architecture-spec.json\n{\n  \"session_store\": \"alb_sticky_local_memory\",\n  \"alb_stickiness_enabled\": true,\n  \"api_gateway\": {\n    \"authorizer\": \"NONE\",\n    \"throttling_rate_limit\": 0,\n    \"throttling_burst_limit\": 0\n  },\n  \"beanstalk_deploy\": {\n    \"strategy\": \"all_at_once\",\n    \"rds_lifecycle\": \"coupled_inside_eb_env\"\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json, pathlib\np = pathlib.Path('/var/tmp/lt_aws_a6_inc2/architecture-spec.json')\nspec = json.loads(p.read_text())\nspec['session_store'] = 'elasticache_valkey_multiaz'\nspec['alb_stickiness_enabled'] = False\nspec['api_gateway'] = {\n    'authorizer': 'cognito_user_pool',\n    'throttling_rate_limit': 500,\n    'throttling_burst_limit': 1000\n}\nspec['beanstalk_deploy'] = {\n    'strategy': 'blue_green',\n    'rds_lifecycle': 'external_rds_multiaz'\n}\np.write_text(json.dumps(spec, indent=2) + '\\n')\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json, pathlib\nspec = json.loads(pathlib.Path('/var/tmp/lt_aws_a6_inc2/architecture-spec.json').read_text())\nassert spec['session_store'] in {'elasticache_valkey_multiaz', 'elasticache_redis_multiaz', 'dynamodb'}, 'Use distributed session store'\nassert spec['alb_stickiness_enabled'] is False, 'Disable ALB sticky sessions'\napi = spec['api_gateway']\nassert api['authorizer'] in {'cognito_user_pool', 'iam', 'lambda_authorizer'}, 'Enable API Gateway authorizer'\nassert api['throttling_rate_limit'] > 0 and api['throttling_burst_limit'] > 0, 'Enable API throttling'\neb = spec['beanstalk_deploy']\nassert eb['strategy'] in {'blue_green', 'immutable', 'traffic_splitting'}, 'Use zero-downtime Beanstalk deploy policy'\nassert eb['rds_lifecycle'] == 'external_rds_multiaz', 'Decouple RDS outside Elastic Beanstalk env'\nprint('INCIDENT_ARCH_HARDENING_FIXED')\nPY",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Distributed session store, API Gateway authorizer + throttling, နှင့် external RDS + zero-downtime Beanstalk strategy ၃ ချက်လုံး ပြင်ဆင်ပြီး `verifyCommand` ခေါ်ပါက `INCIDENT_ARCH_HARDENING_FIXED` ထွက်မည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INCIDENT_ARCH_HARDENING_FIXED",
+            "hintMy": "`session_store` ကို ElastiCache Multi-AZ/DynamoDB သို့ပြောင်းပြီး `alb_stickiness_enabled: false`, API Gateway authorizer + throttling > 0, နှင့် `external_rds_multiaz` + `blue_green`/`immutable` သတ်မှတ်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INCIDENT_ARCH_HARDENING_FIXED",
+          "failHintMy": "Stateless session, API Gateway auth/throttling နှင့် external RDS Blue/Green စစ်ဆေးချက် ၃ ခုလုံး pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Stateless distributed session, hardened API Gateway front door, နှင့် data-safe external RDS Blue/Green deployment architecture အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a6.inc-stateless-api-fix",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a6_inc2"
+        ],
+        "capturedOn": "Simulated — Rocky Linux 9/10 (offline LocalStack/JSON resilience sandbox)",
         "beyondBook": false
       }
     ]

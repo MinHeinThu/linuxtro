@@ -1,1 +1,268 @@
-[]
+[
+  {
+    "id": "LA.7.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 (Guided Build): Multi-AZ ALB/ASG, DR Quota Parity, Route 53 Failover နှင့် Immutable Backup Vault Lock တည်ဆောက်ခြင်း",
+    "scenarioMy": "Production E-commerce Checkout workload အတွက် Multi-AZ ALB + ASG + Per-AZ NAT topology ကို တည်ဆောက်ကာ composite availability တွက်ချက်ခြင်း၊ Warm Standby DR + Cross-Region Service Quota parity စစ်ဆေးခြင်း၊ Route 53 Alias Failover simulation စမ်းသပ်ခြင်းနှင့် Ransomware ကာကွယ်သော AWS Backup Vault Lock (Compliance Mode) + DNS Firewall hardening ကို အဆင့်ဆင့် တည်ဆောက်အတည်ပြုရမည်။",
+    "sectionRefs": [
+      "7.1",
+      "7.2",
+      "7.3",
+      "7.4",
+      "7.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.7.1.1",
+        "titleMy": "Step 1: Multi-AZ ALB/ASG + Per-AZ NAT Topology တည်ဆောက်ပြီး Composite Availability စစ်ဆေးခြင်း",
+        "setup": "rm -rf /var/tmp/lt_aws_a7_build && mkdir -p /var/tmp/lt_aws_a7_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a7_build/alb-asg-topology.json\n{\n  \"region\": \"ap-southeast-1\",\n  \"alb\": {\n    \"name\": \"checkout-prod-alb\",\n    \"scheme\": \"internet-facing\",\n    \"subnets_azs\": [\"ap-southeast-1a\", \"ap-southeast-1b\", \"ap-southeast-1c\"],\n    \"cross_zone_load_balancing\": true\n  },\n  \"asg\": {\n    \"name\": \"checkout-prod-asg\",\n    \"availability_zones\": [\"ap-southeast-1a\", \"ap-southeast-1b\", \"ap-southeast-1c\"],\n    \"min_size\": 3,\n    \"desired_capacity\": 3,\n    \"max_size\": 9,\n    \"health_check_type\": \"ELB\",\n    \"health_check_grace_period\": 180,\n    \"launch_template_immutable_ami\": \"ami-0a7b8c9d0e1f23456\"\n  },\n  \"nat_gateways\": {\n    \"ap-southeast-1a\": \"nat-0111aaaa\",\n    \"ap-southeast-1b\": \"nat-0222bbbb\",\n    \"ap-southeast-1c\": \"nat-0333cccc\"\n  },\n  \"database\": {\n    \"engine\": \"aurora-postgresql\",\n    \"multi_az\": true,\n    \"storage_copies\": 6,\n    \"storage_azs\": 3\n  }\n}\nEOF\npython3 -c '\nimport json\ncfg = json.load(open(\"/var/tmp/lt_aws_a7_build/alb-asg-topology.json\"))\nassert len(cfg[\"asg\"][\"availability_zones\"]) >= 3\nassert cfg[\"asg\"][\"health_check_type\"] == \"ELB\"\nassert set(cfg[\"asg\"][\"availability_zones\"]).issubset(cfg[\"nat_gateways\"].keys())\nassert cfg[\"database\"][\"multi_az\"] is True\na_single = 0.90 * 0.95\na_parallel_web = 1 - (1 - 0.90) ** len(cfg[\"asg\"][\"availability_zones\"])\na_parallel_db = 1 - (1 - 0.95) ** 2\na_total = a_parallel_web * a_parallel_db\nprint(f\"Single-AZ Series Availability: {a_single*100:.2f}%\")\nprint(f\"Multi-AZ Parallel Availability: {a_total*100:.2f}%\")\nassert a_total >= 0.996\nprint(\"MULTIAZ_TOPOLOGY_OK\")\n'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Web server 90% နှင့် DB 95% ကို Single-AZ တန်းစီထားခြင်း (85.5%) မှ 3-AZ ASG (`HealthCheckType=ELB`) + Per-AZ NAT + Multi-AZ DB ပြောင်းလိုက်လျှင် composite availability မည်မျှအထိ တက်သွားမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "MULTIAZ_TOPOLOGY_OK",
+            "hintMy": "ASG တွင် AZ >= 3 ခု၊ `health_check_type == ELB` နှင့် AZ တိုင်းတွင် သီးခြား NAT Gateway ရှိရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:MULTIAZ_TOPOLOGY_OK",
+          "failHintMy": "alb-asg-topology.json တွင် Multi-AZ ASG (`ELB` health check), Per-AZ NAT Gateways နှင့် Multi-AZ DB မှန်ကန်စွာ ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Multi-AZ ALB/ASG + Per-AZ NAT topology တည်ဆောက်ပြီး composite availability 99.6%+ အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a7-multiaz-topology",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a7_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.7.1.2",
+        "titleMy": "Step 2: Warm Standby DR Plan နှင့် Cross-Region Service Quota Parity စစ်ဆေးခြင်း",
+        "stateCarryOverMy": "Step 1 မှ `/var/tmp/lt_aws_a7_build/alb-asg-topology.json` (Primary `ap-southeast-1`) ကို ဆက်လက်အသုံးပြုပြီး DR Region `ap-southeast-2` အတွက် Warm Standby plan နှင့် per-Region vCPU/EIP quota parity ဖိုင်များ ထပ်ပေါင်းတည်ဆောက်မည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a7_build/dr-plan.json\n{\n  \"primary_region\": \"ap-southeast-1\",\n  \"dr_region\": \"ap-southeast-2\",\n  \"strategy\": \"warm-standby\",\n  \"rpo_minutes_target\": 5,\n  \"rto_minutes_target\": 15,\n  \"dr_compute_state\": \"scaled-down-running\",\n  \"dr_asg_min_standby\": 1,\n  \"dr_asg_scaleout_target\": 6,\n  \"db_replication\": \"aurora-global-database-async-under-1s\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a7_build/service-quotas.json\n{\n  \"ap-southeast-1\": {\"ec2_ondemand_standard_vcpus\": 128, \"elastic_ips\": 10, \"vpcs\": 5},\n  \"ap-southeast-2\": {\"ec2_ondemand_standard_vcpus\": 128, \"elastic_ips\": 10, \"vpcs\": 5}\n}\nEOF\npython3 -c '\nimport json\ntopo = json.load(open(\"/var/tmp/lt_aws_a7_build/alb-asg-topology.json\"))\ndr = json.load(open(\"/var/tmp/lt_aws_a7_build/dr-plan.json\"))\nq = json.load(open(\"/var/tmp/lt_aws_a7_build/service-quotas.json\"))\nassert dr[\"primary_region\"] == topo[\"region\"]\nassert dr[\"dr_region\"] != dr[\"primary_region\"]\nassert dr[\"strategy\"] == \"warm-standby\" and dr[\"dr_compute_state\"] == \"scaled-down-running\"\nassert dr[\"rto_minutes_target\"] <= 15 and dr[\"rpo_minutes_target\"] <= 5\npq, dq = q[dr[\"primary_region\"]], q[dr[\"dr_region\"]]\nassert dq[\"ec2_ondemand_standard_vcpus\"] >= pq[\"ec2_ondemand_standard_vcpus\"]\nassert dq[\"elastic_ips\"] >= pq[\"elastic_ips\"]\nprint(\"DR Strategy=\" + dr[\"strategy\"], \"RTO=\" + str(dr[\"rto_minutes_target\"]) + \"m\", \"RPO=\" + str(dr[\"rpo_minutes_target\"]) + \"m\", \"DR_vCPU_Quota=\" + str(dq[\"ec2_ondemand_standard_vcpus\"]))\nprint(\"DR_QUOTA_PARITY_OK\")\n'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Primary Region တွင် 128 vCPUs ရှိနေချိန် DR Region တွင် quota parity မစစ်ထားပါက failover ဖြစ်ချိန် မည်သည့် error ကြောင့် ရပ်တန့်မည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DR_QUOTA_PARITY_OK",
+            "hintMy": "Warm Standby plan (`RTO <= 15m`, `RPO <= 5m`, `scaled-down-running`) နှင့် DR Region vCPU/EIP quota parity ညီမျှရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DR_QUOTA_PARITY_OK",
+          "failHintMy": "DR Region (`ap-southeast-2`) ၏ EC2 vCPU နှင့် EIP service quotas များသည် Primary Region ထက် မနည်းရပါ။",
+          "passTraceMy": "Gate pass — Warm Standby DR targets နှင့် Cross-Region Service Quota parity အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a7-dr-quota",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a7_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.7.1.3",
+        "titleMy": "Step 3: Route 53 Active-Passive Alias Failover + CloudWatch Alarm Health Check စမ်းသပ်ခြင်း",
+        "stateCarryOverMy": "Step 2 မှ DR plan (`ap-southeast-1` → `ap-southeast-2`) အပေါ် Route 53 Zone Apex Alias Failover records နှင့် private tier အတွက် CloudWatch Alarm-backed health check ကို ထပ်ဆင့်တည်ဆောက်ပြီး primary outage failover ကို simulate လုပ်မည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a7_build/r53-failover.json\n{\n  \"zone_name\": \"shop.example.com\",\n  \"dnssec_signing\": \"ENABLED\",\n  \"records\": [\n    {\n      \"name\": \"shop.example.com\",\n      \"type\": \"A\",\n      \"alias\": true,\n      \"failover\": \"PRIMARY\",\n      \"target\": \"checkout-prod-alb-apse1.ap-southeast-1.elb.amazonaws.com\",\n      \"evaluate_target_health\": true,\n      \"health_check_type\": \"HTTPS_ENDPOINT\",\n      \"healthy_targets\": 0\n    },\n    {\n      \"name\": \"shop.example.com\",\n      \"type\": \"A\",\n      \"alias\": true,\n      \"failover\": \"SECONDARY\",\n      \"target\": \"checkout-dr-alb-apse2.ap-southeast-2.elb.amazonaws.com\",\n      \"evaluate_target_health\": true,\n      \"health_check_type\": \"HTTPS_ENDPOINT\",\n      \"healthy_targets\": 2\n    }\n  ],\n  \"private_db_health_check\": {\n    \"type\": \"CLOUDWATCH_METRIC\",\n    \"alarm_name\": \"aurora-primary-read-iops-zero\"\n  }\n}\nEOF\npython3 -c '\nimport json\nr53 = json.load(open(\"/var/tmp/lt_aws_a7_build/r53-failover.json\"))\nassert r53[\"dnssec_signing\"] == \"ENABLED\"\npri = next(r for r in r53[\"records\"] if r[\"failover\"] == \"PRIMARY\")\nsec = next(r for r in r53[\"records\"] if r[\"failover\"] == \"SECONDARY\")\nassert pri[\"type\"] == \"A\" and pri[\"alias\"] is True and pri[\"evaluate_target_health\"] is True\nassert sec[\"type\"] == \"A\" and sec[\"alias\"] is True and sec[\"evaluate_target_health\"] is True\nassert r53[\"private_db_health_check\"][\"type\"] == \"CLOUDWATCH_METRIC\"\nresolved = pri[\"target\"] if pri[\"healthy_targets\"] > 0 else sec[\"target\"]\nprint(f\"Simulated Primary Outage -> DNS Resolved To: {resolved}\")\nassert resolved == sec[\"target\"]\nprint(\"R53_FAILOVER_SIM_OK\")\n'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Zone Apex တွင် `A` Alias record + `evaluate_target_health=true` ထားပြီး Primary ALB target အားလုံး 0 ဖြစ်သွားပါက Route 53 က မည်သည့် record ကို ပြန်ပေးမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "R53_FAILOVER_SIM_OK",
+            "hintMy": "Primary/Secondary နှစ်ခုလုံး `A` Alias + `evaluate_target_health: true`, `dnssec_signing: ENABLED`, နှင့် private health check `CLOUDWATCH_METRIC` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:R53_FAILOVER_SIM_OK",
+          "failHintMy": "Route 53 apex Alias records များတွင် `evaluate_target_health: true` နှင့် private resource health check တွင် `CLOUDWATCH_METRIC` ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Route 53 Alias Failover simulation သည် Primary outage တွင် Secondary DR ALB ဆီ အလိုအလျောက် လွှဲပြောင်းပေးသည်။"
+        },
+        "traceId": "trace.aws.a7-r53-failover",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a7_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.7.1.4",
+        "titleMy": "Step 4 (Security Hardening & Teardown): AWS Backup Vault Lock (Compliance Mode) + DNS Firewall Negative Test",
+        "stateCarryOverMy": "Step 1–3 မှ `/var/tmp/lt_aws_a7_build/` ရှိ artifacts များအပေါ် Ransomware ကာကွယ်သော AWS Backup Vault Lock (Compliance Mode WORM) နှင့် Route 53 Resolver DNS Firewall policy ထပ်ဆင့်ပိတ်ဆို့ကာ negative test စစ်ဆေးပြီး sandbox ကို သန့်ရှင်းစွာ teardown လုပ်မည်။",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a7_build/resilience-security.json\n{\n  \"backup_vault\": {\n    \"name\": \"prod-immutable-vault\",\n    \"vault_lock_enabled\": true,\n    \"lock_mode\": \"COMPLIANCE\",\n    \"min_retention_days\": 30,\n    \"max_retention_days\": 365,\n    \"changeable_for_days\": 3,\n    \"cross_account_copy\": true\n  },\n  \"dns_firewall\": {\n    \"rule_group\": \"prod-vpc-dns-fw\",\n    \"managed_lists\": [\"AWSManagedDomainsMalwareDomainList\", \"AWSManagedDomainsBotnetCommandandControl\"],\n    \"action\": \"BLOCK\",\n    \"block_response\": \"NXDOMAIN\",\n    \"vpc_associated\": true\n  }\n}\nEOF\npython3 -c '\nimport json, os\nfor fn in [\"alb-asg-topology.json\", \"dr-plan.json\", \"service-quotas.json\", \"r53-failover.json\", \"resilience-security.json\"]:\n    assert os.path.exists(f\"/var/tmp/lt_aws_a7_build/{fn}\"), f\"Missing {fn}\"\nsec = json.load(open(\"/var/tmp/lt_aws_a7_build/resilience-security.json\"))\nbv, fw = sec[\"backup_vault\"], sec[\"dns_firewall\"]\nassert bv[\"vault_lock_enabled\"] is True and bv[\"lock_mode\"] == \"COMPLIANCE\"\nassert bv[\"min_retention_days\"] >= 30 and bv[\"changeable_for_days\"] >= 3 and bv[\"cross_account_copy\"] is True\nassert fw[\"action\"] == \"BLOCK\" and fw[\"block_response\"] in (\"NXDOMAIN\", \"NODATA\") and fw[\"vpc_associated\"] is True\n# Negative test 1: Simulated ransomware DeleteRecoveryPoint under Compliance Lock\ndelete_result = \"AccessDeniedException\" if (bv[\"vault_lock_enabled\"] and bv[\"lock_mode\"] == \"COMPLIANCE\") else \"DELETED\"\n# Negative test 2: Simulated compromised EC2 C2 DNS exfiltration query\ndns_result = fw[\"block_response\"] if fw[\"action\"] == \"BLOCK\" else \"ALLOWED\"\nprint(f\"Negative Test DeleteRecoveryPoint -> {delete_result}\")\nprint(f\"Negative Test Malware C2 DNS Query -> {dns_result}\")\nassert delete_result == \"AccessDeniedException\" and dns_result == \"NXDOMAIN\"\nprint(\"A7_RESILIENCE_BUILD_OK\")\n' && rm -rf /var/tmp/lt_aws_a7_build",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "AWS Backup Vault Lock (Compliance Mode) နှင့် DNS Firewall (`BLOCK`/`NXDOMAIN`) ဖွင့်ထားချိန် ransomware `DeleteRecoveryPoint` နှင့် outbound malware DNS query ၂ ခုလုံး မည်သို့ တုံ့ပြန်ခံရမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A7_RESILIENCE_BUILD_OK",
+            "hintMy": "Backup Vault Lock Compliance Mode (`AccessDeniedException`), DNS Firewall `BLOCK`/`NXDOMAIN`, နှင့် Step 1–4 artifacts အစုံအလင် စစ်ဆေးပြီး teardown လုပ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A7_RESILIENCE_BUILD_OK",
+          "failHintMy": "Vault Lock `COMPLIANCE` mode (`min_retention_days >= 30`, `cross_account_copy: true`) နှင့် DNS Firewall `BLOCK`/`NXDOMAIN` ကို စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — 4-step Multi-AZ HA, DR Quota Parity, Route 53 Failover နှင့် WORM Backup/DNS Firewall hardening build & teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a7-backup-dnsfw",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a7_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.7.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident INC-701): Hidden Single-AZ NAT SPOF, ASG EC2-Only Health Check & DR Quota Exhaustion ဖြေရှင်းခြင်း",
+    "scenarioMy": "INC-701 (P1 Outage): Primary AZ-a outage ဖြစ်ချိန်တွင် AZ-b ရှိ healthy private app instances များ outbound payment gateway ချိတ်မရဘဲ timeout ဖြစ်နေသည်။ ထို့အပြင် HTTP 500 crash ဖြစ်နေသော backend instance ကို ASG က auto-replace မလုပ်ဘဲ ကျန်နေပြီး၊ DR Region `ap-southeast-2` သို့ Warm Standby scale-out လုပ်ရာ `VcpuLimitExceeded` ဖြင့် ကျရှုံးနေသည်။ `/var/tmp/lt_aws_a7_inc701/` ရှိ `nat-routing.json`, `asg-config.json`, နှင့် `dr-quotas.json` ၃ ဖိုင်လုံးရှိ fault များကို ရှာဖွေပြင်ဆင်ပြီး `verifyCommand` ဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "7.2",
+      "7.3"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.7.2.1",
+        "titleMy": "INC-701 Multi-Fault Remediation (Per-AZ NAT + ASG ELB Health Check + DR vCPU Quota Parity)",
+        "setup": "rm -rf /var/tmp/lt_aws_a7_inc701 && mkdir -p /var/tmp/lt_aws_a7_inc701 && cat <<'EOF' > /var/tmp/lt_aws_a7_inc701/nat-routing.json\n{\n  \"nat_gateways\": {\"ap-southeast-1a\": \"nat-0111aaaa\"},\n  \"private_route_tables\": {\n    \"ap-southeast-1a\": {\"default_route_target\": \"nat-0111aaaa\"},\n    \"ap-southeast-1b\": {\"default_route_target\": \"nat-0111aaaa\"}\n  }\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a7_inc701/asg-config.json\n{\n  \"name\": \"payments-prod-asg\",\n  \"availability_zones\": [\"ap-southeast-1a\"],\n  \"min_size\": 1,\n  \"desired_capacity\": 2,\n  \"health_check_type\": \"EC2\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a7_inc701/dr-quotas.json\n{\n  \"primary_region\": \"ap-southeast-1\",\n  \"primary_peak_vcpus\": 64,\n  \"dr_region\": \"ap-southeast-2\",\n  \"dr_ec2_vcpu_quota\": 32\n}\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a7_inc701/nat-routing.json\n{\n  \"nat_gateways\": {\n    \"ap-southeast-1a\": \"nat-0111aaaa\",\n    \"ap-southeast-1b\": \"nat-0222bbbb\"\n  },\n  \"private_route_tables\": {\n    \"ap-southeast-1a\": {\"default_route_target\": \"nat-0111aaaa\"},\n    \"ap-southeast-1b\": {\"default_route_target\": \"nat-0222bbbb\"}\n  }\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a7_inc701/asg-config.json\n{\n  \"name\": \"payments-prod-asg\",\n  \"availability_zones\": [\"ap-southeast-1a\", \"ap-southeast-1b\"],\n  \"min_size\": 2,\n  \"desired_capacity\": 2,\n  \"health_check_type\": \"ELB\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a7_inc701/dr-quotas.json\n{\n  \"primary_region\": \"ap-southeast-1\",\n  \"primary_peak_vcpus\": 64,\n  \"dr_region\": \"ap-southeast-2\",\n  \"dr_ec2_vcpu_quota\": 64\n}\nEOF\npython3 -c '\nimport json\nnat = json.load(open(\"/var/tmp/lt_aws_a7_inc701/nat-routing.json\"))\nasg = json.load(open(\"/var/tmp/lt_aws_a7_inc701/asg-config.json\"))\ndq = json.load(open(\"/var/tmp/lt_aws_a7_inc701/dr-quotas.json\"))\nassert \"ap-southeast-1b\" in nat[\"nat_gateways\"]\nassert nat[\"private_route_tables\"][\"ap-southeast-1b\"][\"default_route_target\"] == nat[\"nat_gateways\"][\"ap-southeast-1b\"]\nassert nat[\"private_route_tables\"][\"ap-southeast-1a\"][\"default_route_target\"] != nat[\"private_route_tables\"][\"ap-southeast-1b\"][\"default_route_target\"]\nassert len(asg[\"availability_zones\"]) >= 2 and asg[\"min_size\"] >= 2 and asg[\"health_check_type\"] == \"ELB\"\nassert dq[\"dr_ec2_vcpu_quota\"] >= dq[\"primary_peak_vcpus\"]\nprint(\"INC701_REMEDIATED_OK\")\n'",
+        "verifyCommand": "python3 -c '\nimport json\nnat = json.load(open(\"/var/tmp/lt_aws_a7_inc701/nat-routing.json\"))\nasg = json.load(open(\"/var/tmp/lt_aws_a7_inc701/asg-config.json\"))\ndq = json.load(open(\"/var/tmp/lt_aws_a7_inc701/dr-quotas.json\"))\nassert \"ap-southeast-1b\" in nat[\"nat_gateways\"], \"Missing NAT GW in ap-southeast-1b\"\nassert nat[\"private_route_tables\"][\"ap-southeast-1b\"][\"default_route_target\"] == nat[\"nat_gateways\"][\"ap-southeast-1b\"], \"AZ-b route table still points to AZ-a NAT SPOF\"\nassert nat[\"private_route_tables\"][\"ap-southeast-1a\"][\"default_route_target\"] != nat[\"private_route_tables\"][\"ap-southeast-1b\"][\"default_route_target\"], \"Shared NAT Gateway SPOF detected\"\nassert len(asg[\"availability_zones\"]) >= 2, \"ASG must span >= 2 AZs\"\nassert asg[\"min_size\"] >= 2, \"ASG min_size must be >= 2\"\nassert asg[\"health_check_type\"] == \"ELB\", \"ASG must use ELB health checks\"\nassert dq[\"dr_ec2_vcpu_quota\"] >= dq[\"primary_peak_vcpus\"], \"DR vCPU quota insufficient for failover\"\nprint(\"INC701_REMEDIATED_OK\")\n'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "AZ-b private route table ကို AZ-a NAT GW ဆီ ညွှန်ထားခြင်း၊ ASG `health_check_type` ကို `EC2` ထားခြင်းနှင့် DR Region vCPU quota 32 သာရှိနေခြင်း ၃ ချက်က မည်သို့သော failure chain ကို ဖြစ်စေသနည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC701_REMEDIATED_OK",
+            "hintMy": "Per-AZ NAT Gateway (AZ-b route table → AZ-b NAT), ASG Multi-AZ + `min_size >= 2` + `health_check_type == ELB`, နှင့် DR vCPU quota `>= 64` ၃ ခုလုံး ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC701_REMEDIATED_OK",
+          "failHintMy": "`nat-routing.json`, `asg-config.json`, နှင့် `dr-quotas.json` ၃ ဖိုင်လုံးရှိ SPOF နှင့် quota fault များကို ပြင်ဆင်ပြီး verifyCommand ပြန် run ပါ။",
+          "passTraceMy": "Gate pass — INC-701 Single-AZ NAT SPOF, ASG EC2-only health check, နှင့် DR Service Quota deficit ၃ ခုလုံး remediate ဖြစ်ပြီး။"
+        },
+        "traceId": "trace.aws.a7-inc701-spof",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a7_inc701"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.7.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 (Incident INC-702 — Security & Failover): Unlocked Backup Vault, Broken Route 53 Failover & Unblocked C2 DNS ဖြေရှင်းခြင်း",
+    "scenarioMy": "INC-702 (P1 Security & DR Audit): Production backup vault တွင် Vault Lock ပိတ်ထားသဖြင့် compromised admin credential ဖြင့် recovery points အားလုံး ဖျက်နိုင်နေသည်။ ထို့အပြင် zone apex `route53-failover.json` တွင် `CNAME` မှားသုံးထားပြီး `evaluate_target_health=false`, `ttl=86400`, `dnssec=DISABLED` ဖြစ်နေ၍ Primary ALB ပျက်သော်လည်း DR သို့ မကူးပြောင်းပါ။ `dns-firewall.json` တွင်လည်း Malware domain list ကို `ALERT`-only ထား၍ outbound C2 DNS queries များ လွတ်ထွက်နေသည်။ `/var/tmp/lt_aws_a7_inc702/` ရှိ ၃ ဖိုင်လုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် စစ်ဆေးပါ။",
+    "sectionRefs": [
+      "7.4",
+      "7.5"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.7.3.1",
+        "titleMy": "INC-702 Security & DNS Remediation (Compliance Vault Lock + Apex Alias Failover + DNS Firewall BLOCK)",
+        "setup": "rm -rf /var/tmp/lt_aws_a7_inc702 && mkdir -p /var/tmp/lt_aws_a7_inc702 && cat <<'EOF' > /var/tmp/lt_aws_a7_inc702/backup-vault.json\n{\n  \"vault_name\": \"prod-main-vault\",\n  \"vault_lock_enabled\": false,\n  \"lock_mode\": \"NONE\",\n  \"min_retention_days\": 0,\n  \"changeable_for_days\": 0,\n  \"cross_account_copy\": false\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a7_inc702/route53-failover.json\n{\n  \"zone_apex\": \"acme-pay.com\",\n  \"record_type\": \"CNAME\",\n  \"alias\": false,\n  \"evaluate_target_health\": false,\n  \"ttl\": 86400,\n  \"dnssec_signing\": \"DISABLED\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a7_inc702/dns-firewall.json\n{\n  \"managed_list\": \"AWSManagedDomainsMalwareDomainList\",\n  \"action\": \"ALERT\",\n  \"block_response\": \"NONE\",\n  \"vpc_associated\": true\n}\nEOF",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a7_inc702/backup-vault.json\n{\n  \"vault_name\": \"prod-main-vault\",\n  \"vault_lock_enabled\": true,\n  \"lock_mode\": \"COMPLIANCE\",\n  \"min_retention_days\": 30,\n  \"changeable_for_days\": 3,\n  \"cross_account_copy\": true\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a7_inc702/route53-failover.json\n{\n  \"zone_apex\": \"acme-pay.com\",\n  \"record_type\": \"A\",\n  \"alias\": true,\n  \"evaluate_target_health\": true,\n  \"ttl\": 60,\n  \"dnssec_signing\": \"ENABLED\"\n}\nEOF\ncat <<'EOF' > /var/tmp/lt_aws_a7_inc702/dns-firewall.json\n{\n  \"managed_list\": \"AWSManagedDomainsMalwareDomainList\",\n  \"action\": \"BLOCK\",\n  \"block_response\": \"NXDOMAIN\",\n  \"vpc_associated\": true\n}\nEOF\npython3 -c '\nimport json\nbv = json.load(open(\"/var/tmp/lt_aws_a7_inc702/backup-vault.json\"))\nr53 = json.load(open(\"/var/tmp/lt_aws_a7_inc702/route53-failover.json\"))\nfw = json.load(open(\"/var/tmp/lt_aws_a7_inc702/dns-firewall.json\"))\nassert bv[\"vault_lock_enabled\"] is True and bv[\"lock_mode\"] == \"COMPLIANCE\"\nassert bv[\"min_retention_days\"] >= 30 and bv[\"changeable_for_days\"] >= 3 and bv[\"cross_account_copy\"] is True\nassert r53[\"record_type\"] == \"A\" and r53[\"alias\"] is True and r53[\"evaluate_target_health\"] is True\nassert r53[\"ttl\"] <= 60 and r53[\"dnssec_signing\"] == \"ENABLED\"\nassert fw[\"action\"] == \"BLOCK\" and fw[\"block_response\"] in (\"NXDOMAIN\", \"NODATA\") and fw[\"vpc_associated\"] is True\nprint(\"INC702_REMEDIATED_OK\")\n'",
+        "verifyCommand": "python3 -c '\nimport json\nbv = json.load(open(\"/var/tmp/lt_aws_a7_inc702/backup-vault.json\"))\nr53 = json.load(open(\"/var/tmp/lt_aws_a7_inc702/route53-failover.json\"))\nfw = json.load(open(\"/var/tmp/lt_aws_a7_inc702/dns-firewall.json\"))\nassert bv[\"vault_lock_enabled\"] is True and bv[\"lock_mode\"] == \"COMPLIANCE\", \"Backup vault must be locked in COMPLIANCE mode\"\nassert bv[\"min_retention_days\"] >= 30 and bv[\"changeable_for_days\"] >= 3, \"Compliance lock requires min_retention_days >= 30 and changeable_for_days >= 3\"\nassert bv[\"cross_account_copy\"] is True, \"Enable cross-account backup copy for blast-radius isolation\"\nassert r53[\"record_type\"] == \"A\" and r53[\"alias\"] is True, \"Zone apex must use Route 53 A Alias (not CNAME)\"\nassert r53[\"evaluate_target_health\"] is True and r53[\"ttl\"] <= 60, \"Enable evaluate_target_health and low TTL <= 60\"\nassert r53[\"dnssec_signing\"] == \"ENABLED\", \"Enable DNSSEC on public hosted zone\"\nassert fw[\"action\"] == \"BLOCK\" and fw[\"block_response\"] in (\"NXDOMAIN\", \"NODATA\"), \"DNS Firewall must BLOCK malware domains with NXDOMAIN/NODATA\"\nprint(\"INC702_REMEDIATED_OK\")\n'",
+        "runAs": "user",
+        "risk": "modifies-files",
+        "needsNetwork": false,
+        "predictPromptMy": "Ransomware က backups မဖျက်နိုင်စေရန် Backup Vault တွင် မည်သည့် lock mode လိုအပ်ပြီး၊ Zone Apex failover အတွက် `CNAME` အစား မည်သည့် record နှင့် flag ပြောင်းရမည်နည်း?",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC702_REMEDIATED_OK",
+            "hintMy": "Backup Vault (`COMPLIANCE`, `min_retention_days >= 30`, `cross_account_copy: true`), Route 53 (`A` Alias, `evaluate_target_health: true`, `ttl <= 60`, `DNSSEC ENABLED`), နှင့် DNS Firewall (`BLOCK`/`NXDOMAIN`) ၃ ခုလုံး ပြင်ဆင်ပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC702_REMEDIATED_OK",
+          "failHintMy": "`backup-vault.json`, `route53-failover.json`, နှင့် `dns-firewall.json` ၃ ဖိုင်လုံးရှိ security & failover faults များကို ပြင်ဆင်ပြီး verifyCommand ပြန် run ပါ။",
+          "passTraceMy": "Gate pass — INC-702 Ransomware Backup Vault Lock, Apex Alias Failover + DNSSEC နှင့် DNS Firewall BLOCK remediation အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a7-inc702-security",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a7_inc702"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Rocky Linux 9/10 & Python 3 JSON validator)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

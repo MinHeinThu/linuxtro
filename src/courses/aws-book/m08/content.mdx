@@ -1,47 +1,219 @@
-### Stage 1 — Beginner (Mental Model)
+### 8.1 AWS Storage Mental Model: Block vs File vs Object (SAA-C03 Ch 8) <SectionRef section="A.8" />
 
-Account တစ်ခုတည်းမှာ dev နဲ့ prod ကို ရောထားတာ "အိမ်တစ်ခုတည်းမှာ ကုမ္ပဏီနဲ့ မိသားစု ရောနေတာ" လိုပါပဲ — တစ်ဖက်က ပြဿနာက ကျန်တစ်ဖက်ကို ကူးစက်နိုင်ပါတယ်။
+Cloud workload တစ်ခု နှေးကွေးခြင်း သို့မဟုတ် လစဉ် AWS bill အဆမတန် တက်သွားခြင်း၏ အဓိကအကြောင်းရင်းတစ်ခုမှာ **storage အမျိုးအစား မှားရွေးမိခြင်း** ဖြစ်သည်။ နေ့စဉ်ဘဝ ဥပမာဖြင့် ကြည့်လျှင် AWS storage သုံးမျိုးကို ဤသို့ ခွဲခြားနားလည်နိုင်သည်—
 
-#### A.8.1 Multi-Account Isolation with AWS Organizations & SCPs (*SAA-C03* Ch 3) <SectionRef section="A.8" />
+- **Block Storage (`Amazon EBS`, `EC2 Instance Store`):** သင့် laptop ထဲ တိုက်ရိုက်တပ်ထားသော NVMe SSD hard drive နှင့် တူသည်။ Operating system က `ext4` သို့မဟုတ် `XFS` filesystem ဖော်မတ်ချပြီး byte/block အဆင့် တိုက်ရိုက် ဖတ်/ရေးနိုင်၍ latency အလွန်နည်းသည်။ Database engine နှင့် OS boot volume အတွက် အသင့်တော်ဆုံးဖြစ်သော်လည်း ပုံမှန်အားဖြင့် AZ တစ်ခုတည်းရှိ EC2 instance တစ်လုံးနှင့်သာ တွဲသုံးသည်။
+- **Shared File Storage (`Amazon EFS`, `Amazon FSx`):** ရုံးခန်းတွင်းရှိ Shared Network Drive (NAS) နှင့် တူသည်။ Server ရာထောင်ချီက directory/folder တစ်ခုတည်းကို တစ်ပြိုင်တည်း mount ချိတ်ပြီး file locking ဖြင့် မျှဝေ ဖတ်/ရေးနိုင်သည်။ Linux workloads အတွက် **NFSv4 (EFS)** နှင့် Windows workloads အတွက် **SMB (FSx for Windows File Server)** ကို ခွဲသုံးသည်။
+- **Object Storage (`Amazon S3`, `S3 Glacier`):** ဧရာမ ကုန်လှောင်ရုံကြီးထဲတွင် ပစ္စည်းတိုင်းကို ထူးခြားသော Barcode Key နှင့် Metadata တပ်ပြီး သိမ်းဆည်းသည့် စနစ်နှင့် တူသည်။ OS filesystem အဖြစ် mount မလုပ်ဘဲ HTTP REST API (`GET`, `PUT`, `DELETE`) ဖြင့် ဝင်ရောက်ပြီး object တစ်ခုကို ပြင်လျှင် တစ်ခုလုံးကို အသစ်ပြန်ရေး (immutable replacement) ရသည်။ Unlimited scale, 11-nines durability, static assets, backups နှင့် Data Lake များအတွက် စံချိန်စံညွှန်းဖြစ်သည်။
 
-Enterprise AWS production တွင် `dev`, `staging`, နှင့် `prod` workloads များကို **AWS Account တစ်ခုတည်းထဲ VPC ခွဲရုံဖြင့် မလုံလောက်ပါ** — account-level IAM mistakes, API rate limits, နှင့် compromised dev credentials များကြောင့် production မထိခိုက်စေရန် **AWS Organizations** အောက်တွင် သီးခြား AWS Accounts များ (`Management`, `Security/Log-Archive`, `Dev`, `Staging`, `Prod`) ခွဲထားရမည်။
+| Dimension | Block (`EBS` / `Instance Store`) | Shared File (`EFS` / `FSx`) | Object (`S3` / `Glacier`) |
+|---|---|---|---|
+| **Access Interface** | Raw block / OS filesystem (`ext4`, `XFS`, `NTFS`) | Network protocol (`NFSv4`, `SMB`, `Lustre`) | HTTP/HTTPS REST API (`GET`/`PUT`) |
+| **Availability Scope** | Single AZ (EBS) / Single physical host (Instance Store) | Multi-AZ Regional (or One Zone option) | Regional across ≥3 AZs (`99.999999999%` durability) |
+| **Max Scale** | Up to `64 TiB` per volume (`io2 Block Express`) | Petabytes elastic (EFS) / Multi-PB (FSx) | Unlimited objects (up to `5 TB` per object) |
+| **Best Fit** | OS boot volumes, OLTP databases, low-latency scratch | Shared CMS/media, EKS/ECS shared volumes, AD shares, HPC | Backups, static web/CDN origin, logs, Data Lakes, WORM archives |
+| **Anti-Pattern** | Static website hosting သို့မဟုတ် multi-AZ shared uploads | Storing single 500 GB video archival cold files | Mounting as high-IOPS relational database block device |
 
-- **<TermTooltip term="Service Control Policy (SCP)" meaningMy="AWS Organizations OU သို့ Account အဆင့်မှ ချမှတ်သော အမြင့်ဆုံး permissions guardrail (Account Administrator ကိုယ်တိုင်ပင် SCP Explicit Deny ကို ကျော်၍ မရ!)" sectionRef="A.8" />:**
-  - SCP သည် permission **မပေးပါ (grants nothing)** — maximum boundary/guardrail ကိုသာ ကန့်သတ်သည်။
-  - **Classic Production SCP Guardrails:**
-    1. Deny disabling CloudTrail, GuardDuty, or AWS Config (`cloudtrail:StopLogging`, `cloudtrail:DeleteTrail`)
-    2. Deny launching resources outside approved Regions (e.g. `ap-southeast-1`, `us-east-1` — crypto-mining defense!)
-    3. Deny Root user actions in member accounts (`aws:PrincipalArn` matches `:root`)
-    4. Deny disabling Account-Level S3 Block Public Access
-
----
-
-### Stage 2 — Intermediate (Core Mechanics)
-
-Permission boundary က "ဘယ်လောက်အထိ အာဏာပေးနိုင်မလဲ" ဆိုတဲ့ အမြင့်ဆုံးကန့်သတ်ချက် ဖြစ်ပြီး privilege escalation ကို တားဆီးပါတယ်။
-
-#### A.8.2 Permission Boundaries & Privilege Escalation Defense
-
-Developer team တစ်ခုအား ကိုယ်ပိုင် Lambda execution roles များ ဖန်တီးခွင့် (`iam:CreateRole`, `iam:AttachRolePolicy`) ပေးလိုက်လျှင် developer က `AdministratorAccess` ပါသော role အသစ်ဖန်တီးပြီး မိမိကိုယ်တိုင် Admin ဖြစ်အောင် **IAM Privilege Escalation** လုပ်နိုင်သွားမည်။
-
-- **Solution (<TermTooltip term="Permission Boundary" meaningMy="IAM User သို့ Role တစ်ခုအတွက် အမြင့်ဆုံး ရရှိနိုင်သော permissions မျက်နှာကြက်; Effective Permission = Identity Policy ∩ Permission Boundary" sectionRef="A.8" />):** Developer ၏ `iam:CreateRole` permission တွင် condition (`iam:PermissionsBoundary == arn:...:policy/AppBoundary`) enforce လုပ်ထားခြင်းဖြင့် ၎င်းဖန်တီးသမျှ role အသစ်တိုင်းသည် boundary ထက် ကျော်လွန်သော Admin rights ဘယ်တော့မှ မရနိုင်တော့ပါ။
-- **Full Evaluation Intersection:** Action တစ်ခု ALLOW ဖြစ်ရန် `No Explicit Deny` **AND** `SCP Allow` **AND** `Permission Boundary Allow` **AND** `Identity Policy Allow` အားလုံး ကိုက်ညီရမည်။
+> **Regulated On-Premises Note (*SAA-C03* Ch 8):** ငွေကြေး သို့မဟုတ် အစိုးရ စည်းမျဉ်းအရ data များကို ကိုယ်ပိုင် data center အတွင်း ထားရှိရန် လိုအပ်ပါက **AWS Outposts** ကို သုံး၍ EBS volumes, EBS snapshots နှင့် S3 on Outposts တို့ကို on-premises rack ပေါ်တွင် AWS API တူညီစွာ run နိုင်သည်။
 
 ---
 
-### Stage 3 — Advanced (Production Internals)
+### 8.2 Amazon EBS & EC2 Instance Store: gp3, io2 Block Express, Snapshots & Encryption
 
-Access Analyzer နဲ့ ABAC တို့ကို သုံးပြီး unintended external access နဲ့ over-privileged permissions တွေကို စဉ်ဆက်မပြတ် ရှာဖွေရပါတယ်။
+**Amazon Elastic Block Store (EBS)** သည် EC2 instances များအတွက် network-attached persistent block storage ဖြစ်ပြီး AZ တစ်ခုအတွင်း storage arrays များစွာပေါ် အလိုအလျောက် replicate လုပ်ပေးထားသဖြင့် hardware disk တစ်လုံး ပျက်သော်လည်း data မဆုံးရှုံးပါ။ Production architecture တွင် **OS Boot Volume နှင့် Application/Database Data Volume ကို အမြဲ သီးခြား EBS volumes ခွဲထားပါ**—သို့မှသာ data volume ကို သီးခြား snapshot, KMS encryption နှင့် IOPS scaling ပြုလုပ်နိုင်မည်။
 
-#### A.8.3 IAM Access Analyzer & ABAC (Attribute-Based Access Control)
+#### Modern 2026 Correction: Always Prefer `gp3` Over Legacy `gp2`
 
-- **IAM Access Analyzer:** Automated reasoning ဖြင့် သင့် account ထဲမှ S3 buckets, KMS keys, IAM roles, SQS queues များ public သို့ cross-account exposed ဖြစ်နေခြင်း ရှိ/မရှိ နှင့် unused roles/permissions များကို အဆက်မပြတ် စစ်ဆေးဖော်ထုတ်ပေးသည်။
-- **ABAC (`PrincipalTag == ResourceTag`):** Role 100 ခု လိုက်ရေးမနေဘဲ `aws:PrincipalTag/Project == aws:ResourceTag/Project` condition တစ်ခုတည်းဖြင့် team တိုင်းက မိမိ tag တပ်ထားသော resources များကိုသာ စီမံခွင့်ရအောင် scalable least privilege ရေးနိုင်သည်။ *(Tag-editing permissions `ec2:CreateTags` ကို သေချာကန့်သတ်ထားမှ ABAC bypass မဖြစ်မည်။)*
+*SAA-C03* စာအုပ်အဟောင်းများတွင် `gp2` ကို ပုံသေအဖြစ် ဖော်ပြလေ့ရှိသော်လည်း **ခေတ်မီ AWS တွင် General Purpose SSD အတွက် `gp3` ကို အမြဲရွေးချယ်ရမည်**။ Legacy `gp2` သည် storage size အပေါ်မူတည်၍ `3 IOPS/GiB` (100 GiB ဆိုလျှင် 300 baseline IOPS သာ!) ရရှိပြီး burst credits ကုန်သွားပါက database I/O ရုတ်တရက် ထိုးကျသွားတတ်သည်။
+
+<TermTooltip term="EBS gp3" meaningMy="Storage size နှင့် IOPS (baseline 3,000 free, max 16,000) / Throughput (baseline 125 MiB/s, max 1,000 MiB/s) ကို သီးခြားခွဲညှိနိုင်ပြီး legacy gp2 ထက် ~20% စျေးသက်သာသော ခေတ်မီ General Purpose SSD EBS volume" sectionRef="A.8" /> သည် volume size မည်မျှငယ်သည်ဖြစ်စေ **3,000 IOPS နှင့် 125 MiB/s throughput ကို အခမဲ့ baseline** အဖြစ် ပေးပြီး storage capacity မတိုးဘဲ IOPS (`16,000` အထိ) နှင့် throughput (`1,000 MiB/s` အထိ) ကို သီးခြား ဝယ်ယူချိန်ညှိနိုင်ကာ per-GB ဈေးနှုန်းလည်း `gp2` ထက် ~20% သက်သာသည်။
+
+| EBS Volume Type | Class | Max Size | Max IOPS | Max Throughput | Bootable? | Typical Workload |
+|---|---|---|---|---|---|---|
+| **`gp3` (Recommended)** | SSD | `16 TiB` | `16,000` (3,000 free) | `1,000 MiB/s` (125 free) | Yes | Default OS boot, web/app, most OLTP DBs |
+| `gp2` (Legacy) | SSD | `16 TiB` | `16,000` (3/GiB burst) | `250 MiB/s` | Yes | Legacy workloads (migrate online to `gp3`) |
+| **`io2 Block Express`** | Provisioned SSD | `64 TiB` | `256,000` | `4,000 MiB/s` | Yes | Mission-critical sub-ms DB (SAP HANA, Oracle), `99.999%` durability |
+| `st1` (Throughput HDD) | Magnetic HDD | `16 TiB` | `500` | `500 MiB/s` | **No** | Sequential big data, Kafka, log processing |
+| `sc1` (Cold HDD) | Magnetic HDD | `16 TiB` | `250` | `250 MiB/s` | **No** | Infrequently accessed sequential cold data |
+
+- **Elastic Volumes (Zero-Downtime Upgrade):** Running EC2 instance ကို stop မလုပ်ဘဲ `gp2` → `gp3` ပြောင်းခြင်း၊ size တိုးခြင်း၊ IOPS/throughput တိုးခြင်းများကို live လုပ်နိုင်သည်။ Volume size တိုးပြီးပါက Linux OS အတွင်း `growpart` နှင့် `xfs_growfs` (သို့ `resize2fs`) run မှ filesystem အကျယ်အဝန်း တိုးလာမည်။
+- **<TermTooltip term="EBS Multi-Attach" meaningMy="io1/io2 volume တစ်ခုတည်းကို တူညီသော AZ အတွင်းရှိ Nitro EC2 instances 16 လုံးအထိ တစ်ပြိုင်တည်း တွဲသုံးနိုင်သည့် feature (data corruption မဖြစ်ရန် GFS2/OCFS2 ကဲ့သို့ cluster-aware filesystem မဖြစ်မနေ လိုအပ်)" sectionRef="A.8" />:** `io1`/`io2` volume တစ်ခုကို တူညီသော AZ ထဲရှိ Nitro-based EC2 instances `16` လုံးအထိ တစ်ပြိုင်တည်း attach လုပ်နိုင်သည်။ သို့သော် standard `ext4`/`XFS` သည် multi-writer locking မရှိ၍ data corruption ဖြစ်မည်—**GFS2** သို့မဟုတ် **OCFS2** ကဲ့သို့ cluster-aware filesystem မဖြစ်မနေ သုံးရမည်။
+- **EBS Snapshots, FSR, Archive & Recycle Bin:** EBS volumes သည် **AZ-specific** ဖြစ်သော်လည်း EBS Snapshots များကို Amazon S3 backend တွင် **Regional** အဖြစ် incremental (ပြောင်းလဲသွားသော blocks များကိုသာ) သိမ်းဆည်းသည်။ Snapshot မှ မည်သည့် AZ တွင်မဆို volume အသစ် ဖန်တီးနိုင်ပြီး DR အတွက် အခြား Region သို့ copy ကူးနိုင်သည်။
+  - **Fast Snapshot Restore (FSR):** Snapshot မှ volume အသစ် ဖန်တီးချိန် lazy-loading latency မရှိစေဘဲ ချက်ချင်း full I/O performance ရစေသည် (VDI နှင့် custom AMIs အတွက်)။
+  - **EBS Snapshots Archive:** ရက် `90` နှင့်အထက် ရှားရှားပါးပါးသာ လိုအပ်မည့် snapshot များကို incremental မှ full snapshot ပြောင်း၍ ~75% သက်သာစွာ သိမ်းနိုင်သည်။
+  - **EBS Recycle Bin & DLM:** မတော်တဆ ဖျက်မိသော snapshots/AMIs များကို `90` ရက်အထိ ပြန်ကယ်နိုင်ရန် Recycle Bin retention rules နှင့် automated backup schedule အတွက် **Amazon Data Lifecycle Manager (DLM)** ကို တွဲသုံးပါ (Windows EC2 app-consistent backups အတွက် SSM + VSS)။
+- **Local EC2 Instance Store (Ephemeral NVMe):** EC2 ကို host လုပ်ထားသော physical server ပေါ်တွင် တိုက်ရိုက်တပ်ထားသည့် NVMe SSD ဖြစ်၍ EBS SSD ထက် read `&gt;5x` နှင့် write `&gt;10x` ပိုမြန်သည်။ သို့သော် **reboot** လုပ်လျှင် data ကျန်ခဲ့သော်လည်း **Stop, Terminate, သို့မဟုတ် underlying hardware failure** ဖြစ်ပါက data အားလုံး အပြီးအပိုင် ပျောက်ဆုံးသည်။ Cache, buffer, scratch space သို့မဟုတ် application-level replication ပါသော distributed DBs အတွက်သာ သုံးပါ။
+
+#### Inline Command — Provisioning an Encrypted `gp3` Data Volume
+
+```bash
+aws ec2 create-volume \
+  --volume-type gp3 \
+  --size 100 \
+  --iops 6000 \
+  --throughput 250 \
+  --encrypted \
+  --kms-key-id alias/prod-ebs \
+  --availability-zone ap-southeast-1a \
+  --tag-specifications 'ResourceType=volume,Tags=[{Key=Name,Value=prod-pg-data},{Key=Env,Value=prod}]'
+```
+
+- **ဘယ်အချိန် run မလဲ (Daily Provisioning):** Production database သို့မဟုတ် stateful app EC2 instance အတွက် boot drive နှင့် ခွဲထားသော high-IOPS encrypted data volume အသစ် ဖန်တီးချိန်တွင် run သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `--volume-type gp3` သည် legacy `gp2` အစား decoupled SSD ကို ရွေးသည်; `--size 100` သည် `100 GiB` သတ်မှတ်သည်; `--iops 6000` နှင့် `--throughput 250` သည် storage size 100 GiB ကို မတိုးဘဲ performance သီးခြားမြှင့်ပေးသည်; `--encrypted --kms-key-id alias/prod-ebs` သည် customer-managed KMS key ဖြင့် AES-256 at-rest encryption အတင်းအကျပ် ဖွင့်သည်; `--availability-zone ap-southeast-1a` သည် target EC2 instance ရှိရာ AZ နှင့် တူညီအောင် ချိန်ပေးသည် (AZ မတူလျှင် attach လုပ်မရပါ)။
+- **Before → After State / Expected Output:** Run မတိုင်မီ AZ အတွင်း volume မရှိသေးပါ။ Run ပြီးနောက် `State: "creating"` မှ `"available"`, `Encrypted: true`, `VolumeType: "gp3"`, `Iops: 6000`, `Throughput: 250` ပါဝင်သော JSON (`VolumeId: "vol-0a1b..."`) ပြန်ထွက်လာပြီး EC2 instance သို့ `attach-volume` လုပ်ရန် အသင့်ဖြစ်သွားသည်။
+
+---
+
+### 8.3 Shared File Storage: Amazon EFS (NFSv4) vs Amazon FSx Family
+
+EC2 instances များစွာ၊ ECS/Fargate tasks များ သို့မဟုတ် EKS pods များက shared directory တစ်ခုတည်းကို တစ်ပြိုင်တည်း read/write လုပ်ရန် လိုအပ်လာချိန်တွင် EBS (single-AZ single-attach) ဖြင့် မလုံလောက်တော့ဘဲ **Managed Shared File Storage** ကို သုံးရသည်။
+
+#### Amazon EFS (Elastic File System) — Modern Corrections & Modes
+
+**Amazon EFS** သည် petabytes အထိ အလိုအလျောက် ချဲ့ထွင်နိုင်သော fully managed **NFSv4.0 / NFSv4.1** POSIX file system ဖြစ်ပြီး **Regional** (Multi-AZ redundant) နှင့် **One Zone** (single-AZ, ~47% စျေးသက်သာ — dev/test သို့မဟုတ် secondary copy အတွက်) ဟူ၍ နှစ်မျိုးရှိသည်။
+
+> **Modern 2026 Book Corrections (SAA-C03 Exam Traps!):**
+> 1. **Linux POSIX Only (Not Native Windows):** စာအုပ်အချို့တွင် EFS ကို Windows နှင့်ပါ ရောထွေးဖော်ပြတတ်သော်လည်း Amazon EFS သည် **Linux/POSIX EC2, ECS, EKS, Lambda နှင့် on-prem Linux servers** များအတွက်သာဖြစ်ပြီး Windows EC2 တွင် native support မပေးပါ။ Windows SMB file shares အတွက် **Amazon FSx for Windows File Server** ကိုသာ သုံးရမည်။
+> 2. **Performance Mode Is Immutable After Creation:** စာအုပ်တွင် EFS Performance Mode ကို အချိန်မရွေး ပြောင်းနိုင်သည်ဟု မှားယွင်းဖော်ပြထားသော်လည်း လက်တွေ့တွင် **`General Purpose`** (low latency, default) နှင့် **`Max I/O`** (higher latency, tens of thousands of concurrent clients) တို့ကို **file system ဖန်တီးပြီးနောက် ပြောင်းမရပါ**။ ဖန်တီးပြီးနောက် ပြောင်းလဲနိုင်သည်မှာ **Throughput Mode** သာဖြစ်သည်—
+>    - **Elastic Throughput (2026 Recommended Default):** Spiky နှင့် မခန့်မှန်းနိုင်သော workload များအတွက် throughput ကို အလိုအလျောက် scale လုပ်ပြီး အမှန်တကယ် သုံးသမျှ read/write ပမာဏအလိုက်သာ ကျသင့်သည်။
+>    - **Bursting Throughput:** သိမ်းထားသော data size ပမာဏအလိုက် baseline + burst credits (`BurstCreditBalance`) ရရှိသည်။
+>    - **Provisioned Throughput:** သိမ်းထားသော data နည်းနေသော်လည်း မြင့်မားသော steady throughput (e.g. `1 GiB/s`) ကို သီးခြား ဝယ်ယူသတ်မှတ်နိုင်သည်။
+> 3. **Lifecycle & Storage Classes:** Access မလုပ်သည်မှာ ရက်သတ်မှတ်ချက် (ဥပမာ `30` ရက်) ကျော်သော ဖိုင်များကို **EFS Lifecycle Management** ဖြင့် **Standard-IA** သို့မဟုတ် **EFS Archive** storage class သို့ အလိုအလျောက် ရွှေ့၍ storage စရိတ် 90%+ အထိ လျှော့ချနိုင်သည်။
+
+Multi-tenant container သို့မဟုတ် microservice များအတွက် <TermTooltip term="EFS Access Point" meaningMy="EFS file system တစ်ခုအတွင်း application သို့ container တစ်ခုချင်းစီကို သီးခြား subdirectory root နှင့် POSIX UID/GID အတင်းအကျပ်ကန့်သတ်ပေးသော application-specific entry point" sectionRef="A.8" /> ကို သုံးခြင်းဖြင့် app တစ်ခုက EFS root `/` တစ်ခုလုံးကို မမြင်နိုင်ဘဲ မိမိ subdirectory (`/apps/billing`, UID `1001:1001`) အတွင်းသာ ဝင်ခွင့်ရအောင် ကန့်သတ်နိုင်သည်။
+
+#### Inline Command — Mounting Amazon EFS Securely with TLS, IAM & Access Point
+
+```bash
+sudo mount -t efs \
+  -o tls,iam,accesspoint=fsap-0123456789abcdef0 \
+  fs-0a1b2c3d4e5f67890:/ /mnt/efs-app
+```
+
+- **ဘယ်အချိန် run မလဲ (Daily Ops / EC2 Bootstrap):** Linux EC2 instance ပေါ်တွင် `amazon-efs-utils` install လုပ်ပြီးနောက် app directory ကို EFS နှင့် ချိတ်ဆက်ချိန် (reboot survival အတွက် `/etc/fstab` တွင် `_netdev` option တွဲထည့်) တွင် run သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `-t efs` သည် AWS EFS mount helper ကို ခေါ်သည်; `tls` သည် NFS traffic ကို Stunnel TLS 1.2+ ဖြင့် in-transit encrypt လုပ်သည်; `iam` သည် EC2 instance profile IAM role credentials ဖြင့် EFS File System Policy ကို authenticate လုပ်သည်; `accesspoint=fsap-...` သည် client ကို root `/` အစား သတ်မှတ်ထားသော non-root POSIX UID/GID နှင့် app subdirectory ထဲသို့ chroot-style ကန့်သတ်ပေးသည်။
+- **Before → After State / Expected Output:** Run မတိုင်မီ `/mnt/efs-app` သည် local root disk ပေါ်ရှိ ဗလာ directory ဖြစ်သည်။ Run ပြီးနောက် exit code `0` ဖြစ်ပြီး `df -hT /mnt/efs-app` တွင် filesystem type `nfs4` (8.0E elastic capacity) ပေါ်လာကာ `touch /mnt/efs-app/probe` လုပ်ပါက file owner သည် Access Point မှ enforce လုပ်သော UID `1001` ဖြစ်နေမည်။
+
+#### Amazon FSx Family — Picking the Right Specialized File System
+
+*SAA-C03* နှင့် production cloud architecture တွင် EFS တစ်ခုတည်း မလုံလောက်သော protocol/performance လိုအပ်ချက်များအတွက် **Amazon FSx** လေးမျိုးကို ခွဲခြားသိထားရမည်—
+
+| FSx Engine | Protocol | Key Strengths | Best-Fit Scenario |
+|---|---|---|---|
+| **FSx for Windows File Server** | Native **SMB** | Microsoft Active Directory, NTFS ACLs, DFS Namespaces, VSS snapshots, Multi-AZ failover, SSD/HDD | Windows EC2 apps, SQL Server shared files, enterprise AD home directories |
+| **FSx for Lustre** | POSIX (**Lustre**) | Sub-millisecond latency, hundreds of GB/s throughput, **direct Amazon S3 data repository sync** (Scratch vs Persistent) | Machine Learning / AI training, HPC, financial modeling, video rendering |
+| **FSx for NetApp ONTAP** | **NFS + SMB + iSCSI** (Multiprotocol!) | Instant zero-copy cloning (FlexClone), SnapMirror, compression/dedup, automatic capacity pool tiering | Lifting on-prem NetApp SAN/NAS or sharing one dataset across Linux + Windows |
+| **FSx for OpenZFS** | **NFS (v3/v4)** | Ultra-low latency (&lt;0.5 ms), up to 1M IOPS, ZFS snapshots/clones without app refactoring | Migrating on-premises Linux ZFS file servers with minimal latency overhead |
+
+---
+
+### 8.4 Amazon S3 & S3 Glacier: Consistency, Storage Classes, Access Points & Presigned URLs
+
+**Amazon Simple Storage Service (S3)** သည် AWS storage ဗိသုကာ၏ ကျောရိုးဖြစ်သည်။ Bucket name များသည် DNS namespace ဖြစ်၍ **globally unique** ဖြစ်ရသော်လည်း bucket နှင့် data များသည် သင်ရွေးချယ်သော **AWS Region** တစ်ခုအတွင်း AZ ၃ ခုနှင့်အထက်ပေါ် replicate လုပ်သိမ်းဆည်းထားပြီး သင်ကိုယ်တိုင် replication မဖွင့်မချင်း ထို Region အပြင်သို့ ဘယ်တော့မှ မထွက်ပါ။
+
+- **Strong Read-after-Write Consistency:** ခေတ်မီ Amazon S3 သည် object အသစ် `PUT`, existing object overwrite, `DELETE`, နှင့် `LIST` requests အားလုံးအတွက် **strong consistency** ကို အပိုကုန်ကျစရိတ်မရှိ အမြဲပေးသည် (eventual consistency ခေတ် ကုန်သွားပြီဖြစ်သည်)။
+- **Object Size & Multipart Upload:** Object တစ်ခုလျှင် max `5 TB` အထိ သိမ်းနိုင်သော်လည်း **single `PUT` request ၏ အမြင့်ဆုံးအရွယ်အစားမှာ `5 GB`** ဖြစ်သည်။ ထို့ကြောင့် `100 MB` ထက်ကြီးသော ဖိုင်များအတွက် **Multipart Upload** ကို အကြံပြုပြီး `5 GB` ထက်ကြီးလျှင် မဖြစ်မနေ သုံးရသည် (parallel upload + failed part တစ်ခုတည်း retry လုပ်နိုင်)။ *(Lifecycle rule တွင် `AbortIncompleteMultipartUpload` 7 ရက် ထည့်မထားလျှင် ပျက်ကျသွားသော orphan parts များက storage bill ကို တိတ်တဆိတ် စားနေတတ်သည်။)*
+- **S3 Storage Classes & Glacier Retrieval Matrix:**
+
+| Storage Class | Durability / AZs | Min Duration | Retrieval Speed | Retrieval Fee | Ideal Use Case |
+|---|---|---|---|---|---|
+| **S3 Express One Zone** | 11 nines / 1 AZ | None | **Single-digit ms** (10x faster) | Low | Latency-critical AI/ML training, interactive analytics |
+| **S3 Standard** | 11 nines / ≥3 AZ | None | Milliseconds | Free | Frequently accessed app assets, active Data Lake |
+| **S3 Intelligent-Tiering** | 11 nines / ≥3 AZ | None | Milliseconds (Auto-tier) | Free (small monitor fee) | Unknown or changing access patterns (objects ≥128 KB) |
+| **S3 Standard-IA** | 11 nines / ≥3 AZ | `30 days` | Milliseconds | Per-GB fee | Infrequent access backups needing instant DR restore |
+| **S3 One Zone-IA** | 11 nines / **1 AZ** | `30 days` | Milliseconds | Per-GB fee | ~20% cheaper; easily recreatable thumbnails / secondary copies |
+| **Glacier Instant Retrieval** | 11 nines / ≥3 AZ | `90 days` | **Milliseconds** | Higher per-GB | Quarterly audited medical/news/compliance archives needing instant read |
+| **Glacier Flexible Retrieval** | 11 nines / ≥3 AZ | `90 days` | Expedited `1–5 min` / Std `3–5 hr` / Bulk `5–12 hr` (free) | Tiered | Annual compliance audits, disaster backups |
+| **Glacier Deep Archive** | 11 nines / ≥3 AZ | `180 days` | Std `12 hr` / Bulk `48 hr` (No Expedited) | Lowest (~$0.99/TB/mo) | 7–10 year regulatory retention replacing magnetic tapes |
+
+> **Modern S3 API Correction:** စာအုပ်တွင် legacy standalone **S3 Glacier Vaults & Archives** API ကို ဖော်ပြထားသော်လည်း ခေတ်မီ production workload များတွင် S3 bucket တစ်ခုတည်းမှ `--storage-class GLACIER_IR`, `GLACIER` (Flexible), သို့မဟုတ် `DEEP_ARCHIVE` နှင့် S3 Lifecycle rules ကို တိုက်ရိုက်သုံးခြင်းက စီမံခန့်ခွဲမှုနှင့် IAM/Object Lock ပေါင်းစပ်မှု ပိုမိုလွယ်ကူလုံခြုံသည်။
+
+- **S3 Access Points, MRAP & Transfer Acceleration:** Shared Data Lake bucket တစ်ခုတည်းကို teams 20 ခု သုံးလာချိန်တွင် 20 KB bucket policy တစ်ခုတည်း မရှုပ်ထွေးစေရန် team တစ်ခုချင်းစီအတွက် သီးခြား hostname + VPC-only restriction ပါသော **S3 Access Points** ဖန်တီးနိုင်သည်။ Global multi-region active-active failover အတွက် **Multi-Region Access Points (MRAP)** နှင့် ကမ္ဘာတစ်ဝှမ်းမှ ဖိုင်ကြီးများ အမြန် upload တင်ရန် CloudFront edge locations ကို ဖြတ်သည့် **S3 Transfer Acceleration** ကို သုံးပါ။
+- **<TermTooltip term="S3 Presigned URL" meaningMy="S3 bucket ကို public မဖွင့်ဘဲ AWS credentials မရှိသော end-user အား သတ်မှတ်အချိန် (TTL) အတွင်း object တစ်ခုကိုသာ ယာယီ GET သို့ PUT ခွင့်ပေးသော SigV4-signed URL" sectionRef="A.8" />:** Private bucket ထဲမှ invoice PDF ကို customer download ဆွဲခွင့်ပေးလိုလျှင် bucket ကို public လုံးဝမဖွင့်ဘဲ app backend ၏ IAM Role (temporary STS credentials) ဖြင့် သက်တမ်းတို (`--expires-in 900`, 15 မိနစ်) Presigned URL ထုတ်ပေးပါ။
+
+#### Inline Command — Encrypted S3 Upload & Short-Lived Presigned URL
+
+```bash
+# 1) Upload backup with SSE-KMS and Standard-IA storage class
+aws s3 cp ./ledger-backup.tar.zst s3://prod-ledger-backups/2026/ \
+  --sse aws:kms \
+  --sse-kms-key-id alias/prod-s3 \
+  --storage-class STANDARD_IA
+
+# 2) Generate a 15-minute (900s) read-only Presigned URL using STS role credentials
+aws s3 presign s3://prod-ledger-backups/2026/ledger-backup.tar.zst --expires-in 900
+```
+
+- **ဘယ်အချိန် run မလဲ (Daily Ops):** Backup artifacts များကို KMS encryption + cost-optimized storage class ဖြင့် upload တင်ချိန်နှင့် auditor/user အား private object တစ်ခုကို ယာယီ share ပေးချိန်တွင် run သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `--sse aws:kms --sse-kms-key-id alias/prod-s3` သည် default SSE-S3 ထက် auditability နှင့် key-policy separation ပိုအားကောင်းသော KMS CMK encryption ကို သုံးသည်; `--storage-class STANDARD_IA` သည် object ကို Standard မှ lifecycle စောင့်မနေဘဲ Standard-IA ထဲ တိုက်ရိုက်ထည့်သည်; `--expires-in 900` သည် Presigned URL သက်တမ်းကို `900` စက္ကန့် (15 မိနစ်) ကန့်သတ်သည်။
+- **Before → After State / Expected Output:** `aws s3 cp` ပြီးနောက် `upload: ./ledger-backup.tar.zst to s3://...` ပြန်ထွက်ပြီး `head-object` တွင် `ServerSideEncryption: "aws:kms"`, `StorageClass: "STANDARD_IA"` ဖြစ်သွားသည်။ `aws s3 presign` က `X-Amz-Expires=900` နှင့် `X-Amz-Security-Token=...` (STS role) ပါသော HTTPS URL တစ်ကြောင်း ထုတ်ပေးပြီး 15 မိနစ်ပြည့်သည်နှင့် HTTP `403 Request has expired` ဖြစ်သွားမည်။
+
+---
+
+### 8.5 Hybrid Data Transfer & AWS Data Lake: DataSync, Lake Formation, Glue & Kinesis
+
+On-premises data center များမှ petabyte-scale data များကို AWS storage သို့ ရွှေ့ပြောင်းခြင်းနှင့် enterprise analytics တည်ဆောက်ခြင်းသည် *SAA-C03* Ch 8 ၏ နောက်ဆုံးအဓိကအပိုင်းဖြစ်သည်။
+
+#### Hybrid Transfer & Offline Migration Tools
+
+- **AWS DataSync:** On-premises NFS, SMB, HDFS သို့မဟုတ် object storage မှ **Amazon S3, EFS, FSx** သို့ online network (VPN/Direct Connect/Internet) မှတစ်ဆင့် TLS-encrypted, automated, scheduled transfer လုပ်ပေးသည်။ POSIX permissions, SMB ACLs, timestamps များကို ထိန်းသိမ်းပေးပြီး bandwidth throttling သတ်မှတ်နိုင်သည်။
+- **AWS Storage Gateway:** On-premises application များက low-latency local cache ဖြင့် AWS storage ကို ဆက်တိုက် သုံးလိုချိန်တွင် deploy လုပ်သည် (**S3 File Gateway**, **FSx File Gateway**, **Volume Gateway** [Cached/Stored], နှင့် S3 Glacier archive အတွက် **Tape Gateway**)။
+- **AWS Snow Family (Offline):** Network bandwidth နည်းပါးသော သို့မဟုတ် air-gapped နေရာများမှ terabytes/petabytes ရွှေ့ရန် **Snowcone** နှင့် **Snowball Edge** (encrypted physical appliances) ကို သုံးသည်။ *(2026 Note: စာအုပ်တွင်ပါသော AWS Snowmobile ထရပ်ကားဝန်ဆောင်မှုကို AWS က 2024 တွင် ရပ်ဆိုင်းလိုက်ပြီဖြစ်သည်။)*
+
+#### AWS Data Lake on S3 vs Data Warehouse (Amazon Redshift)
+
+Traditional **Data Warehouse (`Amazon Redshift`)** သည် relational, curated data များကို **schema-on-write** (မသိမ်းမီ table schema ကြိုတည်ဆောက်) ပုံစံဖြင့် business intelligence (BI) SQL queries မြန်မြန် run ရန် သင့်တော်သည်။ ဆန့်ကျင်ဘက်အားဖြင့် **AWS Data Lake** သည် **Amazon S3** ကို central repository အဖြစ် သုံး၍ structured (DB exports), semi-structured (JSON/logs), နှင့် unstructured (images/IoT/video) data အားလုံးကို မူရင်း format အတိုင်း **schema-on-read** သိမ်းဆည်းပြီး analytics နှင့် Machine Learning တွဲဖက် run နိုင်သည်။
+
+- **<TermTooltip term="AWS Lake Formation" meaningMy="Amazon S3 Data Lake အတွင်း data ingestion, cataloging နှင့် table/column/row-level fine-grained access permissions များကို တစ်နေရာတည်းမှ ဗဟိုထိန်းချုပ်ပေးသော governance service" sectionRef="A.8" />:** S3 bucket policies နှင့် IAM policies ရာပေါင်းများစွာ လိုက်ရေးမနေဘဲ analyst တစ်ဦးအား `customers` table ထဲမှ PII column (`national_id`) ကို ဖုံးကွယ်ပြီး ကျန် columns များကိုသာ Athena/Redshift Spectrum ဖြင့် ဖတ်ခွင့်ပေးနိုင်သည်။
+- **AWS Glue & Amazon Athena:** **AWS Glue Crawlers** က S3 ထဲရှိ raw data schema ကို အလိုအလျောက် စကင်န်ဖတ်၍ **Glue Data Catalog** တွင် မှတ်တမ်းတင်ပြီး serverless **Glue Spark ETL** jobs များက raw JSON/CSV ကို compressed columnar **Apache Parquet** format ပြောင်းပေးသည်။ ထိုအခါ **Amazon Athena** (serverless SQL) ဖြင့် scan လုပ်ရသော data ပမာဏ 80–90% လျော့ကျပြီး query ပိုမြန်ကာ စရိတ်အလွန်သက်သာသွားသည်။
+- **Real-Time Data Ingestion (`Kinesis`):** Real-time clickstreams/IoT events များကို custom ordering နှင့် sub-second processing လိုလျှင် **Amazon Kinesis Data Streams** ကိုသုံးပြီး၊ administration မလိုဘဲ S3 Data Lake ထဲ Parquet format ပြောင်း၍ တိုက်ရိုက်ချထည့်လိုလျှင် **Amazon Data Firehose** ကို ရွေးချယ်ပါ။
+
+---
+
+### 8.6 Storage Security & Pitfalls: Unencrypted EBS, EFS Root Exposure & Ransomware WORM Defense
+
+Storage misconfiguration တစ်ခုတည်းက database dump တစ်ခုလုံး ပေါက်ကြားခြင်း သို့မဟုတ် ransomware ကြောင့် backup အားလုံး ဆုံးရှုံးခြင်းအထိ ဖြစ်စေနိုင်သည်။
+
+<Warning title="Top 3 Production Storage Breaches & Legacy Traps">
+1. **Unencrypted EBS Volumes & Public Snapshots:** Account-level EBS Default Encryption မဖွင့်ထားပါက developer တစ်ဦးက `--encrypted` မေ့ပြီး DB volume ဖန်တီးမိလျှင် unencrypted snapshot ဖြစ်သွားပြီး public သို့မဟုတ် wrong account share မိပါက plaintext data အကုန်ပေါက်ကြားမည်။
+2. **EFS Cleartext NFS & Cross-Workload Root Access:** `mount -t efs fs-xxxx:/ /mnt/efs` ဟု `tls,iam,accesspoint=...` မပါဘဲ mount လုပ်ထားပါက container တစ်ခု compromised ဖြစ်လျှင် UID `0` (root) ဖြင့် EFS root `/` အောက်ရှိ အခြား teams များ၏ ဖိုင်အားလုံးကို ဖတ်/ဖျက်နိုင်သွားမည်။
+3. **Ransomware Wiping S3 Backups & Legacy ACL Exposure:** S3 Versioning ဖွင့်ထားရုံဖြင့် ransomware က `s3:DeleteObjectVersion` ခေါ်၍ version အားလုံး အပြီးဖျက်ပစ်နိုင်သည်။ ထို့အပြင် legacy S3 ACLs (`AllUsers` / `AuthenticatedUsers` — AWS account တိုင်းကို ခွင့်ပြုသော trap!) ကို မပိတ်ထားပါက bucket policy တင်းကျပ်နေသော်လည်း object public ပေါက်နိုင်သည်။
+</Warning>
+
+#### Mandatory Secure Defaults & Hardening Controls
+
+1. **EBS:** Region တိုင်းတွင် **EBS Encryption by Default** ဖွင့်ပြီး EBS Public Snapshot Sharing ကို block လုပ်ထားပါ။
+2. **EFS:** EFS File System Policy တွင် `aws:SecureTransport: false` ကို **Explicit Deny** လုပ်ပြီး `elasticfilesystem:ClientRootAccess` ကို Deny လုပ်ကာ workload တိုင်းကို **EFS Access Point** ဖြင့်သာ mount လုပ်စေပါ။
+3. **S3:** Account & Bucket နှစ်ဆင့်လုံးတွင် **S3 Block Public Access** (4 flags all `true`), **Object Ownership = `BucketOwnerEnforced`** (ACLs အားလုံး အပြီးပိတ်), **TLS-only Bucket Policy**, **Versioning**, နှင့် immutable backup များအတွက် <TermTooltip term="S3 Object Lock (WORM)" meaningMy="S3 object versions များကို သတ်မှတ်ထားသော retention ကာလအတွင်း မည်သူမျှ (Compliance mode တွင် AWS Root account ကိုယ်တိုင်ပင်) ဖျက်၍ သို့ ပြင်၍ မရအောင် ကာကွယ်ပေးသော Write-Once-Read-Many mechanism" sectionRef="A.8" /> (**Compliance Mode** — AWS Root account ပင် retention ကာလမပြည့်မီ မဖျက်/မတိုနိုင်; **Governance Mode** — special `s3:BypassGovernanceRetention` IAM permission ရှိသူက override လုပ်နိုင်၍ testing အတွက်သာ သင့်တော်) ကို ချမှတ်ပါ။
+
+#### Inline Command — Hardening & Negative Verification Test
+
+```bash
+# 1) Enable Region-wide EBS Encryption by Default (Hardening)
+aws ec2 enable-ebs-encryption-by-default --region ap-southeast-1
+
+# 2) Enforce WORM Compliance Object Lock (365 days) on backup bucket (Hardening)
+aws s3api put-object-lock-configuration \
+  --bucket prod-audit-worm \
+  --object-lock-configuration '{"ObjectLockEnabled":"Enabled","Rule":{"DefaultRetention":{"Mode":"COMPLIANCE","Days":365}}}'
+
+# 3) Negative Verification Test — confirm locked object version CANNOT be deleted
+aws ec2 get-ebs-encryption-by-default --region ap-southeast-1
+aws s3api delete-object \
+  --bucket prod-audit-worm \
+  --key 2026/audit-log.parquet \
+  --version-id "3sL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY"
+```
+
+- **ဘယ်အချိန် run မလဲ (Hardening & Incident Audit):** AWS account/region bootstrap လုပ်ချိန်၊ compliance backup bucket အသစ် ဖန်တီးချိန်နှင့် quarterly security audit တွင် defense အမှန်တကယ် အလုပ်လုပ်/မလုပ် သက်သေပြရန် run သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `enable-ebs-encryption-by-default` သည် region အတွင်း အသစ်ဖန်တီးသမျှ EBS volume/snapshot တိုင်းကို auto-encrypt လုပ်စေသည်; `put-object-lock-configuration` ရှိ `"Mode":"COMPLIANCE","Days":365` သည် upload တင်သမျှ object version တိုင်းကို 365 ရက်တိတိ un-deletable WORM lock ချပေးသည်; `delete-object --version-id` သည် version ကို တမင်ဖျက်ကြည့်သော negative security test ဖြစ်သည်။
+- **Before → After State / Expected Output:** `get-ebs-encryption-by-default` သည် `{"EbsEncryptionByDefault": true}` ပြန်ထုတ်ပေးရမည်။ Negative test ဖြစ်သော `delete-object --version-id` သည် `204` အစား **`An error occurred (AccessDenied) when calling the DeleteObject operation: Access Denied`** ဟု ငြင်းပယ်ခံရမှသာ ransomware WORM defense အမှန်တကယ် အလုပ်လုပ်ကြောင်း အတည်ပြုနိုင်မည်။
 
 ---
 
 ## Module A.8 Summary (What to Keep)
 
-- `Dev`, `Staging`, `Prod`, နှင့် `Log-Archive` ကို **AWS Organizations** အောက်တွင် သီးခြား AWS Accounts ခွဲပြီး **SCPs** ဖြင့် CloudTrail/region/root guardrails ချထားပါ။
-- **Permission Boundaries** ဖြင့် IAM role creation မှတစ်ဆင့် privilege escalation ဖြစ်ခြင်းကို ပိတ်ဆို့ပါ။
-- **IAM Access Analyzer** ကို စဉ်ဆက်မပြတ် run ၍ unintended external/public resource exposure များကို ဖမ်းပါ။
+- **Right Storage for the Workload:** Single-EC2 low-latency block → **EBS `gp3`** (or **`io2 Block Express`** for 256k IOPS / Multi-Attach with GFS2); ephemeral ultra-fast scratch → **EC2 Instance Store** (survives reboot, lost on stop/terminate); shared Linux NFSv4 → **Amazon EFS** (Elastic Throughput, Access Points); Windows SMB/AD → **FSx for Windows**; HPC/S3 POSIX → **FSx for Lustre**; multiprotocol NFS+SMB+iSCSI → **FSx for NetApp ONTAP**; unlimited HTTP/API + Data Lake → **Amazon S3**.
+- **Modern AWS Corrections:** Legacy `gp2` အစား `gp3` ကိုသာ သုံးပါ; EFS သည် Linux NFSv4 သာဖြစ်ပြီး Performance Mode ကို ဖန်တီးပြီးနောက် ပြောင်းမရပါ; S3 သည် strong read-after-write consistency နှင့် default SSE-S3 ပေးပြီး `>5 GB` အတွက် Multipart Upload လိုအပ်သည်; Glacier Direct S3 API (`GLACIER_IR`, `GLACIER`, `DEEP_ARCHIVE`) ကို legacy Vault API ထက် ဦးစားပေးပါ။
+- **Data Lake Pipeline:** On-prem migration အတွက် **DataSync** / **Storage Gateway**၊ S3 Data Lake governance အတွက် **Lake Formation + Glue (Parquet) + Athena + Kinesis Data Firehose** ကို တွဲဖက်အသုံးချပါ။
+- **Security-by-Default:** **EBS Encryption by Default** + **EFS `-o tls,iam,accesspoint=...` (Deny Root Access & non-TLS)** + **S3 Block Public Access + BucketOwnerEnforced (ACLs disabled) + Versioning + Object Lock Compliance Mode** + short-lived STS **Presigned URLs** တို့ကို အမြဲ enforce လုပ်ပြီး negative tests ဖြင့် အတည်ပြုပါ။

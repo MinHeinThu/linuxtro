@@ -1,1 +1,134 @@
-[]
+[
+  {
+    "id": "trace.aws.a5-s3-base-security",
+    "command": "python3 validate s3-security.json",
+    "sectionRef": "A.5",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Here-doc ဖြင့် `/var/tmp/lt_aws_a5_build/s3-security.json` ကို ဖန်တီးပြီး Python validator ကို ခေါ်ဆိုသည်။",
+        "whyMy": "S3 bucket deploy မလုပ်မီ Block Public Access, Object Ownership နှင့် SSE-KMS defaults များကို declarative JSON အဖြစ် စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Block Public Access flag ၄ ခုလုံး `true` နှင့် `ObjectOwnership=BucketOwnerEnforced` (legacy ACLs disabled) ဖြစ်ကြောင်း ဖိုင်အတွင်း အတည်ပြုသည်။",
+        "whyMy": "မတော်တဆ public ACL သို့ public policy ကြောင့် PII bucket ပေါက်ကြားခြင်းကို အခြေခံအဆင့်မှ ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`SSEAlgorithm=aws:kms`, CMK ARN နှင့် `BucketKeyEnabled=true` ကိုက်ညီကြောင်း စစ်ဆေးပြီး `S3_BASE_SECURITY_OK` ထုတ်ပေးသည်။",
+        "whyMy": "CloudTrail decrypt audit trail ရရှိနေစဉ် S3 Bucket Key ဖြင့် KMS API request cost ကို 99% အထိ လျှော့ချနိုင်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a5-s3-tls-kms-policy",
+    "command": "python3 simulate s3-bucket-policy.json (TLS-only + KMS)",
+    "sectionRef": "A.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a5_build/s3-bucket-policy.json` ထဲတွင် `DenyInsecureTransport` နှင့် `DenyNonKmsPutObject` statement ၂ ခု ရေးသားဖတ်ရှုသည်။",
+        "whyMy": "Step 1 ၏ bucket config ပေါ်တွင် resource-level Explicit Deny guardrail ထပ်ဆင့်အုပ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Negative test အဖြစ် plaintext HTTP request (`aws:SecureTransport=false`) နှင့် non-KMS `AES256` upload တို့ နှစ်ခုလုံး `EXPLICIT_DENY` ပြန်ကြောင်း စမ်းသပ်သည်။",
+        "whyMy": "Encryption in transit (TLS) နှင့် mandatory KMS upload header တို့ကို တကယ်ပိတ်ဆို့နိုင်ကြောင်း negative verification ဖြင့် သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "HTTPS + `aws:kms` request သာ `ALLOW` ဖြစ်ကြောင်း အတည်ပြုပြီး `S3_TLS_KMS_POLICY_OK` ထုတ်ပေးသည်။",
+        "whyMy": "တရားဝင် encrypted workflow မထိခိုက်ဘဲ မလုံခြုံသော request လမ်းကြောင်းများကိုသာ တိကျစွာ ပိတ်နိုင်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a5-kms-ebs-envelope",
+    "command": "python3 simulate kms-ebs-envelope",
+    "sectionRef": "A.5",
+    "steps": [
+      {
+        "layer": "user",
+        "whatMy": "256-bit ephemeral Data Encryption Key (DEK) ထုတ်၍ CMK ဖြင့် wrap (`CiphertextBlob`) လုပ်ကာ payload ကို encrypt ပြီးသည်နှင့် `plaintext_dek` ကို memory မှ `del` ဖြင့် ဖျက်ပစ်သည်။",
+        "whyMy": "KMS Envelope Encryption တွင် plaintext DEK ကို disk ပေါ် ဘယ်တော့မှ မသိမ်းဘဲ CMK-wrapped `CiphertextBlob` ကိုသာ သိမ်းရမည့် စည်းမျဉ်းကို လက်တွေ့ပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a5_build/kms-ebs-spec.json` တွင် `KeyOrigin=AWS_KMS`, `AutoRotationEnabled=true`, `AdminHasDecrypt=false` နှင့် `EbsEncryptionByDefault=true` သိမ်းဆည်းစစ်ဆေးသည်။",
+        "whyMy": "KMS Key Admin/User Separation of Duties နှင့် regional EBS default encryption baseline ကို အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "kernel",
+        "whatMy": "EBS plaintext data key သည် Nitro/bare-metal `protected-hypervisor-ram` ထဲတွင်သာ ရှိကြောင်း စစ်ဆေးပြီး `KMS_EBS_ENVELOPE_OK` ထုတ်ပေးသည်။",
+        "whyMy": "EC2 guest OS သို့ disk ပေါ်တွင် EBS encryption key မကျန်ခဲ့ဘဲ hypervisor RAM တွင်သာ transparent encrypt/decrypt လုပ်ပုံကို မှတ်မိစေရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a5-acm-secrets-worm",
+    "command": "python3 audit acm-secrets-worm.json && rm -rf /var/tmp/lt_aws_a5_build",
+    "sectionRef": "A.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Sandbox ထဲရှိ data security artifacts ၄ ဖိုင်လုံး (`s3-security`, `s3-bucket-policy`, `kms-ebs-spec`, `acm-secrets-worm`) စုံလင်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "At-rest, in-transit, WORM immutability နှင့် secret rotation ၄ လွှာလုံး ချိတ်ဆက်ပြည့်စုံကြောင်း end-to-end အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "S3 Object Lock versioning + Governance mode, ACM free DNS-validated auto-renew cert, နှင့် Secrets Manager 30-day rotation မှန်ကန်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Ransomware ကာကွယ်ရေး၊ TLS certificate expiry outage ရှောင်ရှားရေးနှင့် static DB password ဖယ်ရှားရေးတို့ကို အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`A5_DATA_SECURITY_BUILD_OK` ထုတ်ပြီးနောက် `/var/tmp/lt_aws_a5_build` sandbox ကို သန့်ရှင်းစွာ ဖျက်သိမ်းသည်။",
+        "whyMy": "Lab ပြီးဆုံးချိန် host filesystem ပေါ် ယာယီဖိုင်များ မကျန်ခဲ့စေရန် cleanup hygiene ထိန်းသိမ်းခြင်းဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a5-inc1-s3-ebs",
+    "command": "python3 verify /var/tmp/lt_aws_a5_inc1",
+    "sectionRef": "A.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Incident sandbox ရှိ `public-access-block.json`, `bucket-policy.json`, နှင့် `ebs-region-defaults.json` ဖိုင် ၃ ခု၏ ပြင်ဆင်ပြီး state ကို ဖတ်ရှုသည်။",
+        "whyMy": "INC-501 ၏ public PII leak နှင့် unencrypted EBS fault အားလုံး တကယ်ပျောက်သွားကြောင်း end-state verification လုပ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`bucket-policy.json` တွင် `Principal: \"*\"` Allow statement မရှိတော့ဘဲ `aws:SecureTransport=false` Explicit Deny ပါဝင်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Anonymous public download နှင့် plaintext HTTP downgrade attack နှစ်ခုလုံး ပိတ်သွားကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "S3 BPA 4 flags + `BucketOwnerEnforced` နှင့် regional `EbsEncryptionByDefault=true` + KMS key ARN အားလုံးကိုက်ညီ၍ `INC501_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "S3 နှင့် EBS အလွှာနှစ်ခုလုံး၏ SEV-1 data security faults များကို အပြီးပြင်ဆင်နိုင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a5-inc2-kms-acm-secrets",
+    "command": "python3 verify /var/tmp/lt_aws_a5_inc2",
+    "sectionRef": "A.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a5_inc2/` ရှိ `s3-kms-encryption.json`, `app-db-secret.json`, နှင့် `acm-cert.json` ၃ ဖိုင်လုံးကို ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "KMS cost spike, key rotation failure, static DB secret နှင့် expiring TLS cert faults အားလုံး ပြင်ပြီးကြောင်း verify လုပ်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`BucketKeyEnabled=true`, `KmsKeyOrigin=AWS_KMS` + `AutoRotationEnabled=true`, နှင့် Secrets Manager 30-day KMS-encrypted rotation မှန်ကန်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "S3 Bucket Key ဖြင့် KMS API bill လျှော့ချပြီး imported key auto-rotation trap နှင့် plaintext `.env` password အန္တရာယ်ကို ဖယ်ရှားနိုင်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "ACM cert သည် `StoredIn=acm`, `ValidationMethod=DNS`, `AutoRenew=true` နှင့် `MinTlsVersion=TLSv1.2+` ဖြစ်၍ `INC502_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "ALB HTTPS endpoint သည် weak TLSv1.0 နှင့် email-validation expiry outage မှ ကင်းဝေးသွားကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]

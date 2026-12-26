@@ -1,1 +1,134 @@
-[]
+[
+  {
+    "id": "trace.aws.a7-multiaz-topology",
+    "command": "Build Multi-AZ ALB/ASG + Per-AZ NAT Topology & Compute Composite Availability",
+    "sectionRef": "7.2",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Sandbox directory `/var/tmp/lt_aws_a7_build/` အတွင်း 3-AZ ALB, ASG (`HealthCheckType=ELB`), Per-AZ NAT Gateways နှင့် Multi-AZ Aurora topology JSON ကို ရေးသားသည်။",
+        "whyMy": "Tier တစ်ခုချင်းစီမှ Single Points of Failure (SPOF) များကို declarative config အဖြစ် တိကျစွာ သတ်မှတ်နိုင်ရန်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Python validator က Series Availability (`0.90 × 0.95 = 85.5%`) နှင့် 3-AZ Parallel Redundancy (`>= 99.6%`) ကို နှိုင်းယှဉ်တွက်ချက်ပြီး AZ တိုင်းတွင် သီးခြား NAT GW ရှိမရှိ စစ်ဆေးသည်။",
+        "whyMy": "Parallel redundancy သည် uptime ကို သိသိသာသာ မြှင့်တင်ပေးသော်လည်း AZ-bound NAT Gateway တစ်ခုတည်း မျှသုံးပါက hidden SPOF ပြန်ဝင်လာနိုင်သောကြောင့်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "ALB cross-zone load balancing နှင့် ELB health checks များက unhealthy target ကို traffic ဖြတ်ပြီး ASG မှ auto-replace လုပ်နိုင်ကြောင်း အတည်ပြုကာ `MULTIAZ_TOPOLOGY_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Default `EC2` health check သည် application crash (HTTP 500) ကို မသိဘဲ `ELB` health check မှသာ ချက်ချင်း replace လုပ်နိုင်သောကြောင့်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a7-dr-quota",
+    "command": "Validate Warm Standby DR Plan & Cross-Region Service Quota Parity",
+    "sectionRef": "7.3",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Primary `ap-southeast-1` မှ DR Region `ap-southeast-2` သို့ Warm Standby plan (`RTO <= 15m`, `RPO <= 5m`, `scaled-down-running`) နှင့် per-Region quota JSON ကို ရေးသားသည်။",
+        "whyMy": "Pilot Light (compute OFF) နှင့် Warm Standby (scaled-down live compute) ကွာခြားချက်ကို RTO/RPO target နှင့် ကိုက်ညီစွာ ချိန်ညှိရန်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Step 1 ၏ `alb-asg-topology.json` နှင့် Step 2 ၏ `dr-plan.json`, `service-quotas.json` ဖိုင်များကို ဖတ်၍ Region နှစ်ခု မတူညီကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Primary နှင့် DR ကို Region တစ်ခုတည်းထဲ ထားမိပါက Regional disaster ကို မကာကွယ်နိုင်သောကြောင့်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "DR Region ၏ `ec2_ondemand_standard_vcpus` နှင့် `elastic_ips` quotas များသည် Primary ထက် မနည်းကြောင်း အတည်ပြုပြီး `DR_QUOTA_PARITY_OK` ထုတ်ပေးသည်။",
+        "whyMy": "AWS Service Quotas သည် per-Region ဖြစ်၍ DR Region တွင် quota မတိုးထားပါက failover အချိန်တွင် `VcpuLimitExceeded` ဖြင့် ကျရှုံးတတ်သောကြောင့်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a7-r53-failover",
+    "command": "Simulate Route 53 Apex Alias Active-Passive Failover & Private CloudWatch Health Check",
+    "sectionRef": "7.4",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Zone apex `shop.example.com` အတွက် Primary နှင့် Secondary `A` Alias records (`evaluate_target_health: true`) နှင့် DNSSEC signing ကို configure လုပ်သည်။",
+        "whyMy": "Standard DNS တွင် Zone Apex ၌ `CNAME` ခွင့်မပြုဘဲ Route 53 Alias သည် အခမဲ့ဖြစ်ကာ ALB target health ကို တိုက်ရိုက်စစ်နိုင်သောကြောင့်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Private subnet DB အတွက် public endpoint health check မသုံးဘဲ `CLOUDWATCH_METRIC` alarm-backed health check ချိတ်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Route 53 public health checkers များသည် Private VPC endpoints များကို internet မှ တိုက်ရိုက် reach မလုပ်နိုင်သောကြောင့်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Primary ALB `healthy_targets` 0 ဖြစ်သွားသော outage ကို simulate လုပ်ရာ DNS resolution သည် Secondary DR ALB (`ap-southeast-2`) သို့ ပြောင်းသွားပြီး `R53_FAILOVER_SIM_OK` ထုတ်ပေးသည်။",
+        "whyMy": "`EvaluateTargetHealth: true` ဖွင့်ထားမှသာ ALB targets အားလုံး fail ဖြစ်ချိန် automatic failover အလုပ်လုပ်ကြောင်း သက်သေပြရန်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a7-backup-dnsfw",
+    "command": "Enforce AWS Backup Vault Lock (Compliance Mode) + DNS Firewall & Negative Test",
+    "sectionRef": "7.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Step 1–3 artifacts အားလုံး ရှိနေကြောင်း စစ်ဆေးပြီး `resilience-security.json` တွင် Compliance Mode Vault Lock (`min_retention_days=30`, `changeable_for_days=3`, `cross_account_copy=true`) နှင့် DNS Firewall `BLOCK`/`NXDOMAIN` ကို ရေးသားသည်။",
+        "whyMy": "Ransomware နှင့် DNS C2 exfiltration ကို HA/DR ဗိသုကာ၏ အစိတ်အပိုင်းအဖြစ် ပေါင်းစပ်ကာကွယ်ရန်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Negative test ၂ ခု (ransomware `DeleteRecoveryPoint` → `AccessDeniedException`, outbound malware DNS query → `NXDOMAIN`) ကို စမ်းသပ်အတည်ပြုပြီး `A7_RESILIENCE_BUILD_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Security control တစ်ခုသည် configuration ရေးရုံဖြင့် မလုံလောက်ဘဲ တိုက်ခိုက်မှုလမ်းကြောင်း အမှန်တကယ် ပိတ်ဆို့ခံရကြောင်း negative test ဖြင့် သက်သေပြရသောကြောင့်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_aws_a7_build` ဖြင့် sandbox directory ကို သန့်ရှင်းစွာ ဖျက်သိမ်းသည်။",
+        "whyMy": "Host filesystem ပေါ်တွင် temporary lab artifacts များ မကျန်ရစ်စေရန်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a7-inc701-spof",
+    "command": "Remediate INC-701: Per-AZ NAT Gateways, ASG ELB Health Checks & DR vCPU Quota",
+    "sectionRef": "7.2",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "`nat-routing.json` တွင် `ap-southeast-1b` အတွက် သီးခြား `nat-0222bbbb` ထည့်သွင်းပြီး AZ-b private route table ကို local NAT GW ဆီ ပြောင်းညွှန်သည်။",
+        "whyMy": "AZ-a NAT Gateway တစ်ခုတည်းကို AZ-b မှ မျှသုံးနေသော hidden single-AZ SPOF ကို အပြီးတိုင် ဖယ်ရှားရန်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`asg-config.json` ကို Multi-AZ (`>=2` AZs, `min_size >= 2`) နှင့် `health_check_type: ELB` သို့ ပြင်ဆင်ပြီး `dr-quotas.json` တွင် DR vCPU quota ကို `64` အထိ မြှင့်တင်သည်။",
+        "whyMy": "HTTP 500 crashed backend များကို ASG က auto-replace လုပ်နိုင်စေရန်နှင့် DR failover တွင် `VcpuLimitExceeded` မဖြစ်စေရန်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Read-only `verifyCommand` က ၃ ဖိုင်လုံး၏ end-state invariants များကို စစ်ဆေးအတည်ပြုပြီး `INC701_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Multi-AZ outage နှင့် cross-region scale-out fault ၃ ခုလုံး ပြေလည်ပြီးဖြစ်ကြောင်း state-based verification ဖြင့် အတည်ပြုရန်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a7-inc702-security",
+    "command": "Remediate INC-702: Compliance Vault Lock, Route 53 Apex Alias + DNSSEC & DNS Firewall",
+    "sectionRef": "7.5",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`backup-vault.json` တွင် `vault_lock_enabled: true`, `lock_mode: COMPLIANCE`, `min_retention_days: 30`, `changeable_for_days: 3`, နှင့် `cross_account_copy: true` ပြင်ဆင်သည်။",
+        "whyMy": "Compromised admin/root credentials များက ransomware attack အတွင်း backup recovery points များကို ဖျက်မရအောင် WORM immutability ပိတ်ဆို့ရန်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`route53-failover.json` တွင် apex `CNAME` ကို `A` Alias (`evaluate_target_health: true`, `ttl: 60`, `dnssec_signing: ENABLED`) သို့ ပြောင်းပြီး `dns-firewall.json` ကို `ALERT` မှ `BLOCK` (`NXDOMAIN`) သို့ ပြင်ဆင်သည်။",
+        "whyMy": "Stale DNS caching နှင့် apex CNAME bug ကြောင့် failover ပျက်ကွက်မှုကို ဖြေရှင်းပြီး outbound malware C2 DNS tunneling ကို အမှန်တကယ် ပိတ်ဆို့ရန်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "Read-only `verifyCommand` က security & failover invariants အားလုံးကို စစ်ဆေးအတည်ပြုပြီး `INC702_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Backup immutability, DNS failover readiness, နှင့် VPC outbound DNS blocking ၃ ခုလုံး production standard အတိုင်း မှန်ကန်ကြောင်း သက်သေပြရန်။"
+      }
+    ]
+  }
+]
