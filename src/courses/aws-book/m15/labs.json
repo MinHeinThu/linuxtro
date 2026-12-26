@@ -1,0 +1,340 @@
+[
+  {
+    "id": "LA.15.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: End-to-End AWS Network FinOps, CloudFront Edge & Anti-Exfiltration Architecture",
+    "scenarioMy": "Production Multi-AZ FinTech platform ၏ လစဉ် AWS network bill သည် `$11,400/mo` (`NAT Gateway Bytes $5,400` + `Cross-AZ $2,200` + `Direct S3/ALB Egress $3,800`) အထိ ဖောင်းပွနေသဖြင့် `/var/tmp/lt_aws_a15_build` isolated sandbox အတွင်း (1) Per-AZ NAT + Free S3/DynamoDB Gateway Endpoints + Interface Endpoint break-even & Same-AZ VPC Peering shortcut, (2) CloudFront SNI/Compression/Cache-Key/Origin-Shield edge delivery, နှင့် (3) `aws:ResourceOrgID` Anti-Exfiltration Endpoint Policy + VPC Flow Logs (`ALL`) + Origin Prefix List guardrails ကို အဆင့်လိုက် တည်ဆောက်၍ `>=65%` TCO savings နှင့် security invariants ကို သက်သေပြပါ။",
+    "sectionRefs": [
+      "A.15"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.15.1.1",
+        "titleMy": "Step 1: Per-AZ NAT Affinity, Free S3/DynamoDB Gateway Endpoints & Interface Endpoint Break-Even Model",
+        "setup": "rm -rf /var/tmp/lt_aws_a15_build && mkdir -p /var/tmp/lt_aws_a15_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a15_build/network-routing.json\n{\n  \"vpcId\": \"vpc-0fintech15\",\n  \"azCount\": 2,\n  \"natGateways\": [\n    {\"id\": \"nat-aza\", \"az\": \"ap-southeast-1a\", \"servesPrivateRouteTable\": \"rtb-priv-a\"},\n    {\"id\": \"nat-azb\", \"az\": \"ap-southeast-1b\", \"servesPrivateRouteTable\": \"rtb-priv-b\"}\n  ],\n  \"gatewayEndpoints\": [\n    {\"service\": \"s3\", \"routeTables\": [\"rtb-priv-a\", \"rtb-priv-b\"], \"hourlyUsd\": 0.0, \"perGbUsd\": 0.0, \"monthlyGb\": 90000},\n    {\"service\": \"dynamodb\", \"routeTables\": [\"rtb-priv-a\", \"rtb-priv-b\"], \"hourlyUsd\": 0.0, \"perGbUsd\": 0.0, \"monthlyGb\": 12000}\n  ],\n  \"interfaceEndpoints\": [\n    {\"service\": \"ecr.dkr\", \"azCount\": 2, \"monthlyGbTotal\": 24000, \"hourlyPerAzUsd\": 0.01, \"perGbUsd\": 0.01}\n  ],\n  \"internalAddressing\": \"PRIVATE_IP_ONLY\",\n  \"privateSubnetsMapPublicIp\": false,\n  \"heavySameAz2VpcLink\": \"VPC_PEERING_SAME_AZ\"\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a15_build/network-routing.json'))\nassert len(d['natGateways']) == d['azCount'] and len({n['az'] for n in d['natGateways']}) == d['azCount']\ngw_services = {g['service']: g for g in d['gatewayEndpoints']}\nassert {'s3', 'dynamodb'}.issubset(gw_services.keys())\nfor g in d['gatewayEndpoints']:\n    assert g['hourlyUsd'] == 0.0 and g['perGbUsd'] == 0.0 and len(g['routeTables']) == d['azCount']\n# Interface endpoint break-even check (~206 GB/AZ/mo vs NAT $0.045/GB)\nfor ie in d['interfaceEndpoints']:\n    nat_cost = ie['monthlyGbTotal'] * 0.045\n    ie_cost = (ie['azCount'] * ie['hourlyPerAzUsd'] * 720) + (ie['monthlyGbTotal'] * ie['perGbUsd'])\n    assert ie_cost < nat_cost\nassert d['internalAddressing'] == 'PRIVATE_IP_ONLY' and d['privateSubnetsMapPublicIp'] is False\nassert d['heavySameAz2VpcLink'] == 'VPC_PEERING_SAME_AZ'\nbaseline_nat = (90000 + 12000 + 24000) * 0.045 + 98.55\noptimized_nat = (2 * 0.045 * 720) + (2 * 0.01 * 720 + 24000 * 0.01)\npct = (1 - optimized_nat / baseline_nat) * 100\nassert pct >= 90.0\nprint(f'NET_FINOPS_ROUTING_OK nat_savings_pct={pct:.1f}%')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Private subnet မှ S3 (90 TB), DynamoDB (12 TB) နှင့် ECR (24 TB) traffic များကို NAT Gateway မှ Free Gateway Endpoints + ECR Interface Endpoint သို့ ပြောင်းလိုက်လျှင် NAT processing cost မည်မျှရာခိုင်နှုန်း သက်သာသွားမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NET_FINOPS_ROUTING_OK",
+            "hintMy": "Per-AZ NAT alignment, S3 & DynamoDB Gateway Endpoints (`$0`), ECR Interface Endpoint break-even pass, `PRIVATE_IP_ONLY`, `privateSubnetsMapPublicIp: false`, နှင့် `VPC_PEERING_SAME_AZ` အားလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NET_FINOPS_ROUTING_OK",
+          "failHintMy": "Per-AZ NAT alignment, S3 & DynamoDB Gateway Endpoints (`$0`), ECR Interface Endpoint break-even pass, `PRIVATE_IP_ONLY`, `privateSubnetsMapPublicIp: false`, နှင့် `VPC_PEERING_SAME_AZ` အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — Per-AZ NAT affinity, Free S3/DynamoDB Gateway Endpoints, ECR Interface Endpoint break-even နှင့် zero Public IPv4 internal addressing (`>=90%` NAT bill reduction) အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a15-build-routing",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a15_build/network-routing.json` ကို Step 4 end-to-end TCO cross-verification အတွက် sandbox ထဲ ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a15_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.15.1.2",
+        "titleMy": "Step 2: CloudFront Cost-Effective Edge Delivery (SNI Free SSL, Brotli/Gzip, Minimal Cache Key & Origin Shield)",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a15_build/cloudfront-finops.json\n{\n  \"vpcId\": \"vpc-0fintech15\",\n  \"originType\": \"S3_AND_ALB_AWS_ORIGIN\",\n  \"originToCloudFrontPerGbUsd\": 0.0,\n  \"originAccessControl\": \"OAC_SIGV4\",\n  \"sslSupportMethod\": \"sni-only\",\n  \"sslMonthlyUsd\": 0.0,\n  \"priceClass\": \"PriceClass_100\",\n  \"compressBrotliGzip\": true,\n  \"cacheKeyHeaders\": [\"Host\"],\n  \"cacheKeyForwardAllCookies\": false,\n  \"originShieldEnabled\": true,\n  \"securitySavingsBundleDiscountPct\": 30,\n  \"monthlyRawEgressGb\": 42000,\n  \"compressionRatio\": 0.65,\n  \"freeTierGb\": 1024\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a15_build/cloudfront-finops.json'))\nassert d['originToCloudFrontPerGbUsd'] == 0.0 and d['originAccessControl'] == 'OAC_SIGV4'\nassert d['sslSupportMethod'] == 'sni-only' and d['sslMonthlyUsd'] == 0.0\nassert d['priceClass'] == 'PriceClass_100' and d['compressBrotliGzip'] is True\nassert 'User-Agent' not in d['cacheKeyHeaders'] and d['cacheKeyForwardAllCookies'] is False\nassert d['originShieldEnabled'] is True\n# Compare Direct S3/ALB Egress ($0.09/GB after 100GB free) vs Compressed CloudFront + 1TB Free + 30% Bundle\ndirect_egress = (d['monthlyRawEgressGb'] - 100) * 0.09\ncompressed_gb = max(0, d['monthlyRawEgressGb'] * (1 - d['compressionRatio']) - d['freeTierGb'])\ncf_egress = compressed_gb * 0.085 * (1 - d['securitySavingsBundleDiscountPct'] / 100.0)\npct = (1 - cf_egress / direct_egress) * 100\nassert pct >= 75.0\nprint(f'CLOUDFRONT_FINOPS_OK edge_savings_pct={pct:.1f}%')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "CloudFront တွင် `sni-only` SSL (vs `$600/mo` `vip`), Brotli/Gzip compression, minimal Cache Key (`User-Agent` မထည့်), `PriceClass_100` နှင့် Security Savings Bundle တွဲသုံးပါက Direct Internet Egress ထက် ဘာကြောင့် 75%+ သက်သာသွားသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CLOUDFRONT_FINOPS_OK",
+            "hintMy": "`sni-only` (`$0`), `OAC_SIGV4`, `PriceClass_100`, `compressBrotliGzip: true`, minimal Cache Key (no `User-Agent`/all-cookies), `originShieldEnabled: true`, နှင့် `>=75%` edge savings ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CLOUDFRONT_FINOPS_OK",
+          "failHintMy": "`sni-only` (`$0`), `OAC_SIGV4`, `PriceClass_100`, `compressBrotliGzip: true`, minimal Cache Key (no `User-Agent`/all-cookies), `originShieldEnabled: true`, နှင့် `>=75%` edge savings ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — CloudFront Free AWS Origin Transfer, SNI Free SSL, Brotli/Gzip, minimal Cache Key, Origin Shield နှင့် `>=75%` egress reduction အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a15-build-cloudfront",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a15_build/cloudfront-finops.json` ကို `network-routing.json` နှင့်အတူ build sandbox ထဲ ဆက်လက်ထိန်းသိမ်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a15_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.15.1.3",
+        "titleMy": "Step 3 (Security Hardening): Scoped S3 Endpoint Policy (aws:ResourceOrgID), VPC Flow Logs & Direct-Origin Bypass Block",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a15_build/egress-security.json\n{\n  \"vpcId\": \"vpc-0fintech15\",\n  \"s3GatewayEndpointPolicy\": {\n    \"Version\": \"2012-10-17\",\n    \"Statement\": [\n      {\n        \"Sid\": \"AllowOnlyFintechOrgBuckets\",\n        \"Effect\": \"Allow\",\n        \"Principal\": \"*\",\n        \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:ListBucket\"],\n        \"Resource\": [\"arn:aws:s3:::prod-fintech-data\", \"arn:aws:s3:::prod-fintech-data/*\"],\n        \"Condition\": {\"StringEquals\": {\"aws:ResourceOrgID\": \"o-fintech15\"}}\n      }\n    ]\n  },\n  \"vpcFlowLogs\": {\"enabled\": true, \"trafficType\": \"ALL\", \"destination\": \"s3\", \"format\": \"parquet\", \"includesFlowDirection\": true},\n  \"albOriginIngressSource\": \"com.amazonaws.ap-southeast-1.cloudfront.origin-facing\",\n  \"s3BlockPublicAccess\": true,\n  \"dnsFirewallEnabled\": true,\n  \"costAnomalyAlertEnabled\": true\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a15_build/egress-security.json'))\nstmt = d['s3GatewayEndpointPolicy']['Statement'][0]\nassert '*' not in stmt['Resource']\nassert stmt['Condition']['StringEquals']['aws:ResourceOrgID'] == 'o-fintech15'\nassert d['vpcFlowLogs']['enabled'] and d['vpcFlowLogs']['trafficType'] == 'ALL' and d['vpcFlowLogs']['destination'] == 's3'\nassert d['albOriginIngressSource'].endswith('.cloudfront.origin-facing')\nassert d['s3BlockPublicAccess'] is True and d['dnsFirewallEnabled'] is True and d['costAnomalyAlertEnabled'] is True\n# Negative Security Test 1: Compromised EC2 attempts exfiltration to attacker external S3 bucket\ndef eval_s3_endpoint(policy, bucket_arn, bucket_org):\n    for s in policy['Statement']:\n        org_ok = s.get('Condition', {}).get('StringEquals', {}).get('aws:ResourceOrgID') == bucket_org\n        res_ok = any(bucket_arn == r or (r.endswith('/*') and bucket_arn.startswith(r[:-1])) for r in s['Resource'])\n        if s['Effect'] == 'Allow' and org_ok and res_ok:\n            return (200, 'ALLOW_ORG_BUCKET')\n    return (403, 'DENY_EXFIL_EXTERNAL_BUCKET')\nassert eval_s3_endpoint(d['s3GatewayEndpointPolicy'], 'arn:aws:s3:::attacker-exfil-99/dump.sql', 'o-attacker99') == (403, 'DENY_EXFIL_EXTERNAL_BUCKET')\nassert eval_s3_endpoint(d['s3GatewayEndpointPolicy'], 'arn:aws:s3:::prod-fintech-data/report.parquet', 'o-fintech15') == (200, 'ALLOW_ORG_BUCKET')\n# Negative Security Test 2: Attacker bypasses CloudFront WAF and hits ALB directly from 0.0.0.0/0\ndef eval_alb_sg(allowed_source, req_source):\n    return (200, 'ALLOW_CF') if req_source == allowed_source else (403, 'DENY_DIRECT_BYPASS')\nassert eval_alb_sg(d['albOriginIngressSource'], '203.0.113.55/32') == (403, 'DENY_DIRECT_BYPASS')\nprint('EGRESS_SECURITY_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Compromised EC2 instance တစ်လုံးက Free S3 Gateway Endpoint မှတစ်ဆင့် attacker ၏ external bucket (`o-attacker99`) သို့ data exfiltration စမ်းသပ်လျှင် နှင့် attacker က CloudFront WAF ကို ကျော်၍ ALB ကို တိုက်ရိုက်ခေါ်လျှင် မည်သည့် response များ ပြန်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "EGRESS_SECURITY_HARDENED_OK",
+            "hintMy": "S3 Endpoint Policy တွင် wildcard `*` မပါဘဲ `aws:ResourceOrgID: o-fintech15` ရှိရမည်၊ VPC Flow Logs (`ALL` to S3), CloudFront Origin-Facing Prefix List, DNS Firewall, Cost Anomaly Alert နှင့် negative security tests ၂ ခုလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:EGRESS_SECURITY_HARDENED_OK",
+          "failHintMy": "S3 Endpoint Policy တွင် wildcard `*` မပါဘဲ `aws:ResourceOrgID: o-fintech15` ရှိရမည်၊ VPC Flow Logs (`ALL` to S3), CloudFront Origin-Facing Prefix List, DNS Firewall, Cost Anomaly Alert နှင့် negative security tests ၂ ခုလုံး pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Anti-exfiltration S3 Gateway Endpoint Policy (`403` on external bucket), CloudFront Origin-Facing Prefix List (`403` on direct bypass), VPC Flow Logs (`ALL` to S3), DNS Firewall နှင့် Cost Anomaly Alert အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a15-build-security",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Network FinOps နှင့် Security artifacts ၃ ခုလုံး (`network-routing.json`, `cloudfront-finops.json`, `egress-security.json`) ကို Step 4 cross-verification နှင့် teardown အတွက် အသင့်ပြင်ထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a15_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.15.1.4",
+        "titleMy": "Step 4: End-to-End Network TCO Cross-Verification & Clean Sandbox Teardown",
+        "command": "python3 - <<'PY'\nimport json\nr = json.load(open('/var/tmp/lt_aws_a15_build/network-routing.json'))\nc = json.load(open('/var/tmp/lt_aws_a15_build/cloudfront-finops.json'))\ns = json.load(open('/var/tmp/lt_aws_a15_build/egress-security.json'))\nassert r['vpcId'] == c['vpcId'] == s['vpcId'] == 'vpc-0fintech15'\n# Baseline monthly bill: NAT $5400 + Cross-AZ $2200 + Direct Egress $3800 = $11400\nbaseline_total = 11400.0\nnew_nat_and_ep = (2 * 0.045 * 720) + (2 * 0.01 * 720 + 24000 * 0.01)\nnew_cross_az = 350.0  # residual Multi-AZ HA app traffic only (NAT hairpin & 2-VPC TGW eliminated)\nnew_edge = (42000 * 0.35 - 1024) * 0.085 * 0.70\noptimized_total = new_nat_and_ep + new_cross_az + new_edge\nsavings_pct = (1 - optimized_total / baseline_total) * 100\nassert savings_pct >= 80.0\nassert s['vpcFlowLogs']['enabled'] and s['s3BlockPublicAccess'] and c['originAccessControl'] == 'OAC_SIGV4'\nprint(f'A15_NET_FINOPS_BUILD_OK baseline=${baseline_total:.0f} optimized=${optimized_total:.0f} savings={savings_pct:.1f}%')\nPY\nrm -rf /var/tmp/lt_aws_a15_build && test ! -d /var/tmp/lt_aws_a15_build && echo 'SANDBOX_CLEAN_OK'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Step 1–3 ရှိ routing, CloudFront edge နှင့် security manifests ၃ ခုလုံးကို ပေါင်းစပ်တွက်ချက်သောအခါ `$11,400/mo` baseline network bill သည် မည်မျှအထိ လျော့ကျသွားပြီး teardown ပြီးနောက် sandbox directory ကျန်ရှိဦးမည်လား။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A15_NET_FINOPS_BUILD_OK",
+            "hintMy": "Artifacts ၃ ခုလုံး VPC ID တူညီပြီး total network savings >= 80% နှင့် security invariants အားလုံး pass ဖြစ်ရမည်။"
+          },
+          {
+            "kind": "contains",
+            "value": "SANDBOX_CLEAN_OK",
+            "hintMy": "`/var/tmp/lt_aws_a15_build` directory ကို အပြီးဖျက်ပြီး clean teardown အတည်ပြုရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:SANDBOX_CLEAN_OK",
+          "failHintMy": "Cross-verification (`A15_NET_FINOPS_BUILD_OK`) နှင့် clean teardown (`SANDBOX_CLEAN_OK`) နှစ်ခုလုံး ထွက်ရမည်။",
+          "passTraceMy": "Gate pass — End-to-end Network FinOps TCO (`>=80%` bill drop with zero security compromises) နှင့် clean sandbox teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a15-build-verify",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Final step — build artifacts အားလုံးကို cross-verify လုပ်ပြီး `/var/tmp/lt_aws_a15_build` ကို သန့်ရှင်းစွာ teardown ပြုလုပ်ပြီးစီးသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a15_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network FinOps Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.15.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1501: NAT Gateway Bill Explosion, Cross-AZ Hairpin & Transit Gateway Elephant-Flow Bleed",
+    "scenarioMy": "Incident Ticket **INC-1501 (P1 FinOps Billing Spike):** `/var/tmp/lt_aws_a15_inc1/net-bill-incident.json` တွင် network billing fault ၂ ပိုင်း ဖြစ်ပွားနေသည်—(Step 1 / NAT & Intra-Region Faults) Private subnets မှ S3 (75 TB/mo) နှင့် DynamoDB (10 TB/mo) traffic များသည် `NAT_GATEWAY` ဖြတ်နေသည်၊ AZ 3 ခုလုံးက AZ-A ရှိ single shared NAT Gateway (`SINGLE_AZ_SHARED`) ကို မျှသုံး၍ cross-AZ hairpin + SPOF ဖြစ်နေသည်၊ နှင့် internal microservices အချင်းချင်း `PUBLIC_IP` ဖြင့် ချိတ်ဆက်၍ same-AZ `$0.02/GB` + Public IPv4 fee ကျနေသည်။ (Step 2 / Endpoints & Multi-VPC/Hybrid Faults) Low-traffic internal API 20 ခု (`2 GB/mo` သာ) အတွက် 3-AZ Interface Endpoints 20 ခု ဖွင့်ထား၍ `$432/mo` အလဟဿ ကုန်နေသည်၊ VPC-A နှင့် VPC-B ကြား `150 TB/mo` same-AZ analytics flow ကို `TRANSIT_GATEWAY` (`$3,000/mo`!) ဖြတ်ပို့နေသည်၊ နှင့် on-premises သို့ `45 TB/mo` egress ကို `SITE_TO_SITE_VPN` (`$0.09/GB`) ဖြင့် ပို့နေသည်။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.15"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.15.2.1",
+        "titleMy": "Step 1: Remediate NAT Gateway S3/DynamoDB Bleed, Single-AZ NAT Hairpin & Public-IP Internal Trap",
+        "setup": "rm -rf /var/tmp/lt_aws_a15_inc1 && mkdir -p /var/tmp/lt_aws_a15_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a15_inc1/net-bill-incident.json\n{\n  \"intraRegion\": {\n    \"privateToS3Path\": \"NAT_GATEWAY\",\n    \"privateToDynamoPath\": \"NAT_GATEWAY\",\n    \"natTopology\": \"SINGLE_AZ_SHARED\",\n    \"internalAddressing\": \"PUBLIC_IP\",\n    \"privateSubnetAssignPublicIpv4\": true\n  },\n  \"endpointsAndConnectivity\": {\n    \"idleLowVolumeInterfaceEndpoints\": 20,\n    \"ecrHighVolumeEndpointType\": \"NAT_GATEWAY\",\n    \"sameAz150Tb2VpcLink\": \"TRANSIT_GATEWAY\",\n    \"onPrem45TbEgressLink\": \"SITE_TO_SITE_VPN\",\n    \"dxTransitEncryption\": \"NONE\"\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a15_inc1/net-bill-incident.json'\nd = json.load(open(p))\nd['intraRegion'].update({\n    'privateToS3Path': 'S3_GATEWAY_ENDPOINT',\n    'privateToDynamoPath': 'DYNAMODB_GATEWAY_ENDPOINT',\n    'natTopology': 'PER_AZ_LOCAL_NAT',\n    'internalAddressing': 'PRIVATE_IP_DNS',\n    'privateSubnetAssignPublicIpv4': False\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\ni = json.load(open('/var/tmp/lt_aws_a15_inc1/net-bill-incident.json'))['intraRegion']\nassert i['privateToS3Path'] == 'S3_GATEWAY_ENDPOINT'\nassert i['privateToDynamoPath'] == 'DYNAMODB_GATEWAY_ENDPOINT'\nassert i['natTopology'] == 'PER_AZ_LOCAL_NAT'\nassert i['internalAddressing'] == 'PRIVATE_IP_DNS'\nassert i['privateSubnetAssignPublicIpv4'] is False\nprint('INC1501_NAT_INTRA_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Same-AZ အတွင်း EC2 နှစ်လုံးက Public IP ဖြင့် ဆက်သွယ်လျှင် နှင့် AZ 3 ခုလုံးက single NAT Gateway တစ်ခုတည်း မျှသုံးလျှင် ဘာကြောင့် bill နှစ်ဆဖောင်းပွပြီး HA ပါ ကျဆင်းသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1501_NAT_INTRA_FIXED_OK",
+            "hintMy": "`S3_GATEWAY_ENDPOINT`, `DYNAMODB_GATEWAY_ENDPOINT`, `PER_AZ_LOCAL_NAT`, `PRIVATE_IP_DNS`, နှင့် `privateSubnetAssignPublicIpv4: false` အားလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1501_NAT_INTRA_FIXED_OK",
+          "failHintMy": "`S3_GATEWAY_ENDPOINT`, `DYNAMODB_GATEWAY_ENDPOINT`, `PER_AZ_LOCAL_NAT`, `PRIVATE_IP_DNS`, နှင့် `privateSubnetAssignPublicIpv4: false` အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1501 Step 1 Free Gateway Endpoints, per-AZ NAT affinity နှင့် Private IPv4 DNS addressing ပြင်ဆင်ပြီး။"
+        },
+        "traceId": "trace.aws.a15-inc1501-nat",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a15_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Incident Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.15.2.2",
+        "titleMy": "Step 2: Prune Idle Interface Endpoints, Fix TGW 150 TB Elephant Flow & Migrate 45 TB On-Prem Egress to Encrypted Direct Connect",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a15_inc1/net-bill-incident.json'\nd = json.load(open(p))\nd['endpointsAndConnectivity'].update({\n    'idleLowVolumeInterfaceEndpoints': 0,\n    'ecrHighVolumeEndpointType': 'INTERFACE_ENDPOINT',\n    'sameAz150Tb2VpcLink': 'VPC_PEERING_SAME_AZ',\n    'onPrem45TbEgressLink': 'DIRECT_CONNECT',\n    'dxTransitEncryption': 'MACSEC_OR_IPSEC_VPN'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nc = json.load(open('/var/tmp/lt_aws_a15_inc1/net-bill-incident.json'))['endpointsAndConnectivity']\nassert c['idleLowVolumeInterfaceEndpoints'] == 0\nassert c['ecrHighVolumeEndpointType'] == 'INTERFACE_ENDPOINT'\nassert c['sameAz150Tb2VpcLink'] == 'VPC_PEERING_SAME_AZ'\nassert c['onPrem45TbEgressLink'] == 'DIRECT_CONNECT'\nassert c['dxTransitEncryption'] == 'MACSEC_OR_IPSEC_VPN'\nprint('INC1501_CONNECTIVITY_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Same-AZ 150 TB VPC-to-VPC traffic ကို Transit Gateway မှ VPC Peering ပြောင်းခြင်းနှင့် 45 TB on-premises egress ကို VPN မှ Direct Connect ပြောင်းခြင်းတို့သည် လစဉ် မည်မျှခန့် သက်သာစေပြီး Direct Connect တွင် ဘယ် security control ထည့်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1501_CONNECTIVITY_FIXED_OK",
+            "hintMy": "`idleLowVolumeInterfaceEndpoints == 0`, `INTERFACE_ENDPOINT` (ECR), `VPC_PEERING_SAME_AZ`, `DIRECT_CONNECT`, နှင့် `MACSEC_OR_IPSEC_VPN` ၅ ချက်လုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1501_CONNECTIVITY_FIXED_OK",
+          "failHintMy": "`idleLowVolumeInterfaceEndpoints == 0`, `INTERFACE_ENDPOINT` (ECR), `VPC_PEERING_SAME_AZ`, `DIRECT_CONNECT`, နှင့် `MACSEC_OR_IPSEC_VPN` ၅ ချက်လုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1501 Step 2 Idle Interface Endpoint cleanup, ECR Interface Endpoint, Free Same-AZ VPC Peering shortcut နှင့် encrypted Direct Connect migration အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a15-inc1501-conn",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a15_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.15.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1502: CloudFront Cost Blowup ($600 SSL / 18% Hit Ratio), Direct-Origin Bypass & S3 Exfiltration Blindness",
+    "scenarioMy": "Incident Ticket **INC-1502 (P1 Edge FinOps & Security Incident):** `/var/tmp/lt_aws_a15_inc2/edge-egress-incident.json` တွင် ချို့ယွင်းချက် ၂ ပိုင်း ဖြစ်ပွားနေသည်—(Step 1 / CloudFront Cost & Caching Faults) Distribution တွင် legacy Dedicated IP SSL (`vip`, `$600/mo`!) ဖွင့်မိထားသည်၊ Brotli/Gzip compression ပိတ်ထားသည် (`false`)၊ Cache Key ထဲ `User-Agent` နှင့် all cookies ထည့်ထား၍ hit ratio `18%` သာ ရနေသည်၊ 98% US/EU app ဖြစ်သော်လည်း `PriceClass_All` ရွေးထားပြီး Origin Shield ပိတ်ထားသည်။ (Step 2 / Security & Exfiltration Faults) Free S3 Gateway Endpoint Policy တွင် wildcard `Resource: \"*\"` (no OrgID!) ဖြစ်နေ၍ compromised pod က external attacker S3 bucket ဆီ data exfiltrate လုပ်နိုင်သည်၊ S3 origin ကို legacy public/OAI ထား၍ direct WAF bypass ဖြစ်နေသည်၊ နှင့် VPC Flow Logs + Cost Anomaly Detection နှစ်ခုလုံး ပိတ်ထားသည်။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.15"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.15.3.1",
+        "titleMy": "Step 1: Fix CloudFront $600 VIP SSL, Compression, Cache-Key Fragmentation, Price Class & Origin Shield",
+        "setup": "rm -rf /var/tmp/lt_aws_a15_inc2 && mkdir -p /var/tmp/lt_aws_a15_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a15_inc2/edge-egress-incident.json\n{\n  \"cloudfrontFinOps\": {\n    \"sslSupportMethod\": \"vip\",\n    \"compressBrotliGzip\": false,\n    \"cacheKeyPolicy\": \"FORWARD_ALL_HEADERS_AND_COOKIES\",\n    \"priceClass\": \"PriceClass_All\",\n    \"originShieldEnabled\": false\n  },\n  \"egressSecurity\": {\n    \"s3EndpointResource\": \"*\",\n    \"s3EndpointOrgIdCondition\": null,\n    \"originAccessControl\": \"PUBLIC_BUCKET\",\n    \"s3BlockPublicAccess\": false,\n    \"albOriginIngress\": \"0.0.0.0/0\",\n    \"vpcFlowLogs\": \"DISABLED\",\n    \"costAnomalyAlert\": false\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a15_inc2/edge-egress-incident.json'\nd = json.load(open(p))\nd['cloudfrontFinOps'].update({\n    'sslSupportMethod': 'sni-only',\n    'compressBrotliGzip': True,\n    'cacheKeyPolicy': 'MINIMAL_HOST_PATH_VERSIONED',\n    'priceClass': 'PriceClass_100',\n    'originShieldEnabled': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nc = json.load(open('/var/tmp/lt_aws_a15_inc2/edge-egress-incident.json'))['cloudfrontFinOps']\nassert c['sslSupportMethod'] == 'sni-only'\nassert c['compressBrotliGzip'] is True\nassert c['cacheKeyPolicy'] == 'MINIMAL_HOST_PATH_VERSIONED'\nassert c['priceClass'] == 'PriceClass_100'\nassert c['originShieldEnabled'] is True\nprint('INC1502_CLOUDFRONT_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "CloudFront တွင် `vip` SSL မှ `sni-only` ပြောင်းခြင်းနှင့် Cache Key မှ `User-Agent`/all-cookies ဖယ်ရှားခြင်းသည် ကုန်ကျစရိတ်နှင့် origin load ကို မည်သို့ ပြောင်းလဲစေမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1502_CLOUDFRONT_FIXED_OK",
+            "hintMy": "`sni-only`, `compressBrotliGzip: true`, `MINIMAL_HOST_PATH_VERSIONED`, `PriceClass_100`, နှင့် `originShieldEnabled: true` ၅ ချက်လုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1502_CLOUDFRONT_FIXED_OK",
+          "failHintMy": "`sni-only`, `compressBrotliGzip: true`, `MINIMAL_HOST_PATH_VERSIONED`, `PriceClass_100`, နှင့် `originShieldEnabled: true` ၅ ချက်လုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1502 Step 1 CloudFront SNI Free SSL, Brotli/Gzip compression, minimal Cache Key, PriceClass_100 နှင့် Origin Shield remediation အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a15-inc1502-cf",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a15_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Incident Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.15.3.2",
+        "titleMy": "Step 2 (Security Hardening): Scope S3 Gateway Endpoint Policy, Enforce OAC + Origin Prefix List & Enable VPC Flow Logs",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a15_inc2/edge-egress-incident.json'\nd = json.load(open(p))\nd['egressSecurity'].update({\n    's3EndpointResource': 'arn:aws:s3:::prod-fintech-data/*',\n    's3EndpointOrgIdCondition': 'o-fintech15',\n    'originAccessControl': 'OAC_SIGV4',\n    's3BlockPublicAccess': True,\n    'albOriginIngress': 'com.amazonaws.ap-southeast-1.cloudfront.origin-facing',\n    'vpcFlowLogs': 'ALL_TO_S3',\n    'costAnomalyAlert': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\ns = json.load(open('/var/tmp/lt_aws_a15_inc2/edge-egress-incident.json'))['egressSecurity']\nassert s['s3EndpointResource'].startswith('arn:aws:s3:::') and s['s3EndpointResource'] != '*'\nassert str(s['s3EndpointOrgIdCondition']).startswith('o-')\nassert s['originAccessControl'] == 'OAC_SIGV4' and s['s3BlockPublicAccess'] is True\nassert s['albOriginIngress'].endswith('.cloudfront.origin-facing')\nassert s['vpcFlowLogs'] == 'ALL_TO_S3' and s['costAnomalyAlert'] is True\nprint('INC1502_EGRESS_SECURITY_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "S3 Gateway Endpoint Policy တွင် `Resource: \"*\"` ကို explicit Org bucket ARN + `aws:ResourceOrgID` ပြောင်းခြင်းနှင့် ALB ingress ကို `cloudfront.origin-facing` prefix list ကန့်သတ်ခြင်းက မည်သည့် တိုက်ခိုက်မှု ၂ မျိုးကို ပိတ်ဆို့သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1502_EGRESS_SECURITY_OK",
+            "hintMy": "Explicit S3 ARN + `o-...` OrgID condition, `OAC_SIGV4`, `s3BlockPublicAccess: true`, `cloudfront.origin-facing` prefix list, `vpcFlowLogs: ALL_TO_S3`, နှင့် `costAnomalyAlert: true` အားလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1502_EGRESS_SECURITY_OK",
+          "failHintMy": "Explicit S3 ARN + `o-...` OrgID condition, `OAC_SIGV4`, `s3BlockPublicAccess: true`, `cloudfront.origin-facing` prefix list, `vpcFlowLogs: ALL_TO_S3`, နှင့် `costAnomalyAlert: true` အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1502 Step 2 Scoped S3 Endpoint Policy, CloudFront OAC + Origin-Facing Prefix List, VPC Flow Logs (`ALL` to S3) နှင့် Cost Anomaly Alert remediation အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a15-inc1502-sec",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a15_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

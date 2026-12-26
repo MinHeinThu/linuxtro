@@ -1,0 +1,264 @@
+### 15.1 AWS Networking Services နှင့် Connectivity ကုန်ကျစရိတ် ဗိသုကာ (SAA-C03 Ch 15.1) <SectionRef section="A.15" />
+
+Cloud engineers အများစုသည် EC2 instance size နှင့် RDS storage ကိုသာ အာရုံစိုက်၍ optimize လုပ်လေ့ရှိသော်လည်း လကုန် AWS bill ထွက်လာသောအခါ **30% မှ 50% အထိ မမျှော်လင့်ဘဲ ဖောင်းပွနေတတ်သော hidden line item** မှာ **Networking & Data Transfer** ဖြစ်သည်။ နေ့စဉ်ဘဝ ဥပမာဖြင့် ကြည့်လျှင် Cloud networking သည် အခမဲ့အဝေးပြေးလမ်းမကြီးမဟုတ်ဘဲ **တံတားဖြတ်ခ (Toll Gates)** များ တပ်ဆင်ထားသော လမ်းကွန်ရက်နှင့် တူသည်။ ကားတစ်စီးသည် မြို့နယ်တစ်ခုတည်း (Same AZ) အတွင်း ကိုယ်ပိုင်လမ်း (Private IP) ဖြင့် မောင်းလျှင် အခမဲ့ဖြစ်သော်လည်း အခြားမြို့နယ်တံတား (Cross-AZ)၊ အခြားတိုင်းဒေသကြီး (Cross-Region)၊ သို့မဟုတ် ပြည်ပဂိတ် (NAT Gateway / Internet Egress) ကို ဖြတ်တိုင်း **ဂိတ်ကြေး (per-GB processing & egress fee)** နှင့် **ဂိတ်ထိန်းသိမ်းခ (hourly infrastructure fee)** နှစ်မျိုးလုံး ကျသင့်သည်။
+
+AWS network service တိုင်း၏ ဈေးနှုန်းဖွဲ့စည်းပုံသည် **Fixed Hourly Charge (နာရီအလိုက် infrastructure ကြေး)** + **Variable Usage/Data Processing Charge (ဖြတ်သန်းသော GB သို့မဟုတ် capacity unit ကြေး)** ဟူသော နှစ်ပိုင်းပေါင်းစပ်မှုဖြစ်သည်။ ဤမူကို **Elastic Load Balancing (ELB)**၊ **NAT Devices**၊ **VPC Endpoints** နှင့် **Multi-VPC Connectivity** တို့တွင် တိကျစွာ ခွဲခြမ်းနားလည်မှသာ ကုန်ကျစရိတ်မဖောင်းပွဘဲ High Availability ကို ထိန်းသိမ်းနိုင်မည်။
+
+#### Elastic Load Balancing (ALB, NLB, GWLB) နှင့် LCU Pricing ယန္တရာယ်
+
+ALB, NLB နှင့် GWLB တို့သည် လည်ပတ်နေသည့် နာရီတိုင်းအတွက် hourly charge (`~$0.0225/hr` ≈ `$16.40/mo` baseline in `us-east-1`) အပြင် <TermTooltip term="Load Balancer Capacity Unit (LCU)" meaningMy="Elastic Load Balancer တစ်ခု၏ တစ်နာရီအတွင်း traffic load ကို New Connections, Active Connections, Processed Bytes နှင့် Rule Evaluations ၄ မျိုးဖြင့် တိုင်းတာပြီး အမြင့်ဆုံး dimension တစ်ခုတည်းကိုသာ ကောက်ခံသော billing unit" sectionRef="A.15" /> (`~$0.008/LCU-hr` for ALB; `NLCU` for NLB) ဖြင့် ကောက်ခံသည်။ အရေးကြီးသော billing rule မှာ—**dimension ၄ မျိုးလုံးကို ပေါင်းမကောက်ဘဲ တစ်နာရီအတွင်း အမြင့်ဆုံး (max) တစ်ခုတည်းကိုသာ** ယူတွက်ခြင်းဖြစ်သည်—
+
+- **New Connections:** `25` new connections/sec (ALB)
+- **Active Connections:** `3,000` active connections/min (ALB)
+- **Processed Bytes:** `1 GB/hr` for EC2/IP targets (`0.4 GB/hr` for Lambda targets) — *2026 Book Correction: SAA-C03 စာအုပ်တွင် "1 GiB per second" ဟု စာစီအမှားပါနေသော်လည်း AWS official ALB LCU rate သည် **`1 GB per hour`** ဖြစ်သည်!*
+- **Rule Evaluations:** `1,000` rule evaluations/sec (ပထမ 10 rules သည် အခမဲ့ဖြစ်ပြီး rule အရေအတွက် များလာပါက `(rules - 10) × requests/sec` ဖြင့် တွက်သည်)။
+
+**FinOps Tip (ELB Consolidation):** Microservice 20 ခုအတွက် ALB 20 ခု ခွဲဆောက်လျှင် idle hourly fee တစ်ခုတည်းပင် `$328+/mo` ကျသင့်မည်။ ယင်းအစား ALB တစ်ခုတည်းပေါ်တွင် **Host-based / Path-based routing** ဖြင့် service များကို စုစည်းပါ။ Third-party firewall/IDS virtual appliances များအတွက် သုံးသော **Gateway Load Balancer (GWLB)** သည် **GENEVE protocol (UDP port `6061`)** ဖြင့် traffic ပို့ပြီး **GWLB Endpoint (PrivateLink)** တစ်ခုလျှင် hourly VPC attachment fee + per-GB data processing fee ကျသင့်သည်။
+
+#### NAT Gateway vs NAT Instance — AWS ၏ အကြီးဆုံး Network FinOps ထောင်ချောက်
+
+Private subnet ထဲရှိ EC2/ECS/Lambda workloads များက Internet သို့ outbound ထွက်ရန် (OS patches, third-party APIs) **NAT Gateway** ကို သုံးလေ့ရှိသည်။ Managed NAT Gateway သည် AZ တစ်ခုအတွင်း built-in redundancy ပါပြီး ခေတ်မီ AWS တွင် **100 Gbps** အထိ auto-scale နိုင်သည် (*စာအုပ်တွင် 50 Gbps ဟု ဖော်ပြထားသော်လည်း AWS က 100 Gbps သို့ တိုးမြှင့်ထားပြီးဖြစ်သည်*)။ သို့သော် ကုန်ကျစရိတ် ၂ ထပ်ရှိသည်—
+
+1. **Hourly Fee:** `~$0.045/hr` (`~$32.85/mo` per NAT Gateway — 3-AZ HA အတွက် `~$98.55/mo`)။
+2. **Data Processing Fee:** **`$0.045/GB`** (NAT Gateway ဖြတ်သန်းသမျှ inbound response ဖြစ်စေ outbound request ဖြစ်စေ တစ် GB တိုင်း!) — ထို့အပြင် Internet သို့ ထွက်သော traffic အတွက် standard Internet egress `$0.09/GB` လည်း ထပ်ပေါင်းသည်။
+
+| NAT Architecture Option | Hourly / Processing Cost | Availability & Ops Burden | Best Fit Use Case |
+|---|---|---|---|
+| **NAT Gateway (1 per AZ)** | `$0.045/hr` + **`$0.045/GB`** (No cross-AZ fee) | Managed HA, up to 100 Gbps, zero OS patching | Production HA workloads (paired with VPC Endpoints!) |
+| **Single Shared NAT Gateway** | `$0.045/hr` + `$0.045/GB` + **`$0.01/GB` cross-AZ** | **AZ SPOF!** AZ-A ကျလျှင် AZ-B/C outbound ပြတ် | Only non-critical dev/sandbox with low egress |
+| **EC2 NAT Instance (`fck-nat`)** | EC2 hourly only (e.g. `t4g.nano ~$3/mo`), **`$0/GB` NAT fee** | Self-managed ASG/patching, NIC bandwidth cap | Budget-constrained dev/test or high-egress non-HA batch |
+| **Egress-Only Internet GW (IPv6)** | **`$0.00/hr` + `$0.00/GB`** (standard DTO only) | Fully managed, horizontally scaled | Modern IPv6-capable private subnets reaching IPv6 endpoints |
+
+> <Warning title="Single-AZ NAT Gateway & S3-via-NAT Double Trap">
+> Production တွင် NAT hourly fee (`$33/mo`) ချွေတာချင်၍ AZ 3 ခုလုံးကို NAT Gateway တစ်ခုတည်း မျှသုံးခြင်းသည် **AZ Single Point of Failure** ဖြစ်စေရုံသာမက အခြား AZ များမှ traffic တိုင်းအတွက် `$0.01/GB` cross-AZ transfer fee ပါ ထပ်ပေါင်းကုန်ကျစေသည်။ ပိုဆိုးသည်မှာ private subnet မှ **Amazon S3 / DynamoDB** သို့ NAT Gateway ဖြတ်ပို့မိလျှင် **100 TB အတွက် `$4,600+/mo`** အလဟဿ ပေးနေရခြင်းဖြစ်သည်။
+> </Warning>
+
+#### Inline Command 1: Cost Explorer CLI ဖြင့် NAT Gateway နှင့် Data Transfer Spike ရှာဖွေခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Weekly FinOps Audit** သို့မဟုတ် AWS bill ရုတ်တရက် တက်လာသည့် **Cost Incident** တွင် NAT Gateway processing bytes, Cross-AZ transfer နှင့် Internet egress မည်သည့်အပိုင်းက အများဆုံးဖြစ်နေသည်ကို ချက်ချင်း ခွဲခြမ်းရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `--time-period Start=...,End=...`: စစ်ဆေးမည့် ကာလ (`Start` ပါဝင်၊ `End` မပါဝင်)။
+  - `--granularity MONTHLY`: လစဉ် စုစုပေါင်းကြည့်ရန် (`DAILY` ပြောင်းပါက spike စဖြစ်သည့်နေ့ကို တိကျစွာ မြင်နိုင်)။
+  - `--group-by Type=DIMENSION,Key=USAGE_TYPE`: `APS1-NatGateway-Bytes`, `APS1-DataTransfer-Regional-Bytes` စသည့် exact billing usage codes အလိုက် ခွဲပြသည်။
+  - `--filter '...'`: Network data transfer နှင့် NAT Gateway usage groups ၃ မျိုးကိုသာ စစ်ထုတ်သည်။
+
+```bash
+aws ce get-cost-and-usage \
+  --time-period Start=2026-03-01,End=2026-04-01 \
+  --granularity MONTHLY \
+  --metrics UnblendedCost \
+  --group-by Type=DIMENSION,Key=USAGE_TYPE \
+  --filter '{"Dimensions":{"Key":"USAGE_TYPE_GROUP","Values":["EC2: NAT Gateway - Data Processed","EC2: Data Transfer - Inter AZ","EC2: Data Transfer - Internet (Out)"]}}'
+```
+
+- **Before → After / Expected Output:** မရေရာသော EC2-Other bill တစ်ခုတည်းမှ `"APS1-NatGateway-Bytes": "$5,412.60"`, `"APS1-DataTransfer-Regional-Bytes": "$2,190.40"`, `"APS1-DataTransfer-Out-Bytes": "$3,805.10"` ဟု line-by-line JSON output ရရှိပြီး မည်သည့် bottleneck ကို အရင်ဖြတ်တောက်ရမည်ကို ချက်ချင်း သိရှိနိုင်သည်။
+
+---
+
+### 15.2 VPC Endpoints Break-Even Math နှင့် Multi-VPC Connectivity FinOps (SAA-C03 Ch 15.1) <SectionRef section="A.15" />
+
+Private subnet မှ AWS services များသို့ ဆက်သွယ်ရာတွင် NAT Gateway ကို ကျော်လွှားရန် **VPC Endpoints** နှစ်မျိုး ရှိပြီး ဈေးနှုန်းဖွဲ့စည်းပုံ လုံးဝကွာခြားသည်။
+
+1. <TermTooltip term="Gateway VPC Endpoint" meaningMy="Amazon S3 နှင့် Amazon DynamoDB နှစ်ခုတည်းအတွက် VPC Route Table prefix-list entry မှတစ်ဆင့် AWS private backbone ပေါ်သို့ တိုက်ရိုက်ပို့ပေးသော hourly fee $0 နှင့် per-GB data processing fee $0 လုံးဝအခမဲ့ endpoint" sectionRef="A.15" /> — **Amazon S3** နှင့် **Amazon DynamoDB** နှစ်ခုတည်းကိုသာ ထောက်ပံ့သည်။ Route table ထဲသို့ managed prefix list (`pl-xxxxxxxx -> vpce-xxxxxxxx`) ထည့်လိုက်ရုံဖြင့် hourly charge **`$0.00`** နှင့် data processing **`$0.00/GB`** ဖြင့် traffic အားလုံး NAT Gateway ကို ရှောင်ကွင်းသွားသည်။
+2. <TermTooltip term="Interface VPC Endpoint (AWS PrivateLink)" meaningMy="VPC subnet အတွင်း Elastic Network Interface (ENI) ဖန်တီး၍ ECR, Secrets Manager, STS, CloudWatch Logs, SQS နှင့် third-party SaaS များသို့ AWS private backbone ပေါ်မှ ချိတ်ဆက်ပေးသော per-AZ hourly + per-GB endpoint" sectionRef="A.15" /> — Amazon ECR, SSM, Secrets Manager, KMS, CloudWatch Logs, SQS, SNS နှင့် third-party PrivateLink services များကို ထောက်ပံ့သည်။ ဈေးနှုန်းမှာ **ENI per AZ `~$0.01/hr` (`~$7.20/mo/AZ`)** + **`$0.01/GB`** data processed (first 1 PB; volume များလျှင် `$0.006`–`$0.004/GB` အထိ ကျ) ဖြစ်သည်။ (*2026 Book Correction: စာအုပ် Table 15-3 တွင် Interface Endpoint row label ၌ `($0.045)` ဟု စာစီအမှား ရိုက်နှိပ်ထားသော်လည်း တွက်ချက်ထားသော ကိန်းဂဏန်း `$1,028` သည် အမှန်တကယ် Interface Endpoint rate ဖြစ်သည့် `$0.01/GB` ဖြင့် တွက်ထားခြင်းဖြစ်သည်!*)
+
+#### NAT Gateway vs Interface Endpoint Break-Even တွက်ချက်မှု (100 TB & Low-Volume Trap)
+
+- **High-Volume Case (ဥပမာ ECR container pulls `100 TB` / `500 hrs`, 2 AZs):**
+  - **NAT Gateway:** `$45` hourly + `$4,608` (`102,400 GB × $0.045`) = **`~$4,653`**
+  - **Interface Endpoint:** `$10` hourly + `$1,024` (`102,400 GB × $0.01`) = **`~$1,034`** (~78% သက်သာ!)
+  - **Gateway Endpoint (S3/DynamoDB):** **`$0.00`** (NAT idle hourly သာ ကျန် — 99% သက်သာ!)
+- **Low-Volume Break-Even Trap:** Interface Endpoint သည် AZ တစ်ခုလျှင် `$7.20/mo` ကျသင့်ပြီး NAT ထက် `$0.035/GB` (`$0.045 - $0.010`) သက်သာသဖြင့် break-even volume မှာ **`$7.20 / $0.035 ≈ 206 GB/month per AZ`** ဖြစ်သည်။ အကယ်၍ team တစ်ခုက compliance အကြောင်းပြချက်မရှိဘဲ low-traffic service 25 ခုအတွက် 3-AZ Interface Endpoints (ENIs 75 ခု) ဖွင့်လိုက်ပါက traffic 10 GB ပင် မရှိသော်လည်း **`$540/month`** hourly fee အလဟဿ ပေးနေရမည်။ ထို့ကြောင့် (1) S3/DynamoDB အတွက် **Gateway Endpoint အမြဲဖွင့်ပါ (Free!)**၊ (2) ECR, CloudWatch Logs, SQS ကဲ့သို့ ≥206 GB/AZ/mo high-volume APIs နှင့် strict zero-internet compliance workloads အတွက် **Interface Endpoint** ဖွင့်ပါ၊ (3) multi-VPC environment တွင် Interface Endpoints ကို **Central Shared Services VPC** တစ်ခုတည်း၌ စုစည်းပြီး Private Hosted Zones ဖြင့် မျှဝေသုံးစွဲပါ။
+
+#### Multi-VPC Connectivity FinOps: VPC Peering vs Transit Gateway vs VPC Sharing
+
+| Connectivity Pattern | Hourly Infrastructure Cost | Data Processing / Transfer Cost | Scale & Routing | Best FinOps Choice |
+|---|---|---|---|---|
+| **VPC Sharing (AWS RAM)** | **`$0.00/hr`** (shared NAT/Endpoints too!) | **Same-AZ `$0.00/GB`**, Cross-AZ `$0.01/GB` | Same AWS Organization accounts sharing subnets | Multiple teams in same Org needing zero-cost intra-AZ traffic |
+| **VPC Peering** | **`$0.00/hr`** | **Same-AZ `$0.00/GB`**, Cross-AZ `$0.01/GB`, Inter-Region `$0.02/GB`+ | Non-transitive; best for **&lt;10 VPCs** | Small number of high-throughput VPC pairs (e.g. ETL ↔ Data Lake) |
+| **AWS Transit Gateway (TGW)** | **`$0.05/hr`** (`~$36/mo`) per attached VPC/VPN | **`$0.02/GB`** processed (**even in same AZ!**) | Hub-and-spoke for `10–5,000` VPCs + DX/VPN | Enterprise scale; pair with direct VPC Peering for top elephant flows |
+
+> **Architect's Hybrid Shortcut:** Enterprise တွင် VPC 50 ခုကို Transit Gateway ဖြင့် ချိတ်ထားသော်လည်း VPC-A (Analytics) နှင့် VPC-B (Streaming) နှစ်ခုကြား လစဉ် `200 TB` traffic စီးဆင်းနေပါက TGW data processing ကြေးချည်း **`$4,000/month`** ကျသင့်မည်။ ထို VPC နှစ်ခုကြားတွင် **direct VPC Peering shortcut** တစ်ခု ထပ်ထည့်၍ same-AZ routing ထားလိုက်ရုံဖြင့် `$4,000/mo` ကို **`$0/mo`** သို့ ချက်ချင်း လျှော့ချနိုင်သည်။
+
+#### Inline Command 2: Free S3 Gateway VPC Endpoint ဖန်တီး၍ Scoped Policy ချိတ်ဆက်ခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** Private subnet workloads များ S3/DynamoDB သို့ NAT Gateway ဖြတ်နေကြောင်း Cost Explorer တွင် တွေ့ရှိချိန် (**FinOps Migration / Day-1 VPC Build**) ၌ run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `--vpc-endpoint-type Gateway`: `$0/hr` နှင့် `$0/GB` free Gateway Endpoint အမျိုးအစား ရွေးချယ်သည်။
+  - `--service-name com.amazonaws.<region>.s3`: Target regional S3 service (DynamoDB အတွက် `.dynamodb` ပြောင်းသုံး)။
+  - `--route-table-ids rtb-...`: Private subnet route tables အားလုံးတွင် AWS က managed prefix-list route အလိုအလျောက် ထည့်ပေးမည်။
+  - `--policy-document file://s3-endpoint-policy.json`: Wildcard `Resource: "*"` မထားဘဲ မိမိ AWS Organization bucket များသို့သာ ခွင့်ပြုသည့် anti-exfiltration policy ချိတ်ဆက်သည်။
+
+```bash
+aws ec2 create-vpc-endpoint \
+  --vpc-id vpc-0a1b2c3d4e5f67890 \
+  --vpc-endpoint-type Gateway \
+  --service-name com.amazonaws.ap-southeast-1.s3 \
+  --route-table-ids rtb-01priva rtb-02privb \
+  --policy-document file://s3-endpoint-policy.json
+```
+
+- **Before → After / Expected Output:** မတိုင်မီတွင် private subnet S3 traffic သည် `0.0.0.0/0 -> nat-xxx` ဖြတ်၍ `$0.045/GB` ကျနေရာမှ ဤ command run ပြီးသည်နှင့် `"State": "available"` JSON ပြန်လာပြီး `rtb-01priva`/`rtb-02privb` ထဲတွင် `pl-6fa54006 -> vpce-0abc...` route entry အလိုအလျောက် ပေါ်လာကာ S3 processing fee `$0.00/GB` ဖြစ်သွားသည်။
+
+---
+
+### 15.3 AWS Data Transfer Pricing Matrix နှင့် Hidden Billing Traps (SAA-C03 Ch 15.2) <SectionRef section="A.15" />
+
+AWS Data Transfer ကို ကျက်မှတ်မနေဘဲ **Boundary Crossing Mental Model** တစ်ခုတည်းဖြင့် တွက်ချက်နိုင်သည်—**"Inbound (Ingress) သည် အခမဲ့; Boundary (AZ, Region, Public IP, Internet) ဖြတ်ကျော်သော Outbound (Egress) သည် ပိုက်ဆံကုန်သည်"**။ အောက်ပါ matrix သည် SAA-C03 စာမေးပွဲနှင့် production FinOps design အတွက် အဓိက ဈေးနှုန်းဇယား (`us-east-1` baseline) ဖြစ်သည်—
+
+| Traffic Path / Boundary | Pricing (`us-east-1` Baseline) | Hidden Trap & Modern 2026 Clarification |
+|---|---|---|
+| **Internet → AWS (Ingress)** | **`$0.00/GB` (Free)** | Cloud provider အားလုံးတွင် inbound transfer အခမဲ့ (NAT GW ဖြတ်လျှင် NAT processing `$0.045/GB` ကျ!) |
+| **Same VPC + Same AZ (Private IPv4/IPv6)** | **`$0.00/GB` (Free)** | Same-AZ VPC Peering နှင့် VPC Sharing ပါ အခမဲ့ |
+| **Same VPC + Same AZ (Public IP / EIP!)** | **`$0.01/GB` out + `$0.01/GB` in (`$0.02/GB`)** | **Public IPv4 Trap!** 2024 Feb မှစ၍ public IPv4 တိုင်း **`$0.005/hr` (`~$3.60/mo`)** ပါ ထပ်ကောက်သည် |
+| **Cross-AZ (Same Region, Private IP)** | **`$0.01/GB` out + `$0.01/GB` in (`$0.02/GB` pair)** | Chatty microservices (Kafka/ES/Redis) ကို AZ ဖြတ်ခေါ်လျှင် bill ထိုးတက်! |
+| **Managed RDS Multi-AZ / Aurora Replication** | **`$0.00/GB` (Included Free)** | *Book Clarification:* Managed RDS/Aurora primary↔standby sync replication အခမဲ့; app↔RDS cross-AZ နှင့် self-managed EC2 DB replication က `$0.01/GB` each way ကျသည်! |
+| **Amazon EFS Multi-AZ vs One Zone** | Mount target same-AZ Free; **EFS One Zone ~47% cheaper** | Cross-AZ EFS mount target ချိတ်မိလျှင် `$0.01/GB` ကျသဖြင့် AZ-local DNS/mount target သုံးပါ |
+| **Cross-Region (Inter-Region)** | **`$0.02/GB`+** (source-region dependent) | `ap-southeast-1` မှ အခြား region သို့ `$0.09/GB` အထိ ရှိနိုင်၍ region ဈေးနှုန်း ကြိုစစ်ပါ |
+| **AWS → Internet (Direct EC2/S3 Egress)** | First **100 GB/mo Free**, then **`$0.09/GB`** (first 10 TB) | Tiered down (`$0.085` → `$0.07` → `$0.05/GB` at 150 TB+); CloudFront သုံးလျှင် ပိုသက်သာ! |
+
+#### Cross-AZ Chatty Workloads & AZ Affinity Pattern
+
+High Availability အတွက် Multi-AZ deploy လုပ်ရမည်ဖြစ်သော်လည်း **Cross-AZ chatty traffic** သည် ခေတ်မီ microservices (Kubernetes pods, Kafka brokers, Elasticsearch nodes, Redis clusters) တွင် bill ၏ 25%–40% အထိ ဖြစ်စေနိုင်သည်။ ဖြေရှင်းနည်း ၃ ခုမှာ—
+1. **AZ-Local Routing (Topology Aware Hints / ALB Cross-Zone Trade-off):** Stateless API → Cache/Backend calls များကို ဖြစ်နိုင်သမျှ **same-AZ targets** ဆီ ဦးစားပေးပို့ပါ (NLB တွင် cross-zone load balancing သည် default OFF ဖြစ်၍ same-AZ traffic free ဖြစ်သည်; ALB တွင် cross-zone ON ဖြစ်သော်လည်း ALB→target cross-AZ fee ကို AWS က မကောက်ခံဘဲ EC2→EC2 direct cross-AZ ကိုသာ ကောက်ခံသည်)။
+2. **Managed Replication over Self-Managed EC2 Clusters:** Self-managed PostgreSQL/MySQL ကို EC2 2 AZs ပေါ်တွင် streaming replicate လုပ်လျှင် replication byte တိုင်း cross-AZ `$0.02/GB` ကျသင့်သည်။ **Amazon RDS Multi-AZ** သို့မဟုတ် **Amazon Aurora** သုံးပါက primary-to-standby replication သည် **`$0.00/GB`** ဖြစ်သည်။
+3. **Private DNS & IPv6 First:** Internal services အချင်းချင်း ဘယ်တော့မှ Public IP/EIP ဖြင့် မချိတ်ဘဲ VPC Private Hosted Zone (`db.internal.corp`) ဖြင့်သာ ချိတ်ပါ။ 2024 ခုနှစ်မှစတင်သော **`$0.005/hr` Public IPv4 fee** ကို လျှော့ချရန် private subnets တွင် `MapPublicIpOnLaunch=false` ထားပြီး public ingress ကို ALB/CloudFront တစ်နေရာတည်းတွင် စုစည်းပါ။
+
+> **2026 Tooling Correction:** စာအုပ်တွင် ဖော်ပြထားသော *AWS Simple Monthly Calculator* သည် retired ဖြစ်သွားပြီဖြစ်၍ ခေတ်မီ estimation အတွက် **AWS Pricing Calculator** (`calculator.aws`)၊ **AWS Price List API** နှင့် production actuals အတွက် **Cost Explorer / CUR 2.0 + Athena** ကိုသာ အသုံးပြုပါ။
+
+#### Inline Command 3: Public IPv4 Exposure နှင့် NAT Gateway AZ Alignment စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Weekly FinOps & Attack-Surface Audit** တွင် `$0.005/hr` Public IPv4 waste, `$0.01/GB` public-IP transfer trap နှင့် single-AZ NAT SPOF ရှိ/မရှိ စစ်ဆေးရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `describe-network-interfaces --filters Name=association.public-ip,Values='*'`: Public IPv4 တပ်ထားသော ENI အားလုံး (EC2, NAT GW, ALB, RDS) ကို စစ်ထုတ်သည်။
+  - `--query 'NetworkInterfaces[].{...}' --output table`: ENI ID, AZ, Public IP နှင့် Description ကို ဇယားဖြင့် ရှင်းလင်းစွာ ပြသသည်။
+
+```bash
+aws ec2 describe-network-interfaces \
+  --filters Name=association.public-ip,Values='*' \
+  --query 'NetworkInterfaces[].{ENI:NetworkInterfaceId,AZ:AvailabilityZone,PublicIP:Association.PublicIp,Desc:Description}' \
+  --output table
+```
+
+- **Before → After / Expected Output:** Public IPv4 ပိုင်ဆိုင်ထားသော interface စာရင်းထွက်လာပြီး NAT Gateway / Public ALB မှလွဲ၍ private application instances သို့မဟုတ် orphaned Elastic IPs များတွင် Public IP ရှိနေပါက ချက်ချင်း ဖြုတ်သိမ်း (disassociate/release) နိုင်သည်။
+
+---
+
+### 15.4 Hybrid Connectivity FinOps: Site-to-Site VPN vs AWS Direct Connect (SAA-C03 Ch 15.1–15.2) <SectionRef section="A.15" />
+
+On-premises data center နှင့် AWS VPC ချိတ်ဆက်ရာတွင် ingress သည် အခမဲ့ဖြစ်သော်လည်း **AWS မှ on-premises သို့ outbound data transfer (DTO)** နှုန်းထားသည် VPN နှင့် Direct Connect ကြား 4x ကျော် ကွာခြားသည်—
+
+- **AWS Site-to-Site VPN:** Connection fee `$0.05/hr` (`~$36/mo` per VPN connection) + standard Internet DTO (**`$0.09/GB`** after first 100 GB free). *Book Example:* 30 days, `2,000 GB` in (free) + `800 GB` out → `$36` + `(700 × $0.09 = $63)` = **`$99/month`**။ **Accelerated Site-to-Site VPN** ဖွင့်လျှင် Global Accelerator hourly + per-GB fees ထပ်ပေါင်းသည်။
+- **AWS Direct Connect (DX):** Dedicated/Hosted port-hour (`~$0.30/hr` ≈ `$216/mo` for 1 Gbps; `~$2.25/hr` ≈ `$1,620/mo` for 10 Gbps) + **Direct Connect DTO (`~$0.02/GB` in US/EU vs `$0.09/GB` internet!)**။
+- **Break-Even Decision:** Monthly outbound traffic သည် `40 TB` (`40,960 GB`) ရှိပါက—
+  - **VPN:** `$36` + `~$3,677` = **`~$3,713/month`** (shared internet jitter ပါ!)
+  - **Direct Connect (1 Gbps):** `$216` port + `$819` (`40,960 × $0.02`) = **`~$1,035/month`** (**~72% သက်သာ!**)
+  - ယေဘုယျအားဖြင့် outbound traffic **`3–5 TB/month` ကျော်လာသည်နှင့် Direct Connect က ပိုသက်သာပြီး** latency လည်း တည်ငြိမ်သည်။ Multiple VPCs ချိတ်ရန် **Direct Connect Gateway + Transit Gateway** သုံးပါ။ *(Security Reminder: Direct Connect သည် private fiber ဖြစ်သော်လည်း default တွင် Layer-3 encrypted မဟုတ်၍ sensitive data အတွက် **MACsec (10/100 Gbps)** သို့မဟုတ် **IPsec VPN over Direct Connect** တွဲဖက်အသုံးပြုပါ!)*
+
+---
+
+### 15.5 Edge FinOps: Amazon CloudFront, Origin Shield နှင့် AWS Global Accelerator (SAA-C03 Ch 15.1 & 15.3) <SectionRef section="A.15" />
+
+အင်ဂျင်နီယာအများစုသည် **Amazon CloudFront** ကို latency လျှော့ချသော CDN ဟုသာ မြင်ကြသော်လည်း AWS တွင် CloudFront သည် **အထိရောက်ဆုံး Internet Egress Cost-Cutting Tool** ဖြစ်သည်။ အကြောင်းရင်း ၃ ချက်ရှိသည်—
+
+1. **AWS Origin → CloudFront Transfer သည် `$0.00/GB` (FREE!):** S3, EC2 သို့မဟုတ် ALB မှ CloudFront edge location သို့ data ပို့ခ လုံးဝ အခမဲ့ဖြစ်သည်။
+2. **Always Free Tier (1 TB/month + 10M HTTP/HTTPS requests/month):** *2026 Book Correction: SAA-C03 စာအုပ်တွင် "50 GiB ကျော်မှ CloudFront က ပိုသက်သာသည်" ဟု ခေတ်ဟောင်းကိန်းဂဏန်း ဖော်ပြထားသော်လည်း AWS ၏ ခေတ်မီ **Always Free 1 TB/month CloudFront egress tier** ကြောင့် direct S3/EC2 egress (`100 GB` free ပြီးလျှင် `$0.09/GB`) ထက် CloudFront က ချက်ချင်း ပိုသက်သာသည်။*
+3. **Lower Tiered Egress + Compression + Savings Bundle:** 1 TB ကျော်သွားလျှင်ပင် CloudFront (`$0.085/GB` US/EU) သည် direct EC2/S3 (`$0.09/GB`) ထက် သက်သာပြီး **Brotli/Gzip compression** ဖွင့်ထားပါက JSON/HTML/JS/CSS egress bytes ကို **60%–80%** အထိ လျှော့ချပေးသည်။ 1-year commit ဖြစ်သော **CloudFront Security Savings Bundle** ဖြင့် delivery cost **30% အထိ** လျှော့စျေး + 10% AWS WAF credit ရရှိနိုင်သည်။
+
+#### CloudFront Cost Traps & Cache Hit Ratio Optimization
+
+- **SNI Free SSL vs `$600/mo` Dedicated IP SSL Trap:** ACM certificate ဖြင့် **SNI (`sni-only`)** သုံးလျှင် **`$0/month`** အခမဲ့ဖြစ်သည်။ Legacy browser များအတွက်သာ လိုအပ်ခဲ့သော **Dedicated IP Custom SSL (`vip`)** ကို မှားရွေးမိလျှင် certificate တစ်ခုလျှင် **`$600/month`** ဖြတ်ခံရမည်!
+- **Cache Key Minimization:** <TermTooltip term="Cache Key" meaningMy="CloudFront edge cache အတွင်း object တစ်ခုကို ထူးခြားစွာ ခွဲခြားသိမ်းဆည်းရန် သုံးသော identifier (default: distribution domain + URL path) ဖြစ်ပြီး မလိုအပ်သော headers/cookies ထည့်မိပါက cache hit ratio ကျဆင်းစေသည်" sectionRef="A.15" /> ထဲသို့ `User-Agent`, `Accept-Language`, သို့မဟုတ် unbounded session cookies / random query strings (`?utm_source=...`) ထည့်မိလျှင် object တစ်ခုတည်းကို cache entry ထောင်ပေါင်းများစွာ ခွဲသိမ်း၍ **Cache Hit Ratio 95% မှ 15% သို့ ပြုတ်ကျ** ပြီး origin compute/DB bill ထိုးတက်သွားမည်။ Cache Policy တွင် လိုအပ်သော parameter များကိုသာ allowlist လုပ်ပြီး immutable hashed assets (`app.8f91c.js`) တွင် long `Cache-Control: max-age=31536000, immutable` ထားခြင်းဖြင့် paid invalidation (`$0.005/path` after 1,000 free paths/mo) ကို ရှောင်ပါ။
+- **Price Classes:** အသုံးပြုသူ 98% သည် US နှင့် Europe တွင်သာ ရှိပါက `PriceClass_All` (South America `$0.110/GB`, Australia `$0.114/GB` ပါဝင်) အစား **`PriceClass_100`** (US/Canada/EU) ရွေးချယ်ခြင်းဖြင့် edge egress bill ကို ထိန်းချုပ်နိုင်သည်။
+- <TermTooltip term="CloudFront Origin Shield" meaningMy="ကမ္ဘာတစ်ဝှမ်းရှိ Regional Edge Caches များနှင့် Origin server ကြားတွင် ဗဟို caching layer တစ်ခု ထပ်ခံပေး၍ cache miss traffic များကို collapse လုပ်ကာ origin load နှင့် S3 GET/compute cost ကို လျှော့ချပေးသော CloudFront feature" sectionRef="A.15" />: Regional Edge Cache များစွာမှ origin သို့ တပြိုင်နက် cache miss ဝင်လာမှုကို တစ်ကြိမ်တည်းအဖြစ် collapse လုပ်ပေးသည် (`~$0.0075–$0.0090` per 10,000 requests) — heavy dynamic origin သို့မဟုတ် multi-CDN workloads များတွင် origin compute/DB scaling ကြေး သိသိသာသာ သက်သာစေသည်။
+
+#### S3 Transfer Acceleration vs AWS Global Accelerator (ဘယ်အချိန် ရွေးမလဲ)
+
+- **Amazon S3 Transfer Acceleration:** ကမ္ဘာတစ်ဝှမ်းမှ clients များက **single S3 bucket** တစ်ခုဆီ large files upload/download လုပ်ရာတွင် အနီးဆုံး edge location မှတစ်ဆင့် AWS backbone ပေါ်သို့ တင်ပေးသည် (`+$0.04–$0.08/GB` — direct upload ထက် မမြန်လျှင် AWS က fee မကောက်ပါ!)။
+- **AWS Global Accelerator:** **Non-HTTP TCP/UDP** workloads (gaming, VoIP, IoT, MQTT) သို့မဟုတ် **2 static Anycast IPs + sub-second Multi-Region failover** လိုအပ်သည့် non-cacheable APIs အတွက် သုံးသည် (`$0.025/hr` ≈ `$18/mo` per accelerator + DT-Premium fee + standard EC2 DTO)။ Cacheable web/media content အတွက် Global Accelerator မသုံးဘဲ CloudFront ကိုသာ သုံးပါ။
+
+#### Inline Command 4: CloudFront Distribution Cost Config စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Edge FinOps Audit** သို့မဟုတ် CloudFront bill နှင့် origin load မြင့်တက်နေချိန်တွင် `$600/mo` legacy SSL, disabled compression, Price Class နှင့် Origin Shield ကို စစ်ဆေးရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `get-distribution-config --id <DIST_ID>`: Target distribution ၏ live configuration JSON ကို ဖတ်သည်။
+  - `--query 'DistributionConfig.{...}'`: `PriceClass`, `Compress`, `SSLSupportMethod` (`sni-only` vs `vip`) နှင့် `OriginShield` ၄ ချက်ကိုသာ တစ်ချက်တည်း ခွဲထုတ်ပြသည်။
+
+```bash
+aws cloudfront get-distribution-config \
+  --id E1A2B3C4D5E6F7 \
+  --query 'DistributionConfig.{PriceClass:PriceClass,Compress:DefaultCacheBehavior.Compress,SSL:ViewerCertificate.SSLSupportMethod,OriginShield:Origins.Items[0].OriginShield}'
+```
+
+- **Before → After / Expected Output:** ဥပမာ `{"PriceClass": "PriceClass_All", "Compress": false, "SSL": "vip", "OriginShield": {"Enabled": false}}` ဟု တွေ့ရှိပါက `sni-only` (`$600/mo` ချက်ချင်းသက်သာ), `Compress: true`, `PriceClass_100` နှင့် `OriginShield.Enabled: true` သို့ ပြင်ဆင်ပြီး ပြန်စစ်ဆေးနိုင်သည်။
+
+---
+
+### 15.6 Network FinOps Security & Pitfalls: Exfiltration, Direct-Origin Bypass နှင့် Public IPv4 Risk <SectionRef section="A.15" />
+
+Cost optimization ကို security context မပါဘဲ လုပ်ဆောင်ပါက cloud account တစ်ခုလုံးကို တိုက်ခိုက်ခံရစေနိုင်သော fatal misconfigurations ၃ မျိုး ဖြစ်ပွားလေ့ရှိသည်—
+
+> <Warning title="Security-by-Default Alert: Cheap Shortcuts That Open Data Breaches">
+> 1. **NAT ကြေးချွေတာရန် Private Workloads ကို Public IPv4 ပေးခြင်း:** EC2/ECS ကို public subnet ထဲ ပို့၍ IGW ဖြင့် ထွက်ခိုင်းခြင်းသည် internet port-scanners နှင့် zero-day exploits များထံ workload ကို တိုက်ရိုက် expose လုပ်ပေးရုံသာမက `$0.005/hr` Public IPv4 နှင့် `$0.01/GB` public-IP transfer trap ပါ ဖြစ်စေသည်။
+> 2. **Wildcard S3 Gateway Endpoint Policy (`Resource: "*"`):** Free S3 Gateway Endpoint ဖွင့်ပြီး default policy (`Allow s3:* on *`) ထားခဲ့ပါက compromised EC2 instance တစ်လုံးသည် **NAT Gateway နှင့် Firewall ကို ကျော်၍ attacker ၏ external AWS account S3 bucket ဆီ TB ပေါင်းများစွာ အခမဲ့ data exfiltration** လုပ်သွားနိုင်သည်!
+> 3. **Direct Origin Bypass (CloudFront WAF/OAC မပိတ်ထားခြင်း):** CloudFront ရှေ့တင်ထားသော်လည်း S3 bucket ကို public ဖွင့်ထားခြင်း သို့မဟုတ် ALB Security Group တွင် `0.0.0.0/0` ဖွင့်ထားခြင်းကြောင့် attacker များက CloudFront cache နှင့် AWS WAF ကို ကျော်၍ origin ကို တိုက်ရိုက် DDoS/scrape လုပ်ကာ direct egress bill (`$0.09/GB`) ထိုးတက်စေသည်။
+> </Warning>
+
+#### Hardening Controls (3-Layer Defense)
+
+1. **Anti-Exfiltration S3 Gateway Endpoint Policy (`aws:ResourceOrgID`):** Endpoint Policy တွင် မိမိ AWS Organization ၏ bucket များသို့သာ ဝင်ခွင့်ပြုပါ—
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AllowOnlyOrgOwnedBuckets",
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:ListBucket"],
+      "Resource": [
+        "arn:aws:s3:::prod-fintech-data",
+        "arn:aws:s3:::prod-fintech-data/*"
+      ],
+      "Condition": {
+        "StringEquals": { "aws:ResourceOrgID": "o-fintech15" }
+      }
+    }
+  ]
+}
+```
+
+2. **CloudFront Origin Access Control (OAC) + Origin-Facing Prefix List:** S3 origin အတွက် **S3 Block Public Access = ON** နှင့် **CloudFront OAC (`sigv4`)** + `aws:SourceArn` condition ချမှတ်ပါ။ ALB origin အတွက် Security Group inbound `443` တွင် `0.0.0.0/0` မထားဘဲ AWS Managed Prefix List **`com.amazonaws.<region>.cloudfront.origin-facing`** + custom secret origin header check ဖြင့်သာ ခွင့်ပြုပါ။
+3. **Egress Forensics & Anomaly Guardrails:** <TermTooltip term="VPC Flow Logs" meaningMy="VPC, Subnet သို့မဟုတ် ENI အဆင့်တွင် ဖြတ်သန်းသော IP network traffic metadata (source/dest IP, port, bytes, ACCEPT/REJECT, flow-direction) ကို S3 သို့မဟုတ် CloudWatch Logs ထဲ မှတ်တမ်းတင်ပေးသော forensic နှင့် egress-attribution စနစ်" sectionRef="A.15" /> (`ALL` traffic, Parquet format to S3 for cheap Athena queries) ကို **Route 53 Resolver DNS Firewall** (block C2/exfiltration domains) နှင့် **AWS Cost Anomaly Detection** (alert on sudden NAT/egress spikes) တွဲဖက်ဖွင့်ထားပါ။
+
+#### Inline Command 5: VPC Flow Logs (`ALL`) ဖွင့်၍ Egress Attribution & Negative Verification စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Day-1 VPC Security Baseline** နှင့် **Egress Bill Spike / Exfiltration Incident** တွင် မည်သည့် private ENI က မည်သည့် destination IP ဆီ GB အများဆုံး ပို့နေသည်ကို ခြေရာခံရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `--resource-type VPC --resource-ids vpc-...`: VPC တစ်ခုလုံးရှိ ENI အားလုံး၏ traffic metadata ကို ဖမ်းယူသည်။
+  - `--traffic-type ALL`: `ACCEPT` (egress volume attribution) နှင့် `REJECT` (blocked scan/exfiltration attempts) နှစ်မျိုးလုံး မှတ်တမ်းတင်သည်။
+  - `--log-destination-type s3 --log-destination arn:aws:s3:::...`: CloudWatch Logs ingestion ကြေး (`$0.50/GB`) ရှောင်၍ S3 (+ Parquet + Lifecycle) ထဲ အသက်သာဆုံး သိမ်းဆည်းသည်။
+  - `--log-format '...'`: `${bytes}` နှင့် `${flow-direction}` (`ingress` vs `egress`) custom fields ထည့်၍ Athena ဖြင့် top egress talkers ကို စက္ကန့်ပိုင်းအတွင်း query လုပ်နိုင်စေသည်။
+
+```bash
+aws ec2 create-flow-logs \
+  --resource-type VPC \
+  --resource-ids vpc-0a1b2c3d4e5f67890 \
+  --traffic-type ALL \
+  --log-destination-type s3 \
+  --log-destination arn:aws:s3:::prod-sec-flowlogs-bucket/vpc-logs/ \
+  --log-format '${version} ${account-id} ${interface-id} ${srcaddr} ${dstaddr} ${dstport} ${protocol} ${bytes} ${action} ${flow-direction}'
+```
+
+- **Before → After / Expected Output & Negative Defense Test:** `"Unsuccessful": []` နှင့် `FlowLogIds: ["fl-0987..."]` ပြန်လာမည်။ Negative test အဖြစ် private EC2 မှ external attacker bucket (`s3://attacker-exfil-99`) သို့ `aws s3 cp` စမ်းသပ်ပါက S3 Gateway Endpoint Policy ကြောင့် **`403 AccessDenied`** ချက်ချင်း ပြန်လာပြီး direct S3/ALB URL request သည်လည်း **`403 Forbidden`** / connection timeout ဖြင့် ပိတ်ဆို့ခံရကြောင်း အတည်ပြုနိုင်သည်။
+
+---
+
+### 15.7 What to Keep — Production Network FinOps Checklist <SectionRef section="A.15" />
+
+- **NAT Gateway Trap ကို အရင်ဖြတ်ပါ:** Private subnet မှ **Amazon S3 နှင့် DynamoDB** traffic ကို `$0.045/GB` NAT Gateway မှ **အခမဲ့ (`$0/hr`, `$0/GB`) Gateway VPC Endpoints** သို့ ချက်ချင်း ရွှေ့ပါ; Production HA အတွက် AZ တစ်ခုလျှင် NAT Gateway တစ်ခုထား၍ `$0.01/GB` cross-AZ NAT hairpin ကို ဖယ်ရှားပါ။
+- **Interface Endpoints နှင့် Multi-VPC ကို Break-Even တွက်ပါ:** Interface Endpoint (`$0.01/hr/AZ` + `$0.01/GB`) ကို `~206 GB/AZ/mo` ကျော်သော high-volume services (ECR, Logs) အတွက်သာ ဖွင့်ပါ (သို့ Central VPC တွင် မျှသုံးပါ)။ Same-AZ heavy VPC-to-VPC traffic အတွက် `$0.02/GB` Transit Gateway အစား free **VPC Peering** သို့မဟုတ် **VPC Sharing (AWS RAM)** သုံးပါ။
+- **Data Transfer Boundaries ကို ထိန်းချုပ်ပါ:** Internal communication တိုင်းတွင် **Private IPv4/IPv6** သာ သုံးပါ (Public IP သည် same-AZ မှာပင် `$0.02/GB` + `$0.005/hr` IPv4 fee ကျ)။ Managed **RDS Multi-AZ / Aurora** (free replication) နှင့် same-AZ EFS mount targets ကို ဦးစားပေးပါ။ Hybrid egress `3–5 TB/mo` ကျော်ပါက VPN (`$0.09/GB`) မှ **Direct Connect (`~$0.02/GB`) + MACsec/IPsec** သို့ ပြောင်းပါ။
+- **CloudFront ဖြင့် Internet Egress ကို လျှော့ချပါ:** Free AWS Origin transfer + **1 TB/mo Always Free Tier**, **SNI Free SSL** (not `$600/mo` `vip`), **Brotli/Gzip**, minimal **Cache Key**, **Price Class 100/200**, **Origin Shield**, နှင့် **Security Savings Bundle** ကို တွဲဖက်ပါ။
+- **Security-by-Default ကို မချိုးဖောက်ပါနှင့်:** S3 Gateway Endpoint Policy တွင် `aws:ResourceOrgID` ကန့်သတ်ခြင်း၊ CloudFront **OAC + Origin-Facing Prefix List** ဖြင့် direct bypass ပိတ်ခြင်း၊ **VPC Flow Logs (`ALL` to S3)** နှင့် **Cost Anomaly Alerts** ဖွင့်ခြင်းဖြင့် cost optimization နှင့် security defense ကို တစ်ပြိုင်တည်း အာမခံပါ။

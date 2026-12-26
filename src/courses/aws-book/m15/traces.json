@@ -1,0 +1,178 @@
+[
+  {
+    "id": "trace.aws.a15-build-routing",
+    "command": "python3 validate /var/tmp/lt_aws_a15_build/network-routing.json",
+    "sectionRef": "A.15",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`/var/tmp/lt_aws_a15_build/network-routing.json` ကို ရေးသားပြီး NAT, Gateway/Interface Endpoints နှင့် Multi-VPC break-even validator ကို ခေါ်ဆိုသည်။",
+        "whyMy": "Production network architecture တွင် NAT Gateway processing bill နှင့် cross-AZ hairpin ကို deploy မလုပ်မီ ကိန်းဂဏန်းဖြင့် စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "AZ တိုင်းတွင် ကိုယ်ပိုင် NAT Gateway ရှိကြောင်း၊ S3 နှင့် DynamoDB traffic ကို `$0/GB` Gateway Endpoints ဖြင့် private route tables အားလုံးတွင် ချိတ်ထားကြောင်း နှင့် ECR 24 TB/mo အတွက် Interface Endpoint က NAT ထက် သက်သာကြောင်း တွက်ချက်စစ်ဆေးသည်။",
+        "whyMy": "S3/DynamoDB ကို NAT မှ ဖယ်ရှား၍ 90%+ savings ရယူရန်နှင့် internal traffic တွင် Public IPv4 trap (`$0.02/GB` + `$0.005/hr`) မဖြစ်စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "NAT processing savings `>=90%` နှင့် same-AZ VPC Peering shortcut အတည်ပြု၍ `NET_FINOPS_ROUTING_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Step 1 routing FinOps baseline အောင်မြင်ကြောင်း မှတ်တမ်းတင်ပြီး Step 4 cross-verification အတွက် state သိမ်းဆည်းရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a15-build-cloudfront",
+    "command": "python3 validate /var/tmp/lt_aws_a15_build/cloudfront-finops.json",
+    "sectionRef": "A.15",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "`/var/tmp/lt_aws_a15_build/cloudfront-finops.json` ကို ဖန်တီးပြီး CloudFront edge FinOps & cache-key validator ကို run သည်။",
+        "whyMy": "Direct S3/ALB internet egress (`$0.09/GB`) ကို CloudFront edge delivery ဖြင့် ဘေးကင်းစွာ အစားထိုးနိုင်ကြောင်း စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "AWS Origin→CloudFront transfer `$0/GB`, `OAC_SIGV4`, Free `sni-only` SSL (not `$600/mo` `vip`), `PriceClass_100`, Brotli/Gzip compression, minimal Cache Key နှင့် Origin Shield ဖွင့်ထားမှုကို စစ်ဆေးသည်။",
+        "whyMy": "Cache key fragmentation နှင့် legacy SSL billing traps များကို ရှောင်ရှား၍ 75%+ edge egress savings ရရှိစေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "1 TB Always Free Tier + 65% compression + 30% Savings Bundle ပေါင်းစပ်တွက်ချက်မှု pass ဖြစ်၍ `CLOUDFRONT_FINOPS_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Edge delivery optimization အဆင့် အောင်မြင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a15-build-security",
+    "command": "python3 validate /var/tmp/lt_aws_a15_build/egress-security.json",
+    "sectionRef": "A.15",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Anti-exfiltration S3 Gateway Endpoint Policy, VPC Flow Logs (`ALL` to S3) နှင့် CloudFront Origin-Facing Prefix List config ကို sandbox ထဲ ရေးပြီး negative security simulator run သည်။",
+        "whyMy": "Network FinOps optimization လုပ်ရာတွင် data exfiltration နှင့် WAF/CDN direct-origin bypass လမ်းကြောင်းများ မပွင့်စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "S3 Endpoint Policy တွင် wildcard `*` မပါဘဲ `aws:ResourceOrgID: o-fintech15` နှင့် explicit bucket ARN ပါဝင်မှု၊ VPC Flow Logs (`ALL`, Parquet to S3), DNS Firewall နှင့် Cost Anomaly Alert ကို စစ်ဆေးသည်။",
+        "whyMy": "Free S3 Gateway Endpoint ကို attacker များက အခမဲ့ data exfiltration tunnel အဖြစ် အလွဲသုံးစားမလုပ်နိုင်အောင် နှင့် egress anomalies ကို အချိန်မီမြင်နိုင်အောင်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "External attacker bucket (`o-attacker99`) upload negative test တွင် `403 DENY_EXFIL_EXTERNAL_BUCKET` နှင့် direct ALB IP request တွင် `403 DENY_DIRECT_BYPASS` ပြန်လာကြောင်း အတည်ပြု၍ `EGRESS_SECURITY_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Cost optimization controls များသည် Security-by-Default defense ကို မချိုးဖောက်ကြောင်း negative tests ဖြင့် သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a15-build-verify",
+    "command": "python3 cross-verify && rm -rf /var/tmp/lt_aws_a15_build",
+    "sectionRef": "A.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a15_build` အတွင်းရှိ routing, CloudFront နှင့် egress-security JSON artifacts ၃ ခုလုံးကို ဖတ်ရှု၍ `vpc-0fintech15` ကိုက်ညီမှု စစ်ဆေးသည်။",
+        "whyMy": "Multi-step guided build တစ်လျှောက် state carry-over ပြည့်စုံမှန်ကန်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`$11,400/mo` baseline network bill မှ `>=80%` လျော့ကျပြီး Flow Logs, Block Public Access နှင့် OAC invariants အားလုံး ပြည့်စုံကြောင်း အတည်ပြုကာ `A15_NET_FINOPS_BUILD_OK` ထုတ်ပေးသည်။",
+        "whyMy": "End-to-end Network FinOps architecture သည် Well-Architected Cost Optimization နှင့် Security pillars နှစ်ခုလုံး ပြည့်မီကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_aws_a15_build` ဖြင့် sandbox directory ကို ဖျက်သိမ်း၍ မကျန်ရှိတော့ကြောင်း (`SANDBOX_CLEAN_OK`) အတည်ပြုသည်။",
+        "whyMy": "Lab ပြီးဆုံးတိုင်း `/var/tmp/lt_*` temp artifacts များကို သန့်ရှင်းစွာ teardown ပြုလုပ်ရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a15-inc1501-nat",
+    "command": "python3 verify /var/tmp/lt_aws_a15_inc1/net-bill-incident.json (Step 1)",
+    "sectionRef": "A.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-1501 Step 1 manifest ၏ `intraRegion` အပိုင်းကို read-only ဖတ်ရှု၍ S3/DynamoDB paths နှင့် NAT topology ကို စစ်ဆေးသည်။",
+        "whyMy": "NAT Gateway per-GB S3/DynamoDB bill spike နှင့် single-AZ NAT cross-AZ hairpin ပြင်ဆင်ပြီးကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`S3_GATEWAY_ENDPOINT`, `DYNAMODB_GATEWAY_ENDPOINT`, `PER_AZ_LOCAL_NAT`, `PRIVATE_IP_DNS` နှင့် `privateSubnetAssignPublicIpv4: false` ၅ ချက်လုံး ကိုက်ညီမှု စစ်ဆေးသည်။",
+        "whyMy": "AZ SPOF ဖယ်ရှားရန်နှင့် Public IPv4 transfer/hourly billing trap ကို ပိတ်သိမ်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Intra-region checks အားလုံး pass ဖြစ်၍ `INC1501_NAT_INTRA_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "INC-1501 Step 1 remediation ကို true end-state ဖြင့် အတည်ပြုပြီးစီးရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a15-inc1501-conn",
+    "command": "python3 verify /var/tmp/lt_aws_a15_inc1/net-bill-incident.json (Step 2)",
+    "sectionRef": "A.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-1501 Step 2 manifest ၏ `endpointsAndConnectivity` အပိုင်းကို ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "Idle Interface Endpoints, TGW elephant-flow နှင့် 45 TB on-premises VPN egress faults များ ပြင်ဆင်ပြီးကြောင်း စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Idle endpoints `0`, ECR `INTERFACE_ENDPOINT`, 150 TB same-AZ link `VPC_PEERING_SAME_AZ`, 45 TB on-prem egress `DIRECT_CONNECT`, နှင့် `MACSEC_OR_IPSEC_VPN` transit encryption ကို စစ်ဆေးသည်။",
+        "whyMy": "TGW `$0.02/GB` နှင့် VPN `$0.09/GB` ဖောင်းပွမှုများကို ဖြတ်တောက်ရင်း Direct Connect ပေါ်တွင် transit encryption မလျော့စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Connectivity & hybrid checks အားလုံး pass ဖြစ်၍ `INC1501_CONNECTIVITY_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "INC-1501 multi-fault network billing incident remediation ပြီးစီးကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a15-inc1502-cf",
+    "command": "python3 verify /var/tmp/lt_aws_a15_inc2/edge-egress-incident.json (Step 1)",
+    "sectionRef": "A.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-1502 Step 1 manifest ၏ `cloudfrontFinOps` အပိုင်းကို read-only ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "`$600/mo` legacy `vip` SSL, disabled compression နှင့် 18% cache hit ratio ပြဿနာများ ပြင်ဆင်ပြီးကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "`sni-only`, `compressBrotliGzip: true`, `MINIMAL_HOST_PATH_VERSIONED`, `PriceClass_100` နှင့် `originShieldEnabled: true` ၅ ချက်လုံး ကိုက်ညီမှု စစ်ဆေးသည်။",
+        "whyMy": "Edge egress volume နှင့် origin miss load နှစ်ခုလုံးကို အနိမ့်ဆုံးဖြစ်အောင် ထိန်းညှိပြီးကြောင်း သေချာစေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "CloudFront FinOps checks အားလုံး pass ဖြစ်၍ `INC1502_CLOUDFRONT_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "INC-1502 Step 1 edge cost remediation ကို အတည်ပြုပြီးစီးရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a15-inc1502-sec",
+    "command": "python3 verify /var/tmp/lt_aws_a15_inc2/edge-egress-incident.json (Step 2)",
+    "sectionRef": "A.15",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-1502 Step 2 manifest ၏ `egressSecurity` အပိုင်းကို read-only ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "Wildcard S3 Gateway Endpoint Policy, direct-origin bypass နှင့် egress monitoring blindness ပြင်ဆင်ပြီးကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Explicit S3 ARN + `o-...` OrgID condition, `OAC_SIGV4`, `s3BlockPublicAccess: true`, `cloudfront.origin-facing` prefix list, `vpcFlowLogs: ALL_TO_S3`, နှင့် `costAnomalyAlert: true` ကို စစ်ဆေးသည်။",
+        "whyMy": "Data exfiltration နှင့် WAF/CDN bypass လမ်းကြောင်းများ ပိတ်ဆို့ပြီး forensic visibility အပြည့်ရှိကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Security hardening checks အားလုံး pass ဖြစ်၍ `INC1502_EGRESS_SECURITY_OK` ထုတ်ပေးသည်။",
+        "whyMy": "INC-1502 edge security & exfiltration remediation အောင်မြင်ပြီးစီးကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]
