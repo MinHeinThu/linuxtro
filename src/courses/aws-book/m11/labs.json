@@ -1,0 +1,263 @@
+[
+  {
+    "id": "LA.11.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: Hardened High-Performing AWS Networking Stack (VPC Subnets + Scoped Endpoints + CloudFront OAC)",
+    "scenarioMy": "Global SaaS production platform အသစ်အတွက် AWS Networking ဗိသုကာ ၃ လွှာ—(1) Multi-AZ VPC CIDR subnetting (`5` reserved IPs စစ်ဆေးမှု + Public/Private/Protected Route Table ခွဲခြားမှု), (2) Free S3 Gateway Endpoint + `aws:ResourceOrgID` exfiltration-blocking policy နှင့် PrivateLink Interface Endpoint, (3) Legacy OAI အစား CloudFront **OAC** (`sigv4`) + SSE-KMS S3 Origin + Origin Failover + Direct S3 bypass negative test—တို့ကို `/var/tmp/lt_aws_a11_build` local sandbox အတွင်း အဆင့်လိုက် တည်ဆောက်ပြီး end-to-end verify နှင့် clean teardown လုပ်ပါ။",
+    "sectionRefs": [
+      "A.11"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.11.1.1",
+        "titleMy": "Step 1: Multi-AZ VPC CIDR Subnetting, 5 Reserved IPs Check & Route Table Tiering",
+        "setup": "rm -rf /var/tmp/lt_aws_a11_build && mkdir -p /var/tmp/lt_aws_a11_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a11_build/vpc-topology.json\n{\n  \"vpcId\": \"vpc-0a1b2c3d4e5f67890\",\n  \"region\": \"ap-southeast-1\",\n  \"cidr\": \"10.20.0.0/16\",\n  \"flowLogs\": {\"enabled\": true, \"trafficType\": \"ALL\", \"destination\": \"s3\"},\n  \"subnets\": [\n    {\"name\": \"pub-az1\", \"az\": \"ap-southeast-1a\", \"tier\": \"public\", \"cidr\": \"10.20.1.0/24\", \"mapPublicIpOnLaunch\": false, \"defaultRoute\": \"igw-01234567\"},\n    {\"name\": \"pub-az2\", \"az\": \"ap-southeast-1b\", \"tier\": \"public\", \"cidr\": \"10.20.2.0/24\", \"mapPublicIpOnLaunch\": false, \"defaultRoute\": \"igw-01234567\"},\n    {\"name\": \"priv-az1\", \"az\": \"ap-southeast-1a\", \"tier\": \"private\", \"cidr\": \"10.20.11.0/24\", \"mapPublicIpOnLaunch\": false, \"defaultRoute\": \"nat-0az1aaaa\"},\n    {\"name\": \"priv-az2\", \"az\": \"ap-southeast-1b\", \"tier\": \"private\", \"cidr\": \"10.20.12.0/24\", \"mapPublicIpOnLaunch\": false, \"defaultRoute\": \"nat-0az2bbbb\"},\n    {\"name\": \"db-az1\", \"az\": \"ap-southeast-1a\", \"tier\": \"protected\", \"cidr\": \"10.20.21.0/28\", \"mapPublicIpOnLaunch\": false, \"defaultRoute\": \"local\"},\n    {\"name\": \"db-az2\", \"az\": \"ap-southeast-1b\", \"tier\": \"protected\", \"cidr\": \"10.20.22.0/28\", \"mapPublicIpOnLaunch\": false, \"defaultRoute\": \"local\"}\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json, ipaddress\nd = json.load(open('/var/tmp/lt_aws_a11_build/vpc-topology.json'))\nvpc = ipaddress.ip_network(d['cidr'])\nassert vpc.is_private and d['flowLogs']['enabled'] and d['flowLogs']['trafficType'] == 'ALL'\nseen_nets = []\nby_tier = {'public': [], 'private': [], 'protected': []}\nfor s in d['subnets']:\n    net = ipaddress.ip_network(s['cidr'])\n    assert net.subnet_of(vpc), f'{net} outside VPC'\n    for prev in seen_nets:\n        assert not net.overlaps(prev), f'Overlap: {net} vs {prev}'\n    seen_nets.append(net)\n    usable = net.num_addresses - 5\n    assert usable >= 11, f'Too small: {usable}'\n    assert s['mapPublicIpOnLaunch'] is False\n    by_tier[s['tier']].append(s)\nfor tier, items in by_tier.items():\n    assert len({i['az'] for i in items}) >= 2, f'{tier} must span >=2 AZs'\nassert all(s['defaultRoute'].startswith('igw-') for s in by_tier['public'])\nassert all(s['defaultRoute'].startswith('nat-') for s in by_tier['private'])\nassert len({s['defaultRoute'] for s in by_tier['private']}) >= 2, 'Use per-AZ NAT Gateways'\nassert all(s['defaultRoute'] == 'local' for s in by_tier['protected'])\nprint('VPC_TOPOLOGY_MULTI_AZ_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Protected DB subnet (`10.20.21.0/28`) တွင် AWS က IP 5 လုံး reserve လုပ်ပြီးနောက် usable host IP ဘယ်နှစ်လုံး ကျန်မည်နည်း။ Private subnets နှစ်ခုကို NAT Gateway တစ်ခုတည်း မသုံးဘဲ per-AZ NAT Gateway ခွဲထားရခြင်း အကြောင်းရင်းမှာ အဘယ်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VPC_TOPOLOGY_MULTI_AZ_OK",
+            "hintMy": "Public/Private/Protected tier ၃ ခုလုံး Multi-AZ ဖြစ်ပြီး non-overlapping CIDR, per-AZ NAT Gateway, protected DB `local` route, `mapPublicIpOnLaunch: false`, နှင့် Flow Logs `ALL` ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:VPC_TOPOLOGY_MULTI_AZ_OK",
+          "failHintMy": "Public/Private/Protected tier ၃ ခုလုံး Multi-AZ ဖြစ်ပြီး non-overlapping CIDR, per-AZ NAT Gateway, protected DB `local` route, `mapPublicIpOnLaunch: false`, နှင့် Flow Logs `ALL` ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — Multi-AZ VPC CIDR subnetting (5 reserved IPs verified: /24=251, /28=11 usable), per-AZ NAT routing, isolated DB tier နှင့် VPC Flow Logs ALL အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a11-vpc-topology",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a11_build/vpc-topology.json` ဖိုင်ကို Step 4 end-to-end networking audit အတွက် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a11_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Policy Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.11.1.2",
+        "titleMy": "Step 2 (Security Hardening): Free S3 Gateway Endpoint Policy & PrivateLink Interface Endpoint",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a11_build/endpoints-policy.json\n{\n  \"vpcId\": \"vpc-0a1b2c3d4e5f67890\",\n  \"orgId\": \"o-a1b2c3d4e5\",\n  \"s3GatewayEndpoint\": {\n    \"type\": \"Gateway\",\n    \"serviceName\": \"com.amazonaws.ap-southeast-1.s3\",\n    \"routeTables\": [\"rtb-priv-az1\", \"rtb-priv-az2\"],\n    \"policy\": {\n      \"Version\": \"2012-10-17\",\n      \"Statement\": [\n        {\n          \"Sid\": \"AllowOrgS3Only\",\n          \"Effect\": \"Allow\",\n          \"Principal\": \"*\",\n          \"Action\": [\"s3:GetObject\", \"s3:PutObject\", \"s3:ListBucket\"],\n          \"Resource\": [\"arn:aws:s3:::prod-app-artifacts\", \"arn:aws:s3:::prod-app-artifacts/*\"],\n          \"Condition\": {\"StringEquals\": {\"aws:ResourceOrgID\": \"o-a1b2c3d4e5\"}}\n        }\n      ]\n    }\n  },\n  \"interfaceEndpoints\": [\n    {\"service\": \"com.amazonaws.ap-southeast-1.secretsmanager\", \"type\": \"Interface\", \"privateDnsEnabled\": true, \"securityGroup\": \"sg-vpce-privatelink\", \"azCount\": 2},\n    {\"service\": \"com.amazonaws.ap-southeast-1.sts\", \"type\": \"Interface\", \"privateDnsEnabled\": true, \"securityGroup\": \"sg-vpce-privatelink\", \"azCount\": 2}\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a11_build/endpoints-policy.json'))\ngw = d['s3GatewayEndpoint']\nassert gw['type'] == 'Gateway' and gw['serviceName'].endswith('.s3') and len(gw['routeTables']) >= 2\nstmt = gw['policy']['Statement'][0]\nassert '*' not in stmt['Resource']\nassert stmt['Condition']['StringEquals']['aws:ResourceOrgID'] == d['orgId']\ndef eval_s3_endpoint(bucket_arn, target_org):\n    allowed_res = stmt['Resource']\n    req_org = stmt['Condition']['StringEquals']['aws:ResourceOrgID']\n    if target_org == req_org and any(bucket_arn == r or bucket_arn.startswith(r.rstrip('*')) for r in allowed_res):\n        return 'ALLOW'\n    return 'DENY_EXTERNAL_BUCKET'\n# Negative exfiltration test: compromised EC2 attempts upload to attacker's S3 bucket\nassert eval_s3_endpoint('arn:aws:s3:::attacker-exfil-bucket/dump.sql', 'o-attacker99') == 'DENY_EXTERNAL_BUCKET'\nassert eval_s3_endpoint('arn:aws:s3:::prod-app-artifacts/release.tar.gz', 'o-a1b2c3d4e5') == 'ALLOW'\nfor ep in d['interfaceEndpoints']:\n    assert ep['type'] == 'Interface' and ep['privateDnsEnabled'] is True and ep['azCount'] >= 2\nprint('VPC_ENDPOINTS_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Private subnet ထဲရှိ compromised EC2 တစ်လုံးက free S3 Gateway Endpoint ကို ဖြတ်၍ attacker ပိုင် external S3 bucket (`o-attacker99`) သို့ data ခိုးထုတ်ရန် ကြိုးစားပါက `aws:ResourceOrgID` endpoint policy က မည်သို့ တုံ့ပြန်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "VPC_ENDPOINTS_HARDENED_OK",
+            "hintMy": "S3 Gateway Endpoint သည် wildcard Resource မသုံးဘဲ `aws:ResourceOrgID` ဖြင့် external bucket exfiltration ကို deny လုပ်ရမည်ဖြစ်ပြီး Interface Endpoints များတွင် `privateDnsEnabled: true` နှင့် Multi-AZ (`>=2`) ပါရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:VPC_ENDPOINTS_HARDENED_OK",
+          "failHintMy": "S3 Gateway Endpoint သည် wildcard Resource မသုံးဘဲ `aws:ResourceOrgID` ဖြင့် external bucket exfiltration ကို deny လုပ်ရမည်ဖြစ်ပြီး Interface Endpoints များတွင် `privateDnsEnabled: true` နှင့် Multi-AZ (`>=2`) ပါရမည်။",
+          "passTraceMy": "Gate pass — Free S3 Gateway Endpoint + org-scoped anti-exfiltration policy (`DENY_EXTERNAL_BUCKET` verified) နှင့် Multi-AZ PrivateLink Interface Endpoints အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a11-endpoints-policy",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a11_build/endpoints-policy.json` ကို `vpc-topology.json` နှင့်အတူ build sandbox ထဲတွင် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a11_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Policy Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.11.1.3",
+        "titleMy": "Step 3 (Security Hardening): CloudFront OAC (Replaces OAI), SSE-KMS S3 Origin & Direct-Bypass Negative Test",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a11_build/cloudfront-oac.json\n{\n  \"distributionArn\": \"arn:aws:cloudfront::111122223333:distribution/E1PRODEXAMPLE\",\n  \"viewerProtocolPolicy\": \"redirect-to-https\",\n  \"minimumTlsVersion\": \"TLSv1.2_2021\",\n  \"originAccessControl\": {\n    \"mechanism\": \"OAC\",\n    \"signingProtocol\": \"sigv4\",\n    \"signingBehavior\": \"always\",\n    \"supportsSseKms\": true\n  },\n  \"originFailover\": {\n    \"enabled\": true,\n    \"primaryOrigin\": \"prod-static-ap-se-1.s3.ap-southeast-1.amazonaws.com\",\n    \"secondaryOrigin\": \"prod-static-ap-ne-1.s3.ap-northeast-1.amazonaws.com\",\n    \"failoverStatusCodes\": [500, 502, 503, 504]\n  },\n  \"s3OriginSecurity\": {\n    \"blockPublicAccessAll\": true,\n    \"sseAlgorithm\": \"aws:kms\",\n    \"bucketPolicyPrincipal\": \"cloudfront.amazonaws.com\",\n    \"sourceArnCondition\": \"arn:aws:cloudfront::111122223333:distribution/E1PRODEXAMPLE\",\n    \"denyInsecureTransport\": true,\n    \"kmsKeyPolicyAllowsCloudFrontSourceArn\": true\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a11_build/cloudfront-oac.json'))\noac = d['originAccessControl']\ns3 = d['s3OriginSecurity']\nassert oac['mechanism'] == 'OAC' and oac['signingProtocol'] == 'sigv4' and oac['signingBehavior'] == 'always'\nassert s3['blockPublicAccessAll'] is True and s3['denyInsecureTransport'] is True\nassert s3['sourceArnCondition'] == d['distributionArn'] and s3['kmsKeyPolicyAllowsCloudFrontSourceArn'] is True\nassert d['originFailover']['enabled'] and set([500, 502, 503, 504]).issubset(set(d['originFailover']['failoverStatusCodes']))\ndef simulate_s3_request(via_cloudfront, source_arn, tls):\n    if not tls and s3['denyInsecureTransport']:\n        return (403, 'AccessDenied: TLS required')\n    if not via_cloudfront and s3['blockPublicAccessAll']:\n        return (403, 'AccessDenied: Direct S3 bypass blocked')\n    if via_cloudfront and source_arn == s3['sourceArnCondition'] and oac['mechanism'] == 'OAC':\n        return (200, 'OK: SigV4 OAC + SSE-KMS decrypted')\n    return (403, 'AccessDenied: Invalid SourceArn')\nassert simulate_s3_request(False, None, True)[0] == 403\nassert simulate_s3_request(True, 'arn:aws:cloudfront::999988887777:distribution/E9ROGUE', True)[0] == 403\nassert simulate_s3_request(True, d['distributionArn'], True)[0] == 200\nprint('CLOUDFRONT_OAC_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "CloudFront OAC + `aws:SourceArn` Bucket Policy ချမှတ်ထားသော SSE-KMS S3 origin ကို (1) direct S3 URL ဖြင့်ခေါ်လျှင် နှင့် (2) အခြား AWS account ၏ rogue CloudFront distribution ဖြင့်ခေါ်လျှင် မည်သည့် HTTP status code ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "CLOUDFRONT_OAC_HARDENED_OK",
+            "hintMy": "Legacy OAI အစား OAC (`sigv4`, `always`), `blockPublicAccessAll: true`, `aws:SourceArn` match, KMS key policy alignment, Origin Failover (500/502/503/504), နှင့် direct/rogue 403 negative tests pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:CLOUDFRONT_OAC_HARDENED_OK",
+          "failHintMy": "Legacy OAI အစား OAC (`sigv4`, `always`), `blockPublicAccessAll: true`, `aws:SourceArn` match, KMS key policy alignment, Origin Failover (500/502/503/504), နှင့် direct/rogue 403 negative tests pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — CloudFront OAC + SSE-KMS S3 origin, Origin Failover, နှင့် direct-S3 / rogue-distribution bypass 403 negative tests အားလုံး အောင်မြင်သည်။"
+        },
+        "traceId": "trace.aws.a11-cloudfront-oac",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Networking artifacts ၃ ခုလုံး (`vpc-topology.json`, `endpoints-policy.json`, `cloudfront-oac.json`) ကို Step 4 cross-verification နှင့် teardown အတွက် အသင့်ပြင်ထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a11_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Policy Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.11.1.4",
+        "titleMy": "Step 4: End-to-End Networking Stack Verification & Clean Sandbox Teardown",
+        "command": "python3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a11_build'\nfor f in ('vpc-topology.json', 'endpoints-policy.json', 'cloudfront-oac.json'):\n    assert os.path.isfile(os.path.join(base, f)), f'Missing {f}'\nvpc = json.load(open(os.path.join(base, 'vpc-topology.json')))\neps = json.load(open(os.path.join(base, 'endpoints-policy.json')))\ncf = json.load(open(os.path.join(base, 'cloudfront-oac.json')))\nassert vpc['vpcId'] == eps['vpcId'] and vpc['flowLogs']['enabled'] is True\nassert eps['s3GatewayEndpoint']['type'] == 'Gateway'\nassert cf['originAccessControl']['mechanism'] == 'OAC' and cf['s3OriginSecurity']['blockPublicAccessAll'] is True\nprint('A11_NETWORK_BUILD_VERIFIED_OK')\nPY\nrm -rf /var/tmp/lt_aws_a11_build && test ! -d /var/tmp/lt_aws_a11_build && echo 'SANDBOX_CLEAN_OK'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Build sandbox ထဲရှိ VPC, Endpoints, နှင့် CloudFront OAC artifacts ၃ ခုလုံး၏ cross-layer invariants ကို စစ်ဆေးပြီး `rm -rf /var/tmp/lt_aws_a11_build` ဖြင့် teardown လုပ်ပါက မည်သည့် confirmation tokens ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A11_NETWORK_BUILD_VERIFIED_OK",
+            "hintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး `/var/tmp/lt_aws_a11_build` အတွင်း VPC ID ကိုက်ညီစွာ ရှိနေရမည်ဖြစ်ပြီး verify အပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A11_NETWORK_BUILD_VERIFIED_OK",
+          "failHintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး `/var/tmp/lt_aws_a11_build` အတွင်း VPC ID ကိုက်ညီစွာ ရှိနေရမည်ဖြစ်ပြီး verify အပြီး sandbox ကို သန့်ရှင်းစွာ ဖျက်ရမည်။",
+          "passTraceMy": "Gate pass — Hardened AWS Networking stack (VPC + Scoped Endpoints + CloudFront OAC + Flow Logs) cross-verification နှင့် clean teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a11-build-verify",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_aws_a11_build` ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးဖြစ်၍ host filesystem တွင် ကျန်ရှိသော temp files မရှိတော့ပါ။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a11_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Policy Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.11.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1101: Direct S3 Origin Bypass (Legacy OAI + KMS Error), ALB 502 Health Check Failure & Blind VPC Flow Logs",
+    "scenarioMy": "Incident Ticket **INC-1101 (P1 Edge Outage & WAF Bypass):** `/var/tmp/lt_aws_a11_inc1/edge-network.json` တွင် အမှား ၃ ခု တစ်ပြိုင်တည်း ဖြစ်ပွားနေသည်—(1) CloudFront က SSE-KMS encrypted S3 bucket ကို legacy `OAI` ဖြင့် ချိတ်ထား၍ KMS decrypt မရဖြစ်နေသည့်အပြင် `blockPublicAccessAll: false` နှင့် `sourceArnCondition: null` ဖြစ်နေ၍ direct S3 URL ဖြင့် WAF ကို ကျော်ဝင်နိုင်နေသည်၊ (2) ALB Target Group ၏ health check path သည် `/health-deprecated` (404 ပြန်နေ) ဖြစ်နေပြီး `deregistrationDelaySeconds: 0` ထားမိ၍ rolling deploy တိုင်း in-flight requests များ 502 ပြတ်တောက်နေသည် (မှန်ကန်သော health check path မှာ `/healthz` ဖြစ်ပြီး draining delay `30–60s` ထားရမည်)၊ (3) VPC Flow Logs ပိတ်ထား၍ incident forensics မရနိုင်ပါ။ Manifest ကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် `INC1101_EDGE_REMEDIATED_OK` အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.11"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.11.2.1",
+        "titleMy": "Diagnose & Remediate INC-1101 (CloudFront OAC, ALB Health/Draining & VPC Flow Logs)",
+        "setup": "rm -rf /var/tmp/lt_aws_a11_inc1 && mkdir -p /var/tmp/lt_aws_a11_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a11_inc1/edge-network.json\n{\n  \"cloudfrontS3Origin\": {\n    \"accessMechanism\": \"OAI\",\n    \"signingProtocol\": \"legacy\",\n    \"s3Encryption\": \"aws:kms\",\n    \"blockPublicAccessAll\": false,\n    \"sourceArnCondition\": null,\n    \"kmsKeyAllowsCloudFrontSourceArn\": false\n  },\n  \"albTargetGroup\": {\n    \"healthCheckPath\": \"/health-deprecated\",\n    \"deregistrationDelaySeconds\": 0,\n    \"crossZoneEnabled\": true\n  },\n  \"vpcFlowLogs\": {\n    \"enabled\": false,\n    \"trafficType\": \"NONE\",\n    \"destination\": null\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a11_inc1/edge-network.json'\nd = json.load(open(p))\nd['cloudfrontS3Origin'].update({\n    'accessMechanism': 'OAC',\n    'signingProtocol': 'sigv4',\n    'blockPublicAccessAll': True,\n    'sourceArnCondition': 'arn:aws:cloudfront::111122223333:distribution/E1PRODEXAMPLE',\n    'kmsKeyAllowsCloudFrontSourceArn': True\n})\nd['albTargetGroup'].update({\n    'healthCheckPath': '/healthz',\n    'deregistrationDelaySeconds': 60\n})\nd['vpcFlowLogs'].update({\n    'enabled': True,\n    'trafficType': 'ALL',\n    'destination': 's3'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a11_inc1/edge-network.json'))\ncf = d['cloudfrontS3Origin']\nassert cf['accessMechanism'] == 'OAC' and cf['signingProtocol'] == 'sigv4'\nassert cf['blockPublicAccessAll'] is True and cf['kmsKeyAllowsCloudFrontSourceArn'] is True\nassert isinstance(cf['sourceArnCondition'], str) and cf['sourceArnCondition'].startswith('arn:aws:cloudfront::')\nalb = d['albTargetGroup']\nassert alb['healthCheckPath'] == '/healthz' and 30 <= alb['deregistrationDelaySeconds'] <= 300\nfl = d['vpcFlowLogs']\nassert fl['enabled'] is True and fl['trafficType'] == 'ALL' and fl['destination'] in ('s3', 'cloud-watch-logs', 'kinesis-data-firehose')\nprint('INC1101_EDGE_REMEDIATED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "SSE-KMS encrypted S3 bucket ကို CloudFront ဖြင့် လုံခြုံစွာ ချိတ်ဆက်ရန် legacy `OAI` အစား မည်သည့် mechanism ပြောင်းရမည်နည်း။ ALB deploy ချိန် 502 မပြတ်စေရန် `deregistrationDelaySeconds` ကို `0` မှ ဘာကြောင့် တိုးပေးရသနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1101_EDGE_REMEDIATED_OK",
+            "hintMy": "CloudFront OAC (`sigv4`, `blockPublicAccessAll: true`, `sourceArnCondition` ARN, `kmsKeyAllowsCloudFrontSourceArn: true`), ALB (`healthCheckPath: /healthz`, `deregistrationDelaySeconds` 30–300), နှင့် VPC Flow Logs (`enabled: true`, `ALL`) ၃ ခုလုံး စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1101_EDGE_REMEDIATED_OK",
+          "failHintMy": "CloudFront OAC (`sigv4`, `blockPublicAccessAll: true`, `sourceArnCondition` ARN, `kmsKeyAllowsCloudFrontSourceArn: true`), ALB (`healthCheckPath: /healthz`, `deregistrationDelaySeconds` 30–300), နှင့် VPC Flow Logs (`enabled: true`, `ALL`) ၃ ခုလုံး စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-1101 CloudFront OAC + SSE-KMS remediation, ALB `/healthz` + connection draining fix, နှင့် VPC Flow Logs ALL activation အားလုံး အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a11-inc1101",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a11_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.11.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1102: Flat Transit Gateway Lateral Movement, NAT Gateway S3 Bill Spike & Wildcard Endpoint Exfiltration",
+    "scenarioMy": "Incident Ticket **INC-1102 (P1 Network Segmentation & FinOps Alert):** `/var/tmp/lt_aws_a11_inc2/core-routing.json` တွင် အမှား ၃ ခု တွေ့ရှိထားသည်—(1) Transit Gateway တွင် `defaultRouteTableAssociation: true` နှင့် `defaultRouteTablePropagation: true` ဖွင့်ထား၍ `prod-vpc` နှင့် `dev-vpc` တို့ flat route table တစ်ခုတည်းပေါ် ရောက်ပြီး Dev မှ Prod DB သို့ တိုက်ရိုက်ရောက်နေသည် (segmented `rt-prod` / `rt-dev` + `inspectionVpcEnabled: true` သို့ ပြောင်းရမည်)၊ (2) Private subnets များ၏ S3 traffic သည် NAT Gateway (`nat-gateway`) ကို ဖြတ်နေ၍ တစ်လလျှင် NAT data processing fee များစွာ ကျသင့်နေသည် (free `Gateway` endpoint သို့ ပြောင်းရမည်)၊ (3) S3 Endpoint Policy သည် `Resource: *` နှင့် `resourceOrgIdCondition: null` ဖြစ်နေ၍ external attacker S3 bucket သို့ exfiltration ဖြစ်နိုင်နေသည်။ အားလုံးကို ပြင်ဆင်ပြီး `verifyCommand` ဖြင့် `INC1102_ROUTING_REMEDIATED_OK` အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.11"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.11.3.1",
+        "titleMy": "Diagnose & Remediate INC-1102 (Segmented TGW, Free S3 Gateway Endpoint & Scoped Endpoint Policy)",
+        "setup": "rm -rf /var/tmp/lt_aws_a11_inc2 && mkdir -p /var/tmp/lt_aws_a11_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a11_inc2/core-routing.json\n{\n  \"transitGateway\": {\n    \"defaultRouteTableAssociation\": true,\n    \"defaultRouteTablePropagation\": true,\n    \"prodRouteTable\": \"tgw-rtb-default\",\n    \"devRouteTable\": \"tgw-rtb-default\",\n    \"inspectionVpcEnabled\": false\n  },\n  \"privateS3Routing\": {\n    \"targetType\": \"nat-gateway\",\n    \"endpointType\": null,\n    \"prefixListRouteConfigured\": false\n  },\n  \"s3EndpointPolicy\": {\n    \"resource\": \"*\",\n    \"resourceOrgIdCondition\": null\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a11_inc2/core-routing.json'\nd = json.load(open(p))\nd['transitGateway'].update({\n    'defaultRouteTableAssociation': False,\n    'defaultRouteTablePropagation': False,\n    'prodRouteTable': 'tgw-rtb-prod',\n    'devRouteTable': 'tgw-rtb-dev',\n    'inspectionVpcEnabled': True\n})\nd['privateS3Routing'].update({\n    'targetType': 'vpc-endpoint',\n    'endpointType': 'Gateway',\n    'prefixListRouteConfigured': True\n})\nd['s3EndpointPolicy'].update({\n    'resource': 'arn:aws:s3:::prod-data-lake/*',\n    'resourceOrgIdCondition': 'o-a1b2c3d4e5'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a11_inc2/core-routing.json'))\ntgw = d['transitGateway']\nassert tgw['defaultRouteTableAssociation'] is False and tgw['defaultRouteTablePropagation'] is False\nassert tgw['prodRouteTable'] != tgw['devRouteTable'] and tgw['inspectionVpcEnabled'] is True\ns3r = d['privateS3Routing']\nassert s3r['targetType'] == 'vpc-endpoint' and s3r['endpointType'] == 'Gateway' and s3r['prefixListRouteConfigured'] is True\npol = d['s3EndpointPolicy']\nassert pol['resource'] != '*' and isinstance(pol['resource'], str) and pol['resource'].startswith('arn:aws:s3:::')\nassert isinstance(pol['resourceOrgIdCondition'], str) and pol['resourceOrgIdCondition'].startswith('o-')\nprint('INC1102_ROUTING_REMEDIATED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Transit Gateway တွင် Dev VPC မှ Prod DB VPC သို့ lateral movement ပိတ်ဆို့ရန် default association/propagation ကို ဘာလုပ်ရမည်နည်း။ Private subnet S3 traffic အတွက် NAT Gateway အစား free Gateway Endpoint ပြောင်းပြီးနောက် exfiltration ကာကွယ်ရန် ဘယ် policy condition ထည့်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1102_ROUTING_REMEDIATED_OK",
+            "hintMy": "TGW (`defaultRouteTableAssociation/Propagation: false`, `prodRouteTable != devRouteTable`, `inspectionVpcEnabled: true`), S3 (`vpc-endpoint`, `Gateway`, `prefixListRouteConfigured: true`), နှင့် scoped `arn:aws:s3:::` + `o-...` OrgID အားလုံး စစ်ဆေးပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1102_ROUTING_REMEDIATED_OK",
+          "failHintMy": "TGW (`defaultRouteTableAssociation/Propagation: false`, `prodRouteTable != devRouteTable`, `inspectionVpcEnabled: true`), S3 (`vpc-endpoint`, `Gateway`, `prefixListRouteConfigured: true`), နှင့် scoped `arn:aws:s3:::` + `o-...` OrgID အားလုံး စစ်ဆေးပါ။",
+          "passTraceMy": "Gate pass — INC-1102 Segmented Transit Gateway isolation, free S3 Gateway Endpoint FinOps fix, နှင့် OrgID-scoped anti-exfiltration endpoint policy အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a11-inc1102",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a11_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Network Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

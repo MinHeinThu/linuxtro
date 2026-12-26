@@ -1,0 +1,234 @@
+### 11.1 Global Edge Acceleration: Amazon CloudFront (OAC vs Legacy OAI) & AWS Global Accelerator <SectionRef section="A.11" />
+
+ကမ္ဘာတစ်ဝန်းရှိ users များက Singapore သို့မဟုတ် Virginia Region တစ်ခုတည်းရှိ application server ကို public Internet ဖြတ်၍ တိုက်ရိုက်လှမ်းခေါ်လျှင် router hops များစွာကြောင့် latency မြင့်တက်ပြီး packet loss ဖြစ်တတ်သည်။ နေ့စဉ်ဘဝ ဥပမာဖြင့် ကြည့်လျှင် AWS ၏ global edge services နှစ်ခုကို ဤသို့ ခွဲခြားနားလည်နိုင်သည်—
+
+- **Amazon CloudFront (CDN — HTTP/HTTPS Caching):** မြို့တိုင်းလမ်းထောင့်တိုင်းတွင် အရောင်းရဆုံး ပစ္စည်းများကို ကြိုတင်စတော့ချထားသော **Local Convenience Store** နှင့် တူသည်။ User တောင်းဆိုသော ပုံ၊ ဗီဒီယို၊ JS/CSS သို့မဟုတ် cacheable API response ကို အနီးဆုံး **Edge Location** (PoP) တွင် milliseconds အတွင်း ထုတ်ပေးသည်။ Edge တွင် cache miss ဖြစ်ပါက **Regional Edge Cache** (ပိုကြီးသော ဂိုဒေါင်ခွဲ) ကို အရင်စစ်ပြီးမှ Origin server (S3, ALB, Lambda Function URL, MediaStore, custom HTTP) ထံ သွားယူသည်။
+- **AWS Global Accelerator (Layer 4 Anycast Backbone Routing):** ပစ္စည်းကို cache မလုပ်ဘဲ မြို့ထဲက ယာဉ်ကြောပိတ်ဆို့နေသည့် public လမ်းများကို ရှောင်၍ အနီးဆုံး **Private Expressway On-Ramp** ပေါ် တန်းတက်ပြီး AWS ၏ private global fiber backbone မှတစ်ဆင့် destination Region သို့ အမြန်ဆုံး ပို့ပေးသည့် စနစ်နှင့် တူသည်။ Non-cacheable dynamic **TCP/UDP** traffic (gaming, VoIP, IoT, financial APIs) နှင့် firewall allowlisting လိုသော workloads အတွက် ဖန်တီးထားသည်။
+
+| Dimension | Amazon CloudFront | AWS Global Accelerator |
+|---|---|---|
+| **Primary Goal** | Edge caching + HTTP/HTTPS acceleration + WAF edge protection | Optimal private-backbone routing for non-cacheable TCP/UDP traffic |
+| **Protocols** | HTTP, HTTPS, WebSockets, gRPC | TCP and UDP (Layer 4) |
+| **IP Addressing** | Dynamic rotating edge IPs (domain/CNAME/Alias) | **2 Static <TermTooltip term="Anycast IP" meaningMy="ကမ္ဘာတစ်ဝန်းရှိ AWS Edge Locations အားလုံးမှ BGP ဖြင့် တစ်ပြိုင်တည်း ကြေညာထားသော static IP address ဖြစ်ပြီး user ကို အနီးဆုံး healthy edge location သို့ အလိုအလျောက် ပို့ပေးသည်" sectionRef="A.11" /> addresses** (never change; client firewall whitelist ready) |
+| **Multi-Region Failover** | **Origin Failover** (Origin Group: primary → secondary on HTTP `500/502/503/504`) | Sub-minute deterministic health-checked failover (**zero DNS TTL lag**) + **Traffic Dial** (`0–100%`) |
+| **Supported Targets** | S3, ALB, MediaStore, Lambda Function URL, custom HTTP origin | Standard: ALB, NLB, EC2, EIP (dual-stack: dual-stack ALB); Custom Routing: specific EC2 private IP:port |
+| **Edge Compute** | **CloudFront Functions** (`&lt;1 ms` JS) & **Lambda@Edge** (Node.js/Python) | None (pure L4 network routing) |
+
+#### CloudFront Key Capabilities & Modern 2026 OAC Correction
+
+- **Origin Failover & Geo-Restriction:** Origin Group တစ်ခုတွင် Primary နှင့် Secondary origin နှစ်ခု သတ်မှတ်ထားပြီး `500`, `502`, `503`, သို့မဟုတ် `504` status code ပြန်လာပါက CloudFront က Secondary origin သို့ အလိုအလျောက် failover လုပ်ပေးသည်။ နိုင်ငံအလိုက် ခွင့်ပြု/ပိတ်ပင်ရန် **Geographic Restrictions** (Allowlist/Blocklist) ကို သုံးနိုင်သည်။
+- **Signed URLs vs Signed Cookies:** Paid/private content ကို ထိန်းချုပ်ရာတွင် ဖိုင်တစ်ခုချင်းစီ (ဥပမာ PDF download တစ်ခု) အတွက် **Signed URL** ကိုသုံးပြီး HLS/DASH streaming segments သို့မဟုတ် member portal ဖိုင်များစွာကို URL မပြောင်းဘဲ ဖွင့်ပေးရန် **Signed Cookies** ကို သုံးပါ။
+- **Edge Compute — CloudFront Functions vs Lambda@Edge:**
+  - **CloudFront Functions:** JavaScript only, execution `&lt;1 ms`, viewer-request နှင့် viewer-response နှစ်နေရာတွင်သာ run ပြီး network/filesystem access မရှိပါ။ URL redirect/rewrite, cache-key normalization, security HTTP headers (`HSTS`, `CSP`) ထည့်ရန် အသက်သာဆုံးနှင့် အမြန်ဆုံးဖြစ်သည်။
+  - **Lambda@Edge:** Node.js/Python, execution milliseconds မှ seconds (5s viewer / 30s origin), CloudFront events **4 ခုလုံး** (viewer request/response + origin request/response) တွင် run နိုင်ပြီး external auth verification, device-based dynamic origin routing နှင့် heavy body/header logic အတွက် သုံးသည်။
+- **Modern 2026 Correction — CloudFront OAC Replaces Legacy OAI (*SAA-C03* Ch 11):** *SAA-C03* စာအုပ်တွင် S3 bucket ကို CloudFront မှတစ်ဆင့်သာ ဝင်ခွင့်ပြုရန် **Origin Access Identity (OAI)** ကို ဖော်ပြထားသော်လည်း OAI သည် legacy ဖြစ်သွားပြီဖြစ်သည်။ ခေတ်မီ AWS production တွင် <TermTooltip term="Origin Access Control (OAC)" meaningMy="Amazon CloudFront က S3, Elemental MediaStore နှင့် Lambda Function URL origin များသို့ short-term SigV4 credentials ဖြင့် လုံခြုံစွာ sign လုပ်၍ ဝင်ရောက်စေသော ခေတ်မီ mechanism (legacy OAI အစားထိုး)" sectionRef="A.11" /> ကိုသာ အမြဲရွေးချယ်ရမည်—အကြောင်းမှာ OAI သည် **SSE-KMS encrypted S3 objects** များ၊ **PUT/POST/DELETE** dynamic HTTP methods များနှင့် AWS opt-in Regions အသစ်များကို မထောက်ပံ့ဘဲ OAC က short-term SigV4 signing ဖြင့် အားလုံးကို အပြည့်အဝ ထောက်ပံ့သောကြောင့် ဖြစ်သည်။
+- **Global Accelerator — Standard vs Custom Routing:** **Standard Accelerator** သည် Anycast IP 2 လုံးမှတစ်ဆင့် အနီးဆုံး healthy regional endpoint group (ALB/NLB/EC2/EIP) သို့ အလိုအလျောက် ပို့ပေးပြီး blue/green migration အတွက် **Traffic Dial** ဖြင့် region တစ်ခုစီသို့ ရာခိုင်နှုန်း ချိန်ညှိနိုင်သည် (**S3 Multi-Region Access Points** လည်း Global Accelerator ပေါ်တွင် တည်ဆောက်ထားသည်)။ **Custom Routing Accelerator** သည် multiplayer gaming သို့မဟုတ် VoIP sessions များအတွက် listener port range ကို VPC subnet အတွင်းရှိ သီးခြား EC2 private IP နှင့် port တိတိကျကျသို့ deterministically map လုပ်ပေးသည်။
+
+#### Inline Command — Creating a CloudFront OAC (Replacing Legacy OAI)
+
+```bash
+aws cloudfront create-origin-access-control \
+  --origin-access-control-config '{
+    "Name": "prod-static-s3-oac",
+    "Description": "SigV4 OAC for SSE-KMS encrypted S3 origin",
+    "SigningProtocol": "sigv4",
+    "SigningBehavior": "always",
+    "OriginAccessControlOriginType": "s3"
+  }'
+```
+
+- **ဘယ်အချိန် run မလဲ (Daily Provisioning / Hardening):** CloudFront distribution အသစ်တစ်ခုအတွက် private S3 origin ချိတ်ဆက်ချိန် သို့မဟုတ် legacy OAI မှ ခေတ်မီ OAC သို့ migrate လုပ်ချိန် run သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `--origin-access-control-config` ထဲရှိ `"SigningProtocol": "sigv4"` သည် short-term AWS Signature Version 4 ကို သုံးစေပြီး `"SigningBehavior": "always"` သည် S3 origin သို့ ပို့သမျှ request တိုင်းကို မဖြစ်မနေ sign လုပ်စေသည်; `"OriginAccessControlOriginType": "s3"` သည် S3 origin အမျိုးအစားကို သတ်မှတ်သည်။
+- **Before → After State / Expected Output:** မလုပ်မီတွင် S3 origin ကို legacy OAI သို့မဟုတ် public URL ဖြင့်သာ ချိတ်နိုင်မည်။ Run ပြီးနောက် `{"OriginAccessControl": {"Id": "E2QWRUHEXAMPLE", ...}}` JSON ပြန်ထွက်လာပြီး ထို `Id` ကို CloudFront distribution origin တွင် တွဲကာ S3 Bucket Policy ၌ `Service: cloudfront.amazonaws.com` + `Condition: StringEquals aws:SourceArn` ဖြင့် ကန့်သတ်နိုင်မည်။
+
+---
+
+### 11.2 Elastic Load Balancing: ALB (L7), NLB (L4) & Gateway Load Balancer (L3/GENEVE)
+
+Application server တစ်လုံးတည်းကို users ထောင်ချီ တိုက်ရိုက်ချိတ်လျှင် server ပျက်သည်နှင့် downtime ချက်ချင်းဖြစ်မည်။ **Elastic Load Balancing (ELB)** သည် incoming traffic ကို Multi-AZ backend targets (EC2, ECS/EKS containers, IP addresses, Lambda functions) များကြား အလိုအလျောက် ခွဲဝေပေးပြီး unhealthy targets များကို traffic လမ်းကြောင်းမှ ချက်ချင်းဖယ်ထုတ်ပေးသည်။
+
+| Feature | Application Load Balancer (ALB) | Network Load Balancer (NLB) | Gateway Load Balancer (GWLB) |
+|---|---|---|---|
+| **OSI Layer** | Layer 7 (HTTP, HTTPS, HTTP/2, gRPC, WebSockets) | Layer 4 (TCP, UDP, TLS) | Layer 3 (IP packets) + **GENEVE (UDP 6081)** |
+| **Performance** | Auto-scales for web/microservices (ms latency) | **Millions req/sec**, ultra-low sub-ms latency, sudden traffic spikes | High-throughput transparent inline inspection |
+| **Static IP / Source IP** | Dynamic IPs (use Route 53 Alias or Global Accelerator); client IP in `X-Forwarded-For` | **Static IP per AZ** (bring your own EIP); preserves native client source IP | GWLB Endpoints (`vpce-...`) in route tables |
+| **Routing & Targets** | Host, Path, Header, Query, Method rules; targets: Instance, IP, **Lambda**, ALB | Port/protocol forwarding; targets: Instance, IP, **ALB**; backs **AWS PrivateLink** | Transparently routes traffic to 3rd-party firewall/IDS/IPS virtual appliances (Palo Alto, Fortinet, Suricata) |
+| **Cross-Zone LB** | **Always ON** (no extra cross-AZ transfer fee) | **OFF by default** (can enable; cross-AZ data transfer fees apply) | Configurable per target group |
+| **WAF & TLS** | Native **AWS WAF**, **SNI** (up to 25 RSA/ECDSA certs), SSL offloading | TLS termination supported (no native WAF) | Delegates deep packet inspection to virtual appliances |
+
+#### Core ELB Mechanics & Reliability Tuning
+
+- **Listeners, Rules & Target Groups:** **Listener** သည် port နှင့် protocol (ဥပမာ `HTTPS:443`) ကို နားထောင်ပြီး priority-ordered **Rules** (Host header `api.example.com` သို့ Path `/v2/orders/*`) ဖြင့် သက်ဆိုင်ရာ **Target Group** သို့ forward လုပ်သည်။ ALB သည် **SNI (Server Name Indication)** ဖြင့် domain 25 ခုအထိ TLS certificate များကို ALB တစ်ခုတည်းပေါ် host လုပ်နိုင်ပြီး ECDSA certificates သည် RSA ထက် TLS handshake ပိုမြန်သည်။
+- **Health Checks & <TermTooltip term="Connection Draining (Deregistration Delay)" meaningMy="Target တစ်ခုကို deploy သို့မဟုတ် scale-in လုပ်၍ Target Group မှ ဖြုတ်ချိန်တွင် request အသစ်မပို့တော့ဘဲ ရှိပြီးသား in-flight HTTP/TCP connections များ ပြီးစီးရန် စောင့်ပေးသော grace period (default 300 seconds)" sectionRef="A.11" />:** Target Group health check သည် သတ်မှတ် interval အတိုင်း `/healthz` ကဲ့သို့ lightweight endpoint ကို စစ်ဆေးပြီး `UnhealthyThresholdCount` ဆက်တိုက်ကျမှ traffic ဖြတ်သည်။ Rolling deploy သို့မဟုတ် Auto Scaling scale-in ချိန်တွင် **Deregistration Delay** (default `300s`, API workloads များအတွက် ပုံမှန် `30–60s`) ကို `0` မထားပါနှင့်—`0` ထားပါက in-flight checkout/API requests များ ချက်ချင်းပြတ်တောက်ပြီး users များ `502 Bad Gateway` မြင်ရမည်။
+- **Billing & Observability:** ELB သည် hourly base fee နှင့် **LCU (Load Balancer Capacity Units)** (new connections, active connections, processed bytes, rule evaluations ထဲမှ အမြင့်ဆုံး dimension) အလိုက် ကောက်ခံသည်။ CloudWatch တွင် `UnHealthyHostCount`, `TargetResponseTime`, `HTTPCode_ELB_5XX_Count` (LB-level 502/503/504), နှင့် `HTTPCode_Target_5XX_Count` (app bug 500) ကို ခွဲခြားစောင့်ကြည့်ပါ။
+
+#### Inline Command — Triaging 502/503 Outages via Target Health
+
+```bash
+aws elbv2 describe-target-health \
+  --target-group-arn arn:aws:elasticloadbalancing:ap-southeast-1:111122223333:targetgroup/prod-api-tg/0123456789abcdef \
+  --query 'TargetHealthDescriptions[].{Target:Target.Id,Port:Target.Port,State:TargetHealth.State,Reason:TargetHealth.Reason,Desc:TargetHealth.Description}' \
+  --output table
+```
+
+- **ဘယ်အချိန် run မလဲ (Incident Triage):** Production users များထံမှ `502 Bad Gateway` သို့မဟုတ် `503 Service Unavailable` alerts ဝင်လာချိန် backend targets များ health check ကျနေသလား ချက်ချင်းစစ်ရန် run သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `--target-group-arn` သည် စစ်မည့် ALB/NLB Target Group ကို ညွှန်ပြီး `--query` (JMESPath) က target ID, port, state (`healthy`/`unhealthy`/`draining`), reason (`Target.ResponseCodeMismatch` သို့ `Target.Timeout`) နှင့် description ကိုသာ ရှင်းလင်းစွာ စစ်ထုတ်ကာ `--output table` ဖြင့် ဇယားထုတ်ပေးသည်။
+- **Before → After State / Expected Output:** Read-only diagnostic command ဖြစ်၍ state မပြောင်းပါ။ Output တွင် `State: unhealthy | Reason: Target.ResponseCodeMismatch | Desc: Health checks failed with these codes: [404]` ဟု မြင်ရပါက health check path မှားနေကြောင်း (သို့ `Target.Timeout` ဆိုလျှင် Security Group ပိတ်နေကြောင်း) စက္ကန့်ပိုင်းအတွင်း root cause ဖော်ထုတ်နိုင်မည်။
+
+---
+
+### 11.3 AWS VPC Design, CIDR Subnetting, IP Addressing & Route Tables
+
+**Amazon Virtual Private Cloud (VPC)** သည် AWS Cloud အတွင်း သင်ကိုယ်တိုင် IP address space, subnets, route tables နှင့် firewall boundaries ကို အပြည့်အဝ ထိန်းချုပ်နိုင်သော logically isolated Layer 3 virtual network ဖြစ်သည်။ **VPC တစ်ခုသည် Region တစ်ခုအတွင်းရှိ Availability Zones အားလုံးကို ဖြန့်ကျက်နိုင်သော်လည်း Subnet တစ်ခုသည် AZ တစ်ခုတည်းအတွင်းသာ တည်ရှိသည်** (Subnet သည် Multi-AZ မဖြန့်နိုင်ပါ—HA အတွက် AZ တစ်ခုစီတွင် subnet တစ်ခုစီ ဖန်တီးရသည်)။
+
+#### CIDR Planning & The 5 Reserved IP Addresses Rule
+
+- **VPC CIDR Sizing:** IPv4 VPC CIDR block သည် အကြီးဆုံး **`/16`** (`65,536` IPs) မှ အသေးဆုံး **`/28`** (`16` IPs) အထိ ဖန်တီးနိုင်ပြီး RFC 1918 private ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) ကို သုံးပါ။ Production, Staging, Dev နှင့် On-Premises networks များအတွက် **non-overlapping CIDR blocks** ကို Day-1 မှ ကြိုတင်စီမံထားပါ—overlap ဖြစ်နေပါက နောင်တွင် VPC Peering သို့မဟုတ် Transit Gateway ချိတ်ဆက်ရန် အလွန်ခက်ခဲသွားမည်။ IP မလောက်ပါက VPC တွင် **Secondary CIDR Block** ထပ်ပေါင်းထည့်နိုင်သည်။
+- **<TermTooltip term="VPC Reserved IP Addresses" meaningMy="AWS VPC IPv4 subnet တိုင်းတွင် AWS infrastructure အတွက် အလိုအလျောက် ချန်လှပ်ထားသော IP 5 လုံး (.0 Network, .1 VPC Router, .2 Amazon DNS, .3 Future Use, နှင့် နောက်ဆုံး Broadcast IP)" sectionRef="A.11" />:** Subnet တစ်ခုတွင် usable host IP အရေအတွက်သည် `2^(32 - prefix) - 5` ဖြစ်သည်။ ဥပမာ `10.20.1.0/24` (`256` total IPs) တွင် AWS က `.0` (network), `.1` (VPC router), `.2` (AmazonProvidedDNS), `.3` (future use), နှင့် `.255` (broadcast) တို့ကို ချန်ထား၍ **251** usable IPs ရရှိပြီး `/28` (`16` total) တွင် `16 - 5 = 11` usable IPs သာ ရရှိသည်။ (EKS pods သို့မဟုတ် high-churn Lambda ENIs အတွက် `/24` သို့ `/22` ကဲ့သို့ လုံလောက်သော subnet size ရွေးပါ)။
+
+#### Public vs Private vs Protected Subnets (Defined Strictly by Route Tables)
+
+Subnet တစ်ခု ဖန်တီးစအချိန်တိုင်းတွင် local VPC routing သာပါသော Private subnet အဖြစ် စတင်သည်။ Subnet အမျိုးအစားကို နာမည်က မသတ်မှတ်ဘဲ **တွဲထားသော Route Table ၏ entries များကသာ သတ်မှတ်သည်**—
+
+| Subnet Tier | Route Table Destination → Target | Auto-Assign Public IP | Hosted Workloads |
+|---|---|---|---|
+| **Public Subnet** | `10.20.0.0/16 → local` + `0.0.0.0/0 → igw-xxxx` | Usually `false` (ALB/NAT get own EIP/public IP) | Internet-facing ALB/NLB, **NAT Gateways** |
+| **Private Subnet** | `10.20.0.0/16 → local` + `0.0.0.0/0 → nat-xxxx` + `pl-s3 → vpce-xxxx` | **`false`** (Mandatory) | Web/App EC2, ECS/EKS tasks, Lambda ENIs |
+| **Protected (Isolated) Subnet** | `10.20.0.0/16 → local` ONLY (zero internet route) | **`false`** (Mandatory) | RDS/Aurora databases, ElastiCache, sensitive stores |
+
+- **NAT Gateway vs Egress-Only Internet Gateway (EOIG):** IPv4 private subnets များက OS security patches နှင့် external APIs သို့ outbound ထွက်ရန် **NAT Gateway** ကို Public Subnet ထဲတွင် Multi-AZ (AZ တစ်ခုလျှင် တစ်ခု) ချထားရသည် (cross-AZ dependency နှင့် data transfer fee ရှောင်ရန်)။ IPv6 private subnets များသည် globally unique IPv6 ရှိပြီးသားဖြစ်၍ NAT မလိုဘဲ outbound-only ခွင့်ပြုကာ unsolicited inbound ကို ပိတ်ပေးသော **Egress-Only Internet Gateway (EOIG)** (`::/0 → eigw-xxxx`) ကို သုံးပါ။
+
+#### IP Addressing & Modern 2026 Corrections
+
+- **Private IPv4 & ENIs:** EC2 instance တိုင်း၏ default `eth0` ENI တွင် primary private IPv4 တစ်ခု အမြဲရရှိပြီး instance terminate မဖြစ်မချင်း မပြောင်းပါ။ Secondary private IPs များကိုမူ တူညီသော subnet ထဲရှိ အခြား ENI သို့ move လုပ်နိုင်သည်။ **Same-AZ private IP traffic သည် အခမဲ့** ဖြစ်သော်လည်း **Cross-AZ private IP traffic သည် နှစ်ဖက်စလုံး data transfer fee ကျသင့်သည်**။
+- **Dynamic Public IPv4 vs Elastic IP (EIP) — Modern Billing Update:** Dynamic public IPv4 သည် EC2 stop/start လုပ်လျှင် ပြောင်းသွားပြီး **Elastic IP (EIP)** သည် AWS account ပိုင် static public IPv4 ဖြစ်၍ instance stop/start ခံနိုင်သည်။ *SAA-C03* စာအုပ်အဟောင်းတွင် running instance ၌ တွဲထားသော EIP သည် အခမဲ့ဟု ရေးသားထားသော်လည်း **2024 မှစ၍ AWS သည် attached ဖြစ်သည်ဖြစ်စေ idle ဖြစ်သည်ဖြစ်စေ Public IPv4 address အားလုံးအတွက် `$0.005/hour` (~`$3.65/month` per IP) ကောက်ခံနေပြီ** ဖြစ်၍ မလိုအပ်သော public IPv4 များကို ပိတ်ပြီး Private Subnets + ALB/NAT/IPv6 dual-stack ကို ဦးစားပေးပါ။
+- **IPv6 Subnet Size Correction (*SAA-C03* Ch 11 Typo Fix):** *SAA-C03* Ch 11 တွင် `/64` IPv6 subnet ၌ "64 IPv6 addresses" ပါသည်ဟု typo ရေးမိထားသော်လည်း အမှန်တကယ်တွင် AWS VPC တစ်ခုသည် `/56` IPv6 CIDR ရရှိပြီး `/64` IPv6 subnet တစ်ခုစီတွင် IPv6 addresses `2^64` (18 quintillion ကျော်!) ပါဝင်သည်။ ကိုယ်ပိုင် public IPv4/IPv6 ranges ရှိသော enterprise များသည် **BYOIP (Bring Your Own IP)** ဖြင့် AWS သို့ ယူဆောင်အသုံးပြုနိုင်သည်။
+
+#### Inline Command — Auditing VPC Route Tables Across Subnets
+
+```bash
+aws ec2 describe-route-tables \
+  --filters Name=vpc-id,Values=vpc-0a1b2c3d4e5f67890 \
+  --query 'RouteTables[].{RT:RouteTableId,Subnets:Associations[].SubnetId,Routes:Routes[].{Dst:DestinationCidrBlock,PL:DestinationPrefixListId,Target:GatewayId||NatGatewayId||TransitGatewayId}}' \
+  --output json
+```
+
+- **ဘယ်အချိန် run မလဲ (Daily Audit & Incident Triage):** Private သို့မဟုတ် DB subnet တစ်ခုက Internet မထွက်နိုင်ခြင်း၊ S3 traffic က NAT Gateway ဖြတ်နေခြင်း၊ သို့မဟုတ် protected DB subnet တွင် IGW route မတော်တဆ ပါနေခြင်း ရှိ/မရှိ စစ်ဆေးချိန် run သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `--filters Name=vpc-id,Values=...` သည် သက်ဆိုင်ရာ VPC တစ်ခုတည်းကိုသာ စစ်ထုတ်ပြီး `--query` သည် Route Table ID, တွဲထားသော Subnet IDs, နှင့် route တိုင်း၏ CIDR/Prefix-List (`pl-...`) မှ Target (`igw`, `nat`, `tgw`, `vpce`) ကို JSON အကျဉ်းထုတ်ပေးသည်။
+- **Before → After State / Expected Output:** Read-only audit command ဖြစ်သည်။ Protected DB route table တွင် `local` တစ်ခုတည်းသာ ရှိနေရမည်ဖြစ်ပြီး Private app route table တွင် `pl-6fa54006 → vpce-0s3gateway` (S3 Gateway Endpoint) နှင့် `0.0.0.0/0 → nat-...` ပါဝင်နေကြောင်း အတည်ပြုနိုင်မည်။
+
+---
+
+### 11.4 Private Connectivity at Scale: VPC Peering, Transit Gateway & VPC Endpoints (PrivateLink)
+
+Enterprise cloud တွင် VPC တစ်ခုတည်းမဟုတ်ဘဲ Prod, Staging, Shared Services, Data Lake နှင့် On-Premises data centers များကြား traffic ကို public Internet မဖြတ်ဘဲ private ချိတ်ဆက်ရန် လိုအပ်သည်။ နေ့စဉ်ဥပမာဖြင့် ကြည့်လျှင်—
+
+- **VPC Peering:** ရုံးခန်း ၂ ခုကြား တိုက်ရိုက် ဖောက်ထားသော **တစ်ဦးချင်း တံတား** နှင့် တူသည်။ Same/cross-account, same/cross-region ချိတ်နိုင်ပြီး hourly fee မရှိပါ။ သို့သော် **Non-Transitive** ဖြစ်သည်—VPC A နှင့် B ချိတ်ပြီး B နှင့် C ချိတ်ထားသော်လည်း A မှ C သို့ B ကိုဖြတ်၍ မသွားနိုင်ပါ။ ထို့အပြင် **overlapping CIDRs ခွင့်မပြု** ဘဲ VPC `N` ခုကို full-mesh ချိတ်လျှင် `N*(N-1)/2` connections ဖြစ်လာ၍ VPC 5–10 ခုကျော်လျှင် route management ရှုပ်ထွေးပျက်စီးတတ်သည်။
+- **<TermTooltip term="AWS Transit Gateway" meaningMy="VPC ထောင်ပေါင်းများစွာ၊ Site-to-Site VPN များနှင့် Direct Connect Gateways များကို Regional hub-and-spoke ပုံစံဖြင့် ချိတ်ဆက်ပြီး segmented Route Tables ဖြင့် environment isolation ခွဲထိန်းပေးသော managed Layer 3 cloud router" sectionRef="A.11" />:** မြို့တိုင်းကို တိုက်ရိုက်တံတားမထိုးဘဲ ဗဟို **Regional Airport Hub** တစ်ခုတည်းဖြင့် ချိတ်ဆက်သည့် စနစ်ဖြစ်သည်။ VPCs များ၊ Site-to-Site VPNs (ECMP ဖြင့် 1.25 Gbps tunnel limit ကို ကျော်၍ aggregate လုပ်နိုင်) နှင့် AWS Direct Connect Gateways များကို တစ်နေရာတည်း ချိတ်နိုင်ပြီး inter-region TGW Peering လည်း ရသည်။ အရေးကြီးဆုံးမှာ TGW တွင် **Segmented Route Tables** (`rt-prod`, `rt-dev`, `rt-inspection`) ခွဲသုံး၍ environment များကြား lateral movement ကို ပိတ်ဆို့နိုင်ခြင်းဖြစ်သည်။
+- **VPC Endpoints — Private Access Without IGW or NAT Gateway:**
+  - **<TermTooltip term="VPC Gateway Endpoint" meaningMy="Private subnet route table ထဲသို့ prefix-list route ထည့်၍ Amazon S3 နှင့် DynamoDB သို့ AWS private backbone ပေါ်မှ အခမဲ့ (hourly fee နှင့် per-GB data fee မရှိ) တိုက်ရိုက်ချိတ်ဆက်ပေးသော VPC endpoint" sectionRef="A.11" />:** **Amazon S3 နှင့် Amazon DynamoDB နှစ်ခုတည်း** အတွက်သာ ရှိပြီး **လုံးဝအခမဲ့ (zero hourly fee, zero per-GB fee!)** ဖြစ်သည်။ Route table တွင် managed prefix-list (`pl-... → vpce-...`) အဖြစ် ထည့်သွင်းအလုပ်လုပ်၍ private EC2/ECS workloads များ S3/DynamoDB ခေါ်တိုင်း NAT Gateway data processing fee (`$0.045/GB`) မကုန်စေဘဲ AWS private backbone ပေါ်မှာသာ ရှိနေစေသည်။
+  - **<TermTooltip term="AWS PrivateLink (Interface Endpoint)" meaningMy="AWS Hyperplane fabric ပေါ်တွင် တည်ဆောက်ထားပြီး private subnet အတွင်း ENI (private IP + Security Group + Private DNS) ဖန်တီးကာ AWS services 100+ နှင့် third-party/internal SaaS NLB services များကို public Internet မဖြတ်ဘဲ TCP ဖြင့် ချိတ်ဆက်ပေးသော endpoint" sectionRef="A.11" />:** **AWS Hyperplane** distributed SDN fabric ပေါ်တွင် အလုပ်လုပ်ပြီး AZ တစ်ခုချင်းစီ၏ subnet ထဲတွင် private IP ပါသော **ENI** ဖန်တီးကာ Security Group ဖြင့် ထိန်းချုပ်သည်။ STS, KMS, Secrets Manager, SSM, ECR, SQS စသည့် AWS services 100 ကျော်အပြင် **Endpoint Services** (provider VPC ၏ private **NLB** နောက်တွင် ချိတ်ထားသော SaaS/internal microservices) များကို **consumer နှင့် provider CIDR overlap ဖြစ်နေလျှင်ပင်** unidirectional private TCP (10 Gbps/AZ မှ 100 Gbps auto-scale) ဖြင့် ချိတ်ဆက်နိုင်ပြီး Direct Connect/VPN မှ on-premises clients များပါ ဝင်ရောက်နိုင်သည် (Gateway Endpoint သည် on-premises မှ တိုက်ရိုက်မဝင်နိုင်—on-premises S3 private access လိုလျှင် S3 Interface Endpoint ကိုသုံးပါ)။
+- **Hybrid Connectivity Recap (Ref A.4):** အမြန်ချိတ်ဆက်မှုနှင့် encrypted backup link အတွက် **AWS Site-to-Site IPsec VPN** (public Internet ပေါ်မှ 1.25 Gbps/tunnel) ကိုသုံးပြီး consistent low-latency 1–100 Gbps private fiber အတွက် **AWS Direct Connect** ကိုသုံးပါ (Direct Connect သည် default encrypted မဟုတ်၍ regulated data အတွက် MACsec သို့မဟုတ် IPsec VPN over DX ထပ်အုပ်ပါ)။
+
+| Connectivity Option | Scope / Transitive? | Overlapping CIDR? | Cost & Key Use Case |
+|---|---|---|---|
+| **VPC Peering** | 1-to-1 (Non-Transitive) | No | No hourly fee; best for 2–5 VPCs simple private mesh |
+| **Transit Gateway** | Regional Hub-and-Spoke (Transitive via Route Tables) | No (unless NAT/Appliance) | Hourly attachment + per-GB; 10+ VPCs + hybrid VPN/DX + segmented inspection |
+| **Gateway Endpoint** | S3 & DynamoDB only (Route Table) | N/A | **FREE** (eliminates NAT GW per-GB S3/DDB charges); VPC-local only |
+| **Interface Endpoint (PrivateLink)** | 100+ AWS Services + NLB SaaS Services (ENI + SG) | **Yes (Supported!)** | Per-AZ hourly + per-GB; private STS/KMS/SSM/ECR, SaaS exposure, on-prem DX access |
+
+#### Inline Command — Creating a Free S3 Gateway Endpoint with Least-Privilege Policy
+
+```bash
+aws ec2 create-vpc-endpoint \
+  --vpc-id vpc-0a1b2c3d4e5f67890 \
+  --vpc-endpoint-type Gateway \
+  --service-name com.amazonaws.ap-southeast-1.s3 \
+  --route-table-ids rtb-0private-az1 rtb-0private-az2 \
+  --policy-document '{
+    "Version": "2012-10-17",
+    "Statement": [{
+      "Sid": "AllowOrgS3Only",
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:ListBucket"],
+      "Resource": ["arn:aws:s3:::prod-app-artifacts", "arn:aws:s3:::prod-app-artifacts/*"],
+      "Condition": {"StringEquals": {"aws:ResourceOrgID": "o-a1b2c3d4e5"}}
+    }]
+  }'
+```
+
+- **ဘယ်အချိန် run မလဲ (Daily Provisioning / FinOps & Hardening):** Private subnet ပါသော production VPC တိုင်း စတင်တည်ဆောက်ချိန် သို့မဟုတ် NAT Gateway bill ထဲတွင် S3 data transfer fee မြင့်တက်နေကြောင်း တွေ့ချိန် run သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `--vpc-endpoint-type Gateway` သည် free route-table endpoint ကို ရွေးချယ်ပြီး `--service-name com.amazonaws.ap-southeast-1.s3` သည် region-specific S3 service ကို ညွှန်သည်; `--route-table-ids` သည် S3 prefix-list route အလိုအလျောက် ထည့်မည့် private route tables များကို သတ်မှတ်ပြီး `--policy-document` သည် default wildcard (`*`) အစား ကိုယ်ပိုင် AWS Organization (`aws:ResourceOrgID`) နှင့် သတ်မှတ် bucket ARN ကိုသာ ခွင့်ပြုသည်။
+- **Before → After State / Expected Output:** မလုပ်မီတွင် private EC2 မှ S3 traffic သည် `0.0.0.0/0 → nat-xxx` ကို ဖြတ်၍ `$0.045/GB` ကျသင့်ပြီး external attacker bucket သို့ပါ upload လုပ်နိုင်မည်။ Run ပြီးနောက် `"State": "available"` နှင့် `vpce-0...` ID ပြန်ထွက်လာကာ route tables နှစ်ခုလုံးတွင် `pl-... → vpce-0...` route အလိုအလျောက် ပေါ်လာပြီး NAT Gateway bypass နှင့် org-scoped S3 isolation တစ်ပြိုင်တည်း အလုပ်လုပ်မည်။
+
+---
+
+### 11.5 Network Observability & Diagnostics: VPC Flow Logs & Reachability Analyzer
+
+Production တွင် microservice တစ်ခုက database သို့မဟုတ် external API ကို connect timeout ဖြစ်နေချိန် SSH ဝင်၍ `tcpdump` လိုက်ရှာနေခြင်းထက် AWS native network diagnostics နှစ်ခုကို တွဲသုံးခြင်းက ပိုမြန်ပြီး audit trail ပါ ရရှိသည်—
+
+- **VPC Flow Logs:** VPC, Subnet, သို့မဟုတ် ENI တစ်ခုချင်းစီ၏ IP traffic metadata (`srcaddr`, `dstaddr`, `srcport`, `dstport`, `protocol`, `bytes`, `action: ACCEPT|REJECT`) ကို ဖမ်းယူပြီး **Amazon CloudWatch Logs**, **Amazon S3** (Parquet format + Athena queries အတွက် ကုန်ကျစရိတ်အသက်သာဆုံး), သို့မဟုတ် **Kinesis Data Firehose** သို့ ပေးပို့သည်။ Flow Logs သည် performance impact မရှိသော်လည်း **packet payloads များကို မဖမ်းပါ**; ထို့အပြင် Amazon DNS (`.2`), DHCP, Instance Metadata (`169.254.169.254`), နှင့် Windows license activation traffic များကို မဖမ်းယူပါ။
+  - **Incident Diagnostic Clue:** Inbound `ACCEPT` ဖြစ်ပြီး Outbound `REJECT` ဖြစ်နေပါက **Stateless NACL** တွင် return ephemeral ports (`1024–65535`) ပိတ်နေခြင်း (Ref A.4) ကို ချက်ချင်း ညွှန်ပြနေသည်။
+- **VPC Reachability Analyzer:** Live network packets မပို့ဘဲ AWS configuration graph (Security Groups, NACLs, Route Tables, IGW, NAT, TGW, Peering, Endpoints) ကို statically တွက်ချက်၍ Source ENI မှ Destination ENI သို့ ဘယ် exact rule/hop တွင် block ဖြစ်နေကြောင်း စက္ကန့်ပိုင်းအတွင်း ညွှန်ပြပေးသည်။
+
+#### Inline Command — Enabling VPC Flow Logs to S3 (ALL Traffic)
+
+```bash
+aws ec2 create-flow-logs \
+  --resource-type VPC \
+  --resource-ids vpc-0a1b2c3d4e5f67890 \
+  --traffic-type ALL \
+  --log-destination-type s3 \
+  --log-destination arn:aws:s3:::prod-vpc-flowlogs-audit \
+  --destination-options FileFormat=parquet,HiveCompatiblePartitions=true,PerHourPartition=true
+```
+
+- **ဘယ်အချိန် run မလဲ (Hardening Baseline & Incident Forensics):** Production VPC ဖန်တီးပြီးချိန်တိုင်း Day-1 observability baseline အဖြစ် run ပြီး incident ဖြစ်ချိန် Athena ဖြင့် `REJECT` spikes နှင့် suspicious egress IP များကို query လုပ်သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `--traffic-type ALL` သည် `ACCEPT` နှင့် `REJECT` နှစ်မျိုးလုံးကို ဖမ်းယူစေသည် (`REJECT` တစ်ခုတည်းဆိုလျှင် successful data exfiltration ကို မမြင်ရ!); `--log-destination-type s3` နှင့် `FileFormat=parquet,PerHourPartition=true` သည် storage နှင့် Athena scan cost ကို အနိမ့်ဆုံးဖြစ်အောင် ချုံ့၍ hourly partition ခွဲသိမ်းပေးသည်။
+- **Before → After State / Expected Output:** မဖွင့်မီတွင် SG/NACL drop နှင့် unexpected outbound egress ကို မျက်စိကန်းနေမည်။ Run ပြီးနောက် `{"FlowLogIds": ["fl-0a1b2c3d4e5f67890"], "Unsuccessful": []}` ပြန်ထွက်လာပြီး မိနစ်အနည်းငယ်အတွင်း S3 bucket ထဲသို့ Parquet flow log files များ စတင်ဝင်ရောက်လာမည်။
+
+---
+
+### 11.6 Networking Security & Pitfalls: Public S3 Origin Bypass, Flat TGW Hub & Wildcard Endpoint Policies
+
+မြန်ဆန်ပြီး scale ဖြစ်သော network တစ်ခုသည် security boundary ကျိုးပေါက်နေပါက attacker အတွက် data exfiltration အမြန်လမ်းမကြီး ဖြစ်သွားနိုင်သည်။ Production AWS networking audits များတွင် အတွေ့ရအများဆုံး အမှားကြီး ၃ ခုကို ကြိုတင်ကာကွယ်ပါ—
+
+<Warning title="Top 3 Production AWS Networking Breaches & Legacy Traps">
+1. **Direct S3 Origin Bypass & Legacy OAI Trap:** CloudFront ရှေ့တွင် AWS WAF နှင့် Geo-Restriction တပ်ထားသော်လည်း S3 bucket ကို public ဖွင့်ထားမိခြင်း သို့မဟုတ် `aws:SourceArn` condition မပါခြင်းကြောင့် attacker များက `https://<bucket>.s3.amazonaws.com/...` ကို တိုက်ရိုက်ခေါ်၍ WAF ကို ကျော်ဖြတ်ဝင်ရောက်နိုင်သည်။ Legacy OAI သုံးမိလျှင်လည်း SSE-KMS encrypted bucket တွင် `403/500` error တက်ပြီး security downgrade လုပ်မိတတ်သည်။
+2. **Flat Transit Gateway Hub (Dev-to-Prod Lateral Movement):** Transit Gateway တစ်ခုတည်းတွင် default route table association/propagation ကို ဖွင့်ထားပြီး Prod, Dev, နှင့် Sandbox VPC များအားလုံးကို ပေါင်းချိတ်ထားပါက Dev environment ရှိ test EC2 တစ်လုံး compromised ဖြစ်သည်နှင့် Production Database subnets များဆီ တိုက်ရိုက် route ရှိသွားမည်။
+3. **Default Wildcard VPC Endpoint Policy Exfiltration:** S3 Gateway Endpoint ဖန်တီးချိန် AWS default policy သည် `"Principal": "*", "Action": "*", "Resource": "*"` ဖြစ်သည်။ Private subnet ထဲရှိ compromised EC2 သည် Internet/NAT ပိတ်ထားသည့်တိုင် ထို free S3 Gateway Endpoint မှတစ်ဆင့် **attacker ပိုင် external AWS account ၏ S3 bucket ထဲသို့** ကုမ္ပဏီ data များကို အခမဲ့ အမြန်နှုန်းဖြင့် ခိုးထုတ် (exfiltrate) သွားနိုင်သည်။
+</Warning>
+
+#### Mandatory Secure Defaults & Hardening Controls
+
+1. **CloudFront → S3 Zero-Bypass Pattern:** S3 bucket တွင် **Block Public Access** (4 flags all `true`) ဖွင့်ပါ၊ **CloudFront OAC** (`SigningBehavior: always`, `sigv4`) ကိုသုံးပါ၊ S3 Bucket Policy တွင် `Principal: {"Service": "cloudfront.amazonaws.com"}` နှင့် `Condition: {"StringEquals": {"aws:SourceArn": "arn:aws:cloudfront::111122223333:distribution/E1EXAMPLE"}}` ကို တိကျစွာ ကန့်သတ်ပြီး `aws:SecureTransport: false` ကို Explicit Deny လုပ်ပါ (SSE-KMS bucket ဖြစ်ပါက KMS Key Policy တွင်လည်း တူညီသော `aws:SourceArn` ဖြင့် `kms:Decrypt` ခွင့်ပြုပါ)။
+2. **Segmented Transit Gateway & Centralized Inspection:** TGW တွင် `DefaultRouteTableAssociation=disable` နှင့် `DefaultRouteTablePropagation=disable` ထားပြီး environment အလိုက် Route Tables (`rt-prod`, `rt-dev`, `rt-inspection`) ခွဲကာ cross-VPC/egress traffic ကို **Inspection VPC (AWS Network Firewall / GWLB)** ဖြတ်စေပါ။
+3. **Scoped Endpoint Policies + VPC Flow Logs:** Gateway နှင့် Interface VPC Endpoints အားလုံးတွင် `aws:ResourceOrgID` / `aws:PrincipalOrgID` နှင့် explicit resource ARNs ကန့်သတ်ပြီး **VPC Flow Logs (`ALL`)** ကို S3 audit bucket သို့ ဖွင့်ထားပါ။
+
+#### Inline Command — Verifying S3 OAC Hardening & Running a Negative Direct-Bypass Test
+
+```bash
+# 1) Verify S3 Block Public Access is fully enabled (Audit)
+aws s3api get-public-access-block --bucket prod-static-assets
+
+# 2) Verify Bucket Policy scopes CloudFront via aws:SourceArn (Audit)
+aws s3api get-bucket-policy --bucket prod-static-assets --query Policy --output text
+
+# 3) Negative Verification Test — direct S3 origin request MUST fail with 403 Forbidden
+curl -sS -o /dev/null -w "Direct S3 HTTP Status: %{http_code}\n" \
+  https://prod-static-assets.s3.ap-southeast-1.amazonaws.com/index.html
+```
+
+- **ဘယ်အချိန် run မလဲ (Hardening Audit & Post-Deploy Gate):** CloudFront OAC + S3 origin deploy ပြီးတိုင်းနှင့် security compliance audit တွင် WAF/CDN bypass ပေါက် မရှိကြောင်း သက်သေပြရန် run သည်။
+- **Flag တစ်ခုချင်းစီ၏ အလုပ်:** `get-public-access-block` သည် public access flags 4 ခုလုံး `true` ဖြစ်မဖြစ် စစ်ဆေးသည်; `get-bucket-policy --query Policy --output text` သည် escaped JSON policy ကို ဖတ်ရှုလွယ်စွာ ထုတ်ပေးသည်; `curl -sS -o /dev/null -w "...%{http_code}\n"` သည် response body မပြဘဲ direct S3 URL ၏ HTTP status code ကိုသာ ထုတ်ပြသော negative test ဖြစ်သည်။
+- **Before → After State / Expected Output:** `get-public-access-block` တွင် 4 flags အားလုံး `true` ပြရမည်ဖြစ်ပြီး `curl` negative test သည် `200` အစား **`Direct S3 HTTP Status: 403`** ပြန်ထွက်လာမှသာ direct origin bypass အမှန်တကယ် ပိတ်ဆို့ထားပြီး CloudFront OAC မှတစ်ဆင့်သာ `200 OK` ရရှိကြောင်း အတည်ပြုနိုင်မည်။
+
+---
+
+## Module A.11 Summary (What to Keep)
+
+- **Global Edge Choice:** HTTP/HTTPS caching, Origin Failover, WAF, နှင့် edge compute (`&lt;1 ms` CloudFront Functions vs Lambda@Edge) အတွက် **Amazon CloudFront** ကိုသုံးပြီး **legacy OAI အစား CloudFront OAC** (SSE-KMS & PUT/POST support) ကို အမြဲရွေးချယ်ပါ။ Non-cacheable TCP/UDP, 2 static Anycast IPs, နှင့် zero-DNS-TTL multi-region failover အတွက် **AWS Global Accelerator** ကို သုံးပါ။
+- **ELB Layer Matching:** HTTP/HTTPS L7 routing + SNI + WAF → **ALB**; millions req/sec TCP/UDP + per-AZ static IP + source IP preservation + PrivateLink backend → **NLB**; transparent 3rd-party firewall/IDS appliances (GENEVE port 6081) → **GWLB**။ Deploy ချိန် request မပြတ်ရန် Deregistration Delay ကို `0` မထားပါနှင့်။
+- **VPC & IP Fundamentals:** VPC သည် Regional (all AZs), Subnet သည် single-AZ, AWS သည် IPv4 subnet တိုင်းတွင် **5 IPs** reserve လုပ်ထားသည် (`2^(32-prefix) - 5`)။ Public/Private/Protected ကို Route Table ကသာ သတ်မှတ်ပြီး 2024+ တွင် public IPv4/EIP အားလုံး hourly fee ကျသင့်ကြောင်း သတိပြုပါ။
+- **Private Scale & Security-by-Default:** Non-transitive **VPC Peering** (2–5 VPCs) vs **Segmented Transit Gateway** (10+ VPCs + Inspection VPC, never flat hub); **Free S3/DynamoDB Gateway Endpoints** (NAT fee ဖျောက်ပြီး `aws:ResourceOrgID` policy ကန့်သတ်ပါ) + **PrivateLink Interface Endpoints** (100+ AWS/SaaS services, overlapping CIDRs OK); **CloudFront OAC (`aws:SourceArn`)** + **VPC Flow Logs (`ALL`)** + **Reachability Analyzer** ဖြင့် end-to-end observability နှင့် zero-bypass defense ထိန်းသိမ်းပါ။

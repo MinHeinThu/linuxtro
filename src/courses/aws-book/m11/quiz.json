@@ -1,0 +1,159 @@
+[
+  {
+    "id": "QA.11.1",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.vpc.gateway-endpoint",
+      "aws.network.vpc-cidr-routing"
+    ],
+    "sectionRef": "A.11",
+    "promptMy": "Private app subnet (`subnet-priv-1a`) မှ Amazon S3 သို့ နေ့စဉ် 40 TB backups တင်နေရာ NAT Gateway data processing bill အဆမတန် တက်နေသည့်အပြင် Protected DB subnet (`subnet-db-1a`) security audit တွင်လည်း compliance fail ဖြစ်နေ၍ `aws ec2 describe-route-tables` ဖြင့် စစ်ဆေးရာ အောက်ပါအတိုင်း တွေ့ရသည်။ Root cause ၂ ခုနှင့် အမှန်ကန်ဆုံး ပြင်ဆင်မှုမှာ အဘယ်နည်း—\n\n```text\nRT: rtb-priv-1a (subnet-priv-1a)\n  10.20.0.0/16   -> local\n  0.0.0.0/0      -> nat-08a9b1c2d3e4f5678\n\nRT: rtb-db-1a (subnet-db-1a)\n  10.20.0.0/16   -> local\n  0.0.0.0/0      -> igw-0123456789abcdef0\n```",
+    "options": [
+      "`rtb-priv-1a` တွင် `0.0.0.0/0 -> igw-0123456789abcdef0` သို့ ပြောင်းပေးလိုက်လျှင် NAT Gateway bill ပျောက်ပြီး security လည်း ပိုကောင်းသွားမည်",
+      "S3 traffic အတွက် `rtb-priv-1a` တွင် VPC Peering connection တစ်ခု ထပ်ထည့်ပြီး `rtb-db-1a` တွင် NAT Gateway ဖြည့်ပေးရမည်",
+      "`rtb-priv-1a` တွင် S3 **Gateway Endpoint** prefix-list route (`pl-... -> vpce-...`) မရှိ၍ 40 TB S3 traffic အားလုံး NAT Gateway ကို ဖြတ်နေပြီး `rtb-db-1a` တွင် `0.0.0.0/0 -> igw-...` ပါနေ၍ Protected DB subnet က Public subnet ဖြစ်နေသည် — `rtb-priv-1a` သို့ free S3 Gateway Endpoint (+ scoped OrgID policy) ထည့်ပြီး `rtb-db-1a` မှ IGW route ကို ဖယ်ရှားကာ `local` တစ်ခုတည်း ထားရမည်",
+      "NAT Gateway ကို Interface Endpoint (PrivateLink) ဖြင့် အစားထိုးလိုက်လျှင် S3 per-GB data processing fee လုံးဝ အခမဲ့ (`$0`) ဖြစ်သွားမည်"
+    ],
+    "answer": "`rtb-priv-1a` တွင် S3 **Gateway Endpoint** prefix-list route (`pl-... -> vpce-...`) မရှိ၍ 40 TB S3 traffic အားလုံး NAT Gateway ကို ဖြတ်နေပြီး `rtb-db-1a` တွင် `0.0.0.0/0 -> igw-...` ပါနေ၍ Protected DB subnet က Public subnet ဖြစ်နေသည် — `rtb-priv-1a` သို့ free S3 Gateway Endpoint (+ scoped OrgID policy) ထည့်ပြီး `rtb-db-1a` မှ IGW route ကို ဖယ်ရှားကာ `local` တစ်ခုတည်း ထားရမည်",
+    "explainMy": "Route table တွင် S3 Gateway Endpoint prefix-list route မရှိပါက private subnet မှ S3 သို့ ပို့သမျှ traffic သည် `0.0.0.0/0 -> nat-...` မှတစ်ဆင့် ထွက်သွား၍ NAT Gateway data processing fee (`$0.045/GB`) ကျသင့်သည်။ S3 **Gateway Endpoint** သည် လုံးဝအခမဲ့ဖြစ်ပြီး route table prefix-list ဖြင့် AWS backbone ပေါ်မှ တိုက်ရိုက်ပို့ပေးသည်။ ထို့အပြင် `rtb-db-1a` တွင် IGW route ပါနေခြင်းက DB subnet ကို Public subnet ဖြစ်သွားစေ၍ ချက်ချင်းဖယ်ရှားပြီး `local` route သာ ထားရမည်။",
+    "distractorWhyMy": {
+      "`rtb-priv-1a` တွင် `0.0.0.0/0 -> igw-0123456789abcdef0` သို့ ပြောင်းပေးလိုက်လျှင် NAT Gateway bill ပျောက်ပြီး security လည်း ပိုကောင်းသွားမည်": "Private app subnet ကို IGW route ထည့်ခြင်းက Public subnet ဖြစ်သွားစေပြီး attack surface ကို ပြင်းထန်စွာ ချဲ့ပစ်မည်။",
+      "S3 traffic အတွက် `rtb-priv-1a` တွင် VPC Peering connection တစ်ခု ထပ်ထည့်ပြီး `rtb-db-1a` တွင် NAT Gateway ဖြည့်ပေးရမည်": "VPC Peering သည် VPC နှစ်ခုကြားသာ ချိတ်ဆက်နိုင်ပြီး Amazon S3 public service သို့ peer မလုပ်နိုင်ပါ; Protected DB subnet တွင်လည်း Internet route မလိုအပ်ပါ။",
+      "NAT Gateway ကို Interface Endpoint (PrivateLink) ဖြင့် အစားထိုးလိုက်လျှင် S3 per-GB data processing fee လုံးဝ အခမဲ့ (`$0`) ဖြစ်သွားမည်": "Interface Endpoint (PrivateLink) သည် hourly ENI fee နှင့် per-GB data processing fee နှစ်ခုလုံး ကျသင့်သည်; VPC-internal S3 traffic အတွက် **Gateway Endpoint** သာ လုံးဝအခမဲ့ဖြစ်သည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.11.2",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "aws.network.cloudfront-oac-ga",
+      "aws.waf.placement-cdn-failover"
+    ],
+    "sectionRef": "A.11",
+    "promptMy": "SSE-KMS customer-managed key ဖြင့် encrypt လုပ်ထားသော private S3 bucket ကို Amazon CloudFront + AWS WAF နောက်တွင် တင်ထားရာ (1) CloudFront မှ request တိုင်း `403/500` KMS error တက်နေပြီး (2) security scanner က direct S3 URL ဖြင့် WAF ကို ကျော်ဝင်၍ ရနေကြောင်း တွေ့ရသည်။ အောက်ပါ configuration ရှိ အဓိက security & architecture bugs များကို ရှာဖွေပါ—\n\n```json\n{\n  \"cloudfrontOrigin\": { \"originAccess\": \"OAI\", \"s3Encryption\": \"aws:kms\" },\n  \"s3Bucket\": {\n    \"blockPublicAccess\": false,\n    \"policyStatement\": {\n      \"Effect\": \"Allow\",\n      \"Principal\": { \"AWS\": \"*\" },\n      \"Action\": \"s3:GetObject\",\n      \"Resource\": \"arn:aws:s3:::prod-kms-assets/*\"\n    }\n  }\n}\n```",
+    "options": [
+      "CloudFront သည် Amazon S3 ကို origin အဖြစ် မထောက်ပံ့ဘဲ Application Load Balancer တစ်ခုတည်းကိုသာ origin အဖြစ် ချိတ်ဆက်နိုင်သည်",
+      "Legacy `OAI` သည် SSE-KMS encrypted S3 objects များကို မထောက်ပံ့သည့်အပြင် `blockPublicAccess: false` နှင့် `Principal: \"*\"` (missing `aws:SourceArn`) ကြောင့် direct S3 URL ဖြင့် WAF ကို ကျော်ဝင်နိုင်နေသည် — **CloudFront OAC** (`sigv4`) သို့ ပြောင်း၍ S3 Block Public Access ဖွင့်ကာ Bucket Policy နှင့် KMS Key Policy နှစ်ခုလုံးကို `cloudfront.amazonaws.com` + `aws:SourceArn` ဖြင့် ကန့်သတ်ရမည်",
+      "S3 encryption ကို ပိတ်လိုက်ပြီး CloudFront Geographic Restrictions ဖွင့်ပေးရုံဖြင့် direct S3 URL bypass အလိုအလျောက် ပိတ်သွားမည်",
+      "S3 Gateway Endpoint တစ်ခု ဖန်တီးပေးလိုက်ပါက CloudFront OAI က KMS key ကို အလိုအလျောက် decrypt လုပ်ပေးနိုင်မည်"
+    ],
+    "answer": "Legacy `OAI` သည် SSE-KMS encrypted S3 objects များကို မထောက်ပံ့သည့်အပြင် `blockPublicAccess: false` နှင့် `Principal: \"*\"` (missing `aws:SourceArn`) ကြောင့် direct S3 URL ဖြင့် WAF ကို ကျော်ဝင်နိုင်နေသည် — **CloudFront OAC** (`sigv4`) သို့ ပြောင်း၍ S3 Block Public Access ဖွင့်ကာ Bucket Policy နှင့် KMS Key Policy နှစ်ခုလုံးကို `cloudfront.amazonaws.com` + `aws:SourceArn` ဖြင့် ကန့်သတ်ရမည်",
+    "explainMy": "Legacy **Origin Access Identity (OAI)** သည် SSE-KMS encrypted S3 buckets နှင့် PUT/POST requests များကို မထောက်ပံ့ပါ။ ခေတ်မီ **CloudFront Origin Access Control (OAC)** သည် short-term SigV4 signing ဖြင့် SSE-KMS ကို အပြည့်အဝ ထောက်ပံ့သည်။ Direct S3 origin bypass ကို အပြီးပိတ်ရန် S3 Block Public Access ဖွင့်ပြီး Bucket Policy နှင့် KMS Key Policy နှစ်ခုလုံးတွင် `Service: cloudfront.amazonaws.com` နှင့် `Condition: StringEquals aws:SourceArn` (သက်ဆိုင်ရာ Distribution ARN) ကို တိကျစွာ ကန့်သတ်ရမည်။",
+    "distractorWhyMy": {
+      "CloudFront သည် Amazon S3 ကို origin အဖြစ် မထောက်ပံ့ဘဲ Application Load Balancer တစ်ခုတည်းကိုသာ origin အဖြစ် ချိတ်ဆက်နိုင်သည်": "Amazon S3 သည် CloudFront ၏ အသုံးအများဆုံး primary origin ဖြစ်ပြီး ALB, Lambda Function URL, MediaStore နှင့် custom HTTP servers များကိုလည်း ထောက်ပံ့သည်။",
+      "S3 encryption ကို ပိတ်လိုက်ပြီး CloudFront Geographic Restrictions ဖွင့်ပေးရုံဖြင့် direct S3 URL bypass အလိုအလျောက် ပိတ်သွားမည်": "Encryption ပိတ်ခြင်းက security regression ဖြစ်ပြီး CloudFront Geo-Restriction သည် CloudFront edge တွင်သာ အလုပ်လုပ်၍ direct S3 URL ကို မတားနိုင်ပါ။",
+      "S3 Gateway Endpoint တစ်ခု ဖန်တီးပေးလိုက်ပါက CloudFront OAI က KMS key ကို အလိုအလျောက် decrypt လုပ်ပေးနိုင်မည်": "S3 Gateway Endpoint သည် VPC အတွင်း private routing အတွက်သာဖြစ်ပြီး CloudFront edge-to-S3 OAI/KMS ကန့်သတ်ချက်နှင့် မသက်ဆိုင်ပါ။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.11.3",
+    "type": "command-fill",
+    "conceptIds": [
+      "aws.vpc.gateway-endpoint"
+    ],
+    "sectionRef": "A.11",
+    "promptMy": "Private subnet route tables များမှ Amazon S3 သို့ hourly fee နှင့် per-GB data processing fee လုံးဝမကျဘဲ AWS private backbone ပေါ်မှ အခမဲ့ တိုက်ရိုက်ချိတ်ဆက်နိုင်ရန် အောက်ပါ AWS CLI command ၏ `--vpc-endpoint-type` တန်ဖိုးကို ဖြည့်စွက်ပါ—\n\n```bash\naws ec2 create-vpc-endpoint --vpc-id vpc-0a1b2c3d --vpc-endpoint-type ________ --service-name com.amazonaws.ap-southeast-1.s3 --route-table-ids rtb-0priv1 rtb-0priv2\n```",
+    "answer": "Gateway",
+    "acceptedPatterns": [
+      "^Gateway$",
+      "^--vpc-endpoint-type\\s+Gateway$"
+    ],
+    "explainMy": "Amazon S3 နှင့် DynamoDB နှစ်ခုအတွက်သာ ရရှိသော `--vpc-endpoint-type Gateway` သည် subnet route table ထဲသို့ managed prefix-list route ထည့်သွင်းပေးပြီး creation နှင့် data transfer နှစ်မျိုးလုံး အခမဲ့ (free) ဖြစ်သည်။",
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.11.4",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.network.cloudfront-oac-ga"
+    ],
+    "sectionRef": "A.11",
+    "promptMy": "ကမ္ဘာလုံးဆိုင်ရာ real-time multiplayer gaming နှင့် VoIP application တစ်ခုသည် **non-cacheable UDP/TCP traffic** ကို US နှင့် Europe AWS Regions နှစ်ခုပေါ်တွင် run ထားပြီး (1) enterprise client firewalls များတွင် whitelist လုပ်ရန် **မပြောင်းလဲသော static IP addresses 2 လုံး** လိုအပ်ကာ (2) region တစ်ခု ပျက်ပါက client DNS cache TTL မစောင့်ဘဲ **စက္ကန့်ပိုင်းအတွင်း deterministic failover** လိုအပ်သည်။ အသင့်တော်ဆုံး AWS service မှာ အဘယ်နည်း။",
+    "options": [
+      "Amazon CloudFront Distribution + Origin Failover",
+      "Amazon Route 53 Failover Routing Policy (TTL 60s)",
+      "VPC Peering + NAT Gateway Elastic IP",
+      "AWS Global Accelerator (Standard Accelerator with 2 static Anycast IPs)"
+    ],
+    "answer": "AWS Global Accelerator (Standard Accelerator with 2 static Anycast IPs)",
+    "explainMy": "**AWS Global Accelerator** သည် globally unique **static Anycast IP 2 လုံး** ပေး၍ firewall allowlisting လွယ်ကူစေပြီး non-cacheable **TCP/UDP** traffic ကို အနီးဆုံး edge location မှ AWS private global backbone ပေါ်သို့ တင်ပို့ပေးကာ DNS TTL caching delay လုံးဝမရှိဘဲ healthy region သို့ စက္ကန့်ပိုင်းအတွင်း failover လုပ်ပေးနိုင်သည်။",
+    "distractorWhyMy": {
+      "Amazon CloudFront Distribution + Origin Failover": "CloudFront သည် HTTP/HTTPS (Layer 7) caching CDN ဖြစ်၍ raw UDP traffic ကို မထောက်ပံ့သလို default static IP 2 လုံးလည်း မပေးပါ။",
+      "Amazon Route 53 Failover Routing Policy (TTL 60s)": "DNS-based failover သည် client OS နှင့် ISP recursive resolvers များက TTL ကို မလိုက်နာဘဲ stale IP ကို cache ထားတတ်သဖြင့် instant deterministic failover နှင့် static IP requirement မပြည့်မီပါ။",
+      "VPC Peering + NAT Gateway Elastic IP": "NAT Gateway သည် outbound egress အတွက်သာဖြစ်ပြီး global edge Anycast ingress acceleration သို့မဟုတ် multi-region inbound failover မပေးပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.11.5",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.network.elb-alb-nlb-gwlb"
+    ],
+    "sectionRef": "A.11",
+    "promptMy": "Enterprise security team တစ်ခုသည် VPC အတွင်း ဝင်/ထွက်သမျှ Layer 3 IP traffic အားလုံးကို Palo Alto / Suricata ကဲ့သို့ **third-party virtual firewall နှင့် IDS/IPS appliances** fleet မှတစ်ဆင့် transparent bump-in-the-wire စစ်ဆေးလိုပြီး Auto Scaling ဖြင့် HA scale လုပ်လိုသည်။ ဤ architecture အတွက် တည်ဆောက်ထားသော ELB အမျိုးအစားမှာ အဘယ်နည်း။",
+    "options": [
+      "AWS Gateway Load Balancer (GWLB — Layer 3 IP / GENEVE port 6081)",
+      "Application Load Balancer (ALB — Layer 7 HTTP/HTTPS)",
+      "Network Load Balancer (NLB — Layer 4 TCP/UDP)",
+      "Amazon CloudFront Functions (Edge JavaScript)"
+    ],
+    "answer": "AWS Gateway Load Balancer (GWLB — Layer 3 IP / GENEVE port 6081)",
+    "explainMy": "**Gateway Load Balancer (GWLB)** သည် OSI Layer 3 (IP) တွင် အလုပ်လုပ်ပြီး **GENEVE protocol (UDP port 6081)** ဖြင့် incoming/outgoing packets များကို third-party virtual security appliances (firewalls, IDS/IPS, deep packet inspection) များထံ transparently ပို့၍ စစ်ဆေးပြီးနောက် မူလလမ်းကြောင်းသို့ ပြန်လွှတ်ပေးနိုင်အောင် အထူးဒီဇိုင်းထုတ်ထားသည်။",
+    "distractorWhyMy": {
+      "Application Load Balancer (ALB — Layer 7 HTTP/HTTPS)": "ALB သည် HTTP/HTTPS/gRPC Layer 7 reverse proxy သာဖြစ်ပြီး arbitrary Layer 3 IP packets ကို transparent inline firewall appliances ထံ GENEVE ဖြင့် မပို့နိုင်ပါ။",
+      "Network Load Balancer (NLB — Layer 4 TCP/UDP)": "NLB သည် TCP/UDP Layer 4 traffic forwarding အတွက်ဖြစ်ပြီး symmetric bump-in-the-wire Layer 3 appliance chaining (GWLB Endpoints + GENEVE) မပေးပါ။",
+      "Amazon CloudFront Functions (Edge JavaScript)": "CloudFront Functions သည် sub-millisecond HTTP header/URL manipulation အတွက်သာဖြစ်ပြီး VPC-level L3 IDS/IPS packet inspection မလုပ်နိုင်ပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.11.6",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.network.vpc-cidr-routing"
+    ],
+    "sectionRef": "A.11",
+    "promptMy": "Protected database tier အတွက် VPC အတွင်း `10.20.21.0/28` IPv4 subnet တစ်ခု ဖန်တီးလိုက်သည် (`16` total IPv4 addresses)။ AWS VPC ၏ reserved IP addresses စည်းမျဉ်းအရ ထို subnet ထဲတွင် EC2/RDS/ENI resources များအတွက် အမှန်တကယ် assign လုပ်နိုင်သော **usable IPv4 addresses** ဘယ်နှစ်လုံး ကျန်ရှိမည်နည်း။",
+    "options": [
+      "14 usable IP addresses (network နှင့် broadcast 2 လုံးသာ ချန်ထားသည်)",
+      "16 usable IP addresses (AWS SDN သည် virtual ဖြစ်၍ IP တစ်လုံးမျှ reserve မလုပ်ပါ)",
+      "11 usable IP addresses (AWS က `.0` network, `.1` VPC router, `.2` Amazon DNS, `.3` future use, နှင့် `.15` broadcast စုစုပေါင်း 5 လုံးကို အမြဲ reserve လုပ်ထားသည်)",
+      "8 usable IP addresses (တစ်ဝက်ကို Elastic IP pool အတွက် ချန်ထားသည်)"
+    ],
+    "answer": "11 usable IP addresses (AWS က `.0` network, `.1` VPC router, `.2` Amazon DNS, `.3` future use, နှင့် `.15` broadcast စုစုပေါင်း 5 လုံးကို အမြဲ reserve လုပ်ထားသည်)",
+    "explainMy": "AWS VPC IPv4 subnet တိုင်းတွင် AWS သည် ပထမ IP 4 လုံး (`.0` network address, `.1` VPC router, `.2` Amazon-provided DNS server, `.3` reserved for future use) နှင့် နောက်ဆုံး broadcast address (`.15` for `/28`) စုစုပေါင်း **5 IP addresses** ကို အမြဲ reserve လုပ်ထားသည်။ ထို့ကြောင့် `/28` (`16` total) တွင် `16 - 5 = 11` usable IPs သာ ကျန်ရှိသည်။",
+    "distractorWhyMy": {
+      "14 usable IP addresses (network နှင့် broadcast 2 လုံးသာ ချန်ထားသည်)": "Traditional on-premises subnetting တွင် 2 လုံးသာ ချန်သော်လည်း AWS VPC တွင် router, DNS နှင့် future-use အပါအဝင် စုစုပေါင်း **5 လုံး** ချန်ထားသည်။",
+      "16 usable IP addresses (AWS SDN သည် virtual ဖြစ်၍ IP တစ်လုံးမျှ reserve မလုပ်ပါ)": "AWS VPC subnet တိုင်းတွင် 5 IPs ကို မဖြစ်မနေ reserve လုပ်ထား၍ 16 လုံးလုံး သုံးမရပါ။",
+      "8 usable IP addresses (တစ်ဝက်ကို Elastic IP pool အတွက် ချန်ထားသည်)": "Elastic IPs များသည် regional public IPv4 pool မှ လာခြင်းဖြစ်ပြီး private subnet CIDR ၏ တစ်ဝက်ကို ယူမသုံးပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.11.7",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.network.tgw-peering-privatelink",
+      "aws.network.vpn-direct-connect"
+    ],
+    "sectionRef": "A.11",
+    "promptMy": "Multi-account enterprise တစ်ခုတွင် AWS VPCs **24 ခု** (Prod, Dev, Shared Services) နှင့် on-premises AWS Direct Connect link ကို ချိတ်ဆက်ရမည်ဖြစ်ပြီး (1) **Dev VPCs များက Prod DB VPCs များထံ တိုက်ရိုက် route မရှိစေရန်** strict isolation + centralized firewall inspection လိုအပ်သည်၊ (2) ထို့အပြင် **overlapping `10.0.0.0/16` CIDR ရှိနေသော third-party SaaS partner VPC** မှ API တစ်ခုကို public Internet မဖြတ်ဘဲ privately ခေါ်သုံးရမည်။ အသင့်တော်ဆုံး architecture အတွဲအဖက်မှာ အဘယ်နည်း။",
+    "options": [
+      "VPC 24 ခုလုံးကို VPC Peering full-mesh ချိတ်ပြီး partner SaaS VPC ကိုလည်း VPC Peering ဖြင့် တိုက်ရိုက်ချိတ်ဆက်ခြင်း",
+      "Internal VPC 24 ခုနှင့် Direct Connect အတွက် **AWS Transit Gateway** (default association/propagation ပိတ်၍ `rt-prod`, `rt-dev`, `rt-inspection` segmented route tables + Inspection VPC ခွဲထား) ကိုသုံးပြီး overlapping-CIDR SaaS partner API အတွက် **AWS PrivateLink (Interface Endpoint → partner NLB Endpoint Service)** ကို တွဲဖက်အသုံးချခြင်း",
+      "Transit Gateway တစ်ခုတည်းတွင် default route table တစ်ခုတည်းဖြင့် VPC 24 ခုနှင့် overlapping-CIDR partner VPC ကိုပါ ပေါင်းချိတ်ထားခြင်း",
+      "VPC 24 ခုလုံးအတွက် S3 Gateway Endpoints များ ဖန်တီး၍ cross-VPC routing နှင့် partner API ခေါ်ဆိုမှုကို လုပ်ဆောင်ခြင်း"
+    ],
+    "answer": "Internal VPC 24 ခုနှင့် Direct Connect အတွက် **AWS Transit Gateway** (default association/propagation ပိတ်၍ `rt-prod`, `rt-dev`, `rt-inspection` segmented route tables + Inspection VPC ခွဲထား) ကိုသုံးပြီး overlapping-CIDR SaaS partner API အတွက် **AWS PrivateLink (Interface Endpoint → partner NLB Endpoint Service)** ကို တွဲဖက်အသုံးချခြင်း",
+    "explainMy": "VPC 24 ခုကို Peering full-mesh ချိတ်လျှင် `24*23/2 = 276` connections ဖြစ်ပြီး non-transitive ဖြစ်၍ မထိန်းနိုင်ပါ။ **AWS Transit Gateway** သည် Direct Connect နှင့် VPCs များကို regional hub ဖြင့် ချိတ်နိုင်ပြီး **segmented route tables** (`rt-prod`, `rt-dev`, `rt-inspection`) ခွဲထားမှသာ flat-hub lateral movement ကို ပိတ်ဆို့နိုင်မည်။ Overlapping CIDR ရှိသော third-party SaaS service ကို private ချိတ်ရန်မှာ **AWS PrivateLink** (consumer Interface Endpoint ENI → provider private NLB Endpoint Service) ကသာ overlapping CIDR ကို natively ထောက်ပံ့သည်။",
+    "distractorWhyMy": {
+      "VPC 24 ခုလုံးကို VPC Peering full-mesh ချိတ်ပြီး partner SaaS VPC ကိုလည်း VPC Peering ဖြင့် တိုက်ရိုက်ချိတ်ဆက်ခြင်း": "VPC Peering သည် 276 links အထိ ပေါက်ကွဲသွားမည့်အပြင် **overlapping CIDR blocks ကို လုံးဝခွင့်မပြု** ပါ။",
+      "Transit Gateway တစ်ခုတည်းတွင် default route table တစ်ခုတည်းဖြင့် VPC 24 ခုနှင့် overlapping-CIDR partner VPC ကိုပါ ပေါင်းချိတ်ထားခြင်း": "Flat default TGW route table သည် Dev မှ Prod သို့ lateral movement ဖွင့်ပေးမိပြီး native TGW routing သည် overlapping CIDRs ကို conflict ဖြစ်စေသည်။",
+      "VPC 24 ခုလုံးအတွက် S3 Gateway Endpoints များ ဖန်တီး၍ cross-VPC routing နှင့် partner API ခေါ်ဆိုမှုကို လုပ်ဆောင်ခြင်း": "Gateway Endpoints သည် Amazon S3 နှင့် DynamoDB သို့သာ ချိတ်ဆက်နိုင်ပြီး general cross-VPC routing သို့မဟုတ် third-party SaaS APIs အတွက် မဟုတ်ပါ။"
+    },
+    "difficulty": "deep"
+  }
+]

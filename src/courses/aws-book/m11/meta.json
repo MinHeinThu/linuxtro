@@ -1,0 +1,43 @@
+{
+  "id": "aws-m11",
+  "code": "A.11",
+  "level": "Intermediate",
+  "titleEn": "High-Performing and Scalable Networking Architecture",
+  "titleMy": "စွမ်းဆောင်ရည်မြင့်ပြီး ချဲ့ထွင်နိုင်သော AWS Networking ဗိသုကာ (CloudFront OAC, Global Accelerator, ELB, VPC, Endpoints, Transit Gateway)",
+  "summaryMy": "ကမ္ဘာလုံးဆိုင်ရာ Edge acceleration (**Amazon CloudFront OAC / Edge Functions** နှင့် **AWS Global Accelerator**), Multi-layer Load Balancing (**ALB / NLB / GWLB**), **VPC CIDR Subnetting / Route Tables / IP Addressing**, နှင့် Private Connectivity (**VPC Peering, Segmented Transit Gateway, Free S3/DynamoDB Gateway Endpoints, AWS PrivateLink**) တို့ကို Security-by-Default ဖြင့် ဒီဇိုင်းဆွဲ တည်ဆောက်နည်း။",
+  "deepDiveMy": [
+    "**Global Edge Acceleration — CloudFront (OAC) vs AWS Global Accelerator (SAA-C03 Ch 11):** Cache လုပ်နိုင်သော HTTP/HTTPS web, static assets နှင့် streaming media အတွက် **Amazon CloudFront** (Edge Locations + Regional Edge Caches, Origin Failover, `<1 ms` CloudFront Functions vs Lambda@Edge) ကိုသုံးပြီး **legacy OAI အစား CloudFront OAC (Origin Access Control)** ဖြင့် SSE-KMS encrypted S3 origin ကို ကာကွယ်ပါ။ Non-cacheable TCP/UDP, static IP allowlisting နှင့် DNS TTL lag မရှိသော sub-minute multi-region failover အတွက် **AWS Global Accelerator** (static Anycast IP 2 လုံး + AWS private backbone) ကို ရွေးချယ်ပါ။",
+    "**Elastic Load Balancing — ALB (L7), NLB (L4) & GWLB (L3/GENEVE):** HTTP/HTTPS/gRPC Host/Path/Header routing, SNI (up to 25 TLS certs), SSL offloading နှင့် WAF integration အတွက် **ALB** ကိုသုံးပါ။ Millions req/sec, ultra-low latency TCP/UDP, per-AZ static Elastic IP နှင့် source IP preservation အတွက် **NLB** ကိုသုံးပါ။ Third-party virtual firewall/IDS appliances များကို GENEVE (port 6081) ဖြင့် inline bump-in-the-wire စစ်ဆေးရန် **Gateway Load Balancer (GWLB)** ကို ရွေးချယ်ပါ။",
+    "**VPC CIDR Sizing, 5 Reserved IPs, Subnets & Routing:** VPC တစ်ခုသည် Region တစ်ခုအတွင်း AZ အားလုံးကို ဖြန့်ကျက်နိုင်ပြီး Subnet တစ်ခုသည် AZ တစ်ခုတည်းအတွင်းသာ တည်ရှိသည်။ AWS သည် IPv4 subnet တိုင်းတွင် IP **5 လုံး** (`.0`, `.1`, `.2`, `.3`, broadcast) ကို အမြဲ reserve လုပ်ထား၍ `/28` တွင် usable IP `11` လုံးသာ ရရှိသည်။ Subnet သည် Public/Private/Protected ဖြစ်မဖြစ်ကို တွဲထားသော **Route Table** (`igw` vs `nat` vs local-only) ကသာ အဆုံးအဖြတ်ပေးသည်။",
+    "**Private Connectivity & Security-by-Default Hardening:** **VPC Peering** သည် non-transitive ဖြစ်၍ VPC များပြားလာပါက **AWS Transit Gateway** (Prod/Dev/Inspection ခွဲထားသော segmented route tables) ကိုသုံးပါ။ S3 နှင့် DynamoDB သို့ NAT Gateway fee မပေးဘဲ private ချိတ်ရန် **free Gateway Endpoints** နှင့် ကျန် AWS/SaaS services (overlapping CIDRs ပါရ) အတွက် **PrivateLink Interface Endpoints** ကိုသုံးပြီး least-privilege Endpoint Policies (`aws:ResourceOrgID`), CloudFront **OAC** (`aws:SourceArn`), နှင့် **VPC Flow Logs** ကို baseline enforce လုပ်ပါ။"
+  ],
+  "commands": [
+    {
+      "cmd": "aws cloudfront create-origin-access-control --origin-access-control-config '{\"Name\":\"prod-s3-oac\",\"SigningProtocol\":\"sigv4\",\"SigningBehavior\":\"always\",\"OriginAccessControlOriginType\":\"s3\"}'",
+      "noteMy": "Legacy OAI အစား SSE-KMS နှင့် PUT/POST ပါ ထောက်ပံ့သော CloudFront Origin Access Control (OAC) အသစ်ဖန်တီးရန် (Daily Provisioning / Hardening)။"
+    },
+    {
+      "cmd": "aws elbv2 describe-target-health --target-group-arn arn:aws:elasticloadbalancing:ap-southeast-1:111122223333:targetgroup/prod-api-tg/0123456789abcdef",
+      "noteMy": "ALB/NLB 502/503 outage ဖြစ်ချိန် backend targets များ healthy/unhealthy/draining အခြေအနေနှင့် health check failure reason ကို စစ်ဆေးရန် (Incident Triage)။"
+    },
+    {
+      "cmd": "aws ec2 describe-route-tables --filters Name=vpc-id,Values=vpc-0a1b2c3d4e5f67890 --query 'RouteTables[].{RT:RouteTableId,Subnets:Associations[].SubnetId,Routes:Routes[].{Dst:DestinationCidrBlock,PL:DestinationPrefixListId,GW:GatewayId,NAT:NatGatewayId,TGW:TransitGatewayId}}' --output table",
+      "noteMy": "VPC အတွင်း subnet တစ်ခုချင်းစီ၏ route table (IGW, NAT, TGW, S3 Gateway Endpoint prefix-list) မှန်ကန်မှုကို စစ်ဆေးရန် (Daily Audit / Incident)။"
+    },
+    {
+      "cmd": "aws ec2 create-vpc-endpoint --vpc-id vpc-0a1b2c3d4e5f67890 --vpc-endpoint-type Gateway --service-name com.amazonaws.ap-southeast-1.s3 --route-table-ids rtb-0private1 rtb-0private2 --policy-document file://s3-endpoint-policy.json",
+      "noteMy": "Private subnets မှ Amazon S3 သို့ NAT Gateway per-GB fee မကျဘဲ AWS backbone ပေါ်မှ အခမဲ့ private ချိတ်ဆက်ပြီး least-privilege policy ချမှတ်ရန် (Daily Provisioning / FinOps)။"
+    },
+    {
+      "cmd": "aws ec2 create-flow-logs --resource-type VPC --resource-ids vpc-0a1b2c3d4e5f67890 --traffic-type ALL --log-destination-type s3 --log-destination arn:aws:s3:::prod-vpc-flowlogs-audit",
+      "noteMy": "VPC အတွင်း ACCEPT/REJECT IP traffic metadata အားလုံးကို incident forensics နှင့် egress exfiltration audit အတွက် S3 သို့ မှတ်တမ်းတင်ဖွင့်လှစ်ရန် (Hardening / Incident)။"
+    }
+  ],
+  "keyPointsMy": [
+    "Cacheable HTTP/HTTPS content နှင့် edge security အတွက် **CloudFront (OAC + Origin Failover + WAF)** ကိုသုံးပြီး non-cacheable TCP/UDP, 2 static Anycast IPs, နှင့် zero-DNS-TTL multi-region failover အတွက် **AWS Global Accelerator** ကို ရွေးချယ်ပါ။",
+    "Legacy CloudFront OAI ကို မသုံးဘဲ SigV4 short-term signing, SSE-KMS S3 buckets နှင့် PUT/POST/DELETE ကို ထောက်ပံ့သော **CloudFront OAC** + S3 Block Public Access + `aws:SourceArn` Bucket Policy ကို အမြဲသုံးပါ။",
+    "ELB ရွေးချယ်မှု — HTTP/HTTPS L7 routing နှင့် WAF အတွက် **ALB**၊ millions req/sec ultra-low-latency TCP/UDP + static IP + PrivateLink backend အတွက် **NLB**၊ third-party virtual firewall appliances (GENEVE 6081) အတွက် **GWLB** ကို ခွဲခြားသုံးပါ။",
+    "VPC IPv4 subnet တိုင်းတွင် AWS က IP **5 လုံး** reserve လုပ်ထားပြီး Public/Private/Protected subnet အမျိုးအစားကို Route Table (`igw` vs `nat` vs local-only) ကသာ သတ်မှတ်သည်; 2024 မှစ၍ AWS သည် public IPv4/EIP အားလုံးအတွက် hourly fee ကောက်ခံသည်။",
+    "Multi-VPC scale တွင် non-transitive VPC Peering အစား **segmented Transit Gateway** (Prod/Dev/Inspection ခွဲထားသော Route Tables) ကိုသုံးပြီး S3/DynamoDB အတွက် **free Gateway Endpoints** (scoped Endpoint Policy ဖြင့်) နှင့် ကျန် AWS/SaaS services အတွက် **PrivateLink Interface Endpoints** ကို တွဲဖက်အသုံးချပါ။"
+  ]
+}

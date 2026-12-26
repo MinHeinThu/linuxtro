@@ -1,0 +1,134 @@
+[
+  {
+    "id": "trace.aws.a11-vpc-topology",
+    "command": "python3 validate /var/tmp/lt_aws_a11_build/vpc-topology.json",
+    "sectionRef": "A.11",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Here-doc ဖြင့် `/var/tmp/lt_aws_a11_build/vpc-topology.json` ကို ရေးသားပြီး Python `ipaddress` CIDR validator ကို ခေါ်ဆိုသည်။",
+        "whyMy": "Multi-AZ VPC subnets များ deploy မလုပ်မီ CIDR overlap, usable host count, နှင့် route separation ကို စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "Subnet CIDR ၆ ခုလုံး `10.20.0.0/16` အတွင်း non-overlapping ဖြစ်ကြောင်း၊ AWS reserved IP 5 လုံးနုတ်ပြီး (`/24=251`, `/28=11`) usable IP လုံလောက်ကြောင်း နှင့် Public (`igw`), Private (per-AZ `nat`), Protected (`local`) routes ကို စစ်ဆေးသည်။",
+        "whyMy": "AZ တစ်ခုချင်းစီအတွက် per-AZ NAT Gateway ဖြင့် cross-AZ SPOF ဖယ်ရှားရန်နှင့် DB subnets များကို public Internet မှ လုံးဝဖြတ်တောက်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`mapPublicIpOnLaunch: false` နှင့် VPC Flow Logs (`ALL`) ဖွင့်ထားကြောင်း အတည်ပြုပြီး `VPC_TOPOLOGY_MULTI_AZ_OK` ထုတ်ပေးသည်။",
+        "whyMy": "မလိုအပ်သော public IPv4 exposure နှင့် blind network operations ကို Day-1 baseline အဆင့်မှ တားဆီးရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a11-endpoints-policy",
+    "command": "python3 validate /var/tmp/lt_aws_a11_build/endpoints-policy.json",
+    "sectionRef": "A.11",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "S3 Gateway Endpoint policy နှင့် PrivateLink Interface Endpoints JSON ကို sandbox ထဲ ရေးပြီး policy simulator ကို run သည်။",
+        "whyMy": "NAT Gateway per-GB fee မကျစေဘဲ private AWS API access နှင့် anti-exfiltration policy ကို စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "S3 Gateway Endpoint ကို private route tables ၂ ခုလုံးတွင် တွဲထားမှုနှင့် Secrets Manager/STS Interface Endpoints များတွင် `privateDnsEnabled: true` + Multi-AZ (`>=2`) ပါဝင်မှုကို စစ်ဆေးသည်။",
+        "whyMy": "Private subnet workloads များက public Internet မဖြတ်ဘဲ AWS private backbone နှင့် Hyperplane ENIs များပေါ်မှ တိုက်ရိုက်ချိတ်ဆက်နိုင်စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Compromised EC2 က external `o-attacker99` bucket သို့ upload လုပ်ကြည့်သော negative test တွင် `DENY_EXTERNAL_BUCKET` ပြန်လာကြောင်း အတည်ပြုပြီး `VPC_ENDPOINTS_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Default wildcard S3 Gateway Endpoint policy ကြောင့် data exfiltration မဖြစ်စေရန် `aws:ResourceOrgID` guardrail အလုပ်လုပ်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a11-cloudfront-oac",
+    "command": "python3 validate /var/tmp/lt_aws_a11_build/cloudfront-oac.json",
+    "sectionRef": "A.11",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "CloudFront OAC, Origin Failover နှင့် SSE-KMS S3 Bucket Policy config ကို ရေးသားပြီး request simulator run သည်။",
+        "whyMy": "Legacy OAI အစား ခေတ်မီ OAC (`sigv4`) နှင့် direct-origin bypass protection ကို အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "OAC `sigv4`/`always`, Primary→Secondary Origin Failover (`500/502/503/504`), နှင့် `redirect-to-https` TLS enforcement ကို စစ်ဆေးသည်။",
+        "whyMy": "SSE-KMS S3 origin ကို CloudFront မှ လုံခြုံစွာ decrypt လုပ်၍ high-availability failover ပေးနိုင်စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Direct S3 URL bypass နှင့် rogue CloudFront distribution negative tests နှစ်ခုလုံး `403` ပြန်လာပြီး authorized `aws:SourceArn` OAC request သာ `200 OK` ရကြောင်း အတည်ပြုကာ `CLOUDFRONT_OAC_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "WAF/CDN bypass နှင့် cross-account confused-deputy origin access နှစ်ခုလုံး ပိတ်ဆို့ပြီးကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a11-build-verify",
+    "command": "python3 cross-verify && rm -rf /var/tmp/lt_aws_a11_build",
+    "sectionRef": "A.11",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a11_build` အတွင်းရှိ VPC, Endpoints နှင့် CloudFront OAC JSON artifacts ၃ ခုလုံး ရှိ/မရှိ စစ်ဆေးဖတ်ရှုသည်။",
+        "whyMy": "Multi-step guided build တစ်လျှောက် state carry-over မှန်ကန်ပြီး network layers အားလုံး စုံလင်ကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "VPC ID ကိုက်ညီမှု၊ Flow Logs, Free S3 Gateway Endpoint နှင့် CloudFront OAC + Block Public Access invariants ကို cross-check လုပ်ပြီး `A11_NETWORK_BUILD_VERIFIED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Edge, Core VPC နှင့် Private Connectivity အလွှာအားလုံး Well-Architected Security & Performance စံနှုန်းနှင့် ကိုက်ညီကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_aws_a11_build` ဖြင့် sandbox ကို ဖျက်၍ directory မရှိတော့ကြောင်း (`SANDBOX_CLEAN_OK`) အတည်ပြုသည်။",
+        "whyMy": "Lab ပြီးဆုံးတိုင်း `/var/tmp/lt_*` temp artifacts များ မကျန်စေရန် clean teardown အလေ့အကျင့် ထိန်းသိမ်းရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a11-inc1101",
+    "command": "python3 verify /var/tmp/lt_aws_a11_inc1/edge-network.json",
+    "sectionRef": "A.11",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-1101 manifest တွင် CloudFront ကို legacy `OAI` မှ `OAC` (`sigv4`), `blockPublicAccessAll: true`, `sourceArnCondition`, နှင့် KMS Key Policy alignment သို့ ပြောင်းထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "SSE-KMS decryption failure နှင့် direct S3 WAF bypass vulnerability နှစ်ခုလုံးကို တစ်ပြိုင်တည်း ဖြေရှင်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "network",
+        "whatMy": "ALB Target Group health check path ကို `/healthz` သို့ ပြင်ပြီး `deregistrationDelaySeconds` ကို `30–300s` အတွင်း သတ်မှတ်ထားမှုနှင့် VPC Flow Logs (`ALL`) ဖွင့်ထားမှုကို စစ်ဆေးသည်။",
+        "whyMy": "Rolling deploy 502 connection drop outage နှင့် incident forensic blindness ကို ပိတ်သိမ်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Edge, Load Balancer နှင့် Observability checks ၃ ခုလုံး အောင်မြင်၍ `INC1101_EDGE_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "INC-1101 edge outage နှင့် security bypass remediation ကို read-only gate ဖြင့် အတည်ပြုပြီးစီးရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a11-inc1102",
+    "command": "python3 verify /var/tmp/lt_aws_a11_inc2/core-routing.json",
+    "sectionRef": "A.11",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Transit Gateway တွင် default association/propagation ပိတ်ထားပြီး `prodRouteTable` နှင့် `devRouteTable` ခွဲထားကာ `inspectionVpcEnabled: true` ဖွင့်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Flat TGW hub ကြောင့် Dev VPC မှ Prod DB VPC သို့ lateral movement ဖြစ်နိုင်သည့် အန္တရာယ်ကို ဖြတ်တောက်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Private S3 routing ကို `nat-gateway` မှ free `Gateway` VPC Endpoint (`prefixListRouteConfigured: true`) သို့ ပြောင်းထားပြီး Endpoint Policy တွင် explicit S3 ARN နှင့် `o-...` OrgID condition ပါဝင်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "NAT Gateway per-GB S3 bill spike နှင့် wildcard endpoint policy data exfiltration နှစ်ခုလုံးကို တစ်ပြိုင်တည်း ဖြေရှင်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Segmentation, FinOps routing နှင့် anti-exfiltration policy checks အားလုံး အောင်မြင်၍ `INC1102_ROUTING_REMEDIATED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "INC-1102 core VPC networking incident remediation ကို true end-state ဖြင့် အတည်ပြုပြီးစီးရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]
