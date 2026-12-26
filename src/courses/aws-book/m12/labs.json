@@ -1,0 +1,335 @@
+[
+  {
+    "id": "LA.12.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: End-to-End AWS Storage FinOps & Compliance Guardrail Pipeline",
+    "scenarioMy": "Production FinTech analytics platform ၏ လစဉ် AWS storage bill သည် `$18,500/mo` အထိ မြင့်တက်နေသဖြင့် `/var/tmp/lt_aws_a12_build` isolated sandbox အတွင်း (1) S3 3-tier Lifecycle + `≥128 KiB` size filter + 7-day `AbortIncompleteMultipartUpload`, (2) EBS `gp2`→`gp3` + unattached volume / snapshot archive + EFS IA lifecycle remediation, နှင့် (3) AWS Backup Warm→Cold + WORM Compliance Vault Lock + mandatory Cost-Tag SCP guardrails ကို အဆင့်လိုက် တည်ဆောက်၍ TCO savings နှင့် negative security tests များကို အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.12"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.12.1.1",
+        "titleMy": "Step 1: S3 3-Tier Lifecycle Policy, 128 KiB Small-Object Guard & 7-Day Multipart Abort",
+        "setup": "rm -rf /var/tmp/lt_aws_a12_build && mkdir -p /var/tmp/lt_aws_a12_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a12_build/s3-lifecycle.json\n{\n  \"bucket\": \"prod-analytics-lake\",\n  \"Rules\": [\n    {\n      \"ID\": \"tier-datasets-ge-128kib\",\n      \"Status\": \"Enabled\",\n      \"Filter\": {\"And\": {\"Prefix\": \"datasets/\", \"ObjectSizeGreaterThan\": 131072}},\n      \"Transitions\": [\n        {\"Days\": 30, \"StorageClass\": \"STANDARD_IA\"},\n        {\"Days\": 90, \"StorageClass\": \"GLACIER_IR\"},\n        {\"Days\": 365, \"StorageClass\": \"DEEP_ARCHIVE\"}\n      ],\n      \"NoncurrentVersionTransitions\": [\n        {\"NoncurrentDays\": 30, \"StorageClass\": \"GLACIER_IR\"}\n      ],\n      \"NoncurrentVersionExpiration\": {\"NoncurrentDays\": 180, \"NewerNoncurrentVersions\": 3}\n    },\n    {\n      \"ID\": \"abort-orphan-multipart-7d\",\n      \"Status\": \"Enabled\",\n      \"Filter\": {\"Prefix\": \"\"},\n      \"AbortIncompleteMultipartUpload\": {\"DaysAfterInitiation\": 7}\n    }\n  ]\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a12_build/s3-lifecycle.json'))\nrules = {r['ID']: r for r in d['Rules']}\nr1 = rules['tier-datasets-ge-128kib']\nassert r1['Status'] == 'Enabled'\nassert r1['Filter']['And']['ObjectSizeGreaterThan'] >= 131072\ntrans = [(t['Days'], t['StorageClass']) for t in r1['Transitions']]\nassert trans == [(30, 'STANDARD_IA'), (90, 'GLACIER_IR'), (365, 'DEEP_ARCHIVE')]\nassert r1['NoncurrentVersionExpiration']['NoncurrentDays'] <= 180\nr2 = rules['abort-orphan-multipart-7d']\nassert r2['AbortIncompleteMultipartUpload']['DaysAfterInitiation'] <= 7\n# Simulate monthly cost for 200 TB dataset (10% hot, 20% IA, 30% Glacier IR, 40% Deep Archive)\nbaseline = 200 * 1024 * 0.023\noptimized = (20*0.023 + 40*0.0125 + 60*0.004 + 80*0.00099) * 1024\npct_saved = (1 - optimized / baseline) * 100\nassert pct_saved >= 70.0\nprint(f'S3_LIFECYCLE_FINOPS_OK savings_pct={pct_saved:.1f}%')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "S3 Lifecycle rule တွင် `ObjectSizeGreaterThan: 131072` (128 KiB) filter နှင့် `AbortIncompleteMultipartUpload` (`7d`) ကို မဖြစ်မနေ ထည့်ရခြင်း၏ FinOps အကြောင်းရင်း ၂ ခုမှာ အဘယ်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "S3_LIFECYCLE_FINOPS_OK",
+            "hintMy": "`ObjectSizeGreaterThan >= 131072`, `STANDARD_IA (30d) -> GLACIER_IR (90d) -> DEEP_ARCHIVE (365d)`, `NoncurrentVersionExpiration <= 180d`, နှင့် `AbortIncompleteMultipartUpload <= 7d` အားလုံး ပါဝင်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:S3_LIFECYCLE_FINOPS_OK",
+          "failHintMy": "`ObjectSizeGreaterThan >= 131072`, `STANDARD_IA (30d) -> GLACIER_IR (90d) -> DEEP_ARCHIVE (365d)`, `NoncurrentVersionExpiration <= 180d`, နှင့် `AbortIncompleteMultipartUpload <= 7d` အားလုံး ပါဝင်ရမည်။",
+          "passTraceMy": "Gate pass — 128 KiB small-object guard, 3-tier Glacier IR/Deep Archive transitions, noncurrent version expiration, နှင့် 7-day multipart cleanup (~72%+ S3 savings) အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a12-s3-lifecycle",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a12_build/s3-lifecycle.json` ကို Step 4 end-to-end storage FinOps cross-verification အတွက် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a12_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.12.1.2",
+        "titleMy": "Step 2: EBS Unattached Volume Audit, gp2→gp3 Migration, Snapshot Archive & EFS IA Lifecycle",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a12_build/ebs-efs-finops.json\n{\n  \"ebsVolumes\": [\n    {\"id\": \"vol-01prod\", \"state\": \"in-use\", \"type\": \"gp3\", \"sizeGiB\": 500, \"iops\": 3000, \"encrypted\": true, \"tags\": {\"CostCenter\": \"fintech\", \"Env\": \"prod\"}},\n    {\"id\": \"vol-02orphan\", \"state\": \"deleted-after-snapshot\", \"type\": \"gp2\", \"sizeGiB\": 1000, \"snapshotArchived\": true}\n  ],\n  \"ebsSnapshots\": [\n    {\"id\": \"snap-legacy-2025\", \"ageDays\": 210, \"storageTier\": \"archive\", \"encrypted\": true}\n  ],\n  \"efsFileSystem\": {\n    \"id\": \"fs-prod-shared\",\n    \"throughputMode\": \"elastic\",\n    \"transitionToIA\": \"AFTER_30_DAYS\",\n    \"transitionToArchive\": \"AFTER_90_DAYS\",\n    \"standardPricePerGiB\": 0.30,\n    \"iaPricePerGiB\": 0.016\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a12_build/ebs-efs-finops.json'))\nactive = [v for v in d['ebsVolumes'] if v['state'] == 'in-use']\nassert len(active) == 1 and active[0]['type'] == 'gp3' and active[0]['encrypted'] is True\nassert 'CostCenter' in active[0]['tags'] and 'Env' in active[0]['tags']\nassert all(v['state'] != 'available' for v in d['ebsVolumes'])\nassert all(s['storageTier'] == 'archive' and s['encrypted'] for s in d['ebsSnapshots'] if s['ageDays'] >= 90)\nefs = d['efsFileSystem']\nassert efs['throughputMode'] == 'elastic' and efs['transitionToIA'] == 'AFTER_30_DAYS'\nefs_savings = (1 - efs['iaPricePerGiB'] / efs['standardPricePerGiB']) * 100\nassert efs_savings >= 90.0\nprint(f'EBS_EFS_FINOPS_OK efs_ia_savings={efs_savings:.1f}%')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "EBS `gp2` (`$0.10/GiB`) မှ `gp3` (`$0.08/GiB`) ပြောင်းခြင်း၊ 90d+ snapshot ကို Archive ရွှေ့ခြင်းနှင့် EFS Standard (`$0.30/GiB`) မှ EFS IA (`$0.016/GiB`) ပြောင်းခြင်းတို့မှ မည်မျှရာခိုင်နှုန်းခန့် သက်သာနိုင်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "EBS_EFS_FINOPS_OK",
+            "hintMy": "Unattached `available` volume မကျန်ရ၊ active EBS သည် encrypted `gp3` + CostCenter/Env tags ရှိရမည်၊ 90d+ snapshot သည် encrypted `archive` tier ဖြစ်ပြီး EFS သည် `elastic` + `AFTER_30_DAYS` IA (`>=90%` savings) ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:EBS_EFS_FINOPS_OK",
+          "failHintMy": "Unattached `available` volume မကျန်ရ၊ active EBS သည် encrypted `gp3` + CostCenter/Env tags ရှိရမည်၊ 90d+ snapshot သည် encrypted `archive` tier ဖြစ်ပြီး EFS သည် `elastic` + `AFTER_30_DAYS` IA (`>=90%` savings) ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — Unattached volume teardown, `gp2`→`gp3` encryption/tagging, 90d+ EBS Snapshot Archive, နှင့် EFS IA (~94.7% tier savings) အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a12-ebs-efs-finops",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a12_build/ebs-efs-finops.json` ကို `s3-lifecycle.json` နှင့်အတူ build sandbox ထဲတွင် ဆက်လက်ထိန်းသိမ်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a12_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.12.1.3",
+        "titleMy": "Step 3 (Security Hardening): AWS Backup Warm→Cold Lifecycle, WORM Vault Lock & Mandatory Cost-Tag SCP",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a12_build/backup-guardrails.json\n{\n  \"backupVault\": {\n    \"name\": \"prod-compliance-vault\",\n    \"kmsKeyAlias\": \"alias/prod-backup-cmk\",\n    \"vaultLock\": {\"enabled\": true, \"mode\": \"COMPLIANCE\", \"minRetentionDays\": 365, \"changeableForDays\": 3},\n    \"lifecycle\": {\"moveToColdStorageAfterDays\": 30, \"deleteAfterDays\": 365}\n  },\n  \"scpPolicy\": {\n    \"Version\": \"2012-10-17\",\n    \"Statement\": [\n      {\n        \"Sid\": \"DenyUntaggedStorageCreation\",\n        \"Effect\": \"Deny\",\n        \"Action\": [\"ec2:CreateVolume\", \"s3:CreateBucket\"],\n        \"Resource\": \"*\",\n        \"Condition\": {\"Null\": {\"aws:RequestTag/CostCenter\": \"true\"}}\n      },\n      {\n        \"Sid\": \"DenyComplianceBackupDeletion\",\n        \"Effect\": \"Deny\",\n        \"Action\": [\"backup:DeleteRecoveryPoint\", \"backup:DeleteBackupVault\"],\n        \"Resource\": \"arn:aws:backup:*:*:backup-vault:prod-compliance-vault\"\n      }\n    ]\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a12_build/backup-guardrails.json'))\nv = d['backupVault']\nlc = v['lifecycle']\n# AWS Backup cold-tier invariant: deleteAfterDays >= moveToCold + 90\nassert lc['deleteAfterDays'] - lc['moveToColdStorageAfterDays'] >= 90\nassert v['vaultLock']['enabled'] and v['vaultLock']['mode'] == 'COMPLIANCE' and v['vaultLock']['minRetentionDays'] >= 365\nassert v['kmsKeyAlias'].startswith('alias/')\n# Negative Security Test 1: FinOps cleanup script tries to delete locked recovery point at day 45\ndef try_delete_recovery_point(vault, day):\n    if vault['vaultLock']['enabled'] and vault['vaultLock']['mode'] == 'COMPLIANCE' and day < vault['vaultLock']['minRetentionDays']:\n        return (403, 'AccessDenied: Vault Lock COMPLIANCE active')\n    return (200, 'Deleted')\nassert try_delete_recovery_point(v, 45)[0] == 403\n# Negative Security Test 2: Developer creates EBS volume without CostCenter tag\ndef eval_scp(stmts, action, tags):\n    for s in stmts:\n        if s['Effect'] == 'Deny' and action in s['Action']:\n            if s.get('Condition', {}).get('Null', {}).get('aws:RequestTag/CostCenter') == 'true' and 'CostCenter' not in tags:\n                return 'EXPLICIT_DENY_UNTAGGED'\n    return 'ALLOW'\nassert eval_scp(d['scpPolicy']['Statement'], 'ec2:CreateVolume', {}) == 'EXPLICIT_DENY_UNTAGGED'\nassert eval_scp(d['scpPolicy']['Statement'], 'ec2:CreateVolume', {'CostCenter': 'fintech'}) == 'ALLOW'\nprint('BACKUP_WORM_SCP_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "AWS Backup တွင် Warm→Cold lifecycle rule (`moveToColdStorageAfterDays: 30`) နှင့် `COMPLIANCE` Vault Lock (`minRetentionDays: 365`) ချထားပါက Day 45 တွင် cleanup script က `DeleteRecoveryPoint` ခေါ်လျှင် နှင့် `CostCenter` tag မပါဘဲ `CreateVolume` ခေါ်လျှင် မည်သို့ ဖြစ်မည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "BACKUP_WORM_SCP_HARDENED_OK",
+            "hintMy": "Cold retention >= 90d (`deleteAfterDays - moveToCold >= 90`), Vault Lock `COMPLIANCE` >= 365d, KMS alias, နှင့် negative tests (403 delete blocked + untagged CreateVolume Explicit Deny) အားလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:BACKUP_WORM_SCP_HARDENED_OK",
+          "failHintMy": "Cold retention >= 90d (`deleteAfterDays - moveToCold >= 90`), Vault Lock `COMPLIANCE` >= 365d, KMS alias, နှင့် negative tests (403 delete blocked + untagged CreateVolume Explicit Deny) အားလုံး pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — AWS Backup 90d+ Cold Lifecycle, KMS WORM Compliance Vault Lock, နှင့် SCP mandatory CostCenter tag / backup-delete guardrails အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a12-backup-guardrails",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Storage FinOps နှင့် Compliance artifacts ၃ ခုလုံး (`s3-lifecycle.json`, `ebs-efs-finops.json`, `backup-guardrails.json`) ကို Step 4 cross-verification နှင့် teardown အတွက် အသင့်ပြင်ထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a12_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.12.1.4",
+        "titleMy": "Step 4: Cross-Artifact FinOps Audit & Clean Sandbox Teardown",
+        "command": "python3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a12_build'\nfor fname in ('s3-lifecycle.json', 'ebs-efs-finops.json', 'backup-guardrails.json'):\n    assert os.path.isfile(os.path.join(base, fname)), f'Missing {fname}'\ns3 = json.load(open(os.path.join(base, 's3-lifecycle.json')))\nebs = json.load(open(os.path.join(base, 'ebs-efs-finops.json')))\nbkp = json.load(open(os.path.join(base, 'backup-guardrails.json')))\nassert any(r.get('AbortIncompleteMultipartUpload', {}).get('DaysAfterInitiation', 99) <= 7 for r in s3['Rules'])\nassert ebs['efsFileSystem']['transitionToIA'] == 'AFTER_30_DAYS'\nassert bkp['backupVault']['vaultLock']['mode'] == 'COMPLIANCE'\nprint('A12_FINOPS_BUILD_VERIFIED_OK')\nPY\nrm -rf /var/tmp/lt_aws_a12_build && test ! -d /var/tmp/lt_aws_a12_build && echo 'SANDBOX_CLEAN_OK'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Build artifacts ၃ ခုလုံးကို cross-check လုပ်ပြီး `/var/tmp/lt_aws_a12_build` sandbox ကို teardown လုပ်ပါက မည်သည့် confirmation tokens ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A12_FINOPS_BUILD_VERIFIED_OK",
+            "hintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး ရှိနေပြီး invariants ကိုက်ညီကာ teardown ပြီးနောက် sandbox directory မကျန်ရပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A12_FINOPS_BUILD_VERIFIED_OK",
+          "failHintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး ရှိနေပြီး invariants ကိုက်ညီကာ teardown ပြီးနောက် sandbox directory မကျန်ရပါ။",
+          "passTraceMy": "Gate pass — A.12 Storage FinOps + Compliance Guardrail build pipeline cross-verification နှင့် clean teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a12-build-verify",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_aws_a12_build` ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးဖြစ်၍ host filesystem တွင် ကျန်ရှိသော temp files မရှိတော့ပါ။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a12_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage FinOps Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.12.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1201: Runaway S3 & EBS Storage Bill Explosion (Multipart Leak, Small-Object IA Penalty & Orphaned Volumes)",
+    "scenarioMy": "Incident Ticket **INC-1201 (P1 Cost Anomaly Alert — Storage Spend +140% MoM):** AWS Cost Anomaly Detection က storage spend ရုတ်တရက် ထိုးတက်ကြောင်း alert ပို့ထားပြီး `/var/tmp/lt_aws_a12_inc1/cost-audit.json` တွင် အမှား ၂ ပိုင်း တွေ့ရှိထားသည်—(Step 1 / S3 Faults) 15 KB small log files သန်း 80 ကို `STANDARD_IA` သို့ size filter မပါဘဲ ရွှေ့ထား၍ 128 KiB minimum billable penalty ကြောင့် bill 5x တက်နေသည်၊ `AbortIncompleteMultipartUpload` မရှိ၍ 42 TB orphan multipart parts ကျန်နေသည်၊ Versioning bucket တွင် `NoncurrentVersionExpiration` မပါရှိပါ။ (Step 2 / EBS & Tagging Faults) Unattached `available` `gp2` volume 2 TiB ကျန်နေပြီး attached DB volume သည် legacy `gp2` ဖြစ်ကာ unencrypted/untagged (`CostCenter` မပါ) ဖြစ်နေသည့်အပြင် Cost Allocation Tag `CostCenter` ကို Billing Console တွင် activate မလုပ်ထားပါ။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.12"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.12.2.1",
+        "titleMy": "Step 1: Remediate S3 Small-Object IA Penalty, Orphan Multipart Leak & Noncurrent Version Bloat",
+        "setup": "rm -rf /var/tmp/lt_aws_a12_inc1 && mkdir -p /var/tmp/lt_aws_a12_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a12_inc1/cost-audit.json\n{\n  \"s3\": {\n    \"smallLogsAvgKB\": 15,\n    \"smallLogsStorageClass\": \"STANDARD_IA\",\n    \"lifecycleMinObjectSizeBytes\": 0,\n    \"abortIncompleteMultipartDays\": null,\n    \"noncurrentVersionExpirationDays\": null\n  },\n  \"ebs\": {\n    \"attachedVolume\": {\"type\": \"gp2\", \"sizeGiB\": 500, \"encrypted\": false, \"tags\": {}},\n    \"unattachedVolumesCount\": 3,\n    \"snapshotPublicAccessBlocked\": false\n  },\n  \"billing\": {\n    \"costAllocationTagsActivated\": [],\n    \"budgetAlertEnabled\": false\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a12_inc1/cost-audit.json'\nd = json.load(open(p))\nd['s3'].update({\n    'smallLogsStorageClass': 'STANDARD',\n    'lifecycleMinObjectSizeBytes': 131072,\n    'abortIncompleteMultipartDays': 7,\n    'noncurrentVersionExpirationDays': 90\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a12_inc1/cost-audit.json'))['s3']\nassert d['smallLogsStorageClass'] == 'STANDARD'\nassert d['lifecycleMinObjectSizeBytes'] >= 131072\nassert d['abortIncompleteMultipartDays'] is not None and d['abortIncompleteMultipartDays'] <= 7\nassert d['noncurrentVersionExpirationDays'] is not None and d['noncurrentVersionExpirationDays'] <= 180\nprint('INC1201_S3_FINOPS_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "15 KB small logs သန်း 80 ကို `STANDARD_IA` ထဲ ထည့်မိသောအခါ ဘာကြောင့် `STANDARD` ထက် 5x ပိုကုန်သွားသနည်း။ Lifecycle rule တွင် မည်သည့် byte threshold နှင့် multipart cleanup ရက် သတ်မှတ်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1201_S3_FINOPS_FIXED_OK",
+            "hintMy": "`smallLogsStorageClass: STANDARD`, `lifecycleMinObjectSizeBytes >= 131072`, `abortIncompleteMultipartDays <= 7`, နှင့် `noncurrentVersionExpirationDays <= 180` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1201_S3_FINOPS_FIXED_OK",
+          "failHintMy": "`smallLogsStorageClass: STANDARD`, `lifecycleMinObjectSizeBytes >= 131072`, `abortIncompleteMultipartDays <= 7`, နှင့် `noncurrentVersionExpirationDays <= 180` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1201 Step 1 S3 small-object IA penalty, 7-day multipart cleanup, နှင့် noncurrent version expiration ပြင်ဆင်ပြီး။"
+        },
+        "traceId": "trace.aws.a12-inc1201-s3",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a12_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Incident Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.12.2.2",
+        "titleMy": "Step 2: Remediate Unattached EBS Volumes, gp2→gp3 Encryption & Billing Cost-Tag Activation",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a12_inc1/cost-audit.json'\nd = json.load(open(p))\nd['ebs']['attachedVolume'].update({\n    'type': 'gp3',\n    'encrypted': True,\n    'tags': {'CostCenter': 'fintech', 'Env': 'prod'}\n})\nd['ebs']['unattachedVolumesCount'] = 0\nd['ebs']['snapshotPublicAccessBlocked'] = True\nd['billing'].update({\n    'costAllocationTagsActivated': ['CostCenter', 'Env', 'aws:createdBy'],\n    'budgetAlertEnabled': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a12_inc1/cost-audit.json'))\ne = d['ebs']\nassert e['attachedVolume']['type'] == 'gp3' and e['attachedVolume']['encrypted'] is True\nassert 'CostCenter' in e['attachedVolume']['tags'] and 'Env' in e['attachedVolume']['tags']\nassert e['unattachedVolumesCount'] == 0 and e['snapshotPublicAccessBlocked'] is True\nb = d['billing']\nassert 'CostCenter' in b['costAllocationTagsActivated'] and b['budgetAlertEnabled'] is True\nprint('INC1201_EBS_TAGS_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "EBS volume ပေါ် `CostCenter` tag တပ်ရုံဖြင့် Cost Explorer တွင် အလိုအလျောက် ပေါ်လာပါသလား။ Unattached volumes နှင့် unencrypted/public snapshots ကို မည်သို့ ပိတ်သိမ်းမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1201_EBS_TAGS_FIXED_OK",
+            "hintMy": "Attached volume သည် encrypted `gp3` + `CostCenter`/`Env` tags, `unattachedVolumesCount == 0`, `snapshotPublicAccessBlocked: true`, နှင့် Billing Console တွင် `CostCenter` activated + `budgetAlertEnabled: true` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1201_EBS_TAGS_FIXED_OK",
+          "failHintMy": "Attached volume သည် encrypted `gp3` + `CostCenter`/`Env` tags, `unattachedVolumesCount == 0`, `snapshotPublicAccessBlocked: true`, နှင့် Billing Console တွင် `CostCenter` activated + `budgetAlertEnabled: true` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1201 Step 2 EBS gp3 encryption, idle volume cleanup, snapshot block-public-access, နှင့် Billing Cost Allocation Tag activation အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a12-inc1201-ebs",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a12_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.12.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1202: AWS Backup Cold-Tier Violation, Vault Lock Gap & NAT Gateway / Hybrid Transfer Bleed",
+    "scenarioMy": "Incident Ticket **INC-1202 (P1 Compliance & Hybrid Transfer Incident):** `/var/tmp/lt_aws_a12_inc2/hybrid-backup.json` တွင် အမှား ၂ ပိုင်း ဖြစ်ပွားနေသည်—(Step 1 / AWS Backup & Compliance Faults) AWS Backup Plan တွင် `moveToColdStorageAfterDays: 30` နှင့် `deleteAfterDays: 60` (cold တွင် 30 ရက်သာ နေ၍ 90-day cold minimum rule ချိုးဖောက်!) ဖြစ်နေပြီး Vault Lock ကို ပိတ်ထားကာ (`locked: false`) vault KMS encryption မပါရှိပါ။ (Step 2 / Hybrid Storage & Data Transfer Faults) Private subnet EC2 batch jobs များက S3 သို့ 50 TB/mo traffic ကို NAT Gateway (`$0.045/GB` = `$2,250/mo`!) ဖြတ်ပို့နေသည်၊ 120 TB on-prem NFS migration ကို legacy Snowmobile/unencrypted FTP ဖြင့် စီစဉ်ထားပြီး၊ on-prem low-latency S3-backed iSCSI cache အတွက် Volume Gateway Stored Mode ကို မှားရွေးထားသည်။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.12"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.12.3.1",
+        "titleMy": "Step 1 (Security & Compliance): Fix AWS Backup 90-Day Cold Lifecycle & Enable WORM Compliance Vault Lock",
+        "setup": "rm -rf /var/tmp/lt_aws_a12_inc2 && mkdir -p /var/tmp/lt_aws_a12_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a12_inc2/hybrid-backup.json\n{\n  \"awsBackup\": {\n    \"moveToColdStorageAfterDays\": 30,\n    \"deleteAfterDays\": 60,\n    \"vaultLocked\": false,\n    \"vaultLockMode\": null,\n    \"kmsEncrypted\": false\n  },\n  \"dataTransferAndHybrid\": {\n    \"privateSubnetToS3Path\": \"NAT_GATEWAY\",\n    \"onlineNfsMigrationService\": \"UNENCRYPTED_FTP\",\n    \"offline120TBMigrationDevice\": \"SNOWMOBILE\",\n    \"iscsiCloudPrimaryCacheMode\": \"VOLUME_GATEWAY_STORED\"\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a12_inc2/hybrid-backup.json'\nd = json.load(open(p))\nd['awsBackup'].update({\n    'moveToColdStorageAfterDays': 30,\n    'deleteAfterDays': 365,\n    'vaultLocked': True,\n    'vaultLockMode': 'COMPLIANCE',\n    'kmsEncrypted': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nb = json.load(open('/var/tmp/lt_aws_a12_inc2/hybrid-backup.json'))['awsBackup']\nassert b['deleteAfterDays'] - b['moveToColdStorageAfterDays'] >= 90\nassert b['vaultLocked'] is True and b['vaultLockMode'] == 'COMPLIANCE' and b['kmsEncrypted'] is True\nprint('INC1202_BACKUP_COMPLIANCE_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "AWS Backup တွင် `moveToColdStorageAfterDays: 30` ဖြစ်နေချိန် `deleteAfterDays` သည် အနည်းဆုံး ဘယ်နှစ်ရက် ဖြစ်ရမည်နည်း။ Ransomware နှင့် FinOps cleanup script အမှားမှ ကာကွယ်ရန် မည်သည့် Vault Lock mode ဖွင့်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1202_BACKUP_COMPLIANCE_OK",
+            "hintMy": "`deleteAfterDays - moveToColdStorageAfterDays >= 90`, `vaultLocked: true`, `vaultLockMode: COMPLIANCE`, နှင့် `kmsEncrypted: true` ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1202_BACKUP_COMPLIANCE_OK",
+          "failHintMy": "`deleteAfterDays - moveToColdStorageAfterDays >= 90`, `vaultLocked: true`, `vaultLockMode: COMPLIANCE`, နှင့် `kmsEncrypted: true` ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — INC-1202 Step 1 AWS Backup 90-day cold retention rule, KMS encryption နှင့် WORM Compliance Vault Lock ပြင်ဆင်ပြီး။"
+        },
+        "traceId": "trace.aws.a12-inc1202-backup",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a12_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Incident Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.12.3.2",
+        "titleMy": "Step 2: Fix NAT Gateway S3 Egress Bleed, DataSync/Snowball Edge Migration & Volume Gateway Cached Mode",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a12_inc2/hybrid-backup.json'\nd = json.load(open(p))\nd['dataTransferAndHybrid'].update({\n    'privateSubnetToS3Path': 'S3_GATEWAY_ENDPOINT',\n    'onlineNfsMigrationService': 'AWS_DATASYNC',\n    'offline120TBMigrationDevice': 'SNOWBALL_EDGE',\n    'iscsiCloudPrimaryCacheMode': 'VOLUME_GATEWAY_CACHED'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nh = json.load(open('/var/tmp/lt_aws_a12_inc2/hybrid-backup.json'))['dataTransferAndHybrid']\nassert h['privateSubnetToS3Path'] == 'S3_GATEWAY_ENDPOINT'\nassert h['onlineNfsMigrationService'] == 'AWS_DATASYNC'\nassert h['offline120TBMigrationDevice'] == 'SNOWBALL_EDGE'\nassert h['iscsiCloudPrimaryCacheMode'] == 'VOLUME_GATEWAY_CACHED'\nprint('INC1202_HYBRID_TRANSFER_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Private subnet မှ S3 traffic ကို NAT Gateway `$0.045/GB` မှ `$0` ဖြစ်အောင် မည်သည့် VPC feature ပြောင်းရမည်နည်း။ Retired ဖြစ်သွားသော Snowmobile အစား 120 TB offline migration အတွက် ဘာသုံးမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1202_HYBRID_TRANSFER_OK",
+            "hintMy": "`S3_GATEWAY_ENDPOINT`, `AWS_DATASYNC`, `SNOWBALL_EDGE`, နှင့် `VOLUME_GATEWAY_CACHED` ၄ ခုလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1202_HYBRID_TRANSFER_OK",
+          "failHintMy": "`S3_GATEWAY_ENDPOINT`, `AWS_DATASYNC`, `SNOWBALL_EDGE`, နှင့် `VOLUME_GATEWAY_CACHED` ၄ ခုလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1202 Step 2 Free S3 Gateway Endpoint, AWS DataSync, Snowball Edge (modern replacement for retired Snowmobile), နှင့် Volume Gateway Cached Mode remediation အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a12-inc1202-hybrid",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a12_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Storage Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

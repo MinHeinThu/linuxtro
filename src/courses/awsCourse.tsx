@@ -15,6 +15,8 @@ const AwsCh07 = lazy(() => import("./aws-book/m07/content.mdx"));
 const AwsCh08 = lazy(() => import("./aws-book/m08/content.mdx"));
 const AwsCh09 = lazy(() => import("./aws-book/m09/content.mdx"));
 const AwsCh10 = lazy(() => import("./aws-book/m10/content.mdx"));
+const AwsCh11 = lazy(() => import("./aws-book/m11/content.mdx"));
+const AwsCh12 = lazy(() => import("./aws-book/m12/content.mdx"));
 
 import m01Meta from "./aws-book/m01/meta.json";
 import m02Meta from "./aws-book/m02/meta.json";
@@ -26,6 +28,8 @@ import m07Meta from "./aws-book/m07/meta.json";
 import m08Meta from "./aws-book/m08/meta.json";
 import m09Meta from "./aws-book/m09/meta.json";
 import m10Meta from "./aws-book/m10/meta.json";
+import m11Meta from "./aws-book/m11/meta.json";
+import m12Meta from "./aws-book/m12/meta.json";
 
 import m01Labs from "./aws-book/m01/labs.json";
 import m02Labs from "./aws-book/m02/labs.json";
@@ -37,6 +41,8 @@ import m07Labs from "./aws-book/m07/labs.json";
 import m08Labs from "./aws-book/m08/labs.json";
 import m09Labs from "./aws-book/m09/labs.json";
 import m10Labs from "./aws-book/m10/labs.json";
+import m11Labs from "./aws-book/m11/labs.json";
+import m12Labs from "./aws-book/m12/labs.json";
 
 import m01Quiz from "./aws-book/m01/quiz.json";
 import m02Quiz from "./aws-book/m02/quiz.json";
@@ -48,6 +54,8 @@ import m07Quiz from "./aws-book/m07/quiz.json";
 import m08Quiz from "./aws-book/m08/quiz.json";
 import m09Quiz from "./aws-book/m09/quiz.json";
 import m10Quiz from "./aws-book/m10/quiz.json";
+import m11Quiz from "./aws-book/m11/quiz.json";
+import m12Quiz from "./aws-book/m12/quiz.json";
 
 import m01Traces from "./aws-book/m01/traces.json";
 import m02Traces from "./aws-book/m02/traces.json";
@@ -59,6 +67,8 @@ import m07Traces from "./aws-book/m07/traces.json";
 import m08Traces from "./aws-book/m08/traces.json";
 import m09Traces from "./aws-book/m09/traces.json";
 import m10Traces from "./aws-book/m10/traces.json";
+import m11Traces from "./aws-book/m11/traces.json";
+import m12Traces from "./aws-book/m12/traces.json";
 
 import iamSteps from "./aws-book/m01/diagram-steps.json";
 import vpcSteps from "./aws-book/m02/diagram-steps.json";
@@ -218,6 +228,8 @@ const modules: CourseModule[] = [
   { ...(m08Meta as unknown as ModuleMeta), contentMdx: AwsCh08 },
   { ...(m09Meta as unknown as ModuleMeta), contentMdx: AwsCh09, diagram: () => <AwsFinOpsDiagram /> },
   { ...(m10Meta as unknown as ModuleMeta), contentMdx: AwsCh10, diagram: () => <AwsHardeningDiagram /> },
+  { ...(m11Meta as unknown as ModuleMeta), contentMdx: AwsCh11 },
+  { ...(m12Meta as unknown as ModuleMeta), contentMdx: AwsCh12 },
 ];
 
 const labs: Lab[] = [
@@ -231,6 +243,8 @@ const labs: Lab[] = [
   ...(m08Labs as unknown as Lab[]),
   ...(m09Labs as unknown as Lab[]),
   ...(m10Labs as unknown as Lab[]),
+  ...(m11Labs as unknown as Lab[]),
+  ...(m12Labs as unknown as Lab[]),
 ];
 
 const quizzes: Question[] = [
@@ -244,6 +258,8 @@ const quizzes: Question[] = [
   ...(m08Quiz as unknown as Question[]),
   ...(m09Quiz as unknown as Question[]),
   ...(m10Quiz as unknown as Question[]),
+  ...(m11Quiz as unknown as Question[]),
+  ...(m12Quiz as unknown as Question[]),
 ];
 
 const traces: CommandTrace[] = [
@@ -257,6 +273,8 @@ const traces: CommandTrace[] = [
   ...(m08Traces as unknown as CommandTrace[]),
   ...(m09Traces as unknown as CommandTrace[]),
   ...(m10Traces as unknown as CommandTrace[]),
+  ...(m11Traces as unknown as CommandTrace[]),
+  ...(m12Traces as unknown as CommandTrace[]),
 ];
 
 export const AWS_COURSE: CourseTrack = {

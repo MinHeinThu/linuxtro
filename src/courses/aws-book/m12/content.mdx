@@ -1,0 +1,262 @@
+### 12.1 AWS Pricing Model & Cost Management Tools (SAA-C03 Ch 12) <SectionRef section="A.12" />
+
+"Cloud ပြောင်းလိုက်ရင် ပိုက်ဆံအလိုလို သက်သာသွားမယ်" ဟူသော ယူဆချက်သည် production တွင် အမှားအကြီးဆုံး ထောင်ချောက်ဖြစ်သည်။ နေ့စဉ်ဘဝ ဥပမာဖြင့် ကြည့်လျှင် AWS သည် လစဉ်ပုံသေမီတာခပေးရသည့် အိမ်ငှားခမဟုတ်ဘဲ **မီးဖွင့်ထားသမျှ၊ ရေပိုက်ယိုနေသမျှ မီတာလည်နေသည့် Consumption Utility Model** ဖြစ်သည်။ Compute ကို စက္ကန့်အလိုက်၊ Storage ကို GiB-month အလိုက်၊ Data Transfer ကို outbound GiB အလိုက် **AWS Region တစ်ခုချင်းစီ၏ ဈေးနှုန်းဇယား** ဖြင့် တွက်ချက်ကောက်ခံသည်။
+
+ထို့အပြင် AWS service အများစုတွင် <TermTooltip term="Tiered Pricing" meaningMy="အသုံးပြုမှုပမာဏ (ဥပမာ S3 storage TB သို့မဟုတ် internet outbound egress TB) မြင့်တက်လာသည်နှင့်အမျှ နောက်တစ်ဆင့် volume tier တွင် unit price အလိုအလျောက် ကျဆင်းသွားသည့် AWS volume-discount ဈေးနှုန်းစနစ်" sectionRef="A.12" /> ပါဝင်သည်။ ဥပမာ—Amazon S3 Standard (`us-east-1`) တွင် ပထမ `50 TB/month` ကို `$0.023/GB`၊ နောက် `450 TB` ကို `$0.022/GB`၊ `500 TB` အထက်ကို `$0.021/GB` ဖြင့် လျှော့ပေးသည်။ Elastic Load Balancer (ALB/NLB) ကိုမူ **Load Balancer Capacity Units (LCU)** ဖြင့် new connections, active connections, bandwidth နှင့် rule evaluations ၄ မျိုးအနက် တစ်နာရီအတွင်း အမြင့်ဆုံး dimension တစ်ခုတည်းကိုသာ ရွေးချယ်ကောက်ခံသည်။ AWS Organizations **Consolidated Billing** သုံးထားပါက member accounts အားလုံး၏ storage/egress volume ကို ပေါင်းတွက်ပေး၍ volume discount tier ကို ပိုမြန်မြန် ရောက်ရှိစေသည်။
+
+#### Cost Visibility မရှိဘဲ Storage Optimize မလုပ်နိုင်ပါ
+
+Storage waste ကို ဖြတ်တောက်ရန် ပထမဆုံး **Billing Dashboard & Cost Management** ရှိ tool ၅ မျိုး၏ တာဝန်ခွဲဝေမှုကို ရှင်းရှင်းလင်းလင်း သိထားရမည်—
+
+| Tool | Primary Purpose | Granularity / Update | Best Use Case |
+|---|---|---|---|
+| **AWS Cost Explorer** | Interactive graphs, historical spend (past `13 months`) & ML forecast (next `12 months`) | Hourly / Daily / Monthly (24h refresh) | Top services, S3/EBS cost spikes, RI/Savings Plans coverage & rightsizing |
+| **AWS Budgets** | Threshold tracking (Actual & Forecasted cost/usage/RI/SP) + **Budgets Actions** | Updated every ~8 hours; SNS/Email/Lambda | Proactive overspend alert + auto-apply IAM/SCP restriction |
+| **Cost and Usage Reports (CUR 2.0 / Data Exports)** | Most comprehensive raw billing CSV/Parquet delivered to S3 | Hourly/Daily resource-ID line items | Deep SQL FinOps analytics via **Amazon Athena** + QuickSight |
+| **AWS Cost Anomaly Detection** | ML-based unusual spend spike alerts (SNS / AWS Chatbot) | Continuous automated detection | Catching sudden S3 request loops or NAT Gateway runaway bills |
+| **Cost Allocation Tags** | Billing attribution by team, env, app (`CostCenter`, `Env`, `Owner`) | Must be **activated** in Billing Console | Chargeback/showback per microservice (only tracks forward after activation) |
+
+- **Cost Allocation Tags ၂ မျိုး:** AWS က အလိုအလျောက်ထည့်ပေးသော **AWS-generated tag (`aws:createdBy`)** နှင့် အဖွဲ့အစည်းက သတ်မှတ်သော **User-defined tags** (`CostCenter=fintech`, `Env=prod`) ဖြစ်သည်။ Tag တပ်ရုံဖြင့် Cost Explorer တွင် မပေါ်ပါ—**Management Account ၏ Billing Console တွင် Activate လုပ်ပြီးမှ** နောက်ပိုင်း usage များကိုသာ ခွဲပြပေးသည် (retroactive မဖြစ်ပါ)။ IAM user/role များ Billing ကြည့်နိုင်ရန် Root account မှ **IAM User and Role Access to Billing Information** ကို ဦးစွာ ဖွင့်ပေးထားရမည်။
+
+#### Inline Command 1: Cost Explorer CLI ဖြင့် Storage Cost Spike စစ်ဆေးခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Weekly / Monthly FinOps Audit** သို့မဟုတ် storage bill ရုတ်တရက် တက်လာသည့် **Cost Incident** တွင် မည်သည့် service နှင့် `CostCenter` tag က အကုန်အကျအများဆုံးဖြစ်နေသည်ကို CLI မှ တိုက်ရိုက်ခွဲထုတ်ရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `--time-period Start=...,End=...`: စစ်ဆေးမည့် ရက်အပိုင်းအခြား (`Start` ပါဝင်ပြီး `End` မပါဝင်ပါ)။
+  - `--granularity MONTHLY`: လအလိုက် ပေါင်းတွက်သည် (`DAILY` ပြောင်းလျှင် နေ့စဉ် spike ရှာနိုင်)။
+  - `--metrics UnblendedCost`: အမှန်တကယ် ကျသင့်ငွေ (`AmortizedCost` သုံးလျှင် Savings Plans/RI upfront ပါ မျှတွက်ပေး)။
+  - `--group-by Type=DIMENSION,Key=SERVICE Type=TAG,Key=CostCenter`: AWS Service နှင့် activated `CostCenter` tag နှစ်ခုပေါင်း၍ ခွဲပြသည်။
+
+```bash
+aws ce get-cost-and-usage \
+  --time-period Start=2026-03-01,End=2026-04-01 \
+  --granularity MONTHLY \
+  --metrics UnblendedCost \
+  --group-by Type=DIMENSION,Key=SERVICE Type=TAG,Key=CostCenter
+```
+
+- **Before → After / Expected Output:** မရေရာသော စုစုပေါင်း bill တစ်ခုတည်းမှ service + team tag အလိုက် JSON breakdown ရရှိလာမည် (ဥပမာ `"Keys": ["Amazon Simple Storage Service", "CostCenter$analytics"], "Amount": "4820.45"` နှင့် untagged spend ဖြစ်သည့် `"CostCenter$"` တို့ကို ချက်ချင်း ဖော်ထုတ်နိုင်သည်)။
+
+---
+
+### 12.2 Amazon S3 Storage Classes & Hidden Cost Mechanics
+
+Amazon S3 ၏ လစဉ်ကုန်ကျစရိတ်သည် "သိမ်းထားသော GB ပမာဏ" တစ်ခုတည်းမဟုတ်ပါ—**Storage Class (`$/GB-month`) + API Requests (`PUT`/`COPY`/`POST`/`LIST`/`GET`) + Data Retrieval Fees + Early Deletion Penalties + Outbound Data Transfer** ၅ ခုပေါင်း၍ တွက်ချက်သည်။ ထို့ကြောင့် access pattern နှင့် မကိုက်ညီသော class ကို ရွေးမိလျှင် "ဈေးသက်သာသည့် tier" ပြောင်းလိုက်မှ bill ပိုများသွားသည့် ဖြစ်ရပ်များ production တွင် မကြာခဏ ကြုံရသည်။
+
+| S3 Storage Class | Approx. Cost (`us-east-1`) | Min Storage Duration | Min Billable Object Size | Retrieval Time & Fee | Best Fit Workload |
+|---|---|---|---|---|---|
+| **S3 Standard** | `~$0.023/GB` | None | None | Milliseconds / Free | Frequently accessed hot data, web assets, active analytics |
+| **S3 Intelligent-Tiering** | `~$0.023` down to `$0.00099/GB` + `$0.0025 / 1k objects` | None | **&lt;128 KB** NOT tiered | Milliseconds (or opt-in Glacier) / **No retrieval fee** | Unpredictable or changing access patterns (Data Lakes, user uploads) |
+| **S3 Standard-IA** | `~$0.0125/GB` | `30 days` | `128 KB` | Milliseconds / `$0.01/GB` | Infrequent access (&lt;1x/month), Multi-AZ backups, DR |
+| **S3 One Zone-IA** | `~$0.010/GB` (20% less) | `30 days` | `128 KB` | Milliseconds / `$0.01/GB` | Easily reproducible secondary copies, thumbnails (single AZ!) |
+| **S3 Glacier Instant Retrieval** | `~$0.004/GB` | `90 days` | `128 KB` | **Milliseconds** / `$0.03/GB` | Quarterly accessed archives needing instant ms access (medical/news) |
+| **S3 Glacier Flexible Retrieval** | `~$0.0036/GB` | `90 days` | `40 KB` metadata | Expedited `1–5m`, Std `3–5h`, Bulk `5–12h` (free) | Yearly audits, backup archives where minutes–hours wait is OK |
+| **S3 Glacier Deep Archive** | `~$0.00099/GB` | `180 days` | `40 KB` metadata | Std `12h`, Bulk `48h` | 7–10 year regulatory compliance archives (lowest cost in AWS) |
+
+#### Modern 2026 & SAA-C03 Storage Class Rules
+
+- **<TermTooltip term="S3 Intelligent-Tiering" meaningMy="Object များ၏ access pattern ကို အလိုအလျောက် စောင့်ကြည့်၍ 30 ရက်မဖတ်လျှင် Infrequent Access၊ 90 ရက်မဖတ်လျှင် Archive Instant Access သို့ retrieval fee လုံးဝမကောက်ဘဲ tier ပြောင်းပေးသည့် S3 storage class" sectionRef="A.12" /> ၏ 128 KB ခြွင်းချက်:** Intelligent-Tiering သည် 30 ရက် မဖတ်သော object ကို Infrequent Access (40% savings)၊ 90 ရက် မဖတ်သော object ကို Archive Instant Access (68% savings) သို့ retrieval fee `$0` ဖြင့် အလိုအလျောက် ပြောင်းပေးပြီး optional Archive (`90d`) နှင့် Deep Archive (`180d`) ကိုပါ ဖွင့်နိုင်သည်။ သို့သော် ****&lt;128 KB** ရှိသော small objects များကို monitoring fee မကောက်ဘဲ Frequent Access tier တွင်သာ အမြဲထားရှိသည်**။
+- **Glacier Instant Retrieval vs Flexible vs Deep Archive:** ခေတ်မီ SAA-C03 မေးခွန်းများတွင် "သုံးလတစ်ခါသာ ဖွင့်ကြည့်သော်လည်း ဖွင့်သည့်အခါ **milliseconds** အတွင်း ချက်ချင်းလိုသည်" ဟု မေးလျှင် **Glacier Instant Retrieval** (`90-day min`, Multi-AZ ≥3 AZs) သည် တစ်ခုတည်းသော အဖြေမှန်ဖြစ်သည်။ Glacier Flexible နှင့် Deep Archive များသည် `RestoreObject` API ခေါ်ပြီး ယာယီ copy ပြန်ဖော်ပြီးမှ ဖတ်ရသော asynchronous archive များဖြစ်သည်။
+- **Hidden Cost Trap 1 — Small Objects (**&lt;128 KB**) in Standard-IA / Glacier IR:** 10 KB log ဖိုင်ပေါင်း သန်း 100 ကို Standard-IA သို့ ရွှေ့လိုက်လျှင် ဖိုင်တစ်ဖိုင်ချင်းစီကို `128 KB` အဖြစ် မဖြစ်မနေ billing တွက်သဖြင့် storage bill သည် S3 Standard ထက် **5x–6x ပိုကြီးသွားမည်**။ ထို့အပြင် object 100M ကို transition လုပ်သည့် Lifecycle request fees (`$0.01–$0.02 per 1,000 requests`) တစ်ကြိမ်တည်း ဒေါ်လာထောင်ချီ ကျသင့်နိုင်သည်။ ဖြေရှင်းနည်းမှာ small logs များကို Parquet/Zstd batch ဖိုင်ကြီးများအဖြစ် စုစည်း (compaction) ပြီးမှ tier ပြောင်းခြင်း သို့မဟုတ် Lifecycle rule တွင် `ObjectSizeGreaterThan: 131072` (128 KiB) filter ထည့်ခြင်းဖြစ်သည်။
+- **Hidden Cost Trap 2 — Early Deletion Penalty:** Glacier Deep Archive (`180-day min`) ထဲ ထည့်ပြီး 20 ရက်အကြာတွင် ဖျက်ပစ်လျှင် ကျန်ရှိသော 160 ရက်စာ storage ကြေးကို AWS က အပြည့် ဆက်ကောက်သည်။
+
+---
+
+### 12.3 S3 Lifecycle Rules, Multipart Upload Cleanup & Storage Lens
+
+S3 storage optimization ကို manual script များဖြင့် မလုပ်ဘဲ **S3 Lifecycle Configuration** ဖြင့် declarative automation တည်ဆောက်ရသည်။ Lifecycle rule တစ်ခုတွင် အဓိက action ၄ မျိုး ပါဝင်သည်—
+
+1. **Transition Actions:** Object ၏ သက်တမ်းအလိုက် `Standard` → `Standard-IA` (min 30d) → `Glacier Instant Retrieval` → `Glacier Flexible` → `Deep Archive` သို့ တစ်ဆင့်ပြီးတစ်ဆင့် ရွှေ့ပြောင်းခြင်း (waterfall order အတိုင်းသာ သွားနိုင်ပြီး Standard မှ Standard-IA သို့ ရွှေ့ရန် အနည်းဆုံး 30 ရက် ရှိရမည်)။
+2. **Expiration Actions:** သက်တမ်းစေ့သော log/temp object များကို အလိုအလျောက် ဖျက်ခြင်းနှင့် Versioning ဖွင့်ထားသော bucket တွင် **Expired Object Delete Markers** များကို ရှင်းလင်းခြင်း။
+3. **Noncurrent Version Transitions / Expiration:** Versioning ဖွင့်ထားသော bucket တွင် object တစ်ခုကို နေ့စဉ် overwrite လုပ်နေပါက old versions များ စုပုံပြီး storage bill 10x ဖောင်းပွလာတတ်သည်။ `NoncurrentVersionTransitions` နှင့် `NoncurrentVersionExpiration` (`NewerNoncurrentVersions` နှင့်တွဲသုံး) ဖြင့် ထိန်းချုပ်ရသည်။
+4. **<TermTooltip term="AbortIncompleteMultipartUpload" meaningMy="Multipart upload လုပ်စဉ် network ပြတ်တောက်ခြင်း သို့မဟုတ် client crash ဖြစ်၍ ကျန်ခဲ့သော invisible orphan parts များကို သတ်မှတ်ရက် (ဥပမာ 7 ရက်) ပြည့်လျှင် အလိုအလျောက် ဖျက်ပေးသည့် S3 Lifecycle rule" sectionRef="A.12" />:** Production S3 bucket များတွင် **အတွေ့အများဆုံး silent bill leak** ဖြစ်သည်။ Large file upload လုပ်နေစဉ် app crash ဖြစ်သွားပါက uploaded parts များသည် `aws s3 ls` တွင် လုံးဝမပေါ်သော်လည်း S3 Standard storage ကြေးကို လစဉ်အပြည့် ဖြတ်နေသည်။ Bucket တိုင်းတွင် `DaysAfterInitiation: 7` ဖြင့် မဖြစ်မနေ ထည့်ထားရမည်။
+
+> **Observe Before Writing Rules:** Access pattern မသေချာသေးသော legacy bucket များအတွက် **S3 Storage Lens** (org-wide dashboard ဖြင့် incomplete multipart upload bytes, unencrypted buckets, noncurrent version % ကို တစ်ချက်တည်း ကြည့်နိုင်) နှင့် **S3 Storage Class Analysis** (30 ရက် စောင့်ကြည့်ပြီး IA ပြောင်းသင့်သည့် ရက်အတိအကျ အကြံပြု) ကို ဦးစွာ ဖွင့်စစ်ပါ။
+
+#### Inline Command 2: S3 Lifecycle Policy ချမှတ်ခြင်း (Tiering + Size Filter + Multipart Abort)
+
+- **ဘယ်အချိန် Run မလဲ:** **Daily Governance / Bucket Provisioning** — production S3 bucket အသစ်တိုင်း ဖန်တီးပြီးချိန် သို့မဟုတ် FinOps audit တွင် incomplete multipart uploads နှင့် noncurrent version bloat တွေ့ရှိချိန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `put-bucket-lifecycle-configuration`: Bucket တစ်ခုလုံး၏ lifecycle rules များကို declarative JSON ဖြင့် သတ်မှတ်သည်။
+  - `--bucket prod-analytics-lake`: Target S3 bucket အမည်။
+  - `--lifecycle-configuration file://lifecycle.json`: Size filter (`ObjectSizeGreaterThan: 131072` ဖြင့် **&lt;128 KB** small-object penalty ရှောင်), 3-tier transitions, noncurrent version cleanup နှင့် `AbortIncompleteMultipartUpload` (`7d`) ပါသော JSON ဖိုင်။
+
+```bash
+cat <<'EOF' > lifecycle.json
+{
+  "Rules": [
+    {
+      "ID": "tier-analytics-and-clean-versions",
+      "Status": "Enabled",
+      "Filter": { "And": { "Prefix": "datasets/", "ObjectSizeGreaterThan": 131072 } },
+      "Transitions": [
+        { "Days": 30, "StorageClass": "STANDARD_IA" },
+        { "Days": 90, "StorageClass": "GLACIER_IR" },
+        { "Days": 365, "StorageClass": "DEEP_ARCHIVE" }
+      ],
+      "NoncurrentVersionTransitions": [
+        { "NoncurrentDays": 30, "StorageClass": "GLACIER_IR" }
+      ],
+      "NoncurrentVersionExpiration": { "NoncurrentDays": 180, "NewerNoncurrentVersions": 3 }
+    },
+    {
+      "ID": "abort-orphan-multipart-7d",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "" },
+      "AbortIncompleteMultipartUpload": { "DaysAfterInitiation": 7 }
+    }
+  ]
+}
+EOF
+aws s3api put-bucket-lifecycle-configuration \
+  --bucket prod-analytics-lake \
+  --lifecycle-configuration file://lifecycle.json
+```
+
+- **Before → After / Expected Output:** မူလက object အားလုံး S3 Standard (`$0.023/GB`) တွင် တစ်သက်လုံး ရှိနေပြီး failed multipart uploads များ တိတ်တဆိတ် စုပုံနေရာမှ command အောင်မြင် (exit code `0`) ပြီးနောက် `≥128 KiB` object များ အလိုအလျောက် 3-tier ဆင်းသွားမည်၊ old versions 3 ခုထက်ပိုပြီး 180 ရက်ကျော်သည်များ ရှင်းသွားမည်၊ 7 ရက်ကျော် orphan multipart parts အားလုံး အလိုအလျောက် ဖျက်သိမ်းသွားမည်။ `aws s3api get-bucket-lifecycle-configuration --bucket prod-analytics-lake` ဖြင့် ချက်ချင်း ပြန်စစ်နိုင်သည်။
+
+---
+
+### 12.4 EBS, EFS & FSx Storage FinOps (With Modern Book Corrections)
+
+> **Important Modern Correction (*SAA-C03* Cert Guide Table 12-5 Typos):** စာအုပ်၏ Table 12-5 တွင် ပုံနှိပ်အမှား ၃ ခု ပါရှိသည်—(1) EBS General Purpose SSD ကို `$0.8/GiB` ဟု ရေးထားသော်လည်း အမှန်မှာ **`gp3` `$0.08/GiB-month`** (`gp2` `$0.10/GiB`) ဖြစ်သည်၊ (2) EBS max size ကို `65 GiB` ဟု ရေးထားသော်လည်း အမှန်မှာ **`16 TiB`** (`gp3`/`gp2`/`st1`/`sc1`) နှင့် **`64 TiB`** (`io2 Block Express`) ဖြစ်သည်၊ (3) EFS Standard `$0.03` နှင့် IA `$0.045` ဟု မှားပြောင်းပြန်ဖြစ်နေသော်လည်း အမှန်မှာ **EFS Standard `$0.30/GiB-month`** နှင့် **EFS Standard-IA `$0.016/GiB-month`** (EFS Archive `$0.008/GiB-month`) ဖြစ်၍ IA ပြောင်းလျှင် **~92% သက်သာခြင်း** ဖြစ်သည်။
+
+#### Amazon EBS Cost Optimization Checklist
+
+1. **Unattached (`available`) Volumes ရှင်းလင်းခြင်း:** EC2 instance terminate လုပ်ချိန် `DeleteOnTermination=false` ဖြစ်နေသော data volumes များသည် မည်သည့် EC2 နှင့်မျှ မချိတ်ထားဘဲ `available` state ဖြင့် လစဉ် 100% storage ကြေး ဆက်ဖြတ်နေသည်။ Snapshot ရိုက်ပြီးမှ delete လုပ်ပါ။
+2. **Legacy `gp2` → `gp3` Online Migration (~20% Instant Savings):** `gp2` (`$0.10/GiB`) မှ `gp3` (`$0.08/GiB`) သို့ Elastic Volumes ဖြင့် zero-downtime ပြောင်းရုံဖြင့် storage cost 20% ချက်ချင်း ကျသည့်အပြင် 1 TiB အောက် volume များတွင် baseline `3,000 IOPS` နှင့် `125 MiB/s` အခမဲ့ ရရှိသည်။
+3. **Right-Sizing Provisioned IOPS (`io1`/`io2`) & HDD (`st1`/`sc1`):** `io1`/`io2` သည် storage (`$0.125/GiB`) အပြင် provisioned IOPS တစ်ခုချင်းစီ (`$0.065/IOPS-month`) အတွက် အလွန်စျေးကြီးသည်။ **AWS Compute Optimizer** ဖြင့် အမှန်တကယ် IOPS utilization စစ်ပြီး `16,000 IOPS` အောက် workload များကို `gp3` သို့ ချပေးပါ။ Sequential big-data/log workloads များအတွက် `st1` (`$0.045/GiB`) သို့မဟုတ် `sc1` (`$0.015/GiB`) ကို သုံးပါ။
+4. **Orphaned Snapshots & EBS Snapshots Archive:** AMI deregister လုပ်သော်လည်း backing EBS snapshot များ အလိုအလျောက် မပျက်ဘဲ ကျန်နေတတ်သည်။ **Amazon Data Lifecycle Manager (DLM)** ဖြင့် retention schedule ထားပြီး ရက် `90` နှင့်အထက် ရှားရှားပါးပါးသာ လိုအပ်မည့် compliance snapshots များကို **EBS Snapshots Archive** (`~$0.0125/GiB-mo`, **~75% savings**, restore 24–72h) သို့ ရွှေ့ပါ။
+
+#### Amazon EFS & FSx Cost Optimization
+
+- **EFS Lifecycle Management & Intelligent-Tiering:** EFS ဖိုင်များ၏ 80% ခန့်သည် ဖန်တီးပြီး ရက်အနည်းငယ်အကြာတွင် ပြန်မဖတ်တော့ပါ။ EFS Lifecycle Policy ဖွင့်ထားပါက `7–90 days` မဖတ်သော ဖိုင်များကို `Standard` (`$0.30/GiB`) မှ `EFS Infrequent Access` (`$0.016/GiB`, **~92% savings**, `$0.01/GB` read fee) နှင့် `EFS Archive` (`$0.008/GiB`, **~97% savings**, 90d min) သို့ အလိုအလျောက် ရွှေ့ပေးသည်။ Dev/CI/rebuildable data များအတွက် **EFS One Zone** (47% cheaper than Regional) ကို သုံးပြီး **Elastic Throughput** ဖြင့် idle throughput over-provisioning ကို ရှောင်ပါ။
+- **Amazon FSx for Windows File Server:** Hot transactional share မဟုတ်ပါက SSD (`$0.13–$0.23/GiB`) အစား **HDD storage** (`$0.013–$0.025/GiB`) ကို ရွေးချယ်ပြီး **Data Deduplication** (ပုံမှန်အားဖြင့် 50%–60% storage လျှော့ချပေး) နှင့် **User Storage Quotas** ကို ဖွင့်ထားပါ။
+
+#### Inline Command 3: Unattached EBS Audit & Zero-Downtime `gp2` → `gp3` Migration
+
+- **ဘယ်အချိန် Run မလဲ:** **Weekly FinOps & Security Audit** — idle unattached volumes များ ရှာဖွေရှင်းလင်းရန်နှင့် legacy `gp2` volumes များကို downtime မရှိဘဲ `gp3` သို့ ပြောင်းရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `describe-volumes --filters Name=status,Values=available`: မည်သည့် EC2 နှင့်မျှ မချိတ်ထားသော unattached volumes များကိုသာ စစ်ထုတ်သည်။
+  - `--query ... --output table`: Volume ID, Type, Size, AZ နှင့် Encryption status ကို လူဖတ်လွယ်သော ဇယားအဖြစ် ပြသည်။
+  - `modify-volume --volume-type gp3 --iops 3000 --throughput 125`: Running EC2 ပေါ်ရှိ `gp2` volume ကို online `gp3` ပြောင်းပေးသည်။
+
+```bash
+# 1) Audit unattached ('available') EBS volumes wasting monthly spend
+aws ec2 describe-volumes \
+  --filters Name=status,Values=available \
+  --query 'Volumes[].{ID:VolumeId,Type:VolumeType,SizeGiB:Size,AZ:AvailabilityZone,Encrypted:Encrypted}' \
+  --output table
+
+# 2) Online migrate attached legacy gp2 volume -> gp3 (~20% cheaper + 3,000 free IOPS)
+aws ec2 modify-volume \
+  --volume-id vol-0a1b2c3d4e5f67890 \
+  --volume-type gp3 \
+  --iops 3000 \
+  --throughput 125
+```
+
+- **Before → After / Expected Output:** ပထမ command သည် idle volumes စာရင်း (`vol-09f8... | gp2 | 500 | ap-southeast-1a | False`) ကို ပြပေး၍ snapshot-then-delete လုပ်နိုင်စေသည်။ ဒုတိယ command သည် JSON `"ModificationState": "modifying"` ကို ပြန်ပေးပြီး နာရီပိုင်းအတွင်း `"optimizing"` → `"completed"` ဖြစ်သွားကာ instance reboot မလိုဘဲ EBS storage cost ~20% ချက်ချင်း ကျဆင်းသွားသည်။
+
+---
+
+### 12.5 AWS Backup Economics: Warm vs Cold Tiers & Lifecycle Policies
+
+**AWS Backup** သည် AWS Organizations တစ်ခုလုံးရှိ EBS, EC2, RDS/Aurora, DynamoDB, EFS, FSx, S3, နှင့် Storage Gateway backups များကို တစ်နေရာတည်းမှ centralized policy ဖြင့် စီမံပေးသော service ဖြစ်သည်။ ကုန်ကျစရိတ် ထိန်းချုပ်ရန် အောက်ပါ ယန္တရား ၃ ခုကို နားလည်ထားရမည်—
+
+1. **Incremental Backup Economics:** AWS Backup Plan ၏ ပထမဆုံး backup သည် full copy ဖြစ်သော်လည်း နောက်ဆက်တွဲ scheduled backups များသည် **incremental** (ပြောင်းလဲသွားသော blocks/data များကိုသာ) သိမ်းဆည်းသဖြင့် နေ့စဉ် on-demand full exports ထက် storage ကြေး အဆပေါင်းများစွာ သက်သာသည်။
+2. **Continuous (PITR) vs Periodic Backups:** Continuous backup သည် RDS ကို `35 days` အတွင်း `5-minute` RPO ဖြင့်လည်းကောင်း၊ S3 ကို `15-minute` RPO ဖြင့်လည်းကောင်း Point-in-Time Recovery ပေးနိုင်ပြီး periodic scheduled backups ထက် transaction log storage ပိုကုန်သဖြင့် mission-critical production DB/buckets အတွက်သာ ရွေးဖွင့်ပါ။
+3. **<TermTooltip term="AWS Backup Cold Storage Tier" meaningMy="AWS Backup recovery points များကို warm tier မှ ကုန်ကျစရိတ်အလွန်သက်သာသော cold tier သို့ lifecycle rule ဖြင့် ရွှေ့ပြောင်းသိမ်းဆည်းသည့် အလွှာ (cold tier သို့ ရွှေ့ပြီးနောက် အနည်းဆုံး 90 ရက် ဆက်သိမ်းရမည်)" sectionRef="A.12" /> & Lifecycle Rules:**
+   - **S3 Lifecycle vs AWS Backup Lifecycle ကွာခြားချက် (SAA-C03 Exam Favorite):** S3 Lifecycle သည် S3 bucket တစ်ခုချင်းစီ၏ objects များကို S3 storage classes ကြား ရွှေ့ပြောင်း/ဖျက်သိမ်းသည်။ **AWS Backup Lifecycle** သည် Backup Vault ထဲရှိ cross-service recovery points (EFS, DynamoDB, EBS snapshots, VMware, etc.) များကို **Warm Storage Tier** မှ **Cold Storage Tier** သို့ ရွှေ့ပြောင်းခြင်းနှင့် expiration ကို စီမံသည်။
+   - **90-Day Cold Retention Rule:** AWS Backup rule တွင် `MoveToColdStorageAfterDays` သတ်မှတ်ပါက `DeleteAfterDays` သည် cold သို့ ရွှေ့သည့်ရက်ထက် **အနည်းဆုံး 90 ရက် ပိုရှည်ရမည်** (`DeleteAfterDays >= MoveToColdStorageAfterDays + 90`) — မဟုတ်ပါက API က validation error ပြန်ပေးသည် သို့မဟုတ် early-deletion fee ကျသင့်သည်။
+
+---
+
+### 12.6 Data Transfer Economics, Migration Services & AWS Storage Gateway
+
+Storage architecture ဒီဇိုင်းဆွဲရာတွင် "သိမ်းခ (Storage `$`) သာ တွက်ပြီး သယ်ခ (Data Transfer `$`) မေ့ထားခြင်း" သည် AWS FinOps ၏ အကြီးမားဆုံး အမှားဖြစ်သည်။
+
+#### AWS Data Transfer Pricing Rules (Must-Know)
+
+- **Inbound into AWS (Internet / Direct Connect / Edge):** **`$0.00` (အမြဲ အခမဲ့)**။
+- **Same-AZ Private IP Traffic:** **`$0.00`** (ELB မှ တူညီသော AZ ရှိ EC2 သို့ traffic လည်း အခမဲ့)။
+- **Cross-AZ Traffic (Same Region):** **`$0.01/GB` in + `$0.01/GB` out (`$0.02/GB` round-trip)** — chatty storage replication သို့မဟုတ် cross-AZ NAT routing သည် bill ကို တိတ်တဆိတ် ဖောင်းပွစေသည်။
+- **Cross-Region Traffic:** `~$0.02/GB` (`us-east-1` ↔ `us-east-2` တွင် `$0.01/GB`)။
+- **Internet Outbound (Egress):** ပထမ `100 GB/month` အခမဲ့၊ ထို့နောက် tiered pricing `$0.09/GB` → `$0.085` → `$0.07` → `$0.05/GB`။
+- **VPC NAT Gateway vs S3 Gateway Endpoint:** Private subnet မှ S3 သို့ NAT Gateway ဖြတ်သွားလျှင် **`$0.045/GB`** data processing fee ကျသင့်သည်။ **S3 Gateway VPC Endpoint** ကို route table တွင် ထည့်လိုက်ရုံဖြင့် data processing fee **`$0.00` (လုံးဝအခမဲ့)** ဖြစ်သွားပြီး traffic လည်း AWS private backbone ပေါ်မှသာ သွားသည်။
+
+#### On-Premises Migration & Hybrid Storage Selection
+
+| Scenario / Data Size | Recommended Service | Protocol / Mechanism | Cost & Architectural Advantage |
+|---|---|---|---|
+| **Automated Online Migration (NFS/SMB/HDFS → S3/EFS/FSx)** | **AWS DataSync** | TLS 1.3 accelerated agent, incremental sync & checksum verification | Open-source `rsync` ထက် 10x မြန်ပြီး bandwidth throttling & scheduling ပါ |
+| **Legacy Partner File Exchange (SFTP/FTPS/FTP/AS2)** | **AWS Transfer Family** | Fully managed SFTP/FTPS/AS2 endpoint directly over S3/EFS | EC2 SFTP server ထိန်းသိမ်းခ မလိုဘဲ existing client scripts မပြင်ဘဲ သုံးနိုင် |
+| **Offline Multi-TB to Petabyte (Low Bandwidth / Air-Gapped)** | **AWS Snowball Edge** (`80–210 TB`) | Physical ruggedized KMS-encrypted device shipped via carrier | 1 Gbps link ဖြင့် ရက် 100 ကြာမည့် 100 TB migration ကို 1 ပတ်အတွင်း ပြီးစေ |
+| **Hybrid Low-Latency Local Cache + S3 Cloud Storage** | **AWS Storage Gateway** | On-prem VM/appliance over TLS → S3 / FSx / EBS snapshots | On-prem apps ကို rewrite မလုပ်ဘဲ cloud-backed storage & DR ရရှိ |
+
+> **Modern 2026 Snow Family Correction:** *SAA-C03* စာအုပ်တွင် ဖော်ပြထားသော **AWS Snowmobile** (exabyte shipping truck) ကို AWS က **2024 တွင် တရားဝင် retire/discontinue** လုပ်ပြီးဖြစ်သည်။ ခေတ်မီ exabyte/petabyte migrations များအတွက် multiple **AWS Snowball Edge** devices များကို parallel သုံးခြင်း သို့မဟုတ် **AWS Direct Connect + AWS DataSync** ကို ရွေးချယ်ရမည်။ **AWS Snowcone** (`8 TB` HDD / `14 TB` SSD) သည် အသေးငယ်ဆုံး edge/disconnected device ဖြစ်သော်လည်း new large-scale deployments များတွင် Snowball Edge နှင့် Direct Connect ကို ဦးစားပေး စဉ်းစားပါ။
+
+#### AWS Storage Gateway ၄ မျိုး ခွဲခြားချက်
+
+1. **Amazon S3 File Gateway:** On-premises servers များက **NFSv4 / SMB** ဖြင့် S3 bucket ထဲရှိ objects များကို local cache ဖြင့် တိုက်ရိုက် ဖတ်/ရေးနိုင်သည် (1:1 file-to-object mapping, SSE-S3/SSE-KMS)။
+2. **Amazon FSx File Gateway:** On-premises Windows users များက **Amazon FSx for Windows File Server** ကို low-latency local SMB cache ဖြင့် အသုံးပြုနိုင်သည်။
+3. **Volume Gateway (iSCSI Block):**
+   - **Cached Mode:** Primary data အားလုံးကို **Amazon S3** တွင် သိမ်းပြီး မကြာခဏသုံးသော hot blocks များကိုသာ on-premises cache ထားသည် (on-prem hardware ဝယ်ခ အများဆုံး လျှော့ချနိုင်)။
+   - **Stored Mode:** Primary dataset တစ်ခုလုံးကို **on-premises** တွင် အပြည့်သိမ်းထားပြီး AWS S3 သို့ asynchronous incremental EBS snapshots များ ပို့၍ DR အတွက် သိမ်းသည်။
+4. **Tape Gateway (VTL):** Existing enterprise tape backup software (Veeam, NetBackup) များကို မပြောင်းဘဲ iSCSI virtual tape library အဖြစ် S3 → **Glacier Flexible / Deep Archive** သို့ ကုန်ကျစရိတ်အနည်းဆုံးဖြင့် archive လုပ်နိုင်သည်။
+
+---
+
+### 12.7 Security & Pitfalls: FinOps Without Breaking Compliance (Security-by-Default)
+
+<Warning>
+**Real-World Breach & Compliance Pitfall — Over-Aggressive Cost Cleanup vs Ransomware:** FinOps automation scripts များ (သို့မဟုတ် compromised cleanup IAM roles များ) သည် "ကုန်ကျစရိတ်လျှော့ချရန်" ဟူသော အကြောင်းပြချက်ဖြင့် S3 Lifecycle expiration ကို 7 ရက်သို့ တိုပစ်ခြင်း၊ compliance backup vault မှ recovery points များ ဖျက်ပစ်ခြင်း သို့မဟုတ် untagged/unencrypted EBS snapshots များကို public share မိခြင်းတို့ကြောင့် **regulatory fines နှင့် unrecoverable ransomware loss** များ ဖြစ်ပွားလေ့ရှိသည်။ FinOps သည် Security & Compliance guardrails အတွင်း၌သာ အလုပ်လုပ်ရမည်။
+</Warning>
+
+#### Production Threat → Control Matrix for Storage FinOps
+
+| Threat / Misconfiguration Pattern | Security-by-Default Control | Verification (Negative Test) |
+|---|---|---|
+| **FinOps script သို့ attacker က compliance backups / S3 audit logs ကို ဖျက်ပစ်ခြင်း** | **AWS Backup Vault Lock (`COMPLIANCE`)** + **S3 Object Lock (`COMPLIANCE`)** + SCP denying `backup:DeleteRecoveryPoint` / `s3:PutLifecycleConfiguration` | Root/Admin role ဖြင့် locked recovery point / object version ကို delete စမ်းကြည့်ရာ `403 AccessDenied` ပြန်ရမည် |
+| **Untagged shadow storage (`CostCenter`/`Env` မပါ) ကြောင့် cost attribution ပျောက်ခြင်း** | AWS Organizations **Tag Policies** + IAM/SCP Explicit Deny on `ec2:CreateVolume` & `s3:CreateBucket` without `aws:RequestTag/CostCenter` | `CostCenter` tag မထည့်ဘဲ `CreateVolume` ခေါ်ကြည့်ရာ `UnauthorizedOperation` (Explicit Deny) ဖြစ်ရမည် |
+| **Orphaned unencrypted EBS snapshots & Storage Gateway cleartext risk** | Region-wide `enable-ebs-encryption-by-default` + `enable-snapshot-block-public-access` + KMS CMK on Backup Vault & Storage Gateway TLS | `get-snapshot-block-public-access-state` = `block-all-sharing` နှင့် `get-ebs-encryption-by-default` = `true` ဖြစ်ရမည် |
+| **Orphaned S3 multipart uploads တွင် stale PII နှင့် hidden cost ကျန်နေခြင်း** | Mandatory `AbortIncompleteMultipartUpload` (**≤7 days**) + S3 Block Public Access (4 flags) + TLS-only policy | `aws s3api list-multipart-uploads` တွင် 7 ရက်ကျော် stuck upload 0 ခုသာ ရှိရမည် |
+
+#### Inline Command 4: Backup Vault Lock (WORM Compliance) ချမှတ်ခြင်းနှင့် Negative Verification
+
+- **ဘယ်အချိန် Run မလဲ:** **Security Hardening / Regulated Vault Setup** — finance, healthcare, သို့မဟုတ် production DR backup vault ဖန်တီးပြီးချိန်တွင် မည်သည့် FinOps cleanup script သို့မဟုတ် compromised root/admin ပင် retention မပြည့်မီ မဖျက်နိုင်စေရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `--backup-vault-name prod-compliance-vault`: Lock ချမည့် KMS-encrypted AWS Backup vault အမည်။
+  - `--min-retention-days 365`: Recovery point တိုင်းကို အနည်းဆုံး 365 ရက် ထိန်းသိမ်းရန် ကန့်သတ်သည်။
+  - `--changeable-for-days 3`: Cooling-off grace period (`3` ရက် — 3 ရက်ပြည့်သွားလျှင် **Compliance Mode** ဖြစ်သွားပြီး AWS Support ကိုယ်တိုင်ပင် lock ကို ဖြုတ်မရတော့ပါ)။
+  - `list-multipart-uploads`: Bucket ထဲတွင် stuck ဖြစ်နေသော incomplete multipart uploads ရှိ/မရှိ စစ်ဆေးသော read-only audit command။
+
+```bash
+# 1) Lock regulated AWS Backup vault in WORM Compliance mode (3-day grace window)
+aws backup put-backup-vault-lock-configuration \
+  --backup-vault-name prod-compliance-vault \
+  --min-retention-days 365 \
+  --changeable-for-days 3
+
+# 2) Verify vault lock state & run negative delete verification / S3 orphan multipart audit
+aws backup describe-backup-vault --backup-vault-name prod-compliance-vault \
+  --query '{Vault:BackupVaultName,Locked:Locked,MinRetention:MinRetentionDays,KMS:EncryptionKeyArn}'
+
+aws s3api list-multipart-uploads --bucket prod-analytics-lake \
+  --query 'Uploads[].{Key:Key,Initiated:Initiated}'
+```
+
+- **Before → After / Expected Output:** မူလက Admin IAM role သို့မဟုတ် misconfigured cleanup Lambda က `aws backup delete-recovery-point` ခေါ်လိုက်ရုံဖြင့် vault ထဲရှိ backups အားလုံး ဖျက်ပစ်နိုင်ရာမှ Vault Lock active (`"Locked": true, "MinRetention": 365`) ဖြစ်ပြီးနောက် `delete-recovery-point` negative test ခေါ်ကြည့်ပါက `InvalidRequestException / AccessDeniedException: Backup vault is locked` ဖြင့် ချက်ချင်း ပိတ်ဆို့ခံရမည်။ `list-multipart-uploads` တွင်လည်း 7 ရက်ကျော် orphan upload မရှိကြောင်း (empty `null`/`[]`) အတည်ပြုနိုင်သည်။
+
+---
+
+### 12.8 What to Keep: Storage FinOps Architecture Decision Checklist
+
+Production AWS storage architecture ကို ကုန်ကျစရိတ်အသက်သာဆုံးနှင့် အလုံခြုံဆုံး ချိန်ညှိရာတွင် အောက်ပါ စည်းမျဉ်း ၆ ချက်ကို အမြဲစွဲမှတ်ထားပါ—
+
+1. **Tag First, Optimize Second:** `CostCenter`, `Env`, `Owner` Cost Allocation Tags ကို Billing Console တွင် activate လုပ်ပြီး **SCP mandatory tag enforcement** + **AWS Budgets** + **Cost Anomaly Detection** တွဲထားပါ။
+2. **Match S3 Class to Access & Object Size:** Unpredictable access → **Intelligent-Tiering** (`≥128 KB`)၊ quarterly **ms** access → **Glacier Instant Retrieval** (`90d` min)၊ 12–48h compliance → **Glacier Deep Archive** (`180d` min)။ Bucket တိုင်းတွင် `AbortIncompleteMultipartUpload (7d)` နှင့် `NoncurrentVersionExpiration` မဖြစ်မနေ ထည့်ပါ။
+3. **Eliminate Idle Block & File Waste:** Unattached `available` EBS volumes နှင့် orphaned snapshots ရှင်းပါ၊ `gp2` → `gp3` (`$0.08/GiB`, 3,000 free IOPS) online ပြောင်းပါ၊ 90d+ snapshots ကို **EBS Snapshots Archive** ရွှေ့ပါ၊ EFS တွင် **Lifecycle → Infrequent Access** (~92% off) ဖွင့်ပါ။
+4. **Respect Backup Cold Retention:** AWS Backup တွင် Warm → Cold lifecycle သုံးလျှင် cold tier ၌ အနည်းဆုံး `90 days` နေရမည် (`DeleteAfterDays >= MoveToColdStorageAfterDays + 90`) ဖြစ်ပြီး S3 Lifecycle နှင့် ရောထွေးမသုံးပါနှင့်။
+5. **Kill Hidden Data Transfer Fees:** Inbound သည် အခမဲ့ဖြစ်သော်လည်း NAT Gateway (`$0.045/GB`) နှင့် cross-AZ (`$0.01/GB` each way) သည် bill ကို ဖျက်စီးသည်။ Private subnet → S3 အတွက် အခမဲ့ **S3 Gateway Endpoint** သုံးပြီး on-prem migration အတွက် **DataSync**, **Snowball Edge** (Snowmobile retired), နှင့် **Storage Gateway** ကို မှန်ကန်စွာ ရွေးပါ။
+6. **Guard Compliance with Immutable Locks:** Cost-saving automation များကြောင့် regulated backups မပျောက်စေရန် **S3 Object Lock (`COMPLIANCE`)**, **AWS Backup Vault Lock (`COMPLIANCE`)**, နှင့် **EBS Default Encryption + Block Public Snapshots** ကို baseline အဖြစ် အမြဲ lock ချထားပါ။

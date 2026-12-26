@@ -1,0 +1,43 @@
+{
+  "id": "aws-m12",
+  "code": "A.12",
+  "level": "Advanced",
+  "titleEn": "Designing Cost-Optimized Storage Solutions",
+  "titleMy": "ကုန်ကျစရိတ်အသက်သာဆုံး AWS Storage ဗိသုကာ (S3 Lifecycle/Intelligent-Tiering, Glacier, EBS/EFS FinOps, AWS Backup & Storage Gateway)",
+  "summaryMy": "AWS Consumption & Tiered Pricing စနစ်၊ Cost Management Tools (**Cost Explorer**, **Budgets**, **CUR**, **Cost Allocation Tags**), **S3 Storage Classes & Lifecycle** (`AbortIncompleteMultipartUpload`, Intelligent-Tiering, Glacier Instant/Flexible/Deep Archive), **EBS/EFS/FSx Rightsizing**, **AWS Backup Warm/Cold Lifecycle**, နှင့် **Data Transfer / DataSync / Storage Gateway** တို့ကို Compliance & Security-by-Default မပျက်စီးဘဲ FinOps ချိန်ညှိတည်ဆောက်နည်း။",
+  "deepDiveMy": [
+    "**AWS Pricing Model & Cost Governance (SAA-C03 Ch 12):** AWS သည် pay-as-you-go consumption နှင့် tiered volume discount ဖြင့် region အလိုက် ကောက်ခံသည်။ **Cost Explorer** (13-month history + 12-month forecast), **AWS Budgets** (actual/forecast alerts + automated Budgets Actions), **Cost and Usage Reports (CUR / Data Exports)**, **Cost Anomaly Detection**, နှင့် activated **Cost Allocation Tags** (`createdBy` + user-defined `CostCenter`/`Env`) ဖြင့် storage spend ကို resource အဆင့်အထိ မြင်နိုင်အောင် တည်ဆောက်ပါ။",
+    "**S3 Storage Classes, Minimum Durations & Lifecycle Automation:** Access pattern မသေချာသော object များအတွက် zero-retrieval-fee **S3 Intelligent-Tiering** (≥128 KB object များကိုသာ tier ပြောင်း)၊ quarterly millisecond access အတွက် **Glacier Instant Retrieval** (90-day min)၊ minute–hour archive အတွက် **Glacier Flexible Retrieval** (90-day min) နှင့် 12–48h compliance archive အတွက် **Glacier Deep Archive** (180-day min) ကို ခွဲသုံးပါ။ Bucket တိုင်းတွင် `AbortIncompleteMultipartUpload` (`7d`) နှင့် `NoncurrentVersionExpiration` မဖြစ်မနေ ထည့်ပါ။",
+    "**EBS, EFS & FSx FinOps (Correcting Legacy Book Figures):** Unattached (`available`) EBS volumes နှင့် orphaned snapshots များကို ရှင်းလင်းပါ၊ legacy `gp2` (`$0.10/GiB`) မှ `gp3` (`$0.08/GiB`, free 3,000 IOPS) သို့ online ပြောင်းပါ၊ 90d+ cold snapshots အတွက် **EBS Snapshots Archive** (~75% savings) သုံးပါ။ EFS တွင် **EFS Lifecycle Management** (`Standard $0.30/GiB` → `Standard-IA $0.016/GiB`, ~92% savings) နှင့် FSx for Windows တွင် HDD tier + Data Deduplication ကို တွဲဖက်ပါ။",
+    "**AWS Backup, Data Transfer & Storage Gateway Security-by-Default:** **AWS Backup** တွင် incremental backups နှင့် Warm→Cold lifecycle (cold tier တွင် ≥90d minimum retention လို) ကို **Backup Vault Lock (`COMPLIANCE`)** နှင့် တွဲသုံး၍ FinOps automation သို့မဟုတ် ransomware ကြောင့် regulated backups မပျက်စီးအောင် ကာကွယ်ပါ။ Hybrid workloads အတွက် **AWS DataSync**, **S3/FSx File Gateway**, **Volume Gateway (Cached vs Stored)**, **Tape Gateway**, နှင့် NAT Gateway egress ရှောင်ရန် free **S3 Gateway Endpoint** ကို အသုံးချပါ။"
+  ],
+  "commands": [
+    {
+      "cmd": "aws ce get-cost-and-usage --time-period Start=2026-03-01,End=2026-04-01 --granularity MONTHLY --metrics UnblendedCost --group-by Type=DIMENSION,Key=SERVICE Type=TAG,Key=CostCenter",
+      "noteMy": "လစဉ် AWS ကုန်ကျစရိတ်ကို Service နှင့် CostCenter tag အလိုက် ခွဲခြမ်းစစ်ဆေးပြီး storage cost spike ရှာဖွေရန် (Weekly/Monthly FinOps Audit)။"
+    },
+    {
+      "cmd": "aws s3api put-bucket-lifecycle-configuration --bucket prod-analytics-lake --lifecycle-configuration file://lifecycle.json",
+      "noteMy": "S3 bucket တွင် 30d Standard-IA → 90d Glacier Instant Retrieval → 365d Deep Archive transition, NoncurrentVersion expiration နှင့် 7-day `AbortIncompleteMultipartUpload` ချမှတ်ရန် (Daily Governance)။"
+    },
+    {
+      "cmd": "aws ec2 describe-volumes --filters Name=status,Values=available --query 'Volumes[].{ID:VolumeId,Type:VolumeType,SizeGiB:Size,AZ:AvailabilityZone,Encrypted:Encrypted}' --output table",
+      "noteMy": "EC2 နှင့် မချိတ်ထားဘဲ လစဉ်ပိုက်ဆံဆက်ဖြတ်နေသော unattached (`available`) EBS volumes နှင့် legacy `gp2` / unencrypted volumes များကို ရှာဖွေစစ်ဆေးရန် (Weekly FinOps & Security Audit)။"
+    },
+    {
+      "cmd": "aws ec2 modify-volume --volume-id vol-0a1b2c3d4e5f67890 --volume-type gp3 --iops 3000 --throughput 125",
+      "noteMy": "Running EC2 instance ကို downtime မရှိဘဲ legacy `gp2` volume မှ ~20% သက်သာပြီး baseline 3,000 IOPS free ရသော `gp3` သို့ online ပြောင်းလဲရန် (Cost Optimization)။"
+    },
+    {
+      "cmd": "aws backup put-backup-vault-lock-configuration --backup-vault-name prod-compliance-vault --min-retention-days 365 --changeable-for-days 3",
+      "noteMy": "Regulated AWS Backup vault တွင် 365-day immutable WORM Compliance Lock ချမှတ်ပြီး FinOps cleanup script သို့မဟုတ် compromised admin က backup မဖျက်နိုင်အောင် ကာကွယ်ရန် (Security Hardening)။"
+    }
+  ],
+  "keyPointsMy": [
+    "Cost Optimization ကို Visibility မှ စတင်ပါ—Cost Allocation Tags (`CostCenter`, `Env`, `Owner`) ကို Billing Console တွင် activate လုပ်ပြီး Cost Explorer, AWS Budgets (alert + action) နှင့် CUR/Data Exports ဖြင့် resource-level spend ကို ခြေရာခံပါ။",
+    "S3 Storage Classes တွင် 128 KB minimum billable object size နှင့် 30/90/180-day minimum storage duration ကို မေ့လျှင် early-deletion fee နှင့် transition fee ကြောင့် bill ပိုတက်နိုင်သည်; bucket တိုင်းတွင် 7-day `AbortIncompleteMultipartUpload` ထည့်ထားပါ။",
+    "Quarterly millisecond retrieval အတွက် **S3 Glacier Instant Retrieval** (90d min), 12–48h cold archive အတွက် **Glacier Deep Archive** (180d min), နှင့် unpredictable access အတွက် zero-retrieval-fee **S3 Intelligent-Tiering** ကို ခွဲခြားရွေးချယ်ပါ။",
+    "Unattached EBS volumes ရှင်းခြင်း၊ `gp2` → `gp3` (`$0.08/GiB`) online migration၊ 90d+ **EBS Snapshots Archive** (~75% off) နှင့် **EFS Lifecycle Management** (`Standard $0.30/GiB` → `IA $0.016/GiB`, ~92% off) တို့သည် အမြန်ဆုံး storage FinOps quick wins များဖြစ်သည်။",
+    "FinOps Automation သည် Compliance ကို မချိုးဖောက်ရ—S3 Object Lock (`COMPLIANCE`), AWS Backup Vault Lock (`COMPLIANCE`), နှင့် SCP tag/deletion guardrails ဖြင့် ကုန်ကျစရိတ်လျှော့ချစဉ် regulated data နှင့် encrypted backups ကို လုံခြုံစွာ ထိန်းသိမ်းပါ။"
+  ]
+}

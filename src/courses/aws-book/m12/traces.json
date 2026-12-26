@@ -1,0 +1,158 @@
+[
+  {
+    "id": "trace.aws.a12-s3-lifecycle",
+    "command": "python3 validate /var/tmp/lt_aws_a12_build/s3-lifecycle.json",
+    "sectionRef": "A.12",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "Here-doc ဖြင့် `/var/tmp/lt_aws_a12_build/s3-lifecycle.json` ကို ရေးသားပြီး Python FinOps lifecycle validator ကို ခေါ်ဆိုသည်။",
+        "whyMy": "Production S3 bucket ပေါ် `put-bucket-lifecycle-configuration` မတင်မီ size filter နှင့် tier transitions မှန်ကန်ကြောင်း စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`ObjectSizeGreaterThan: 131072` (128 KiB), `STANDARD_IA (30d) -> GLACIER_IR (90d) -> DEEP_ARCHIVE (365d)`, `NoncurrentVersionExpiration <= 180d`, နှင့် `AbortIncompleteMultipartUpload: 7d` တို့ကို စစ်ဆေးသည်။",
+        "whyMy": "Small-object `<128 KiB` minimum billable penalty နှင့် invisible orphan multipart upload bill leak ကို တစ်ပြိုင်တည်း ပိတ်ဆို့ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "200 TB dataset အပေါ် baseline S3 Standard နှင့် 3-tier optimized cost ကို တွက်ချက်၍ `>=70%` savings ရှိကြောင်း `S3_LIFECYCLE_FINOPS_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Lifecycle automation သည် storage bill ကို အမှန်တကယ် လျှော့ချနိုင်ကြောင်း ဂဏန်းသက်သေဖြင့် အတည်ပြုရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a12-ebs-efs-finops",
+    "command": "python3 validate /var/tmp/lt_aws_a12_build/ebs-efs-finops.json",
+    "sectionRef": "A.12",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "EBS volume/snapshot remediation နှင့် EFS IA lifecycle spec JSON ကို `/var/tmp/lt_aws_a12_build/ebs-efs-finops.json` သို့ ရေး၍ validator run သည်။",
+        "whyMy": "Block နှင့် Shared File storage waste အားလုံးကို declarative FinOps baseline အဖြစ် စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "Unattached `available` volume 0 ခုဖြစ်မှု၊ active EBS သည် KMS-encrypted `gp3` + `CostCenter`/`Env` tags ပါဝင်မှု၊ နှင့် 90d+ snapshot ကို `archive` tier ရွှေ့ထားမှုကို စစ်ဆေးသည်။",
+        "whyMy": "Idle EBS volume spend, `gp2` 20% premium, နှင့် stale snapshot cost ကို လုံခြုံရေး encryption မလျော့ဘဲ ဖြတ်တောက်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "EFS `elastic` throughput နှင့် `Standard ($0.30/GiB) -> IA ($0.016/GiB)` ~94.7% tier savings ကို အတည်ပြုပြီး `EBS_EFS_FINOPS_OK` ထုတ်ပေးသည်။",
+        "whyMy": "EFS Lifecycle Management ဖြင့် ရှားရှားပါးပါးဖတ်သော POSIX ဖိုင်များ၏ storage cost ကို 92%+ လျှော့ချနိုင်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a12-backup-guardrails",
+    "command": "python3 validate /var/tmp/lt_aws_a12_build/backup-guardrails.json",
+    "sectionRef": "A.12",
+    "steps": [
+      {
+        "layer": "shell",
+        "whatMy": "AWS Backup Vault Lock (`COMPLIANCE`), Warm→Cold lifecycle နှင့် Organizations SCP policy JSON ကို ရေး၍ negative security simulator ကို run သည်။",
+        "whyMy": "Cost optimization automation နှင့် ransomware ကြောင့် regulated backup များ မပျက်စီးစေရန် ကြိုတင်စစ်ဆေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "vfs",
+        "whatMy": "`deleteAfterDays - moveToColdStorageAfterDays >= 90` (AWS Backup cold-tier 90-day minimum rule) နှင့် KMS key alias ပါဝင်မှုကို စစ်ဆေးသည်။",
+        "whyMy": "Cold storage early-deletion penalty သို့မဟုတ် Backup Plan API validation failure မဖြစ်စေရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Day 45 deletion negative test (`403 AccessDenied`) နှင့် untagged `ec2:CreateVolume` SCP test (`EXPLICIT_DENY_UNTAGGED`) နှစ်ခုလုံး pass ဖြစ်၍ `BACKUP_WORM_SCP_HARDENED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "WORM Compliance immutability နှင့် mandatory CostCenter tag guardrail နှစ်ခုလုံး အမှန်တကယ် အလုပ်လုပ်ကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a12-build-verify",
+    "command": "python3 cross-verify && rm -rf /var/tmp/lt_aws_a12_build",
+    "sectionRef": "A.12",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "`/var/tmp/lt_aws_a12_build` အတွင်းရှိ `s3-lifecycle.json`, `ebs-efs-finops.json`, နှင့် `backup-guardrails.json` ၃ ဖိုင်လုံး တည်ရှိမှုကို ဖတ်ရှုစစ်ဆေးသည်။",
+        "whyMy": "Guided build steps ၁ မှ ၃ အထိ state carry-over ပြည့်စုံကြောင်း အတည်ပြုရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Multipart cleanup (`<=7d`), EFS IA lifecycle, နှင့် Backup Vault Lock `COMPLIANCE` invariants ကို cross-check လုပ်ပြီး `A12_FINOPS_BUILD_VERIFIED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Object, Block/File, နှင့် Backup FinOps controls အားလုံး Security-by-Default နှင့် ကိုက်ညီကြောင်း သက်သေပြရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "shell",
+        "whatMy": "`rm -rf /var/tmp/lt_aws_a12_build` ဖြင့် sandbox ကို ဖျက်၍ `SANDBOX_CLEAN_OK` အတည်ပြုသည်။",
+        "whyMy": "Isolated `/var/tmp/lt_*` temp artifacts များ host ပေါ်တွင် မကျန်ရစ်စေရန် clean teardown ပြုလုပ်ခြင်းဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a12-inc1201-s3",
+    "command": "python3 verify /var/tmp/lt_aws_a12_inc1/cost-audit.json (s3)",
+    "sectionRef": "A.12",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "INC-1201 audit JSON တွင် 15 KB small logs ကို `STANDARD_IA` မှ `STANDARD` သို့ ပြန်ပြောင်းထားပြီး `lifecycleMinObjectSizeBytes >= 131072` သတ်မှတ်ထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "128 KiB minimum billable size penalty ကြောင့် small-file storage bill 5x ဖောင်းပွနေမှုကို ရပ်တန့်ရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`abortIncompleteMultipartDays <= 7` နှင့် `noncurrentVersionExpirationDays <= 180` ကို အတည်ပြုပြီး `INC1201_S3_FINOPS_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "42 TB orphan multipart parts နှင့် versioning noncurrent object bloat နှစ်ခုလုံးကို automated cleanup ဖြင့် ပိတ်သိမ်းရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a12-inc1201-ebs",
+    "command": "python3 verify /var/tmp/lt_aws_a12_inc1/cost-audit.json (ebs & billing)",
+    "sectionRef": "A.12",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "Attached volume ကို encrypted `gp3` + `CostCenter`/`Env` tags သို့ ပြောင်းထားမှု၊ `unattachedVolumesCount == 0` နှင့် `snapshotPublicAccessBlocked: true` ကို စစ်ဆေးသည်။",
+        "whyMy": "Idle unattached EBS spend နှင့် unencrypted/public snapshot exposure ကို တစ်ပြိုင်တည်း ဖြေရှင်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Billing Console တွင် `CostCenter` Cost Allocation Tag ကို activate လုပ်ပြီး AWS Budget alert ဖွင့်ထားကြောင်း အတည်ပြုကာ `INC1201_EBS_TAGS_FIXED_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Tag တပ်ရုံဖြင့် Cost Explorer တွင် မပေါ်ဘဲ Billing activation + Budget alert တွဲမှ FinOps visibility ပြည့်စုံမည်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a12-inc1202-backup",
+    "command": "python3 verify /var/tmp/lt_aws_a12_inc2/hybrid-backup.json (awsBackup)",
+    "sectionRef": "A.12",
+    "steps": [
+      {
+        "layer": "vfs",
+        "whatMy": "AWS Backup lifecycle တွင် `deleteAfterDays - moveToColdStorageAfterDays >= 90` ဖြစ်ကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "Cold storage tier တွင် အနည်းဆုံး 90 ရက် ထားရမည့် AWS Backup invariant ကို ဖြေရှင်းရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "`vaultLocked: true`, `vaultLockMode: COMPLIANCE`, နှင့် `kmsEncrypted: true` ကို အတည်ပြုပြီး `INC1202_BACKUP_COMPLIANCE_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Regulated backup vault ကို KMS encryption နှင့် ransomware-proof WORM Compliance Lock ဖြင့် ကာကွယ်ရန်ဖြစ်သည်။"
+      }
+    ]
+  },
+  {
+    "id": "trace.aws.a12-inc1202-hybrid",
+    "command": "python3 verify /var/tmp/lt_aws_a12_inc2/hybrid-backup.json (dataTransferAndHybrid)",
+    "sectionRef": "A.12",
+    "steps": [
+      {
+        "layer": "network",
+        "whatMy": "Private subnet → S3 လမ်းကြောင်းကို `NAT_GATEWAY` (`$0.045/GB`) မှ အခမဲ့ `S3_GATEWAY_ENDPOINT` (`$0/GB`) သို့ ပြောင်းထားကြောင်း စစ်ဆေးသည်။",
+        "whyMy": "50 TB/mo S3 traffic အတွက် လစဉ် `$2,250` NAT Gateway data processing bill ကို ချက်ချင်း သုညသို့ ချပေးရန်ဖြစ်သည်။"
+      },
+      {
+        "layer": "user",
+        "whatMy": "Online migration အတွက် `AWS_DATASYNC`, 120 TB offline migration အတွက် `SNOWBALL_EDGE` (retired Snowmobile အစား), နှင့် cloud-primary iSCSI cache အတွက် `VOLUME_GATEWAY_CACHED` ကို အတည်ပြုကာ `INC1202_HYBRID_TRANSFER_OK` ထုတ်ပေးသည်။",
+        "whyMy": "Hybrid migration နှင့် local caching architecture ကို ခေတ်မီလုံခြုံပြီး ကုန်ကျစရိတ်အသက်သာဆုံး pattern ဖြင့် ပိတ်သိမ်းရန်ဖြစ်သည်။"
+      }
+    ]
+  }
+]

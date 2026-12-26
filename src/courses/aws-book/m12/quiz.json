@@ -1,0 +1,183 @@
+[
+  {
+    "id": "QA.12.1",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.storage.s3-glacier-worm"
+    ],
+    "sectionRef": "A.12",
+    "promptMy": "Data platform team သည် application log bucket (`15 KB` average object size, objects 80 million) တွင် S3 Standard မှ `STANDARD_IA` သို့ 30 ရက်ပြည့်တိုင်း ရွှေ့သော Lifecycle rule ဖွင့်လိုက်ပြီးနောက် လကုန်တွင် AWS Cost Explorer output မှာ အောက်ပါအတိုင်း S3 bill 4x ကျော် ထိုးတက်သွားသည်။ အဓိကအကြောင်းရင်းနှင့် မှန်ကန်သော ဖြေရှင်းနည်းမှာ အဘယ်နည်း—\n\n```text\nS3 Storage Lens Summary (bucket: prod-micro-logs)\nObjectCount: 80,000,000 | AvgObjectSize: 15 KiB | StorageClass: STANDARD_IA\nTotalLogicalBytes: 1.14 TiB | TotalBillableBytes: 9.77 TiB (+756% overhead!)\nIncompleteMultipartUploadBytes: 38.4 TiB (oldest: 142 days)\n```",
+    "options": [
+      "S3 Standard-IA သည် Multi-AZ မဟုတ်ဘဲ One Zone ဖြစ်သောကြောင့် replication fee 4x တက်သွားခြင်းဖြစ်၍ `ONEZONE_IA` သို့ ပြောင်းရမည်",
+      "S3 Standard-IA တွင် object တစ်ခုချင်းစီအတွက် `128 KB` minimum billable size ရှိ၍ 15 KiB ဖိုင် 80M ကို 9.77 TiB အဖြစ် billing တွက်နေသည့်အပြင် `AbortIncompleteMultipartUpload` မပါ၍ 38.4 TiB orphan parts စုပုံနေခြင်းဖြစ်သည် — small logs ကို compact (Parquet/Zstd) သို့မဟုတ် `ObjectSizeGreaterThan: 131072` filter ထည့်ပြီး 7-day `AbortIncompleteMultipartUpload` ဖွင့်ရမည်",
+      "S3 Intelligent-Tiering သို့ ပြောင်းလိုက်ပါက 15 KiB objects အားလုံးကို Glacier Deep Archive သို့ အလိုအလျောက် ရွှေ့ပေး၍ monitoring fee မပါဘဲ 95% သက်သာသွားမည်",
+      "S3 Versioning ပိတ်လိုက်ရုံဖြင့် `128 KB` minimum billable size နှင့် incomplete multipart uploads နှစ်ခုလုံး အလိုအလျောက် ပျောက်သွားမည်"
+    ],
+    "answer": "S3 Standard-IA တွင် object တစ်ခုချင်းစီအတွက် `128 KB` minimum billable size ရှိ၍ 15 KiB ဖိုင် 80M ကို 9.77 TiB အဖြစ် billing တွက်နေသည့်အပြင် `AbortIncompleteMultipartUpload` မပါ၍ 38.4 TiB orphan parts စုပုံနေခြင်းဖြစ်သည် — small logs ကို compact (Parquet/Zstd) သို့မဟုတ် `ObjectSizeGreaterThan: 131072` filter ထည့်ပြီး 7-day `AbortIncompleteMultipartUpload` ဖွင့်ရမည်",
+    "explainMy": "S3 Standard-IA, One Zone-IA, နှင့် Glacier Instant Retrieval တို့တွင် object တစ်ခုလျှင် **128 KB minimum billable size** ရှိသည်။ 15 KiB ဖိုင်တိုင်းကို 128 KB အဖြစ် ကောက်ခံသဖြင့် billable bytes 8.5x ဖောင်းပွသွားပြီး transition request fees လည်း ထပ်ကုန်သည်။ ထို့အပြင် `AbortIncompleteMultipartUpload` rule မရှိ၍ 142 ရက်ကြာ stuck ဖြစ်နေသော 38.4 TiB orphan multipart parts များက S3 Standard ကြေး ဆက်ဖြတ်နေသည်။ Lifecycle filter တွင် `ObjectSizeGreaterThan: 131072` + 7-day `AbortIncompleteMultipartUpload` ထည့်ပြီး small logs ကို batch compact လုပ်ရမည်။",
+    "distractorWhyMy": {
+      "S3 Standard-IA သည် Multi-AZ မဟုတ်ဘဲ One Zone ဖြစ်သောကြောင့် replication fee 4x တက်သွားခြင်းဖြစ်၍ `ONEZONE_IA` သို့ ပြောင်းရမည်": "Standard-IA သည် Multi-AZ (≥3 AZs) ဖြစ်ပြီး `ONEZONE_IA` တွင်လည်း 128 KB minimum billable size တူတူရှိ၍ small-object overhead မပြေလည်ပါ။",
+      "S3 Intelligent-Tiering သို့ ပြောင်းလိုက်ပါက 15 KiB objects အားလုံးကို Glacier Deep Archive သို့ အလိုအလျောက် ရွှေ့ပေး၍ monitoring fee မပါဘဲ 95% သက်သာသွားမည်": "S3 Intelligent-Tiering သည် `<128 KB` objects များကို monitor/tier မလုပ်ဘဲ Frequent Access tier တွင်သာ အမြဲထားရှိသည်။",
+      "S3 Versioning ပိတ်လိုက်ရုံဖြင့် `128 KB` minimum billable size နှင့် incomplete multipart uploads နှစ်ခုလုံး အလိုအလျောက် ပျောက်သွားမည်": "Versioning suspend လုပ်ခြင်းသည် minimum billable object size rule သို့မဟုတ် stuck multipart uploads များကို လုံးဝ မဖျက်ပေးပါ။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.12.2",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "aws.resilience.vault-lock-dnsfw",
+      "aws.data.s3-security-worm"
+    ],
+    "sectionRef": "A.12",
+    "promptMy": "FinOps team သည် regulated financial database backups များ၏ ကုန်ကျစရိတ်လျှော့ချရန် အောက်ပါ AWS Backup Plan lifecycle rule နှင့် Vault configuration ကို deploy လုပ်လိုက်ရာ (1) API validation error တက်နေပြီး (2) Compliance audit တွင် Critical Security Finding ရရှိခဲ့သည်။ ချို့ယွင်းချက် ၂ ခုလုံးကို တိကျစွာ ဖော်ထုတ်ပါ—\n\n```json\n{\n  \"BackupVaultName\": \"finance-prod-vault\",\n  \"EncryptionKeyArn\": null,\n  \"VaultLock\": { \"Enabled\": false },\n  \"RuleName\": \"daily-cost-saver\",\n  \"Lifecycle\": {\n    \"MoveToColdStorageAfterDays\": 30,\n    \"DeleteAfterDays\": 75\n  }\n}\n```",
+    "options": [
+      "`MoveToColdStorageAfterDays` ကို 180 ရက်ထက် ပိုထားမှ AWS Backup က လက်ခံမည်ဖြစ်ပြီး S3 Lifecycle ဖြင့်သာ backup vault ကို ဖျက်နိုင်သည်",
+      "AWS Backup သည် Cold Storage tier ကို မထောက်ပံ့ဘဲ Warm Storage tier တစ်ခုတည်းသာ ရှိသဖြင့် `MoveToColdStorageAfterDays` ကို ဖယ်ရှားရမည်",
+      "Cold storage သို့ Day 30 တွင် ရွှေ့ပြီး Day 75 (cold တွင် 45 ရက်သာ!) ၌ ဖျက်ထား၍ AWS Backup ၏ **≥90-day minimum cold retention rule** (`DeleteAfterDays >= MoveToCold + 90`, အနည်းဆုံး `120` days) ကို ချိုးဖောက်နေသည့်အပြင် **KMS Encryption နှင့် WORM `COMPLIANCE` Vault Lock မပါရှိ၍** FinOps cleanup script သို့ ransomware က regulated backups ကို ဖျက်ပစ်နိုင်သည်",
+      "AWS Backup Vault ကို public S3 bucket ပေါ်တွင် တိုက်ရိုက် expose မလုပ်ထား၍ audit failure ဖြစ်နေခြင်းဖြစ်သည်"
+    ],
+    "answer": "Cold storage သို့ Day 30 တွင် ရွှေ့ပြီး Day 75 (cold တွင် 45 ရက်သာ!) ၌ ဖျက်ထား၍ AWS Backup ၏ **≥90-day minimum cold retention rule** (`DeleteAfterDays >= MoveToCold + 90`, အနည်းဆုံး `120` days) ကို ချိုးဖောက်နေသည့်အပြင် **KMS Encryption နှင့် WORM `COMPLIANCE` Vault Lock မပါရှိ၍** FinOps cleanup script သို့ ransomware က regulated backups ကို ဖျက်ပစ်နိုင်သည်",
+    "explainMy": "AWS Backup Lifecycle တွင် recovery point ကို Warm မှ Cold tier သို့ ရွှေ့ပါက cold storage တွင် **အနည်းဆုံး 90 ရက်** နေရမည် (`DeleteAfterDays >= MoveToColdStorageAfterDays + 90`) — ထို့ကြောင့် `30` တွင် ရွှေ့လျှင် `DeleteAfterDays` သည် အနည်းဆုံး `120` (သို့ regulatory `365`) ဖြစ်ရမည်။ ထို့အပြင် regulated backups များအတွက် KMS CMK encryption နှင့် **AWS Backup Vault Lock (`COMPLIANCE` mode)** မပါပါက misconfigured FinOps script သို့မဟုတ် compromised admin/ransomware က backups များကို ချက်ချင်း ဖျက်ပစ်နိုင်သည်။",
+    "distractorWhyMy": {
+      "`MoveToColdStorageAfterDays` ကို 180 ရက်ထက် ပိုထားမှ AWS Backup က လက်ခံမည်ဖြစ်ပြီး S3 Lifecycle ဖြင့်သာ backup vault ကို ဖျက်နိုင်သည်": "Warm မှ Cold သို့ ရက် 30 (သို့ 1 ရက်) မှာပင် ရွှေ့နိုင်ပြီး AWS Backup Vault ကို S3 Lifecycle ဖြင့် မစီမံဘဲ AWS Backup Lifecycle ဖြင့်သာ စီမံသည်။",
+      "AWS Backup သည် Cold Storage tier ကို မထောက်ပံ့ဘဲ Warm Storage tier တစ်ခုတည်းသာ ရှိသဖြင့် `MoveToColdStorageAfterDays` ကို ဖယ်ရှားရမည်": "AWS Backup တွင် Warm Storage tier နှင့် lower-cost Cold Storage tier နှစ်မျိုးလုံး ပါဝင်သည်။",
+      "AWS Backup Vault ကို public S3 bucket ပေါ်တွင် တိုက်ရိုက် expose မလုပ်ထား၍ audit failure ဖြစ်နေခြင်းဖြစ်သည်": "Backup Vault ကို မည်သည့်အခါမျှ public expose မလုပ်ရဘဲ KMS encryption နှင့် Vault Lock ဖြင့်သာ lock ချရမည်။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.12.3",
+    "type": "command-fill",
+    "conceptIds": [
+      "aws.storage.ebs-gp3-snapshots"
+    ],
+    "sectionRef": "A.12",
+    "promptMy": "Weekly FinOps audit တွင် EC2 instance နှင့် မချိတ်ထားဘဲ လစဉ် storage ကြေး အလဟဿ ဆက်ဖြတ်နေသော **unattached** EBS volumes များကိုသာ စစ်ထုတ်ကြည့်ရှုရန် အောက်ပါ AWS CLI command ၏ `status` filter value ကို ဖြည့်စွက်ပါ—\n\n```bash\naws ec2 describe-volumes --filters Name=status,Values=________ --query 'Volumes[].{ID:VolumeId,Type:VolumeType,Size:Size}'\n```",
+    "answer": "available",
+    "acceptedPatterns": [
+      "^available$",
+      "^Values=available$"
+    ],
+    "explainMy": "EC2 instance နှင့် ချိတ်ထားသော EBS volume သည် `in-use` state ဖြစ်ပြီး မည်သည့် EC2 နှင့်မျှ မချိတ်ထားသော unattached idle volume သည် **`available`** state ဖြစ်သည်။ Unattached volumes များသည် 100% EBS storage ကြေး ဆက်ကောက်နေသဖြင့် snapshot ရိုက်ပြီး ရှင်းလင်းခြင်းသည် အမြန်ဆုံး EBS FinOps quick win ဖြစ်သည်။",
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.12.4",
+    "type": "output-interpret",
+    "conceptIds": [
+      "aws.foundations.root-hygiene-budgets",
+      "aws.vpc.gateway-endpoint"
+    ],
+    "sectionRef": "A.12",
+    "promptMy": "Private subnet ထဲရှိ EMR/EC2 analytics cluster တစ်ခုက Amazon S3 သို့ နေ့စဉ် terabytes များစွာ ဖတ်/ရေးနေရာ Cost Explorer ၏ လစဉ် Usage Type breakdown တွင် အောက်ပါ line item ကို တွေ့ရှိရသည်။ Performance မကျစေဘဲ ဤ `$2,700/month` ကုန်ကျစရိတ်ကို **`$0`** သို့ ချက်ချင်း လျှော့ချနိုင်သော ဗိသုကာပြင်ဆင်မှုမှာ အဘယ်နည်း—\n\n```text\nService: Amazon EC2 - Other | UsageType: APS1-NatGateway-Bytes\nQuantity: 60,000 GB         | UnblendedCost: $2,700.00 ($0.045/GB)\nTop Destination: s3.ap-southeast-1.amazonaws.com (99.4% of NAT bytes)\n```",
+    "options": [
+      "VPC route table တွင် **S3 Gateway VPC Endpoint** ထည့်သွင်း၍ private subnet မှ S3 traffic ကို AWS private backbone ပေါ်မှ အခမဲ့ တိုက်ရိုက်ပို့ဆောင်ခြင်း",
+      "NAT Gateway ကို AZ တစ်ခုတည်းသို့ စုပေါင်းလိုက်ပါက NAT processing fee `$0.045/GB` မှ `$0` ဖြစ်သွားမည်",
+      "S3 bucket ကို `S3 Glacier Deep Archive` သို့ ပြောင်းလိုက်ပါက NAT Gateway data processing charges အလိုအလျောက် ပျောက်သွားမည်",
+      "Private subnet ရှိ EC2 instances အားလုံးကို Public IP ပေး၍ Internet Gateway မှတစ်ဆင့် public internet ဖြတ်ပြီး S3 ကို ဝင်ခြင်း"
+    ],
+    "answer": "VPC route table တွင် **S3 Gateway VPC Endpoint** ထည့်သွင်း၍ private subnet မှ S3 traffic ကို AWS private backbone ပေါ်မှ အခမဲ့ တိုက်ရိုက်ပို့ဆောင်ခြင်း",
+    "explainMy": "Private subnet မှ S3 သို့ default route (`0.0.0.0/0 -> NAT GW`) ဖြတ်သွားလျှင် NAT Gateway data processing fee `$0.045/GB` ကျသင့်သည်။ **S3 Gateway VPC Endpoint** သည် hourly fee လည်း `$0`, per-GB data processing fee လည်း `$0` (လုံးဝအခမဲ့) ဖြစ်ပြီး traffic လည်း AWS private network အတွင်း၌သာ နေ၍ ပိုမိုလုံခြုံသည်။",
+    "distractorWhyMy": {
+      "NAT Gateway ကို AZ တစ်ခုတည်းသို့ စုပေါင်းလိုက်ပါက NAT processing fee `$0.045/GB` မှ `$0` ဖြစ်သွားမည်": "Single-AZ NAT Gateway သည် `$0.045/GB` processing fee ဆက်ကောက်သည့်အပြင် အခြား AZ မှ traffic အတွက် `$0.01/GB` cross-AZ fee ပါ ပိုတက်ပြီး Single Point of Failure ဖြစ်သွားမည်။",
+      "S3 bucket ကို `S3 Glacier Deep Archive` သို့ ပြောင်းလိုက်ပါက NAT Gateway data processing charges အလိုအလျောက် ပျောက်သွားမည်": "Storage class ပြောင်းခြင်းသည် VPC routing လမ်းကြောင်းကို မပြောင်းလဲဘဲ active analytics cluster အတွက်လည်း Deep Archive (12–48h) မသုံးနိုင်ပါ။",
+      "Private subnet ရှိ EC2 instances အားလုံးကို Public IP ပေး၍ Internet Gateway မှတစ်ဆင့် public internet ဖြတ်ပြီး S3 ကို ဝင်ခြင်း": "Private analytics cluster ကို Public IP ဖွင့်ပေးခြင်းသည် Security-by-Default ချိုးဖောက်မှုဖြစ်ပြီး Gateway Endpoint သည် private isolation ထိန်းရင်း အခမဲ့ ဖြေရှင်းပေးသည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.12.5",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.storage.s3-glacier-worm"
+    ],
+    "sectionRef": "A.12",
+    "promptMy": "မီဒီယာကုမ္ပဏီတစ်ခုသည် S3 bucket တစ်ခုတည်းတွင် ဗီဒီယိုဖိုင်များ (ဖိုင်တစ်ဖိုင်လျှင် 50 MB–2 GB) ကို သိမ်းဆည်းထားရာ မည်သည့်ဗီဒီယိုကို ဘယ်နေ့တွင် viral ဖြစ်၍ ပြန်ကြည့်မည်ကို ကြိုတင်မခန့်မှန်းနိုင်ပါ။ Operational overhead မရှိဘဲ၊ retrieval fees မပေးရဘဲ storage ကုန်ကျစရိတ်ကို အလိုအလျောက် အနည်းဆုံးဖြစ်အောင် ချိန်ညှိပေးနိုင်မည့် S3 Storage Class မှာ အဘယ်နည်း။",
+    "options": [
+      "S3 Standard-IA (with 30-day manual scripts)",
+      "S3 Glacier Flexible Retrieval",
+      "S3 One Zone-IA",
+      "S3 Intelligent-Tiering"
+    ],
+    "answer": "S3 Intelligent-Tiering",
+    "explainMy": "**S3 Intelligent-Tiering** သည် ခန့်မှန်းရခက်သော သို့မဟုတ် ပြောင်းလဲနေသော access pattern ရှိသည့် `≥128 KB` object များအတွက် အသင့်တော်ဆုံးဖြစ်ပြီး 30d/90d အလိုက် Infrequent / Archive Instant tiers သို့ အလိုအလျောက် ရွှေ့ပေးကာ viral ဖြစ်၍ ပြန်ဖတ်လျှင် **retrieval fee `$0`** ဖြင့် Frequent Access tier သို့ ချက်ချင်း ပြန်တင်ပေးသည်။",
+    "distractorWhyMy": {
+      "S3 Standard-IA (with 30-day manual scripts)": "Standard-IA သည် ဖိုင်ပြန်ဖတ်တိုင်း `$0.01/GB` retrieval fee ကျသင့်ပြီး unpredictable viral spike တွင် ကုန်ကျစရိတ် ထိုးတက်နိုင်သည်။",
+      "S3 Glacier Flexible Retrieval": "Asynchronous retrieval (minutes–hours) ဖြစ်ပြီး retrieval fee ပါ ကျသင့်၍ instant playback/unpredictable access မကိုက်ညီပါ။",
+      "S3 One Zone-IA": "Single AZ တွင်သာ သိမ်း၍ AZ outage တွင် data ဆုံးရှုံးနိုင်ပြီး retrieval fee လည်း ရှိသည်။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.12.6",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.storage.efs-fsx-shared",
+      "aws.storage.ebs-gp3-snapshots"
+    ],
+    "sectionRef": "A.12",
+    "promptMy": "Linux microservice cluster တစ်ခုသည် Multi-AZ **Amazon EFS** (`20 TiB`, Regional Standard `~$0.30/GiB-month`) ကို သုံးနေရာ 85% ခန့်သော ဖိုင်များကို ဖန်တီးပြီး ရက် 30 ကျော်လျှင် ပြန်မဖတ်တော့ကြောင်း တွေ့ရသည်။ Application code သို့မဟုတ် mount path ကို လုံးဝမပြင်ဘဲ EFS storage bill ကို 80%+ လျှော့ချနိုင်မည့် အသင့်တော်ဆုံး နည်းလမ်းမှာ အဘယ်နည်း။",
+    "options": [
+      "EFS ဖိုင်အားလုံးကို Amazon EBS `sc1` volume ပေါ်သို့ ကူး၍ multi-AZ mount ပြောင်းခြင်း",
+      "**EFS Lifecycle Management** ကို `Transition into IA: 30 days since last access` (နှင့် cold data အတွက် `EFS Archive`) ဖွင့်၍ EFS Infrequent Access (`~$0.016/GiB-month`, ~92% savings) သို့ အလိုအလျောက် ရွှေ့ခြင်း",
+      "EFS ကို delete လုပ်ပြီး FSx for Lustre scratch file system အသစ် ဖန်တီးခြင်း",
+      "EFS Performance Mode ကို `General Purpose` မှ `Max I/O` သို့ ပြောင်းပေးခြင်း"
+    ],
+    "answer": "**EFS Lifecycle Management** ကို `Transition into IA: 30 days since last access` (နှင့် cold data အတွက် `EFS Archive`) ဖွင့်၍ EFS Infrequent Access (`~$0.016/GiB-month`, ~92% savings) သို့ အလိုအလျောက် ရွှေ့ခြင်း",
+    "explainMy": "**EFS Lifecycle Management** သည် NFS namespace နှင့် application mount path ကို လုံးဝမပြောင်းဘဲ 30 ရက်မဖတ်သော ဖိုင်များကို EFS Standard (`~$0.30/GiB-mo`) မှ EFS Infrequent Access (`~$0.016/GiB-mo`, **~92% cheaper**) သို့ အလိုအလျောက် ရွှေ့ပေးသည်။ Application က ထိုဖိုင်ကို ပြန်ဖတ်လျှင်လည်း transparent ဖြစ်စွာ ပြန်ရနိုင်သည်။",
+    "distractorWhyMy": {
+      "EFS ဖိုင်အားလုံးကို Amazon EBS `sc1` volume ပေါ်သို့ ကူး၍ multi-AZ mount ပြောင်းခြင်း": "EBS `sc1` သည် Single-AZ, single-instance block storage သာဖြစ်၍ Multi-AZ shared NFS file system မဟုတ်ပါ။",
+      "EFS ကို delete လုပ်ပြီး FSx for Lustre scratch file system အသစ် ဖန်တီးခြင်း": "FSx for Lustre scratch သည် HPC temporary workloads အတွက်ဖြစ်ပြီး durable Multi-AZ shared POSIX replacement မဟုတ်ပါ။",
+      "EFS Performance Mode ကို `General Purpose` မှ `Max I/O` သို့ ပြောင်းပေးခြင်း": "EFS Performance Mode သည် ဖန်တီးပြီးနောက် ပြောင်းမရသလို storage tier ဈေးနှုန်းကိုလည်း လျှော့မပေးပါ။"
+    },
+    "difficulty": "core"
+  },
+  {
+    "id": "QA.12.7",
+    "type": "mcq",
+    "conceptIds": [
+      "aws.storage.datalake-ingestion"
+    ],
+    "sectionRef": "A.12",
+    "promptMy": "On-premises data center တစ်ခုသည် (1) ကိုယ်ပိုင် local server hardware ဝယ်ယူခ လျှော့ချလိုသဖြင့် primary iSCSI block data အားလုံးကို **Amazon S3** တွင် သိမ်းပြီး မကြာခဏသုံးသော hot blocks များကိုသာ on-premises တွင် low-latency cache ထားလိုသည်၊ (2) အခြား 120 TB archived NFS dataset ကို bandwidth နည်းသော branch office မှ AWS S3 သို့ 2 ပတ်အတွင်း offline ပို့ဆောင်လိုသည်။ ခေတ်မီ AWS တွင် အသင့်တော်ဆုံး အတွဲအဖက်မှာ အဘယ်နည်း။",
+    "options": [
+      "AWS Storage Gateway **Volume Gateway (Stored Mode)** + **AWS Snowmobile**",
+      "AWS Storage Gateway **Tape Gateway** + **AWS Transfer Family (FTP)**",
+      "AWS Storage Gateway **Volume Gateway (Cached Mode)** + **AWS Snowball Edge (Storage Optimized)**",
+      "AWS Storage Gateway **FSx File Gateway** + **AWS Snowcone (8 TB)**"
+    ],
+    "answer": "AWS Storage Gateway **Volume Gateway (Cached Mode)** + **AWS Snowball Edge (Storage Optimized)**",
+    "explainMy": "**Volume Gateway — Cached Mode** သည် primary dataset အားလုံးကို Amazon S3 တွင် သိမ်းပြီး မကြာခဏသုံးသော hot data ကိုသာ on-premises cache ထားသဖြင့် local storage hardware ဝယ်ခ အများဆုံး လျှော့ချပေးသည်။ 120 TB offline migration အတွက်မူ AWS Snowmobile ကို 2024 တွင် retire လုပ်ပြီးဖြစ်သဖြင့် KMS-encrypted **AWS Snowball Edge (Storage Optimized, 80–210 TB)** သည် ခေတ်မီအသင့်တော်ဆုံး ရွေးချယ်မှုဖြစ်သည်။",
+    "distractorWhyMy": {
+      "AWS Storage Gateway **Volume Gateway (Stored Mode)** + **AWS Snowmobile**": "Stored Mode သည် primary dataset တစ်ခုလုံးကို on-premises တွင် သိမ်းရ၍ local hardware ဝယ်ခ မလျော့သည့်အပြင် AWS Snowmobile သည် 2024 တွင် discontinued/retired ဖြစ်သွားပြီဖြစ်သည်။",
+      "AWS Storage Gateway **Tape Gateway** + **AWS Transfer Family (FTP)**": "Tape Gateway သည် VTL backup software အတွက်ဖြစ်ပြီး FTP သည် 120 TB low-bandwidth offline transfer အတွက် မသင့်တော်သလို unencrypted ဖြစ်သည်။",
+      "AWS Storage Gateway **FSx File Gateway** + **AWS Snowcone (8 TB)**": "FSx File Gateway သည် Windows SMB cache (iSCSI block မဟုတ်) ဖြစ်ပြီး 8 TB Snowcone သည် 120 TB dataset အတွက် စက် 15+ လုံး လို၍ မကိုက်ညီပါ။"
+    },
+    "difficulty": "deep"
+  },
+  {
+    "id": "QA.12.8",
+    "type": "spot-the-bug",
+    "conceptIds": [
+      "aws.foundations.root-hygiene-budgets",
+      "aws.iam.explicit-deny"
+    ],
+    "sectionRef": "A.12",
+    "promptMy": "Platform team သည် AWS Organizations အတွင်းရှိ member accounts 20 ခုတွင် storage spend ကို team အလိုက် ခွဲကြည့်နိုင်ရန် EBS volumes နှင့် S3 buckets အားလုံးပေါ် `CostCenter` tag တပ်လိုက်သော်လည်း နောက်လ Cost Explorer တွင် `CostCenter` tag ဖြင့် group-by လုပ်၍ မရသေးသည့်အပြင် dev account များက tag မပါဘဲ 5 TiB `io2` volumes များ ဆက်ဖန်တီးနေသည်။ အောက်ပါ governance setup တွင် လိုအပ်နေသော အဓိကအချက် ၂ ခုမှာ အဘယ်နည်း—\n\n```text\n1. Member accounts tagged existing EBS/S3 resources with CostCenter=fintech\n2. Management account Billing Console -> Cost Allocation Tags: CostCenter = INACTIVE\n3. AWS Organizations SCP: FullAWSAccess only (no tag enforcement policy)\n```",
+    "options": [
+      "Cost Explorer သည် `CostCenter` tag ကို မထောက်ပံ့ဘဲ `Name` tag တစ်ခုတည်းကိုသာ ပံ့ပိုး၍ tag key ပြောင်းရမည်",
+      "Management account ၏ Billing Console တွင် `CostCenter` (နှင့် `aws:createdBy`) **Cost Allocation Tags ကို Activate မလုပ်ထား၍** billing report တွင် မပေါ်ခြင်းဖြစ်ပြီး၊ **SCP Explicit Deny** (`Null: aws:RequestTag/CostCenter = true`) မရှိ၍ untagged `io2` shadow volumes များကို မတားဆီးနိုင်ခြင်းဖြစ်သည်",
+      "Member accounts တိုင်း၏ Root user email ကို SNS topic ထဲ ထည့်လိုက်ရုံဖြင့် Cost Allocation Tags များ အလိုအလျောက် active ဖြစ်ပြီး untagged volumes များ ပိတ်သွားမည်",
+      "AWS Budgets သည် Cost Explorer ထဲရှိ historical tags များကို 13 လ နောက်ပြန် retroactive ထည့်ပေးနိုင်၍ SCP မလိုအပ်ပါ"
+    ],
+    "answer": "Management account ၏ Billing Console တွင် `CostCenter` (နှင့် `aws:createdBy`) **Cost Allocation Tags ကို Activate မလုပ်ထား၍** billing report တွင် မပေါ်ခြင်းဖြစ်ပြီး၊ **SCP Explicit Deny** (`Null: aws:RequestTag/CostCenter = true`) မရှိ၍ untagged `io2` shadow volumes များကို မတားဆီးနိုင်ခြင်းဖြစ်သည်",
+    "explainMy": "AWS တွင် resource ပေါ် tag တပ်ရုံဖြင့် Cost Explorer သို့မဟုတ် CUR တွင် အလိုအလျောက် မပေါ်ပါ—Management Account ၏ **Billing Console → Cost Allocation Tags တွင် Activate လုပ်ပေးရမည်** (activate လုပ်ပြီးချိန်မှစ၍ forward usage ကိုသာ ခြေရာခံသည်)။ ထို့အပြင် developers များက untagged expensive `io2` volumes မဖန်တီးနိုင်ရန် **AWS Organizations SCP Explicit Deny** (`Condition: { Null: { aws:RequestTag/CostCenter: true } }`) + Tag Policies ဖြင့် preventive guardrail ချထားရမည်။",
+    "distractorWhyMy": {
+      "Cost Explorer သည် `CostCenter` tag ကို မထောက်ပံ့ဘဲ `Name` tag တစ်ခုတည်းကိုသာ ပံ့ပိုး၍ tag key ပြောင်းရမည်": "User-defined Cost Allocation Tags များသည် မည်သည့် key (`CostCenter`, `Env`, `Team`) ကိုမဆို activate လုပ်၍ သုံးနိုင်သည်။",
+      "Member accounts တိုင်း၏ Root user email ကို SNS topic ထဲ ထည့်လိုက်ရုံဖြင့် Cost Allocation Tags များ အလိုအလျောက် active ဖြစ်ပြီး untagged volumes များ ပိတ်သွားမည်": "SNS email alert သည် notification သာဖြစ်ပြီး Cost Allocation Tag activation သို့မဟုတ် preventive SCP guardrail မဟုတ်ပါ။",
+      "AWS Budgets သည် Cost Explorer ထဲရှိ historical tags များကို 13 လ နောက်ပြန် retroactive ထည့်ပေးနိုင်၍ SCP မလိုအပ်ပါ": "Cost Allocation Tags များသည် activate လုပ်ပြီးနောက်ပိုင်း usage အတွက်သာ သက်ရောက်သည် (retroactive မဖြစ်ပါ) ပြီး Budgets သည် tag creation ကို မတားပါ။"
+    },
+    "difficulty": "deep"
+  }
+]
