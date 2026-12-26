@@ -1,0 +1,335 @@
+[
+  {
+    "id": "LA.14.1",
+    "kind": "guided-build",
+    "titleMy": "Part 1 — Hands-On Build: End-to-End AWS Database FinOps, Caching/Athena Offload & Security Guardrail Pipeline",
+    "scenarioMy": "Production SaaS platform ၏ လစဉ် AWS Database bill သည် `$24,000/mo` အထိ မြင့်တက်နေသဖြင့် `/var/tmp/lt_aws_a14_build` isolated sandbox အတွင်း (1) Relational FinOps spec (RDS Reserved Instances + `gp3`, Aurora Serverless v2 `MinCapacity=0` auto-pause for dev, Aurora I/O-Optimized for I/O-heavy prod), (2) DynamoDB Standard-IA + Free TTL (`0 WCU`) + ElastiCache Valkey read-offload + S3 Parquet/Athena archive spec, နှင့် (3) Non-prod ABAC `Env=dev` auto-stop guardrail, `DeletionProtection`, KMS-encrypted Parquet export နှင့် WORM Backup Vault Lock တို့ကို negative security tests များဖြင့် အဆင့်လိုက် တည်ဆောက်အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.14.1.1",
+        "titleMy": "Step 1: Build Relational FinOps Spec (RDS RI + gp3, Aurora Serverless v2 Auto-Pause & I/O-Optimized)",
+        "setup": "rm -rf /var/tmp/lt_aws_a14_build && mkdir -p /var/tmp/lt_aws_a14_build",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a14_build/relational-finops.json\n{\n  \"prodSteadyRds\": {\n    \"engine\": \"postgres\",\n    \"deployment\": \"Multi-AZ\",\n    \"purchaseOption\": \"RDS_RESERVED_INSTANCE_3YR\",\n    \"storageType\": \"gp3\",\n    \"onDemandMonthlyUsd\": 2400,\n    \"riDiscountPct\": 60,\n    \"replicationTransferCostUsd\": 0\n  },\n  \"prodIoHeavyAurora\": {\n    \"engine\": \"aurora-postgresql\",\n    \"ioShareOfBillPct\": 41,\n    \"storageConfiguration\": \"aurora-iopt1\",\n    \"ioChargePerMillionUsd\": 0.0\n  },\n  \"devAuroraCluster\": {\n    \"engine\": \"aurora-postgresql\",\n    \"mode\": \"serverless-v2\",\n    \"minACU\": 0,\n    \"maxACU\": 8,\n    \"secondsUntilAutoPause\": 300,\n    \"provisionedBaselineUsd\": 420,\n    \"serverlessActualUsd\": 68\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a14_build/relational-finops.json'))\nr = d['prodSteadyRds']\nassert r['purchaseOption'].startswith('RDS_RESERVED_INSTANCE')\nassert r['storageType'] == 'gp3' and r['replicationTransferCostUsd'] == 0\na = d['prodIoHeavyAurora']\nassert a['ioShareOfBillPct'] > 25 and a['storageConfiguration'] == 'aurora-iopt1' and a['ioChargePerMillionUsd'] == 0.0\ndev = d['devAuroraCluster']\nassert dev['mode'] == 'serverless-v2' and dev['minACU'] == 0 and dev['maxACU'] <= 16 and dev['secondsUntilAutoPause'] == 300\nbaseline = r['onDemandMonthlyUsd'] + dev['provisionedBaselineUsd']\noptimized = r['onDemandMonthlyUsd'] * (1 - r['riDiscountPct']/100) + dev['serverlessActualUsd']\npct_saved = (1 - optimized / baseline) * 100\nassert pct_saved >= 55.0\nprint(f'RELATIONAL_FINOPS_OK savings_pct={pct_saved:.1f}%')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "24/7 steady-state RDS တွင် Compute Savings Plan အစား မည်သည့် discount option သုံးရမည်နည်း။ I/O share 41% ရှိသော Aurora prod နှင့် idle Dev Aurora အတွက် မည်သည့် configuration များ ရွေးရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "RELATIONAL_FINOPS_OK",
+            "hintMy": "RDS RI + `gp3` + `$0` Multi-AZ replication, Aurora I/O-Optimized (`aurora-iopt1`, `$0` I/O), နှင့် Dev Aurora Serverless v2 (`minACU: 0`, `secondsUntilAutoPause: 300`) ဖြင့် `>=55%` savings ရှိရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:RELATIONAL_FINOPS_OK",
+          "failHintMy": "RDS RI + `gp3` + `$0` Multi-AZ replication, Aurora I/O-Optimized (`aurora-iopt1`, `$0` I/O), နှင့် Dev Aurora Serverless v2 (`minACU: 0`, `secondsUntilAutoPause: 300`) ဖြင့် `>=55%` savings ရှိရမည်။",
+          "passTraceMy": "Gate pass — RDS RI + gp3, Aurora I/O-Optimized (`$0` I/O), နှင့် Aurora Serverless v2 `MinCapacity=0` auto-pause (~63.5% compute savings) အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a14-relational-finops",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a14_build/relational-finops.json` ကို Step 4 end-to-end Database FinOps cross-verification အတွက် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a14_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.14.1.2",
+        "titleMy": "Step 2: Build NoSQL FinOps, ElastiCache Valkey Read-Offload & S3 Parquet/Athena Archive Spec",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a14_build/nosql-offload.json\n{\n  \"dynamodbArchiveTable\": {\n    \"name\": \"prod-order-history\",\n    \"storageGB\": 10000,\n    \"storageSharePct\": 74,\n    \"tableClass\": \"STANDARD_INFREQUENT_ACCESS\",\n    \"standardPricePerGB\": 0.25,\n    \"iaPricePerGB\": 0.10,\n    \"accessPattern\": \"Query_GSI\",\n    \"pitrConsumesWcu\": false\n  },\n  \"dynamodbSessionTable\": {\n    \"name\": \"prod-sessions\",\n    \"ttlEnabled\": true,\n    \"ttlAttribute\": \"expiresAt\",\n    \"ttlDeleteWcuCost\": 0\n  },\n  \"readOffloadCache\": {\n    \"service\": \"ElastiCache\",\n    \"engine\": \"valkey\",\n    \"multiAZ\": true,\n    \"tlsRequired\": true,\n    \"cacheHitRatePct\": 88\n  },\n  \"historicalAnalytics\": {\n    \"format\": \"PARQUET\",\n    \"compression\": \"SNAPPY\",\n    \"partitionedByDate\": true,\n    \"queryEngine\": \"Amazon_Athena\",\n    \"pricePerTBScannedUsd\": 5.0\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a14_build/nosql-offload.json'))\nt = d['dynamodbArchiveTable']\nassert t['storageSharePct'] > 50 and t['tableClass'] == 'STANDARD_INFREQUENT_ACCESS'\nassert t['accessPattern'].startswith('Query') and t['pitrConsumesWcu'] is False\nstorage_saved_pct = (1 - t['iaPricePerGB'] / t['standardPricePerGB']) * 100\nassert storage_saved_pct >= 60.0\ns = d['dynamodbSessionTable']\nassert s['ttlEnabled'] is True and s['ttlDeleteWcuCost'] == 0\nc = d['readOffloadCache']\nassert c['engine'] == 'valkey' and c['multiAZ'] and c['tlsRequired'] and c['cacheHitRatePct'] >= 80\na = d['historicalAnalytics']\nassert a['format'] == 'PARQUET' and a['partitionedByDate'] and a['queryEngine'] == 'Amazon_Athena'\nprint(f'NOSQL_OFFLOAD_FINOPS_OK ddb_storage_savings={storage_saved_pct:.0f}%')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Storage share `74%` ရှိသော DynamoDB archive table ကို `STANDARD_INFREQUENT_ACCESS` ပြောင်းခြင်းနှင့် `TTL` ဖွင့်ခြင်းဖြင့် storage နှင့် delete WCU မည်မျှ သက်သာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "NOSQL_OFFLOAD_FINOPS_OK",
+            "hintMy": "`STANDARD_INFREQUENT_ACCESS` (60% storage savings), `Query` (no `Scan`), `ttlEnabled: true` (`0 WCU`), `valkey` Multi-AZ TLS cache, နှင့် partitioned `PARQUET` + `Amazon_Athena` အားလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:NOSQL_OFFLOAD_FINOPS_OK",
+          "failHintMy": "`STANDARD_INFREQUENT_ACCESS` (60% storage savings), `Query` (no `Scan`), `ttlEnabled: true` (`0 WCU`), `valkey` Multi-AZ TLS cache, နှင့် partitioned `PARQUET` + `Amazon_Athena` အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — DynamoDB Standard-IA (60% storage savings), 0-WCU Free TTL, ElastiCache Valkey TLS read-offload, နှင့် S3 Parquet + Athena offload အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a14-nosql-offload",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "`/var/tmp/lt_aws_a14_build/nosql-offload.json` ကို `relational-finops.json` နှင့်အတူ build sandbox ထဲတွင် ဆက်လက်သိမ်းဆည်းထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a14_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.14.1.3",
+        "titleMy": "Step 3 (Security Hardening): Non-Prod ABAC Auto-Stop Guardrail, DeletionProtection, KMS S3 Export & Vault Lock",
+        "command": "cat <<'EOF' > /var/tmp/lt_aws_a14_build/db-security-guardrails.json\n{\n  \"prodRds\": {\n    \"id\": \"prod-orders-pg\",\n    \"tags\": {\"Env\": \"prod\", \"CostCenter\": \"core-saas\"},\n    \"publiclyAccessible\": false,\n    \"storageEncrypted\": true,\n    \"kmsKeyAlias\": \"alias/prod-rds-cmk\",\n    \"deletionProtection\": true,\n    \"backupRetentionDays\": 14,\n    \"skipFinalSnapshotAllowed\": false\n  },\n  \"s3ParquetExportBucket\": {\n    \"name\": \"prod-db-archive-lake\",\n    \"kmsEncrypted\": true,\n    \"blockPublicAccessAll4\": true,\n    \"tlsOnlyDenyPolicy\": true\n  },\n  \"backupVaultLock\": {\n    \"enabled\": true,\n    \"mode\": \"COMPLIANCE\",\n    \"minRetentionDays\": 365\n  },\n  \"nonProdAutoStopPolicy\": {\n    \"allowedAction\": \"rds:StopDBInstance\",\n    \"requiredDbTag\": {\"Env\": \"dev\"},\n    \"recheckBefore7DayAutoStart\": true\n  },\n  \"scpGuardrail\": {\n    \"denyUnencryptedRds\": true,\n    \"denyPublicRds\": true\n  }\n}\nEOF\npython3 - <<'PY'\nimport json\nd = json.load(open('/var/tmp/lt_aws_a14_build/db-security-guardrails.json'))\np = d['prodRds']\nassert p['publiclyAccessible'] is False and p['storageEncrypted'] is True\nassert p['deletionProtection'] is True and p['backupRetentionDays'] >= 7 and p['skipFinalSnapshotAllowed'] is False\nb = d['s3ParquetExportBucket']\nassert b['kmsEncrypted'] and b['blockPublicAccessAll4'] and b['tlsOnlyDenyPolicy']\nassert d['backupVaultLock']['enabled'] and d['backupVaultLock']['mode'] == 'COMPLIANCE'\n# Negative Security Test 1: Auto-stop scheduler tries to stop prod-orders-pg (Env=prod)\ndef eval_autostop(policy, db):\n    req_k, req_v = next(iter(policy['requiredDbTag'].items()))\n    return 'ALLOW_STOP' if db['tags'].get(req_k) == req_v else 'DENY_PROTECTED_ENV'\nassert eval_autostop(d['nonProdAutoStopPolicy'], p) == 'DENY_PROTECTED_ENV'\nassert eval_autostop(d['nonProdAutoStopPolicy'], {'tags': {'Env': 'dev'}}) == 'ALLOW_STOP'\n# Negative Security Test 2: DeleteDBInstance against protected prod RDS\ndef eval_delete(db):\n    return (400, 'InvalidDBInstanceState: DeletionProtection') if db['deletionProtection'] else (200, 'Deleting')\nassert eval_delete(p)[0] == 400\n# Negative Security Test 3: SCP blocks unencrypted or public CreateDBInstance\ndef eval_scp(scp, encrypted, public):\n    if (scp['denyUnencryptedRds'] and not encrypted) or (scp['denyPublicRds'] and public):\n        return 'EXPLICIT_DENY_SCP'\n    return 'ALLOW'\nassert eval_scp(d['scpGuardrail'], False, False) == 'EXPLICIT_DENY_SCP'\nassert eval_scp(d['scpGuardrail'], True, True) == 'EXPLICIT_DENY_SCP'\nassert eval_scp(d['scpGuardrail'], True, False) == 'ALLOW'\nprint('DB_FINOPS_SECURITY_HARDENED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "ABAC `Env=dev` auto-stop policy သည် `prod-orders-pg` (`Env=prod`) ကို ပိတ်ရန် ကြိုးစားလျှင်၊ `DeletionProtection=true` DB ကို ဖျက်ရန် ကြိုးစားလျှင်၊ နှင့် `StorageEncrypted=false` DB ဖန်တီးရန် ကြိုးစားလျှင် မည်သည့် negative test ရလဒ်များ ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "DB_FINOPS_SECURITY_HARDENED_OK",
+            "hintMy": "Private + KMS-encrypted prod RDS (`DeletionProtection=true`, `backupRetentionDays>=7`), KMS/private/TLS S3 export bucket, WORM Compliance Vault Lock, နှင့် negative security tests ၃ ခုလုံး pass ဖြစ်ရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:DB_FINOPS_SECURITY_HARDENED_OK",
+          "failHintMy": "Private + KMS-encrypted prod RDS (`DeletionProtection=true`, `backupRetentionDays>=7`), KMS/private/TLS S3 export bucket, WORM Compliance Vault Lock, နှင့် negative security tests ၃ ခုလုံး pass ဖြစ်ရမည်။",
+          "passTraceMy": "Gate pass — ABAC `Env=dev` auto-stop isolation, `DeletionProtection` 400 block, SCP unencrypted/public DB Explicit Deny, နှင့် KMS S3 Parquet export guardrails အတည်ပြုပြီး။"
+        },
+        "traceId": "trace.aws.a14-security-guardrails",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Database FinOps နှင့် Security artifacts ၃ ခုလုံး (`relational-finops.json`, `nosql-offload.json`, `db-security-guardrails.json`) ကို Step 4 cross-verification နှင့် teardown အတွက် အသင့်ပြင်ထားသည်။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a14_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database FinOps Validator)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.14.1.4",
+        "titleMy": "Step 4: Cross-Artifact Database FinOps Audit & Clean Sandbox Teardown",
+        "command": "python3 - <<'PY'\nimport json, os\nbase = '/var/tmp/lt_aws_a14_build'\nfor fname in ('relational-finops.json', 'nosql-offload.json', 'db-security-guardrails.json'):\n    assert os.path.isfile(os.path.join(base, fname)), f'Missing {fname}'\nrel = json.load(open(os.path.join(base, 'relational-finops.json')))\nnosql = json.load(open(os.path.join(base, 'nosql-offload.json')))\nsec = json.load(open(os.path.join(base, 'db-security-guardrails.json')))\nassert rel['devAuroraCluster']['minACU'] == 0 and rel['prodIoHeavyAurora']['storageConfiguration'] == 'aurora-iopt1'\nassert nosql['dynamodbArchiveTable']['tableClass'] == 'STANDARD_INFREQUENT_ACCESS' and nosql['dynamodbSessionTable']['ttlEnabled']\nassert sec['prodRds']['deletionProtection'] and sec['backupVaultLock']['mode'] == 'COMPLIANCE'\nprint('A14_DB_FINOPS_BUILD_VERIFIED_OK')\nPY\nrm -rf /var/tmp/lt_aws_a14_build && test ! -d /var/tmp/lt_aws_a14_build && echo 'SANDBOX_CLEAN_OK'",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Build artifacts ၃ ခုလုံးကို cross-check လုပ်ပြီး `/var/tmp/lt_aws_a14_build` sandbox ကို teardown လုပ်ပါက မည်သည့် confirmation tokens ထွက်လာမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "A14_DB_FINOPS_BUILD_VERIFIED_OK",
+            "hintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး ရှိနေပြီး invariants ကိုက်ညီကာ teardown ပြီးနောက် sandbox directory မကျန်ရပါ။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:A14_DB_FINOPS_BUILD_VERIFIED_OK",
+          "failHintMy": "Step 1–3 မှ JSON artifacts ၃ ခုလုံး ရှိနေပြီး invariants ကိုက်ညီကာ teardown ပြီးနောက် sandbox directory မကျန်ရပါ။",
+          "passTraceMy": "Gate pass — A.14 Database FinOps + Security Guardrail build pipeline cross-verification နှင့် clean teardown အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a14-build-verify",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "stateCarryOverMy": "Sandbox `/var/tmp/lt_aws_a14_build` ကို သန့်ရှင်းစွာ teardown လုပ်ပြီးဖြစ်၍ host filesystem တွင် temp files မကျန်တော့ပါ။",
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a14_build"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database FinOps Validator)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.14.2",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1401: Runaway Database Compute & DynamoDB Bill Explosion",
+    "scenarioMy": "Incident Ticket **INC-1401 (P1 Database FinOps Anomaly — Spend +115% QoQ):** `/var/tmp/lt_aws_a14_inc1/db-cost-audit.json` တွင် အမှား ၂ ပိုင်း ဖြစ်ပွားနေသည်—(Step 1 / Relational Compute & I/O Faults) 24/7 prod RDS PostgreSQL သည် `COMPUTE_SAVINGS_PLAN` (RDS ကို မအကျုံးဝင်!) + legacy `gp2` သုံးထားသည်၊ I/O share `42%` ရှိသော prod Aurora cluster သည် `aurora-standard` တွင်ပင် ကျန်နေသည်၊ Dev Aurora cluster သည် EOL `serverless-v1` / 24/7 provisioned ဖြစ်နေပြီး Trusted Advisor တွင် `connectionsLast7Days: 0` ပြနေသော idle dev RDS ကို auto-stop scheduler မချိတ်ထားပါ။ (Step 2 / DynamoDB & Caching Faults) Storage share `78%` ရှိသော 12 TB history table သည် `STANDARD` class တွင် ရှိနေသည်၊ expired sessions များကို nightly Lambda `DeleteItem` ဖြင့် ဖျက်၍ WCUs ကုန်နေသည်၊ reporting job က `Scan` + `FilterExpression` သုံးနေပြီး၊ repetitive hot catalog reads များကို ElastiCache Valkey မခံဘဲ primary RDS ကို တိုက်ရိုက် scale-up လုပ်ထားသည်။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.14.2.1",
+        "titleMy": "Step 1: Remediate RDS Discount/gp3, Aurora I/O-Optimized, Serverless v2 Auto-Pause & Idle Dev Scheduler",
+        "setup": "rm -rf /var/tmp/lt_aws_a14_inc1 && mkdir -p /var/tmp/lt_aws_a14_inc1 && cat <<'EOF' > /var/tmp/lt_aws_a14_inc1/db-cost-audit.json\n{\n  \"relational\": {\n    \"prodRdsPurchaseOption\": \"COMPUTE_SAVINGS_PLAN\",\n    \"prodRdsStorageType\": \"gp2\",\n    \"prodAuroraIoSharePct\": 42,\n    \"prodAuroraStorageConfig\": \"aurora-standard\",\n    \"devAuroraMode\": \"serverless-v1\",\n    \"devAuroraMinACU\": 2,\n    \"idleDevRdsAutoStopEnabled\": false\n  },\n  \"nosqlAndCache\": {\n    \"historyTableStorageSharePct\": 78,\n    \"historyTableClass\": \"STANDARD\",\n    \"sessionCleanupMethod\": \"LAMBDA_BATCH_DELETE_ITEM\",\n    \"reportQueryOperation\": \"SCAN_WITH_FILTER\",\n    \"hotReadOffloadEngine\": \"NONE_RDS_SCALE_UP\"\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a14_inc1/db-cost-audit.json'\nd = json.load(open(p))\nd['relational'].update({\n    'prodRdsPurchaseOption': 'RDS_RESERVED_INSTANCE',\n    'prodRdsStorageType': 'gp3',\n    'prodAuroraStorageConfig': 'aurora-iopt1',\n    'devAuroraMode': 'serverless-v2',\n    'devAuroraMinACU': 0,\n    'idleDevRdsAutoStopEnabled': True\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nr = json.load(open('/var/tmp/lt_aws_a14_inc1/db-cost-audit.json'))['relational']\nassert r['prodRdsPurchaseOption'] == 'RDS_RESERVED_INSTANCE'\nassert r['prodRdsStorageType'] == 'gp3'\nassert r['prodAuroraStorageConfig'] == 'aurora-iopt1'\nassert r['devAuroraMode'] == 'serverless-v2' and r['devAuroraMinACU'] == 0\nassert r['idleDevRdsAutoStopEnabled'] is True\nprint('INC1401_RELATIONAL_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Compute Savings Plan သည် RDS ကို ဘာကြောင့် discount မပေးသနည်း။ I/O share 42% ရှိသော Aurora cluster နှင့် retired `serverless-v1` dev cluster ကို မည်သို့ ပြောင်းလဲရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1401_RELATIONAL_FIXED_OK",
+            "hintMy": "`RDS_RESERVED_INSTANCE`, `gp3`, `aurora-iopt1`, `serverless-v2` with `minACU: 0`, နှင့် `idleDevRdsAutoStopEnabled: true` အားလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1401_RELATIONAL_FIXED_OK",
+          "failHintMy": "`RDS_RESERVED_INSTANCE`, `gp3`, `aurora-iopt1`, `serverless-v2` with `minACU: 0`, နှင့် `idleDevRdsAutoStopEnabled: true` အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1401 Step 1 RDS RI/gp3, Aurora I/O-Optimized, Serverless v2 auto-pause, နှင့် idle Dev RDS auto-stop ပြင်ဆင်ပြီး။"
+        },
+        "traceId": "trace.aws.a14-inc1401-relational",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a14_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Incident Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.14.2.2",
+        "titleMy": "Step 2: Remediate DynamoDB Standard-IA, Free TTL, Scan→Query & ElastiCache Valkey Read-Offload",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a14_inc1/db-cost-audit.json'\nd = json.load(open(p))\nd['nosqlAndCache'].update({\n    'historyTableClass': 'STANDARD_INFREQUENT_ACCESS',\n    'sessionCleanupMethod': 'DYNAMODB_TTL',\n    'reportQueryOperation': 'QUERY_GSI',\n    'hotReadOffloadEngine': 'ELASTICACHE_VALKEY'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nn = json.load(open('/var/tmp/lt_aws_a14_inc1/db-cost-audit.json'))['nosqlAndCache']\nassert n['historyTableClass'] == 'STANDARD_INFREQUENT_ACCESS'\nassert n['sessionCleanupMethod'] == 'DYNAMODB_TTL'\nassert n['reportQueryOperation'] == 'QUERY_GSI'\nassert n['hotReadOffloadEngine'] == 'ELASTICACHE_VALKEY'\nprint('INC1401_NOSQL_CACHE_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "DynamoDB `DeleteItem` batch script နှင့် `Scan + FilterExpression` တို့က RCU/WCU bill ကို ဘာကြောင့် ဖောင်းပွစေသနည်း။ Primary RDS scale-up အစား မည်သည့် cache engine ခံသင့်သနည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1401_NOSQL_CACHE_FIXED_OK",
+            "hintMy": "`STANDARD_INFREQUENT_ACCESS`, `DYNAMODB_TTL`, `QUERY_GSI`, နှင့် `ELASTICACHE_VALKEY` ၄ ခုလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1401_NOSQL_CACHE_FIXED_OK",
+          "failHintMy": "`STANDARD_INFREQUENT_ACCESS`, `DYNAMODB_TTL`, `QUERY_GSI`, နှင့် `ELASTICACHE_VALKEY` ၄ ခုလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1401 Step 2 DynamoDB Standard-IA, 0-WCU Free TTL, GSI Query, နှင့် ElastiCache Valkey read-offload ပြင်ဆင်ပြီး။"
+        },
+        "traceId": "trace.aws.a14-inc1401-nosql",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a14_inc1"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  },
+  {
+    "id": "LA.14.3",
+    "kind": "problem-solving",
+    "titleMy": "Part 2 — Incident INC-1402: Unencrypted Snapshot/Auto-Stop Security Breach Risk & Cross-AZ/NAT Data Transfer Bleed",
+    "scenarioMy": "Incident Ticket **INC-1402 (P1 Security & Data Transfer Incident):** `/var/tmp/lt_aws_a14_inc2/transfer-backup-audit.json` တွင် အမှား ၂ ပိုင်း တွေ့ရှိထားသည်—(Step 1 / Security & Backup Compliance Faults) Stale dev DB သည် `publiclyAccessible: true`, `storageEncrypted: false` ဖြစ်နေသည်၊ prod RDS တွင် `backupRetentionDays: 0` (PITR ပိတ်နေ!) နှင့် `deletionProtection: false` ဖြစ်နေသည်၊ S3 Parquet export bucket သည် unencrypted/public ဖြစ်နေပြီး auto-stop scheduler ၏ `targetEnvTag` သည် `\"*\"` (prod ကိုပါ ပိတ်ပစ်နိုင်!) ဖြစ်နေသည်။ (Step 2 / Data Transfer & Retention FinOps Faults) Self-managed EC2 SQL Server across AZs က `$0.01/GB` each way replication + 2x license ပေးနေသည်၊ private EC2 → DynamoDB traffic က `NAT_GATEWAY` (`$0.045/GB`) ဖြတ်နေသည်၊ zombie manual snapshots 65 ခု မစီမံဘဲ ကျန်နေပြီး historical reporting ကို 24/7 provisioned Redshift ပေါ် တင်ထားသည်။ Step 1 နှင့် Step 2 ကို ပြင်ဆင်ပြီး read-only `verifyCommand` များဖြင့် အတည်ပြုပါ။",
+    "sectionRefs": [
+      "A.14"
+    ],
+    "tier": "A",
+    "requires": [],
+    "simulatedFallback": true,
+    "steps": [
+      {
+        "id": "LA.14.3.1",
+        "titleMy": "Step 1 (Security & Compliance): Harden Dev/Prod RDS Encryption, PITR, DeletionProtection, S3 Export & ABAC Scheduler",
+        "setup": "rm -rf /var/tmp/lt_aws_a14_inc2 && mkdir -p /var/tmp/lt_aws_a14_inc2 && cat <<'EOF' > /var/tmp/lt_aws_a14_inc2/transfer-backup-audit.json\n{\n  \"securityAndBackup\": {\n    \"devDbPubliclyAccessible\": true,\n    \"devDbStorageEncrypted\": false,\n    \"prodBackupRetentionDays\": 0,\n    \"prodDeletionProtection\": false,\n    \"s3ExportKmsEncrypted\": false,\n    \"s3ExportBlockPublicAccess\": false,\n    \"autoStopTargetEnvTag\": \"*\"\n  },\n  \"transferAndRetention\": {\n    \"multiAzDbArchitecture\": \"SELF_MANAGED_EC2_SQL_CROSS_AZ\",\n    \"privateSubnetToDynamoDbPath\": \"NAT_GATEWAY\",\n    \"zombieManualSnapshotsPolicy\": \"UNMANAGED_FOREVER\",\n    \"coldHistoricalReportingEngine\": \"REDUNDANT_24X7_REDSHIFT\"\n  }\n}\nEOF",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a14_inc2/transfer-backup-audit.json'\nd = json.load(open(p))\nd['securityAndBackup'].update({\n    'devDbPubliclyAccessible': False,\n    'devDbStorageEncrypted': True,\n    'prodBackupRetentionDays': 14,\n    'prodDeletionProtection': True,\n    's3ExportKmsEncrypted': True,\n    's3ExportBlockPublicAccess': True,\n    'autoStopTargetEnvTag': 'dev'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\ns = json.load(open('/var/tmp/lt_aws_a14_inc2/transfer-backup-audit.json'))['securityAndBackup']\nassert s['devDbPubliclyAccessible'] is False and s['devDbStorageEncrypted'] is True\nassert 7 <= s['prodBackupRetentionDays'] <= 35 and s['prodDeletionProtection'] is True\nassert s['s3ExportKmsEncrypted'] is True and s['s3ExportBlockPublicAccess'] is True\nassert s['autoStopTargetEnvTag'] == 'dev'\nprint('INC1402_SECURITY_BACKUP_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Production RDS တွင် `backupRetentionDays: 0` ထားမိပါက မည်သည့် recovery စွမ်းရည် ပျောက်ဆုံးသွားမည်နည်း။ Auto-stop scheduler တွင် `targetEnvTag` ကို `*` အစား မည်သို့ ကန့်သတ်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1402_SECURITY_BACKUP_FIXED_OK",
+            "hintMy": "Private + encrypted Dev DB, prod `backupRetentionDays` 7–35 + `DeletionProtection: true`, KMS + Block Public Access S3 export bucket, နှင့် `autoStopTargetEnvTag: dev` အားလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1402_SECURITY_BACKUP_FIXED_OK",
+          "failHintMy": "Private + encrypted Dev DB, prod `backupRetentionDays` 7–35 + `DeletionProtection: true`, KMS + Block Public Access S3 export bucket, နှင့် `autoStopTargetEnvTag: dev` အားလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1402 Step 1 Dev/Prod DB encryption, PITR retention, DeletionProtection, KMS S3 export, နှင့် ABAC `Env=dev` auto-stop guardrail ပြင်ဆင်ပြီး။"
+        },
+        "traceId": "trace.aws.a14-inc1402-security",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a14_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Incident Verifier)",
+        "beyondBook": false
+      },
+      {
+        "id": "LA.14.3.2",
+        "titleMy": "Step 2: Eliminate Cross-AZ Replication/NAT Gateway Bleed, Zombie Snapshots & 24/7 Archive DW",
+        "command": "python3 - <<'PY'\nimport json\np = '/var/tmp/lt_aws_a14_inc2/transfer-backup-audit.json'\nd = json.load(open(p))\nd['transferAndRetention'].update({\n    'multiAzDbArchitecture': 'RDS_POSTGRES_MULTI_AZ_VIA_SCT_DMS',\n    'privateSubnetToDynamoDbPath': 'DYNAMODB_GATEWAY_ENDPOINT',\n    'zombieManualSnapshotsPolicy': 'AWS_BACKUP_TAG_LIFECYCLE',\n    'coldHistoricalReportingEngine': 'S3_PARQUET_ATHENA'\n})\njson.dump(d, open(p, 'w'), indent=2)\nPY",
+        "verifyCommand": "python3 - <<'PY'\nimport json\nt = json.load(open('/var/tmp/lt_aws_a14_inc2/transfer-backup-audit.json'))['transferAndRetention']\nassert t['multiAzDbArchitecture'] == 'RDS_POSTGRES_MULTI_AZ_VIA_SCT_DMS'\nassert t['privateSubnetToDynamoDbPath'] == 'DYNAMODB_GATEWAY_ENDPOINT'\nassert t['zombieManualSnapshotsPolicy'] == 'AWS_BACKUP_TAG_LIFECYCLE'\nassert t['coldHistoricalReportingEngine'] == 'S3_PARQUET_ATHENA'\nprint('INC1402_TRANSFER_RETENTION_FIXED_OK')\nPY",
+        "runAs": "user",
+        "risk": "safe",
+        "needsNetwork": false,
+        "predictPromptMy": "Self-managed EC2 SQL across AZs နှင့် Managed RDS Multi-AZ အကြား replication data transfer ကြေး မည်သို့ ကွာခြားသနည်း။ Private subnet → DynamoDB NAT Gateway ကြေးကို `$0` ဖြစ်အောင် ဘာထည့်ရမည်နည်း။",
+        "expect": [
+          {
+            "kind": "contains",
+            "value": "INC1402_TRANSFER_RETENTION_FIXED_OK",
+            "hintMy": "`RDS_POSTGRES_MULTI_AZ_VIA_SCT_DMS`, `DYNAMODB_GATEWAY_ENDPOINT`, `AWS_BACKUP_TAG_LIFECYCLE`, နှင့် `S3_PARQUET_ATHENA` ၄ ခုလုံး ကိုက်ညီရမည်။"
+          }
+        ],
+        "gate": {
+          "validator": "contains:INC1402_TRANSFER_RETENTION_FIXED_OK",
+          "failHintMy": "`RDS_POSTGRES_MULTI_AZ_VIA_SCT_DMS`, `DYNAMODB_GATEWAY_ENDPOINT`, `AWS_BACKUP_TAG_LIFECYCLE`, နှင့် `S3_PARQUET_ATHENA` ၄ ခုလုံး ကိုက်ညီရမည်။",
+          "passTraceMy": "Gate pass — INC-1402 Step 2 Managed RDS Multi-AZ (`$0` replication) via SCT+DMS, Free DynamoDB Gateway Endpoint, AWS Backup lifecycle, နှင့် S3 Parquet + Athena offload အောင်မြင်ပြီး။"
+        },
+        "traceId": "trace.aws.a14-inc1402-transfer",
+        "animation": {
+          "scene": "AwsVpcIam2D",
+          "phases": [
+            "shell-parse",
+            "state-diff",
+            "evidence"
+          ]
+        },
+        "cleanup": [
+          "rm -rf /var/tmp/lt_aws_a14_inc2"
+        ],
+        "capturedOn": "Simulated / Offline Local Sandbox (Python 3 AWS Database Incident Verifier)",
+        "beyondBook": false
+      }
+    ]
+  }
+]

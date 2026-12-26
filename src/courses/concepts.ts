@@ -2082,6 +2082,27 @@ export const COURSE_CONCEPT_REGISTRY: readonly CourseConcept[] = [
     titleEn: "Multi-VPC Connectivity: VPC Peering, Segmented Transit Gateway & PrivateLink Endpoints",
     summaryMy: "Multi-VPC ချိတ်ဆက်မှု — VPC Peering, Segmented Transit Gateway နှင့် PrivateLink Endpoints။",
   },
+  {
+    id: "aws.db.finops-serverless-io",
+    courseId: "aws",
+    moduleCode: "A.14",
+    titleEn: "Database Compute FinOps: RDS RIs, Aurora Serverless v2 & I/O-Optimized",
+    summaryMy: "RDS Reserved Instances, Aurora Serverless v2 (ACU/Auto-Pause), Aurora I/O-Optimized နှင့် License Optimization (DMS/SCT)။",
+  },
+  {
+    id: "aws.db.dynamodb-finops-ttl",
+    courseId: "aws",
+    moduleCode: "A.14",
+    titleEn: "DynamoDB Cost Optimization: Capacity Modes, Standard-IA, TTL & Query vs Scan",
+    summaryMy: "DynamoDB On-Demand vs Provisioned + Auto Scaling, Standard-IA Table Class (60% Storage Savings), Free TTL နှင့် Query vs Scan။",
+  },
+  {
+    id: "aws.db.transfer-retention-finops",
+    courseId: "aws",
+    moduleCode: "A.14",
+    titleEn: "Database Data Transfer Pricing, Backup Retention, S3 Parquet/Athena & Non-Prod Auto-Stop",
+    summaryMy: "Database Cross-AZ/Cross-Region Transfer Pricing, Backup Retention/PITR, S3 Parquet + Athena Offloading နှင့် Non-Prod DB Auto-Stop။",
+  },
 
   // ── 06. IaC (Terraform) ──
   {

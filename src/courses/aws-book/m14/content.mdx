@@ -1,0 +1,261 @@
+### 14.1 Relational Database FinOps: RDS Pricing, Reserved Instances, Aurora Serverless v2 & I/O-Optimized (SAA-C03 Ch 14) <SectionRef section="A.14" />
+
+Production AWS bill ကို ခွဲခြမ်းကြည့်လျှင် Compute ပြီးနောက် ဒုတိယအကြီးဆုံး—တစ်ခါတစ်ရံ ပထမအကြီးဆုံး—ကုန်ကျစရိတ်မှာ **Database Tier** ဖြစ်သည်။ နေ့စဉ်ဘဝ ဥပမာဖြင့် ကြည့်လျှင် ဧည့်သည် ၁၀ ယောက်သာ လာသော ညနေခင်းများအတွက် လူ ၅၀၀ ဆံ့ ခန်းမကြီးကို ၂၄ နာရီလုံး မီးဖွင့် အဲကွန်းဖွင့် ငှားထားသကဲ့သို့ over-provisioned RDS/Aurora clusters များနှင့် မပိတ်မိသော Dev/Stage database များက လစဉ်ဘတ်ဂျက်ကို တိတ်တဆိတ် စုပ်ယူနေတတ်သည်။ Database FinOps ၏ ရည်မှန်းချက်မှာ durability နှင့် latency SLA ကို မထိခိုက်စေဘဲ **Engine Licensing, Compute Sizing, Storage/I/O Billing, Caching Offload, Data Transfer, နှင့် Backup Retention** ၆ နေရာလုံးကို တိကျစွာ ချိန်ညှိခြင်းဖြစ်သည်။
+
+#### RDS & Aurora Cost Drivers နှင့် Deployment Trade-Offs
+
+Amazon RDS သည် EC2-backed managed SQL service ဖြစ်ပြီး **Instance Class (vCPU/RAM/Network) + Database Engine License + EBS Storage & Provisioned IOPS + Multi-AZ Standby + Backup Storage + Data Transfer** တို့ဖြင့် AWS Region အလိုက် ကောက်ခံသည်။
+
+| Database Option | Compute & Billing Model | Storage & I/O Billing | Licensing / Best Cost Fit |
+|---|---|---|---|
+| **RDS MySQL / PostgreSQL / MariaDB** | EC2 class (On-Demand or **1y/3y RDS RI** up to `69%` off) | `gp3` (baseline `3,000 IOPS` included at `≥400 GiB`, `~20%` cheaper than `gp2`) or `io2` | Open-source (`$0` license fee); best baseline for predictable relational OLTP |
+| **RDS Oracle / SQL Server** | EC2 class + **Commercial License** (License Included ~`2x` cost, or BYOL where eligible) | `gp3` / `io2` | Highest cost; migrate to Aurora/RDS PostgreSQL via DMS+SCT when possible |
+| **Amazon Aurora (Standard)** | Provisioned EC2 (RI eligible) or **Serverless v2 (ACU)** | Auto-scaling cluster volume (`10 GiB`–`128 TiB`, 6 copies / 3 AZs) + per-million I/O fee | Balanced read/write apps where I/O is `&lt;25%` of total Aurora spend |
+| **Amazon Aurora I/O-Optimized** | ~`30%` higher compute & higher storage base rate | **`$0` per-I/O request charges** | I/O-intensive workloads where I/O exceeds **`25%`** of Aurora spend (up to `40%` savings) |
+| **Amazon Aurora Serverless v2** | Per-second **ACUs** (`0.5 ACU` increments; `MinCapacity=0` auto-pause) | Same 6-copy/3-AZ shared volume (Standard or I/O-Optimized) | Spiky, unpredictable, multi-tenant SaaS, and idle Dev/Stage clusters |
+| **Amazon Redshift (RA3 / Serverless)** | RA3 nodes (decoupled managed storage) or Redshift Serverless (**RPU-hours**) | Redshift Managed Storage (S3-backed) | Petabyte OLAP; use Serverless for intermittent BI, RA3 + RI for 24/7 DW |
+
+#### Modern 2026 & SAA-C03 Book Corrections (အရေးကြီးသော စာအုပ်အမှားပြင်ဆင်ချက်များ)
+
+SAA-C03 စာအုပ် Chapter 14 တွင် ခေတ်ဟောင်းအချက်အလက်နှင့် terminology ရောထွေးမှု ၄ ခု ပါဝင်နေသဖြင့် production နှင့် စာမေးပွဲအတွက် အတိအကျ ပြင်ဆင်မှတ်သားထားရမည်—
+
+1. **Compute Savings Plans သည် RDS ကို မအကျုံးဝင်ပါ (RDS RIs vs Database Savings Plans):** စာအုပ်က RDS တွင် "Reserved Instance or Savings Plan" ဟု ရောရေးထားသော်လည်း AWS **Compute Savings Plans** သည် EC2, Fargate နှင့် Lambda အတွက်သာဖြစ်ပြီး **RDS ကို လုံးဝ discount မပေးပါ**။ 24/7 steady-state RDS နှင့် Provisioned Aurora အတွက် **RDS Reserved Instances (1-year သို့ 3-year, All/Partial/No Upfront)** သည် အဓိက SAA-C03 နှင့် production baseline ဖြစ်သည် (modern AWS တွင် flexible workloads အတွက် သီးသန့် **Database Savings Plans** ရှိသော်လည်း Compute Savings Plan နှင့် မရောပါနှင့်)။ **EC2 Spot Instances** ကို RDS တွင် မည်သည့်အခါမျှ သုံးမရပါ။
+2. **Aurora Serverless v1 Retired → Aurora Serverless v2 (`ACU` vs `RCU/WCU`):** Aurora Serverless v1 သည် End-of-Life (EOL) ဖြစ်သွားပြီဖြစ်၍ production အသစ်တိုင်းတွင် **Aurora Serverless v2** ကိုသာ သုံးရမည်။ စာအုပ်တွင် v1 အကြောင်း ရေးစဉ် DynamoDB ၏ RCU/WCU နှင့် ELB ၏ LCU ကို မှားယွင်းရောနှောထားသည်—Aurora Serverless v2 သည် <TermTooltip term="Aurora Capacity Unit (ACU)" meaningMy="Amazon Aurora Serverless v2 ၏ compute နှင့် memory တိုင်းတာမှုယူနစ်—1 ACU သည် ခန့်မှန်းခြေ 2 GiB RAM နှင့် သက်ဆိုင်ရာ vCPU/network ဖြစ်ပြီး 0.5 ACU အဆင့်လိုက် millisecond အတွင်း scale လုပ်နိုင်သည်" sectionRef="A.14" /> ဖြင့်သာ တိုင်းတာပြီး Multi-AZ, Read Replicas (15 လုံးအထိ) နှင့် Global Database အားလုံးကို ထောက်ပံ့သည်။ ထို့အပြင် 2024 နှောင်းပိုင်းမှစ၍ Aurora Serverless v2 တွင် **`MinCapacity=0` auto-pause** ရရှိနေပြီဖြစ်၍ Dev/Stage cluster များ idle ဖြစ်နေချိန် compute ကြေး **`$0`** အထိ လျှော့ချနိုင်သည်။
+3. **<TermTooltip term="Aurora I/O-Optimized" meaningMy="I/O request များပြားသော Amazon Aurora clusters များတွင် per-million I/O charges ကို သုည ($0) ဖြစ်စေပြီး compute/storage base rate တစ်ခုတည်းဖြင့် ကုန်ကျစရိတ် ကြိုတင်ခန့်မှန်းနိုင်စေသော storage configuration" sectionRef="A.14" /> Threshold (`25%` Rule):** Aurora Standard တွင် write/read I/O requests များကို သန်းအလိုက် သီးခြားကောက်ခံသည်။ CloudWatch/Cost Explorer တွင် I/O charges သည် စုစုပေါင်း Aurora spend ၏ **`25%` ကျော်** နေပါက **Aurora I/O-Optimized** (`--storage-type aurora-iopt1`) သို့ ပြောင်းခြင်းဖြင့် latency ပိုငြိမ်ပြီး bill ကို `40%` အထိ လျှော့ချနိုင်သည်။
+4. **PostgreSQL Read Replicas Promotion နှင့် Single-AZ Trade-Off:** စာအုပ်တွင် "PostgreSQL read replica cannot be made writable" ဟု မှားရေးထားသည်—အမှန်မှာ RDS PostgreSQL Read Replica သည် replica အဖြစ် ရှိနေစဉ်သာ read-only ဖြစ်ပြီး `promote-read-replica` ဖြင့် **standalone writable DB instance အဖြစ် promote လုပ်နိုင်သည်**။ ထို့အပြင် RTO `4–6 hours` ခံနိုင်သော non-critical internal app သို့မဟုတ် dev workload အတွက် Multi-AZ standby (`2x` compute) အစား **Single-AZ + automated S3 snapshots** ကို ရွေးချယ်ခြင်းသည် တရားဝင် cost/availability trade-off ဖြစ်သည်။
+
+#### Inline Command 1: Aurora Serverless v2 Auto-Pause (`MinCapacity=0`) နှင့် Scaling Cap ချိန်ညှိခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Daily DevOps / FinOps Optimization** တွင် Dev/Stage သို့မဟုတ် traffic ပြတ်တောင်းပြတ်တောင်းရှိသော Aurora Serverless v2 cluster များ ညဘက်/အားလပ်ရက်တွင် compute ကြေး မဖြတ်စေရန်နှင့် traffic spike ကြောင့် runaway bill မဖြစ်အောင် max ACU cap သတ်မှတ်ရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `--db-cluster-identifier dev-orders-aurora`: ပြင်ဆင်မည့် Aurora cluster အမည်။
+  - `--serverless-v2-scaling-configuration MinCapacity=0,MaxCapacity=8,SecondsUntilAutoPause=300`: `300s` (5 မိနစ်) connection မရှိပါက `0 ACU` သို့ pause လုပ်မည် (compute `$0`)၊ load တက်လျှင် `8 ACU` (`~16 GiB RAM`) ထက် မကျော်အောင် ceiling ထားမည် (prod latency-sensitive clusters တွင်မူ cold-resume မဖြစ်စေရန် `MinCapacity=0.5` သို့ `1` ထားပါ)။
+  - `--apply-immediately`: Maintenance window မစောင့်ဘဲ ချက်ချင်း သက်ရောက်စေသည်။
+
+```bash
+aws rds modify-db-cluster \
+  --db-cluster-identifier dev-orders-aurora \
+  --serverless-v2-scaling-configuration MinCapacity=0,MaxCapacity=8,SecondsUntilAutoPause=300 \
+  --apply-immediately
+```
+
+- **Before → After / Expected Output:** ယခင် 24/7 provisioned `db.r6i.large` (`~$210/mo`) သို့မဟုတ် `MinCapacity=2` running cluster မှ JSON response တွင် `"ServerlessV2ScalingConfiguration": { "MinCapacity": 0.0, "MaxCapacity": 8.0, "SecondsUntilAutoPause": 300 }` ပြန်လာပြီး ရုံးချိန်ပြင်ပ compute ကြေး သုညသို့ ကျဆင်းသွားမည်။
+
+---
+
+### 14.2 NoSQL FinOps: DynamoDB Capacity Modes, Standard-IA, Free TTL & Query vs Scan
+
+NoSQL databases များသည် horizontal scaling နှင့် flexible schema ကြောင့် ခေတ်မီ cloud apps များ၏ ကျောရိုးဖြစ်သော်လည်း capacity mode နှင့် access pattern မှားရွေးမိလျှင် relational database ထက်ပင် ကုန်ကျစရိတ် ပိုကြီးသွားနိုင်သည်။ နေ့စဉ်ဘဝ ဥပမာအားဖြင့် **DynamoDB On-Demand** သည် စီးသလောက်ရှင်းရသည့် meter taxi နှင့်တူပြီး **DynamoDB Provisioned + Auto Scaling + Reserved Capacity** သည် နေ့စဉ်အချိန်မှန်သွားသူအတွက် လစဉ် shuttle pass ဝယ်ထားခြင်းနှင့် တူသည်။
+
+#### Purpose-Built AWS NoSQL Cost Comparison (2026 Accuracy)
+
+| AWS NoSQL Service | Data Model & Use Case | Billing Dimensions | Key FinOps Optimization Lever |
+|---|---|---|---|
+| **Amazon DynamoDB** | Key-Value / Document (Web, Mobile, Gaming, IoT) | RRU/WRU (On-Demand) or RCU/WCU (Provisioned), Storage, Streams, Global Tables | Provisioned + Auto Scaling + Reserved Capacity; **Standard-IA** (`-60%` storage); **Free TTL**; `Query` over `Scan` |
+| **Amazon DocumentDB** | JSON Document (MongoDB-compatible) | EC2 cluster instances + Storage + I/O + Backup | Graviton (`db.r6g`), **DocumentDB I/O-Optimized**, Elastic Clusters for spiky workloads |
+| **Amazon Neptune** | Property Graph / RDF (Fraud, Recommendations) | EC2 instances or **Neptune Serverless** + Storage + I/O | **Neptune Serverless** for variable traversals; I/O-Optimized for heavy graph walks |
+| **Amazon Keyspaces** | Wide-Column (Apache Cassandra-compatible) | Serverless On-Demand or Provisioned RCU/WCU + Storage | Provisioned + Auto Scaling + Free TTL for IoT/fleet telemetry |
+| **Amazon Timestream** | Time-Series (IoT, DevOps telemetry) | Writes, Memory Store vs Magnetic Store, Queries | Aggressive **Memory → Magnetic Store** retention tiering (magnetic is vastly cheaper) |
+
+- **2026 Modernization Note (Amazon QLDB Retired):** စာအုပ် Chapter 14 တွင် ဖော်ပြထားသော **Amazon Quantum Ledger Database (QLDB)** ကို AWS က 2024–2025 တွင် deprecate/retire လုပ်ပြီးဖြစ်သည်။ ခေတ်မီ cryptographic audit ledger လိုအပ်ချက်များအတွက် **Amazon Aurora PostgreSQL** (append-only hash-chained ledger patterns) သို့မဟုတ် **Amazon Managed Blockchain** ကို ရွေးချယ်ပါ။
+
+#### DynamoDB Cost Mechanics: RCU/WCU, Standard-IA, Free TTL နှင့် Scan Trap
+
+1. **On-Demand vs Provisioned + Auto Scaling + Reserved Capacity:**
+   - **Capacity Math:** `1 RCU` = `4 KB` အထိ 1 strongly consistent read/sec (သို့ 2 eventually consistent reads/sec); `1 WCU` = `1 KB` အထိ 1 standard write/sec; ACID Transactional reads/writes သည် `2x` capacity ယူသည်။
+   - **Selection Rule:** Traffic pattern မသေချာသော app အသစ်များ၊ spiky workloads များအတွက် **On-Demand** ကို ရွေးပါ (AWS သည် 2024 နှောင်းပိုင်းတွင် On-Demand ဈေးကို `50%` လျှော့ချပေးခဲ့၍ ယခင်ထက် များစွာ ပိုတန်လာသည်)။ Traffic ပုံမှန်မြင့်မားပြီး ခန့်မှန်းနိုင်သော production tables များအတွက်မူ **Provisioned Mode + Auto Scaling** (target utilization `20%–90%`, default `70%`) နှင့် **1-year / 3-year Reserved Capacity** (up to `~77%` savings) သည် အသက်သာဆုံးဖြစ်သည်။
+2. **<TermTooltip term="DynamoDB Standard-IA" meaningMy="Storage ပမာဏကြီးမားပြီး ဖတ်/ရေး frequency နည်းသော DynamoDB tables များအတွက် storage ကုန်ကျစရိတ်ကို 60% လျှော့ချပေးသည့် table class ($0.10/GB-mo vs $0.25/GB-mo)" sectionRef="A.14" /> Table Class (60% Storage Savings):** Table တစ်ခု၏ လစဉ် bill တွင် **Storage cost သည် `50%` ကျော်** နေပါက (ဥပမာ historical e-commerce orders, audit logs, social posts archives) table class ကို `STANDARD` (`$0.25/GB-mo`) မှ **`STANDARD_INFREQUENT_ACCESS`** (`$0.10/GB-mo`, **`60%` cheaper**) သို့ downtime မရှိဘဲ ပြောင်းလဲနိုင်သည်။ Read/write request ကြေး `+25%` သာ တက်သဖြင့် storage-dominant tables တွင် စုစုပေါင်း bill သိသိသာသာ ကျဆင်းသည်။
+3. **<TermTooltip term="DynamoDB Time to Live (TTL)" meaningMy="Item တစ်ခုချင်းစီရှိ Unix epoch timestamp attribute သက်တမ်းကုန်ဆုံးချိန်တွင် DynamoDB က အလိုအလျောက် ဖျက်ပေးပြီး Write Capacity Units (WCU) လုံးဝမကုန်သော အခမဲ့ data expiration feature" sectionRef="A.14" /> (Zero-WCU Free Expiration):** Session tokens, OTPs, နှင့် 90-day logs များကို nightly Lambda script ဖြင့် `DeleteItem` လိုက်ဖျက်လျှင် WCUs သန်းချီ ကုန်ကျသည်။ **TTL** ကို ဖွင့်ထားပါက DynamoDB background process က expired items များကို **0 WCUs (100% အခမဲ့)** ဖြင့် ဖျက်ပေးပြီး storage bill ကို အလိုအလျောက် ထိန်းပေးသည်။
+4. **Book Correction — DynamoDB Backups & PITR Consume Zero RCUs/WCUs:** စာအုပ်တွင် "Automatic DynamoDB backups use additional write capacity units" ဟု မှားယွင်းဖော်ပြထားသည်။ အမှန်မှာ **DynamoDB Point-in-Time Recovery (PITR) နှင့် On-Demand Backups နှစ်မျိုးလုံးသည် table ၏ RCUs/WCUs ကို လုံးဝ မသုံးစွဲပါ (`0` capacity impact)**—backup storage per GB-month ဖြင့်သာ ကောက်ခံသည်။
+5. **Query vs Scan Cost Trap:** `Query` သည် Partition Key (နှင့် optional Sort Key / GSI) ကို တိုက်ရိုက်သွားဖတ်၍ ပြန်ပေးသော items အတွက်သာ RCUs ကျသင့်သည်။ ဆန့်ကျင်ဘက်အားဖြင့် `Scan` သည် table တစ်ခုလုံးရှိ rows အားလုံးကို ဖတ်ပြီးမှ `FilterExpression` ဖြင့် စစ်ထုတ်သဖြင့် item 10 ခုသာ ပြန်ရသော်လည်း item သန်း 50 စာ RCUs အပြည့် ကောက်ခံခံရမည်။
+
+#### Inline Command 2: DynamoDB Standard-IA Table Class ပြောင်းခြင်းနှင့် Free TTL ဖွင့်ခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Monthly Database FinOps Review** တွင် Cost Explorer ၌ storage share `&gt;50%` ရှိနေသော archive table များကို Standard-IA ပြောင်းရန်နှင့် session/cache tables များတွင် WCU-wasting delete cron jobs များကို Free TTL ဖြင့် အစားထိုးရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `update-table --table-name prod-order-history --table-class STANDARD_INFREQUENT_ACCESS`: Data migration သို့ downtime မရှိဘဲ table storage tier ကို online ပြောင်းသည်။
+  - `update-time-to-live --table-name prod-sessions --time-to-live-specification Enabled=true,AttributeName=expiresAt`: Item attribute `expiresAt` (Number type, Unix epoch seconds) သက်တမ်းကုန်လျှင် 0 WCU ဖြင့် အလိုအလျောက် ဖျက်ရန် ဖွင့်သည်။
+
+```bash
+aws dynamodb update-table \
+  --table-name prod-order-history \
+  --table-class STANDARD_INFREQUENT_ACCESS
+
+aws dynamodb update-time-to-live \
+  --table-name prod-sessions \
+  --time-to-live-specification Enabled=true,AttributeName=expiresAt
+```
+
+- **Before → After / Expected Output:** ပထမ command သည် `"TableClassSummary": { "TableClass": "STANDARD_INFREQUENT_ACCESS" }` (10 TB table တွင် storage bill `$2,500/mo` → `$1,000/mo`) ပြန်ပေးပြီး၊ ဒုတိယ command သည် `"TimeToLiveSpecification": { "Enabled": true, "AttributeName": "expiresAt" }` ပြန်ပေးကာ expired session ဖျက်သည့် WCU cost `$0` ဖြစ်သွားမည်။
+
+---
+
+### 14.3 Offloading Expensive Databases: ElastiCache (Valkey/Redis) & S3 Parquet + Amazon Athena
+
+Database bill တက်လာတိုင်း Engineer အများစု၏ ပထမဆုံး တုံ့ပြန်မှုမှာ "RDS instance class ကို `db.r6i.2xlarge` မှ `db.r6i.8xlarge` သို့ scale-up လုပ်လိုက်မယ်" ဟူ၍ ဖြစ်တတ်သည်။ သို့သော် OLTP primary database သည် ဈေးအကြီးဆုံး compute tier ဖြစ်သည်—တူညီသော product catalog, user profile, သို့မဟုတ် dashboard query ကို တစ်စက္ကန့်လျှင် အကြိမ် 20,000 ထပ်ခါထပ်ခါ မေးနေခြင်းနှင့် 3 နှစ်စာ historical sales report ဆွဲနေခြင်းကို relational primary DB ပေါ်တွင် မတင်သင့်ပါ။
+
+1. **ElastiCache Read-Offloading (Valkey vs Redis OSS):**
+   - **Cache-Aside (Lazy Loading)** pattern ဖြင့် hot reads 80%–95% ကို **Amazon ElastiCache for Valkey** (open-source Redis 7.2 fork—Redis OSS ထက် **20%–30% ဈေးသက်သာ**ပြီး ElastiCache Serverless option ပါရှိသည်) သို့မဟုတ် DynamoDB အတွက် **DAX** (eventual reads) သို့ ခွဲထုတ်ပါ။
+   - **FinOps Impact:** `db.r6i.8xlarge` Multi-AZ (`~$8,000/mo`) အစား `db.r6i.2xlarge` Multi-AZ (`~$2,000/mo`) + `cache.r7g.large` Valkey Multi-AZ (`~$320/mo`) ဖြင့် latency ကို `15ms` မှ `&lt;1ms` အထိ မြန်စေရင်း လစဉ် `$5,600+` သက်သာစေနိုင်သည်။
+2. **Historical BI & Compliance Offload — S3 Parquet + Amazon Athena:**
+   - 1–7 နှစ်စာ cold/historical records များကို 24/7 RDS, Aurora, သို့မဟုတ် Redshift cluster ထဲတွင် သိမ်းထားမည့်အစား **RDS Export Snapshot to S3** (သို့ **DynamoDB Export to S3**) ဖြင့် columnar **Apache Parquet** ဖိုင်များအဖြစ် Amazon S3 (`Standard-IA` / `Glacier IR`) သို့ ထုတ်ပြီး ad-hoc SQL queries များကို **Amazon Athena** ဖြင့် run ပါ။
+   - **Athena Cost Math:** Athena သည် serverless ဖြစ်၍ idle ဖြစ်နေချိန် `$0` ဖြစ်ပြီး query run မှသာ **`$5 per TB` scanned** ကောက်ခံသည်။ Raw JSON/CSV အစား **Parquet + Snappy compression + Date Partitioning (`year=2025/month=11/`)** သုံးခြင်းဖြင့် scan လုပ်ရသော bytes ကို **90%–99%** လျှော့ချနိုင်သည်။
+
+#### Inline Command 3: RDS Snapshot ကို KMS-Encrypted S3 Parquet သို့ Export လုပ်ခြင်း
+
+- **ဘယ်အချိန် Run မလဲ:** **Quarterly/Yearly Archival** သို့မဟုတ် BI team က historical SQL data ကို production RDS CPU/IOPS မထိခိုက်ဘဲ Athena ဖြင့် ခွဲခြမ်းစစ်ဆေးလိုသည့်အခါ run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `--export-task-identifier orders-2025-parquet`: Export job tracking ID။
+  - `--source-arn ...:snapshot:orders-2025-final`: Running production DB ကို load မတက်စေဘဲ S3-backed snapshot မှ တိုက်ရိုက် export လုပ်သည်။
+  - `--s3-bucket-name prod-db-archive-lake`: Output S3 bucket (Block Public Access + TLS-only ဖွင့်ထားရမည်)။
+  - `--iam-role-arn ...`: RDS service က ထို bucket တစ်ခုတည်းသို့သာ write ခွင့်ရှိသော least-privilege IAM role။
+  - `--kms-key-id alias/prod-db-archive-cmk`: Export လုပ်သော Parquet ဖိုင်များကို SSE-KMS ဖြင့် encrypt လုပ်ရန် **မဖြစ်မနေ** ထည့်ရသော CMK။
+
+```bash
+aws rds start-export-task \
+  --export-task-identifier orders-2025-parquet \
+  --source-arn arn:aws:rds:ap-southeast-1:123456789012:snapshot:orders-2025-final \
+  --s3-bucket-name prod-db-archive-lake \
+  --iam-role-arn arn:aws:iam::123456789012:role/rds-s3-export-role \
+  --kms-key-id alias/prod-db-archive-cmk
+```
+
+- **Before → After / Expected Output:** `"Status": "STARTING"` မှ `"COMPLETE"` ဖြစ်သွားသောအခါ S3 bucket အတွင်း table အလိုက် `.parquet` ဖိုင်များ ထွက်လာမည် (export cost `$0.01/GB` တစ်ကြိမ်သာ ကျသင့်ပြီးနောက် 24/7 archive DB instance ကို terminate လုပ်ကာ Athena ဖြင့် on-demand SQL query လုပ်နိုင်မည်)။
+
+---
+
+### 14.4 Database Migration & Commercial License Optimization (AWS DMS & AWS SCT)
+
+RDS Oracle နှင့် RDS Microsoft SQL Server တို့သည် commercial licensing fees ကြောင့် open-source PostgreSQL/MySQL ထက် **2x ခန့် ပိုဈေးကြီး**လေ့ရှိသည်။ ရေရှည် Database FinOps တွင် အကြီးမားဆုံး structural savings မှာ commercial license lock-in မှ open-source **Amazon Aurora PostgreSQL/MySQL** သို့မဟုတ် **Amazon DynamoDB** သို့ migrate လုပ်ခြင်းဖြစ်သည်။
+
+- **Homogeneous vs Heterogeneous Migration:**
+  - **Homogeneous** (ဥပမာ On-prem PostgreSQL → RDS/Aurora PostgreSQL): Schema structure တူညီ၍ **AWS Database Migration Service (DMS)** တစ်ခုတည်းဖြင့် Full Load + Continuous Change Data Capture (**CDC**) လုပ်ကာ near-zero downtime ဖြင့် ပြောင်းနိုင်သည်။
+  - **Heterogeneous** (ဥပမာ On-prem Oracle / SQL Server → Aurora PostgreSQL သို့ Amazon Redshift): SQL dialects, data types, နှင့် stored procedures များ မတူညီသဖြင့် **<TermTooltip term="AWS Schema Conversion Tool (SCT)" meaningMy="မတူညီသော database engines များ (ဥပမာ Oracle/SQL Server မှ Aurora PostgreSQL/Redshift) အကြား table schemas, indexes, views, stored procedures နှင့် application SQL code များကို အလိုအလျောက် ပြောင်းလဲပေးပြီး migration assessment report ထုတ်ပေးသည့် tool" sectionRef="A.14" />** (သို့ DMS Schema Conversion) ကို ဦးစွာ run ၍ assessment report နှင့် converted schema ကို review/adjust လုပ်ပြီးမှ target DB တွင် apply လုပ်ကာ **AWS DMS** ဖြင့် data migration ဆက်လုပ်ရသည်။
+- **DMS FinOps Rules (SAA-C03 Key Facts):**
+  - Inbound data transfer into AWS သည် **`$0` (Free)** ဖြစ်သည်။
+  - Supported target များဖြစ်သော **Amazon Aurora, Amazon Redshift, Amazon DynamoDB, နှင့် Amazon DocumentDB** သို့ migrate လုပ်ပါက AWS DMS replication instance ကို **6 လအထိ အခမဲ့** အသုံးပြုခွင့်ရှိသည် (အခြား targets များအတွက် replication instance compute/storage ကိုသာ ပေးရသည်)။
+  - Migration ပြီးဆုံးသည်နှင့် DMS replication instance နှင့် temporary endpoints များကို **ချက်ချင်း terminate လုပ်ပါ**—မဖျက်မိဘဲ ကျန်နေသော idle DMS instances များသည် လစဉ် billing leak ဖြစ်တတ်သည်။
+
+---
+
+### 14.5 Database Data Transfer Costs: Same-AZ, Cross-AZ, Cross-Region & Managed Replication Advantages
+
+Database FinOps တွင် Engineer များ အမေ့လျော့ဆုံး ဝှက်ထားသော ကုန်ကျစရိတ်မှာ **Database Data Transfer Pricing** ဖြစ်သည်။ Network traffic သည် "Data Transfer Out (source)" နှင့် "Data Transfer In (destination)" နှစ်ဖက်လုံးကို တွက်ချက်ကြည့်ရမည်—အထူးသဖြင့် high-throughput database replication နှင့် chatty `SELECT *` queries များသည် compute bill ထက်ပင် data transfer bill ပိုကြီးသွားစေနိုင်သည်။
+
+| Traffic Path / Replication Pattern | AWS Data Transfer Charge (Typical US/APAC) | Architectural FinOps Rule |
+|---|---|---|
+| **Internet → AWS Database (Inbound)** | **`$0/GB` (Always Free)** | Ingress into AWS is free across all services and regions |
+| **Same-AZ Private IP (EC2 ↔ RDS / DocumentDB / Redshift / DAX)** | **`$0/GB` (Free)** | Co-locate chatty batch/ETL workers in the same AZ when single-AZ batch is acceptable |
+| **RDS Multi-AZ Sync Replication & Same-Region Read Replicas** | **`$0/GB` (Free)** | Managed RDS absorbs cross-AZ replication transfer fees—huge TCO win over EC2 |
+| **RDS / Redshift Automated Backups & Snapshots to S3 (Same Region)** | **`$0/GB` (Free)** | Same-region snapshot transfer to managed S3 backup storage has zero transfer fee |
+| **Self-Managed DB on EC2 Across AZs (e.g., Custom SQL Always On)** | **`$0.01/GB` out + `$0.01/GB` in** | Custom EC2 multi-AZ replication pays BOTH sides cross-AZ transfer! |
+| **Cross-AZ Application ↔ DB (EC2 in AZ-a ↔ RDS / DocumentDB / DAX in AZ-b)** | **`$0.01/GB` each direction** | Keep read replicas/caches local or use AZ-aware routing; avoid `SELECT *` bloat |
+| **Same-Region EC2 ↔ DynamoDB (Any AZ!)** | **`$0/GB` (Free)** | Attach free **DynamoDB Gateway VPC Endpoint** to also eliminate `$0.045/GB` NAT GW fee |
+| **Cross-Region (Read Replicas, Snapshot Copies, DynamoDB Global Tables, DocumentDB Global, Cross-Region App↔DB)** | **`$0.02/GB` egress** (per direction for app↔DB) | Deploy regional read replicas/caches near users; replicate only required tables/snapshots |
+| **AWS Database → Internet (Outbound)** | **`$0.09/GB`** (tiered discount at high volume) | Never expose DB directly; serve cached API responses via **CloudFront** |
+
+#### Data Transfer Optimization Checklist (Production High-Signal Rules)
+
+- **Managed RDS Multi-AZ vs Self-Managed EC2 SQL:** High-write database တစ်ခုသည် တစ်ရက်လျှင် `5 TB` transaction log replicate လုပ်နေပါက self-managed EC2 cluster across AZs သည် တစ်လလျှင် `150 TB × $0.02/GB = $3,000/month` cross-AZ transfer ကြေး သက်သက် ပေးရမည်။ **Amazon RDS Multi-AZ** သည် ထို cross-AZ replication data transfer ကို **`$0`** ပေးသဖြင့် managed service TCO ကို များစွာ သက်သာစေသည်။
+- **DynamoDB Gateway Endpoint Trap:** EC2 နှင့် DynamoDB သည် တူညီသော Region တွင် `$0` data transfer ဖြစ်သော်လည်း Private Subnet မှ NAT Gateway (`0.0.0.0/0`) ဖြတ်၍ DynamoDB public endpoint ကို ခေါ်မိပါက NAT Gateway data processing fee **`$0.045/GB`** ကျသင့်မည်။ Route table တွင် အခမဲ့ **DynamoDB Gateway VPC Endpoint** ထည့်ခြင်းဖြင့် `$0` ဖြစ်စေသည်။
+- **Query Payload Hygiene:** Application တွင် N+1 query loops နှင့် `SELECT *` (မလိုသော 50 KB JSON/BLOB columns ပါ ဆွဲထုတ်ခြင်း) ကို projection queries (`SELECT id, status`) ဖြင့် ပြင်ဆင်ခြင်းသည် cross-AZ data transfer, DB CPU, နှင့် DynamoDB RCUs ၃ မျိုးလုံးကို တစ်ပြိုင်တည်း လျှော့ချပေးသည်။
+
+---
+
+### 14.6 Data Retention Policies, Non-Prod DB Scheduling & Zombie Snapshot Hygiene
+
+Backup storage သည် တစ်နေ့ချင်းကြည့်လျှင် အနည်းငယ်သာ ဖြစ်သော်လည်း retention policy မထိန်းသိမ်းဘဲ နှစ်ချီထားမိပါက production DB storage ထက်ပင် ၃–၅ ဆ ပိုကြီးသော silent cost leak ဖြစ်လာသည်။
+
+- **Automated Backups & 1-Second PITR:** RDS သည် preferred backup window အတွင်း (Multi-AZ တွင် standby မှ ယူ၍ primary I/O မထိခိုက်စေဘဲ) daily incremental snapshot နှင့် 5 မိနစ်တစ်ခါ transaction logs များကို S3 သို့ သိမ်းသည်။ ၎င်းသည် <TermTooltip term="Point-in-Time Recovery (PITR)" meaningMy="Automated snapshots နှင့် 5-minute transaction logs များကို ပေါင်းစပ်၍ retention period အတွင်း မည်သည့် စက္ကန့် (1-second granularity) သို့မဆို database ကို တိကျစွာ ပြန်လည် restore လုပ်နိုင်သော recovery feature" sectionRef="A.14" /> ကို **1-second precision** ဖြင့် ပေးစွမ်းသည်။ Default retention မှာ **`7 days`** ဖြစ်ပြီး **`35 days`** အထိ တိုးနိုင်သည် (Aurora, DynamoDB PITR, DocumentDB, နှင့် Neptune တို့လည်း 1-second continuous PITR 35 ရက်အထိ ရသည်)။
+- **Clarifying the Book — When Are RDS Backups Free vs Billed?**
+  - Active RDS DB instance များအတွက် automated backup storage သည် ထို Region ရှိ **စုစုပေါင်း provisioned DB storage ၏ `100%` အထိသာ အခမဲ့** ဖြစ်သည်။
+  - `100%` ကျော်လွန်သော backup storage, DB instance ဖျက်ပြီးနောက် ချန်ထားသော retained/final snapshots, cross-region replicated backups (`$0.02/GB` transfer + target storage), နှင့် **Manual Snapshots** (Region တစ်ခုလျှင် `100` ခုအထိ ဖန်တီးနိုင်ပြီး **ဘယ်တော့မှ အလိုအလျောက် မပျက်ပါ!**) တို့ကို per GB-month ကောက်ခံသည်။
+  - Long-term lifecycle အတွက် **AWS Backup** (resource tags ဖြင့် Backup Plan ချိတ်ပြီး automated Warm→Cold expiration သတ်မှတ်ခြင်း) သို့မဟုတ် EC2-hosted DB EBS snapshots အတွက် **Amazon Data Lifecycle Manager (DLM)** ကို သုံးပါ။
+- **Non-Prod (Dev/Stage) DB Auto-Stop နှင့် 7-Day Auto-Start Trap:**
+  - **AWS Trusted Advisor ("Amazon RDS Idle DB Instances" check)** သည် လွန်ခဲ့သော **7 ရက်အတွင်း connection လုံးဝမရှိသော** idle DB instances များကို အလိုအလျောက် ဖော်ထုတ်ပေးသည်။
+  - On-Demand RDS instance ကို `stop-db-instance` ဖြင့် ရပ်ထားစဉ် **compute ကြေး `$0`** ဖြစ်သော်လည်း **EBS storage ကြေး ဆက်ကောက်**သည်။ အရေးကြီးဆုံး ထောင်ချောက်မှာ **ရပ်ထားပြီး 7 ရက်ပြည့်လျှင် AWS က ထို RDS instance ကို အလိုအလျောက် auto-start ပြန်ဖွင့်ပေးခြင်း**ဖြစ်သည်! ထို့ကြောင့် **Instance Scheduler on AWS** သို့မဟုတ် EventBridge + Lambda ဖြင့် `Env=dev` tag ပါသော DB များကို ညဘက်/အားလပ်ရက်တိုင်း အလိုအလျောက် stop လုပ်ပြီး 7-day auto-start ဖြစ်လာလျှင်လည်း ပြန်ပိတ်ပေးရမည်။
+
+#### Inline Command 4: Zombie Manual Snapshots Audit နှင့် Dev DB Safe Stop
+
+- **ဘယ်အချိန် Run မလဲ:** **Weekly FinOps Hygiene Audit** တွင် မပျက်ဘဲ စုပုံနေသော manual snapshots များကို စစ်ဆေးရန်နှင့် `Env=dev` tag အတည်ပြုပြီးသော idle dev RDS instance ကို ရပ်နားရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `describe-db-snapshots --snapshot-type manual`: Automated backups မပါဘဲ ဘယ်တော့မှ auto-delete မဖြစ်သော manual snapshots များကိုသာ စစ်ထုတ်သည်။
+  - `--query ... --output table`: Snapshot ID, DB, GB size, ဖန်တီးသည့်နေ့စွဲ, နှင့် `Encrypted` boolean (security audit ပါ တစ်ပြိုင်တည်း!) ကို ဇယားဖြင့် ဖော်ပြသည်။
+  - `stop-db-instance --db-instance-identifier dev-billing-pg`: Compute billing ကို ချက်ချင်း ရပ်တန့်သည် (EBS storage သာ ဆက်ကျ; 7 ရက်အတွင်း auto-start ဖြစ်မည်ကို သတိပြုပါ)။
+
+```bash
+aws rds describe-db-snapshots \
+  --snapshot-type manual \
+  --query 'DBSnapshots[].{ID:DBSnapshotIdentifier,DB:DBInstanceIdentifier,SizeGB:AllocatedStorage,Created:SnapshotCreateTime,Encrypted:Encrypted}' \
+  --output table
+
+aws rds stop-db-instance \
+  --db-instance-identifier dev-billing-pg
+```
+
+- **Before → After / Expected Output:** ပထမ command သည် နှစ်ချီကျန်နေသော `manual` snapshots နှင့် `Encrypted: False` snapshots များကို ချက်ချင်း ဖော်ထုတ်ပေးပြီး၊ ဒုတိယ command သည် `"DBInstanceStatus": "stopping"` ပြန်ပေးကာ Dev DB compute bill ကို ညဘက်/weekend `~65%` လျှော့ချပေးသည်။
+
+---
+
+### 14.7 Database FinOps Security & Pitfalls: Stale Dev DBs, Unencrypted Exports & Destructive Cleanup Scripts
+
+<Warning title="Security-by-Default: Cost Optimization Must Never Break Encryption, Network Isolation, or Backup Recovery">
+Database FinOps တွင် အန္တရာယ်အကြီးဆုံး အမှား ၃ ခုမှာ—(1) Production data copy တင်ထားသော stale Dev/Stage DB များကို `PubliclyAccessible=true`, `StorageEncrypted=false` ဖြင့် 24/7 ပစ်ထားမိခြင်း၊ (2) Athena analytics အတွက် RDS/DynamoDB snapshot ကို KMS encryption နှင့် Block Public Access မပါသော S3 bucket သို့ export လုပ်မိခြင်း၊ နှင့် (3) Backup cost ချွေတာမည်ဟုဆိုကာ `BackupRetentionPeriod=0` ထားခြင်း (PITR ပျက်သွားသည်!), prod တွင် `--skip-final-snapshot` သုံးခြင်း, သို့မဟုတ် `Env=prod` filter မပါသော auto-stop/cleanup script ဖြင့် production DB ကို ပိတ်ချ/ဖျက်ချမိခြင်းတို့ ဖြစ်သည်။
+</Warning>
+
+#### Production Threat → Control Matrix
+
+1. **Threat 1 — Zombie Unencrypted Dev DBs & Stale Snapshots:** Developer တစ်ဦးက debugging အတွက် prod snapshot မှ unencrypted/public dev DB ဖွင့်ပြီး မေ့ထားလျှင် 24/7 bill leak ဖြစ်သလို internet မှ credential stuffing ခံရနိုင်သည်။
+   - **Control:** AWS Organizations **SCP Explicit Deny** ဖြင့် `rds:CreateDBInstance` တွင် `StorageEncrypted=false` သို့မဟုတ် `PubliclyAccessible=true` ကို ကြိုတင်ပိတ်ဆို့ပြီး **AWS Config managed rules** (`rds-storage-encrypted`, `rds-instance-public-access-check`, `dynamodb-pitr-enabled`) ဖြင့် စဉ်ဆက်မပြတ် စောင့်ကြည့်ပါ။
+2. **Threat 2 — Exposed S3 Parquet Archive Bucket:** RDS/DynamoDB snapshot export သည် production table တစ်ခုလုံး၏ plaintext-equivalent columnar dump ဖြစ်သည်။
+   - **Control:** Export S3 bucket တွင် **S3 Block Public Access (all 4 flags)**, **SSE-KMS CMK (`--kms-key-id`)**, နှင့် `aws:SecureTransport=false` Explicit Deny TLS-only bucket policy ကို မဖြစ်မနေ တွဲချိတ်ပါ။
+3. **Threat 3 — Runaway FinOps Automation Hitting Production:** `Env=dev` tag မစစ်သော Lambda scheduler သို့မဟုတ် compliance backup ကို ဖျက်မိသော retention script သည် ransomware ထက်ပင် မြန်မြန် production outage ဖြစ်စေနိုင်သည်။
+   - **Control:** Production DB တိုင်းတွင် **`DeletionProtection=true`**, **`BackupRetentionPeriod ≥ 7`**, mandatory final snapshot (never `--skip-final-snapshot`), regulated backups အတွက် **AWS Backup Vault Lock (`COMPLIANCE` mode)**, နှင့် auto-stop IAM role တွင် `Condition: { StringEquals: { "rds:db-tag/Env": "dev" } }` (ABAC tag-scoped permission) ကို enforce လုပ်ပါ။
+
+#### Inline Command 5: Production RDS Hardening + Negative Verification Tests
+
+- **ဘယ်အချိန် Run မလဲ:** **Production Go-Live Baseline** နှင့် **FinOps Automation Deployment မတိုင်မီ** security guardrails များ အမှန်တကယ် ပိတ်ဆို့နိုင်ကြောင်း negative test ဖြင့် အတည်ပြုရန် run သည်။
+- **Flags & Arguments ရှင်းလင်းချက်:**
+  - `--deletion-protection`: `delete-db-instance` API call ကို AWS control plane အဆင့်မှ ပိတ်ဆို့သည်။
+  - `--backup-retention-period 14`: 14-day automated snapshots + 1-second PITR ကို အာမခံသည်။
+  - `--storage-type gp3`: Legacy `gp2` မှ 20% သက်သာသော `gp3` သို့ online ပြောင်းသည်။
+  - Negative test (`delete-db-instance`): `DeletionProtection` အမှန်တကယ် အလုပ်လုပ်ကြောင်း ဘေးကင်းစွာ စစ်ဆေးခြင်း (fail ဖြစ်မှ pass!)။
+
+```bash
+# 1. Harden & optimize production RDS
+aws rds modify-db-instance \
+  --db-instance-identifier prod-orders-pg \
+  --deletion-protection \
+  --backup-retention-period 14 \
+  --storage-type gp3 \
+  --apply-immediately
+
+# 2. Negative Verification Test (MUST fail with InvalidDBInstanceState!)
+aws rds delete-db-instance \
+  --db-instance-identifier prod-orders-pg \
+  --skip-final-snapshot
+```
+
+- **Before → After / Expected Output:** ပထမ command သည် `"DeletionProtection": true, "BackupRetentionPeriod": 14, "StorageType": "gp3"` ပြန်ပေးပြီး၊ ဒုတိယ negative test command သည် `An error occurred (InvalidDBInstanceState) when calling the DeleteDBInstance operation: Cannot delete protected DB Instance` ဖြင့် **တားဆီးခံရမှသာ** production guardrail အလုပ်လုပ်ကြောင်း သက်သေပြနိုင်မည်။
+
+---
+
+### 14.8 What to Keep: Database FinOps Decision Matrix & Exam Checklist
+
+| Production Scenario / Cost Problem | Best Cost-Optimized & Secure AWS Solution |
+|---|---|
+| 24/7 steady-state RDS PostgreSQL/MySQL compute | **1y/3y RDS Reserved Instances** (`gp3` storage; NOT Compute Savings Plans, NEVER Spot) |
+| Intermittent/spiky SQL or idle Dev/Stage cluster | **Aurora Serverless v2** (`0.5 ACU` scaling + `MinCapacity=0` auto-pause; NOT retired v1) |
+| Aurora cluster where I/O requests exceed `25%` of bill | **Aurora I/O-Optimized** (`$0` per-I/O charges, predictable up to `40%` savings) |
+| Storage-heavy DynamoDB archive (`&gt;50%` storage cost) | **DynamoDB Standard-IA** (`60%` lower storage) + **Free TTL (`0 WCU`)** + `Query` over `Scan` |
+| Repetitive hot reads overloading primary RDS | **ElastiCache for Valkey** read-offloading (downsize RDS class, `&lt;1ms` latency) |
+| Infrequent historical SQL reporting / 7-yr compliance archive | **Export RDS/DynamoDB snapshot to KMS-encrypted S3 Parquet + Amazon Athena** (`$5/TB`) |
+| High Oracle/SQL Server license + EC2 cross-AZ replication cost | **AWS SCT + AWS DMS** (6 months free) → **Aurora/RDS PostgreSQL Multi-AZ** (`$0` replication) |
+| Private EC2 → DynamoDB paying `$0.045/GB` NAT GW fee | **DynamoDB Gateway VPC Endpoint** (`$0/GB`, AWS private backbone) |
+| Idle Dev RDS running 24/7 or zombie manual snapshots | **Trusted Advisor Idle Check** + ABAC `Env=dev` auto-stop scheduler (handles 7-day auto-start) + **AWS Backup Vault Lock** |
+
+- **Compute & I/O Discipline:** Compute Savings Plans သည် RDS ကို မအကျုံးဝင်ကြောင်း၊ Aurora Serverless v2 သည် `ACU` (not RCU/WCU) နှင့် `0` ACU auto-pause သုံးကြောင်း၊ I/O `&gt;25%` ကျော်လျှင် Aurora I/O-Optimized သုံးရမည်ဖြစ်ကြောင်း အမြဲမှတ်ထားပါ။
+- **NoSQL Discipline:** DynamoDB တွင် `Standard-IA` (`-60%` storage), `0-WCU` Free TTL, `0-WCU` PITR/Backups, နှင့် `Query` over `Scan` တို့သည် အမြန်ဆုံး FinOps levers များဖြစ်သည်။
+- **Offload Before Scale-Up:** Primary DB ကို ဈေးကြီးသော instance class မတင်မီ **ElastiCache (Valkey)** ဖြင့် hot reads ကို ခွဲထုတ်ပြီး **S3 Parquet + Athena** ဖြင့် cold analytics ကို ခွဲထုတ်ပါ။
+- **Transfer & Retention Clarity:** Managed RDS Multi-AZ replication (`$0`) နှင့် self-managed EC2 cross-AZ replication (`$0.01/GB` each way) ကွာခြားချက်၊ manual snapshots အလိုအလျောက် မပျက်ကြောင်း၊ နှင့် stopped RDS သည် 7 ရက်တွင် auto-start ပြန်ဖြစ်ကြောင်း မှတ်ထားပါ။
+- **Security-by-Default Never Compromises:** FinOps scripts များတွင် ABAC `Env=dev` tag condition, `DeletionProtection=true`, `BackupRetentionPeriod ≥ 7`, KMS encryption, နှင့် WORM `COMPLIANCE` Backup Vault Lock ကို အမြဲ enforce လုပ်ပါ။
