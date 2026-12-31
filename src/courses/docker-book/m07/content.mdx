@@ -22,6 +22,8 @@ OpenSSF မှ ဦးဆောင်သတ်မှတ်ထားသော <Ter
 - **SLSA Level 2:** Hosted build service ပေါ်တွင် run ပြီး build platform က signed provenance ထုတ်ပေးခြင်း။
 - **SLSA Level 3:** Build များကို **ephemeral isolated build environment** ပေါ်တွင် run ၍ build တစ်ခုက အခြား build တစ်ခုကို လွှမ်းမိုးခွင့်မရှိစေဘဲ tamper-resistant signed provenance ထုတ်ပေးကာ deploy လုပ်သူ (consumer) ဘက်မှ cryptographically verify လုပ်နိုင်ခြင်း။
 
+<DockerDiagram id="d7-supply-chain-slsa" />
+
 #### SBOM, Dependency Confusion & AI Package Hallucination
 
 <TermTooltip term="SBOM (Software Bill of Materials)" meaningMy="Container image သို့မဟုတ် application တစ်ခုအတွင်း ပါဝင်သမျှ OS packages, language libraries, version များနှင့် license များကို machine-readable JSON (SPDX သို့ CycloneDX) ဖြင့် စာရင်းပြုစုထားသော ဖိုင်" sectionRef="D.7.1" /> သည် image ထဲတွင် *မည်သည့် software component နှင့် version အတိအကျ* ပါဝင်ကြောင်း မှတ်တမ်းတင်ပေးသည်။ SBOM ရှိခြင်းဖြင့် Log4j သို့မဟုတ် OpenSSL zero-day CVE အသစ်ထွက်ပေါ်လာသည်နှင့် မည်သည့် production image များ ထိခိုက်နေကြောင်း စက္ကန့်ပိုင်းအတွင်း ရှာဖွေနိုင်သည့်အပြင် license compliance (ဥပမာ proprietary software ထဲတွင် GPL-3.0 package မတော်တဆ ပါမသွားစေရန်) ကိုပါ စစ်ဆေးနိုင်သည်။
@@ -31,6 +33,8 @@ OpenSSF မှ ဦးဆောင်သတ်မှတ်ထားသော <Ter
 - **AI Package Hallucination (Slopsquatting):** 2025 သုတေသန (*Container Security* Ch. 7, p. 108) အရ AI/LLM များ ရေးပေးသော code များသည် အမှန်တကယ်မရှိသော package အမည်များကို ထပ်ခါတလဲလဲ မှားယွင်းခန့်မှန်း (hallucinate) တတ်သည်။ Attacker များက ထို hallucinated package အမည်များကို public registry တွင် ကြိုတင်မှတ်ပုံတင်၍ exploit code ထည့်ထားပါက developer ၏ build က အလုပ်လုပ်သွားပြီး malware ပါဝင်လာမည်ဖြစ်သည်။
 
 #### Build-Time Language SBOM နှင့် Container SBOM တွဲဖက်ထုတ်ယူခြင်း
+
+<TryAlong step="STEP 1" title="Container Image တစ်ခုမှ SPDX/CycloneDX SBOM ထုတ်ယူပြီး Package URL (purl) စစ်ကြည့်ပါ" expect="image-sbom.spdx.json ထဲတွင် busybox ၏ exact version, license နှင့် purl ဖော်ပြချက် JSON ထွက်လာမည်။">
 
 အကောင်းဆုံးလက်တွေ့နည်းလမ်းမှာ **build time** တွင် language-specific SBOM (`cyclonedx-gomod`, `cyclonedx-maven-plugin`, သို့မဟုတ် BuildKit `--sbom=true`) ကို တစ်ပါတည်းထုတ်ယူပြီး container-level SBOM (`syft` သို့မဟုတ် `trivy`) နှင့် တွဲဖက်သိမ်းဆည်းခြင်းဖြစ်သည်-
 
@@ -47,6 +51,8 @@ syft ghcr.io/myorg/api@sha256:4a5b6c7d8e9f... -o cyclonedx-json=image-sbom.cdx.j
 trivy image --format spdx-json docker.io/library/nginx:1.27-alpine > image-sbom.spdx.json
 jq '.packages[] | select(.name=="busybox") | {name, versionInfo, licenseDeclared, purl: .externalRefs[0].referenceLocator}' image-sbom.spdx.json
 ```
+
+</TryAlong>
 
 Expected output (SPDX JSON extract):
 
@@ -198,6 +204,8 @@ Dockerfile:5 DL3002 warning: Last USER should not be root
 - **Ephemeral Per-Job VMs (SLSA Level 3):** Build job တစ်ခုအတွက် VM အသစ်တစ်လုံး ဖွင့်ပေးပြီး job ပြီးသည်နှင့် ချက်ချင်းဖျက်ပစ်သော ephemeral runners (GitHub-hosted runners, AWS CodeBuild, ephemeral self-hosted VM pools) ကို သုံးပါ။ Build တစ်ခုမှ artifact များ နောက် build တစ်ခုသို့ ကျန်မနေနိုင်တော့ပါ။
 - **Network & Access Isolation:** Build machines များကို production cluster နှင့် သီးခြား VPC/subnet တွင် ခွဲထားပါ။ Egress firewall ဖြင့် approved package mirrors နှင့် container registries များသို့သာ ထွက်ခွင့်ပေးပြီး direct human SSH access ကို ပိတ်ထားပါ။ Static registry passwords အစား short-lived **OIDC workload identity** tokens ကိုသာ သုံးပါ။
 
+<TryAlong step="STEP 2" title="Build Runner တွင် Rootless Isolation နှင့် docker.sock မပွင့်ကြောင်း စစ်ဆေးပါ" expect="non-root UID, rootless=true runtime=crun နှင့် DOCKER_SOCK_ABSENT_OK output များ ထွက်လာရမည်။">
+
 Rocky Linux 9/10 build runner ပေါ်တွင် rootless isolation နှင့် socket exposure မရှိကြောင်း စစ်ဆေးပုံ-
 
 ```bash
@@ -207,6 +215,8 @@ id -u && podman info --format 'rootless={{.Host.Security.Rootless}} runtime={{.H
 # 2. Build environment ထဲတွင် privileged Docker socket mount ပါမနေကြောင်း negative check လုပ်ခြင်း
 test ! -S /var/run/docker.sock && echo "DOCKER_SOCK_ABSENT_OK" || echo "WARN: DOCKER_SOCK_EXPOSED"
 ```
+
+</TryAlong>
 
 Expected output:
 

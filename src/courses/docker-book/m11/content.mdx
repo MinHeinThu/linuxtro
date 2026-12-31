@@ -4,6 +4,8 @@ Chapter 4 နှင့် Chapter 10 တွင် Linux namespaces, cgroups, sec
 
 ဤပြဿနာကို နားလည်ရန် ရိုးရှင်းသော ဥပမာတစ်ခု ကြည့်ကြပါစို့—**သင့် container သည် ဟိုတယ်တစ်ခုထဲမှ သော့ခတ်ထားသော အခန်းတစ်ခန်းနှင့် တူပြီး၊ အခန်းထဲနေထိုင်သူလက်ထဲတွင် ဟိုတယ်တစ်ခုလုံး၏ Master Key (`UID 0 / root`) ကို မေ့လျော့ပြီး ထည့်ပေးထားမိခြင်း** ဖြစ်သည်။ အခန်းတံခါး (namespaces/seccomp) ကောင်းနေသရွေ့ ပြဿနာမရှိသေးသော်လည်း အခန်းတံခါး အက်ကြောင်းတစ်ခုခု ပေါ်လာသည်နှင့် အထဲကလူသည် ဟိုတယ်တစ်ခုလုံးကို ချက်ချင်း သိမ်းပိုက်နိုင်သွားမည်။
 
+<DockerDiagram id="d11-escape-defenses" />
+
 #### ဘာကြောင့် Docker တွင် Container များသည် Default အားဖြင့် Host Root ဖြစ်နေသနည်း?
 
 Docker Engine (rootful mode) တွင် ပုံမှန် non-root Linux user (`liz` သို့မဟုတ် `devops`) တစ်ဦးက image ထဲတွင် `USER` directive မပါသော Alpine သို့မဟုတ် Ubuntu image ကို `docker run` လိုက်သောအခါ container အတွင်း process သည် `root` (`UID 0`) အဖြစ် စတင်သည်။ User namespace remapping ဖွင့်မထားပါက ထို `UID 0` သည် container အတွင်း root သာမက **host machine ပေါ်တွင်လည်း တကယ့် `root` (`UID 0`)** ဖြစ်နေသည်။
@@ -56,6 +58,8 @@ Chapter 2 တွင် လေ့လာခဲ့သည့် **<TermTooltip term=
 
 #### Inline Commands: Non-Root, NoNewPrivs နှင့် Unprivileged Port Sysctl စစ်ဆေးခြင်း
 
+<TryAlong step="STEP 1" title="Non-Root UID, NoNewPrivs: 1 နှင့် /etc/subuid Rootless Mapping ကို အတည်ပြုပါ" expect="uid=10001 နှင့် NoNewPrivs: 1 ထွက်လာရမည် — ဤသည်မှာ SUID privilege escalation ကို kernel အဆင့်မှ ပိတ်ထားကြောင်း သက်သေဖြစ်သည်။">
+
 ```bash
 # 1. Non-root user + no-new-privileges + read-only baseline ဖြင့် process identity စစ်ဆေးခြင်း
 #    --user 10001:10001 = non-root numeric UID:GID
@@ -73,6 +77,8 @@ sysctl net.ipv4.ip_unprivileged_port_start
 # 3. Rootless Podman user namespace mapping (/etc/subuid) ကို host ပေါ်တွင် ကြည့်ရှုခြင်း
 grep "^$(id -un):" /etc/subuid /etc/subgid 2>/dev/null || echo "No subuid range configured"
 ```
+
+</TryAlong>
 
 **Expected Output:**
 
@@ -117,6 +123,8 @@ Docker က `--privileged` ကို မူလဖန်တီးခဲ့ရခ�
 
 #### Inline Commands: Capabilities စစ်ဆေးခြင်း နှင့် `--privileged` Audit
 
+<TryAlong step="STEP 2" title="--cap-drop=ALL + --cap-add Shrink-Wrap Bitmask ကို capsh ဖြင့် Decode စစ်ဆေးပါ" expect="CapEff/CapBnd သည် 0000000000000400 ဖြစ်ပြီး capsh --decode တွင် cap_net_bind_service တစ်ခုတည်းသာ ထွက်လာမည်။">
+
 ```bash
 # 1. Capabilities အားလုံးဖြုတ်ပြီး CAP_NET_BIND_SERVICE တစ်ခုတည်းသာ ပေးထားသော bounding set စစ်ဆေးခြင်း
 #    --cap-drop=ALL = default capabilities 14 ခုလုံးကို အရင်ဖြုတ်ချခြင်း
@@ -134,6 +142,8 @@ capsh --decode=0000000000000400
 podman ps -q | xargs -r podman inspect --format \
   '{{.Name}} Privileged={{.HostConfig.Privileged}} CapAdd={{.HostConfig.CapAdd}} CapDrop={{.HostConfig.CapDrop}}'
 ```
+
+</TryAlong>
 
 **Expected Output:**
 
@@ -230,6 +240,8 @@ Container တစ်ခုသည် non-root ဖြစ်နေစေကာမူ
 
 #### Inline Commands: Container Runtime Socket Exposure Audit စစ်ဆေးခြင်း
 
+<TryAlong step="STEP 3" title="Host ပေါ်တွင် docker.sock Exposure မရှိကြောင်း Read-Only Security Audit စစ်ပါ" expect="Rootless Podman socket သည် 0600 ဖြင့် သင့် user တစ်ဦးတည်းပိုင်ပြီး compose/k8s manifests တွင် NO_RUNTIME_SOCKET_MOUNT ဖြစ်ရမည်။">
+
 ```bash
 # 1. Host ပေါ်တွင် Docker/Podman socket ownership နှင့် permissions စစ်ဆေးခြင်း
 ls -la /var/run/docker.sock /run/podman/podman.sock "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" 2>/dev/null || true
@@ -240,6 +252,8 @@ getent group docker || echo "No rootful docker group on this Rocky/Podman host"
 # 3. Compose သို့မဟုတ် inspect JSON များထဲတွင် runtime socket mount ပါမပါ static audit စစ်ဆေးခြင်း
 grep -rnE '(docker\.sock|containerd\.sock|crio\.sock|/run/podman/podman\.sock)' compose.yaml k8s/ 2>/dev/null || echo "NO_RUNTIME_SOCKET_MOUNT"
 ```
+
+</TryAlong>
 
 **Expected Output (Hardened Rocky Linux 9/10 Rootless Podman Host):**
 

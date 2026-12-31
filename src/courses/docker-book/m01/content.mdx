@@ -6,6 +6,19 @@ Container တွေက **application နဲ့ သူလိုအပ်တဲ့
 
 ဒါပေမဲ့ beginner အများစု မှားထင်တတ်တဲ့ အချက်တစ်ခု ရှိပါတယ်။ **Container သည် "သေးငယ်သော Virtual Machine (mini-VM)" မဟုတ်ပါ။** *Container Security (2nd Ed.)* တွင် Liz Rice အထပ်ထပ် သတိပေးထားသည့်အတိုင်း Container ကို "အထပ်ထပ် အခန်းခွဲထားတဲ့ တိုက်တစ်လုံး (apartment building)" လို မြင်ကြည့်ပါ — အခန်းတိုင်းမှာ ကိုယ်ပိုင်သော့နဲ့ ကိုယ်ပိုင်ပရိဘောဂ ရှိပေမယ့် တိုက်တစ်ခုလုံးရဲ့ ရေပိုက်၊ မီးကြိုး၊ အုတ်မြစ် (Host Linux Kernel) ကိုတော့ အားလုံး မျှဝေသုံးနေရတယ်။ Virtual Machine (VM) ကတော့ ကိုယ်ပိုင်ခြံဝင်းနဲ့ ကိုယ်ပိုင်အုတ်မြစ် (Guest OS Kernel) သီးခြားဆောက်ထားတဲ့ "လုံးချင်းအိမ်" တွေနဲ့ တူပါတယ်။
 
+<DockerDiagram id="d1-vm-vs-container" />
+
+<TryAlong step="SETUP" title="G/D.1 Threat Audit Practice Container ဖွင့်ပြီး Runtime Security Posture စစ်ဆေးပါ" dir="/var/tmp/lt_docker_d1" verify="podman info တွင် rootless=true, cgroup=v2 နှင့် podman inspect တွင် User, Privileged, ReadonlyRootfs, Ports တို့ကို မျက်မြင်ဖတ်နိုင်ရမည်။">
+
+```bash
+mkdir -p /var/tmp/lt_docker_d1 && cd /var/tmp/lt_docker_d1
+podman info --format 'rootless={{.Host.Security.Rootless}} cgroup={{.Host.CgroupsVersion}} selinux={{.Host.Security.SELinuxEnabled}} seccomp={{.Host.Security.SeccompEnabled}}'
+# Hardened demo container တစ်ခု run ပြီး inspect/top စမ်းရန် (အောက်က sections များတွင် ဆက်သုံးမည်)
+podman run -d --rm --name web -p 127.0.0.1:8081:80 --read-only --tmpfs /var/cache/nginx --tmpfs /var/run docker.io/library/nginx:1.27-alpine
+```
+
+</TryAlong>
+
 | နှိုင်းယှဉ်ချက် | Virtual Machine (KVM / EC2) | Container (Podman / Docker) |
 |---|---|---|
 | **Kernel** | VM တိုင်းတွင် ကိုယ်ပိုင် **Guest OS Kernel** သီးခြားရှိ | Host machine ၏ **Linux Kernel တစ်ခုတည်း** ကို container အားလုံး မျှဝေသုံး |
@@ -97,6 +110,12 @@ Container တစ်ခုသည် source code ရေးချိန်မှစ
 
 #### Inline Attack-Surface Mapping: Running Container ကို `inspect` ဖြင့် စစ်ဆေးခြင်း
 
+<TryAlong step="STEP 1" title="Running Container ၏ Attack Surface ကို podman inspect ဖြင့် Audit လုပ်ပါ" dir="/var/tmp/lt_docker_d1" verify="User, Privileged, ReadonlyRootfs, CapDrop, နှင့် Ports 127.0.0.1 ကို စစ်ဆေးပြီးနောက် podman stop web ဖြင့် ပြန်ပိတ်နိုင်ရမည်။">
+
+အောက်ပါ `podman inspect --format` command ကို သင့် `web` container ပေါ်တွင် run ပြီး Attack Vectors များကို ကိုယ်တိုင် စစ်ဆေးပါ (ပြီးလျှင် `podman stop web` ဖြင့် ရှင်းပါ)။
+
+</TryAlong>
+
 Threat model ကို စာရွက်ပေါ်မှာပဲ မထားဘဲ လက်တွေ့ running container တစ်ခုတွင် ဘယ် attack surface တွေ ဖွင့်ထားမိလဲဆိုတာ `podman inspect` (သို့ `docker inspect`) ဖြင့် ချက်ချင်း စစ်ဆေးနိုင်သည်-
 
 ```bash
@@ -151,6 +170,8 @@ Security လောကတွင် မကြာခဏ ကြားရတတ်သ
 Security boundary (သို့မဟုတ် trust boundary) ဆိုသည်မှာ အစိတ်အပိုင်း A မှ အစိတ်အပိုင်း B သို့ ကူးရန် မတူညီသော permission တစ်ခု လိုအပ်သည့် အကာအရံဖြစ်သည်။ ဥပမာ Linux file permissions တွင် user တစ်ဦးက အခြား user ၏ private directory ကို ဝင်ဖတ်မရအောင် group/UID boundary ချထားသကဲ့သို့၊ container တစ်ခုအတွင်း run နေသော app သည်လည်း သီးခြား mount/permission မပေးထားသရွေ့ host files နှင့် တခြား container များကို မမြင်ရအောင် isolation boundary ချထားသည်။
 
 သို့သော် **shared kernel** ကြောင့် container boundary တစ်ထပ်တည်းကိုပဲ ယုံကြည်၍ မရပါ။ တိုက်ခိုက်သူများသည် Attack Vector တစ်ခုတည်းကို သုံးလေ့မရှိဘဲ security boundaries အများအပြားကို **ကွင်းဆက် (Chained Attack Path)** အဖြစ် ဖောက်ထွက်တတ်ကြသည် (*Container Security* Ch 1.3):
+
+<DockerDiagram id="d1-attack-chain" />
 
 1. **Step 1 — Initial Foothold (App Vulnerability):** Web app ၏ third-party library CVE ကို exploit လုပ်ပြီး container အတွင်း remote code execution (RCE) ရသွားသည်။
 2. **Step 2 — Lateral / Escape from Container:** ထို web container ထဲတွင် တန်ဖိုးရှိသော data မရှိသဖြင့် attacker က container အပြင်ထွက်ရန် လမ်းရှာသည်။ Container escape kernel CVE သို့မဟုတ် ပေါ့ဆသော misconfiguration (`--privileged`, `/var/run/docker.sock`, host `/` mount) တစ်ခုခု တွေ့သွားလျှင် host ပေါ်သို့ ရောက်သွားသည်။

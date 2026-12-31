@@ -25,6 +25,8 @@ Chapter 13 တွင် container အချင်းချင်း network ပ�
 
 #### လက်တွေ့ Command: High-Entropy Secret ကို လုံခြုံသော Permission (`0400`) ဖြင့် ထုတ်လုပ်စစ်ဆေးခြင်း
 
+<TryAlong step="SETUP" title="Sandbox Directory (0700) နှင့် High-Entropy Secret File (0400) ဖန်တီးပါ" expect="stat output တွင် 400 permission ဖြင့် owner တစ်ဦးတည်းသာ read-only ဖတ်နိုင်သော secret ဖိုင် ဖြစ်နေရမည်။">
+
 Secret တစ်ခုကို လူသားက ခန့်မှန်းလွယ်သော စာသားဖြင့် မရေးဘဲ cryptographically secure random generator (`openssl rand`) ဖြင့် ထုတ်ပြီး host ပေါ်၌ပင် owner တစ်ဦးတည်းသာ ဖတ်နိုင်သော permission (`0400`) ဖြင့် စတင်ဖန်တီးရမည်-
 
 ```bash
@@ -41,6 +43,8 @@ mkdir -m 0700 -p /var/tmp/lt_docker_d14_demo
 # ဖိုင် permission နှင့် owner ကို အတည်ပြုခြင်း
 stat -c '%a %U:%G %n' /var/tmp/lt_docker_d14_demo/db_password.secret
 ```
+
+</TryAlong>
 
 **Flag ရှင်းလင်းချက်များ-**
 - `mkdir -m 0700`: Directory ကို ဖန်တီးချိန်ကတည်းက owner တစ်ဦးတည်း (`rwx------`) သာ ဝင်ဖတ်နိုင်အောင် ပိတ်ထားသည်။
@@ -65,6 +69,8 @@ Container သည် အခြား processes များနှင့် ခွ
 5. **Host/Orchestrator မှ Mounted Volume File (အကောင်းဆုံးမှာ RAM-backed `tmpfs`) အဖြစ် ပေးခြင်း**
 
 ပထမနည်းလမ်း ၂ ခု (Image bake-in) နှင့် စတုတ္ထနည်းလမ်း (Runtime Environment Variables) တို့သည် developer များ အသုံးအများဆုံး ဖြတ်လမ်းများ ဖြစ်သော်လည်း production တွင် အဆိုးရွားဆုံး credential leaks များကို ဖြစ်ပွားစေသည်။
+
+<DockerDiagram id="d14-secrets-delivery" />
 
 #### ၁။ Container Image ထဲ Secret ထည့်သွင်းခြင်း (`COPY`, `ARG`, `ENV`) ဘာကြောင့် လုံးဝ မသင့်တော်သနည်း?
 
@@ -110,6 +116,8 @@ sha256:a91c...  2 minutes ago  ENV API_TOKEN=sk_live_DEMO_DO_NOT_USE  0B
 
 #### လက်တွေ့ Command: `inspect` နှင့် `/proc/<pid>/environ` မှ Environment Variable Leak ကို သက်သေပြခြင်း
 
+<TryAlong step="STEP 1" title="-e Runtime Environment Variable သည် inspect နှင့် /proc/<pid>/environ မှ ပေါက်ကြားကြောင်း စမ်းသပ်ပါ" expect="podman container inspect နှင့် /proc/$PID/environ နှစ်ခုလုံးတွင် EXTRA_ENV=DEMO_TOKEN_123 plaintext ပေါ်နေကြောင်း မြင်ရမည်။">
+
 *Container Security* Chapter 14 (pp. 222–223) ၏ demonstration အတိုင်း runtime `-e` variable သည် container metadata နှင့် kernel `/proc` နှစ်ခုလုံးတွင် plaintext ပေါ်နေကြောင်း စစ်ဆေးနိုင်သည်-
 
 ```bash
@@ -126,6 +134,8 @@ tr '\0' '\n' < "/proc/${PID}/environ" | grep EXTRA_ENV
 # စမ်းသပ်ပြီး container ကို သန့်ရှင်းစွာ ရပ်ခြင်း
 podman stop "$CID"
 ```
+
+</TryAlong>
 
 **Flag ရှင်းလင်းချက်များ-**
 - `-d --rm`: Detached background mode ဖြင့် run ပြီး ရပ်လိုက်သည်နှင့် container ကို အလိုအလျောက် ဖျက်ပေးသည်။
@@ -201,6 +211,8 @@ Runtime တွင် container ထဲ secret ပေးရန် အကောင�
 
 #### လက်တွေ့ Command: Rootless Podman Native Secrets & Compose v2 `secrets:` (Rocky Linux 9/10)
 
+<TryAlong step="STEP 2" title="Podman Native Secret ကို Non-Root Container ထဲ RAM tmpfs (mode 0400) ဖြင့် Mount စမ်းပါ" expect="400 10001:10001 /run/secrets/db_password နှင့် /proc/mounts တွင် tmpfs ro,nosuid,nodev,noexec ထွက်လာရမည်။">
+
 Rocky Linux 9/10 တွင် Podman သည် swarm mode မလိုဘဲ native **`podman secret`** ကို တိုက်ရိုက်ပံ့ပိုးထားပြီး Docker Compose v2 တွင်လည်း declarative `secrets:` block ဖြင့် သုံးနိုင်သည်-
 
 ```bash
@@ -218,6 +230,8 @@ podman run --rm \
   registry.access.redhat.com/ubi9/ubi-minimal \
   sh -c 'stat -c "%a %u:%g %n" /run/secrets/db_password && grep /run/secrets /proc/mounts'
 ```
+
+</TryAlong>
 
 **Flag ရှင်းလင်းချက်များ-**
 - `--secret db_password,type=mount,target=...,uid=10001,gid=10001,mode=0400`: Secret ကို env var မဟုတ်ဘဲ `mount` အမျိုးအစားဖြင့် non-root UID `10001` ပိုင်ဆိုင်သော read-only `0400` ဖိုင်အဖြစ် `/run/secrets/db_password` တွင် mount ပေးသည်။

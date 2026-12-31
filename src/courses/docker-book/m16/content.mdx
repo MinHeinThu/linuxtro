@@ -19,6 +19,8 @@
 | **A09** Security Logging & Monitoring | Centralized SIEM/ELK/Fluentd logging, container event ၇ မျိုး မှတ်တမ်းတင်ခြင်း, active runtime prevention | D.15 |
 | **A10** Server-Side Request Forgery | Cloud metadata (`169.254.169.254`) / K8s API / DB egress block, AWS IMDSv2 + hop limit 1, runtime alert | D.12, D.15 |
 
+<DockerDiagram id="d16-owasp-container-map" />
+
 #### A01: Broken Access Control — အခွင့်အာဏာ အလွန်အကျွံ ပေးထားခြင်း
 
 **<TermTooltip term="Broken Access Control" meaningMy="အသုံးပြုသူ သို့မဟုတ် component တစ်ခုက မိမိအတွက် ခွင့်မပြုထားသော data သို့မဟုတ် လုပ်ဆောင်ချက်ကို ဝင်ရောက်လုပ်ဆောင်နိုင်နေခြင်း — ဥပမာ container ထဲ root UID 0 ဖြစ်နေခြင်း၊ မလိုအပ်သော Linux capability ရနေခြင်း သို့မဟုတ် app တွင် အခြား user ၏ account ကို ဖတ်နိုင်နေခြင်း" sectionRef="D.16" />** ကို ဘဏ်တစ်ခု၏ သော့စီမံခန့်ခွဲမှုနှင့် နှိုင်းယှဉ်ကြည့်ပါ။ ငွေသွင်းကောင်တာ ဝန်ထမ်းတစ်ဦးကို ဘဏ်မန်နေဂျာ၏ မီးခံသေတ္တာသော့၊ ဆာဗာခန်းသော့နှင့် အဆောက်အဦး master key အားလုံး တွဲပေးထားလျှင် ထိုဝန်ထမ်း၏ ကတ်ပျောက်သွားရုံဖြင့် ဘဏ်တစ်ခုလုံး ဖောက်ခံရမည်။ Container တွင်လည်း default `UID 0` (`root`), `--privileged`, သို့မဟုတ် မလိုအပ်သော Linux capabilities (`CAP_SYS_ADMIN`, `CAP_NET_RAW`) ပေးထားလျှင် web app ထဲက vulnerability တစ်ခုတည်းဖြင့် host စနစ်တစ်ခုလုံးဆီ ကျူးကျော်နိုင်သည်။
@@ -30,6 +32,8 @@
 4. ဖြစ်နိုင်သမျှ **Rootless containers** (Rocky Linux 9/10 တွင် default rootless Podman) ကို အသုံးပြုပါ။
 5. Chapter 15 ၏ **runtime security tools** (Falco / Tetragon) ဖြင့် container က လုပ်ဆောင်ခွင့်ရှိသော syscall/file/network actions များကို ထပ်ဆင့်ကန့်သတ်ပါ။
 
+<TryAlong step="STEP 1" title="A01 Broken Access Control — Rootless Podman, Non-Root UID နှင့် CapEff=0 စစ်ဆေးပါ" expect="rootless=true, UID 10001, NoNewPrivs: 1 နှင့် CapEff: 0000000000000000 ထွက်လာရမည်။">
+
 အောက်ပါ inline command များဖြင့် သင်၏ Rocky Linux 9/10 host ပေါ်တွင် rootless mode နှင့် least-privilege container execution ကို ချက်ချင်းစစ်ဆေးနိုင်သည်-
 
 ```bash
@@ -40,6 +44,8 @@ podman info --format 'rootless={{.Host.Security.Rootless}} selinux={{.Host.Secur
 podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt no-new-privileges:true \
   --read-only docker.io/library/alpine:3.20 sh -c 'id -u; grep -E "^(CapEff|NoNewPrivs):" /proc/self/status'
 ```
+
+</TryAlong>
 
 Flag ရှင်းလင်းချက်- `--user 10001:10001` သည် unprivileged UID/GID ဖြင့် process ကို စတင်စေသည်၊ `--cap-drop=ALL` သည် Linux capability bit အားလုံးကို သုညဖြစ်အောင် ဖြုတ်ချသည်၊ `--security-opt no-new-privileges:true` သည် setuid binary သို့မဟုတ် file capabilities မှတစ်ဆင့် privilege ပြန်မြှင့်တင်ခြင်းကို kernel အဆင့်မှ ပိတ်သည်၊ `--read-only` သည် root filesystem ကို write-protected ဖြစ်စေသည်။
 
@@ -87,6 +93,8 @@ Injection သည် container-specific ပြဿနာ မဟုတ်ပါ။ 
 1. **Dependency injection flaws ရှာဖွေခြင်း:** Third-party library များထဲရှိ သိပြီးသား injection CVEs (ဥပမာ Log4Shell JNDI injection သို့မဟုတ် SQL ORM CVE) ကို image vulnerability scanner (D.8) က build/deploy မတိုင်မီ ဖော်ထုတ်ပေးနိုင်သည်။
 2. **Post-exploitation blast radius ကန့်သတ်ခြင်း:** Command injection အောင်မြင်သွားသည့်တိုင် `--read-only` rootfs + `--tmpfs /tmp:rw,noexec,nosuid` + `--user 10001:10001` + egress deny ရှိထားလျှင် attacker သည် web shell ရေးချခြင်း၊ binary download ပြီး run ခြင်း သို့မဟုတ် reverse shell ဖွင့်ခြင်းတို့ကို လုပ်ဆောင်၍ မရပါ။
 
+<TryAlong step="STEP 2" title="A03 Injection Blast-Radius — Read-Only RootFS နှင့် noexec /tmp Payload Block စမ်းသပ်ပါ" expect="ROOTFS_WRITE_BLOCKED နှင့် TMP_EXEC_BLOCKED နှစ်ခုလုံး ပေါ်လာရမည်။">
+
 ```bash
 # Command injection အောင်မြင်သည့်တိုင် --read-only နှင့် noexec /tmp က payload ချ-run ခြင်းကို ပိတ်ဆို့ကြောင်း စမ်းသပ်ခြင်း
 podman run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --user 10001:10001 \
@@ -96,6 +104,8 @@ podman run --rm --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --user 10001:
     /tmp/payload.sh 2>&1 || echo "TMP_EXEC_BLOCKED"
   '
 ```
+
+</TryAlong>
 
 `--tmpfs /tmp:rw,noexec,nosuid,size=16m` သည် app အတွက် ယာယီဖိုင်ရေးခွင့် 16MB ပေးသော်လည်း `noexec` flag ကြောင့် ထိုဖိုင်ကို kernel က `execve` လုပ်ခွင့် (`EACCES: Permission denied`) ပိတ်ဆို့သည်။ **မျှော်မှန်း Output:**
 ```text
@@ -290,6 +300,8 @@ EOF
 4. **Network & Secrets Layer (D.12–D.14):** Default-deny NetworkPolicies, `--internal` backend DB networks, loopback `-p 127.0.0.1:`, service-to-service mTLS / SPIFFE, `tmpfs` `/run/secrets/*` (ENV secrets သုည), secrets encryption at rest/transit နှင့် automated rotation။
 5. **Runtime Detection & Forensic Readiness Layer (D.15–D.16):** eBPF runtime security (Falco `modern_ebpf` / Tetragon `TracingPolicy`), central SIEM logging (event ၇ မျိုးလုံး), IMDSv2 + metadata egress drop နှင့် tested quarantine playbook။
 
+<TryAlong step="STEP 3" title="Capstone OWASP Pre-Flight Audit Script ဖြင့် Insecure Compose Manifest ကို ဖမ်းစစ်ပါ" expect="OWASP_FAIL=A01,A02,A05,A06,A09 ထွက်လာပြီး Hardened defaults ပြင်မှ OWASP_PASS ရမည်။">
+
 Release မတိုင်မီ compose manifest ကို OWASP categories နှင့် တိုက်ဆိုင်စစ်ဆေးသော automated pre-flight audit script ကို ကိုယ်ပိုင် sandbox ထဲတွင် စမ်းကြည့်ပါ-
 
 ```bash
@@ -318,6 +330,8 @@ print('OWASP_FAIL=' + ','.join(fails) if fails else 'OWASP_PASS')
 PY
 cd / && rm -rf /var/tmp/lt_docker_d16_demo
 ```
+
+</TryAlong>
 
 `mkdir -m 0700` သည် sandbox directory ကို owner တစ်ဦးတည်းသာ ဝင်ခွင့်ပေးပြီး `<<'EOF'` ၏ single quote သည် unintended shell variable expansion ကို တားဆီးသည်။ **မျှော်မှန်း Output:** `OWASP_FAIL=A01,A02,A05,A06,A09`။ အားလုံးကို hardened defaults ဖြင့် ပြင်ဆင်ပြီးမှသာ `OWASP_PASS` ထွက်၍ CI gate ကျော်ဖြတ်ခွင့်ရမည်။
 

@@ -14,6 +14,17 @@ Linux တွင် memory နှင့် CPU privilege ကို အလွှ�
 - **User Space:** သင့် web server (`nginx`), Go/Python/Node.js app, shell (`bash`), နှင့် container အတွင်းရှိ process များအားလုံး run သော အလွှာဖြစ်ပြီး privilege နိမ့်သည်။ Hardware ကို တိုက်ရိုက်ထိခွင့်မရှိ။
 - **Kernel Space:** Linux kernel run သော အလွှာဖြစ်ပြီး privilege အမြင့်ဆုံးရှိသည်။ ဖိုင်ဖတ်ခြင်း၊ network packet ပို့ခြင်း၊ process အသစ်ဖန်တီးခြင်း၊ လက်ရှိအချိန်မေးခြင်းအထိ အလုပ်တိုင်းကို user-space code က **<TermTooltip term="System Call (Syscall)" meaningMy="User space ရှိ application များက ဖိုင်ဖတ်/ရေးခြင်း၊ network ချိတ်ခြင်း၊ process ခွဲခြင်းကဲ့သို့ kernel အကူအညီလိုသော အလုပ်များကို Linux kernel ဆီ တောင်းခံသည့် တရားဝင် programmatic interface" sectionRef="D.2.1" />** interface မှတစ်ဆင့်သာ တောင်းခံရသည်။
 
+<DockerDiagram id="d2-syscall-gate" />
+
+<TryAlong step="STEP 1" title="strace ဖြင့် User Space မှ Kernel ဆီ ခေါ်သော Syscalls များကို တိုက်ရိုက်မြင်ကြည့်ပါ" dir="/var/tmp/lt_docker_d2" verify="execve, openat('/etc/hostname'), read, write(1, ...) syscalls များကို အစဉ်လိုက် မြင်ရမည်။">
+
+```bash
+mkdir -p /var/tmp/lt_docker_d2 && cd /var/tmp/lt_docker_d2
+strace -e trace=execve,openat,read,write cat /etc/hostname
+```
+
+</TryAlong>
+
 #### အသုံးများဆုံး Linux System Calls များ
 
 ခေတ်သစ် Linux kernel (Rocky Linux 9/10 ရှိ kernel 5.14 / 6.x) တွင် system calls **400 ကျော်** ရှိသည်။ App developer များသည် syscall ကို assembly ဖြင့် တိုက်ရိုက်မရေးရဘဲ `glibc`, `musl` (Alpine Linux), သို့မဟုတ် Go ၏ `syscall`/`golang.org/x/sys/unix` library များမှတစ်ဆင့် သွယ်ဝိုက်ခေါ်သုံးကြသည်။ အခြေခံအကျဆုံး syscalls ၆ ခုမှာ-
@@ -145,6 +156,19 @@ net.ipv4.ping_group_range = 0 2147483647
 အရင်က Linux တွင် privilege သည် “**All-or-Nothing**” ဖြစ်သည် — သင်သည် master key အတွဲကြီးကိုင်ထားသော `root` (UID 0) ဖြစ်လျှင် အရာအားလုံးလုပ်နိုင်ပြီး၊ non-root ဖြစ်လျှင် ဘာအထူးအာဏာမှ မရှိ။ ဟိုတယ်တစ်ခုတွင် အခန်းသန့်ရှင်းရေးဝန်ထမ်းကို ဧည့်ခန်းတံခါးဖွင့်ဖို့အတွက် ဟိုတယ်မန်နေဂျာ၏ ငွေတိုက်သော့ပါပါသည့် master key အတွဲလိုက်ကြီး ပေးထားလိုက်သလို အန္တရာယ်များသည်။
 
 Linux kernel 2.2 မှစ၍ ထို root master key ကြီးကို သီးခြားသော့ချောင်း **40 ကျော်** အဖြစ် ခွဲထုတ်ပေးလိုက်သည်။ ၎င်းတို့ကို **<TermTooltip term="Linux Capabilities" meaningMy="Root user ၏ အာဏာအပြည့်အစုံကို တစ်စုတည်းမပေးဘဲ low-port bind, raw socket, module load စသည့် သီးခြား kernel privilege ၄၀ ကျော်အဖြစ် ခွဲခြမ်းသတ်မှတ်နိုင်သော Linux ယန္တရား" sectionRef="D.2.3" />** ဟု ခေါ်သည်။
+
+<DockerDiagram id="d2-capabilities-escalation" />
+
+<TryAlong step="STEP 2" title="Zero-Capability + NoNewPrivs Container ကို Run ပြီး /proc/self/status ဖြင့် Negative Test စစ်ပါ" dir="/var/tmp/lt_docker_d2" verify="CapEff=0000000000000000, CapBnd=0000000000000000, NoNewPrivs=1 ထွက်ပြီး port 80 bind ကို Permission denied ဖြင့် ပိတ်ဆို့ရမည်။">
+
+```bash
+podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt=no-new-privileges:true \
+  docker.io/library/alpine:3.20 grep -E '^(Uid|CapEff|CapBnd|NoNewPrivs)' /proc/self/status
+podman run --rm --user 10001:10001 --cap-drop=ALL --security-opt=no-new-privileges:true \
+  docker.io/library/alpine:3.20 sh -c 'nc -l -p 80 2>&1 || true'
+```
+
+</TryAlong>
 
 #### Container Security တွင် မဖြစ်မနေ သိထားရမည့် Capabilities များ
 

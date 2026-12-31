@@ -61,6 +61,7 @@
 - D.14 Passing Secrets to Containers — ✅ commit `72ed6cb` (4,029 words, 8 H3, 8 tooltips, 3 labs / 8 steps, 10 quizzes; `m12`–`m14` wired into `dockerCourse.tsx`)
 - D.15 Container Runtime Protection — ✅ commit `9538a80` (3,628 words, 9 H3, 5 tooltips, 3 labs / 8 steps, 12 quizzes; 9 concepts for D.15–D.16 registered in `concepts.ts`)
 - D.16 Containers and the OWASP Top 10 — ✅ commit `adfda19` (4,093 words, 8 H3, 6 tooltips, 3 labs / 8 steps, 10 quizzes; `m15`–`m16` wired into `dockerCourse.tsx`)
+- Docker interactive 2D renovation (`D.0`–`D.16`): added live runtime setup + `<TryAlong>` hands-on command walkthroughs across all 17 chapters + 22 custom 2D step-by-step `<DockerDiagram>` SVG illustrations (no 3D), replacing empty `DiagramStage` shells.
 
 ## Recent CI/CD work
 

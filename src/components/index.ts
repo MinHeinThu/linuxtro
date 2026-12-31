@@ -1,6 +1,7 @@
 export { BeyondBook, BeyondBookBadge } from "./BeyondBook";
 export { ChapterSidebar } from "./ChapterSidebar";
 export { CodeBlock } from "./CodeBlock";
+export { DockerDiagram } from "./docker/DockerDiagram";
 export { GitDiagram } from "./git/GitDiagram";
 export { MarkdownTable } from "./MarkdownTable";
 export { SectionRef } from "./SectionRef";

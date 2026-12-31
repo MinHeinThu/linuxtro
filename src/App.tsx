@@ -5,6 +5,7 @@ import {
   BeyondBook,
   ChapterSidebar,
   CodeBlock,
+  DockerDiagram,
   GitDiagram,
   MarkdownTable,
   SectionRef,
@@ -26,6 +27,7 @@ const MDX_COMPONENTS = {
   TermTooltip,
   TryAlong,
   GitDiagram,
+  DockerDiagram,
   table: MarkdownTable,
   pre: CodeBlock,
 };

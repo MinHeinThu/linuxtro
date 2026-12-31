@@ -1,10 +1,9 @@
 import { lazy } from "react";
-import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
 import type { CommandTrace, Lab, Question } from "../schema";
 import type { MockExam } from "../data/mockExams";
 import type { CourseModule, CourseTrack } from "./types";
 
-// Module reading material (Rule A 3-tier MDX) and machine data (Rule B).
+// Module reading material (Container Security 2nd Ed. + Core Docker/Podman CLI with 2D illustrations & TryAlong steps).
 const DockerCh00 = lazy(() => import("./docker-book/m00/content.mdx"));
 const DockerCh01 = lazy(() => import("./docker-book/m01/content.mdx"));
 const DockerCh02 = lazy(() => import("./docker-book/m02/content.mdx"));
@@ -95,131 +94,18 @@ import m14Traces from "./docker-book/m14/traces.json";
 import m15Traces from "./docker-book/m15/traces.json";
 import m16Traces from "./docker-book/m16/traces.json";
 
-import multiStageSteps from "./docker-book/m02/diagram-steps.json";
-import netVolSteps from "./docker-book/m03/diagram-steps.json";
-import secSteps from "./docker-book/m06/diagram-steps.json";
-import composeSteps from "./docker-book/m05/diagram-steps.json";
 import mockExamRaw from "./docker-book/mock-exam.json";
 
 type ModuleMeta = Omit<CourseModule, "contentMdx" | "diagram">;
 
-const MULTISTAGE_STEPS = multiStageSteps as DiagramStageStep[];
-const NET_VOL_STEPS = netVolSteps as DiagramStageStep[];
-const SEC_STEPS = secSteps as DiagramStageStep[];
-const COMPOSE_STEPS = composeSteps as DiagramStageStep[];
-
-function DockerMultiStageDiagram() {
-  return (
-    <DiagramStage
-      title="DockerMultiStageDiagram — Single-Stage Bloat vs Multi-Stage Production Image"
-      sectionRef="D.1"
-      steps={MULTISTAGE_STEPS}
-      renderDiagram={(step) => (
-        <svg viewBox="0 0 760 195" role="img" aria-label="Docker multi-stage build comparison">
-          <g transform="translate(24, 34)">
-            <rect width="340" height="126" rx="8" fill="var(--bg-2)" stroke={step === 0 ? "#dc2626" : "var(--line)"} strokeWidth={step === 0 ? 2 : 1} />
-            <text x="170" y="34" textAnchor="middle" fontSize="13" fontWeight="700" fill="var(--fg)">Stage 1: Builder (850 MB)</text>
-            <text x="170" y="70" textAnchor="middle" fontFamily="var(--mono)" fontSize="11.5" fill="var(--fg-2)">gcc / go / npm + source -&gt; /out/app</text>
-            <text x="170" y="102" textAnchor="middle" fontSize="11.5" fill={step === 0 ? "#dc2626" : "var(--fg-2)"}>Discarded after COPY --from=builder</text>
-          </g>
-          <g transform="translate(396, 34)">
-            <rect width="340" height="126" rx="8" fill="var(--bg-2)" stroke={step === 1 ? "var(--accent)" : "var(--line)"} strokeWidth={step === 1 ? 2 : 1} />
-            <text x="170" y="34" textAnchor="middle" fontSize="13" fontWeight="700" fill="var(--fg)">Stage 2: Runtime (15 MB)</text>
-            <text x="170" y="70" textAnchor="middle" fontFamily="var(--mono)" fontSize="11.5" fill="var(--accent)">FROM distroless · COPY --from=builder</text>
-            <text x="170" y="102" textAnchor="middle" fontSize="11.5" fill="var(--fg-2)">Only binary + CA certs · Non-root USER</text>
-          </g>
-        </svg>
-      )}
-    />
-  );
-}
-
-function DockerNetVolDiagram() {
-  return (
-    <DiagramStage
-      title="DockerNetVolDiagram — Custom Bridge DNS & Persistent Volumes"
-      sectionRef="D.2"
-      steps={NET_VOL_STEPS}
-      renderDiagram={(step) => (
-        <svg viewBox="0 0 760 195" role="img" aria-label="Docker custom bridge network and volumes">
-          {[
-            { t: "Client -> Host", s: "127.0.0.1:8080 -> :80", x: 24, hi: step === 0 },
-            { t: "appnet (Bridge DNS)", s: "web ──▶ db:5432", x: 274, hi: step === 0 },
-            { t: "Named Volume", s: "pgdata:/var/lib/pg", x: 524, hi: step === 1 },
-          ].map((b, i) => (
-            <g key={b.t} transform={`translate(${b.x}, 48)`}>
-              <rect width="212" height="96" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
-              <text x="106" y="34" textAnchor="middle" fontSize="12.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
-              <text x="106" y="68" textAnchor="middle" fontFamily="var(--mono)" fontSize="11" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
-              {i < 2 ? <line x1="212" y1="48" x2="250" y2="48" stroke="var(--accent)" strokeWidth="2" /> : null}
-            </g>
-          ))}
-        </svg>
-      )}
-    />
-  );
-}
-
-function DockerSecDiagram() {
-  return (
-    <DiagramStage
-      title="DockerSecDiagram — Container Security Hardening Controls"
-      sectionRef="D.3"
-      steps={SEC_STEPS}
-      renderDiagram={() => (
-        <svg viewBox="0 0 760 190" role="img" aria-label="Container security hardening layers">
-          {[
-            { t: "Non-Root USER", s: "UID 10001", x: 20 },
-            { t: "Read-Only FS", s: "--read-only + tmpfs", x: 205 },
-            { t: "Drop Caps", s: "--cap-drop=ALL", x: 390 },
-            { t: "Seccomp / SELinux", s: "Block syscalls", x: 575 },
-          ].map((b) => (
-            <g key={b.t} transform={`translate(${b.x}, 48)`}>
-              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke="var(--accent)" strokeWidth="1.8" />
-              <text x="82" y="34" textAnchor="middle" fontSize="12" fontWeight="700" fill="var(--fg)">{b.t}</text>
-              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill="var(--accent)">{b.s}</text>
-            </g>
-          ))}
-        </svg>
-      )}
-    />
-  );
-}
-
-function DockerComposeDiagram() {
-  return (
-    <DiagramStage
-      title="DockerComposeDiagram — Multi-Service Stack with Healthchecks"
-      sectionRef="D.4"
-      steps={COMPOSE_STEPS}
-      renderDiagram={() => (
-        <svg viewBox="0 0 760 190" role="img" aria-label="Docker Compose multi-service stack">
-          {[
-            { t: "nginx (proxy)", s: ":8080 -> api:3000", x: 24 },
-            { t: "api (service)", s: "depends_on: healthy", x: 274 },
-            { t: "postgres (db)", s: "healthcheck + volume", x: 524 },
-          ].map((b, i) => (
-            <g key={b.t} transform={`translate(${b.x}, 48)`}>
-              <rect width="212" height="92" rx="8" fill="var(--bg-2)" stroke="var(--accent)" strokeWidth="1.8" />
-              <text x="106" y="34" textAnchor="middle" fontFamily="var(--mono)" fontSize="12.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
-              <text x="106" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="11" fill="var(--accent)">{b.s}</text>
-              {i < 2 ? <line x1="212" y1="46" x2="250" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
-            </g>
-          ))}
-        </svg>
-      )}
-    />
-  );
-}
-
 const modules: CourseModule[] = [
   { ...(m00Meta as unknown as ModuleMeta), contentMdx: DockerCh00 },
   { ...(m01Meta as unknown as ModuleMeta), contentMdx: DockerCh01 },
-  { ...(m02Meta as unknown as ModuleMeta), contentMdx: DockerCh02, diagram: () => <DockerMultiStageDiagram /> },
-  { ...(m03Meta as unknown as ModuleMeta), contentMdx: DockerCh03, diagram: () => <DockerNetVolDiagram /> },
+  { ...(m02Meta as unknown as ModuleMeta), contentMdx: DockerCh02 },
+  { ...(m03Meta as unknown as ModuleMeta), contentMdx: DockerCh03 },
   { ...(m04Meta as unknown as ModuleMeta), contentMdx: DockerCh04 },
-  { ...(m05Meta as unknown as ModuleMeta), contentMdx: DockerCh05, diagram: () => <DockerComposeDiagram /> },
-  { ...(m06Meta as unknown as ModuleMeta), contentMdx: DockerCh06, diagram: () => <DockerSecDiagram /> },
+  { ...(m05Meta as unknown as ModuleMeta), contentMdx: DockerCh05 },
+  { ...(m06Meta as unknown as ModuleMeta), contentMdx: DockerCh06 },
   { ...(m07Meta as unknown as ModuleMeta), contentMdx: DockerCh07 },
   { ...(m08Meta as unknown as ModuleMeta), contentMdx: DockerCh08 },
   { ...(m09Meta as unknown as ModuleMeta), contentMdx: DockerCh09 },
@@ -297,9 +183,9 @@ export const DOCKER_COURSE: CourseTrack = {
   number: "03",
   slug: "docker",
   titleEn: "Docker & Podman (Beginner to Advanced)",
-  titleMy: "Docker Fundamentals (Tracks A–H): Architecture, Dockerfiles, Networking, Volumes, Compose, CIS Hardening, Supply Chain & Podman",
-  referenceBook: "Docker Docs · OCI Specs · CIS Docker Benchmark v1.8 · Container Security (Liz Rice) · 2026 Curriculum (Tracks A–H)",
-  subtitleMy: "Container vs VM နှင့် dockerd/containerd/runc architecture မှစ၍ BuildKit/Multi-Stage, Custom Bridge DNS, Named Volumes, Compose Secrets, CIS Hardening, Trivy/SBOM/Cosign နှင့် Rocky Linux Rootless Podman (:Z SELinux) အထိ Tracks A–H အပြည့်အစုံ။",
+  titleMy: "Container Security (2nd Ed.) နှင့် Core Docker/Podman CLI — 2D ပုံပြသင်ခန်းစာများနှင့် လက်တွေ့လေ့ကျင့်ခန်းများ (D.0–D.16)",
+  referenceBook: "Container Security (2nd Ed., Liz Rice) · OCI Specs · CIS Docker Benchmark · Interactive 2D Illustrated Walkthroughs",
+  subtitleMy: "Rootless Podman/Docker စဖွင့်ခြင်းမှစ၍ Syscalls, Capabilities, cgroups v2, Namespaces, VMs, OCI Images, Supply Chain, CVE Scanning, Compose/GitOps, Seccomp/SELinux, Networking, mTLS, Secrets, eBPF Runtime Protection နှင့် OWASP Top 10 အထိ 2D step-by-step ပုံများဖြင့် ကိုယ်တိုင် run လေ့လာနိုင်သော သင်ခန်းစာများ။",
   modules,
   traces,
   labs,

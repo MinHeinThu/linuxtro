@@ -66,6 +66,8 @@ PID    COMM   FD ERR PATH
 
 တိုက်ခိုက်သူများသည် disk-based drift check ကို ရှောင်ရန် **Fileless execution** ကိုလည်း သုံးကြသည်။ ဖိုင်ကို disk သို့ လုံးဝမရေးဘဲ RAM memory ထဲတွင်သာ executable ဖန်တီးပြီး run ခြင်း (ဥပမာ Linux တွင် `memfd_create()` ဖြင့် anonymous memory file ဖန်တီးကာ `execveat()` ခေါ်ခြင်း) ဖြစ်သည်။ Disk ပေါ် ဖိုင်မရှိသဖြင့် traditional file-scanning anti-malware များ မမြင်ပါ။ သို့သော် kernel-level eBPF runtime tool များသည် `execve`/`execveat` syscall ကို kernel ထဲမှ တိုက်ရိုက်စောင့်ကြည့်သဖြင့် memory မှ run သော fileless execution ကိုပါ မြင်နိုင်သည်။
 
+<TryAlong step="STEP 1" title="--read-only + noexec /tmp ဖြင့် Malware Dropper နှင့် Binary Execution ပိတ်ဆို့ကြောင်း စမ်းသပ်ပါ" expect="/usr/local/bin/evil ရေးခြင်းသည် Read-only file system ဖြစ်ပြီး /tmp/t run ခြင်းသည် Permission denied ဖြင့် ပိတ်ခံရမည်။">
+
 လက်တွေ့တွင် drift ကို အခြေခံအကျဆုံး ကာကွယ်နည်းမှာ **root filesystem ကို read-only ထားပြီး writable `/tmp` ကို `noexec` ကန့်သတ်ခြင်း** ဖြစ်သည်။
 
 ```bash
@@ -84,6 +86,8 @@ docker exec lt_ro sh -c 'cp /bin/true /tmp/t && /tmp/t'
 # Positive test: /tmp တွင် scratch data ရေးခြင်း (အောင်မြင်ရမည်)
 docker exec lt_ro sh -c 'echo ok > /tmp/scratch && echo TMP_WRITE_OK'
 ```
+
+</TryAlong>
 
 - `--read-only`: container ၏ root filesystem ကို read-only mount လုပ်သဖြင့် binary အသစ်ထည့်ခြင်း၊ `/etc/passwd` ပြင်ခြင်းကို VFS အဆင့်တွင် `EROFS` ဖြင့် တားသည်။
 - `--tmpfs /tmp:rw,noexec,nosuid,size=16m`: app လိုအပ်သော ယာယီရေးခွင့်ကို RAM-backed `/tmp` တစ်နေရာတည်းတွင်သာ ပေးသည်။ `noexec` ကြောင့် `/tmp` ထဲ download ချထားသော binary ကို run မရ၊ `nosuid` ကြောင့် setuid bit အသက်မဝင်၊ `size=16m` ကြောင့် RAM ပြည့်အောင် DoS မလုပ်နိုင်ပါ။
@@ -144,12 +148,18 @@ Runtime policy ကို enforce သို့မဟုတ် monitor လုပ�
 | Kernel Module | Kernel (unverified) | မြင် | နည်း | Crash လျှင် host တစ်ခုလုံးကျ၊ enterprise များ ပိတ် |
 | **eBPF CO-RE** | **Kernel (verified)** | **မြင် (syscall/LSM)** | **အလွန်နည်း** | **Sidecarless, K8s enriched, in-kernel `Sigkill` ရ** |
 
+<DockerDiagram id="d15-ebpf-runtime-response" />
+
+<TryAlong step="STEP 2" title="Host Kernel တွင် Yama ptrace_scope နှင့် eBPF CO-RE BTF (vmlinux) Support ရှိမရှိ စစ်ပါ" expect="ptrace_scope = 1 နှင့် /sys/kernel/btf/vmlinux ဖိုင်ရှိနေကြောင်း မြင်ရမည်။">
+
 သင့် Rocky Linux 9/10 host တွင် Yama `ptrace` ကန့်သတ်ချက်နှင့် eBPF CO-RE အတွက် BTF support ရှိမရှိ စစ်ဆေးပါ။
 
 ```bash
 cat /proc/sys/kernel/yama/ptrace_scope
 ls -la /sys/kernel/btf/vmlinux
 ```
+
+</TryAlong>
 
 - `ptrace_scope = 1`: direct child process ကိုသာ `ptrace` ခွင့်ပြုသော Yama restricted mode (0 = unrestricted, 2 = admin-only, 3 = no attach)။
 - `/sys/kernel/btf/vmlinux`: ဤဖိုင် ရှိနေခြင်းသည် kernel တွင် BTF (BPF Type Format) ပါဝင်ပြီး eBPF CO-RE (`modern_ebpf`, Tetragon) ကို kernel header install စရာမလိုဘဲ တိုက်ရိုက် run နိုင်ကြောင်း သက်သေဖြစ်သည်။
@@ -342,6 +352,8 @@ Detection သည် alert ဖတ်ရုံ မဟုတ်ပါ။ မီး�
 
 `docker kill` / `docker rm -f` ကို ပထမဆုံး မလုပ်ပါနှင့်။ Container ကို ချက်ချင်းဖျက်လိုက်လျှင် writable overlay layer၊ memory ထဲရှိ fileless payload နှင့် active network socket evidence အားလုံး ပျောက်ဆုံးသွားသည်။
 
+<TryAlong step="STEP 3" title="Quarantine 4-Step Playbook — Disconnect → Pause → Forensic Evidence + SHA-256" expect="paused=true nets={} ဖြစ်ပြီး /var/tmp/lt_evidence_inc01 ထဲတွင် diff, logs, inspect, rootfs.tar နှင့် manifest.sha256 (0400) သိမ်းဆည်းပြီးဖြစ်ရမည်။">
+
 ```bash
 # (1) Network အားလုံးမှ ဖြတ်တောက်ခြင်း (custom network များလည်း သီးခြားဖြုတ်ပါ)
 docker network disconnect bridge lt_rw
@@ -362,6 +374,8 @@ docker export lt_rw -o /var/tmp/lt_evidence_inc01/rootfs.tar
 (cd /var/tmp/lt_evidence_inc01 && sha256sum diff.txt logs.txt inspect.json rootfs.tar > manifest.sha256)
 chmod 0400 /var/tmp/lt_evidence_inc01/*
 ```
+
+</TryAlong>
 
 - `docker network disconnect <net> <ctr>`: container ကို network မှ ဖြုတ်သည်။ Network တစ်ခုထက်ပို၍ ချိတ်ထားလျှင် အားလုံးဖြုတ်ရမည်။
 - `docker pause`: cgroup v2 freezer (`cgroup.freeze`) ကို သုံး၍ process အားလုံးကို ရပ်ထားသည် (`SIGSTOP` မဟုတ်၍ container ထဲ process က ရပ်ထားမှန်း မသိ)။ `inspect` output သည် `paused paused=true nets={}` ဖြစ်ရမည်။
