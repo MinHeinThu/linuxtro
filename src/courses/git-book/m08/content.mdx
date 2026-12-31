@@ -12,6 +12,23 @@ Git ကို default setting အတိုင်း သုံးနေရုံ�
 - **`.gitattributes` (Attributes)** သည် စာရွက်စာတမ်း အမျိုးအစားအလိုက် ("ဒီစာချုပ်ကို ဘယ်လိုထုပ်ပိုးမလဲ၊ ဒီပုံကို ဘယ်လိုစစ်မလဲ") ဖိုင်တွဲတိုင်းနှင့်အတူ တွဲပါသွားသော စံသတ်မှတ်ချက် ဖြစ်သည်။
 - **Client-Side Hooks** သည် စာရွက်ကို မပို့မီ မိမိစားပွဲပေါ်တွင် ကိုယ်တိုင်စစ်ဆေးသည့် checklist ဖြစ်ပြီး၊ **Server-Side Hooks** သည် အဆောက်အဦ ဝင်ပေါက်မှ လုံခြုံရေးဂိတ် (Security Gate) ဖြစ်သည်။ Checklist ကို ဝန်ထမ်းက ကျော်ချင်ကျော်သွားနိုင်သော်လည်း ဝင်ပေါက်လုံခြုံရေးဂိတ်ကို ကျော်၍ မရပါ။
 
+<TryAlong step="SETUP" title="G.8 Customizing Git Sandbox (Bare Server + Client Repo) ဖန်တီးပါ" dir="/var/tmp/git-book-g8" verify="client repo တွင် .gitattributes, hooks, နှင့် hardened bare remote ကို တစ်ဆင့်ချင်း ကိုယ်တိုင် run စမ်းသပ်နိုင်ရမည်။">
+
+```bash
+rm -rf /var/tmp/git-book-g8 && mkdir -p /var/tmp/git-book-g8
+git init --bare -b main /var/tmp/git-book-g8/srv.git
+git clone /var/tmp/git-book-g8/srv.git /var/tmp/git-book-g8/client
+cd /var/tmp/git-book-g8/client
+git config --local user.name "Aung Min" && git config --local user.email "aung@company.example"
+mkdir -p scripts tests
+printf '#!/usr/bin/env bash\necho "deploy"\n' > scripts/deploy.sh
+echo "unit test" > tests/app.test.sh
+git add . && git commit -m "chore: init customization sandbox [ref: 100]"
+git push -u origin main
+```
+
+</TryAlong>
+
 #### Config Scope Hierarchy နှင့် Override အစီအစဉ်
 
 Git သည် setting တစ်ခု၏ တန်ဖိုးကို ရှာသည့်အခါ အကျယ်ဆုံး scope မှ အကျဉ်းဆုံး (အနီးစပ်ဆုံး) scope သို့ အစဉ်အတိုင်း ဖတ်ပြီး **နောက်ဆုံးဖတ်သော တန်ဖိုးက အမြဲအနိုင်ရ (<TermTooltip term="Config Scope Precedence" meaningMy="Git သည် system → global → local → worktree → CLI -c အစဉ်အတိုင်း config ကို ဖတ်ပြီး ပိုမိုတိကျသော အောက်ဆင့်က အပေါ်ဆင့်တန်ဖိုးကို override လုပ်သည့် စည်းမျဉ်း" sectionRef="G.8" />)** သည်။
@@ -259,6 +276,27 @@ Attributes ဖိုင်ကို နေရာ ၂ ခုတွင် ထာ�
 1. **`.gitattributes`** (project root သို့ subdirectory): Git ထဲ commit ပါဝင်၍ clone လုပ်သူ developer အားလုံးနှင့် CI runner အားလုံးတွင် တူညီစွာ အလုပ်လုပ်သည်။
 2. **`.git/info/attributes`**: Commit မပါဘဲ လက်ရှိ local clone တစ်ခုတည်းအတွက်သာ override လုပ်လိုချိန်တွင် သုံးသည်။
 
+<GitDiagram id="g8-attributes-filters" />
+
+<TryAlong step="STEP 1" title=".gitattributes (eol=lf, export-ignore, export-subst) ကို ကိုယ်တိုင် Run စစ်ဆေးပါ" dir="/var/tmp/git-book-g8/client" verify="git check-attr -a တွင် deploy.sh = lf ဖြစ်ပြီး git archive ထဲတွင် tests/ မပါဘဲ BUILD_INFO တွင် commit hash ဝင်နေရမည်။">
+
+```bash
+cd /var/tmp/git-book-g8/client
+cat <<'EOF' > .gitattributes
+* text=auto
+*.sh text eol=lf
+tests/ export-ignore
+BUILD_INFO export-subst
+EOF
+echo 'Release commit: $Format:%h (%cs) %s$' > BUILD_INFO
+git add .gitattributes BUILD_INFO && git commit -m "chore: add .gitattributes [ref: 101]"
+git check-attr -a scripts/deploy.sh
+git archive --format=tar HEAD | tar -tf -
+git archive --format=tar HEAD | tar -xOf - BUILD_INFO
+```
+
+</TryAlong>
+
 #### 1. Cross-Platform Line Endings နှင့် Binary Files သတ်မှတ်ခြင်း
 
 `core.autocrlf` အပေါ် မမှီခိုဘဲ repository တိုင်းတွင် အောက်ပါ production `.gitattributes` baseline ကို commit လုပ်ထားပါ-
@@ -382,6 +420,41 @@ Release commit: a3f91c2 (2026-12-18) chore: add archive export attributes
 Git Hooks များသည် commit လုပ်ခြင်း၊ merge လုပ်ခြင်း၊ push လက်ခံခြင်း စသော Git lifecycle event များ ဖြစ်ပွားချိန်တွင် `.git/hooks/` (သို့ `core.hooksPath`) ထဲမှ အလိုအလျောက် run သည့် executable scripts များဖြစ်သည်။ `git init` လုပ်တိုင်း Git က `.sample` ဖိုင်များ ထည့်ပေးထားပြီး `.sample` ဖြုတ်၍ `chmod +x` ပေးမှသာ active ဖြစ်သည်။
 
 Production security အတွက် အရေးကြီးဆုံး သဘောတရားမှာ **<TermTooltip term="Client-Side vs Server-Side Hooks" meaningMy="Client-side hooks သည် developer စက်ပေါ်တွင် fast feedback ပေးသော်လည်း --no-verify ဖြင့် ကျော်နိုင်ပြီး၊ Server-side hooks (pre-receive/update) သည် Git server ပေါ်တွင် run ၍ push ကို မကျော်နိုင်အောင် ပိတ်ဆို့နိုင်သော hard policy boundary ဖြစ်သည်" sectionRef="G.8" />** ၏ ကွာခြားချက်ဖြစ်သည်။
+
+<GitDiagram id="g8-hooks-lifecycle" />
+
+<TryAlong step="STEP 2" title="Server pre-receive Hook တပ်ပြီး Client --no-verify Bypass ကို Negative Test စမ်းပါ" dir="/var/tmp/git-book-g8/client" verify="git commit --no-verify ဖြင့် fake AWS key တင်ပြီး push ကြည့်လျှင် server pre-receive hook က [remote rejected] ဖြင့် ပိတ်ဆို့ရမည်။">
+
+```bash
+# 1. Bare server hardening နှင့် pre-receive policy hook တပ်ဆင်ခြင်း
+git -C /var/tmp/git-book-g8/srv.git config receive.fsckObjects true
+git -C /var/tmp/git-book-g8/srv.git config receive.denyNonFastForwards true
+git -C /var/tmp/git-book-g8/srv.git config receive.denyDeletes true
+
+cat <<'HOOK' > /var/tmp/git-book-g8/srv.git/hooks/pre-receive
+#!/bin/sh
+set -eu
+ZERO="0000000000000000000000000000000000000000"
+while read -r oldrev newrev refname; do
+  [ "$newrev" = "$ZERO" ] && exit 1
+  range=$([ "$oldrev" = "$ZERO" ] && printf '%s' "$newrev" || printf '%s..%s' "$oldrev" "$newrev")
+  if git show --format= --unified=0 "$range" | grep -qE '^\+.*AKIA[0-9A-Z]{16}'; then
+    echo "[POLICY] Secret pattern detected — push rejected!" >&2
+    exit 1
+  fi
+done
+HOOK
+chmod +x /var/tmp/git-book-g8/srv.git/hooks/pre-receive
+
+# 2. Negative Test: --no-verify ဖြင့် push စမ်းသပ်ခြင်း (server က ငြင်းပယ်ရမည်!)
+cd /var/tmp/git-book-g8/client
+echo 'AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE' > leak.env
+git add leak.env && git commit --no-verify -m "test: secret bypass [ref: 999]"
+git push origin main || true
+git reset --hard HEAD~1
+```
+
+</TryAlong>
 
 #### Client-Side Hooks (Developer Fast Feedback — NOT a Security Boundary)
 

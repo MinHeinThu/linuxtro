@@ -27,6 +27,21 @@ Branch များ (`main`, `feature/auth`) သည်ကား ထိုသိ�
 
 ### G.10.1 Plumbing နှင့် Porcelain — `.git` Directory အတွင်းပိုင်း <SectionRef section="G.10.1" />
 
+<GitDiagram id="g10-dotgit-anatomy" />
+
+<TryAlong step="SETUP" title="G.10 Internals Plumbing Sandbox ဖွင့်ပြီး .git/ အတွင်းသားကို ဖွင့်ကြည့်ပါ" dir="/var/tmp/lt_git_m10_demo" verify=".git/ ထဲတွင် HEAD, config, hooks/, info/, objects/, refs/ တို့ ပေါ်နေပြီး index မပေါ်သေးကြောင်း မြင်ရမည်။">
+
+ဤအခန်းတစ်လျှောက် `git add` နှင့် `git commit` တစ်ခုမှ မသုံးဘဲ plumbing commands များဖြင့် Git repository ကို သုညမှ တည်ဆောက်စမ်းသပ်ရန် sandbox ဖွင့်ပါ-
+
+```bash
+rm -rf /var/tmp/lt_git_m10_demo && mkdir -p /var/tmp/lt_git_m10_demo && cd /var/tmp/lt_git_m10_demo
+git init -b main
+git config --local user.name "Learner" && git config --local user.email "learner@example.com"
+ls -F1 .git
+```
+
+</TryAlong>
+
 Git ကို စတင်ရေးသားစဉ်က အသုံးပြုရလွယ်သော VCS တစ်ခုအဖြစ်ထက် UNIX-style toolkit တစ်ခုအဖြစ် ဒီဇိုင်းထုတ်ခဲ့သည်။ ထို့ကြောင့် Git subcommand များကို အုပ်စုနှစ်ခု ခွဲထားသည် —
 
 - **<TermTooltip term="Porcelain" meaningMy="နေ့စဉ် developer များအသုံးပြုရန် အဆင်ပြေအောင် ဖန်တီးထားသော high-level Git command များ — ဥပမာ git status, git add, git commit, git switch, git merge" sectionRef="G.10.1" />** — လူသားများ နေ့စဉ်သုံးရန် အဆင်ပြေအောင် output ပုံစံ၊ color နှင့် safety prompt များ ပါဝင်သော high-level command များ။
@@ -67,6 +82,16 @@ refs/
 ### G.10.2 Git Objects — Blob, Tree, Commit နှင့် Object Storage <SectionRef section="G.10.2" />
 
 Git သည် **<TermTooltip term="Content-Addressable Filesystem" meaningMy="ဖိုင်နာမည် သို့မဟုတ် memory address အစား data ၏ cryptographic hash (SHA-1 သို့မဟုတ် SHA-256) ကို key အဖြစ်အသုံးပြု၍ သိမ်းဆည်းရှာဖွေသော storage model" sectionRef="G.10.2" />** ဖြစ်သည်။ ဆိုလိုသည်မှာ data တစ်ခုကို database ထဲ ထည့်လိုက်တိုင်း Git က ထို data ၏ header + content ပေါ်မှ cryptographic hash တွက်ထုတ်ပြီး ထို hash ကို key အဖြစ် ပြန်ပေးသည်။
+
+အောက်ပါ 4-step 2D Plumbing Diagram ကို နှိပ်ကြည့်ပြီး `git add` / `git commit` မသုံးဘဲ Blob → Tree → Commit → Branch ကို သင့် terminal ထဲတွင် တစ်ဆင့်ချင်း လိုက်တည်ဆောက်ပါ-
+
+<GitDiagram id="g10-plumbing-chain" />
+
+<TryAlong step="STEP 1" title="git add / git commit မသုံးဘဲ Blob → Tree → Commit → main ကို ကိုယ်တိုင်တည်ဆောက်ပါ" dir="/var/tmp/lt_git_m10_demo" verify="git log --stat main တွင် C1 နှင့် C2 commits ၂ ခုလုံး ပေါ်လာပြီး .git/objects/83/baae... ကို မျက်မြင်တွေ့ရမည်။">
+
+အောက်ပါ §10.2.1 မှ §10.3.1 အထိ commands များ (`hash-object`, `update-index`, `write-tree`, `commit-tree`, `update-ref`) ကို `/var/tmp/lt_git_m10_demo` ထဲတွင် အစဉ်လိုက် run ပြီး သင့်ကိုယ်ပိုင် commit graph ကို တည်ဆောက်ပါ။
+
+</TryAlong>
 
 #### 1. Blob Object ဖန်တီးခြင်းနှင့် စစ်ဆေးခြင်း
 
@@ -292,6 +317,14 @@ Packfile စုံတွဲတွင် ဖိုင် ၂ ခု ပါဝင�
 
 **အရေးကြီးသော အတွင်းပိုင်း လျှို့ဝှက်ချက် (Reverse Delta Direction):** Git သည် packfile ထဲတွင် **အဟောင်းဆုံးဗားရှင်းကို base ထားပြီး အသစ်ကို delta သိမ်းတာ မဟုတ်ပါ**။ **နောက်ဆုံး (အသစ်ဆုံး) ဗားရှင်းကို full object အဖြစ် အပြည့်သိမ်းပြီး၊ ဗားရှင်းအဟောင်းများကိုသာ နောက်ဆုံးဗားရှင်းမှ နောက်ပြန် delta အဖြစ် သိမ်းသည်**။ အကြောင်းမှာ developer နှင့် CI pipeline များသည် 99% အချိန်တွင် လက်ရှိ `HEAD` (အသစ်ဆုံး) ဗားရှင်းကိုသာ checkout/read လုပ်ကြသဖြင့် delta chain ပြန်ဖြည်စရာမလိုဘဲ အမြန်ဆုံး ဖတ်နိုင်ရန် ဖြစ်သည်။
 
+<GitDiagram id="g10-packfile-delta" />
+
+<TryAlong step="STEP 2" title="git gc မတိုင်မီနှင့် ပြီးနောက် Reverse Delta Packfile ချုံ့သွားပုံကို ကိုယ်တိုင် Run စစ်ပါ" dir="/var/tmp/lt_git_m10_demo" verify="git verify-pack -v တွင် 44 KB big.txt ၏ ဗားရှင်းအဟောင်းသည် 18-byte delta object ဖြစ်သွားကြောင်း မြင်ရမည်။">
+
+အောက်ပါ `big.txt` + `git gc` + `git verify-pack -v` commands များကို သင့် `/var/tmp/lt_git_m10_demo` repo ထဲတွင် run ကြည့်ပါ။
+
+</TryAlong>
+
 လက်တွေ့စမ်းသပ်ကြည့်ပါ —
 
 ```bash
@@ -325,6 +358,8 @@ chain length = 1: 1 object
 ---
 
 ### G.10.5 The Refspec — Namespace Mapping နှင့် Remote Ref Control <SectionRef section="G.10.5" />
+
+<GitDiagram id="g10-refspec-protocol" />
 
 `git remote add origin <url>` လုပ်လိုက်တိုင်း `.git/config` ထဲတွင် အောက်ပါ line တစ်ကြောင်း အလိုအလျောက် ဝင်လာသည် —
 

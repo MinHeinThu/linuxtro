@@ -4,6 +4,25 @@ Git ကို ကိုယ့် laptop ပေါ်မှာ တစ်ယော
 
 ရိုးရိုးရှင်းရှင်း မြင်ကြည့်ပါ — သင့် laptop ထဲက Git repo ဟာ **"စာရေးစားပွဲ (working tree) + ဖိုင်ဗီရို (`.git` database)"** နှစ်ခုတွဲနေတဲ့ ရုံးခန်းတစ်ခန်းနဲ့ တူပါတယ်။ Server ပေါ်မှာကျတော့ ဘယ်သူမှ တိုက်ရိုက် ဝင်စာမရေးဘဲ အားလုံးက ဖိုင်လာအပ်၊ ဖိုင်လာထုတ်ကြမှာမို့ **စာရေးစားပွဲ မပါဘဲ ဖိုင်ဗီရိုသီးသန့်** ထားရပါတယ်။ အဲဒီ ဖိုင်ဗီရိုသီးသန့် repo ကို **Bare Repository** လို့ ခေါ်ပြီး၊ အဲဒီဆီ ဖိုင်ပို့တဲ့ လမ်းကြောင်းတွေကို **Git Transport Protocols** လို့ ခေါ်ပါတယ်။
 
+<TryAlong step="SETUP" title="G.4 Server Practice Workspace ဖန်တီးပြီး Bare Server + Client Repo စဖွင့်ပါ" dir="/var/tmp/lt_git_demo" verify="app.git တွင် core.bare = true ဖြစ်ပြီး dev-client မှ push အောင်မြင်ရမည်။">
+
+ဤအခန်းတစ်လျှောက် Git server mechanics နှင့် `pre-receive` hook များကို တကယ့် local bare server ပေါ်တွင် ကိုယ်တိုင် run စမ်းသပ်နိုင်ရန် sandbox workspace ကို အရင်ဖွင့်ပါ-
+
+```bash
+rm -rf /var/tmp/lt_git_demo && mkdir -p /var/tmp/lt_git_demo
+git init --bare -b main --shared=group /var/tmp/lt_git_demo/app.git
+chmod 0750 /var/tmp/lt_git_demo/app.git
+
+# Client repo တစ်ခု clone ပြီး ပထမ commit push စမ်းခြင်း
+git clone /var/tmp/lt_git_demo/app.git /var/tmp/lt_git_demo/dev-client
+cd /var/tmp/lt_git_demo/dev-client
+git config --local user.name "Dev Ops" && git config --local user.email "dev@rocky.local"
+echo "service=api" > app.conf && git add app.conf && git commit -m "chore: init server demo"
+git push -u origin main
+```
+
+</TryAlong>
+
 ---
 
 ### G.4.1 Bare Repository ဆိုတာ ဘာလဲ နှင့် Server ပေါ်တွင် ဘာကြောင့် လိုအပ်သလဲ (*Pro Git* §4.2) <SectionRef section="G.4.1" />
@@ -11,6 +30,17 @@ Git ကို ကိုယ့် laptop ပေါ်မှာ တစ်ယော
 Normal Git repository တစ်ခုတွင် source code ဖိုင်များ ရှိနေသော working tree နှင့် history သိမ်းသော `.git/` directory နှစ်ခုလုံး ပါဝင်သည်။ အကယ်၍ server ပေါ်တွင် normal (non-bare) repository တစ်ခု ထားပြီး `main` branch ကို checkout လုပ်ထားချိန် အခြား developer တစ်ဦးက `git push origin main` လုပ်လိုက်ပါက server ၏ `HEAD` pointer သည် commit အသစ်သို့ ရွေ့သွားသော်လည်း server working tree ထဲရှိ ဖိုင်များသည် ဟောင်းနေမြဲ ဖြစ်ကာ state ကွဲလွဲ (desync) သွားမည်။ ထို့ကြောင့် Git သည် default အားဖြင့် (`receive.denyCurrentBranch = refuse`) checked-out branch သို့ push ခြင်းကို ငြင်းပယ်သည်။
 
 ထိုပြဿနာကို ဖြေရှင်းရန် server ပေါ်ရှိ repository အားလုံးကို <TermTooltip term="Bare Repository" meaningMy="Working tree ဖိုင်များ မပါဝင်ဘဲ .git object database (objects, refs, hooks, HEAD, config) ကိုသာ သိမ်းထားသော server-side repository။ Push လက်ခံရန် core.bare = true ဖြစ်ရသည်။" sectionRef="G.4" /> အဖြစ် ဖန်တီးရပြီး convention အရ folder အမည်ကို `.git` ဖြင့် အဆုံးသတ်သည်။
+
+<GitDiagram id="g4-bare-vs-working" />
+
+<TryAlong step="STEP 1" title="Bare Repository အတွင်းပိုင်းနှင့် core.bare Config ကို ကိုယ်တိုင်စစ်ဆေးပါ" dir="/var/tmp/lt_git_demo" verify="HEAD, config, hooks, objects, refs တို့ကို root တွင် တိုက်ရိုက်မြင်ရပြီး core.bare သည် true ထွက်ရမည်။">
+
+```bash
+ls -la /var/tmp/lt_git_demo/app.git
+git --git-dir=/var/tmp/lt_git_demo/app.git config --bool core.bare
+```
+
+</TryAlong>
 
 **Bare repository ဖန်တီးခြင်းနှင့် စစ်ဆေးခြင်း (အသစ်ဖန်တီးခြင်း vs ရှိပြီး repo မှ export လုပ်ခြင်း):**
 
@@ -54,6 +84,8 @@ true
 ### G.4.2 Git Transport Protocols ၄ မျိုး နှိုင်းယှဉ်ချက် (*Pro Git* §4.1) <SectionRef section="G.4.2" />
 
 Git client နှင့် server ကြား commit objects များ ပေးပို့ရန် protocol ၄ မျိုး ရှိသည်။ Production အတွက် မည်သည့် protocol ကို ရွေးရမည်၊ မည်သည့် protocol ကို ရှောင်ရမည်ကို ရှင်းရှင်းလင်းလင်း ခွဲခြားသိထားရမည်-
+
+<GitDiagram id="g4-protocols" />
 
 | Protocol | URL ပုံစံ | Auth | Encryption | Default Port | Production အဆင့်အတန်း |
 |---|---|---|---|---|---|
@@ -371,6 +403,23 @@ Client-side hooks (`pre-commit`, `commit-msg`, `pre-push`) သည် developer l
 - **<TermTooltip term="pre-receive hook" meaningMy="Client push တစ်ခုလုံး၏ ref updates များကို stdin မှ ဖတ်ပြီး server refs မပြောင်းမီ စစ်ဆေးသော server-side hook။ Non-zero exit code ပြန်ပါက push တစ်ခုလုံးကို atomically ငြင်းပယ်သည်။" sectionRef="G.4" />:** Push တစ်ခုလုံးအတွက် တစ်ကြိမ်သာ run ပြီး stdin မှ `<old-oid> <new-oid> <ref-name>` လိုင်းများကို ဖတ်သည်။ Exit code `1` ပြန်လျှင် push ထဲပါသမျှ branch/tag update အားလုံးကို ငြင်းပယ်သည် (all-or-nothing)။
 - **<TermTooltip term="update hook" meaningMy="Push ထဲပါသော ref (branch/tag) တစ်ခုချင်းစီအတွက် သီးခြား run သော server-side hook။ တစ်ခုကို ငြင်းပယ်ပြီး ကျန် branch များကို ဆက်လက်ခွင့်ပြုနိုင်သည်။" sectionRef="G.4" />:** Ref တစ်ခုချင်းစီအတွက် `$1` (ref), `$2` (old-oid), `$3` (new-oid) arguments ဖြင့် run ၍ per-branch ACL စစ်ရန် သင့်တော်သည်။
 - **`post-receive`:** Refs များ update ပြီးမှ run ၍ CI pipeline trigger, Slack/email alert, သို့ mirror sync လုပ်ရန် သုံးသည် (push ကို ပြန်မငြင်းနိုင်)။
+
+<GitDiagram id="g4-server-push-hooks" />
+
+<TryAlong step="STEP 2" title="Server-Side pre-receive Hook တပ်ပြီး .env Push ကို ပိတ်ဆို့ကြောင်း ကိုယ်တိုင်စမ်းပါ" dir="/var/tmp/lt_git_demo/dev-client" verify="git commit --no-verify ဖြင့် .env တင်ပြီး push လျှင်ပင် [POLICY REJECT] (pre-receive hook declined) ဖြင့် server က ငြင်းပယ်ရမည်။">
+
+အောက်ပါ `pre-receive` hook script ကို `/var/tmp/lt_git_demo/app.git/hooks/pre-receive` ထဲ တပ်ဆင်ပြီး client မှ `.env` ဖိုင် push ကြည့်ပါ-
+
+```bash
+# Hook တပ်ဆင်ပြီးနောက် client repo မှ .env ဖိုင် push စမ်းသပ်ခြင်း
+cd /var/tmp/lt_git_demo/dev-client
+echo "SECRET=123" > .env && git add .env && git commit --no-verify -m "test: try pushing secret"
+git push origin main || true
+# စမ်းသပ်ပြီးလျှင် local commit ကို ပြန်ဖြုတ်ထားပါ
+git reset --hard HEAD~1
+```
+
+</TryAlong>
 
 **Runnable POSIX `pre-receive` hook example (`.env` secret ဖိုင်နှင့် direct `main` delete ကို ပိတ်ဆို့ခြင်း):**
 

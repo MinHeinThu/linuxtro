@@ -39,6 +39,7 @@
 - G.10 Git Internals — ✅ commit `53fa682` (3,783 words, 13 H3, 15 tooltips, 4 labs / 10 steps, 10 quizzes)
 - GFM tables fixed — commits `9b935ef`, `ea26975`
 - Git install/identity preflight (`G.1.0`, `LG.0`) — commit `3aa94d3`
+- Git interactive 2D renovation (`G.1`–`G.10`): added `<TryAlong>` live practice repo walkthroughs starting from `G.1.0` setup + 34 custom 2D step-by-step `<GitDiagram>` SVG illustrations (no 3D) across all 10 chapters, replacing empty `DiagramStage` shells.
 
 ## Recent Docker work
 

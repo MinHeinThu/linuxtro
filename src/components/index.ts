@@ -1,8 +1,10 @@
 export { BeyondBook, BeyondBookBadge } from "./BeyondBook";
 export { ChapterSidebar } from "./ChapterSidebar";
 export { CodeBlock } from "./CodeBlock";
+export { GitDiagram } from "./git/GitDiagram";
 export { MarkdownTable } from "./MarkdownTable";
 export { SectionRef } from "./SectionRef";
 export { TermTooltip } from "./TermTooltip";
 export { ThemeToggle } from "./ThemeToggle";
+export { TryAlong } from "./TryAlong";
 export { Warning } from "./Warning";

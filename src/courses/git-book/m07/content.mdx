@@ -4,7 +4,26 @@ Git Tools ဆိုတာ အသစ်ထပ်တိုးထားတဲ့ Ve
 
 Git ရဲ့ အနှစ်သာရမှာ commit တွေဟာ hash နဲ့ အမည်ပေးထားတဲ့ immutable snapshot တွေဖြစ်ပြီး branch တွေဟာ ဒီ snapshot တွေဆီ ညွှန်တဲ့ ရွေ့လျားနိုင်တဲ့ pointer တွေဖြစ်တယ်ဆိုတာပါ။ ဒါကြောင့် tool အများစုဟာ data အသစ်ဖန်တီးတာမဟုတ်ဘဲ pointer ကို ရွေ့တာ၊ object အဟောင်းကို ပြန်ဖတ်တာ၊ ဒါမှမဟုတ် working tree ကို object တစ်ခုနဲ့ ပြန်ညှိတာ ဖြစ်တယ်။ ဒီသဘောတရားကို နားလည်ထားရင် `reflog` နဲ့ ပြန်ကယ်နိုင်တဲ့ အလုပ် (committed snapshot) နဲ့ ဘယ်တော့မှ မပြန်နိုင်တဲ့ အလုပ် (uncommitted / untracked file) ကို ခွဲခြားနိုင်ပါတယ်။
 
-ဒီအခန်းရဲ့ tool တွေကို လေးအုပ်စုခွဲကြည့်ပါ- **Inspect** (`git grep`, `git log -S`, `git blame`, `git bisect`), **Preserve** (`git stash`, `git worktree`, `git bundle`), **Move/Rewrite** (`git cherry-pick`, `git rebase -i`, `git reset`, `git filter-repo`), နဲ့ **Compose/Transport** (`git submodule`, `git replace`, signing & credential helpers)။ လေ့ကျင့်ခန်းတိုင်းမှာ ဒီအုပ်စုထဲက ဘယ်ဟာကို သုံးနေတယ်၊ ဘယ် state ပြောင်းတယ်ဆိုတာကို အရင်ပြောနိုင်ရပါမယ်။
+ဒီအခန်းရဲ့ tool တွေကို လေးအုပ်စုခွဲကြည့်ပါ- **Inspect** (`git grep`, `git log -S`, `git blame`, `git bisect`), **Preserve** (`git stash`, `git worktree`, `git bundle`), **Move/Rewrite** (`git cherry-pick`, `git rebase -i`, `git reset`, `git filter-repo`), နဲ့ **Compose/Transport** (`git submodule`, `git replace`, signing & credential helpers)။ လေ့ကျင့်ခန်းတိုင်းမှာ ဒီအုပ်စုထဲက ဘယ်ဟာကို သုံးနေတယ်၊ ဘယ် state ပြောင်းတယ်ဆိုတာကို 2D ပုံများကြည့်ရင်း ကိုယ်တိုင် run စမ်းသပ်သွားပါမယ်။
+
+<TryAlong step="SETUP" title="G.7 Git Tools Sandbox Repo (Commit ၈ ခု + Regression ပါသော Live Repo) ဖန်တီးပါ" dir="/var/tmp/git-book-g7" verify="git log --oneline တွင် C1 မှ C8 အထိ commits ၈ ခုနှင့် v1.0 tag ရှိနေရမည်။">
+
+Stash, Reset, Reflog, နှင့် Bisect ကို ကိုယ်တိုင် run စမ်းသပ်နိုင်ရန် commits ၈ ခု (`C5` တွင် `BAD_TIMEOUT=0` bug စဝင်ထားသော) repo တစ်ခုကို စတင်ဖန်တီးပါ-
+
+```bash
+rm -rf /var/tmp/git-book-g7 && mkdir -p /var/tmp/git-book-g7 && cd /var/tmp/git-book-g7
+git init -b main
+git config --local user.name "Tools Lab" && git config --local user.email "tools@local"
+
+for i in 1 2 3 4 5 6 7 8; do
+  if [ "$i" -eq 5 ]; then echo "BAD_TIMEOUT=0" > runtime.conf; else echo "STEP=$i" >> app.log; fi
+  git add -A && git commit -qm "chore: C$i release step $i"
+  [ "$i" -eq 1 ] && git tag -a v1.0 -m "known good baseline"
+done
+git log --oneline --decorate
+```
+
+</TryAlong>
 
 ### G.7.1 Revision Selection & Interactive Staging (*Pro Git* Ch 7.1–7.2) <SectionRef section="G.7.1" />
 
@@ -76,6 +95,26 @@ Clean က tracked မဟုတ်တဲ့ file တွေကို disk ပေ�
 - `-X`: ignored file များကိုသာ ဖျက်ပြီး normal untracked scratch file များကို ချန်ထားသည်။
 
 Modern Git တွင် hotfix အတွက် WIP ကို stash လုပ်နေစရာမလိုဘဲ **<TermTooltip term="Worktree" meaningMy="Repository တစ်ခုတည်း၏ object store (`.git`) ကို မျှဝေသုံးပြီး branch အများအပြားကို သီးခြား directory များတွင် တစ်ပြိုင်နက် checkout ဖွင့်ထားနိုင်သော Git feature" sectionRef="G.7.2" />** (`git worktree`) ကို သုံးနိုင်သည်။ စားပွဲတစ်လုံးတည်းပေါ် ဖိုင်တွေ သိမ်းလိုက်ထုတ်လိုက်လုပ်မယ့်အစား စားပွဲအသေးတစ်လုံး ဘေးမှာ ထပ်ချပြီး hotfix ပြင်သလိုဖြစ်သည်။
+
+<GitDiagram id="g7-stash-worktree" />
+
+<TryAlong step="STEP 1" title="git stash push -u နှင့် Parallel git worktree ကို ကိုယ်တိုင် Run နှိုင်းယှဉ်ပါ" dir="/var/tmp/git-book-g7" verify="stash list တွင် WIP ကို မြင်ရပြီး git worktree list တွင် main နှင့် linked hotfix worktree ၂ ခုလုံး ပေါ်ရမည်။">
+
+```bash
+cd /var/tmp/git-book-g7
+echo "wip=1" >> app.log && echo "scratch" > draft.tmp
+git stash push -u -m "wip: save app.log and draft.tmp"
+git stash list
+git stash pop
+
+# Parallel hotfix worktree ဖွင့်ပြီး စစ်ဆေးကာ ပြန်ရှင်းခြင်း
+git worktree add /var/tmp/git-book-g7-hotfix -b hotfix/tls v1.0
+git worktree list
+git worktree remove /var/tmp/git-book-g7-hotfix && git branch -d hotfix/tls
+git restore app.log && rm -f draft.tmp
+```
+
+</TryAlong>
 
 ```bash
 # 1) Tracked + untracked WIP ကို message နှင့်အတူ သိမ်းခြင်း (deprecated `stash save` မသုံးပါ)
@@ -191,7 +230,25 @@ Incident response မှာ ဒီ tool က အလွန်အသုံးဝင
 
 History rewrite ဆိုတာ commit object အဟောင်းကို တိုက်ရိုက်ပြင်တာ မဟုတ်ပါ။ Content/parent အသစ်နဲ့ **commit object အသစ် (SHA အသစ်)** ဖန်တီးပြီး branch pointer ကို ရွေ့တာပါ။ `git commit --amend` က နောက်ဆုံး commit ကို အစားထိုးတယ်။ `git rebase -i HEAD~5` က commit ၅ ခုကို `reword`/`squash`/`fixup`/`edit`/`drop` လုပ်တယ်။ `git commit --fixup <sha>` နဲ့ `git rebase -i --autosquash` က fixup commit ကို မူရင်း commit ဆီ အလိုအလျောက် စီပေါင်းပေးတယ်။ **Golden Rule:** ဒီ command အားလုံးကို local-only သို့မဟုတ် သင့်ကိုယ်ပိုင် unshared feature branch တွင်သာ သုံးပါ။
 
-`git reset` ကို **Three Trees** ဇယားနဲ့ မှတ်ထားရင် ဘယ်တော့မှ မမှားတော့ပါ-
+`git reset` ကို **Three Trees** 2D ပုံနှင့် ဇယားနဲ့ တွဲမှတ်ထားရင် ဘယ်တော့မှ မမှားတော့ပါ-
+
+<GitDiagram id="g7-reset-machine" />
+
+<TryAlong step="STEP 2" title="reset --soft / --mixed / --hard နှင့် git reflog Rescue ကို ကိုယ်တိုင် Run ပါ" dir="/var/tmp/git-book-g7" verify="reset --hard HEAD~1 လုပ်ပြီးနောက် git reflog မှ C8 commit SHA ကို ပြန်ကယ်နိုင်ရမည်။">
+
+```bash
+cd /var/tmp/git-book-g7
+# 1. C8 ကို --hard ဖြင့် ဖျက်ချကြည့်ခြင်း (main သည် C7 သို့ ရောက်သွားမည်!)
+git reset --hard HEAD~1
+git log --oneline -2
+
+# 2. Reflog ဖြင့် "ပျောက်သွားသော" C8 ကို ပြန်ရှာပြီး main ကို ပြန်ကယ်ခြင်း!
+git reflog -n 3
+git reset --hard HEAD@{1}
+git log --oneline -2
+```
+
+</TryAlong>
 
 | Command | HEAD (Branch Pointer) | Staging Index | Working Tree | ဘယ်အချိန်သုံးမလဲ |
 |---|---|---|---|---|
@@ -271,7 +328,22 @@ Production repo မှာ tool တွေကို တစ်ခုတည်း �
 
 ### G.7.7 Debugging with Git: Bisect, Blame & Evidence (*Pro Git* Ch 7.10) <SectionRef section="G.7.7" />
 
-**<TermTooltip term="Bisect" meaningMy="Commit များစွာအတွင်း bug စဝင်သည့် commit ကို good/bad အမှတ်အသားဖြင့် binary search လုပ်ရှာသော Git command — O(log N) ကြိမ်သာ စမ်းရသည်" sectionRef="G.7.7" />** က regression ကို ရှာတဲ့ အကောင်းဆုံး tool ပါ။ Commit 1,000 ကြားမှာ bug ရှာဖို့ တစ်ခုချင်းစစ်ရင် 1,000 ကြိမ် လိုပေမယ့် `bisect` က binary search ဖြင့် အများဆုံး **10 ကြိမ်** ($\log_2 1000 \approx 10$) အတွင်း ပထမဆုံး bad commit ကို ရှာပေးတယ်။
+**<TermTooltip term="Bisect" meaningMy="Commit များစွာအတွင်း bug စဝင်သည့် commit ကို good/bad အမှတ်အသားဖြင့် binary search လုပ်ရှာသော Git command — O(log N) ကြိမ်သာ စမ်းရသည်" sectionRef="G.7.7" />** က regression ကို ရှာတဲ့ အကောင်းဆုံး tool ပါ။ Commit 1,000 ကြားမှာ bug ရှာဖို့ တစ်ခုချင်းစစ်ရင် 1,000 ကြိမ် လိုပေမယ့် `bisect` က binary search ဖြင့် အများဆုံး **10 ကြိမ်** (`log₂ 1000 ≈ 10`) အတွင်း ပထမဆုံး bad commit ကို ရှာပေးတယ်။
+
+<GitDiagram id="g7-bisect-search" />
+
+<TryAlong step="STEP 3" title="git bisect run ဖြင့် C1..C8 ကြား Bug စဝင်သော C5 ကို အလိုအလျောက် ရှာကြည့်ပါ" dir="/var/tmp/git-book-g7" verify="git bisect run က chore: C5 release step 5 ကို first bad commit အဖြစ် တိကျစွာ ဖော်ထုတ်ပေးရမည်။">
+
+```bash
+cd /var/tmp/git-book-g7
+git bisect start
+git bisect bad HEAD
+git bisect good v1.0
+git bisect run sh -c '! grep -q "BAD_TIMEOUT=0" runtime.conf 2>/dev/null'
+git bisect reset
+```
+
+</TryAlong>
 
 `git bisect run <script>` ရဲ့ **exit code contract** ကို အတိအကျ မှတ်ထားပါ-
 - Exit `0`: **good** (bug မရှိ)
@@ -309,6 +381,8 @@ git blame -w -C -C -L 40,60 src/render.ts
 ### G.7.8 Submodules — Exact SHA Contracts (*Pro Git* Ch 7.11) <SectionRef section="G.7.8" />
 
 **<TermTooltip term="Gitlink" meaningMy="Parent repository ၏ tree ထဲတွင် mode 160000 ဖြင့် သိမ်းထားသော အခြား repository ၏ exact commit SHA — file content မဟုတ်ဘဲ commit pointer ကို pin လုပ်ထားသည်" sectionRef="G.7.8" />** က submodule ရဲ့ အဓိကအချက်ပါ။ Git tree object ထဲမှာ normal file သည် mode `100644` (blob), directory သည် `040000` (tree) ဖြစ်ပြီး submodule သည် **`160000` (commit pointer)** ဖြစ်သည်။ Parent repo က child repo ရဲ့ file တွေကို ကူးမသိမ်းပါ — `.gitmodules` မှာ URL/path mapping ကို သိမ်းပြီး parent tree ထဲမှာ exact commit SHA ကို pin လုပ်ထားသည်။
+
+<GitDiagram id="g7-submodule-gitlink" />
 
 `git submodule status` output ရဲ့ ရှေ့ဆုံး character ကို ဖတ်တတ်ရမည်-
 - ` ` (space): clean — checked-out commit နှင့် parent tree pin SHA ကိုက်ညီသည်။

@@ -7,6 +7,33 @@
 
 *Pro Git* Chapter 6 သည် GitHub ကို အသုံးပြုရာတွင် တစ်ဦးချင်း account လုံခြုံရေး (6.1) မှစ၍ open-source/team collaboration (6.2), maintainer PR ref mechanics (6.3), organization governance (6.4), နှင့် webhooks/API automation (6.5) အထိ အဆင့်ဆင့် သင်ကြားပေးသည်။ ဤအခန်းတွင် စာအုပ်ပါ အခြေခံယန္တရားများကို မူရင်းအတိုင်း နားလည်စေပြီး၊ ယနေ့ production GitHub တွင် ဖျက်သိမ်းပြီးဖြစ်သော စနစ်ဟောင်းများ (Password auth, SMS-only 2FA, GitHub Services) ကို ခေတ်မီလုံခြုံရေး စံနှုန်းများဖြင့် ပြင်ဆင်အစားထိုး ဖော်ပြထားသည်။
 
+<TryAlong step="SETUP" title="G.6 Local GitHub Simulation Repo (CODEOWNERS, PR Refs နှင့် Webhook HMAC စမ်းရန်)" dir="/var/tmp/git-book-g6" verify="bare server ပေါ်တွင် refs/pull/42/head ရှိနေပြီး local repo မှ CODEOWNERS နှင့် PR fetch ကို ကိုယ်တိုင် run စမ်းနိုင်ရမည်။">
+
+GitHub ပေါ် live push မလုပ်ဘဲ PR refs (`refs/pull/42/head`), `.github/CODEOWNERS`, နှင့် Webhook HMAC-SHA256 verification ကို သင့်စက်တွင် ကိုယ်တိုင် run ကြည့်နိုင်ရန် local sandbox ဖွင့်ပါ-
+
+```bash
+rm -rf /var/tmp/git-book-g6 && mkdir -p /var/tmp/git-book-g6
+git init --bare -b main /var/tmp/git-book-g6/github-origin.git
+git clone /var/tmp/git-book-g6/github-origin.git /var/tmp/git-book-g6/blink
+cd /var/tmp/git-book-g6/blink
+git config --local user.name "Aung Kyaw"
+git config --local user.email "12345678+aungkyaw@users.noreply.github.com"
+
+mkdir -p .github
+printf '* @org/platform-reviewers\n/.github/workflows/ @org/security-team\n' > .github/CODEOWNERS
+echo "BLINK_MS=1000" > blink.ino
+git add .github/CODEOWNERS blink.ino && git commit -m "chore: init blink repo with CODEOWNERS"
+git push -u origin main
+
+# Contributor PR #42 commit ဖန်တီးပြီး server ပေါ်တွင် refs/pull/42/head အဖြစ် တင်ထားခြင်း
+git switch -c fix/42-slow-blink
+echo "BLINK_MS=3000" > blink.ino && git commit -am "fix: increase blink interval to 3000ms"
+git push origin HEAD:refs/pull/42/head
+git switch main && git branch -D fix/42-slow-blink
+```
+
+</TryAlong>
+
 ---
 
 ### G.6.1 Account Setup, Identity နှင့် Modern Authentication (*Pro Git* 6.1) <SectionRef section="G.6.1" />
@@ -180,6 +207,19 @@ Maintainer တစ်ဦးအနေဖြင့် contributor များစ�
 
 GitHub server သည် open/closed Pull Request တိုင်းကို **<TermTooltip term="Pull Request Ref" meaningMy="GitHub server က PR တစ်ခုစီအတွက် refs/heads/ အောက်တွင် မဟုတ်ဘဲ refs/pull/<N>/head (PR tip commit) နှင့် refs/pull/<N>/merge (test merge result) အဖြစ် ဖော်ပြထားသော read-only pseudo-branch reference များ" sectionRef="G.6.3" />** အဖြစ် server ပေါ်တွင် အလိုအလျောက် advertise လုပ်ပေးသည်။ Default clone/fetch သည် `refs/heads/*` ကိုသာ ဆွဲသဖြင့် ၎င်းတို့ကို မမြင်ရသော်လည်း `git ls-remote` ဖြင့် စစ်ဆေးနိုင်ပြီး refspec ဖြင့် တိုက်ရိုက် fetch နိုင်သည်-
 
+<GitDiagram id="g6-pr-lifecycle" />
+
+<TryAlong step="STEP 1" title="Hidden PR Ref (refs/pull/42/head) ကို Local Fetch လုပ်ပြီး Three-Dot Diff ဖြင့် Review စစ်ပါ" dir="/var/tmp/git-book-g6/blink" verify="git ls-remote တွင် refs/pull/42/head ပေါ်ပြီး git diff main...pr-42 တွင် BLINK_MS=3000 ပြောင်းလဲမှုကိုသာ ရှင်းရှင်းမြင်ရမည်။">
+
+```bash
+cd /var/tmp/git-book-g6/blink
+git ls-remote origin 'refs/pull/*'
+git fetch origin refs/pull/42/head:pr-42
+git diff main...pr-42
+```
+
+</TryAlong>
+
 ```bash
 # 1. Remote server ပေါ်ရှိ branches နှင့် hidden refs/pull/* references များကို စစ်ဆေးခြင်း
 git ls-remote origin 'refs/pull/*'
@@ -296,7 +336,15 @@ GitHub ကို external systems (CI/CD, ChatOps, issue triage, release automat
 
 #### 1. Webhooks, Delivery Reliability နှင့် Mandatory HMAC-SHA256 Verification
 
+<GitDiagram id="g6-webhook-security" />
+
 GitHub Webhook သည် `push`, `pull_request`, `release` ကဲ့သို့ event ဖြစ်တိုင်း သင့် HTTPS endpoint သို့ JSON payload ကို HTTP `POST` ပို့ပေးသည်။ Webhook Settings → Recent Deliveries console တွင် delivery တစ်ခုစီ၏ request/response headers နှင့် status code ကို စစ်ဆေးနိုင်ပြီး fail ဖြစ်သွားသော event ကို **Redeliver** ခလုတ်ဖြင့် ပြန်ပို့စမ်းသပ်နိုင်သည်။ Production receiver များသည် `X-GitHub-Delivery` header ပါ unique UUID ကို မှတ်ထား၍ **idempotent** ဖြစ်အောင် ရေးထားရမည် (redelivery ဖြစ်လျှင် deploy နှစ်ခါ မrun မိစေရန်)။ ထို့ပြင် public HTTPS endpoint ဖြစ်သဖြင့် request သည် GitHub အစစ်ထံမှ လာကြောင်း သက်သေပြရန် JSON parse မလုပ်မီ **raw request body bytes** အပေါ်တွင် shared webhook secret ဖြင့် တွက်ချက်ထားသော **<TermTooltip term="HMAC Webhook Signature" meaningMy="GitHub က webhook payload body နှင့် shared secret ကို HMAC-SHA256 တွက်၍ X-Hub-Signature-256 header တွင် ပို့ပေးသော cryptographic tag ဖြစ်ပြီး receiver က constant-time compare ဖြင့် စစ်ဆေးရသည်" sectionRef="G.6.5" />** (`X-Hub-Signature-256: sha256=<hex>`) ကို မဖြစ်မနေ verify လုပ်ရမည်-
+
+<TryAlong step="STEP 2" title="Webhook HMAC-SHA256 Signature စစ်ဆေးမှုကို Local Terminal တွင် ကိုယ်တိုင် Run ပါ" dir="/var/tmp/git-book-g6/blink" verify="အောက်ပါ script ကို run လိုက်လျှင် WEBHOOK_VERIFIED_OK ထွက်ပြီး payload 1 byte ပြင်ကြည့်လျှင် WEBHOOK_FORGED_REJECTED ထွက်ရမည်။">
+
+အောက်ပါ `openssl` + Python `hmac.compare_digest` verification snippet ကို သင့် terminal တွင် တိုက်ရိုက် run စမ်းသပ်ပါ-
+
+</TryAlong>
 
 ```bash
 # Local terminal တွင် GitHub Webhook HMAC-SHA256 signature တွက်ချက်ခြင်းနှင့် စစ်ဆေးခြင်း

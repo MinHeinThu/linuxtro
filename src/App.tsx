@@ -5,10 +5,12 @@ import {
   BeyondBook,
   ChapterSidebar,
   CodeBlock,
+  GitDiagram,
   MarkdownTable,
   SectionRef,
   TermTooltip,
   ThemeToggle,
+  TryAlong,
   Warning,
 } from "./components";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -22,6 +24,8 @@ const MDX_COMPONENTS = {
   BeyondBook,
   SectionRef,
   TermTooltip,
+  TryAlong,
+  GitDiagram,
   table: MarkdownTable,
   pre: CodeBlock,
 };
