@@ -86,6 +86,7 @@
 - CI.18 Measuring Success — ✅ commit `5e0bc86` (2,885 words, 8 H3, 7 tooltips, 3 labs / 8 steps, 8 quizzes)
 - CI.19 The LMAX Case Study — ✅ commit `2c4dc8b` (3,068 words, 9 H3, 8 tooltips, 3 labs / 8 steps, 10 quizzes)
 - CI.20 The Role of the Deployment Pipeline — ✅ commit `0f35db8` (2,641 words, 9 H3, 7 tooltips, 3 labs / 8 steps, 10 quizzes; `m16`–`m20` wired into `cicdCourse.tsx`)
+- CI/CD interactive 2D renovation (`CI.1`–`CI.20`): added Day-1 CI/CD workspace setup + `<TryAlong>` hands-on command walkthroughs across all 20 chapters + 20 custom 2D step-by-step `<CicdDiagram>` SVG illustrations (no 3D), replacing legacy `DiagramStage` shells.
 
 ## Recent AWS work
 

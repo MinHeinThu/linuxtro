@@ -13,9 +13,13 @@ Dave Farley ၏ *Continuous Delivery Pipelines* (Chapter 7 — *The Development 
 | **3. A Simple Setup** | အဖွဲ့ဝင်အသစ်တစ်ဦး ဝင်လာသည်နှင့် လိုအပ်သော OS, runtime version, permissions နှင့် VCS access ကို ရိုးရှင်းစွာ ရရှိရန် | ၃ ရက်ကြာ manual wiki setup အစား pinned `.tool-versions` / `mise.toml`, lockfiles, နှင့် ၅ မိနစ်အတွင်း အသင့်ဖြစ်သော Dev Container |
 | **4. Team Relationships** | Pair programming, ensemble work နှင့် code review မှတစ်ဆင့် အဖွဲ့ဝင်အားလုံး code base ထဲ အမြန်ပါဝင်နိုင်ရန် | Shared environment config, consistent formatter/linter rules (style ငြင်းခုံမှု ပပျောက်ခြင်း) နှင့် zero-friction onboarding scripts |
 
+<CicdDiagram id="ci7-local-ci-parity" />
+
 အဖွဲ့အစည်းများစွာတွင် မကြာခဏကြားရသော **"Works on my machine!"** (ငါ့စက်မှာတော့ အလုပ်လုပ်တယ်!) ဟူသော ပြဿနာသည် <TermTooltip term="Local-CI Parity" meaningMy="Developer စက်ပေါ်ရှိ runtime version, dependencies, environment variables နှင့် test commands များသည် CI pipeline runner ပေါ်ရှိ environment နှင့် တစ်ထပ်တည်း တူညီနေခြင်း" sectionRef="CI.7" /> မရှိခြင်းကြောင့် ဖြစ်ပွားသည်။ ဥပမာ — Developer ၏ laptop ပေါ်တွင် Node.js `22.14.0` နှင့် global package အဟောင်းတစ်ခု တင်ထားသော်လည်း CI runner တွင် Node.js `20.18.0` ဖြင့် run နေပါက local တွင် အစိမ်းရောင် (Pass) ဖြစ်ပြီး PR တင်မှ CI နီသွားမည်။ ထိုပြဿနာကို ဖြေရှင်းရန် ပထမဆုံးခြေလှမ်းမှာ <TermTooltip term="Toolchain Pinning" meaningMy="Project repository ထဲတွင် runtime/compiler version (ဥပမာ Node, Python, Go) ကို .nvmrc, .python-version, သို့မဟုတ် .tool-versions/mise.toml ဖြင့် တိကျစွာ သတ်မှတ်ထိန်းချုပ်ခြင်း" sectionRef="CI.7" /> ဖြစ်သည်။
 
 #### လက်တွေ့ Inline Walkthrough — Toolchain Pinning နှင့် Version Drift စစ်ဆေးခြင်း
+
+<TryAlong step="STEP 1" title=".nvmrc / .tool-versions ဖန်တီးပြီး Local Runtime Version Parity ကို စစ်ဆေးပါ" dir="/var/tmp/lt_devenv_demo" expect="EXPECTED_PY နှင့် ACTUAL_PY version ကိုက်ညီမှု ရှိ/မရှိ ချက်ချင်း ထုတ်ပြမည်။">
 
 Wiki စာမျက်နှာပေါ်တွင် "Install Node 20 and Python 3.12" ဟု ရေးထားရုံဖြင့် မလုံလောက်ပါ။ Version များကို Git repository ထဲတွင် machine-readable ဖိုင်များအဖြစ် သိမ်းဆည်းပြီး local နှင့် CI နှစ်ဖက်လုံးက ထိုဖိုင်ကို ဖတ်၍ စစ်ဆေးရမည်။ အောက်ပါ command ကို terminal တွင် စမ်းကြည့်ပါ —
 
@@ -35,6 +39,8 @@ expected_py=$(awk '$1=="python" {print $2}' .tool-versions)
 actual_py=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')
 echo "EXPECTED_PY=${expected_py} ACTUAL_PY=${actual_py}"
 ```
+
+</TryAlong>
 
 Flag နှင့် command ရှင်းလင်းချက် —
 - `printf "...\n" > .nvmrc` သည် trailing newline သေချာပါဝင်စေရန် `echo` ထက် portable ဖြစ်ပြီး `nvm use` / `fnm use` / GitHub Actions `actions/setup-node` (`node-version-file: '.nvmrc'`) နှစ်ဖက်လုံးက တူညီစွာ ဖတ်နိုင်သည်။
@@ -65,6 +71,8 @@ Dependency အဆင့်တွင်လည်း `npm install` အစား lo
 3. **No `--privileged` & Minimal Capabilities:** Host kernel/Docker socket ကို မလိုအပ်ဘဲ mount မလုပ်ပါနှင့် (`--cap-drop=ALL` ကဲ့သို့ least privilege ကို ဦးစားပေးပါ)။
 4. **Transparent, Reproducible `postCreateCommand`:** Remote URL မှ `curl ... | bash` မဆွဲဘဲ repo ထဲတွင် git-tracked လုပ်ထားသော lockfile install (`npm ci` / `uv sync --frozen`) ကိုသာ ခေါ်ပါ။
 
+<TryAlong step="STEP 2" title="Hardened Digest-Pinned Non-Root devcontainer.json ကို Policy Validator ဖြင့် စစ်ဆေးပါ" dir="/var/tmp/lt_devenv_demo" expect="DEVCONTAINER_HARDENING_PASS ထွက်လာရမည်။">
+
 အောက်ပါ inline example ဖြင့် hardened `devcontainer.json` တစ်ခု ဖန်တီးပြီး Python policy validator ဖြင့် စစ်ဆေးကြည့်ပါ —
 
 ```bash
@@ -94,6 +102,8 @@ assert "curl " not in cfg.get("postCreateCommand", ""), "Avoid curl|sh in postCr
 print("DEVCONTAINER_HARDENING_PASS")
 PY
 ```
+
+</TryAlong>
 
 မျှော်မှန်း output —
 

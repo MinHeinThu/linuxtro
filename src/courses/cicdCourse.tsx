@@ -1,5 +1,4 @@
 import { lazy } from "react";
-import { DiagramStage, type DiagramStageStep } from "../engine/scenes2d/DiagramStage";
 import type { CommandTrace, Lab, Question } from "../schema";
 import type { MockExam } from "../data/mockExams";
 import type { CourseModule, CourseTrack } from "./types";
@@ -110,160 +109,17 @@ import m18Traces from "./cicd-book/m18/traces.json";
 import m19Traces from "./cicd-book/m19/traces.json";
 import m20Traces from "./cicd-book/m20/traces.json";
 
-import pipeSteps from "./cicd-book/m01/diagram-steps.json";
-import ghaSteps from "./cicd-book/m02/diagram-steps.json";
-import ciSecSteps from "./cicd-book/m03/diagram-steps.json";
-import deploySteps from "./cicd-book/m04/diagram-steps.json";
-import hardenSteps from "./cicd-book/m06/diagram-steps.json";
 import mockExamRaw from "./cicd-book/mock-exam.json";
 
 type ModuleMeta = Omit<CourseModule, "contentMdx" | "diagram">;
 
-const PIPE_STEPS = pipeSteps as DiagramStageStep[];
-const GHA_STEPS = ghaSteps as DiagramStageStep[];
-const CISEC_STEPS = ciSecSteps as DiagramStageStep[];
-const DEPLOY_STEPS = deploySteps as DiagramStageStep[];
-const CI_HARDEN_STEPS = hardenSteps as DiagramStageStep[];
-
-function CicdPipelineDiagram() {
-  return (
-    <DiagramStage
-      title="CicdPipelineDiagram — End-to-End CI/CD Pipeline Stages"
-      sectionRef="CI.1"
-      steps={PIPE_STEPS}
-      renderDiagram={(step) => (
-        <svg viewBox="0 0 760 195" role="img" aria-label="CI/CD pipeline stages">
-          {[
-            { t: "1. Lint & Test", s: "Unit + SAST", x: 20, hi: step === 0 },
-            { t: "2. Build & Scan", s: "OCI + Trivy", x: 205, hi: step === 0 },
-            { t: "3. Stage & Smoke", s: "Exact Digest", x: 390, hi: step === 1 },
-            { t: "4. Prod Canary", s: "5% -> 100%", x: 575, hi: step === 1 },
-          ].map((b, i) => (
-            <g key={b.t} transform={`translate(${b.x}, 48)`}>
-              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
-              <text x="82" y="34" textAnchor="middle" fontSize="12" fontWeight="700" fill="var(--fg)">{b.t}</text>
-              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
-              {i < 3 ? <line x1="165" y1="46" x2="185" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
-            </g>
-          ))}
-        </svg>
-      )}
-    />
-  );
-}
-
-function GhaWorkflowDiagram() {
-  return (
-    <DiagramStage
-      title="GhaWorkflowDiagram — GitHub Actions Jobs, Matrix & Concurrency"
-      sectionRef="CI.2"
-      steps={GHA_STEPS}
-      renderDiagram={() => (
-        <svg viewBox="0 0 760 190" role="img" aria-label="GitHub Actions workflow execution">
-          {[
-            { t: "on: [push, PR]", s: "permissions: read", x: 24 },
-            { t: "jobs: test (matrix)", s: "Parallel Runners", x: 274 },
-            { t: "jobs: deploy", s: "needs: [test] + env", x: 524 },
-          ].map((b, i) => (
-            <g key={b.t} transform={`translate(${b.x}, 48)`}>
-              <rect width="212" height="92" rx="8" fill="var(--bg-2)" stroke="var(--accent)" strokeWidth="1.8" />
-              <text x="106" y="34" textAnchor="middle" fontFamily="var(--mono)" fontSize="12" fontWeight="700" fill="var(--fg)">{b.t}</text>
-              <text x="106" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="11" fill="var(--accent)">{b.s}</text>
-              {i < 2 ? <line x1="212" y1="46" x2="250" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
-            </g>
-          ))}
-        </svg>
-      )}
-    />
-  );
-}
-
-function CicdSecurityDiagram() {
-  return (
-    <DiagramStage
-      title="CicdSecurityDiagram — CI/CD Supply-Chain Security (OIDC & Injection Prevention)"
-      sectionRef="CI.3"
-      steps={CISEC_STEPS}
-      renderDiagram={() => (
-        <svg viewBox="0 0 760 190" role="img" aria-label="CI/CD OIDC and supply chain security">
-          {[
-            { t: "GitHub Runner", s: "OIDC JWT (id-token)", x: 24 },
-            { t: "AWS STS", s: "AssumeRoleWithWebId", x: 274 },
-            { t: "15-Min Temp Creds", s: "Zero Static Keys!", x: 524 },
-          ].map((b, i) => (
-            <g key={b.t} transform={`translate(${b.x}, 48)`}>
-              <rect width="212" height="92" rx="8" fill="var(--bg-2)" stroke="var(--accent)" strokeWidth="1.8" />
-              <text x="106" y="34" textAnchor="middle" fontSize="12.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
-              <text x="106" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="11" fill="var(--accent)">{b.s}</text>
-              {i < 2 ? <line x1="212" y1="46" x2="250" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
-            </g>
-          ))}
-        </svg>
-      )}
-    />
-  );
-}
-
-function DeployStrategyDiagram() {
-  return (
-    <DiagramStage
-      title="DeployStrategyDiagram — Blue-Green vs Canary Progressive Delivery"
-      sectionRef="CI.4"
-      steps={DEPLOY_STEPS}
-      renderDiagram={(step) => (
-        <svg viewBox="0 0 760 190" role="img" aria-label="Blue-green versus canary deployment">
-          <g transform="translate(24, 34)">
-            <rect width="340" height="122" rx="8" fill="var(--bg-2)" stroke={step === 0 ? "var(--accent)" : "var(--line)"} strokeWidth={step === 0 ? 2 : 1} />
-            <text x="170" y="34" textAnchor="middle" fontSize="13" fontWeight="700" fill="var(--fg)">Blue-Green Deployment</text>
-            <text x="170" y="70" textAnchor="middle" fontFamily="var(--mono)" fontSize="12" fill="var(--accent)">LB ──▶ Green v2 (100%) | Blue v1 Standby</text>
-            <text x="170" y="100" textAnchor="middle" fontSize="11.5" fill="var(--fg-2)">Instant cutover &amp; instant rollback</text>
-          </g>
-          <g transform="translate(396, 34)">
-            <rect width="340" height="122" rx="8" fill="var(--bg-2)" stroke={step === 1 ? "var(--accent)" : "var(--line)"} strokeWidth={step === 1 ? 2 : 1} />
-            <text x="170" y="34" textAnchor="middle" fontSize="13" fontWeight="700" fill="var(--fg)">Canary Deployment</text>
-            <text x="170" y="70" textAnchor="middle" fontFamily="var(--mono)" fontSize="12" fill="var(--accent)">LB ──▶ v1 (95%) + v2 (5% -&gt; 100%)</text>
-            <text x="170" y="100" textAnchor="middle" fontSize="11.5" fill="var(--fg-2)">Minimal blast radius · Metric-gated</text>
-          </g>
-        </svg>
-      )}
-    />
-  );
-}
-
-function CicdHardeningDiagram() {
-  return (
-    <DiagramStage
-      title="CicdHardeningDiagram — End-to-End CI/CD Supply-Chain Security Hardening"
-      sectionRef="CI.6"
-      steps={CI_HARDEN_STEPS}
-      renderDiagram={(step) => (
-        <svg viewBox="0 0 760 195" role="img" aria-label="CI/CD supply chain security hardening gates">
-          {[
-            { t: "1. Pin & Isolate", s: "40-char SHA · OIDC", x: 20, hi: step === 0 },
-            { t: "2. Secret & SAST", s: "Gitleaks + CodeQL", x: 205, hi: step === 1 },
-            { t: "3. Image & SBOM", s: "Trivy + Cosign", x: 390, hi: step === 1 },
-            { t: "4. Prod Gate", s: "Env Approval + main", x: 575, hi: step === 0 },
-          ].map((b, i) => (
-            <g key={b.t} transform={`translate(${b.x}, 48)`}>
-              <rect width="165" height="92" rx="8" fill="var(--bg-2)" stroke={b.hi ? "var(--accent)" : "var(--line)"} strokeWidth={b.hi ? 2 : 1} />
-              <text x="82" y="34" textAnchor="middle" fontSize="11.5" fontWeight="700" fill="var(--fg)">{b.t}</text>
-              <text x="82" y="64" textAnchor="middle" fontFamily="var(--mono)" fontSize="10.5" fill={b.hi ? "var(--accent)" : "var(--fg-2)"}>{b.s}</text>
-              {i < 3 ? <line x1="165" y1="46" x2="185" y2="46" stroke="var(--accent)" strokeWidth="2" /> : null}
-            </g>
-          ))}
-        </svg>
-      )}
-    />
-  );
-}
-
 const modules: CourseModule[] = [
-  { ...(m01Meta as unknown as ModuleMeta), contentMdx: CicdCh01, diagram: () => <CicdPipelineDiagram /> },
-  { ...(m02Meta as unknown as ModuleMeta), contentMdx: CicdCh02, diagram: () => <GhaWorkflowDiagram /> },
-  { ...(m03Meta as unknown as ModuleMeta), contentMdx: CicdCh03, diagram: () => <CicdSecurityDiagram /> },
-  { ...(m04Meta as unknown as ModuleMeta), contentMdx: CicdCh04, diagram: () => <DeployStrategyDiagram /> },
+  { ...(m01Meta as unknown as ModuleMeta), contentMdx: CicdCh01 },
+  { ...(m02Meta as unknown as ModuleMeta), contentMdx: CicdCh02 },
+  { ...(m03Meta as unknown as ModuleMeta), contentMdx: CicdCh03 },
+  { ...(m04Meta as unknown as ModuleMeta), contentMdx: CicdCh04 },
   { ...(m05Meta as unknown as ModuleMeta), contentMdx: CicdCh05 },
-  { ...(m06Meta as unknown as ModuleMeta), contentMdx: CicdCh06, diagram: () => <CicdHardeningDiagram /> },
+  { ...(m06Meta as unknown as ModuleMeta), contentMdx: CicdCh06 },
   { ...(m07Meta as unknown as ModuleMeta), contentMdx: CicdCh07 },
   { ...(m08Meta as unknown as ModuleMeta), contentMdx: CicdCh08 },
   { ...(m09Meta as unknown as ModuleMeta), contentMdx: CicdCh09 },
@@ -353,10 +209,10 @@ export const CICD_COURSE: CourseTrack = {
   id: "cicd",
   number: "04",
   slug: "cicd",
-  titleEn: "CI/CD Pipelines (Beginner to Advanced)",
-  titleMy: "CI/CD Foundations (Tracks A–E): Pipeline-as-Code, DORA, Test/Scan/SBOM, OIDC Supply-Chain Security, Canary & Observability",
-  referenceBook: "Continuous Delivery (Humble & Farley) · DORA · SLSA v1.2 · GitHub Actions Security Hardening · 2026 Curriculum (Tracks A–E)",
-  subtitleMy: "CI/CD အခြေခံနှင့် DORA Metrics မှစ၍ Test Pyramid, Build-Once Artifacts, SAST/Trivy/SBOM, GitLab CI Translation, OIDC + 40-char SHA Pinning + Injection Defense, Feature Flags/Canary နှင့် 12-Factor Observability အထိ Tracks A–E အပြည့်အစုံ။",
+  titleEn: "CI/CD & Supply-Chain Security (Beginner to Advanced)",
+  titleMy: "CI/CD Pipelines နှင့် Supply-Chain Security (CI.1–CI.20): Interactive 2D Illustrations & Hands-On Practice",
+  referenceBook: "Continuous Delivery Pipelines (Dave Farley, 1st Ed.) · SLSA v1.2 · GitHub Actions Security-by-Default",
+  subtitleMy: "Day-1 Walking Skeleton နှင့် TDD မှစ၍ Build-Once Artifacts, SLSA v1.2/SBOM, Acceptance/Performance/NFR Gates, Expand-Contract Migrations, OIDC/Canary Rollouts, DORA Metrics နှင့် LMAX-Scale Hardened CI/CD အထိ လက်တွေ့ 2D ပုံများနှင့်အတူ အဆင့်ဆင့် လေ့ကျင့်ခြင်း။",
   modules,
   traces,
   labs,

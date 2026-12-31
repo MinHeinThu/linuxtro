@@ -4,6 +4,7 @@ import { HashRouter, Link, Navigate, NavLink, Route, Routes } from "react-router
 import {
   BeyondBook,
   ChapterSidebar,
+  CicdDiagram,
   CodeBlock,
   DockerDiagram,
   GitDiagram,
@@ -28,6 +29,7 @@ const MDX_COMPONENTS = {
   TryAlong,
   GitDiagram,
   DockerDiagram,
+  CicdDiagram,
   table: MarkdownTable,
   pre: CodeBlock,
 };
